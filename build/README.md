@@ -91,6 +91,20 @@
 - **验证**：脚本打印 `ISO_BUILT` + md5；装机冒烟（qemu install/diskboot）见仓库
   BUILD.md 与 longterm 波次报告。
 
+## 出厂树成分盘点（只读工具，ENG-05）
+
+- **命令**（仓根，普通用户即可）：
+  ```bash
+  python3 build/factory_tree_inventory.py --root <出厂树> --repo <仓根> \
+      --tsv <证据目录>/inventory.tsv --out <证据目录>/inventory.txt
+  ```
+- **输入**：出厂树与仓根；**输出**：逐路径 TSV（每行一个节点，归入七个类别之一）与汇总表。
+  对出厂树和仓根零写入。
+- **防呆点**：`--root`、`--repo` 必填；`--tsv`、`--out` 不得落在出厂树或仓内；
+  仅 root 可列的目录在 TSV 里是 `D` 行，不会悄悄漏掉；改了脚本先跑 `--selftest`。
+- **验证**：对未变的树跑两遍，两份输出逐字节相同。结论、口径与未决项见
+  `docs/FACTORY-TREE-COMPONENTS.md`。
+
 ---
 
 ## 三级流水线一页速查

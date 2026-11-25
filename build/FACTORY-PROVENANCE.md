@@ -190,6 +190,10 @@
 `/usr/local/lib/aik-ime/*`、`/usr/local/lib/ollama/*`）走
 `--check-installed` 的显式白名单，理由写在清单模块的 `WHITELIST` 里。
 
+出厂树的整体成分（四类各多少、未归因件的七类落位、未决项）见
+`docs/FACTORY-TREE-COMPONENTS.md`，盘点工具是 `build/factory_tree_inventory.py`
+（只读，`--selftest`）。清单外的一方件共 132 件，明细在该文档 §5.4。
+
 ## 7. 已知限制
 
 1. **构建路径敏感**：带 `-g` 的件在不同绝对路径下重编会得到不同
