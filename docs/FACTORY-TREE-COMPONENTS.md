@@ -4,7 +4,8 @@
 > **对象**：17.12 候选出厂树（树内快照自述 `version=0.1.0-alpha.17.12-w82-20261125`）。
 > **工具**：`build/factory_tree_inventory.py`（只读；`--root`、`--repo` 必填；带 `--selftest`）。
 > **口径**：2026-11-25 实测。本文数字全部由该工具对出厂树跑出；逐路径明细、原始日志与核对脚本在 `<证据目录>`。
-> **上位文件**：树宪章 `docs/TREE-CHARTER.md` 1.5「每个字节都有出处」；一方件清单模型 `build/FACTORY-PROVENANCE.md`。
+> **上位文件**：树宪章 `docs/TREE-CHARTER.md` 1.5「每个字节都有出处」；一方件清单模型 `build/FACTORY-PROVENANCE.md`；
+> 第三方锁定清单 `build/THIRD-PARTY-LOCKS.md`。
 
 ## 0. 结论
 
@@ -14,7 +15,7 @@
 3. 出厂树不是配方的产物，而是一棵累积树：它从一台开机运行过的虚机盘导出（§3），之后每一版都在它上面就地重装。
    树里因此留着开机状态（systemd 定时器戳、cron 备份、ollama 首次启动的身份密钥）。
 4. 第三方件按字节占近一半（47.86%）。14 个组件没有一个有构建配方：4 个有树内的取用步骤（都是拷贝），
-   6 个只有旧脚本里的一行注释，4 个什么都没有；全部没有哈希锁定。
+   6 个只有旧脚本里的一行注释，4 个什么都没有。它们的字节自 ENG-07 首批起由 `build/third_party.lock.json` 锁定。
 5. 一方件里清单外的比清单内的多：出厂清单 28 件，清单外一方件 132 件（含 `desktopd` 与 3 个模型文件）。
 
 ## 1. 范围与方法
@@ -240,9 +241,9 @@ dpkg 状态库里有 154 个包，154 份 `.list`，154 份 `.md5sums`（4,891 �
 
 | 组件 | 件 | 字节 | 链接 | 版本与证据 | 来源 | 树内取用步骤 | 随附许可文本 |
 |---|---:|---:|---:|---|---|---|---|
-| ollama | 36 | 59,878,690 | 11 | 版本由 ENG-07 的锁定清单登记 | 构建宿主的二进制与库目录 | `agent/ai/build-rootfs.sh:303`（拷宿主件） | 库目录带 11 份依赖的许可与声明文本；ollama 本体的未见 |
+| ollama | 36 | 59,878,690 | 11 | **未知**：二进制里取不到（`build/THIRD-PARTY-LOCKS.md` §4） | 构建宿主的二进制与库目录 | `agent/ai/build-rootfs.sh:303`（拷宿主件） | 库目录带 11 份依赖的许可与声明文本；ollama 本体的未见 |
 | aik-ime 运行库 | 9 | 36,816,488 | 8 | ICU 70、boost regex 1.74、leveldb、marisa、opencc、snappy、yaml-cpp | 构建宿主的系统库 | `build/p55_factory_stage.sh:38-43` | 未见 |
-| Python 运行时 | 1,104 | 26,207,278 | 3 | 二进制串 `3.10.12`、`[GCC 11.4.0]` | Ubuntu 22.04 的 python3.10 包，**不在 dpkg 库** | 无。仓内只有性能台架的注入命令 `AIKernel/test/perf/k9_perf.py:51-53`，注释写明「不动 factory 装机面」 | 未见 |
+| Python 运行时 | 1,104 | 26,207,278 | 3 | 二进制串 `3.10.12`、`[GCC 11.4.0]` | Ubuntu 22.04 的 python3.10 包，**不在 dpkg 库** | 无。仓内只有性能台架的注入命令 `AIKernel/test/perf/k9_perf.py:51-53`，注释写明「不动 factory 装机面」 | 有：`/usr/lib/python3.10/LICENSE.txt` 随标准库出厂 |
 | rime 数据 | 18 | 20,165,260 | 0 | luna-pinyin、essay 与预编译字典 | 仓外目录 | `build/p55_factory_stage.sh:46-48` | 只有来源说明 `SOURCE-NOTES.txt` |
 | Noto Sans Mono CJK SC | 1 | 16,393,784 | 0 | 字体名表：Version 2.004，许可字段写明 SIL OFL 1.1 | 手工拷入 | 无。只被 `factory/etc/fonts/fonts.conf:6`、`:9` 引用 | 未见 |
 | qemu-user-static | 2 | 10,020,416 | 0 | 二进制串 `6.2.0 (Debian 1:6.2+dfsg-2ubuntu6.31)`；与构建宿主同名包的文件逐字节相同 | 构建宿主的 `/usr/bin/` | `build/w17e_factory_refresh.py:70-79`；`build/w17n_build_iso.sh:55` 断言在位 | 未见 |
@@ -258,10 +259,13 @@ dpkg 状态库里有 154 个包，154 份 `.list`，154 份 `.md5sums`（4,891 �
 - 配方：**没有一个是构建配方**。4 个组件有树内的取用步骤，都是从别处拷贝（`build/w17e_factory_refresh.py:70-79`、
   `build/p55_factory_stage.sh:38-48`、`agent/ai/build-rootfs.sh:303`）；6 个只有旧脚本里的一行注释
   （`w6i-tools/build-iso.sh:47-49`）；Python 运行时、Noto 字体、busybox、smartmontools 4 个什么都没有。
-- 锁定：**14 个组件目前都没有哈希锁定**。其中 fbterm、文泉驿、Python 运行时、qemu、fbterm 的 4 个依赖库、
-  smartmontools 都不在 dpkg 库里，树内无从校验它们是不是发行版的原件。本棒做过一次性的交叉核对
+- 锁定：14 个组件由 `build/third_party.lock.json` 锁定，共 1,203 个文件与 135 个链接；对出厂树
+  `build/third_party_lock.py --check` 的结果是 CLEAN（`build/THIRD-PARTY-LOCKS.md`）。
+  其中 fbterm、文泉驿、Python 运行时、qemu、fbterm 的 4 个依赖库、smartmontools 都不在 dpkg 库里，
+  树内无从校验它们是不是发行版的原件。本棒做过一次性的交叉核对
   （与构建宿主已装包的 md5 记录比对，结果在 `<证据目录>`）：Python 运行时 578 个非 `.pyc` 文件全部命中，
-  qemu 两件命中，`libfreetype` 与 `libpng` 的库本体**没有**命中宿主的当前版本，树里是各旧一个安全修订的版本。
+  qemu 两件命中，aik-ime 的 9 个运行库全部命中，
+  `libfreetype` 与 `libpng` 的库本体**没有**命中宿主的当前版本，树里是各旧一个安全修订的版本。
 - Python 运行时只为 `aikctl`（出厂唯一的 Python 脚本，树宪章 5.12 已登记）而存在：1,104 件里 526 件是字节码缓存，
   其余是解释器、46 个扩展模块和标准库。它既不在 dpkg 库里，树内也没有取用步骤。
 - `/usr/local/bin/aik-ime` 是一方件（清单内），但静态链接了 librime 1.11.2；清单内其余 ELF 也静态链接了
@@ -354,12 +358,14 @@ dpkg 状态库里有 154 个包，154 份 `.list`，154 份 `.md5sums`（4,891 �
    `aik-tls-gateway` 的 README，共 12 件。并入 ENG-14。
 8. `desktopd` 纳入 `make world` 并从仓装。并入 ENG-06 / ENG-14。
 9. 出厂 `desktopd` 二进制里内嵌了一个实验网段的地址。并入 ENG-08。
-10. 第三方件没有随附许可文本：Python、qemu、smartmontools、busybox、aik-ime 运行库、Noto 字体、ollama 本体。
-    并入 ENG-07。
-11. `libfreetype` 与 `libpng` 比构建宿主各旧一个安全修订，且没有任何锁定能发现这种落后。并入 ENG-07。
+10. 第三方件的许可文本：9 个组件在出厂树里没有（aik-ime 的 7 个运行库、qemu、Noto 字体），另 4 个只有一句通告、
+    一份依赖的许可或一行来源说明（busybox、smartmontools、ollama、rime 数据）。并入 ENG-07。
+11. `libfreetype` 与 `libpng` 比构建宿主各旧一个安全修订；此前没有任何机制能发现这种落后。并入 ENG-07。
 12. 桌面包图标的署名与许可（44 个来自 Ubuntu Yaru 等主题包）。并入 ENG-07 或桌面线。
 13. 73 个悬垂链接，以及指向未安装单元的启用链接。低优先。
 14. `aiuser` 账号去留（ENG-01 待用户）。
+15. ollama 与 rime 数据的版本、rime 数据的上游许可没有查到，缺什么证据记在 `build/THIRD-PARTY-LOCKS.md` §4。
+    并入 ENG-07。
 
 ## 7. 复跑
 
@@ -385,7 +391,7 @@ TSV 每行一个节点，列定义与标记含义见脚本头部注释。
   从零建基座时会自己长出来，前提是包清单与 debconf 答复固定。
 - **一方件构建产出**：清单内 28 件已机制化；清单外 132 件是缺口，其中 112 件以仓内 blob 为源，
   真正没有源的是 10 件（§5.4）。
-- **第三方件锁定清单**：14 个组件，逐件的来源、版本、哈希与许可是 ENG-07 首批的交付。
+- **第三方件锁定清单**：14 个组件，见 `build/THIRD-PARTY-LOCKS.md`；DEC-03 的迁移方案也在那里（§6）。
 
 重建后的对账可以直接用本工具：对重建树与权威树各跑一遍，比两份 TSV 的 `path`、`type`、`sha256` 三列。
 构建过程生成件与疑似残留应当在重建里不出现，而不是被复现。

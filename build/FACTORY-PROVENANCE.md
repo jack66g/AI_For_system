@@ -194,6 +194,10 @@
 `docs/FACTORY-TREE-COMPONENTS.md`，盘点工具是 `build/factory_tree_inventory.py`
 （只读，`--selftest`）。清单外的一方件共 132 件，明细在该文档 §5.4。
 
+第三方件的来源、版本、哈希与许可在 `build/third_party.lock.json`，说明见
+`build/THIRD-PARTY-LOCKS.md`；校验器是 `build/third_party_lock.py --check --root <出厂树> --repo <仓根>`
+（零写入，漂移即非零退出）。上面白名单里的 busybox、aik-ime 运行库、ollama 都在清单里。
+
 ## 7. 已知限制
 
 1. **构建路径敏感**：带 `-g` 的件在不同绝对路径下重编会得到不同

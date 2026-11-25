@@ -104,6 +104,12 @@
   仅 root 可列的目录在 TSV 里是 `D` 行，不会悄悄漏掉；改了脚本先跑 `--selftest`。
 - **验证**：对未变的树跑两遍，两份输出逐字节相同。结论、口径与未决项见
   `docs/FACTORY-TREE-COMPONENTS.md`。
+- **第三方件的锁定**：`build/third_party.lock.json` 登记每个第三方件的来源、版本、SHA-256 与许可；
+  校验（零写入，漂移即非零退出）：
+  ```bash
+  python3 build/third_party_lock.py --check --root <出厂树> --repo <仓根>
+  ```
+  说明与 DEC-03 的迁移方案见 `build/THIRD-PARTY-LOCKS.md`。
 
 ---
 
