@@ -18,7 +18,7 @@
 #include <stddef.h>
 
 /* 单条目解压后上限（防 zip 炸弹） */
-#define AIK_NPZ_MAX_ENTRY (64u * 1024u * 1024u)
+#define AIK_NPZ_MAX_ENTRY (128u * 1024u * 1024u)
 /* 整个 .npz 文件上限 */
 #define AIK_NPZ_MAX_FILE (256u * 1024u * 1024u)
 

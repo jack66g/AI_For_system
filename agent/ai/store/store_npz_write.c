@@ -30,6 +30,7 @@
 #define ZIP_SIG_LOC 0x04034b50u
 #define ZIP_SIG_CEN 0x02014b50u
 #define ZIP_SIG_EOCD 0x06054b50u
+#define ZIP_EOCD_SIZE 22u
 #define ZIP_VERSION 20
 #define NPZ_MAX_ENTRIES 3
 #define GEN_WIDTH 32
@@ -564,10 +565,12 @@ int aik_npz_write_embeddings(const char *path, const char *generation,
 		}
 		(void)snprintf(descr, sizeof(descr), "<U%zu", width);
 		(void)snprintf(shape, sizeof(shape), "(%zu,)", n_ids);
-		rc = npy_build(descr, shape, raw, bytes, &ids_npy, err, errlen);
-		free(raw);
-		if (rc != 0)
+		if (npy_build(descr, shape, raw, bytes, &ids_npy, err,
+		              errlen) != 0) {
+			free(raw);
 			goto out;
+		}
+		free(raw);
 	}
 
 	/* matrix.npy */
@@ -601,10 +604,12 @@ int aik_npz_write_embeddings(const char *path, const char *generation,
 			raw[i * 8 + 7] = (unsigned char)((bits >> 56) & 0xffu);
 		}
 		(void)snprintf(shape, sizeof(shape), "(%zu, %d)", n_ids, dim);
-		rc = npy_build("<f8", shape, raw, bytes, &mat_npy, err, errlen);
-		free(raw);
-		if (rc != 0)
+		if (npy_build("<f8", shape, raw, bytes, &mat_npy, err,
+		              errlen) != 0) {
+			free(raw);
 			goto out;
+		}
+		free(raw);
 	}
 
 	/* generation.npy：0-D 标量，固定 32 码点 */
@@ -622,8 +627,8 @@ int aik_npz_write_embeddings(const char *path, const char *generation,
 			raw[k * 4 + 3] = (unsigned char)((cp >> 24) & 0xffu);
 		}
 		(void)snprintf(descr, sizeof(descr), "<U%d", GEN_WIDTH);
-		rc = npy_build(descr, "()", raw, bytes, &gen_npy, err, errlen);
-		if (rc != 0)
+		if (npy_build(descr, "()", raw, bytes, &gen_npy, err,
+		              errlen) != 0)
 			goto out;
 	}
 
@@ -660,7 +665,7 @@ int aik_npz_write_embeddings(const char *path, const char *generation,
 		}
 	}
 	cd_size = zip.len - cd_off;
-	if (zip.len > AIK_NPZ_MAX_FILE) {
+	if (zip.len > AIK_NPZ_MAX_FILE - ZIP_EOCD_SIZE) {
 		npz_err(err, errlen, "npz_write: file exceeds size limit");
 		rc = -1;
 		goto out;

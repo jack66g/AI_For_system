@@ -15,8 +15,8 @@
 
 #include <stddef.h>
 
-/* 解压输出上限（防压缩炸弹），256 MiB；超过即失败 */
-#define AIK_GZIP_MAX_OUTPUT (256u * 1024u * 1024u)
+/* 解压输出上限（防压缩炸弹），512 MiB；超过即失败 */
+#define AIK_GZIP_MAX_OUTPUT (512u * 1024u * 1024u)
 
 /*
  * aik_gzip_inflate - 解压 gzip（含多 member）

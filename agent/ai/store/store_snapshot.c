@@ -3,7 +3,7 @@
  * store_snapshot.c - engine.json[.gz] 快照读路径
  *
  * 设计依据 T2-DESIGN.md §5。读取整文件后按「后缀 .gz 或文件头 1f 8b」
- * 判定是否 gzip：是则走 aik_gzip_inflate（256 MiB 上限），否则直接当
+ * 判定是否 gzip：是则走 aik_gzip_inflate，否则直接当
  * UTF-8 JSON 文本。文本与 DOM 一起交给 aik_snapshot_free。
  *
  * validate 只覆盖 T2a 门禁需要的最小集（见头文件）；字段级 schema 的完整
@@ -24,7 +24,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define SNAP_MAX_FILE (256u * 1024u * 1024u)
+/* Keep both representations and the gzip expansion within the same bound. */
+#define SNAP_MAX_FILE AIK_GZIP_MAX_OUTPUT
 
 static void snap_err(char *err, size_t errlen, const char *fmt, ...)
 {
@@ -336,6 +337,10 @@ int aik_snapshot_save(const aik_json *root, const char *path, int gzip,
 		snap_err(err, errlen, "snapshot: cannot serialize root");
 		return -1;
 	}
+	if (text_len > AIK_GZIP_MAX_OUTPUT) {
+		snap_err(err, errlen, "snapshot: JSON too large (%zu)", text_len);
+		goto out;
+	}
 	if (gzip) {
 		char gerr[256] = "";
 
@@ -351,6 +356,11 @@ int aik_snapshot_save(const aik_json *root, const char *path, int gzip,
 	} else {
 		data = (const unsigned char *)text;
 		data_len = text_len;
+	}
+
+	if (data_len > SNAP_MAX_FILE) {
+		snap_err(err, errlen, "snapshot: file too large (%zu)", data_len);
+		goto out;
 	}
 
 	tlen = strlen(path);

@@ -113,6 +113,71 @@ static int dir_entry_count(const char *dir)
 	return n;
 }
 
+/* 131072 x 64 float64 values fill 64 MiB before the NPY header. */
+static void check_large_matrix(const char *dir, const char *generation)
+{
+	const size_t rows = 131072;
+	const int dim = 64;
+	const size_t nelem = rows * (size_t)dim;
+	char err[512];
+	char *path = path_join(dir, "large.npz");
+	const char **ids = malloc(rows * sizeof(*ids));
+	char (*id_buf)[16] = malloc(rows * sizeof(*id_buf));
+	double *values = calloc(nelem, sizeof(*values));
+	unsigned char *raw = NULL;
+	size_t len = 0;
+	aik_npz *npz = NULL;
+	aik_npy matrix;
+	double value;
+	size_t row;
+	int rc;
+
+	CHECK(path && ids && id_buf && values);
+	if (!path || !ids || !id_buf || !values)
+		goto out;
+	for (row = 0; row < rows; row++) {
+		snprintf(id_buf[row], sizeof(*id_buf), "m_%012zx", row);
+		ids[row] = id_buf[row];
+	}
+	values[0] = 1.25;
+	values[nelem - 1] = -0.5;
+	rc = aik_npz_write_embeddings(path, generation, ids, rows, values,
+	                              dim, err, sizeof(err));
+	CHECK(rc == 0);
+	if (rc != 0) {
+		fprintf(stderr, "large NPZ write: %s\n", err);
+		goto out;
+	}
+	npz = aik_npz_open(path, err, sizeof(err));
+	CHECK(npz != NULL);
+	if (!npz)
+		goto out;
+	rc = aik_npz_read(npz, "matrix", &raw, &len, err, sizeof(err));
+	CHECK(rc == 0);
+	if (rc != 0)
+		goto out;
+	CHECK(len > 64u * 1024u * 1024u);
+	rc = aik_npy_parse(raw, len, &matrix, err, sizeof(err));
+	CHECK(rc == 0);
+	if (rc != 0)
+		goto out;
+	CHECK(matrix.ndim == 2);
+	CHECK(matrix.shape[0] == (long long)rows && matrix.shape[1] == dim);
+	CHECK(aik_npy_get_f8(&matrix, 0, &value) == 0 && value == 1.25);
+	CHECK(aik_npy_get_f8(&matrix, nelem - 1, &value) == 0 && value == -0.5);
+
+out:
+	free(raw);
+	if (npz)
+		aik_npz_close(npz);
+	if (path)
+		unlink(path);
+	free(path);
+	free(ids);
+	free(id_buf);
+	free(values);
+}
+
 int main(void)
 {
 	static const char *ids[3] = {
@@ -304,6 +369,8 @@ int main(void)
 		CHECK(access(p3, F_OK) != 0);
 		free(p3);
 	}
+
+	check_large_matrix(dir, gen);
 
 	/* 只有成功的 emb.npz；临时文件已清理 */
 	CHECK(dir_entry_count(dir) == 1);

@@ -4,7 +4,7 @@
  *
  * 设计依据 T2-DESIGN.md §3。解压用 16+MAX_WBITS 自动识别 gzip 包装，
  * 遇到 Z_STREAM_END 且仍有剩余输入时 inflateReset 继续下一个 member；
- * 输出缓冲从 64 KiB 起倍增，硬上限 AIK_GZIP_MAX_OUTPUT（256 MiB），
+ * 输出缓冲从 64 KiB 起倍增，硬上限 AIK_GZIP_MAX_OUTPUT（512 MiB），
  * 防压缩炸弹。
  *
  * 压缩固定 level 9 与 gzip 头 mtime=0（deflateSetHeader），保证同一输入
@@ -86,7 +86,10 @@ int aik_gzip_inflate(const void *in, size_t inlen, unsigned char **out,
 				if (ncap < cap)
 					ncap = 0;
 			}
-			if (ncap == 0 || ncap > AIK_GZIP_MAX_OUTPUT) {
+			/* Allow one byte to distinguish an exact-size stream from overflow. */
+			if (ncap > (size_t)AIK_GZIP_MAX_OUTPUT + 1)
+				ncap = (size_t)AIK_GZIP_MAX_OUTPUT + 1;
+			if (ncap <= cap) {
 				gz_err(err, errlen,
 				       "inflate: output exceeds %u bytes",
 				       (unsigned int)AIK_GZIP_MAX_OUTPUT);
@@ -106,14 +109,13 @@ int aik_gzip_inflate(const void *in, size_t inlen, unsigned char **out,
 		rc = inflate(&s, Z_NO_FLUSH);
 		used = (size_t)(cap - s.avail_out);
 
+		if (used > AIK_GZIP_MAX_OUTPUT) {
+			gz_err(err, errlen, "inflate: output exceeds %u bytes",
+			       (unsigned int)AIK_GZIP_MAX_OUTPUT);
+			goto fail;
+		}
 		if (rc == Z_STREAM_END) {
 			members++;
-			if (used > AIK_GZIP_MAX_OUTPUT) {
-				gz_err(err, errlen,
-				       "inflate: output exceeds %u bytes",
-				       (unsigned int)AIK_GZIP_MAX_OUTPUT);
-				goto fail;
-			}
 			if (s.avail_in == 0 && left == 0)
 				break;	/* 没有后续 member */
 			rc = inflateReset(&s);
