@@ -55,6 +55,26 @@ check_dep() {
 check_dep build/tools/executor.o include/ai_lang.h
 check_dep build/tools/tool_registry.o include/tools/tool_registry.h
 
+# A checkout can give the generator a newer timestamp than its checked-in output.
+# Verify the default and opt-in Makefile dependency plans without running the generator.
+tls_library=third_party/mbedtls/library
+tls_generator=../scripts/generate_driver_wrappers.py
+for wrapper in psa_crypto_driver_wrappers.h psa_crypto_driver_wrappers_no_static.c; do
+    if ! plan=$(make -C "$tls_library" -n -W "$tls_generator" GEN_FILES= "$wrapper") ||
+       printf '%s
+' "$plan" | grep -Fq "$tls_generator"; then
+        echo "FAIL: default mbedTLS build regenerates $wrapper"
+        fail=1
+    elif ! plan=$(make -C "$tls_library" -n -W "$tls_generator" GEN_FILES=1 "$wrapper") ||
+         ! printf '%s
+' "$plan" | grep -Fq "$tls_generator"; then
+        echo "FAIL: GEN_FILES=1 does not regenerate $wrapper"
+        fail=1
+    else
+        echo "ok: mbedTLS $wrapper uses vendored output by default and honors GEN_FILES=1"
+    fi
+done
+
 if [ "$fail" -ne 0 ]; then
 	echo "test_make_deps: FAIL"
 	exit 1
