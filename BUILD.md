@@ -45,9 +45,10 @@ agent/ai/aikime/aik-ime（条件件，见下）
 
 - **机器**：已验证的发布构建环境为 L1（Ubuntu 22.04）。ISO 打包脚本依赖该机基础资产。
 - **工具链**：GCC 11、GNU ld 2.38（链接器锁 `gold`）、GNU make、Python 3.10、`ar`/`zlib` 开发包。
-- **mbedTLS**：仓内 vendored（`agent/ai/third_party/mbedtls`），`make world` 第一步按需构建静态库；已有库则复用。
-  11-25 在全新检出的 `76a922e` 上取证，缺少预建库时构建规则因生成文件时间戳触发重新生成，
-  随后因 `mbedtls_framework` 缺失而失败。此前 L1 的两次用户态重建复用了第三方库。
+- **mbedTLS**：源码及生成文件随仓保存（`agent/ai/third_party/mbedtls`），`make world`
+  按需构建三份静态库。正常构建复用已入库的 PSA 生成文件，显式 `GEN_FILES=1` 才按
+  时间戳决定是否再生成。`76a922e` 曾在全新检出时因缺少 `mbedtls_framework` 失败，
+  修复后已从无预建 mbedTLS 的检出完成 17 件用户态构建。
 - **静态库链**：记忆层五库由 `make world` 按 `store → space → retrieval → smeconfig → engine` 串行产出；**不要**在别处并发构建它们（并发写会产出坏库）。
 - **aik-ime（条件件）**：需要勘探基座的 librime 静态库，默认路径 `$(HOME)/p55-poc/librime/build/lib/librime.a`，可用 `make world AIK_IME_RIME_LIB=<路径>` 覆盖。**不在位时 `make world` 打印 `SKIP aik-ime` 并继续**（不静默、不算失败）；在位则必须建出来，否则判 MISS。
 - **make iso 额外**：root 权限、有效的 `build/VERSION` 和可写的出厂树。顶层的
