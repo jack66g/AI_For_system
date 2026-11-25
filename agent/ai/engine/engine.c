@@ -156,6 +156,15 @@ struct resolved {
 	long long checkpoint_every;
 };
 
+/* id → 记忆表下标的索引（定义与不变量见下面「记忆表」一节） */
+struct id_index {
+	size_t *slots;
+	size_t cap;
+	size_t n;
+	size_t *pos;
+	size_t pos_cap;
+};
+
 struct aik_engine {
 	aik_config *cfg;
 	int owns_cfg;
@@ -169,6 +178,8 @@ struct aik_engine {
 	aik_memory **mem;
 	size_t n_mem;
 	size_t cap_mem;
+	struct id_index ix;	/* 与 mem 同步；不另持有记忆 */
+	int mem_dup_ids;	/* 记忆表里有同 id 多条（只可能来自快照） */
 	struct aik_edge *edges;
 	size_t n_edges;
 	size_t cap_edges;
@@ -443,30 +454,252 @@ static void resolved_free(struct resolved *r)
 /* ------------------------------------------------------------------ */
 /* 记忆表                                                             */
 /* ------------------------------------------------------------------ */
+/*
+ * id 索引（MEM-09）
+ *
+ * 记忆表是一张按插入序排的数组 mem[0..n_mem)。此前 find_mem 与 engine_put
+ * 每次都从头扫到尾，导入 N 条要做约 N²/2 次 strcmp；装载路径上另有两处
+ * 同样的平方级扫描（load_npz 的查重、npz_row 取向量行）。
+ *
+ * 索引是「id → 记忆表下标」的开放寻址表，只做加速，不改任何语义：
+ *   - slots：cap 项（2 的幂），0 表示空，否则存「记忆表下标 + 1」；线性
+ *     探测，装填不超过一半，所以探测总能碰到空位；
+ *   - 只登记「首次出现」的下标。同 id 多条时，查找仍返回表序最前的那条；
+ *   - 表项存下标而不是 id 指针，比较时现取 mem[下标]->id（记忆的 id 在
+ *     登记后不再改动）；
+ *   - pos：与记忆表同下标的反向映射，记这条记忆的表项在 slots 的哪里；
+ *     没有表项（id 为空，或同 id 多条里不是最前的那条）为 SIZE_MAX。
+ *
+ * 记忆表只在四处变动，索引在这四处同步：
+ *   engine_put             追加（登记）或原地覆盖（下标不变，索引不动）
+ *   engine_clear_memories  整表释放
+ *   engine_delete_impl     去掉一项并把后面的前移一格
+ *   aik_engine_load        提交时整表重建
+ *
+ * 同 id 多条只可能来自快照本身：engine_put 对已有 id 是原地覆盖，不追加
+ * 第二条。装载重建时若见到重复就记下 mem_dup_ids，此后每次删除都为被删
+ * 的 id 再登记下一条，保持「返回表序最前」不变。
+ */
+#define ID_POS_NONE SIZE_MAX
+
+static size_t id_hash(const char *s)
+{
+	size_t h = (size_t)1469598103934665603ULL;
+
+	while (*s) {
+		h ^= (unsigned char)*s++;
+		h *= (size_t)1099511628211ULL;
+	}
+	return h;
+}
+
+static void id_index_free(struct id_index *ix)
+{
+	free(ix->slots);
+	free(ix->pos);
+	memset(ix, 0, sizeof(*ix));
+}
+
+/*
+ * 按表序把 mem[0..n_mem) 登进一张新表（每条只登首次出现）。成功返回 0
+ * 并写入 *out，旧表由调用方释放；内存不够返回 -1，*out 不动。见到重复
+ * id 时把 *dup 置 1。
+ */
+static int id_index_build(struct id_index *out, aik_memory *const *mem,
+			  size_t n_mem, int *dup)
+{
+	size_t cap = 16;
+	size_t *slots;
+	size_t *pos;
+	size_t n = 0;
+	size_t i;
+
+	while (cap / 2 < n_mem) {
+		if (cap > SIZE_MAX / 2)
+			return -1;
+		cap *= 2;
+	}
+	slots = calloc(cap, sizeof(*slots));
+	pos = malloc((n_mem ? n_mem : 1) * sizeof(*pos));
+	if (!slots || !pos) {
+		free(slots);
+		free(pos);
+		return -1;
+	}
+	for (i = 0; i < n_mem; i++)
+		pos[i] = ID_POS_NONE;
+	for (i = 0; i < n_mem; i++) {
+		const char *id = mem[i]->id;
+		size_t h;
+
+		if (!id)
+			continue;
+		h = id_hash(id) & (cap - 1);
+		while (slots[h] && strcmp(mem[slots[h] - 1]->id, id) != 0)
+			h = (h + 1) & (cap - 1);
+		if (slots[h]) {
+			*dup = 1;
+			continue;
+		}
+		slots[h] = i + 1;
+		pos[i] = h;
+		n++;
+	}
+	out->slots = slots;
+	out->cap = cap;
+	out->n = n;
+	out->pos = pos;
+	out->pos_cap = n_mem ? n_mem : 1;
+	return 0;
+}
+
+/* id 在记忆表里首次出现的下标；没有返回 SIZE_MAX */
+static size_t mem_index_find(const aik_engine *e, const char *id)
+{
+	size_t mask;
+	size_t h;
+
+	if (!id || e->ix.cap == 0)
+		return SIZE_MAX;
+	mask = e->ix.cap - 1;
+	h = id_hash(id) & mask;
+	while (e->ix.slots[h]) {
+		size_t slot = e->ix.slots[h] - 1;
+
+		if (strcmp(e->mem[slot]->id, id) == 0)
+			return slot;
+		h = (h + 1) & mask;
+	}
+	return SIZE_MAX;
+}
+
 static aik_memory *find_mem(const aik_engine *e, const char *id)
 {
-	size_t i;
+	size_t slot;
 
 	if (!e || !id)
 		return NULL;
-	for (i = 0; i < e->n_mem; i++) {
-		if (e->mem[i]->id && strcmp(e->mem[i]->id, id) == 0)
-			return e->mem[i];
+	slot = mem_index_find(e, id);
+	return slot == SIZE_MAX ? NULL : e->mem[slot];
+}
+
+/*
+ * 登记 e->mem[slot]（已在表里，且是这个 id 的首次出现）。装填到一半就
+ * 整表重建放大。返回 0；内存不够返回 -1，索引不动，由调用方回滚记忆表。
+ */
+static int mem_index_add(aik_engine *e, size_t slot)
+{
+	const char *id = e->mem[slot]->id;
+	size_t mask;
+	size_t h;
+
+	if (!id)
+		return 0;
+	if ((e->ix.n + 1) * 2 > e->ix.cap) {
+		struct id_index grown;
+		int dup = 0;
+
+		/* 放大：按表序整表重建，这条也一并登进去 */
+		if (id_index_build(&grown, e->mem, e->n_mem, &dup) != 0)
+			return -1;
+		id_index_free(&e->ix);
+		e->ix = grown;
+		if (dup)
+			e->mem_dup_ids = 1;
+		return 0;
 	}
-	return NULL;
+	if (e->ix.pos_cap < e->cap_mem) {
+		size_t *grown = realloc(e->ix.pos,
+					e->cap_mem * sizeof(*grown));
+		size_t i;
+
+		if (!grown)
+			return -1;
+		for (i = e->ix.pos_cap; i < e->cap_mem; i++)
+			grown[i] = ID_POS_NONE;
+		e->ix.pos = grown;
+		e->ix.pos_cap = e->cap_mem;
+	}
+	mask = e->ix.cap - 1;
+	h = id_hash(id) & mask;
+	while (e->ix.slots[h])
+		h = (h + 1) & mask;
+	e->ix.slots[h] = slot + 1;
+	e->ix.n++;
+	e->ix.pos[slot] = h;
+	return 0;
+}
+
+/*
+ * 删掉 slots[pos] 这一项并保持探测链不断：把「从它的哈希位起探测会先
+ * 碰到这个空洞」的后继条目逐个往前挪（线性探测的标准删除法）。调用时
+ * mem 必须与表项一致。
+ */
+static void id_index_erase(struct id_index *ix, aik_memory *const *mem,
+			   size_t pos)
+{
+	size_t mask = ix->cap - 1;
+	size_t hole = pos;
+	size_t j = pos;
+
+	for (;;) {
+		size_t k;
+
+		/* 探测位置每轮前进一格，与空洞是否移动无关 */
+		j = (j + 1) & mask;
+		if (ix->slots[j] == 0)
+			break;
+		k = id_hash(mem[ix->slots[j] - 1]->id) & mask;
+		if (((hole - k) & mask) < ((j - k) & mask)) {
+			/* 从 k 探测先到空洞、后到 j：把 j 挪进空洞 */
+			ix->slots[hole] = ix->slots[j];
+			ix->pos[ix->slots[j] - 1] = hole;
+			hole = j;
+		}
+	}
+	ix->slots[hole] = 0;
+	ix->n--;
+}
+
+/*
+ * engine_delete_impl 去掉 mem[from] 并把后面的前移一格之后调用：反向
+ * 映射跟着前移，对应的表项减一。被删那条若还有同 id 的下一条
+ * （mem_dup_ids），再把它登记上。
+ */
+static void mem_index_after_delete(aik_engine *e, size_t from, const char *id)
+{
+	size_t s;
+
+	if (!e->ix.pos)
+		return;
+	for (s = from; s < e->n_mem; s++) {
+		size_t p = e->ix.pos[s + 1];
+
+		e->ix.pos[s] = p;
+		if (p != ID_POS_NONE)
+			e->ix.slots[p] = s + 1;
+	}
+	e->ix.pos[e->n_mem] = ID_POS_NONE;
+	if (!e->mem_dup_ids || !id)
+		return;
+	for (s = from; s < e->n_mem; s++) {
+		if (e->mem[s]->id && strcmp(e->mem[s]->id, id) == 0) {
+			/* 登不上只会让这一条暂时查不到，不影响其它 */
+			(void)mem_index_add(e, s);
+			break;
+		}
+	}
 }
 
 /* Python dict 语义：同 id 覆盖（保持首次位置），否则追加 */
 static int engine_put(aik_engine *e, aik_memory *m)
 {
-	size_t i;
+	size_t idx = mem_index_find(e, m->id);
 
-	for (i = 0; i < e->n_mem; i++) {
-		if (e->mem[i]->id && m->id && strcmp(e->mem[i]->id, m->id) == 0) {
-			aik_memory__free(e->mem[i]);
-			e->mem[i] = m;
-			return 0;
-		}
+	if (idx != SIZE_MAX) {
+		aik_memory__free(e->mem[idx]);
+		e->mem[idx] = m;
+		return 0;
 	}
 	if (e->n_mem == e->cap_mem) {
 		size_t next = e->cap_mem ? e->cap_mem * 2 : 16;
@@ -478,6 +711,10 @@ static int engine_put(aik_engine *e, aik_memory *m)
 		e->cap_mem = next;
 	}
 	e->mem[e->n_mem++] = m;
+	if (mem_index_add(e, e->n_mem - 1) != 0) {
+		e->n_mem--;
+		return -1;
+	}
 	return 0;
 }
 
@@ -491,6 +728,8 @@ static void engine_clear_memories(aik_engine *e)
 	e->mem = NULL;
 	e->n_mem = 0;
 	e->cap_mem = 0;
+	id_index_free(&e->ix);
+	e->mem_dup_ids = 0;
 }
 
 /* ------------------------------------------------------------------ */
@@ -2210,10 +2449,14 @@ static int safe_basename(const char *name)
 	return 1;
 }
 
-/* 读 NPZ 的 ids/matrix/generation；成功 0 */
+/*
+ * 读 NPZ 的 ids/matrix/generation；成功 0。另产出一张「id → 行号」表
+ * （*out_rows，容量 *out_rows_cap，调用方 free），给 npz_row 取行用。
+ */
 static int load_npz(const char *npz_path, const aik_json *root,
 		    char ***out_ids, size_t *out_n_ids, double **out_matrix,
-		    int *out_dim, char *err, size_t errlen)
+		    int *out_dim, size_t **out_rows, size_t *out_rows_cap,
+		    char *err, size_t errlen)
 {
 	aik_npz *z = NULL;
 	unsigned char *ids_buf = NULL;
@@ -2224,6 +2467,8 @@ static int load_npz(const char *npz_path, const aik_json *root,
 	aik_npy mat_npy;
 	char **ids = NULL;
 	double *matrix = NULL;
+	size_t *rows = NULL;
+	size_t rows_cap = 0;
 	size_t n_ids = 0;
 	size_t i;
 	int dim;
@@ -2233,6 +2478,8 @@ static int load_npz(const char *npz_path, const aik_json *root,
 	*out_n_ids = 0;
 	*out_matrix = NULL;
 	*out_dim = 0;
+	*out_rows = NULL;
+	*out_rows_cap = 0;
 
 	z = aik_npz_open(npz_path, err, errlen);
 	if (!z)
@@ -2276,9 +2523,28 @@ static int load_npz(const char *npz_path, const aik_json *root,
 			goto done;
 		}
 	}
+	/*
+	 * 重复检测（MEM-09）：原先每条都与前面全部比对，装载因此是平方级。
+	 * 这里边解码边登进一张开放寻址表 rows（id → 行号 + 1，线性探测，装填
+	 * 不超过一半），后面 npz_row 取向量行也用它。报错的是哪一条、报错文案
+	 * 都与原先一致。
+	 */
+	rows_cap = 16;
+	while (rows_cap / 2 < n_ids) {
+		if (rows_cap > SIZE_MAX / 2) {
+			set_err(err, errlen, "engine: out of memory (npz)");
+			goto done;
+		}
+		rows_cap *= 2;
+	}
+	rows = calloc(rows_cap, sizeof(*rows));
+	if (!rows) {
+		set_err(err, errlen, "engine: out of memory (npz)");
+		goto done;
+	}
 	for (i = 0; i < n_ids; i++) {
 		char name[128];
-		size_t k;
+		size_t h;
 		char *copy;
 
 		if (aik_npy_get_ustr(&ids_npy, i, name, sizeof(name)) < 0) {
@@ -2290,14 +2556,16 @@ static int load_npz(const char *npz_path, const aik_json *root,
 			set_err(err, errlen, "engine: out of memory (npz ids)");
 			goto done;
 		}
-		for (k = 0; k < i; k++) {
-			if (strcmp(ids[k], copy) == 0) {
-				set_err(err, errlen,
-					"engine: duplicate npz id '%s'", copy);
-				free(copy);
-				goto done;
-			}
+		h = id_hash(copy) & (rows_cap - 1);
+		while (rows[h] && strcmp(ids[rows[h] - 1], copy) != 0)
+			h = (h + 1) & (rows_cap - 1);
+		if (rows[h]) {
+			set_err(err, errlen,
+				"engine: duplicate npz id '%s'", copy);
+			free(copy);
+			goto done;
 		}
+		rows[h] = i + 1;
 		ids[i] = copy;
 	}
 	/* embedding_generation 校验 */
@@ -2342,8 +2610,11 @@ static int load_npz(const char *npz_path, const aik_json *root,
 	*out_n_ids = n_ids;
 	*out_matrix = matrix;
 	*out_dim = dim;
+	*out_rows = rows;
+	*out_rows_cap = rows_cap;
 	ids = NULL;
 	matrix = NULL;
+	rows = NULL;
 	rc = 0;
 done:
 	if (ids) {
@@ -2352,26 +2623,37 @@ done:
 		free(ids);
 	}
 	free(matrix);
+	free(rows);
 	free(ids_buf);
 	free(mat_buf);
 	aik_npz_close(z);
 	return rc;
 }
 
-/* 快照记忆按 id 取 NPZ 行（拷贝） */
-static double *npz_row(char *const *ids, size_t n_ids, const double *matrix,
-		       int dim, const char *id, int *out_dim)
+/*
+ * 快照记忆按 id 取 NPZ 行（拷贝）。rows 是 load_npz 建的「id → 行号 + 1」
+ * 表（MEM-09：原先每条都从头扫 ids，装载因此是平方级）。ids 已查过重，
+ * 至多命中一行。
+ */
+static double *npz_row(char *const *ids, const size_t *rows, size_t rows_cap,
+		       const double *matrix, int dim, const char *id,
+		       int *out_dim)
 {
-	size_t i;
+	size_t mask = rows_cap - 1;
+	size_t h;
+	double *row;
 
 	*out_dim = 0;
 	if (!id)
 		return NULL;
-	for (i = 0; i < n_ids; i++) {
-		double *row;
+	h = id_hash(id) & mask;
+	while (rows[h]) {
+		size_t i = rows[h] - 1;
 
-		if (strcmp(ids[i], id) != 0)
+		if (strcmp(ids[i], id) != 0) {
+			h = (h + 1) & mask;
 			continue;
+		}
 		row = malloc((size_t)dim * sizeof(double));
 		if (!row)
 			return NULL;
@@ -2402,6 +2684,10 @@ int aik_engine_load(aik_engine *e, const char *path, char *err, size_t errlen)
 	size_t n_npz_ids = 0;
 	double *matrix = NULL;
 	int npz_dim = 0;
+	size_t *npz_rows = NULL;
+	size_t npz_rows_cap = 0;
+	struct id_index ix_new;
+	int dup_new = 0;
 	const aik_json *root;
 	const aik_json *jmem;
 	const aik_json *jregions;
@@ -2419,6 +2705,7 @@ int aik_engine_load(aik_engine *e, const char *path, char *err, size_t errlen)
 		return -1;
 	}
 	memset(&snap, 0, sizeof(snap));
+	memset(&ix_new, 0, sizeof(ix_new));
 	if (aik_snapshot_load(path, &snap, err, errlen) != 0)
 		return -1;
 	if (aik_snapshot_validate(&snap, err, errlen) != 0)
@@ -2464,7 +2751,7 @@ int aik_engine_load(aik_engine *e, const char *path, char *err, size_t errlen)
 		goto done;
 	}
 	if (load_npz(npz_path, root, &npz_ids, &n_npz_ids, &matrix, &npz_dim,
-		     err, errlen) != 0)
+		     &npz_rows, &npz_rows_cap, err, errlen) != 0)
 		goto done;
 	if (npz_dim != rnew.dim) {
 		set_err(err, errlen,
@@ -2496,7 +2783,7 @@ int aik_engine_load(aik_engine *e, const char *path, char *err, size_t errlen)
 		int emb_dim = 0;
 		aik_memory *m;
 
-		emb = npz_row(npz_ids, n_npz_ids, matrix, npz_dim, id,
+		emb = npz_row(npz_ids, npz_rows, npz_rows_cap, matrix, npz_dim, id,
 			      &emb_dim);
 		m = memory_from_json(e, item, emb, emb_dim, err, errlen);
 		if (!m)
@@ -2608,6 +2895,13 @@ int aik_engine_load(aik_engine *e, const char *path, char *err, size_t errlen)
 	if (!ret_new)
 		goto done;
 
+	/*
+	 * 提交前先把新记忆表的 id 索引建好（MEM-09）：这时还能按内存不足
+	 * 失败，提交之后就不行了。索引在下面提交块里换记忆表的那一处装上。
+	 */
+	if (id_index_build(&ix_new, mem_new, n_mem_new, &dup_new) != 0)
+		goto oom;
+
 	/* ---- 提交：此后不再失败（WAL 重放失败除外，见下） ---- */
 	engine_clear_memories(e);
 	engine_clear_edges(e);
@@ -2635,6 +2929,10 @@ int aik_engine_load(aik_engine *e, const char *path, char *err, size_t errlen)
 	e->n_mem = n_mem_new;
 	e->cap_mem = cap_mem_new;
 	mem_new = NULL;
+	/* engine_clear_memories 已释放旧索引、清掉 mem_dup_ids：这里换上新的 */
+	e->ix = ix_new;
+	memset(&ix_new, 0, sizeof(ix_new));
+	e->mem_dup_ids = dup_new;
 	e->edges = edges_new;
 	e->n_edges = n_edges_new;
 	e->cap_edges = cap_edges_new;
@@ -2716,11 +3014,14 @@ done:
 		free(npz_ids);
 	}
 	free(matrix);
+	free(npz_rows);
 	free(vecs);
 	free(npz_path);
 	free(dir);
 	resolved_free(&rnew);
 	aik_snapshot_free(&snap);
+	/* 没装上的新索引（提交前失败）；装上时已清零，这里是空操作 */
+	id_index_free(&ix_new);
 	return rc;
 }
 
@@ -3489,16 +3790,17 @@ static int engine_delete_impl(aik_engine *e, const char *id, char *err,
 	size_t i;
 	int rc = 0;
 
-	for (idx = 0; idx < e->n_mem; idx++) {
-		if (strcmp(e->mem[idx]->id, id) == 0)
-			break;
-	}
-	if (idx == e->n_mem)
+	idx = mem_index_find(e, id);
+	if (idx == SIZE_MAX)
 		return 1;
 	m = e->mem[idx];
+	/* 索引项要在 memmove 之前摘掉：那时表项与记忆表还是一致的 */
+	if (e->ix.cap != 0)
+		id_index_erase(&e->ix, e->mem, e->ix.pos[idx]);
 	memmove(&e->mem[idx], &e->mem[idx + 1],
 		(e->n_mem - idx - 1) * sizeof(*e->mem));
 	e->n_mem--;
+	mem_index_after_delete(e, idx, m->id);
 	/* 参考 _drop_memory：不在 memories 里 → _wal_deleted.add */
 	if (wal_deleted_add(e, m->id) != 0)
 		rc = -1;

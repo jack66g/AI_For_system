@@ -29,7 +29,7 @@ SME_LIB := ../smeconfig/libaiksmeconfig.a
 LIB := libaikengine.a
 OBJS := engine.o memory.o
 TESTS := tests/test_engine tests/test_dynamics tests/test_rebuild \
-	tests/test_wal_engine
+	tests/test_wal_engine tests/test_mem09
 
 all: $(LIB)
 
@@ -82,7 +82,14 @@ tests/test_wal_engine: tests/test_wal_engine.c $(LIB) $(SME_LIB) $(RETR_LIB) \
 	$(CC) $(CFLAGS) -o $@ tests/test_wal_engine.c $(LIB) $(SME_LIB) \
 		$(RETR_LIB) $(SPACE_LIB) $(STORE_LIB) $(LDLIBS)
 
+# MEM-09：记忆表 id 索引与装载路径的线性性（数据自合成，不需要对照向量）
+tests/test_mem09: tests/test_mem09.c $(LIB) $(SME_LIB) $(RETR_LIB) \
+	$(SPACE_LIB) $(STORE_LIB)
+	$(CC) $(CFLAGS) -o $@ tests/test_mem09.c $(LIB) $(SME_LIB) \
+		$(RETR_LIB) $(SPACE_LIB) $(STORE_LIB) $(LDLIBS)
+
 test: $(TESTS)
+	./tests/test_mem09
 	./tests/test_engine
 	./tests/test_dynamics
 	./tests/test_rebuild

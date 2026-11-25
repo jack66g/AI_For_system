@@ -87,10 +87,31 @@ static int json_is_num(const aik_json *v)
 /* ------------------------------------------------------------------ */
 /* 成员过滤：member_ids ∩ 向量 id（保持 JSON 顺序、去重）             */
 /* ------------------------------------------------------------------ */
+static size_t member_hash(const char *s)
+{
+	size_t h = (size_t)1469598103934665603ULL;
+
+	while (*s) {
+		h ^= (unsigned char)*s++;
+		h *= (size_t)1099511628211ULL;
+	}
+	return h;
+}
+
+/*
+ * 去重原先每条都与已收集的逐个比对，成员多的 Region 是平方级（MEM-09：
+ * 关掉区域演化时 8000 条落在一两个 Region 里，装载要多做约 1600 万次
+ * strcmp）。这里用一张开放寻址表 seen 记已收集的 id：存「members 的
+ * 下标 + 1」，线性探测，装填不超过一半。语义不变：保持 JSON 顺序，重复
+ * 的只留第一次出现的那条。
+ */
 static int collect_members(const aik_space *sp, const aik_json *arr,
 			   char ***out, size_t *n_out, char *err, size_t errlen)
 {
 	char **members = NULL;
+	size_t *seen = NULL;
+	size_t seen_cap = 16;
+	size_t total;
 	size_t n = 0;
 	size_t cap = 0;
 	size_t i;
@@ -104,10 +125,23 @@ static int collect_members(const aik_space *sp, const aik_json *arr,
 			"space_load: region member_ids is not an array");
 		return -1;
 	}
-	for (i = 0; i < aik_json_count(arr); i++) {
+	/* 最多收集 total 条：表容量一次定够 */
+	total = aik_json_count(arr);
+	while (seen_cap / 2 < total) {
+		if (seen_cap > SIZE_MAX / 2) {
+			set_err(err, errlen, "space_load: out of memory");
+			return -1;
+		}
+		seen_cap *= 2;
+	}
+	seen = calloc(seen_cap, sizeof(*seen));
+	if (!seen) {
+		set_err(err, errlen, "space_load: out of memory");
+		return -1;
+	}
+	for (i = 0; i < total; i++) {
 		const char *mid = aik_json_str(aik_json_at(arr, i));
-		size_t j;
-		int seen = 0;
+		size_t h;
 		char *copy;
 
 		if (!mid) {
@@ -117,13 +151,10 @@ static int collect_members(const aik_space *sp, const aik_json *arr,
 		}
 		if (!aik_space__has_vector(sp, mid))
 			continue;	/* 向量缺失（archived 等）→ 不是成员 */
-		for (j = 0; j < n; j++) {
-			if (strcmp(members[j], mid) == 0) {
-				seen = 1;
-				break;
-			}
-		}
-		if (seen)
+		h = member_hash(mid) & (seen_cap - 1);
+		while (seen[h] && strcmp(members[seen[h] - 1], mid) != 0)
+			h = (h + 1) & (seen_cap - 1);
+		if (seen[h])
 			continue;
 		if (n == cap) {
 			size_t next = cap ? cap * 2 : 8;
@@ -142,11 +173,14 @@ static int collect_members(const aik_space *sp, const aik_json *arr,
 			goto fail;
 		}
 		members[n++] = copy;
+		seen[h] = n;
 	}
+	free(seen);
 	*out = members;
 	*n_out = n;
 	return 0;
 fail:
+	free(seen);
 	free_member_array(members, n);
 	return -1;
 }
