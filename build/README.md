@@ -110,6 +110,12 @@
   python3 build/third_party_lock.py --check --root <出厂树> --repo <仓根>
   ```
   说明与 DEC-03 的迁移方案见 `build/THIRD-PARTY-LOCKS.md`。
+- **可复现构建的对拍**（OPS-04）：两个检出各编一遍后逐件比较，判定是逐字节相同、只有非装载节不同，
+  还是装载内容不同（只读）：
+  ```bash
+  python3 build/build_repro_compare.py --a <检出A> --b <检出B> --extra agent/ai/aikime/aik-ime
+  ```
+  差异的原因、最小标志集与放行口径的备选见 `docs/BUILD-REPRODUCIBILITY.md`。
 
 ---
 
