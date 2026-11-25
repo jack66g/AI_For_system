@@ -658,6 +658,8 @@ static const struct {
 	{ "按任意键退出", "Press any key to exit" },
 	/* ---- P-60/D7（/su：凭据读不出的诚实文案；手工追加，2026-11-24） ---- */
 	{ "登录凭据不可读，无法验证 root 密码——请联系管理员", "Login credentials unreadable, cannot verify the root password -- contact your administrator" },
+	/* ---- CON-01（看门狗判据分面：慢消费文案；手工追加，2026-11-25） ---- */
+	{ "occ-tui: 输出慢消费：%dms 内未排完本帧（对端仍在读，不判楔死）——放弃本帧并退出重启\n", "occ-tui: output slow consumer: frame not drained within %dms (peer still reading, not a wedge) -- drop frame, exit and restart\n" },
 };
 
 #endif /* _TUI_LANG_TAB_H */

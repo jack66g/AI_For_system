@@ -1587,15 +1587,12 @@ static int tv_render(tui_view *v, uint64_t now)
 /* ---- 主循环 ---- */
 
 /* P-41/P-44：输出致命（flush -2/-1 或心跳探针 -2/-1）的人话日志行
- * （fbterm 链上 stderr 落 aik-console.err）——wd 行带触发时限毫秒值 */
+ * （fbterm 链上 stderr 落 aik-console.err）——wd 行带触发时限毫秒值。
+ * CON-01：楔死 / 慢消费分面与明细行由 tui_sink_fatal_log 统一落
+ * （与登录门同一格式） */
 static void tv_sink_fatal_msg(const tui_renderer *ren, int frc)
 {
-	if (frc == -2)
-		fprintf(stderr,
-			L_("occ-tui: 输出看门狗 %dms 无消费（fbterm 楔死？）——退出重启\n"),
-			ren->sink.wd_ms);
-	else
-		fputs(L_("occ-tui: 输出 IO 错误（fbterm/pty 消亡？）——退出重启\n"), stderr);
+	tui_sink_fatal_log(&ren->sink, frc);
 }
 
 int tui_view_run(tui_view *v)

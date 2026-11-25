@@ -122,6 +122,14 @@ typedef void (*tui_sink_fn)(void *ctx, const char *data, size_t len);
  * 进程退出自愈），防失控内存。 */
 #define TUI_SINK_BUF_MAX (512 * 1024)
 
+/* 输出看门狗的两个触发面（CON-01 判据分面，tui_sink.wd_kind 取值）：
+ *   无进展=距最近一次成功写出满 wd_ms——终端楔死；
+ *   慢消费=一帧仍在写出，但总耗时满帧硬上限——涓流对端。
+ * 帧硬上限 = 无进展时限 × TUI_SINK_FRAME_CAP_X（缺省 15000×40=600 s）。 */
+#define TUI_WD_NO_PROGRESS	0
+#define TUI_WD_SLOW_PROGRESS	1
+#define TUI_SINK_FRAME_CAP_X	40
+
 typedef struct {
 	tui_sink_fn fn;
 	void *ctx;
@@ -131,8 +139,16 @@ typedef struct {
 	int buf_mode;
 	int fd;			/* 缓冲模式的目标 fd */
 	int fd_flags_saved;	/* init_fd_buf 前原 flags（set_blocking 还原） */
-	int wd_ms;		/* drain 总时限；0=禁用（无限等=旧直写语义） */
+	int wd_ms;		/* 无进展时限（CON-01）：距最近一次成功写出满
+				 * 此值判楔死；0=禁用（无限等=旧直写语义） */
 	int wd_fired;		/* 看门狗已触发（粘性：后续 drain 立返 -2） */
+	int wd_cap_ms;		/* 帧硬上限=wd_ms×TUI_SINK_FRAME_CAP_X；
+				 * wd_ms=0 时同为 0（禁用） */
+	int wd_kind;		/* 触发面（wd_fired=1 时有效）：TUI_WD_* */
+	size_t wd_written;	/* 触发时本帧已成功写出的字节数 */
+	size_t wd_total;	/* 触发时本帧总字节数 */
+	unsigned wd_idle_ms;	/* 触发时距最近一次成功写出的毫秒数 */
+	unsigned wd_elapsed_ms;	/* 触发时本帧已耗时（毫秒） */
 	int ovf;		/* 追加超硬上限/OOM（粘性；drain 按消费失败 -1） */
 	char *buf;
 	size_t blen, bcap;	/* 已积字节数/缓冲容量 */
@@ -143,21 +159,39 @@ typedef struct {
 void tui_sink_init_fd(tui_sink *s, int fd);	/* write(2)，EINTR/短写重试 */
 /*
  * P-41/P-44：fd 缓冲汇——fd 置 O_NONBLOCK（保存原 flags），缓冲 64KB 起
- * 可增长（硬上限 TUI_SINK_BUF_MAX）。看门狗时限取 env OCC_TUI_WD_MS
- * （缺省 15000；0=禁用）。成功 0；fd 坏/分配失败 -1（已回滚零残留）。
+ * 可增长（硬上限 TUI_SINK_BUF_MAX）。看门狗无进展时限取 env
+ * OCC_TUI_WD_MS（缺省 15000；0=禁用，帧硬上限随之禁用）；帧硬上限
+ * = 该值 × TUI_SINK_FRAME_CAP_X。成功 0；fd 坏/分配失败 -1（已回滚
+ * 零残留）。
  * 注意：ctx 自指本结构——经 tui_renderer_create 值传入后由其修正指向
  * renderer 自家副本（权威副本唯一：view 的 term.bsink 也应指它）。
  */
 int tui_sink_init_fd_buf(tui_sink *s, int fd);
 /*
- * 排空缓冲：poll(POLLOUT, ≤200ms 片)+write 循环，总时限 wd_ms（每次
- * poll 前核对已耗累计；wd_ms=0 则无限等=旧直写语义）。
+ * 排空缓冲：poll(POLLOUT, ≤200ms 片)+write 循环。每次 poll 前核对
+ * 两个时限（CON-01 判据分面；poll 片取两者剩余的较小值）：
+ *   无进展时限 wd_ms——计时起点是最近一次成功写出（帧开始时视作
+ *     起点成功），每次成功写出都重新起算。慢而持续读取的对端不会
+ *     触发它。wd_ms=0 禁用=无限等（旧直写语义）；
+ *   帧硬上限 wd_cap_ms——一帧从开始算起的总耗时上限，防涓流对端把
+ *     进程无限期挂在一次排空里。只在仍在写出时才可能先于无进展
+ *     时限触发。
  *   0=排空成功（stats_drains++/stats_writes 累加实际 write 次数）；
- *  -2=看门狗超时（wd_fired=1 粘性；丢弃未排空缓冲——楔死终端上保序
- *      无意义，重启后 need_clear 全量重同步）；
+ *  -2=看门狗触发（两面同码；wd_fired=1 粘性——后续 drain 立返 -2
+ *      且不改写触发明细；wd_kind 记是哪一面，wd_written/wd_total/
+ *      wd_idle_ms/wd_elapsed_ms 记帧时限与近期写进展，供诊断；
+ *      丢弃未排空缓冲——楔死终端上保序无意义，重启后 need_clear
+ *      全量重同步）；
  *  -1=EPIPE/EBADF/EIO 等 IO 错或超缓冲硬上限（消费端已死，同样丢缓冲）。
  */
 int tui_sink_drain(tui_sink *s);
+/*
+ * 致命日志（登录门与会话界面的输出致命收口共用）：-1=IO 错行；
+ * -2=按 wd_kind 落楔死行或慢消费行，其后一行 ASCII 键值明细
+ * （kind / idle_ms / elapsed_ms / written/total），不随语档变。
+ * 楔死行与 IO 错行沿用 P-41/P-44 原文，字节不变。
+ */
+void tui_sink_fatal_log(const tui_sink *s, int frc);
 /* 还原 init_fd_buf 保存的 fd flags（幂等；term_leave 与 /shell fork 前
  * 调——bash 继承非阻塞 tty 会读异常） */
 void tui_sink_set_blocking(tui_sink *s);
@@ -216,8 +250,10 @@ int tui_renderer_flush(tui_renderer *r, int cur_row, int cur_col);
  * 都会错色，直到某次全量复位才对齐；重放 3~30 字节让终端状态与
  * 跟踪完全一致，帧间任何属性段渲染正确。
  *
- * 串口径：56KB@115200≈4.8s/拍 < wd 缺省 15s——drain 的 poll 等它
- * 排完（POLLOUT 随 uart 排空恢复），勿把 wd 配小于排空时间。
+ * 串口径：56KB@115200≈4.8s/拍——drain 的 poll 等它排完（POLLOUT 随
+ * uart 排空恢复）。CON-01 起看门狗按无进展计时：uart 持续排空就不
+ * 触发，排空时间不再受帧总时限约束（旧注「勿把 wd 配小于排空时间」
+ * 的坑随之消解）。
  * 返回 drain 结果（0/-1/-2）；wd/ovf 粘性时不再发字节、如实返回；
  * 直写模式无看门狗（旧语义）直写返 0。bulk 块进程内生成一次复用。
  */

@@ -19,8 +19,12 @@
  * （全屏重绘 2500+ 次 write(2)/帧）最终把 64KB pty 缓冲填满后永久
  * 阻塞——冻结且无自愈。改为：一帧字节全部积进 sink 缓冲、flush 尾一
  * 次 drain（消费端健康时一次 write(2) 过整帧；碎片饲喂面同步收敛）；
- * drain 带 wd_ms 总时限，超时即丢弃缓冲返回 -2——调用方（tui_view/
+ * drain 带输出看门狗，触发即丢弃缓冲返回 -2——调用方（tui_view/
  * tui_gate）以退出码 72 自退，aik-console v7 循环 2s 重启整链自愈。
+ * CON-01：看门狗判据分两面——无进展时限（距最近一次成功写出满
+ * wd_ms=终端楔死）与帧硬上限（一帧总耗时满 wd_cap_ms=慢消费/涓流
+ * 对端）。旧判据是帧总时限：对端慢而持续地读也会满 wd_ms 即被当成
+ * 楔死杀掉。
  */
 #ifndef _DEFAULT_SOURCE
 #define _DEFAULT_SOURCE 1
@@ -529,8 +533,9 @@ int tui_sink_init_fd_buf(tui_sink *s, int fd)
 		return -1;
 	}
 	s->fd_flags_saved = fl;
-	/* 看门狗时限：env OCC_TUI_WD_MS（缺省 15000，0=禁用=旧直写无限等
-	 * 语义）；负数/超大值视同缺省（防误配把自愈变成秒级抖动） */
+	/* 看门狗无进展时限：env OCC_TUI_WD_MS（缺省 15000，0=禁用=旧直写
+	 * 无限等语义）；负数/超大值视同缺省（防误配把自愈变成秒级抖动）。
+	 * 帧硬上限随之为该值 × TUI_SINK_FRAME_CAP_X（缺省 600 s）；0 同禁 */
 	s->wd_ms = 15000;
 	e = getenv("OCC_TUI_WD_MS");
 	if (e && e[0]) {
@@ -539,14 +544,30 @@ int tui_sink_init_fd_buf(tui_sink *s, int fd)
 		if (v >= 0 && v <= 600000)
 			s->wd_ms = (int)v;
 	}
+	s->wd_cap_ms = s->wd_ms > 0 ?
+		       s->wd_ms * TUI_SINK_FRAME_CAP_X : 0;
 	return 0;
+}
+
+/* 看门狗触发：粘性位置位并记下是哪一面与当时的进展明细（调用方
+ * tui_sink_fatal_log 据此落行；粘性后后续 drain 立返 -2 不再改写） */
+static void sink_wd_fire(tui_sink *s, size_t off, uint64_t idle,
+			 uint64_t gone, int kind)
+{
+	s->wd_fired = 1;
+	s->wd_kind = kind;
+	s->wd_written = off;
+	s->wd_total = s->blen;
+	s->wd_idle_ms = (unsigned)idle;
+	s->wd_elapsed_ms = (unsigned)gone;
+	s->blen = 0;		/* 丢弃：楔死终端上保序无意义 */
 }
 
 int tui_sink_drain(tui_sink *s)
 {
 	size_t off = 0;
 	long nw = 0;
-	uint64_t t0;
+	uint64_t t0, tprog;
 
 	if (!s || !s->buf_mode)
 		return 0;
@@ -557,12 +578,17 @@ int tui_sink_drain(tui_sink *s)
 	if (s->wd_fired)
 		return -2;		/* 粘性：楔死后不再等（含 leave 路径） */
 	t0 = sink_now_ms();
+	tprog = t0;			/* 无进展计时起点：帧开始=尚无成功写出 */
 	while (off < s->blen) {
 		ssize_t w = write(s->fd, s->buf + off, s->blen - off);
 
 		if (w > 0) {
 			off += (size_t)w;
 			nw++;
+			/* CON-01：成功写出=进展，无进展计时从这里重新起算。
+			 * 旧判据只推进长度、不重置起点（=帧总时限），对端
+			 * 每 50ms 读一次也会在 wd_ms 被误判楔死 */
+			tprog = sink_now_ms();
 			continue;
 		}
 		if (w < 0) {
@@ -579,20 +605,35 @@ int tui_sink_drain(tui_sink *s)
 			struct pollfd pfd;
 			int slice = 200;	/* poll 片上限 */
 
-			/* 每次 poll 前核对已耗累计：总时限 wd_ms（0=禁用
-			 * →无限等=旧直写语义） */
+			/* 每次 poll 前核对两个时限（0=禁用→无限等=旧直写
+			 * 语义），poll 片取两者剩余的较小值：
+			 *   无进展——距最近一次成功写出满 wd_ms=终端楔死；
+			 *   帧硬上限——本帧已耗时满 wd_cap_ms=慢消费。
+			 * 无进展先判：涓流对端彻底停读时仍应记为楔死。 */
 			if (s->wd_ms > 0) {
-				uint64_t gone = sink_now_ms() - t0;
+				uint64_t now = sink_now_ms();
+				uint64_t idle = now - tprog;
+				uint64_t gone = now - t0;
 
-				if (gone >= (uint64_t)s->wd_ms) {
-					s->wd_fired = 1;
-					s->blen = 0;	/* 丢弃：楔死终端上
-							 * 保序无意义 */
+				if (idle >= (uint64_t)s->wd_ms) {
+					sink_wd_fire(s, off, idle, gone,
+						     TUI_WD_NO_PROGRESS);
 					return -2;
 				}
-				if ((uint64_t)s->wd_ms - gone <
-				    (uint64_t)slice)
-					slice = (int)(s->wd_ms - gone);
+				slice = (int)((uint64_t)s->wd_ms - idle);
+				if (s->wd_cap_ms > 0) {
+					if (gone >= (uint64_t)s->wd_cap_ms) {
+						sink_wd_fire(s, off, idle, gone,
+							     TUI_WD_SLOW_PROGRESS);
+						return -2;
+					}
+					if ((uint64_t)s->wd_cap_ms - gone <
+					    (uint64_t)slice)
+						slice = (int)((uint64_t)s->wd_cap_ms -
+							      gone);
+				}
+				if (slice > 200)
+					slice = 200;
 			}
 			pfd.fd = s->fd;
 			pfd.events = POLLOUT;
@@ -607,6 +648,33 @@ int tui_sink_drain(tui_sink *s)
 	s->stats_drains++;
 	s->stats_writes += nw;
 	return 0;
+}
+
+void tui_sink_fatal_log(const tui_sink *s, int frc)
+{
+	if (frc != -2) {
+		fputs(L_("occ-tui: 输出 IO 错误（fbterm/pty 消亡？）——退出重启\n"),
+		      stderr);
+		return;
+	}
+	if (s && s->wd_kind == TUI_WD_SLOW_PROGRESS) {
+		fprintf(stderr,
+			L_("occ-tui: 输出慢消费：%dms 内未排完本帧（对端仍在读，不判楔死）——放弃本帧并退出重启\n"),
+			s->wd_cap_ms);
+	} else {
+		fprintf(stderr,
+			L_("occ-tui: 输出看门狗 %dms 无消费（fbterm 楔死？）——退出重启\n"),
+			s ? s->wd_ms : 0);
+	}
+	/* 明细行：不随语档变、键值对。帧时限面（elapsed_ms）与近期写进展
+	 * （idle_ms、written/total）分开记——两条人话行之外的判定依据 */
+	if (s)
+		fprintf(stderr,
+			"occ-tui: output-watchdog kind=%s idle_ms=%u elapsed_ms=%u written=%zu/%zu\n",
+			s->wd_kind == TUI_WD_SLOW_PROGRESS ?
+			"slow-progress" : "no-progress",
+			s->wd_idle_ms, s->wd_elapsed_ms, s->wd_written,
+			s->wd_total);
 }
 
 void tui_sink_set_blocking(tui_sink *s)

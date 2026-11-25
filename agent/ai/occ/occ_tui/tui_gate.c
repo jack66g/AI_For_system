@@ -808,12 +808,9 @@ static void gate_sink_fatal(tui_renderer *ren, int frc)
 	 * 再碰非阻塞描述） */
 	tui_sink_drain(&ren->sink);
 	tui_sink_set_blocking(&ren->sink);
-	if (frc == -2)
-		fprintf(stderr,
-			L_("occ-tui: 输出看门狗 %dms 无消费（fbterm 楔死？）——退出重启\n"),
-			ren->sink.wd_ms);
-	else
-		fputs(L_("occ-tui: 输出 IO 错误（fbterm/pty 消亡？）——退出重启\n"), stderr);
+	/* CON-01：日志行由共用函数按触发面落（楔死 / 慢消费 + 明细行）。
+	 * wd 已触发时上面的 drain 粘性立返，不改写触发明细 */
+	tui_sink_fatal_log(&ren->sink, frc);
 	tui_renderer_destroy(ren);
 	/* P-41/P-44d：exit 前击毙楔死的 fbterm 父进程（单点、恰一次；
 	 * 时机取舍同 tui_view_run 收口——人话行已落 stderr 文件） */
