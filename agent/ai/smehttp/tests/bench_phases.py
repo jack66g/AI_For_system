@@ -69,8 +69,11 @@ aikd 生成）。每档逐条 JSON 的 SHA-256 记在报告里。
 --------
 守护进程 VmRSS 超过 --rss-limit-mib（缺省 4096）即杀掉并把该遍记为失败，
 更大的规模点不再跑；工作目录所在文件系统可用空间低于 --min-free-gib
-（缺省 15）即整体停止。守护进程只绑 127.0.0.1 的临时端口（--port-base 起
-的区间内先试绑），数据目录在工作目录里，用完即删（--keep 保留）。
+（缺省 15）即整体停止。查找相位另有 50ms 一次的看门狗：实测查找每次
+查询的临时内存随库的大小线性增长（约每条 60 KiB），单次请求内部就可能
+吃掉数 GiB。--search-max-n 可让超过它的规模点不跑查找（记入「未跑」，
+不算失败）。守护进程只绑 127.0.0.1 的临时端口（--port-base 起的区间内
+先试绑），数据目录在工作目录里，用完即删（--keep 保留）。
 SME_* / AIKD_DATA_DIR / LD_PRELOAD 不传给守护进程。
 
 用法
@@ -740,7 +743,7 @@ class Bench:
                 "host": host,
                 "loadavg_start": host.get("loadavg"),
             },
-            "data": {}, "sizes": [], "skipped": [],
+            "data": {}, "sizes": [], "skipped": [], "not_run": [],
             "import": {}, "import_ckpt": {}, "cold": {}, "search": {},
             "save": {}, "fits": {},
         }
@@ -924,9 +927,11 @@ class Bench:
         if in_place:
             data = src
         else:
+            # 先删源目录的 wal.jsonl 再拷：它是上一遍落在源目录的，不属于
+            # 这份检查点，不该被带进拷贝
+            self.drop_wal(src)
             data = os.path.join(run, "data")
             shutil.copytree(src, data)
-            self.drop_wal(src)
         cfg = os.path.join(run, "sme.config.json")
         self.write_config(cfg, os.path.join(data, "engine.json"), True, True,
                           os.path.join(data, "wal.jsonl"), every)
@@ -1125,31 +1130,45 @@ class Bench:
                     dirs.append(out["run_dir"])
                 self.res["import"][str(n)] = reps
             if want & {"import_ckpt", "cold", "search", "save"}:
-                for r in range(self.a.reps):
-                    out = self.run_import(n, True, NO_CKPT_EVERY)
-                    ckpt_reps.append(out)
-                    keep.append(out["run_dir"])
+                # 一份内嵌 100000 的检查点：cold / search / 基线各遍共用
+                out = self.run_import(n, True, NO_CKPT_EVERY)
+                ckpt_reps.append(out)
+                keep.append(out["run_dir"])
             if want & {"cold", "search", "save"}:
+                do_search = "search" in phases
+                if "search" in phases and self.a.search_max_n and \
+                        n > self.a.search_max_n:
+                    do_search = False
+                    why = ("查找未跑：N 超过 --search-max-n=%d（实测查找每次"
+                           "查询的临时内存随 N 线性增长，约每条 60 KiB）"
+                           % self.a.search_max_n)
+                    self.res["not_run"].append({"n": n, "why": why})
+                    self.log("n=%d %s" % (n, why))
                 reps_c, reps_s = [], []
                 for r in range(self.a.reps):
-                    base = self.run_restart(n, ckpt_reps[r]["data_dir"],
+                    # 上一遍不存盘的单条写会在检查点目录里留下 WAL 记录；
+                    # 每遍都要从 N 条的检查点出发，所以先清掉
+                    self.drop_wal(ckpt_reps[0]["data_dir"])
+                    base = self.run_restart(n, ckpt_reps[0]["data_dir"],
                                             in_place=True,
-                                            with_search="search" in phases,
+                                            with_search=do_search,
                                             with_add="save" in phases,
                                             expect_ckpt=False)
                     bases.append(base)
                     dirs.append(base["run_dir"])
                     if "cold" in phases:
                         reps_c.append(base["cold"])
-                    if "search" in phases:
+                    if do_search:
                         reps_s.append(base["search"])
                 if reps_c:
                     self.res["cold"][str(n)] = reps_c
                 if reps_s:
                     self.res["search"][str(n)] = reps_s
             if "save" in phases:
+                # 另一份内嵌 1 的检查点给存盘相位；它的导入数据同样计入
                 build_y = self.run_import(n, True, 1)
                 keep.append(build_y["run_dir"])
+                ckpt_reps.append(build_y)
                 reps_v = []
                 for r in range(self.a.reps):
                     full = self.run_restart(n, build_y["data_dir"],
@@ -1160,8 +1179,7 @@ class Bench:
                     reps_v.append(self.save_rep(bases[r], full))
                 self.res["save"][str(n)] = reps_v
             if "import_ckpt" in phases and ckpt_reps:
-                self.res["import_ckpt"][str(n)] = ckpt_reps + (
-                    [build_y] if build_y else [])
+                self.res["import_ckpt"][str(n)] = ckpt_reps
             self.res["sizes"].append(n)
         except RssLimit as exc:
             self.failed = True
@@ -1532,6 +1550,12 @@ def render_report(res, phases):
         L.append("N=100,000 冷读中位 %s → **%s**"
                  % (fmt_s(m), "达到" if m < 5 else "未达到"))
 
+    if res["not_run"]:
+        L.append("")
+        L.append("## 主动未跑（不算失败）")
+        L.append("")
+        for s in res["not_run"]:
+            L.append("- n=%s：%s" % (fmt_n(s.get("n")), s["why"]))
     if res["skipped"]:
         L.append("")
         L.append("## 失败 / 跳过")
@@ -1603,6 +1627,8 @@ def main(argv=None):
     ap.add_argument("--json", default="", help="结果 JSON 落盘路径")
     ap.add_argument("--no-shim", action="store_true",
                     help="不用 LD_PRELOAD 垫片（不做分段）")
+    ap.add_argument("--search-max-n", type=int, default=0,
+                    help="超过此条数的规模点不跑查找（0=不设上限）")
     ap.add_argument("--rss-limit-mib", type=float, default=4096,
                     help="守护进程 VmRSS 护栏（MiB）")
     ap.add_argument("--min-free-gib", type=float, default=15,
