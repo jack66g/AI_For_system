@@ -1,0 +1,188 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+#define _POSIX_C_SOURCE 200809L
+#include "surface.h"
+
+#include <limits.h>
+#include <png.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <wchar.h>
+
+int surface_open(struct surface *s, int width, int height,
+		 const char *font, long face_index)
+{
+	*s = (struct surface){ .width = width, .height = height };
+	s->rgb = malloc((size_t)width * height * 3);
+	if (!s->rgb || FT_Init_FreeType(&s->fonts) ||
+	    FT_New_Face(s->fonts, font, face_index, &s->face) ||
+	    FT_Select_Charmap(s->face, FT_ENCODING_UNICODE)) {
+		surface_close(s);
+		return -1;
+	}
+	return 0;
+}
+
+void surface_close(struct surface *s)
+{
+	if (s->face)
+		FT_Done_Face(s->face);
+	if (s->fonts)
+		FT_Done_FreeType(s->fonts);
+	free(s->rgb);
+	*s = (struct surface){0};
+}
+
+void box(struct surface *s, int x, int y, int width, int height,
+	 int radius, uint32_t rgb)
+{
+	int left = x < 0 ? 0 : x;
+	int top = y < 0 ? 0 : y;
+	int right = x + width < s->width ? x + width : s->width;
+	int bottom = y + height < s->height ? y + height : s->height;
+
+	for (int py = top; py < bottom; ++py) {
+		int dy = py < y + radius ? y + radius - py :
+			 py >= y + height - radius ? py - (y + height - radius - 1) : 0;
+
+		for (int px = left; px < right; ++px) {
+			int dx = px < x + radius ? x + radius - px :
+				 px >= x + width - radius ? px - (x + width - radius - 1) : 0;
+			unsigned char *out = s->rgb + 3 * ((size_t)py * s->width + px);
+
+			if (dx * dx + dy * dy > radius * radius)
+				continue;
+			out[0] = (unsigned char)(rgb >> 16);
+			out[1] = (unsigned char)(rgb >> 8);
+			out[2] = (unsigned char)rgb;
+		}
+	}
+}
+
+static void blend_glyph(struct surface *s, int x, int baseline, uint32_t rgb)
+{
+	FT_GlyphSlot slot = s->face->glyph;
+	const FT_Bitmap *bm = &slot->bitmap;
+	int left = x + slot->bitmap_left;
+	int top = baseline - slot->bitmap_top;
+	const unsigned char fg[] = { (unsigned char)(rgb >> 16),
+				    (unsigned char)(rgb >> 8), (unsigned char)rgb };
+
+	if (bm->pixel_mode != FT_PIXEL_MODE_GRAY)
+		return;
+	for (unsigned row = 0; row < bm->rows; ++row) {
+		int py = top + (int)row;
+		const unsigned char *alpha = bm->pitch >= 0 ?
+			bm->buffer + (size_t)row * bm->pitch :
+			bm->buffer + (size_t)(bm->rows - 1 - row) * (size_t)-bm->pitch;
+
+		if (py < 0 || py >= s->height)
+			continue;
+		for (unsigned col = 0; col < bm->width; ++col) {
+			int px = left + (int)col;
+			unsigned int coverage = alpha[col];
+			unsigned char *out;
+
+			if (px < 0 || px >= s->width || !coverage)
+				continue;
+			out = s->rgb + 3 * ((size_t)py * s->width + px);
+			for (size_t channel = 0; channel < 3; ++channel)
+				out[channel] = (unsigned char)((fg[channel] * coverage +
+					out[channel] * (255 - coverage) + 127) / 255);
+		}
+	}
+}
+
+void label(struct surface *s, int x, int y, int width, int size,
+	   int lines, uint32_t color, const char *value)
+{
+	mbstate_t state = {0};
+	const char *cursor = value;
+	size_t remaining = strlen(value);
+	int pen = x, line = 1, baseline = y + size;
+
+	if (FT_Set_Pixel_Sizes(s->face, 0, (FT_UInt)size))
+		return;
+	while (remaining) {
+		wchar_t rune;
+		size_t n = mbrtowc(&rune, cursor, remaining, &state);
+		int advance;
+
+		if (!n || n == (size_t)-1 || n == (size_t)-2) {
+			n = 1;
+			rune = L'?';
+			state = (mbstate_t){0};
+		}
+		cursor += n;
+		remaining -= n;
+		if (rune == L'\n' && line < lines) {
+			++line;
+			pen = x;
+			baseline += size + 7;
+			continue;
+		}
+		if (rune < 0x20 || (rune >= 0x7f && rune <= 0x9f) ||
+		    (rune >= 0x2028 && rune <= 0x202e) ||
+		    (rune >= 0x2066 && rune <= 0x2069))
+			rune = L' ';
+		if (FT_Load_Char(s->face, (FT_ULong)rune, FT_LOAD_RENDER))
+			continue;
+		advance = (int)(s->face->glyph->advance.x >> 6);
+		int reserve = line == lines && remaining ? size : 0;
+
+		if (pen + advance + reserve > x + width) {
+			if (line == lines) {
+				if (!FT_Load_Char(s->face, 0x2026, FT_LOAD_RENDER))
+					blend_glyph(s, pen, baseline, color);
+				return;
+			}
+			++line;
+			pen = x;
+			baseline += size + 7;
+			if (advance + (line == lines && remaining ? size : 0) > width) {
+				if (!FT_Load_Char(s->face, 0x2026, FT_LOAD_RENDER))
+					blend_glyph(s, pen, baseline, color);
+				return;
+			}
+		}
+		blend_glyph(s, pen, baseline, color);
+		pen += advance;
+	}
+}
+
+int surface_publish(const struct surface *s, const char *path)
+{
+	char temporary[PATH_MAX];
+	png_image image = {0};
+	int written = snprintf(temporary, sizeof(temporary), "%s.XXXXXX", path);
+	int ok, fd;
+	FILE *out;
+
+	if (written < 0 || (size_t)written >= sizeof(temporary))
+		return -1;
+	fd = mkstemp(temporary);
+	if (fd < 0)
+		return -1;
+	out = fdopen(fd, "wb");
+	if (!out) {
+		close(fd);
+		unlink(temporary);
+		return -1;
+	}
+
+	image.version = PNG_IMAGE_VERSION;
+	image.width = (png_uint_32)s->width;
+	image.height = (png_uint_32)s->height;
+	image.format = PNG_FORMAT_RGB;
+	ok = png_image_write_to_stdio(&image, out, 0, s->rgb, 0, NULL);
+	if (!ok)
+		fprintf(stderr, "PNG: %s\n", image.message);
+	png_image_free(&image);
+	if (fclose(out))
+		ok = 0;
+	if (ok && rename(temporary, path) == 0)
+		return 0;
+	unlink(temporary);
+	return -1;
+}

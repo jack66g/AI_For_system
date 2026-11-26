@@ -22,7 +22,7 @@ sqlite := ../store/libsqlite3.a
 .PHONY: all test test-systemd
 all: $(preview) $(bridge)
 
-$(preview): watch.c $(wire) wire.h $(json_header)
+$(preview): watch.c $(wire) wire.h observer.h $(json_header)
 	mkdir -p "$(BUILD_DIR)"
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) watch.c $(wire) $(LDLIBS) -lm -o "$@"
 

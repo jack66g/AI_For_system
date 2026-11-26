@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""Exercise the same socket and C render path that the graphical shell uses."""
+from pathlib import Path
+import os
+import select
+import socket
+import sqlite3
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+
+PREVIEW, BRIDGE, FIXTURE, FONT = [Path(value).resolve() for value in sys.argv[1:5]]
+FACE = sys.argv[5]
+PNG_HEADER = b"\x89PNG\r\n\x1a\n"
+
+
+def read_until(process, output, target, start=0):
+    wanted = target.encode("utf-8")
+    end = time.monotonic() + 8
+    while True:
+        found = output.find(wanted, start)
+        if found >= 0:
+            return found + len(wanted)
+        ready, _, _ = select.select([process.stdout], [], [], max(0, end - time.monotonic()))
+        if not ready:
+            raise TimeoutError(f"Missing {target!r}\n{output.decode('utf-8', 'replace')}")
+        chunk = os.read(process.stdout.fileno(), 8192)
+        if not chunk:
+            raise RuntimeError(f"Preview exited while waiting for {target!r}")
+        output.extend(chunk)
+
+
+def read_frame(path):
+    frame = path.read_bytes()
+    assert frame.startswith(PNG_HEADER)
+    assert frame[12:16] == b"IHDR"
+    assert struct.unpack(">II", frame[16:24]) == (1440, 900)
+    assert frame[24:26] == b"\x08\x02"  # 8-bit RGB
+    return frame
+
+
+def stop(child):
+    if child and child.poll() is None:
+        child.kill()
+        child.communicate(timeout=4)
+
+
+def run(root):
+    database = root / "sessions.db"
+    home = root / "home"
+    home.mkdir(mode=0o700)
+    env = {**os.environ, "HOME": str(home)}
+
+    def fixture(command, *args):
+        return subprocess.check_output((FIXTURE, command, database, *args),
+                                       text=True, encoding="utf-8", env=env).strip()
+
+    session = fixture("create")
+    with sqlite3.connect(database) as writer:
+        writer.execute("UPDATE occ_session SET title=? WHERE id=?",
+                       ("AI 操作台布局讨论", session))
+    messages = (
+        ("user", "启用图形桌面后，我想直接继续原来的会话。"),
+        ("answer", "会话继续保存在 AIKernel 核心，操作台会读取同一个会话。"),
+        ("user", "旧消息也能从操作台里翻回来吗？"),
+        ("answer", "可以按页看历史，同时保留对当前状态的观察。"),
+        ("user", "我想在右侧一起看到会话状态和 Agent 进度。"),
+        ("answer", "右侧显示实时状态，左边列出任务。你在翻历史时，状态仍会更新。"),
+        ("user", "图形桌面按需启用，原来的文字控制台保留。"),
+        ("answer", "已记录。接下来先验收只读操作台，再接入可编辑画布。"),
+    )
+    for role, text in messages:
+        fixture(role, session, text)
+    live = fixture("task", session, "绘制操作台布局")
+    done = fixture("task", session, "校验会话历史分页")
+    fixture("dispatch", done)
+    fixture("review", done)
+    fixture("done", done)
+    fixture("task", session, "验证组件卸载回退")
+
+    endpoint = root / "observe.sock"
+    screen = root / "screen.png"
+    master, slave = os.openpty()
+    preview = bridge = peer = None
+    output = bytearray()
+    frames = {}
+    try:
+        with socket.socket(socket.AF_UNIX) as listener:
+            listener.bind(str(endpoint))
+            listener.listen(1)
+            listener.settimeout(4)
+            preview = subprocess.Popen(
+                (PREVIEW, screen, FONT, FACE, endpoint, session), stdin=slave,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
+            )
+            peer, _ = listener.accept()
+            bridge = subprocess.Popen((BRIDGE, database), stdin=peer,
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                      env=env)
+        os.close(slave)
+        slave = -1
+
+        mark = read_until(preview, output, "Recent messages (4)")
+        mark = read_until(preview, output, "Graphical frame ready.", mark)
+        assert "启用图形桌面后".encode() not in output[:mark]
+        frames["01-recent.png"] = read_frame(screen)
+        output.extend("操作 > P + 回车\n".encode())
+        os.write(master, b"p\r")
+        mark = read_until(preview, output, "Older messages (4)", mark)
+        mark = read_until(preview, output, "Graphical frame ready.", mark)
+        assert "启用图形桌面后".encode() in output
+        frames["02-older.png"] = read_frame(screen)
+
+        output.extend("台架 > 会话开始运行，任务派发\n".encode())
+        fixture("running", session)
+        mark = read_until(preview, output, "Session status: running", mark)
+        mark = read_until(preview, output, "Graphical frame ready.", mark)
+        fixture("dispatch", live)
+        mark = read_until(preview, output, "Agent task: dispatched", mark)
+        mark = read_until(preview, output, "Graphical frame ready.", mark)
+        frames["03-live.png"] = read_frame(screen)
+
+        fixture("user", session, "先验收这一版的会话和状态，再做画布。")
+        output.extend("操作 > R + 回车\n".encode())
+        os.write(master, b"r\r")
+        mark = read_until(preview, output, "先验收这一版的会话和状态", mark)
+        read_until(preview, output, "Graphical frame ready.", mark)
+        frames["04-refreshed.png"] = read_frame(screen)
+
+        assert len(set(frames.values())) == 4
+        assert b"fixture-reasoning-hidden" not in output
+        peer.shutdown(socket.SHUT_WR)
+        rest, err = preview.communicate(timeout=4)
+        output.extend(rest)
+        assert preview.returncode == 0 and not err, (preview.returncode, err)
+        assert read_frame(screen) != frames["04-refreshed.png"]
+        _, err = bridge.communicate(timeout=4)
+        assert bridge.returncode == 0 and not err, (bridge.returncode, err)
+        assert not list(home.iterdir())
+    finally:
+        if peer is not None:
+            peer.close()
+        os.close(master)
+        if slave >= 0:
+            os.close(slave)
+        stop(preview)
+        stop(bridge)
+
+    if proof := os.environ.get("AIK_DESKTOP_PROOF"):
+        destination = Path(proof)
+        for name, data in frames.items():
+            (destination / name).write_bytes(data)
+        (destination / "preview.log").write_bytes(output)
+    print("Graphical preview: 4 distinct RGB frames, paging and live state passed")
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="aik-graphics-") as directory:
+        run(Path(directory))

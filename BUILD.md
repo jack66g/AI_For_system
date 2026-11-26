@@ -130,6 +130,22 @@ sudo make install
 
 `tools.json`、`tools.openai.json`、`tools-sandbox.json`、`tool_catalog.txt` 在 `agent/ai/` 下以符号链接指向 `tools/` 的生成物。常规检出请保留这些链接。Windows 检出请使用 WSL/Linux 或开启符号链接支持。
 
+### 可选 AI 操作台图形预览
+
+`agent/ai/desktop_b` 为 DSK-05 的独立 C 图形预览。它复用桌面观察客户端，在 RGB
+帧缓冲内排版，使用 FreeType 绘制中文，原子更新指定的 1440×900 PNG。构建端需要
+FreeType、libpng 开发头及 `pkg-config`，也可以显式传 `DISPLAY_CFLAGS` 与
+`DISPLAY_LIBS`。默认测试使用 Noto Sans CJK SC，其他字体通过 `FONT`、`FONT_FACE` 选择。
+
+```sh
+make -C agent/ai/desktop_b BUILD_DIR=/tmp/aik-graphics-build test
+```
+
+测试同时构建现有只读桥，在临时会话库和 Unix socket 上验证初始画面、翻页、实时更新及刷新。
+单独运行图形客户端时，参数是输出 PNG、字体文件、字体索引、可选私有 socket 路径和会话 ID。
+`p`、回车取更早页，`r`、回车刷新。图形 preview 输出到文件，正式图形席位与帧缓冲设备交接由
+DSK-05/08 验收。
+
 ## 4. 测试与审计
 
 仓根的聚合门禁与快速校验如下。

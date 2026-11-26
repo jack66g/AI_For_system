@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 #define _GNU_SOURCE
 
+#include "observer.h"
 #include "wire.h"
 
 #include <errno.h>
@@ -25,6 +26,7 @@ struct connection {
 	int watch_tasks;
 	int task_replay;
 	int history_page;
+	const struct dsk_observer *observer;
 };
 
 struct history_ui {
@@ -42,6 +44,14 @@ struct task_history {
 	char database[DSK_TASK_DB_ID_CAPACITY];
 	uint64_t cursor;
 };
+
+static int observe(const struct connection *connection, enum dsk_view_update kind,
+		   const aik_json *data, int earlier)
+{
+	const struct dsk_observer *observer = connection->observer;
+
+	return observer ? observer->update(observer->context, kind, data, earlier) : 0;
+}
 
 static const char *field(const aik_json *object, const char *key)
 {
@@ -178,7 +188,8 @@ static void describe_task(const aik_json *task)
 		print_line("  Task title: ", title);
 }
 
-static int show_event(const aik_json *message, const char *sid,
+static int show_event(const struct connection *connection,
+		      const aik_json *message, const char *sid,
 		      const char *sub, uint64_t *high_water, struct task_history *history)
 {
 	const char *name = field(message, "event");
@@ -212,11 +223,13 @@ static int show_event(const aik_json *message, const char *sid,
 			print_line("  Task ID: ", id);
 			history->cursor = cursor;
 		}
-	} else if (same(name, "session.state"))
+	} else if (same(name, "session.state")) {
 		print_line("Session status: ", field(body, "status"));
-	else if (same(name, "task.changed"))
+		return observe(connection, DSK_VIEW_STATE, body, 0) == 0;
+	} else if (same(name, "task.changed")) {
 		describe_task(body);
-	else if (same(name, "turn.started"))
+		return observe(connection, DSK_VIEW_TASK_CHANGED, body, 0) == 0;
+	} else if (same(name, "turn.started"))
 		print_line("Turn started: ", field(body, "turn_id"));
 	else if (same(name, "turn.finished"))
 		print_line("Turn finished: ", field(body, "state"));
@@ -247,8 +260,9 @@ static int show_initial_tasks(struct connection *connection, const char *sid)
 	}
 	if (aik_json_bool(aik_json_get(result, "truncated")))
 		puts("Task list is limited to recent entries.");
+	int rc = observe(connection, DSK_VIEW_TASKS, items, 0);
 	aik_json_free(message);
-	return 1;
+	return rc == 0;
 }
 
 static int accept_task_history(const aik_json *result, struct task_history *history)
@@ -282,10 +296,19 @@ static int request_history(struct connection *connection, const char *sid,
 		return -1;
 	snprintf(ui->request_id, sizeof(ui->request_id), DSK_HISTORY_REQUEST_PREFIX "%" PRIu64,
 		 ++ui->ordinal);
-	if (earlier)
+	if (connection->observer) {
+		size_t limit = connection->observer->history_limit;
+
+		if (earlier)
+			snprintf(params, sizeof(params),
+				 "{\"sid\":\"%s\",\"limit\":%zu,\"before\":\"%s\"}", sid, limit, ui->next);
+		else
+			snprintf(params, sizeof(params), "{\"sid\":\"%s\",\"limit\":%zu}", sid, limit);
+	} else if (earlier) {
 		snprintf(params, sizeof(params), "{\"sid\":\"%s\",\"before\":\"%s\"}", sid, ui->next);
-	else
+	} else {
 		snprintf(params, sizeof(params), "{\"sid\":\"%s\"}", sid);
+	}
 	if (send_request(connection->fd, ui->request_id, "history.list", params))
 		return -1;
 	ui->earlier = earlier;
@@ -310,7 +333,8 @@ static const char *message_text(const aik_json *item, const char *sid)
 		strlen(message) <= DSK_HISTORY_TEXT_BYTES ? message : NULL;
 }
 
-static int show_history_result(struct history_ui *ui, const char *sid,
+static int show_history_result(const struct connection *connection,
+			       struct history_ui *ui, const char *sid,
 			       const aik_json *message)
 {
 	const aik_json *error = aik_json_get(message, "error");
@@ -327,13 +351,13 @@ static int show_history_result(struct history_ui *ui, const char *sid,
 	if (same(field(error, "code"), "E_CURSOR_STALE")) {
 		ui->next[0] = 0;
 		puts("History changed. Press r then Enter to reload.");
-		return 0;
+		return observe(connection, DSK_VIEW_HISTORY_STALE, NULL, 0);
 	}
 	if (error) {
 		ui->next[0] = 0;
 		fputs("History unavailable. Press r then Enter to retry, or reopen the preview.\n",
 		      stderr);
-		return 0;
+		return observe(connection, DSK_VIEW_HISTORY_STALE, NULL, 0);
 	}
 	if (aik_json_typeof(items) != AIK_JSON_ARR || count > DSK_HISTORY_LIMIT ||
 	    !dsk_wire_sequence(field(result, "snapshot_head"), &head) ||
@@ -363,7 +387,7 @@ static int show_history_result(struct history_ui *ui, const char *sid,
 	snprintf(ui->next, sizeof(ui->next), "%s", token ? token : "");
 	puts(token ? "Press p then Enter for older messages, or r then Enter to reload." :
 	     "Beginning of history. Press r then Enter to reload.");
-	return 0;
+	return observe(connection, DSK_VIEW_HISTORY, result, ui->earlier);
 }
 
 static int history_input(struct connection *connection, const char *sid,
@@ -447,7 +471,10 @@ static int watch(struct connection *connection, const char *sid,
 	puts("AIKernel | Read-only desktop preview");
 	print_line("Session: ", field(session, "title"));
 	print_line("Status: ", field(session, "status"));
+	int opened = observe(connection, DSK_VIEW_SESSION, session, 0);
 	aik_json_free(message);
+	if (opened)
+		return 1;
 
 	if (connection->watch_tasks && !show_initial_tasks(connection, sid))
 		return 1;
@@ -466,8 +493,13 @@ static int watch(struct connection *connection, const char *sid,
 		return 1;
 	}
 	puts("Listening for session events. Ctrl+C to exit.");
-	if (history_requested && !connection->history_page)
+	if (history_requested && !connection->history_page) {
 		fputs("History paging is unavailable on this connection.\n", stderr);
+		if (observe(connection, DSK_VIEW_HISTORY_UNAVAILABLE, NULL, 0)) {
+			aik_json_free(message);
+			return 1;
+		}
+	}
 	if (connection->history_page && request_history(connection, sid, &history_ui, 0)) {
 		aik_json_free(message);
 		return 1;
@@ -476,9 +508,9 @@ static int watch(struct connection *connection, const char *sid,
 		int next;
 
 		if (connection->history_page && aik_json_get(event, "id"))
-			next = show_history_result(&history_ui, sid, event) == 0;
+			next = show_history_result(connection, &history_ui, sid, event) == 0;
 		else
-			next = show_event(event, sid, sub, &high_water,
+			next = show_event(connection, event, sid, sub, &high_water,
 					  connection->task_replay ? history : NULL);
 		aik_json_free(event);
 		if (!next) {
@@ -556,13 +588,14 @@ static void wait_before_retry(int milliseconds)
 		;
 }
 
-int main(int argc, char **argv)
+int dsk_preview_run(int argc, char **argv, int first,
+		    const struct dsk_observer *observer)
 {
 	const char *alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 			       "0123456789._:-";
 	char default_path[sizeof(((struct sockaddr_un *)0)->sun_path)];
 	const char *path, *sid;
-	int first = 1, follow = 0, history_requested = 0;
+	int follow = 0, history_requested = observer != NULL;
 	int retry_delay = 250, announced = 0;
 	struct task_history history = {0};
 
@@ -598,13 +631,15 @@ int main(int argc, char **argv)
 	}
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	for (;;) {
-		struct connection connection = {0};
+		struct connection connection = { .observer = observer };
 
 		connection.fd = connect_local(path, follow);
 		if (connection.fd >= 0) {
 			int status = watch(&connection, sid, &history, history_requested);
 
 			close(connection.fd);
+			if (observe(&connection, DSK_VIEW_DISCONNECTED, NULL, 0))
+				return 1;
 			if (status || !follow)
 				return status;
 			retry_delay = 250;
@@ -624,3 +659,10 @@ usage:
 	fprintf(stderr, "Usage: %s [--follow] [--history] [/absolute/socket/path] session-id\n", argv[0]);
 	return 2;
 }
+
+#ifndef AIK_DESKTOP_GRAPHICS
+int main(int argc, char **argv)
+{
+	return dsk_preview_run(argc, argv, 1, NULL);
+}
+#endif
