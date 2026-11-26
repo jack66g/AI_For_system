@@ -1,18 +1,28 @@
 /* SPDX-License-Identifier: GPL-2.0 */
+#define _POSIX_C_SOURCE 200809L
+#include "fb_seat.h"
 #include "observer.h"
 #include "surface.h"
 #include "wire.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 enum { FRAME_WIDTH = 1440, FRAME_HEIGHT = 900, PAGE_SIZE = 4, TASK_WINDOW = 50 };
 enum {
 	BACK = 0xeff3f5, WHITE = 0xffffff, INK = 0x1a2b36, MUTED = 0x526674,
 	RAIL = 0x192831, RAIL_CARD = 0x293b45, RAIL_DIM = 0xaabdc7, LINE = 0xdce5e8,
 	ACCENT = 0xd27659, TEAL = 0x246451, TEAL_WASH = 0xe1f1ea,
+};
+
+enum {
+	BUTTON_Y = 819, BUTTON_H = 42, OLDER_X = 306, OLDER_W = 132,
+	REFRESH_X = 450, REFRESH_W = 105, EXIT_X = 567, EXIT_W = 105,
 };
 
 struct message_row {
@@ -27,6 +37,7 @@ struct task_row {
 struct stage {
 	struct surface surface;
 	const char *output;
+	struct fb_seat *seat;
 	char sid[65], title[160], status[24];
 	struct message_row messages[PAGE_SIZE];
 	struct task_row tasks[TASK_WINDOW];
@@ -108,7 +119,7 @@ static void rail(struct stage *v)
 static void key(struct surface *s, int x, int width, const char *name,
 		const char *action, int enabled)
 {
-	box(s, x, 819, width, 42, 10, enabled ? 0xe9f0f3 : 0xf5f7f7);
+	box(s, x, BUTTON_Y, width, BUTTON_H, 10, enabled ? 0xe9f0f3 : 0xf5f7f7);
 	box(s, x + 9, 827, 25, 25, 6, WHITE);
 	label(s, x + 16, 829, 17, 15, 1, enabled ? INK : MUTED, name);
 	label(s, x + 42, 829, width - 49, 15, 1, enabled ? INK : MUTED, action);
@@ -148,8 +159,10 @@ static void conversation(struct stage *v)
 		label(s, 377, y + 22, 630, 20, 2, INK, row->body[0] ? row->body : "无正文");
 	}
 	box(s, 306, 801, 726, 1, 0, LINE);
-	key(s, 306, 132, "P", "更早记录", v->more && v->connected);
-	key(s, 450, 105, "R", "刷新", v->connected && !v->history_unavailable);
+	key(s, OLDER_X, OLDER_W, "P", "更早记录", v->more && v->connected);
+	key(s, REFRESH_X, REFRESH_W, "R", "刷新", v->connected && !v->history_unavailable);
+	if (v->seat)
+		key(s, EXIT_X, EXIT_W, "Q", "退出", 1);
 	if (!v->history_unavailable)
 		label(s, 892, 831, 140, 13, 1, MUTED,
 		      v->excerpt ? "长消息显示预览" : "按键后回车");
@@ -199,6 +212,14 @@ static int redraw(struct stage *v)
 {
 	struct surface *s = &v->surface;
 
+	if (v->seat && !v->seat->graphics) {
+		if (!v->history_ready && !v->history_stale && !v->history_unavailable)
+			return 0;
+		if (fb_seat_activate(v->seat)) {
+			perror("Could not activate the framebuffer seat");
+			return -1;
+		}
+	}
 	box(s, 0, 0, FRAME_WIDTH, FRAME_HEIGHT, 0, BACK);
 	rail(v);
 	label(s, 283, 31, 820, 15, 1, MUTED, "桌面一  /  AI 操作台");
@@ -207,7 +228,12 @@ static int redraw(struct stage *v)
 	label(s, 1344, 48, 55, 14, 1, MUTED, "只读");
 	conversation(v);
 	overview(v);
-	if (surface_publish(s, v->output)) {
+	if (v->seat) {
+		if (fb_seat_present(v->seat, s)) {
+			perror("framebuffer draw");
+			return -1;
+		}
+	} else if (surface_publish(s, v->output)) {
 		fprintf(stderr, "Could not publish the graphical frame to %s\n", v->output);
 		return -1;
 	}
@@ -309,33 +335,97 @@ static int update(void *context, enum dsk_view_update kind, const aik_json *data
 	return redraw(v);
 }
 
+static enum dsk_control control(void *context, size_t source)
+{
+	struct stage *v = context;
+	enum seat_event event = source == 0 ? fb_seat_signal(v->seat) : fb_seat_mouse(v->seat);
+	int x, y;
+
+	if (event == SEAT_EXIT)
+		return DSK_CONTROL_QUIT;
+	if (event == SEAT_ERROR)
+		return DSK_CONTROL_ERROR;
+	if (event == SEAT_IDLE)
+		return DSK_CONTROL_NONE;
+	if (fb_seat_present(v->seat, &v->surface))
+		return DSK_CONTROL_ERROR;
+	if (event != SEAT_CLICK || !fb_seat_position(v->seat, &v->surface, &x, &y) ||
+	    y < BUTTON_Y || y >= BUTTON_Y + BUTTON_H)
+		return DSK_CONTROL_NONE;
+	if (x >= EXIT_X && x < EXIT_X + EXIT_W)
+		return DSK_CONTROL_QUIT;
+	if (x >= OLDER_X && x < OLDER_X + OLDER_W && v->more)
+		return DSK_CONTROL_OLDER;
+	if (x >= REFRESH_X && x < REFRESH_X + REFRESH_W && !v->history_unavailable)
+		return DSK_CONTROL_REFRESH;
+	return DSK_CONTROL_NONE;
+}
+
 int main(int argc, char **argv)
 {
 	struct stage view = {0};
-	const struct dsk_observer observer = {
+	struct fb_seat seat;
+	struct dsk_observer observer = {
 		.context = &view, .update = update, .history_limit = PAGE_SIZE,
 	};
+	int hardware = argc > 1 && !strcmp(argv[1], "--fb");
+	int font_arg = hardware ? 5 : 2;
+	int first = font_arg + 2;
 	char *end;
 	long face;
-	int rc;
+	int rc = 1;
 
-	if (argc < 5) {
-		fprintf(stderr, "Usage: %s frame.png font face-index [--follow] [socket] session-id\n",
-			argv[0]);
+	if (argc <= first || (hardware && !strcmp(argv[first], "--follow"))) {
+		fprintf(stderr, "Usage: %s frame.png font face-index [--follow] [socket] session-id\n"
+				"       %s --fb /dev/fbN /dev/ttyN /dev/input/eventN font face-index [socket] session-id\n",
+			argv[0], argv[0]);
 		return 2;
 	}
 	errno = 0;
-	face = strtol(argv[3], &end, 10);
-	if (errno || end == argv[3] || *end || face < 0) {
+	face = strtol(argv[font_arg + 1], &end, 10);
+	if (errno || end == argv[font_arg + 1] || *end || face < 0) {
 		fputs("Provide a nonnegative font face index.\n", stderr);
 		return 2;
 	}
 	view.output = argv[1];
-	if (surface_open(&view.surface, FRAME_WIDTH, FRAME_HEIGHT, argv[2], face)) {
+	if (surface_open(&view.surface, FRAME_WIDTH, FRAME_HEIGHT, argv[font_arg], face)) {
 		fputs("Could not open the graphical surface or font.\n", stderr);
 		return 1;
 	}
-	rc = dsk_preview_run(argc, argv, 4, &observer);
+	if (hardware) {
+		if (fb_seat_open(&seat, argv[2], argv[3], argv[4], FRAME_WIDTH, FRAME_HEIGHT)) {
+			perror("Could not take the active framebuffer seat");
+			goto done;
+		}
+		struct stat console, output;
+
+		if (!fstat(seat.tty_fd, &console) && !fstat(STDOUT_FILENO, &output) &&
+		    S_ISCHR(output.st_mode) && console.st_rdev == output.st_rdev) {
+			int quiet = open("/dev/null", O_WRONLY | O_CLOEXEC);
+
+			if (quiet < 0 || dup2(quiet, STDOUT_FILENO) < 0) {
+				perror("Could not redirect framebuffer diagnostics");
+				if (quiet >= 0)
+					close(quiet);
+				goto restore;
+			}
+			close(quiet);
+		}
+		view.seat = &seat;
+		observer.control_fds[0] = seat.signal_fd;
+		observer.control_fds[1] = seat.mouse_fd;
+		observer.control_count = 2;
+		observer.control = control;
+		fprintf(stderr, "Framebuffer %ux%u, %u bpp\n", seat.mode.xres, seat.mode.yres,
+		       seat.mode.bits_per_pixel);
+	}
+	rc = dsk_preview_run(argc, argv, first, &observer);
+restore:
+	if (hardware && fb_seat_close(&seat)) {
+		fputs("Could not fully restore the text console.\n", stderr);
+		rc = 1;
+	}
+done:
 	surface_close(&view.surface);
 	return rc;
 }

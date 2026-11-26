@@ -390,6 +390,8 @@ static int show_history_result(const struct connection *connection,
 	return observe(connection, DSK_VIEW_HISTORY, result, ui->earlier);
 }
 
+enum { PREVIEW_QUIT_FRAME = 2, PREVIEW_QUIT = 2 };
+
 static int history_input(struct connection *connection, const char *sid,
 			 struct history_ui *ui)
 {
@@ -406,10 +408,12 @@ static int history_input(struct connection *connection, const char *sid,
 		int command = ui->command;
 
 		ui->command = 0;
-		if (command == 'p' || command == 'r')
+		if (command == 'q')
+			return PREVIEW_QUIT_FRAME;
+		if (connection->history_page && (command == 'p' || command == 'r'))
 			return request_history(connection, sid, ui, command == 'p');
 	} else {
-		ui->command = ui->command == 0 && (key == 'p' || key == 'r') ? key : -1;
+		ui->command = ui->command == 0 && (key == 'p' || key == 'r' || key == 'q') ? key : -1;
 	}
 	return 0;
 }
@@ -417,24 +421,51 @@ static int history_input(struct connection *connection, const char *sid,
 static int read_observation(struct connection *connection, const char *sid,
 			    struct history_ui *ui, aik_json **event)
 {
-	if (!connection->history_page)
+	const struct dsk_observer *observer = connection->observer;
+	size_t extra = observer ? observer->control_count : 0;
+
+	if (!connection->history_page && !extra)
 		return dsk_wire_read(connection->fd, &connection->reader, -1, event);
 	for (;;) {
-		struct pollfd ready[2] = {
+		struct pollfd ready[2 + DSK_CONTROL_LIMIT] = {
 			{ .fd = connection->fd, .events = POLLIN },
 			{ .fd = ui->input_open && !ui->pending ? STDIN_FILENO : -1,
 			  .events = POLLIN },
 		};
 		int buffered = memchr(connection->reader.bytes, '\n', connection->reader.used) != NULL ||
 			connection->reader.used == sizeof(connection->reader.bytes);
-		int rc = poll(ready, 2, buffered ? 0 : ui->pending ? 10000 : -1);
+		int rc;
+
+		for (size_t i = 0; i < extra; ++i)
+			ready[2 + i] = (struct pollfd){ .fd = observer->control_fds[i], .events = POLLIN };
+		rc = poll(ready, 2 + extra, buffered ? 0 : ui->pending ? 10000 : -1);
 
 		if (rc < 0 && errno == EINTR)
 			continue;
 		if (rc < 0 || (!rc && !buffered))
 			return DSK_INVALID;
-		if (ready[1].revents && history_input(connection, sid, ui))
-			return DSK_INVALID;
+		for (size_t i = 0; i < extra; ++i) {
+			enum dsk_control action;
+
+			if (!ready[2 + i].revents)
+				continue;
+			action = observer->control(observer->context, i);
+			if (action == DSK_CONTROL_ERROR)
+				return DSK_INVALID;
+			if (action == DSK_CONTROL_QUIT)
+				return PREVIEW_QUIT_FRAME;
+			if (!ui->pending && connection->history_page &&
+			    (action == DSK_CONTROL_OLDER || action == DSK_CONTROL_REFRESH) &&
+			    request_history(connection, sid, ui, action == DSK_CONTROL_OLDER))
+				return DSK_INVALID;
+		}
+		if (ready[1].revents && !ui->pending) {
+			rc = history_input(connection, sid, ui);
+			if (rc == PREVIEW_QUIT_FRAME)
+				return rc;
+			if (rc)
+				return DSK_INVALID;
+		}
 		if (buffered || ready[0].revents) {
 			rc = dsk_wire_read(connection->fd, &connection->reader, 250, event);
 			if (rc != DSK_TIMEOUT)
@@ -519,6 +550,8 @@ static int watch(struct connection *connection, const char *sid,
 		}
 	}
 	aik_json_free(message);
+	if (frame == PREVIEW_QUIT_FRAME)
+		return PREVIEW_QUIT;
 	if (frame < 0) {
 		fputs("Session event stream stopped before it could be read safely.\n", stderr);
 		return 1;
@@ -610,7 +643,9 @@ int dsk_preview_run(int argc, char **argv, int first,
 	}
 	int arguments = argc - first;
 
-	if (arguments < 1 || arguments > 2)
+	if (arguments < 1 || arguments > 2 ||
+	    (observer && (observer->control_count > DSK_CONTROL_LIMIT ||
+	     (observer->control_count && !observer->control))))
 		goto usage;
 	sid = argv[argc - 1];
 	if (!sid[0] || strlen(sid) > 64 || strspn(sid, alphabet) != strlen(sid))
@@ -638,6 +673,8 @@ int dsk_preview_run(int argc, char **argv, int first,
 			int status = watch(&connection, sid, &history, history_requested);
 
 			close(connection.fd);
+			if (status == PREVIEW_QUIT)
+				return 0;
 			if (observe(&connection, DSK_VIEW_DISCONNECTED, NULL, 0))
 				return 1;
 			if (status || !follow)

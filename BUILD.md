@@ -143,8 +143,15 @@ make -C agent/ai/desktop_b BUILD_DIR=/tmp/aik-graphics-build test
 
 测试同时构建现有只读桥，在临时会话库和 Unix socket 上验证初始画面、翻页、实时更新及刷新。
 单独运行图形客户端时，参数是输出 PNG、字体文件、字体索引、可选私有 socket 路径和会话 ID。
-`p`、回车取更早页，`r`、回车刷新。图形 preview 输出到文件，正式图形席位与帧缓冲设备交接由
-DSK-05/08 验收。
+`p`、回车取更早页，`r`、回车刷新。也可以在已取得设备权限的当前前台 Linux 虚拟终端上，显式指定帧缓冲和相对鼠标：
+
+```sh
+aik-desktop-graphics --fb /dev/fb0 /dev/tty1 /dev/input/eventN FONT FACE_INDEX SOCKET SESSION_ID
+```
+
+选择本席位实际的相对鼠标设备。可用鼠标点击「更早记录」「刷新」和「退出」，也可按 `q` 加回车退出。
+取得首个历史响应后才将当前终端切到图形模式。切换虚拟终端时暂停绘制，切回重绘。正常退出及 Ctrl+C 还原
+文字模式。正式登录席位的设备授权、强制终止恢复及 142 台架仍按 DSK-05/08 和 DSK-06 验收。
 
 ## 4. 测试与审计
 

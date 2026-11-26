@@ -15,12 +15,25 @@ enum dsk_view_update {
 	DSK_VIEW_DISCONNECTED,
 };
 
+enum dsk_control {
+	DSK_CONTROL_ERROR = -1,
+	DSK_CONTROL_NONE,
+	DSK_CONTROL_OLDER,
+	DSK_CONTROL_REFRESH,
+	DSK_CONTROL_QUIT,
+};
+
+#define DSK_CONTROL_LIMIT 2
+
 /* A borrowed, validated snapshot or change, valid until update returns. */
 struct dsk_observer {
 	void *context;
 	int (*update)(void *context, enum dsk_view_update kind,
 		      const aik_json *data, int earlier);
 	size_t history_limit;
+	int control_fds[DSK_CONTROL_LIMIT];
+	size_t control_count;
+	enum dsk_control (*control)(void *context, size_t source);
 };
 
 int dsk_preview_run(int argc, char **argv, int first,

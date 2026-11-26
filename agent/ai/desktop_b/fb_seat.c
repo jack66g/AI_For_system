@@ -1,0 +1,349 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+#define _GNU_SOURCE
+#include "fb_seat.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <linux/input.h>
+#include <linux/kd.h>
+#include <linux/major.h>
+#include <stdint.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <sys/signalfd.h>
+#include <sys/stat.h>
+#include <sys/sysmacros.h>
+#include <termios.h>
+#include <unistd.h>
+
+#define WORD_BITS (8 * sizeof(unsigned long))
+#define HAS_BIT(array, bit) ((array)[(bit) / WORD_BITS] & (1UL << ((bit) % WORD_BITS)))
+
+static int invalid(void)
+{
+	errno = EINVAL;
+	return -1;
+}
+
+static int active_console(int fd)
+{
+	struct stat info;
+	struct vt_stat state;
+	int mode;
+
+	if (fstat(fd, &info) || ioctl(fd, VT_GETSTATE, &state) ||
+	    ioctl(fd, KDGETMODE, &mode))
+		return -1;
+	if (!S_ISCHR(info.st_mode) || major(info.st_rdev) != TTY_MAJOR ||
+	    !minor(info.st_rdev) || minor(info.st_rdev) != state.v_active ||
+	    tcgetsid(fd) != getsid(0) || tcgetpgrp(fd) != getpgrp() ||
+	    mode != KD_TEXT)
+		return invalid();
+	return 0;
+}
+
+static int mouse_supported(int fd)
+{
+	unsigned long axes[REL_MAX / WORD_BITS + 1] = {0};
+	unsigned long keys[KEY_MAX / WORD_BITS + 1] = {0};
+
+	if (ioctl(fd, EVIOCGBIT(EV_REL, sizeof(axes)), axes) < 0 ||
+	    ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keys)), keys) < 0)
+		return -1;
+	if (!HAS_BIT(axes, REL_X) || !HAS_BIT(axes, REL_Y) || !HAS_BIT(keys, BTN_LEFT))
+		return invalid();
+	return 0;
+}
+
+static int pixel_layout(struct fb_seat *s)
+{
+	const struct fb_var_screeninfo *m = &s->mode;
+	const struct fb_fix_screeninfo *f = &s->fixed;
+	const struct fb_bitfield channels[] = { m->red, m->green, m->blue, m->transp };
+	uint32_t used = 0;
+	unsigned bytes = m->bits_per_pixel / 8;
+
+	if (f->type != FB_TYPE_PACKED_PIXELS || f->visual != FB_VISUAL_TRUECOLOR ||
+	    (m->bits_per_pixel != 16 && m->bits_per_pixel != 24 && m->bits_per_pixel != 32) ||
+	    m->nonstd || m->grayscale || !m->xres || !m->yres ||
+	    m->xres > 8192 || m->yres > 8192 || m->xoffset > m->xres_virtual ||
+	    m->yoffset > m->yres_virtual || m->xres > m->xres_virtual - m->xoffset ||
+	    m->yres > m->yres_virtual - m->yoffset || !f->line_length ||
+	    (uint64_t)(m->xoffset + (uint64_t)m->xres) * bytes > f->line_length ||
+	    (uint64_t)(m->yoffset + (uint64_t)m->yres) * f->line_length > f->smem_len ||
+	    f->smem_len > 256U * 1024 * 1024)
+		return invalid();
+
+	for (size_t i = 0; i < sizeof(channels) / sizeof(channels[0]); ++i) {
+		const struct fb_bitfield *c = &channels[i];
+		uint32_t mask;
+
+		if (!c->length && i == 3)
+			continue;
+		if (!c->length || c->length > 16 || c->offset >= m->bits_per_pixel ||
+		    c->length > m->bits_per_pixel - c->offset || c->msb_right)
+			return invalid();
+		mask = ((1u << c->length) - 1) << c->offset;
+		if (used & mask)
+			return invalid();
+		used |= mask;
+	}
+	return 0;
+}
+
+int fb_seat_close(struct fb_seat *s)
+{
+	int failed = 0;
+
+	if (s->graphics && ioctl(s->tty_fd, KDSETMODE, KD_TEXT))
+		failed = -1;
+	if (s->vt_saved && ioctl(s->tty_fd, VT_SETMODE, &s->saved_vt))
+		failed = -1;
+	if (s->pixels)
+		munmap(s->pixels, s->fixed.smem_len);
+	if (s->mouse_fd >= 0)
+		close(s->mouse_fd);
+	if (s->fb_fd >= 0)
+		close(s->fb_fd);
+	if (s->tty_fd >= 0)
+		close(s->tty_fd);
+	if (s->signal_fd >= 0)
+		close(s->signal_fd);
+	if (s->mask_saved)
+		sigprocmask(SIG_SETMASK, &s->saved_mask, NULL);
+	return failed;
+}
+
+int fb_seat_open(struct fb_seat *s, const char *fb, const char *tty, const char *mouse,
+		 int width, int height)
+{
+	static const int signals[] = { SIGUSR1, SIGUSR2, SIGINT, SIGTERM, SIGHUP, SIGTSTP };
+	struct stat info;
+	void *mapped;
+	int saved_errno;
+
+	*s = (struct fb_seat){ .tty_fd = -1, .fb_fd = -1, .signal_fd = -1, .mouse_fd = -1 };
+	s->tty_fd = open(tty, O_RDWR | O_CLOEXEC | O_NOFOLLOW | O_NOCTTY);
+	if (s->tty_fd < 0 || active_console(s->tty_fd) ||
+	    ioctl(s->tty_fd, VT_GETMODE, &s->saved_vt))
+		goto fail;
+	if (s->saved_vt.mode != VT_AUTO) {
+		errno = EBUSY;
+		goto fail;
+	}
+	s->fb_fd = open(fb, O_RDWR | O_CLOEXEC | O_NOFOLLOW | O_NOCTTY);
+	if (s->fb_fd < 0 || fstat(s->fb_fd, &info))
+		goto fail;
+	if (!S_ISCHR(info.st_mode) || major(info.st_rdev) != FB_MAJOR) {
+		errno = ENODEV;
+		goto fail;
+	}
+	if (ioctl(s->fb_fd, FBIOGET_FSCREENINFO, &s->fixed) ||
+	    ioctl(s->fb_fd, FBIOGET_VSCREENINFO, &s->mode) || pixel_layout(s))
+		goto fail;
+	s->mouse_fd = open(mouse, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW | O_NOCTTY);
+	if (s->mouse_fd < 0 || mouse_supported(s->mouse_fd))
+		goto fail;
+
+	mapped = mmap(NULL, s->fixed.smem_len, PROT_READ | PROT_WRITE, MAP_SHARED, s->fb_fd, 0);
+	if (mapped == MAP_FAILED)
+		goto fail;
+	s->pixels = mapped;
+	s->width = (int)s->mode.xres;
+	s->height = s->width * height / width;
+	if (s->height > (int)s->mode.yres) {
+		s->height = (int)s->mode.yres;
+		s->width = s->height * width / height;
+	}
+	if (s->width <= 0 || s->height <= 0) {
+		errno = EINVAL;
+		goto fail;
+	}
+	s->left = ((int)s->mode.xres - s->width) / 2;
+	s->top = ((int)s->mode.yres - s->height) / 2;
+	s->x = (int)s->mode.xres / 2;
+	s->y = (int)s->mode.yres / 2;
+
+	sigemptyset(&s->watch_mask);
+	for (size_t i = 0; i < sizeof(signals) / sizeof(signals[0]); ++i)
+		sigaddset(&s->watch_mask, signals[i]);
+	s->signal_fd = signalfd(-1, &s->watch_mask, SFD_CLOEXEC | SFD_NONBLOCK);
+	if (s->signal_fd < 0)
+		goto fail;
+	return 0;
+
+fail:
+	saved_errno = errno;
+	fb_seat_close(s);
+	errno = saved_errno;
+	return -1;
+}
+
+/* Keep the original text display during a slow or failed handshake. */
+int fb_seat_activate(struct fb_seat *s)
+{
+	struct vt_mode managed = { .mode = VT_PROCESS, .relsig = SIGUSR1, .acqsig = SIGUSR2 };
+
+	if (active_console(s->tty_fd) || ioctl(s->tty_fd, VT_GETMODE, &s->saved_vt))
+		return -1;
+	if (s->saved_vt.mode != VT_AUTO) {
+		errno = EBUSY;
+		return -1;
+	}
+	if (sigprocmask(SIG_BLOCK, &s->watch_mask, &s->saved_mask))
+		return -1;
+	s->mask_saved = 1;
+	if (ioctl(s->tty_fd, VT_SETMODE, &managed))
+		return -1;
+	s->vt_saved = 1;
+	if (ioctl(s->tty_fd, KDSETMODE, KD_GRAPHICS))
+		return -1;
+	s->graphics = 1;
+	s->active = 1;
+	return 0;
+}
+
+static uint32_t channel(unsigned value, struct fb_bitfield c)
+{
+	uint32_t range = (1u << c.length) - 1;
+
+	return ((value * range + 127) / 255) << c.offset;
+}
+
+static uint32_t encode(const struct fb_var_screeninfo *m, unsigned char r,
+		       unsigned char g, unsigned char b)
+{
+	uint32_t alpha = m->transp.length ? channel(255, m->transp) : 0;
+
+	return channel(r, m->red) | channel(g, m->green) | channel(b, m->blue) | alpha;
+}
+
+int fb_seat_present(const struct fb_seat *s, const struct surface *frame)
+{
+	const struct fb_var_screeninfo *m = &s->mode;
+	unsigned bytes = m->bits_per_pixel / 8;
+	uint32_t black = encode(m, 0, 0, 0);
+	uint32_t white = encode(m, 255, 255, 255);
+	struct vt_stat console;
+
+	if (!s->active)
+		return 0;
+	if (ioctl(s->tty_fd, VT_GETSTATE, &console))
+		return -1;
+	struct stat tty;
+
+	if (fstat(s->tty_fd, &tty))
+		return -1;
+	if (console.v_active != minor(tty.st_rdev))
+		return 0;
+
+	size_t columns[8192];
+	for (int x = 0; x < s->width; ++x)
+		columns[x] = (size_t)(x * frame->width / s->width) * 3;
+
+	for (int y = 0; y < (int)m->yres; ++y) {
+		unsigned char *row = s->pixels + (size_t)(y + m->yoffset) * s->fixed.line_length +
+			(size_t)m->xoffset * bytes;
+		const unsigned char *source = y >= s->top && y < s->top + s->height ?
+			frame->rgb + (size_t)((y - s->top) * frame->height / s->height) * frame->width * 3 :
+			NULL;
+
+		for (int x = 0; x < (int)m->xres; ++x) {
+			int px = x - s->x, py = y - s->y;
+			uint32_t pixel = black;
+
+			if (source && x >= s->left && x < s->left + s->width) {
+				const unsigned char *rgb = source + columns[x - s->left];
+				pixel = encode(m, rgb[0], rgb[1], rgb[2]);
+			}
+			if (py >= 0 && py <= 16 && px >= 0 && px <= py / 2)
+				pixel = (px == 0 || px == py / 2 || py == 16) ? white : black;
+			memcpy(row + (size_t)x * bytes, &pixel, bytes);
+		}
+	}
+	return 0;
+}
+
+enum seat_event fb_seat_signal(struct fb_seat *s)
+{
+	struct signalfd_siginfo signal;
+	ssize_t n = read(s->signal_fd, &signal, sizeof(signal));
+
+	if (n < 0 && (errno == EINTR || errno == EAGAIN))
+		return SEAT_IDLE;
+	if (n != (ssize_t)sizeof(signal))
+		return SEAT_ERROR;
+	if (signal.ssi_signo == SIGUSR1) {
+		s->active = s->pressed = s->click = 0;
+		return ioctl(s->tty_fd, VT_RELDISP, 1) ? SEAT_ERROR : SEAT_IDLE;
+	}
+	if (signal.ssi_signo == SIGUSR2) {
+		if (ioctl(s->tty_fd, VT_RELDISP, VT_ACKACQ))
+			return SEAT_ERROR;
+		s->active = 1;
+		return SEAT_POINTER;
+	}
+	return SEAT_EXIT;
+}
+
+static int move_axis(int value, int delta, unsigned limit)
+{
+	int64_t next = (int64_t)value + delta;
+
+	if (next < 0)
+		return 0;
+	if (next >= limit)
+		return (int)limit - 1;
+	return (int)next;
+}
+
+enum seat_event fb_seat_mouse(struct fb_seat *s)
+{
+	struct input_event events[32];
+	ssize_t n = read(s->mouse_fd, events, sizeof(events));
+	enum seat_event result = SEAT_IDLE;
+	int old_x = s->x, old_y = s->y;
+
+	if (n < 0 && (errno == EINTR || errno == EAGAIN))
+		return SEAT_IDLE;
+	if (n <= 0 || (size_t)n % sizeof(events[0]))
+		return SEAT_ERROR;
+	for (size_t i = 0; i < (size_t)n / sizeof(events[0]); ++i) {
+		const struct input_event *ev = &events[i];
+
+		if (!s->active)
+			continue;
+		if (ev->type == EV_SYN && ev->code == SYN_DROPPED) {
+			s->dropped = 1;
+			s->pressed = s->click = 0;
+		} else if (ev->type == EV_SYN && ev->code == SYN_REPORT) {
+			if (s->click && !s->dropped) {
+				s->hit_x = s->x;
+				s->hit_y = s->y;
+				result = SEAT_CLICK;
+			}
+			s->dropped = s->click = 0;
+		} else if (!s->dropped && ev->type == EV_REL) {
+			if (ev->code == REL_X)
+				s->x = move_axis(s->x, ev->value, s->mode.xres);
+			if (ev->code == REL_Y)
+				s->y = move_axis(s->y, ev->value, s->mode.yres);
+		} else if (!s->dropped && ev->type == EV_KEY && ev->code == BTN_LEFT) {
+			if (ev->value == 0 && s->pressed)
+				s->click = 1;
+			s->pressed = ev->value == 1;
+		}
+	}
+	return result == SEAT_IDLE && (s->x != old_x || s->y != old_y) ? SEAT_POINTER : result;
+}
+
+int fb_seat_position(const struct fb_seat *s, const struct surface *frame, int *x, int *y)
+{
+	if (s->hit_x < s->left || s->hit_x >= s->left + s->width ||
+	    s->hit_y < s->top || s->hit_y >= s->top + s->height)
+		return 0;
+	*x = (s->hit_x - s->left) * frame->width / s->width;
+	*y = (s->hit_y - s->top) * frame->height / s->height;
+	return 1;
+}
