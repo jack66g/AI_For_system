@@ -3,13 +3,16 @@
 
 #include "wire.h"
 
+#include <errno.h>
 #include <locale.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
+#include <time.h>
 #include <unistd.h>
 #include <wchar.h>
 
@@ -269,7 +272,9 @@ static int watch(struct connection *connection, const char *sid)
 	return 0;
 }
 
-static int connect_local(const char *path)
+enum { SOCKET_RETRY = -2 };
+
+static int connect_local(const char *path, int quiet_retry)
 {
 	struct sockaddr_un address = { .sun_family = AF_UNIX };
 	struct ucred peer;
@@ -287,9 +292,12 @@ static int connect_local(const char *path)
 		return -1;
 	}
 	if (connect(fd, (struct sockaddr *)&address, sizeof(address)) < 0) {
-		perror("connect");
+		int reason = errno;
+
+		if (!quiet_retry || (reason != ENOENT && reason != ECONNREFUSED))
+			perror("connect");
 		close(fd);
-		return -1;
+		return reason == ENOENT || reason == ECONNREFUSED ? SOCKET_RETRY : -1;
 	}
 	if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &length) < 0 ||
 	    length != sizeof(peer) || peer.uid != getuid()) {
@@ -300,27 +308,85 @@ static int connect_local(const char *path)
 	return fd;
 }
 
+static int default_socket(char *path, size_t capacity)
+{
+	const char *runtime = getenv("XDG_RUNTIME_DIR");
+	struct stat info;
+	int length;
+
+	if (!runtime || runtime[0] != '/' || lstat(runtime, &info) ||
+	    !S_ISDIR(info.st_mode) || info.st_uid != getuid() ||
+	    (info.st_mode & 077) || getuid() != geteuid())
+		return 0;
+	length = snprintf(path, capacity, "%s/aikernel/occ-watch.sock", runtime);
+	return length >= 0 && (size_t)length < capacity;
+}
+
+static void wait_before_retry(int milliseconds)
+{
+	struct timespec delay = {
+		.tv_sec = milliseconds / 1000,
+		.tv_nsec = (milliseconds % 1000) * 1000000L
+	};
+
+	while (nanosleep(&delay, &delay) && errno == EINTR)
+		;
+}
+
 int main(int argc, char **argv)
 {
-	struct connection connection = {0};
 	const char *alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 			       "0123456789._:-";
-	int status;
+	char default_path[sizeof(((struct sockaddr_un *)0)->sun_path)];
+	const char *path, *sid;
+	int follow = argc > 1 && !strcmp(argv[1], "--follow");
+	int arguments = argc - 1 - follow;
+	int retry_delay = 250, announced = 0;
 
-	if (argc != 3 || !argv[2][0] || strlen(argv[2]) > 64 ||
-	    strspn(argv[2], alphabet) != strlen(argv[2])) {
-		fprintf(stderr, "Usage: %s /absolute/socket/path session-id\n", argv[0]);
-		return 2;
+	if (arguments < 1 || arguments > 2)
+		goto usage;
+	sid = argv[argc - 1];
+	if (!sid[0] || strlen(sid) > 64 || strspn(sid, alphabet) != strlen(sid))
+		goto usage;
+	if (arguments == 2) {
+		path = argv[1 + follow];
+	} else {
+		if (!default_socket(default_path, sizeof(default_path))) {
+			fputs("A private XDG_RUNTIME_DIR is needed for the default desktop socket.\n",
+			      stderr);
+			return 2;
+		}
+		path = default_path;
 	}
 	if (!setlocale(LC_CTYPE, "C.UTF-8")) {
 		fputs("Preview requires a UTF-8 locale.\n", stderr);
 		return 1;
 	}
 	setvbuf(stdout, NULL, _IOLBF, 0);
-	connection.fd = connect_local(argv[1]);
-	if (connection.fd < 0)
-		return 1;
-	status = watch(&connection, argv[2]);
-	close(connection.fd);
-	return status;
+	for (;;) {
+		struct connection connection = {0};
+
+		connection.fd = connect_local(path, follow);
+		if (connection.fd >= 0) {
+			int status = watch(&connection, sid);
+
+			close(connection.fd);
+			if (status || !follow)
+				return status;
+			retry_delay = 250;
+			announced = 0;
+		} else if (!follow || connection.fd != SOCKET_RETRY) {
+			return 1;
+		}
+		if (!announced) {
+			puts("Waiting to reconnect and load a fresh snapshot.");
+			announced = 1;
+		}
+		wait_before_retry(retry_delay);
+		if (retry_delay < 2000)
+			retry_delay *= 2;
+	}
+usage:
+	fprintf(stderr, "Usage: %s [--follow] [/absolute/socket/path] session-id\n", argv[0]);
+	return 2;
 }

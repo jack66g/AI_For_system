@@ -1,0 +1,14 @@
+[Unit]
+Description=AIKernel desktop observation socket
+
+[Socket]
+ListenStream=%t/aikernel/occ-watch.sock
+DirectoryMode=0700
+SocketMode=0600
+Accept=yes
+MaxConnections=32
+Backlog=32
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

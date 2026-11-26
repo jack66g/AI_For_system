@@ -184,6 +184,16 @@ class WatchPreview(unittest.TestCase):
                 self.assertNotIn("must not render", out)
                 self.assertIn("event stream stopped", err)
 
+    def test_default_socket_requires_private_runtime(self):
+        with tempfile.TemporaryDirectory(prefix="aik-preview-runtime-") as directory:
+            os.chmod(directory, 0o755)
+            result = subprocess.run(
+                [BINARY, SESSION], capture_output=True, timeout=4,
+                env={**os.environ, "XDG_RUNTIME_DIR": directory},
+            )
+            self.assertEqual(result.returncode, 2)
+            self.assertIn(b"private XDG_RUNTIME_DIR", result.stderr)
+
     def test_invalid_subscription_cursor(self):
         for cursor in ("", "-1", "18446744073709551616"):
             with self.subTest(cursor=cursor):

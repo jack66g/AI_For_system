@@ -19,7 +19,7 @@ core_headers := ../occ/occ_core/occ_session.h ../occ/occ_core/task.h \
 core_flags := -I../occ -I../third_party/sqlite3
 sqlite := ../store/libsqlite3.a
 
-.PHONY: all test
+.PHONY: all test test-systemd
 all: $(preview) $(bridge)
 
 $(preview): watch.c $(wire) wire.h $(json_header)
@@ -40,3 +40,7 @@ $(fixture): tests/test_occ_database.c $(json) $(json_header) $(core) $(core_head
 test: $(preview) $(bridge) $(fixture)
 	python3 tests/test_watch.py "$(preview)"
 	python3 tests/test_bridge.py "$(bridge)" "$(preview)" "$(fixture)"
+
+# Explicit L1 check using uniquely named runtime-only user units.
+test-systemd: $(preview) $(bridge) $(fixture)
+	python3 tests/test_systemd.py "$(bridge)" "$(preview)" "$(fixture)"

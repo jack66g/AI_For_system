@@ -1,0 +1,12 @@
+[Unit]
+Description=AIKernel desktop observation connection
+PartOf=aik-occ-watch.socket
+
+[Service]
+Type=exec
+ExecStart=/usr/local/libexec/aikernel/desktop/aik-occ-watch %h/.occ/sessions.db
+StandardInput=socket
+StandardOutput=null
+StandardError=journal
+NoNewPrivileges=yes
+UMask=0077

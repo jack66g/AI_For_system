@@ -52,6 +52,14 @@ G 桥同时可选协商 `watch-tasks`。握手和打开 watch 会话后、subscr
 
 开发测试由独立入口执行，G 桥和试验客户端均在外部构建目录生成。图形包、出厂默认与卸载守卫按 DSK-06/07 验收。
 
+### 1.4 G 路线按用户启动与重新读取快照（11-26）
+
+agent/ai/desktop_g/systemd 提供实验用用户 socket 单元。使用 Accept=yes，由该 UID 的用户管理器按连接启动 aik-occ-watch@ 实例。端点位于 %t/aikernel/occ-watch.sock，目录和 socket 分别为 0700、0600，连接上限 32。桥继续使用内核对端 UID 判断，并只读打开本用户指定的数据库。实例由 PartOf 跟随 socket 停止，端点随停止移除。
+
+G 客户端可用 aik-desktop-preview session-id 从私有 XDG_RUNTIME_DIR 找端点，也接受显式路径。启用 --follow 时，已建立订阅的正常 EOF 后按 250 ms 到 2 s 退避等待重连，逐次重新握手、打开会话和读取当前任务快照。它只对端点暂不可用与正常 EOF 自动重连，协商或协议错误会报告并退出。连续事件、恢复游标与正式席位启动还需 DSK-03 完成。
+
+独立 `test-systemd` 门用唯一命名、运行时临时链接的用户单元和隔离数据库。验收双客户端并行，停止时的进程与端点回收，以及停机期间修改状态后重新读取同一会话。默认构建和默认启动仍沿现行口径。
+
 ## 2. 身份、登录门与交互权限
 
 现役脚本在启动 occ 之前按 `console-gate.last` 选用户并降权，登录门成功后记录输入名，策略初始化读进程 UID。对照 `factory/usr/local/bin/aik-console:93,129–156`、`agent/ai/occ/occ_tui/tui_gate.c:1199–1205`、`agent/ai/occ/occ.c:4699–4707`；以任务书 CON-11 跟踪现役差异。
