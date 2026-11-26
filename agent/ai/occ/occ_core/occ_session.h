@@ -315,6 +315,49 @@ int occ_msg_pending_calls(occ_db *db, const char *session_id,
 int occ_msg_list(occ_db *db, const char *session_id,
 		 occ_msg_row **rows, size_t *n, char *err, size_t errlen);
 
+/* 桌面历史按持久插入序分页。现有 CLI/终端的全量读序及格式沿用。 */
+#define OCC_HISTORY_MAX_PAGE 200
+
+typedef enum {
+	OCC_HISTORY_ERROR = -1,
+	OCC_HISTORY_OK,
+	OCC_HISTORY_STALE,
+	OCC_HISTORY_NOT_FOUND
+} occ_history_status;
+
+typedef struct {
+	char sid[OCC_ID_LEN];
+	char head_id[OCC_ID_LEN];
+	char before_id[OCC_ID_LEN];
+	char undo_note[OCC_ID_LEN];
+	long long head;
+	long long before;
+	int include_reverted;
+} occ_history_cursor;
+
+typedef struct {
+	occ_msg_row *rows;
+	size_t count;
+	long long snapshot_head;
+	int has_more;
+	occ_history_cursor next;
+} occ_history_page;
+
+/*
+ * before=NULL 取最近一页。之后可复制 next 再释放当前页，只在 has_more
+ * 时续读。每页按 rowid 升序，展示 user/assistant，可选含已撤条目；
+ * tool/system 行仍由核心回放处理。快照高水位、锚点和撤销阶段在
+ * 同一个短读事务内核对。可用只读连接，调用方独占该连接且当前无事务。
+ * 页及游标用于本库，重新打开其他库时建立新快照。结果用
+ * occ_history_page_free 释放；该视图按条数限制，正文保留原长度。
+ */
+occ_history_status occ_history_read_page(occ_db *db, const char *sid,
+					const occ_history_cursor *before,
+					size_t limit, int include_reverted,
+					occ_history_page *out,
+					char *err, size_t errlen);
+void occ_history_page_free(occ_history_page *page);
+
 /* 最后一条（无消息 0 且 *out 零填充；有则 1；错 -1）。
  * b2：跳过 reverted=1 行（被撤消息对「尾态」不可见）。 */
 int occ_msg_last(occ_db *db, const char *session_id, occ_msg_row *out,

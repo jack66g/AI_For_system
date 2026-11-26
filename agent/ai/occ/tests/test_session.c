@@ -41,6 +41,174 @@ static int n_ok;
 	else { n_fail++; printf("FAIL %s (line %d)\n", name, __LINE__); } \
 } while (0)
 
+static int history_seed(occ_db *db, const char *sid)
+{
+	static const char sql[] =
+		"WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<301)"
+		" INSERT INTO occ_message(id,session_id,role,content_json,created,reverted)"
+		" SELECT printf('fixture-%03d',i),?1,"
+		" CASE WHEN i%11=0 THEN 'system' WHEN i%7=0 THEN 'tool'"
+		" WHEN i%2=0 THEN 'user' ELSE 'assistant' END,"
+		" '[{\"type\":\"text\",\"text\":\"历史正文\"}]',"
+		" CASE WHEN i<=201 THEN 4000 ELSE 3000 END,i%13=0 FROM n";
+	sqlite3_stmt *st = NULL;
+	sqlite3 *handle = occ_db_sqlite(db);
+	int rc = sqlite3_prepare_v2(handle, sql, -1, &st, NULL);
+
+	if (rc == SQLITE_OK)
+		rc = sqlite3_bind_text(st, 1, sid, -1, SQLITE_STATIC);
+	if (rc == SQLITE_OK)
+		rc = sqlite3_step(st);
+	sqlite3_finalize(st);
+	return rc == SQLITE_DONE;
+}
+
+static void test_history_pages(occ_db *db, const char *path)
+{
+	char err[256];
+	occ_session_row session, empty;
+	occ_history_cursor start, next;
+	occ_history_page page;
+	occ_db *reader;
+	long long head;
+	size_t pages = 0, records = 0;
+	int expected = 301, ordered = 1;
+	int status, reverted = 0;
+
+	if (occ_session_create(db, "m", &session, err, sizeof(err)) ||
+	    occ_session_create(db, "m", &empty, err, sizeof(err)) ||
+	    !history_seed(db, session.id)) {
+		OK(0, "history-seed-v4");
+		return;
+	}
+	OK(1, "history-seed-v4");
+	reader = occ_db_open_readonly(path, err, sizeof(err));
+	OK(reader != NULL, "history-readonly");
+	if (!reader)
+		return;
+
+	OK(occ_history_read_page(reader, "ses_missing_history", NULL, 17, 0,
+				 &page, err, sizeof(err)) == OCC_HISTORY_NOT_FOUND &&
+	   !page.rows, "history-missing-session");
+	OK(occ_history_read_page(reader, empty.id, NULL, 17, 0,
+				 &page, err, sizeof(err)) == OCC_HISTORY_OK &&
+	   page.count == 0 && page.snapshot_head == 0 && !page.has_more,
+	   "history-empty-session");
+	occ_history_page_free(&page);
+	OK(occ_history_read_page(reader, session.id, NULL, OCC_HISTORY_MAX_PAGE + 1, 0,
+				 &page, err, sizeof(err)) == OCC_HISTORY_ERROR &&
+	   !page.rows, "history-limit");
+	status = occ_history_read_page(reader, session.id, NULL, 17, 0,
+				       &page, err, sizeof(err));
+	OK(status == OCC_HISTORY_OK && page.count == 17 && page.has_more,
+	   "history-first-page");
+	if (status != OCC_HISTORY_OK || !page.has_more) {
+		occ_history_page_free(&page);
+		occ_db_close(reader);
+		return;
+	}
+	start = page.next;
+	head = page.snapshot_head;
+	OK(occ_msg_add_user(db, session.id, "后来提交", NULL, 0, err, sizeof(err)) == 0,
+	   "history-append-between-pages");
+
+	while (status == OCC_HISTORY_OK && pages < 30) {
+		if (page.snapshot_head != head)
+			ordered = 0;
+		for (size_t i = page.count; i > 0; --i) {
+			char id[OCC_ID_LEN];
+			occ_msg_row *row = &page.rows[i - 1];
+
+			while (expected > 0 &&
+			       (expected % 7 == 0 || expected % 11 == 0 || expected % 13 == 0))
+				--expected;
+			snprintf(id, sizeof(id), "fixture-%03d", expected--);
+			if (strcmp(row->id, id) || row->reverted ||
+			    !row->text || strcmp(row->text, "历史正文"))
+				ordered = 0;
+			++records;
+		}
+		++pages;
+		next = page.next;
+		occ_history_page_free(&page);
+		if (!next.before)
+			break;
+		status = occ_history_read_page(reader, session.id, &next, 17, 0,
+					       &page, err, sizeof(err));
+	}
+	OK(status == OCC_HISTORY_OK && pages > 10 && pages < 30 &&
+	   records > 200 && expected == 0 && ordered,
+	   "history-pages-fixed-head-insertion-order-no-gaps");
+	occ_history_page_free(&page);
+
+	OK(occ_history_read_page(reader, empty.id, &start, 17, 0,
+				 &page, err, sizeof(err)) == OCC_HISTORY_STALE &&
+	   !page.rows, "history-foreign-cursor");
+	OK(occ_history_read_page(reader, session.id, &start, 17, 1,
+				 &page, err, sizeof(err)) == OCC_HISTORY_STALE,
+	   "history-filter-bound-to-cursor");
+	OK(occ_history_read_page(reader, session.id, NULL, 2, 1,
+				 &page, err, sizeof(err)) == OCC_HISTORY_OK &&
+	   page.count == 2 && page.snapshot_head > head &&
+	   page.rows[1].text && !strcmp(page.rows[1].text, "后来提交"),
+	   "history-new-head-sees-append");
+	occ_history_page_free(&page);
+
+	OK(occ_history_read_page(reader, session.id, NULL, 30, 1,
+				 &page, err, sizeof(err)) == OCC_HISTORY_OK,
+	   "history-include-reverted");
+	for (size_t i = 0; i < page.count; ++i)
+		reverted += page.rows[i].reverted;
+	OK(reverted > 0, "history-optional-reverted-visible");
+	occ_history_page_free(&page);
+
+	OK(occ_revert_put(db, session.id, "fixture-001", "fixture-undo-stage",
+			  NULL, NULL, NULL, err, sizeof(err)) == 0,
+	   "history-persist-undo-marker");
+	OK(occ_history_read_page(reader, session.id, &start, 17, 0,
+				 &page, err, sizeof(err)) == OCC_HISTORY_STALE &&
+	   !page.rows, "history-undo-stale");
+	OK(occ_history_read_page(reader, session.id, NULL, 17, 0,
+				 &page, err, sizeof(err)) == OCC_HISTORY_OK && page.has_more,
+	   "history-reopen-after-undo");
+	next = page.next;
+	occ_history_page_free(&page);
+	OK(occ_revert_clear(db, session.id, err, sizeof(err)) == 0 &&
+	   occ_history_read_page(reader, session.id, &next, 17, 0,
+				 &page, err, sizeof(err)) == OCC_HISTORY_STALE &&
+	   !page.rows, "history-redo-stale");
+	OK(occ_msg_delete(db, start.before_id, err, sizeof(err)) == 0 &&
+	   occ_history_read_page(reader, session.id, &start, 17, 0,
+				 &page, err, sizeof(err)) == OCC_HISTORY_STALE &&
+	   !page.rows, "history-deleted-anchor-stale");
+	OK(occ_history_read_page(reader, session.id, NULL, 17, 0,
+				 &page, err, sizeof(err)) == OCC_HISTORY_OK && page.has_more,
+	   "history-reopen-after-anchor-delete");
+	next = page.next;
+	occ_history_page_free(&page);
+	/* Delete the latest row and write a normal message. SQLite reuses the
+	 * last rowid, so position alone must fail to identify the old snapshot. */
+	OK(occ_msg_delete(db, next.head_id, err, sizeof(err)) == 0 &&
+	   occ_msg_add_user(db, session.id, "替换尾条", NULL, 0, err, sizeof(err)) == 0,
+	   "history-replace-latest");
+	OK(occ_history_read_page(reader, session.id, NULL, 17, 0,
+				 &page, err, sizeof(err)) == OCC_HISTORY_OK &&
+	   page.has_more && page.snapshot_head == next.head &&
+	   strcmp(page.next.head_id, next.head_id),
+	   "history-rowid-reused-with-new-message-id");
+	start = page.next;
+	occ_history_page_free(&page);
+	OK(occ_history_read_page(reader, session.id, &next, 17, 0,
+				 &page, err, sizeof(err)) == OCC_HISTORY_STALE &&
+	   !page.rows, "history-reused-rowid-stale");
+	OK(occ_session_delete(db, session.id, err, sizeof(err)) == 0 &&
+	   occ_history_read_page(reader, session.id, &start, 17, 0,
+				 &page, err, sizeof(err)) == OCC_HISTORY_STALE &&
+	   !page.rows, "history-deleted-session-stale");
+	occ_history_page_free(&page);
+	occ_db_close(reader);
+}
+
 static char tmpdir[128];
 
 /* ---- B2 写锁竞态钉 ---- */
@@ -663,6 +831,13 @@ int main(void)
 			OK(el >= 100 && el < 4500,
 			   "b2-waited-not-instant-not-timeout");
 		}
+	}
+
+	{
+		char dbpath[256];
+
+		snprintf(dbpath, sizeof(dbpath), "%s/sessions.db", tmpdir);
+		test_history_pages(g_db, dbpath);
 	}
 
 	/* ---- 收尾：半开事务由 close 回滚（fault 后库仍可用） ---- */

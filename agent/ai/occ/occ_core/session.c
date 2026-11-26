@@ -1625,22 +1625,15 @@ int occ_msg_add_assistant(occ_db *db, const char *session_id,
 					msg_id, idlen, err, errlen);
 }
 
-static occ_msg_row *msg_read(occ_db *db, const char *sql,
-			     const char *session_id, size_t *n,
-			     char *err, size_t errlen)
+static occ_msg_row *msg_read_rows(occ_db *db, sqlite3_stmt *st, size_t *n,
+				  char *err, size_t errlen)
 {
-	sqlite3_stmt *st = NULL;
 	occ_msg_row *v = NULL;
 	size_t cnt = 0, cap = 0;
+	int rc;
 
 	*n = 0;
-	if (sqlite3_prepare_v2(db->h, sql, -1, &st, NULL) != SQLITE_OK) {
-		set_err(err, errlen, "prepare msgs: %s", sqlite3_errmsg(db->h));
-		return NULL;
-	}
-	if (session_id)
-		sqlite3_bind_text(st, 1, session_id, -1, SQLITE_TRANSIENT);
-	while (sqlite3_step(st) == SQLITE_ROW) {
+	while ((rc = sqlite3_step(st)) == SQLITE_ROW) {
 		occ_msg_row r;
 
 		if (cnt == cap) {
@@ -1649,8 +1642,7 @@ static occ_msg_row *msg_read(occ_db *db, const char *sql,
 			cap = cap ? cap * 2 : 8;
 			nv = realloc(v, cap * sizeof(*nv));
 			if (!nv) {
-				free(v);
-				sqlite3_finalize(st);
+				occ_msg_rows_free(v, cnt);
 				set_err(err, errlen, "oom");
 				return NULL;
 			}
@@ -1681,23 +1673,40 @@ static occ_msg_row *msg_read(occ_db *db, const char *sql,
 		r.reverted = sqlite3_column_int(st, 10);
 		r.rowid = sqlite3_column_int64(st, 11);
 		parse_content(&r);
-			v[cnt++] = r;
-		}
-		sqlite3_finalize(st);
-		*n = cnt;
-		if (!v) {
-			/*
-			 * b2：0 行 → 非 NULL 空数组（调用方「成功但空」
-			 * 语义——compose_user_text 在首条 user 前查注记、
-			 * revert 在空会话判定「无可撤销」都靠它；真错
-			 * （prepare/oom）仍在上方带 err 返回 NULL）。
-			 */
-			v = calloc(1, sizeof(*v));
-			if (!v)
-				set_err(err, errlen, "msgs: oom");
-		}
-		return v;
+		v[cnt++] = r;
 	}
+	if (rc != SQLITE_DONE) {
+		set_err(err, errlen, "read msgs: %s", sqlite3_errmsg(db->h));
+		occ_msg_rows_free(v, cnt);
+		return NULL;
+	}
+	*n = cnt;
+	if (!v) {
+		/* 维持既有空结果语义：成功但无行得到非 NULL 空数组。 */
+		v = calloc(1, sizeof(*v));
+		if (!v)
+			set_err(err, errlen, "msgs: oom");
+	}
+	return v;
+}
+
+static occ_msg_row *msg_read(occ_db *db, const char *sql,
+			     const char *session_id, size_t *n,
+			     char *err, size_t errlen)
+{
+	sqlite3_stmt *st = NULL;
+	occ_msg_row *result = NULL;
+
+	*n = 0;
+	if (sqlite3_prepare_v2(db->h, sql, -1, &st, NULL) != SQLITE_OK ||
+	    (session_id &&
+	     sqlite3_bind_text(st, 1, session_id, -1, SQLITE_TRANSIENT) != SQLITE_OK))
+		set_err(err, errlen, "prepare msgs: %s", sqlite3_errmsg(db->h));
+	else
+		result = msg_read_rows(db, st, n, err, errlen);
+	sqlite3_finalize(st);
+	return result;
+}
 
 static const char MSG_COLS[] =
 	"id,role,content_json,usage_in,usage_out,usage_cache_read,"
@@ -1717,6 +1726,165 @@ int occ_msg_list(occ_db *db, const char *session_id,
 		 " ORDER BY created ASC, rowid ASC", MSG_COLS);
 	*rows = msg_read(db, sql, session_id, n, err, errlen);
 	return *rows ? 0 : -1;
+}
+
+/* Check both immutable message IDs so a recycled SQLite rowid cannot resume
+ * another history. Use the stage note ID as the persisted undo marker. */
+static occ_history_status history_position(occ_db *db,
+					  occ_history_cursor *position,
+					  char *err, size_t errlen)
+{
+	static const char first[] =
+		"SELECT h.rowid,h.id,COALESCE(r.note_msg,''),NULL"
+		" FROM occ_session s"
+		" LEFT JOIN occ_message h ON h.rowid=("
+		" SELECT rowid FROM occ_message NOT INDEXED"
+		" WHERE session_id=?1 ORDER BY rowid DESC LIMIT 1)"
+		" LEFT JOIN occ_revert r ON r.session_id=s.id WHERE s.id=?1";
+	static const char older[] =
+		"SELECT h.rowid,h.id,COALESCE(r.note_msg,''),a.rowid"
+		" FROM occ_session s"
+		" LEFT JOIN occ_message h ON h.rowid=?2 AND h.session_id=s.id"
+		" LEFT JOIN occ_message a ON a.rowid=?3 AND a.session_id=s.id"
+		" AND a.id=?4 AND (?5 OR a.reverted=0)"
+		" LEFT JOIN occ_revert r ON r.session_id=s.id WHERE s.id=?1";
+	sqlite3_stmt *st = NULL;
+	int continuing = position->before != 0;
+	occ_history_status status = OCC_HISTORY_ERROR;
+
+	if (sqlite3_prepare_v2(db->h, continuing ? older : first,
+			       -1, &st, NULL) != SQLITE_OK ||
+	    sqlite3_bind_text(st, 1, position->sid, -1, SQLITE_STATIC) != SQLITE_OK ||
+	    (continuing &&
+	     (sqlite3_bind_int64(st, 2, position->head) != SQLITE_OK ||
+	      sqlite3_bind_int64(st, 3, position->before) != SQLITE_OK ||
+	      sqlite3_bind_text(st, 4, position->before_id, -1,
+				SQLITE_STATIC) != SQLITE_OK ||
+	      sqlite3_bind_int(st, 5, position->include_reverted) != SQLITE_OK)))
+		goto done;
+
+	switch (sqlite3_step(st)) {
+	case SQLITE_ROW: {
+		const char *head = (const char *)sqlite3_column_text(st, 1);
+		const char *note = (const char *)sqlite3_column_text(st, 2);
+
+		if (!note || (!head && sqlite3_column_type(st, 1) != SQLITE_NULL))
+			break;
+		if (continuing &&
+		    (!head || strcmp(head, position->head_id) ||
+		     sqlite3_column_type(st, 3) == SQLITE_NULL ||
+		     strcmp(note, position->undo_note))) {
+			status = OCC_HISTORY_STALE;
+			break;
+		}
+		position->head = sqlite3_column_int64(st, 0);
+		snprintf(position->head_id, sizeof(position->head_id), "%s",
+			 head ? head : "");
+		snprintf(position->undo_note, sizeof(position->undo_note), "%s", note);
+		status = OCC_HISTORY_OK;
+		break;
+	}
+	case SQLITE_DONE:
+		status = continuing ? OCC_HISTORY_STALE : OCC_HISTORY_NOT_FOUND;
+		break;
+	default:
+		break;
+	}
+done:
+	if (status == OCC_HISTORY_ERROR)
+		set_err(err, errlen, "history position: %s", sqlite3_errmsg(db->h));
+	sqlite3_finalize(st);
+	return status;
+}
+
+occ_history_status occ_history_read_page(occ_db *db, const char *sid,
+					const occ_history_cursor *before,
+					size_t limit, int include_reverted,
+					occ_history_page *out,
+					char *err, size_t errlen)
+{
+	occ_history_cursor position = {0};
+	occ_history_status status;
+	sqlite3_stmt *st = NULL;
+	char sql[384];
+
+	if (out)
+		*out = (occ_history_page){0};
+	if (!db || !sid || !*sid || strlen(sid) >= OCC_ID_LEN || !out ||
+	    limit == 0 || limit > OCC_HISTORY_MAX_PAGE ||
+	    (include_reverted != 0 && include_reverted != 1)) {
+		set_err(err, errlen, "history page: bad args");
+		return OCC_HISTORY_ERROR;
+	}
+	if (before) {
+		if (strcmp(before->sid, sid) || before->before < 1 ||
+		    before->head < before->before || !before->before_id[0] ||
+		    !before->head_id[0] || before->include_reverted != include_reverted)
+			return OCC_HISTORY_STALE;
+		position = *before;
+	} else {
+		snprintf(position.sid, sizeof(position.sid), "%s", sid);
+		position.include_reverted = include_reverted;
+	}
+
+	if (!sqlite3_get_autocommit(db->h) ||
+	    sqlite3_exec(db->h, "BEGIN", NULL, NULL, NULL) != SQLITE_OK) {
+		set_err(err, errlen, "history page: cannot begin read");
+		return OCC_HISTORY_ERROR;
+	}
+	status = history_position(db, &position, err, errlen);
+	if (status != OCC_HISTORY_OK)
+		goto done;
+
+	/* Seek straight to the rowid cutoff. The session/created index cannot
+	 * supply this order and would sort the entire session on every page. */
+	snprintf(sql, sizeof(sql),
+		 "SELECT %s FROM occ_message NOT INDEXED WHERE session_id=?1"
+		 " AND rowid<=?2 AND role IN ('user','assistant')%s"
+		 " ORDER BY rowid DESC LIMIT ?3",
+		 MSG_COLS, include_reverted ? "" : " AND reverted=0");
+	if (sqlite3_prepare_v2(db->h, sql, -1, &st, NULL) != SQLITE_OK ||
+	    sqlite3_bind_text(st, 1, sid, -1, SQLITE_STATIC) != SQLITE_OK ||
+	    sqlite3_bind_int64(st, 2, before ? position.before - 1 :
+			       position.head) != SQLITE_OK ||
+	    sqlite3_bind_int64(st, 3, (long long)limit + 1) != SQLITE_OK) {
+		set_err(err, errlen, "prepare history: %s", sqlite3_errmsg(db->h));
+		status = OCC_HISTORY_ERROR;
+		goto done;
+	}
+	out->rows = msg_read_rows(db, st, &out->count, err, errlen);
+	if (!out->rows) {
+		status = OCC_HISTORY_ERROR;
+		goto done;
+	}
+	out->snapshot_head = position.head;
+	if (out->count > limit) {
+		occ_msg_row_free(&out->rows[--out->count]);
+		out->has_more = 1;
+		position.before = out->rows[out->count - 1].rowid;
+		snprintf(position.before_id, sizeof(position.before_id), "%s",
+			 out->rows[out->count - 1].id);
+		out->next = position;
+	}
+	for (size_t i = 0; i < out->count / 2; ++i) {
+		size_t j = out->count - 1 - i;
+		occ_msg_row newest = out->rows[i];
+
+		out->rows[i] = out->rows[j];
+		out->rows[j] = newest;
+	}
+done:
+	sqlite3_finalize(st);
+	tx_rollback(db);  /* End the read-only transaction on all paths. */
+	return status;
+}
+
+void occ_history_page_free(occ_history_page *page)
+{
+	if (!page)
+		return;
+	occ_msg_rows_free(page->rows, page->count);
+	*page = (occ_history_page){0};
 }
 
 /* b2：last 是「尾态」视图——被撤（reverted=1）消息对尾态不可见
