@@ -79,6 +79,8 @@ def run(root):
     fixture("review", done)
     fixture("done", done)
     fixture("task", session, "验证组件卸载回退")
+    for number in range(5):
+        fixture("task", session, f"读取真实任务 {number}")
 
     endpoint = root / "observe.sock"
     screen = root / "screen.png"
@@ -105,13 +107,33 @@ def run(root):
         mark = read_until(preview, output, "Recent messages (4)")
         mark = read_until(preview, output, "Graphical frame ready.", mark)
         assert "启用图形桌面后".encode() not in output[:mark]
-        frames["01-recent.png"] = read_frame(screen)
+        frames["01-workspace.png"] = read_frame(screen)
+
+        def press(key, start):
+            os.write(master, key + b"\r")
+            return read_until(preview, output, "Graphical frame ready.", start)
+
+        for _ in range(5):
+            mark = press(b"j", mark)
+        frames["02-task-page.png"] = read_frame(screen)
+        assert frames["02-task-page.png"] != frames["01-workspace.png"]
+        mark = press(b"s", mark)
+        frames["03-settings.png"] = read_frame(screen)
+        assert frames["03-settings.png"] != frames["02-task-page.png"]
+        mark = press(b"s", mark)
+        assert read_frame(screen) != frames["03-settings.png"]
+        mark = press(b"n", mark)
+        frames["04-notices.png"] = read_frame(screen)
+        assert frames["04-notices.png"] != frames["01-workspace.png"]
+        mark = press(b"n", mark)
+        mark = press(b"c", mark)
+        frames["05-history.png"] = read_frame(screen)
         output.extend("操作 > P + 回车\n".encode())
         os.write(master, b"p\r")
         mark = read_until(preview, output, "Older messages (4)", mark)
         mark = read_until(preview, output, "Graphical frame ready.", mark)
         assert "启用图形桌面后".encode() in output
-        frames["02-older.png"] = read_frame(screen)
+        frames["06-older.png"] = read_frame(screen)
 
         output.extend("台架 > 会话开始运行，任务派发\n".encode())
         fixture("running", session)
@@ -120,22 +142,22 @@ def run(root):
         fixture("dispatch", live)
         mark = read_until(preview, output, "Agent task: dispatched", mark)
         mark = read_until(preview, output, "Graphical frame ready.", mark)
-        frames["03-live.png"] = read_frame(screen)
+        frames["07-live.png"] = read_frame(screen)
 
         fixture("user", session, "先验收这一版的会话和状态，再做画布。")
         output.extend("操作 > R + 回车\n".encode())
         os.write(master, b"r\r")
         mark = read_until(preview, output, "先验收这一版的会话和状态", mark)
         read_until(preview, output, "Graphical frame ready.", mark)
-        frames["04-refreshed.png"] = read_frame(screen)
+        frames["08-refreshed.png"] = read_frame(screen)
 
-        assert len(set(frames.values())) == 4
+        assert len(set(frames.values())) == len(frames) == 8
         assert b"fixture-reasoning-hidden" not in output
         peer.shutdown(socket.SHUT_WR)
         rest, err = preview.communicate(timeout=4)
         output.extend(rest)
         assert preview.returncode == 0 and not err, (preview.returncode, err)
-        assert read_frame(screen) != frames["04-refreshed.png"]
+        assert read_frame(screen) != frames["08-refreshed.png"]
         _, err = bridge.communicate(timeout=4)
         assert bridge.returncode == 0 and not err, (bridge.returncode, err)
         assert not list(home.iterdir())
@@ -153,7 +175,7 @@ def run(root):
         for name, data in frames.items():
             (destination / name).write_bytes(data)
         (destination / "preview.log").write_bytes(output)
-    print("Graphical preview: 4 distinct RGB frames, paging and live state passed")
+    print("Graphical preview: workspace, settings, activity, history, live updates and paging passed (8 frames)")
 
 
 if __name__ == "__main__":

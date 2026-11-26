@@ -18,10 +18,10 @@ HEADERS := ../desktop_g/observer.h ../desktop_g/wire.h ../include/store/store_js
 .PHONY: all
 all: $(BINARY)
 
-$(BINARY): shell.c surface.c surface.h fb_seat.c fb_seat.h $(CLIENT) $(HEADERS)
+$(BINARY): shell.c workspace.c workspace.h surface.c surface.h fb_seat.c fb_seat.h $(CLIENT) $(HEADERS)
 	mkdir -p "$(BUILD_DIR)"
 	$(CC) $(CPPFLAGS) $(DISPLAY_CFLAGS) $(CFLAGS) -DAIK_DESKTOP_GRAPHICS \
-		$(LDFLAGS) shell.c surface.c fb_seat.c $(CLIENT) $(DISPLAY_LIBS) $(LDLIBS) -lm -o "$@"
+		$(LDFLAGS) shell.c workspace.c surface.c fb_seat.c $(CLIENT) $(DISPLAY_LIBS) $(LDLIBS) -lm -o "$@"
 
 FONT ?= /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc
 FONT_FACE ?= 2

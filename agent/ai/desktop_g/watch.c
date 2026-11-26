@@ -410,10 +410,21 @@ static int history_input(struct connection *connection, const char *sid,
 		ui->command = 0;
 		if (command == 'q')
 			return PREVIEW_QUIT_FRAME;
+		if (command > 0 && connection->observer && connection->observer->key) {
+			const struct dsk_observer *observer = connection->observer;
+			enum dsk_control action = observer->key(observer->context, command);
+
+			if (action == DSK_CONTROL_ERROR)
+				return -1;
+			if (action == DSK_CONTROL_QUIT)
+				return PREVIEW_QUIT_FRAME;
+			command = action == DSK_CONTROL_OLDER ? 'p' :
+				  action == DSK_CONTROL_REFRESH ? 'r' : 0;
+		}
 		if (connection->history_page && (command == 'p' || command == 'r'))
 			return request_history(connection, sid, ui, command == 'p');
 	} else {
-		ui->command = ui->command == 0 && (key == 'p' || key == 'r' || key == 'q') ? key : -1;
+		ui->command = ui->command == 0 && key > ' ' && key < 127 ? key : -1;
 	}
 	return 0;
 }
@@ -424,7 +435,7 @@ static int read_observation(struct connection *connection, const char *sid,
 	const struct dsk_observer *observer = connection->observer;
 	size_t extra = observer ? observer->control_count : 0;
 
-	if (!connection->history_page && !extra)
+	if (!connection->history_page && !extra && !(observer && observer->key))
 		return dsk_wire_read(connection->fd, &connection->reader, -1, event);
 	for (;;) {
 		struct pollfd ready[2 + DSK_CONTROL_LIMIT] = {

@@ -1,0 +1,476 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+#define _POSIX_C_SOURCE 200809L
+#include "workspace.h"
+
+#include <stdio.h>
+#include <string.h>
+#include <sys/statvfs.h>
+#include <time.h>
+
+enum {
+	PAPER = 0xf2efe8, PANEL = 0xfffdf7, INK = 0x1f302a, MUTED = 0x4f6259,
+	HEADER = 0x1a3029, LIGHT = 0xf2f7ef, FOCUS = 0xe1eee6, LINE = 0xdadfd3,
+	TEAL = 0x145647, AMBER = 0x79501c, WARN = 0x944524, SOFT = 0xf7f4eb,
+};
+enum {
+	LEFT = 28, LEFT_W = 882, RIGHT = 928, RIGHT_W = 484, TOP = 188,
+	CONTENT_H = 673, INSET = 22, ROW_Y = 252, ROW_H = 69,
+};
+
+/* Layout uses a fixed aspect ratio. Rasterize at the device's fitted size. */
+static void paint_box(struct surface *s, int x, int y, int width, int height,
+		      int radius, uint32_t color)
+{
+	int left = x * s->width / FRAME_WIDTH;
+	int top = y * s->height / FRAME_HEIGHT;
+	int w = (x + width) * s->width / FRAME_WIDTH - left;
+	int h = (y + height) * s->height / FRAME_HEIGHT - top;
+
+	box(s, left, top, w > 0 ? w : 1, h > 0 ? h : 1, radius * s->width / FRAME_WIDTH, color);
+}
+
+static void paint_label(struct surface *s, int x, int y, int width, int size,
+			int lines, uint32_t color, const char *value)
+{
+	int pixels = (size * s->width + FRAME_WIDTH / 2) / FRAME_WIDTH;
+
+	label(s, x * s->width / FRAME_WIDTH, y * s->height / FRAME_HEIGHT,
+	      width * s->width / FRAME_WIDTH, pixels > 0 ? pixels : 1, lines, color, value);
+}
+
+static const char *state_text(const char *state)
+{
+	if (!strcmp(state, "active")) return "空闲";
+	if (!strcmp(state, "running")) return "运行中";
+	if (!strcmp(state, "pending")) return "待派发";
+	if (!strcmp(state, "dispatched")) return "已派发";
+	if (!strcmp(state, "in_review")) return "待审阅";
+	if (!strcmp(state, "rework")) return "待返工";
+	if (!strcmp(state, "done")) return "已完成";
+	if (!strcmp(state, "archived")) return "已归档";
+	if (!strcmp(state, "interrupted") || !strcmp(state, "cancelled")) return "已中断";
+	if (!strcmp(state, "error") || !strcmp(state, "failed")) return "出错";
+	return state[0] ? state : "待同步";
+}
+
+static uint32_t task_color(const char *state)
+{
+	if (!strcmp(state, "done") || !strcmp(state, "running") || !strcmp(state, "dispatched"))
+		return TEAL;
+	if (!strcmp(state, "in_review") || !strcmp(state, "pending"))
+		return AMBER;
+	if (!strcmp(state, "error") || !strcmp(state, "failed"))
+		return WARN;
+	return MUTED;
+}
+
+static size_t selected_index(const struct workspace *w)
+{
+	for (size_t i = 0; i < w->task_count; ++i)
+		if (!strcmp(w->selection, w->tasks[i].id))
+			return i;
+	return w->task_start;
+}
+
+static int seek_task(struct workspace *w, size_t index)
+{
+	if (index >= w->task_count)
+		return 0;
+	strcpy(w->selection, w->tasks[index].id);
+	w->task_start = index / TASK_PAGE * TASK_PAGE;
+	w->history_open = 0;
+	w->panel = WORKSPACE_MAIN;
+	return 1;
+}
+
+void workspace_record(struct workspace *w, const struct task_row *task)
+{
+	size_t slot = 0;
+
+	while (slot < w->activity_count && strcmp(w->activity[slot].id, task->id))
+		++slot;
+	if (slot == w->activity_count && w->activity_count < ACTIVITY_WINDOW)
+		++w->activity_count;
+	if (slot == ACTIVITY_WINDOW)
+		--slot;
+	memmove(w->activity + 1, w->activity, slot * sizeof(*w->activity));
+	memmove(w->unread + 1, w->unread, slot * sizeof(*w->unread));
+	w->activity[0] = *task;
+	w->unread[0] = w->panel != WORKSPACE_NOTICES;
+}
+
+void workspace_sample(struct workspace *w)
+{
+	const double kib_per_gib = 1024.0 * 1024;
+	struct statvfs root;
+	struct tm local;
+	time_t now = time(NULL);
+	unsigned long long total = 0, available = 0;
+	int have_available = 0;
+	double average;
+	char line[256];
+	FILE *mem = fopen("/proc/meminfo", "r");
+
+	strcpy(w->ram, "不可用");
+	strcpy(w->disk, "不可用");
+	strcpy(w->load, "不可用");
+	if (mem) {
+		while (fgets(line, sizeof(line), mem)) {
+			if (sscanf(line, "MemTotal: %llu", &total) == 1)
+				continue;
+			if (sscanf(line, "MemAvailable: %llu", &available) == 1)
+				have_available = 1;
+		}
+		fclose(mem);
+	}
+	if (total && have_available && available <= total)
+		snprintf(w->ram, sizeof(w->ram), "%.2f / %.2f GiB",
+			 (total - available) / kib_per_gib, total / kib_per_gib);
+	if (!statvfs("/", &root))
+		snprintf(w->disk, sizeof(w->disk), "可用 %.2f GiB",
+			 (double)root.f_bavail * root.f_frsize / (1024 * kib_per_gib));
+	FILE *cpu = fopen("/proc/loadavg", "r");
+	if (cpu) {
+		if (fscanf(cpu, "%lf", &average) == 1 && average >= 0)
+			snprintf(w->load, sizeof(w->load), "%.2f", average);
+		fclose(cpu);
+	}
+	if (!localtime_r(&now, &local) ||
+	    !strftime(w->sampled_at, sizeof(w->sampled_at), "%H:%M:%S", &local))
+		strcpy(w->sampled_at, "未知");
+}
+
+static void target(struct workspace *w, int x, int y, int width, int height,
+		   enum workspace_action action, size_t index)
+{
+	if (w->target_count >= sizeof(w->targets) / sizeof(w->targets[0]))
+		return;
+	w->targets[w->target_count++] = (struct workspace_target){
+		.x = x, .y = y, .width = width, .height = height, .action = action, .index = index,
+	};
+}
+
+static void button(struct workspace *w, struct surface *s, int x, int y, int width,
+		   const char *text, enum workspace_action action, int theme)
+{
+	enum { BUTTON_HEIGHT = 44 };
+
+	paint_box(s, x, y, width, BUTTON_HEIGHT, 6, theme < 0 ? SOFT : theme ? TEAL : FOCUS);
+	paint_label(s, x + 13, y + 9, width - 26, 17, 1, theme < 0 ? MUTED : theme ? LIGHT : TEAL, text);
+	if (theme >= 0)
+		target(w, x, y, width, BUTTON_HEIGHT, action, 0);
+}
+
+static void top_bar(struct workspace *w, struct surface *s)
+{
+	char notices[48];
+	int unread = 0;
+
+	for (size_t i = 0; i < w->activity_count; ++i)
+		unread += w->unread[i];
+	if (unread)
+		snprintf(notices, sizeof(notices), "通知 N · %d", unread);
+	else
+		strcpy(notices, "通知 N");
+	paint_box(s, 0, 0, FRAME_WIDTH, 80, 0, HEADER);
+	paint_box(s, LEFT, 17, 46, 46, 9, 0xc8e8bd);
+	paint_box(s, 47, 26, 8, 28, 3, HEADER);
+	paint_box(s, 37, 36, 28, 8, 3, HEADER);
+	paint_label(s, 87, 20, 240, 27, 1, LIGHT, "AIKernel");
+	paint_label(s, 231, 27, 142, 18, 1, 0xc4d4c8, "桌面一");
+	button(w, s, 1010, 18, 142, notices, WORK_NOTICES, w->panel == WORKSPACE_NOTICES);
+	button(w, s, 1164, 18, 120, "设置 S", WORK_SETTINGS, w->panel == WORKSPACE_SETTINGS);
+	button(w, s, 1296, 18, 116, "退出 Q", WORK_QUIT, 0);
+}
+
+static void header(struct workspace *w, struct surface *s, const char *heading)
+{
+	char subtitle[256], counters[100];
+	size_t running = 0, waiting = 0;
+
+	snprintf(subtitle, sizeof(subtitle), "%s  ·  %s  ·  只读", w->title,
+		 w->connected ? "观察连接在线" : "连接已断开");
+	for (size_t i = 0; i < w->task_count; ++i) {
+		running += !strcmp(w->tasks[i].state, "dispatched");
+		waiting += !strcmp(w->tasks[i].state, "in_review");
+	}
+	snprintf(counters, sizeof(counters), "近期  %zu 已派发   %zu 待审阅", running, waiting);
+	paint_label(s, LEFT, 99, 600, 34, 1, INK, heading);
+	paint_label(s, LEFT, 150, 894, 17, 1, MUTED, subtitle);
+	if (w->tasks_ready)
+		paint_label(s, RIGHT, 147, RIGHT_W - 12, 19, 1, TEAL, counters);
+}
+
+static void systems(const struct workspace *w, struct surface *s, int x, int y, int width)
+{
+	char stamp[80];
+
+	paint_label(s, x, y, width, 23, 1, INK, "系统状态");
+	paint_label(s, x, y + 46, width - 164, 17, 1, MUTED, "系统 RAM");
+	paint_label(s, x + width - 166, y + 46, 166, 17, 1, INK, w->ram);
+	paint_label(s, x, y + 83, width - 164, 17, 1, MUTED, "根分区");
+	paint_label(s, x + width - 166, y + 83, 166, 17, 1, INK, w->disk);
+	paint_label(s, x, y + 120, width - 164, 17, 1, MUTED, "1 分钟系统负载");
+	paint_label(s, x + width - 166, y + 120, 166, 17, 1, INK, w->load);
+	snprintf(stamp, sizeof(stamp), "本机采样  %s", w->sampled_at);
+	paint_label(s, x, y + 157, width, 16, 1, MUTED, stamp);
+}
+
+static void memory(struct surface *s, int x, int y, int width)
+{
+	paint_label(s, x, y, width, 23, 1, INK, "AI 记忆");
+	paint_label(s, x, y + 41, width, 18, 1, MUTED, "本席位的授权读口待接入。");
+}
+
+static void rail(struct workspace *w, struct surface *s)
+{
+	const int x = RIGHT + INSET, width = RIGHT_W - 2 * INSET;
+
+	paint_box(s, RIGHT, TOP, RIGHT_W, CONTENT_H, 12, PANEL);
+	systems(w, s, x, 209, width);
+	paint_box(s, x, 410, width, 1, 0, LINE);
+	memory(s, x, 429, width);
+	paint_box(s, x, 512, width, 1, 0, LINE);
+	paint_label(s, x, 531, width, 23, 1, INK, "模型连接");
+	paint_label(s, x, 572, width, 18, 1, MUTED, "配置状态待接入");
+	button(w, s, x, 610, 134, "打开设置", WORK_SETTINGS, 0);
+	paint_box(s, x, 675, width, 1, 0, LINE);
+	paint_label(s, x, 695, width, 23, 1, INK, "会话状态");
+	paint_label(s, x, 737, width, 18, 1, w->connected ? TEAL : MUTED,
+	      w->connected ? state_text(w->status) : "连接已断开");
+	paint_label(s, x, 771, width, 16, 2, MUTED, "任务和历史来自当前会话。");
+}
+
+static void task_queue(struct workspace *w, struct surface *s)
+{
+	size_t pick = selected_index(w), end = w->task_start + TASK_PAGE;
+	int detail_y, action_y;
+	char info[128];
+
+	if (end > w->task_count)
+		end = w->task_count;
+	detail_y = ROW_Y + (int)(end - w->task_start) * ROW_H;
+	action_y = detail_y + (w->task_count > TASK_PAGE ? 60 : 0);
+	action_y += pick < w->task_count ? 124 : 63;
+	paint_box(s, LEFT, TOP, LEFT_W, action_y + 64 - TOP, 12, PANEL);
+	paint_label(s, LEFT + INSET, 207, 240, 24, 1, INK, "会话与任务");
+	paint_label(s, 494, 215, 373, 16, 1, MUTED, "J / K 选择任务  ·  C 查看原会话");
+	for (size_t i = w->task_start; i < end; ++i) {
+		const struct task_row *task = &w->tasks[i];
+		int y = ROW_Y + (int)(i - w->task_start) * ROW_H;
+		uint32_t tone = task_color(task->state);
+
+		if (i == pick) {
+			paint_box(s, LEFT + 1, y, LEFT_W - 2, ROW_H, 0, FOCUS);
+			paint_box(s, LEFT + 1, y, 4, ROW_H, 0, TEAL);
+		}
+		paint_box(s, LEFT + INSET, y, LEFT_W - 2 * INSET, 1, 0, LINE);
+		paint_box(s, LEFT + INSET + 2, y + 28, 9, 9, 4, tone);
+		paint_label(s, LEFT + INSET + 27, y + 16, 603, 22, 1, INK,
+		      task->title[0] ? task->title : "未命名任务");
+		paint_label(s, 735, y + 19, 147, 19, 1, tone, state_text(task->state));
+		target(w, LEFT, y, LEFT_W, ROW_H, WORK_TASK, i);
+	}
+	if (!w->task_count)
+		paint_label(s, LEFT + INSET, ROW_Y + 17, LEFT_W - 2 * INSET, 19, 1, MUTED,
+		      w->tasks_ready ? "本会话暂无任务" : "等待任务快照");
+	if (w->task_count > TASK_PAGE) {
+		snprintf(info, sizeof(info), "近期 %zu 项 · %zu–%zu", w->task_count, w->task_start + 1, end);
+		paint_label(s, LEFT + INSET, detail_y + 20, 500, 17, 1, MUTED, info);
+		button(w, s, 620, detail_y + 8, 120, "上一组", WORK_PREV, w->task_start ? 0 : -1);
+		button(w, s, 753, detail_y + 8, 120, "下一组", WORK_NEXT,
+		       end < w->task_count ? 0 : -1);
+		detail_y += 60;
+	}
+	if (pick < w->task_count) {
+		const struct task_row *task = &w->tasks[pick];
+		int y = detail_y + 12;
+
+		paint_box(s, LEFT + INSET, y, LEFT_W - 2 * INSET, 1, 0, LINE);
+		paint_label(s, LEFT + INSET, y + 14, 600, 17, 1, MUTED, "选中任务");
+		paint_label(s, LEFT + INSET, y + 43, 791, 23, 1, INK,
+		      task->title[0] ? task->title : "未命名任务");
+		snprintf(info, sizeof(info), "状态  ·  %s", state_text(task->state));
+		paint_label(s, LEFT + INSET, y + 79, 770, 18, 1, task_color(task->state), info);
+	}
+	button(w, s, LEFT + INSET, action_y, 187, "查看原会话 C", WORK_HISTORY, 0);
+}
+
+static void history(struct workspace *w, struct surface *s)
+{
+	char count[72];
+
+	paint_box(s, LEFT, TOP, LEFT_W, CONTENT_H, 12, PANEL);
+	paint_label(s, LEFT + INSET, 207, 249, 24, 1, INK, "会话记录");
+	snprintf(count, sizeof(count), "%s · %zu 条", w->earlier ? "更早" : "最近", w->message_count);
+	if (w->history_ready && !w->history_stale)
+		paint_label(s, 698, 214, 180, 17, 1, MUTED, count);
+	paint_box(s, LEFT + INSET, 251, LEFT_W - 2 * INSET, 1, 0, LINE);
+	if (w->history_unavailable)
+		paint_label(s, LEFT + INSET, 279, 777, 18, 1, MUTED, "当前服务未启用历史分页。");
+	else if (w->history_stale)
+		paint_label(s, LEFT + INSET, 279, 777, 18, 1, MUTED, "历史已经变化，按 R 刷新。");
+	else if (!w->history_ready || !w->message_count)
+		paint_label(s, LEFT + INSET, 279, 777, 18, 1, MUTED,
+		      w->history_ready ? "此会话暂无可见消息。" : "正在读取会话历史。");
+
+	for (size_t i = 0; i < w->message_count; ++i) {
+		const struct message_row *row = &w->messages[i];
+		int y = 267 + (int)i * 122;
+
+		paint_box(s, LEFT + INSET, y, LEFT_W - 2 * INSET, 104, 8, row->assistant ? SOFT : FOCUS);
+		paint_label(s, LEFT + INSET + 12, y + 13, 46, 18, 1, TEAL, row->assistant ? "AI" : "你");
+		paint_label(s, LEFT + INSET + 62, y + 13, 758, 22, 3, INK, row->body[0] ? row->body : "无正文");
+	}
+	button(w, s, LEFT + INSET, 790, 140, "回到任务 C", WORK_HISTORY, 0);
+	button(w, s, 204, 790, 142, "更早记录 P", WORK_OLDER, w->more && w->connected ? 0 : -1);
+	button(w, s, 358, 790, 110, "刷新 R", WORK_REFRESH,
+	       w->connected && !w->history_unavailable ? 0 : -1);
+	if (w->excerpt)
+		paint_label(s, 687, 800, 187, 16, 1, MUTED, "长消息显示预览");
+}
+
+static void notices(struct workspace *w, struct surface *s)
+{
+	int bottom = ROW_Y + (w->activity_count ? (int)w->activity_count * ROW_H : 59);
+
+	paint_box(s, LEFT, TOP, LEFT_W, bottom + 77 - TOP, 12, PANEL);
+	paint_label(s, LEFT + INSET, 207, 180, 24, 1, INK, "通知");
+	paint_label(s, 440, 215, 430, 17, 1, MUTED, "本次连接收到的任务变更");
+	if (!w->activity_count)
+		paint_label(s, LEFT + INSET, ROW_Y + 17, 755, 20, 1, MUTED, "还没有收到任务变更。");
+	for (size_t i = 0; i < w->activity_count; ++i) {
+		const struct task_row *row = &w->activity[i];
+		int y = ROW_Y + (int)i * ROW_H;
+
+		paint_box(s, LEFT + INSET, y, LEFT_W - 2 * INSET, 1, 0, LINE);
+		paint_label(s, LEFT + INSET, y + 17, 654, 21, 1, INK,
+		      row->title[0] ? row->title : "未命名任务");
+		paint_label(s, 735, y + 19, 143, 18, 1, task_color(row->state), state_text(row->state));
+		target(w, LEFT, y, LEFT_W, ROW_H, WORK_ACTIVITY, i);
+	}
+	button(w, s, LEFT + INSET, bottom + 13, 153, "回到工作台 N", WORK_NOTICES, 0);
+}
+
+static void settings(struct workspace *w, struct surface *s)
+{
+	const int x = RIGHT + INSET, width = RIGHT_W - 2 * INSET;
+
+	paint_box(s, RIGHT, TOP, RIGHT_W, CONTENT_H, 12, PANEL);
+	paint_label(s, x, 204, width, 27, 1, INK, "设置");
+	paint_box(s, x, 253, width, 1, 0, LINE);
+	paint_label(s, x, 271, width, 23, 1, INK, "模型与密钥");
+	paint_label(s, x, 312, width, 18, 2, MUTED, "提供者、模型 ID、连接地址与 API 密钥");
+	paint_label(s, x, 365, width, 18, 2, MUTED, "可信入口待接入。可在文字控制台配置。");
+	paint_box(s, x, 426, width, 1, 0, LINE);
+	systems(w, s, x, 443, width);
+	paint_box(s, x, 633, width, 1, 0, LINE);
+	memory(s, x, 650, width);
+	button(w, s, x, 790, 190, "返回状态 S", WORK_SETTINGS, 0);
+}
+
+void workspace_draw(struct workspace *w, struct surface *s)
+{
+	size_t selected;
+
+	if (w->task_start >= w->task_count)
+		w->task_start = 0;
+	selected = selected_index(w);
+	if (selected < w->task_count)
+		w->task_start = selected / TASK_PAGE * TASK_PAGE;
+	w->target_count = 0;
+	paint_box(s, 0, 0, FRAME_WIDTH, FRAME_HEIGHT, 0, PAPER);
+	top_bar(w, s);
+	header(w, s, "工作台");
+	if (w->panel == WORKSPACE_NOTICES)
+		notices(w, s);
+	else if (w->history_open)
+		history(w, s);
+	else
+		task_queue(w, s);
+	if (w->panel == WORKSPACE_SETTINGS)
+		settings(w, s);
+	else
+		rail(w, s);
+}
+
+static enum dsk_control apply(struct workspace *w, enum workspace_action action, size_t index)
+{
+	switch (action) {
+	case WORK_SETTINGS:
+		w->panel = w->panel == WORKSPACE_SETTINGS ? WORKSPACE_MAIN : WORKSPACE_SETTINGS;
+		if (w->panel == WORKSPACE_SETTINGS)
+			workspace_sample(w);
+		break;
+	case WORK_NOTICES:
+		w->panel = w->panel == WORKSPACE_NOTICES ? WORKSPACE_MAIN : WORKSPACE_NOTICES;
+		memset(w->unread, 0, sizeof(w->unread));
+		break;
+	case WORK_QUIT:
+		return DSK_CONTROL_QUIT;
+	case WORK_HISTORY:
+		w->panel = WORKSPACE_MAIN;
+		w->history_open = !w->history_open;
+		break;
+	case WORK_OLDER:
+	case WORK_REFRESH:
+		w->panel = WORKSPACE_MAIN;
+		w->history_open = 1;
+		if (w->connected && !w->history_unavailable &&
+		    (action == WORK_REFRESH || w->more))
+			return action == WORK_OLDER ? DSK_CONTROL_OLDER : DSK_CONTROL_REFRESH;
+		break;
+	case WORK_TASK:
+		seek_task(w, index);
+		break;
+	case WORK_NEXT:
+		seek_task(w, w->task_start + TASK_PAGE);
+		break;
+	case WORK_PREV:
+		seek_task(w, w->task_start ? w->task_start - TASK_PAGE : 0);
+		break;
+	case WORK_ACTIVITY:
+		if (index < w->activity_count)
+			for (size_t i = 0; i < w->task_count; ++i)
+				if (!strcmp(w->tasks[i].id, w->activity[index].id) && seek_task(w, i))
+					break;
+		break;
+	}
+	return DSK_CONTROL_NONE;
+}
+
+enum dsk_control workspace_click(struct workspace *w, int x, int y)
+{
+	for (size_t i = 0; i < w->target_count; ++i) {
+		const struct workspace_target *hit = &w->targets[i];
+
+		if (x >= hit->x && x < hit->x + hit->width && y >= hit->y && y < hit->y + hit->height)
+			return apply(w, hit->action, hit->index);
+	}
+	return DSK_CONTROL_NONE;
+}
+
+enum dsk_control workspace_key(struct workspace *w, int command)
+{
+	size_t pick = selected_index(w);
+
+	if (command >= 'A' && command <= 'Z')
+		command += 'a' - 'A';
+	switch (command) {
+	case 'c': return apply(w, WORK_HISTORY, 0);
+	case 's': return apply(w, WORK_SETTINGS, 0);
+	case 'n': return apply(w, WORK_NOTICES, 0);
+	case 'p': return apply(w, WORK_OLDER, 0);
+	case 'r': return apply(w, WORK_REFRESH, 0);
+	case 'q': return DSK_CONTROL_QUIT;
+	case 'j':
+		if (w->panel == WORKSPACE_MAIN && !w->history_open)
+			seek_task(w, pick + 1);
+		break;
+	case 'k':
+		if (w->panel == WORKSPACE_MAIN && !w->history_open && pick)
+			seek_task(w, pick - 1);
+		break;
+	}
+	return DSK_CONTROL_NONE;
+}

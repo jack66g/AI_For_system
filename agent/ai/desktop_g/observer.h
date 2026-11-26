@@ -31,6 +31,7 @@ struct dsk_observer {
 	int (*update)(void *context, enum dsk_view_update kind,
 		      const aik_json *data, int earlier);
 	size_t history_limit;
+	enum dsk_control (*key)(void *context, int command);
 	int control_fds[DSK_CONTROL_LIMIT];
 	size_t control_count;
 	enum dsk_control (*control)(void *context, size_t source);
