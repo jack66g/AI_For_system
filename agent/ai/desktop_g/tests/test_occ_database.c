@@ -27,6 +27,20 @@ int main(int argc, char **argv)
 						   error, sizeof(error));
 		if (!rc)
 			puts(session.id);
+	} else if (argc == 5 && !strcmp(argv[1], "user")) {
+		char id[OCC_ID_LEN];
+
+		rc = occ_msg_add_user(db, argv[3], argv[4], id, sizeof(id), error, sizeof(error));
+		if (!rc)
+			puts(id);
+	} else if (argc == 5 && !strcmp(argv[1], "answer")) {
+		char id[OCC_ID_LEN];
+
+		rc = occ_msg_add_assistant(db, argv[3], argv[4], "fixture-reasoning-hidden",
+					  NULL, 0, NULL, 0, "stop", id, sizeof(id),
+					  error, sizeof(error));
+		if (!rc)
+			puts(id);
 	} else if (argc >= 4 && !strcmp(argv[1], "task")) {
 		occ_task_row task;
 		const char *title = argc == 5 ? argv[4] : "桌面任务·测试";

@@ -8,6 +8,10 @@
 
 #define DSK_LINE_LIMIT (64 * 1024)
 #define DSK_TASK_DB_ID_CAPACITY 40
+#define DSK_HISTORY_LIMIT 16
+#define DSK_HISTORY_TEXT_BYTES 512
+#define DSK_HISTORY_TOKEN_SIZE 33
+#define DSK_HISTORY_REQUEST_PREFIX "history-"
 
 enum dsk_frame_status {
 	DSK_TIMEOUT = -2,

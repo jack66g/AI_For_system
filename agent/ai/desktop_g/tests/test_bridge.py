@@ -61,16 +61,20 @@ class BridgeTests(unittest.TestCase):
     def rpc(self, client, reader, method, params, id_):
         request = {"id": id_, "method": method, "params": params}
         client.sendall((json.dumps(request) + "\n").encode())
-        result = json.loads(reader.readline())
+        line = reader.readline(65538)
+        self.assertTrue(line.endswith(b"\n") and len(line) <= 65537)
+        result = json.loads(line)
         self.assertEqual(result["id"], id_)
         return result
 
-    def hello(self, client, reader, tasks=False, replay=False):
+    def hello(self, client, reader, tasks=False, replay=False, history=False):
         capabilities = ["sessions", "watch-state", "turn-stream"]
         if tasks or replay:
             capabilities.append("watch-tasks")
         if replay:
             capabilities.append("task-replay")
+        if history:
+            capabilities.append("history-page")
         return self.rpc(client, reader, "hello", {
             "versions": [0], "caps": capabilities,
             "lang": "zh", "max_line": 65536,
@@ -124,6 +128,165 @@ class BridgeTests(unittest.TestCase):
         proc.communicate(timeout=4)
         _, err = bridge.communicate(timeout=4)
         self.assertEqual((bridge.returncode, err), (0, b""))
+
+    def subscribe_history(self, client, reader):
+        self.assertIn("history-page", self.hello(client, reader, history=True)["caps"])
+        self.rpc(client, reader, "session.open", {"sid": self.session, "mode": "watch"}, "2")
+        self.rpc(client, reader, "subscribe", {"sid": self.session}, "3")
+
+    def history(self, client, reader, ordinal, **params):
+        return self.rpc(client, reader, "history.list", {"sid": self.session, **params},
+                        f"history-{ordinal}")
+
+    def test_interactive_preview_pages_and_keeps_receiving_events(self):
+        self.fixture("user", self.database, self.session, "历史最早的提问")
+        self.fixture("answer", self.database, self.session, "先记录第一版。")
+        for n in range(1, 19):
+            self.fixture("user", self.database, self.session, f"跟进记录 {n:02d}")
+        self.fixture("answer", self.database, self.session, "已整理最近进度。")
+
+        path = self.directory / "history.sock"
+        with socket.socket(socket.AF_UNIX) as listener:
+            listener.bind(str(path))
+            listener.listen(1)
+            listener.settimeout(4)
+            proc = subprocess.Popen(
+                [PREVIEW, "--history", path, self.session], stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=self.env,
+            )
+            self.addCleanup(self.stop, proc)
+            peer, _ = listener.accept()
+            with peer:
+                bridge = self.launch(peer)
+
+        output = bytearray()
+        self.wait_output(proc, b"Press p then Enter for older messages", output)
+        self.assertIn(b"Recent messages (16)", output)
+        self.assertIn("AI: 已整理最近进度。".encode(), output)
+        self.assertNotIn("历史最早的提问".encode(), output)
+        proc.stdin.write(b"p\n")
+        proc.stdin.flush()
+        self.wait_output(proc, b"Beginning of history.", output)
+        self.assertIn(b"Older messages (5)", output)
+        self.assertIn("You: 历史最早的提问".encode(), output)
+        self.assertNotIn(b"fixture-reasoning-hidden", output)
+        self.fixture("running", self.database, self.session)
+        self.wait_output(proc, b"Session status: running\n", output)
+        self.assertLess(output.index(b"Older messages"), output.index(b"Session status: running"))
+        proc.terminate()
+        _, client_err = proc.communicate(timeout=4)
+        _, bridge_err = bridge.communicate(timeout=4)
+        self.assertEqual((bridge.returncode, client_err, bridge_err), (0, b"", b""))
+
+    def test_history_pages_hold_snapshot_and_token_is_per_connection(self):
+        seen = [
+            self.fixture("user", self.database, self.session, f"第 {n} 条").strip()
+            for n in range(5)
+        ]
+        foreign = self.fixture("create", self.database).strip()
+        other = self.fixture("user", self.database, foreign, "其他会话").strip()
+        client, _ = self.connected()
+        second, _ = self.connected()
+        with client.makefile("rb") as reader, second.makefile("rb") as second_reader:
+            self.subscribe_history(client, reader)
+            self.subscribe_history(second, second_reader)
+            newest = self.history(client, reader, 1, limit=2)["result"]
+            self.assertEqual([item["mid"] for item in newest["items"]], seen[3:])
+            token = newest["next"]
+            self.assertRegex(token, r"^[0-9a-f]{32}$")
+            self.assertEqual(self.history(second, second_reader, 1, before=token)["error"]["code"],
+                             "E_CURSOR_STALE")
+            self.assertEqual(self.history(client, reader, 2, sid=foreign)["error"]["code"],
+                             "E_BAD_PARAMS")
+            appended = self.fixture("user", self.database, self.session, "翻页中新增").strip()
+            older = self.history(client, reader, 3, limit=2, before=token)["result"]
+            self.assertEqual(older["snapshot_head"], newest["snapshot_head"])
+            self.assertEqual([item["mid"] for item in older["items"]], seen[1:3])
+            self.assertNotIn(other, json.dumps(older))
+            self.assertNotIn(appended, json.dumps(older))
+            self.assertEqual(self.history(client, reader, 4, before=token)["error"]["code"],
+                             "E_CURSOR_STALE")
+            first = self.history(client, reader, 5, before=older["next"])["result"]
+            self.assertEqual([item["mid"] for item in first["items"]], seen[:1])
+            self.assertIsNone(first["next"])
+            fresh = self.history(client, reader, 6, limit=1)["result"]
+            self.assertEqual(fresh["items"][0]["mid"], appended)
+            self.assertGreater(int(fresh["snapshot_head"]), int(first["snapshot_head"]))
+
+    def test_history_after_anchor_change_requires_a_new_first_page(self):
+        original = [self.fixture("user", self.database, self.session, f"消息 {i}").strip()
+                    for i in range(3)]
+        client, _ = self.connected()
+        with client.makefile("rb") as reader:
+            self.subscribe_history(client, reader)
+            page = self.history(client, reader, 1, limit=1)["result"]
+            with sqlite3.connect(self.database) as writer:
+                writer.execute("UPDATE occ_message SET reverted=1 WHERE id=?", (original[-1],))
+            stale = self.history(client, reader, 2, before=page["next"])
+            self.assertEqual(stale["error"]["code"], "E_CURSOR_STALE")
+            fresh = self.history(client, reader, 3)["result"]
+            self.assertEqual([item["mid"] for item in fresh["items"]], original[:-1])
+            inclusive = self.history(client, reader, 4, include_reverted=True)["result"]
+            self.assertTrue(inclusive["items"][-1]["reverted"])
+            self.assertEqual(inclusive["items"][-1]["mid"], original[-1])
+
+    def test_history_projects_only_visible_text_and_stays_in_the_frame_budget(self):
+        long_text = "\x01" * 510 + "界" + "字" * 600
+        for _ in range(15):
+            self.fixture("user", self.database, self.session, long_text)
+        parts = [
+            {"type": "toolResult", "toolCallID": "fixture", "output": "hidden-output"},
+            {"type": "reasoning", "text": "hidden-reasoning"},
+            {"type": "toolCall", "toolCallID": "fixture", "arguments": "hidden-args"},
+            {"type": "text", "text": "可见回答"},
+        ]
+        with sqlite3.connect(self.database) as writer:
+            writer.execute(
+                "INSERT INTO occ_message (id,session_id,role,content_json,created)"
+                " VALUES ('msg_mixed',?,'assistant',?,42)", (self.session, json.dumps(parts))
+            )
+
+        client, _ = self.connected()
+        with client.makefile("rb") as reader:
+            self.subscribe_history(client, reader)
+            self.assertEqual(self.history(client, reader, 1, limit=17)["error"]["code"],
+                             "E_BAD_PARAMS")
+            self.assertEqual(self.history(client, reader, 2, include_reverted=1)["error"]["code"],
+                             "E_BAD_PARAMS")
+            page = self.history(client, reader, 3, limit=16)["result"]
+            self.assertEqual(len(page["items"]), 16)
+            self.assertTrue(page["truncated"])
+            for item in page["items"][:-1]:
+                self.assertEqual(item["parts"], [{"type": "text", "text": "\x01" * 510}])
+                self.assertTrue(item["text_truncated"])
+            self.assertEqual(page["items"][-1]["parts"], [{"type": "text", "text": "可见回答"}])
+            for private in ("hidden-output", "hidden-reasoning", "hidden-args"):
+                self.assertNotIn(private, json.dumps(page))
+
+    def test_history_requires_capability_and_rejects_reused_request_ids(self):
+        client, _ = self.connected()
+        with client.makefile("rb") as reader:
+            self.hello(client, reader)
+            self.rpc(client, reader, "session.open", {"sid": self.session, "mode": "watch"}, "2")
+            self.rpc(client, reader, "subscribe", {"sid": self.session}, "3")
+            self.assertEqual(self.history(client, reader, 1)["error"]["code"], "E_UNSUPPORTED")
+        client, _ = self.connected()
+        with client.makefile("rb") as reader:
+            self.subscribe_history(client, reader)
+            self.assertEqual(self.history(client, reader, 1)["result"]["items"], [])
+            self.assertEqual(self.history(client, reader, 1)["error"]["code"], "E_BAD_PARAMS")
+
+    def test_history_rechecks_database_file_identity(self):
+        client, bridge = self.connected()
+        with client.makefile("rb") as reader:
+            self.subscribe_history(client, reader)
+            self.history(client, reader, 1)
+            replacement = self.directory / "replacement.db"
+            self.fixture("create", replacement)
+            os.replace(replacement, self.database)
+            self.assertEqual(self.history(client, reader, 2)["error"]["code"], "E_EVENT_GAP")
+        bridge.communicate(timeout=4)
+        self.assertEqual(bridge.returncode, 1)
 
     def test_task_snapshot_limit_excludes_other_sessions_and_private_fields(self):
         long_title = "桌" * 80

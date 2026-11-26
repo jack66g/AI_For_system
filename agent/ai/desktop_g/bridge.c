@@ -6,13 +6,16 @@
 
 #include <inttypes.h>
 #include <limits.h>
+#include <locale.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/random.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <wchar.h>
 
 #define PEER_FD STDIN_FILENO
 #define TASK_WINDOW 50
@@ -27,6 +30,15 @@ struct task_view {
 	occ_task_summary rows[TASK_WINDOW + 1];
 	size_t limit, count;
 	int truncated;
+};
+
+struct history_view {
+	int enabled;
+	uint64_t last_request;
+	occ_history_cursor next;
+	char token[DSK_HISTORY_TOKEN_SIZE];
+	const char *path;
+	const char *database;
 };
 
 static const char *text(const aik_json *object, const char *key)
@@ -81,16 +93,16 @@ static int reply(const char *id, const char *key, aik_json *result)
 	return output(message);
 }
 
-static void error_reply(const char *id, const char *code, const char *message)
+static int error_reply(const char *id, const char *code, const char *message)
 {
 	aik_json *body = literal_object("{\"details\":{},\"retryable\":false}");
 
 	if (put(body, "code", aik_json_new_str(code)) ||
 	    put(body, "message", aik_json_new_str(message))) {
 		aik_json_free(body);
-		return;
+		return -1;
 	}
-	(void)reply(id, "error", body);
+	return reply(id, "error", body);
 }
 
 static int ascii_id(const char *id)
@@ -285,9 +297,225 @@ static int task_unchanged(const struct task_view *previous, const occ_task_summa
 	return 0;
 }
 
+static int push(aik_json *items, aik_json *item)
+{
+	if (!item || aik_json_arr_push(items, item)) {
+		aik_json_free(item);
+		return -1;
+	}
+	return 0;
+}
+
+/* Copy only complete UTF-8 characters, replacing damaged legacy bytes.
+ * ASCII controls are escaped by the JSON writer. */
+static int history_excerpt(char *out, const char *input, size_t remaining)
+{
+	size_t used = 0;
+	mbstate_t state = {0};
+
+	while (remaining && used < DSK_HISTORY_TEXT_BYTES) {
+		wchar_t value;
+		size_t length = mbrtowc(&value, input, remaining, &state);
+
+		if (length == (size_t)-1 || length == (size_t)-2 || !length ||
+		    value > 0x10ffff || (value >= 0xd800 && value <= 0xdfff)) {
+			state = (mbstate_t){0};
+			out[used++] = '?';
+			length = 1;
+		} else {
+			if (length > DSK_HISTORY_TEXT_BYTES - used)
+				break;
+			memcpy(out + used, input, length);
+			used += length;
+		}
+		input += length;
+		remaining -= length;
+	}
+	out[used] = 0;
+	return remaining != 0;
+}
+
+/* Read the first visible text part. The core row's convenience text may
+ * also represent a tool result in legacy data, so select by part type. */
+static aik_json *history_message(const char *sid, const occ_msg_row *row,
+				 int *truncated)
+{
+	aik_json *message = aik_json_new_obj();
+	aik_json *visible = aik_json_new_arr();
+	aik_json *content = row->content_json ? aik_json_parse(row->content_json,
+						 strlen(row->content_json), NULL, 0) : NULL;
+	int clipped = 0;
+
+	for (size_t i = 0; aik_json_typeof(content) == AIK_JSON_ARR &&
+	     i < aik_json_count(content); ++i) {
+		const aik_json *part = aik_json_at(content, i);
+		const aik_json *type = aik_json_get(part, "type");
+		const aik_json *body = aik_json_get(part, "text");
+		char excerpt[DSK_HISTORY_TEXT_BYTES + 1];
+		aik_json *item;
+
+		if (aik_json_strlen(type) != 4 || !equal(aik_json_str(type), "text") ||
+		    aik_json_typeof(body) != AIK_JSON_STR)
+			continue;
+		clipped = history_excerpt(excerpt, aik_json_str(body), aik_json_strlen(body));
+		item = aik_json_new_obj();
+		if (put(item, "type", aik_json_new_str("text")) ||
+		    put(item, "text", aik_json_new_str(excerpt))) {
+			aik_json_free(item);
+			goto fail;
+		}
+		if (push(visible, item))
+			goto fail;
+		break;
+	}
+	if (!visible || !ascii_id(row->id) ||
+	    put(message, "sid", aik_json_new_str(sid)) ||
+	    put(message, "mid", aik_json_new_str(row->id)) ||
+	    put(message, "role", aik_json_new_str(row->role)) ||
+	    put(message, "created_ms", aik_json_new_int(row->created)) ||
+	    put(message, "reverted", aik_json_new_bool(row->reverted)) ||
+	    put(message, "text_truncated", aik_json_new_bool(clipped)))
+		goto fail;
+	if (put(message, "parts", visible)) {
+		visible = NULL;
+		goto fail;
+	}
+	aik_json_free(content);
+	*truncated |= clipped;
+	return message;
+fail:
+	aik_json_free(content);
+	aik_json_free(visible);
+	aik_json_free(message);
+	return NULL;
+}
+
+static int new_history_token(char token[DSK_HISTORY_TOKEN_SIZE])
+{
+	unsigned char bytes[16];
+	static const char hex[] = "0123456789abcdef";
+
+	if (getrandom(bytes, sizeof(bytes), 0) != (ssize_t)sizeof(bytes))
+		return -1;
+	for (size_t i = 0; i < sizeof(bytes); ++i) {
+		token[2 * i] = hex[bytes[i] >> 4];
+		token[2 * i + 1] = hex[bytes[i] & 15];
+	}
+	token[32] = 0;
+	return 0;
+}
+
+static int same_history_database(const struct history_view *view)
+{
+	struct stat current;
+	char identity[DSK_TASK_DB_ID_CAPACITY];
+
+	if (lstat(view->path, &current) || !S_ISREG(current.st_mode) ||
+	    current.st_uid != getuid())
+		return 0;
+	snprintf(identity, sizeof(identity), "%jx:%jx",
+		 (uintmax_t)current.st_dev, (uintmax_t)current.st_ino);
+	return equal(identity, view->database);
+}
+
+static int show_history_page(occ_db *db, const char *sid, struct history_view *view,
+			     const char *id, const aik_json *params)
+{
+	const aik_json *position = aik_json_get(params, "before");
+	const aik_json *limit = aik_json_get(params, "limit");
+	const aik_json *reverted = aik_json_get(params, "include_reverted");
+	const char *before = aik_json_str(position);
+	long long requested = limit ? aik_json_int(limit) : DSK_HISTORY_LIMIT;
+	occ_history_page page;
+	occ_history_status status;
+	char token[DSK_HISTORY_TOKEN_SIZE] = "";
+	char head[32];
+	aik_json *result = NULL, *items = NULL;
+	int clipped = 0, rc = -1;
+
+	if (!equal(text(params, "sid"), sid) ||
+	    aik_json_count(params) != (size_t)(1 + !!position + !!limit + !!reverted) ||
+	    (position && (!before || !*before)) ||
+	    (limit && aik_json_typeof(limit) != AIK_JSON_INT) ||
+	    (reverted && aik_json_typeof(reverted) != AIK_JSON_BOOL) ||
+	    requested < 1 || requested > DSK_HISTORY_LIMIT)
+		return error_reply(id, "E_BAD_PARAMS", "Use the open session and a history limit from 1 to 16");
+	if (!same_history_database(view)) {
+		(void)error_reply(id, "E_EVENT_GAP", "The source database changed. Reopen the preview");
+		return -1;
+	}
+	if (before && (!view->token[0] || !equal(view->token, before)))
+		return error_reply(id, "E_CURSOR_STALE", "Open a fresh history page");
+	status = occ_history_read_page(db, sid, before ? &view->next : NULL,
+				      (size_t)requested, aik_json_bool(reverted),
+				      &page, NULL, 0);
+	if (status == OCC_HISTORY_STALE) {
+		view->token[0] = 0;
+		return error_reply(id, "E_CURSOR_STALE", "Open a fresh history page");
+	}
+	if (status != OCC_HISTORY_OK)
+		return error_reply(id, status == OCC_HISTORY_NOT_FOUND ? "E_NOT_FOUND" : "E_STORAGE",
+				   "Session history is unavailable");
+
+	items = aik_json_new_arr();
+	for (size_t i = 0; items && i < page.count; ++i) {
+		if (push(items, history_message(sid, &page.rows[i], &clipped)))
+			goto done;
+	}
+	if (!items || (page.has_more && new_history_token(token)))
+		goto done;
+	result = aik_json_new_obj();
+	snprintf(head, sizeof(head), "%lld", page.snapshot_head);
+	if (put(result, "snapshot_head", aik_json_new_str(head)) ||
+	    put(result, "truncated", aik_json_new_bool(clipped)) ||
+	    put(result, "next", page.has_more ? aik_json_new_str(token) : aik_json_new_null()))
+		goto done;
+	rc = put(result, "items", items);
+	items = NULL;
+	if (rc)
+		goto done;
+	rc = reply(id, "result", result);
+	result = NULL;
+	if (!rc) {
+		strcpy(view->token, token);
+		view->next = page.next;
+	}
+
+done:
+	aik_json_free(items);
+	aik_json_free(result);
+	occ_history_page_free(&page);
+	return rc;
+}
+
+static int history_request(occ_db *db, const char *sid, struct history_view *view,
+			   const aik_json *input)
+{
+	const char *id = text(input, "id");
+	const aik_json *params = aik_json_get(input, "params");
+	uint64_t ordinal;
+
+	if (!ascii_id(id))
+		return -1;
+	if (!view->enabled || !equal(text(input, "method"), "history.list")) {
+		(void)error_reply(id, "E_UNSUPPORTED", "Method unavailable in the observation stream");
+		return -1;
+	}
+	if (strncmp(id, DSK_HISTORY_REQUEST_PREFIX, sizeof(DSK_HISTORY_REQUEST_PREFIX) - 1) ||
+	    !dsk_wire_sequence(id + sizeof(DSK_HISTORY_REQUEST_PREFIX) - 1, &ordinal) ||
+	    ordinal <= view->last_request) {
+		(void)error_reply(id, "E_BAD_PARAMS", "Use a new increasing history request ID");
+		return -1;
+	}
+	view->last_request = ordinal;
+	if (aik_json_count(input) != 3 || aik_json_typeof(params) != AIK_JSON_OBJ)
+		return error_reply(id, "E_BAD_PARAMS", "Invalid history request envelope");
+	return show_history_page(db, sid, view, id, params);
+}
+
 static int stream(struct dsk_reader *reader, occ_db *db, const char *sid,
 		  const char *initial_status, struct task_view *initial_tasks,
-		  struct task_replay replay)
+		  struct task_replay replay, struct history_view *history)
 {
 	unsigned long long sequence = 0;
 	occ_session_row row;
@@ -305,14 +533,14 @@ static int stream(struct dsk_reader *reader, occ_db *db, const char *sid,
 		if (rc == DSK_EOF)
 			return 0;
 		if (rc == DSK_FRAME) {
-			const char *id = text(input, "id");
-			if (ascii_id(id))
-				error_reply(id, "E_UNSUPPORTED", "Observation stream is read-only");
+			int handled = history_request(db, sid, history, input);
+
 			aik_json_free(input);
+			if (handled)
+				return 1;
+		} else if (rc != DSK_TIMEOUT) {
 			return 1;
 		}
-		if (rc != DSK_TIMEOUT)
-			return 1;
 		if (occ_db_data_version(db, &current)) {
 			(void)send_state("stream.gap", ++sequence, sid, "reason", "storage_unavailable");
 			return 1;
@@ -377,11 +605,12 @@ static const char *select_cursor(occ_db *db, const char *sid, const char *databa
 	return NULL;
 }
 
-static int serve(occ_db *db, const char *database)
+static int serve(occ_db *db, const char *path, const char *database)
 {
 	struct dsk_reader reader = {0};
 	struct task_view tasks = {0};
 	struct task_replay replay = {0};
+	struct history_view history = { .path = path, .database = database };
 	char ids[4][65];
 	char sid[OCC_ID_LEN];
 	char boot[48];
@@ -403,6 +632,12 @@ static int serve(occ_db *db, const char *database)
 			aik_json_free(input);
 			return 1;
 		}
+		uint64_t ordinal;
+		const size_t prefix = sizeof(DSK_HISTORY_REQUEST_PREFIX) - 1;
+
+		if (!strncmp(id, DSK_HISTORY_REQUEST_PREFIX, prefix) &&
+		    dsk_wire_sequence(id + prefix, &ordinal) && ordinal > history.last_request)
+			history.last_request = ordinal;
 		strcpy(ids[phase], id);
 		for (size_t prev = 0; prev < phase; ++prev)
 			if (equal(id, ids[prev]))
@@ -441,12 +676,22 @@ static int serve(occ_db *db, const char *database)
 						? "[\"sessions\",\"watch-state\",\"watch-tasks\",\"task-replay\"]"
 						: "[\"sessions\",\"watch-state\",\"watch-tasks\"]";
 				}
+				history.enabled = watch_capability(caps, "history-page") &&
+					setlocale(LC_CTYPE, "C.UTF-8") != NULL;
+				aik_json *chosen = aik_json_parse(supported, strlen(supported), NULL, 0);
+
+				if (!chosen || (history.enabled &&
+				    push(chosen, aik_json_new_str("history-page")))) {
+					aik_json_free(chosen);
+					aik_json_free(input);
+					return 1;
+				}
 				result = literal_object("{\"version\":0,"
 					"\"max_line\":65536,\"connection\":\"watch\",\"role\":\"headless\","
 					"\"base_tier\":\"user\"}");
-				if (put(result, "uid", aik_json_new_int((long long)getuid())) ||
-				    put(result, "boot_id", aik_json_new_str(boot)) ||
-				    put(result, "caps", aik_json_parse(supported, strlen(supported), NULL, 0))) {
+				if (put(result, "caps", chosen) ||
+				    put(result, "uid", aik_json_new_int((long long)getuid())) ||
+				    put(result, "boot_id", aik_json_new_str(boot))) {
 					aik_json_free(result);
 					result = NULL;
 				}
@@ -516,7 +761,7 @@ static int serve(occ_db *db, const char *database)
 		if (!result || reply(ids[phase], "result", result))
 			return 1;
 		if (subscribed)
-			return stream(&reader, db, sid, row.status, &tasks, replay);
+			return stream(&reader, db, sid, row.status, &tasks, replay, &history);
 	}
 	return 1;
 }
@@ -571,7 +816,7 @@ int main(int argc, char **argv)
 	}
 	snprintf(database, sizeof(database), "%jx:%jx",
 		 (uintmax_t)file.st_dev, (uintmax_t)file.st_ino);
-	rc = serve(db, database);
+	rc = serve(db, argv[1], database);
 	occ_db_close(db);
 	return rc;
 }

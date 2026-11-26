@@ -7,6 +7,7 @@
 #include <inttypes.h>
 #include <limits.h>
 #include <locale.h>
+#include <poll.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,6 +24,18 @@ struct connection {
 	struct dsk_reader reader;
 	int watch_tasks;
 	int task_replay;
+	int history_page;
+};
+
+struct history_ui {
+	uint64_t ordinal;
+	uint64_t snapshot_head;
+	char request_id[48];
+	char next[DSK_HISTORY_TOKEN_SIZE];
+	int pending;
+	int earlier;
+	int input_open;
+	int command;
 };
 
 struct task_history {
@@ -76,11 +89,15 @@ static aik_json *request(struct connection *connection, const char *id,
 	return message;
 }
 
-static int hello(struct connection *connection)
+static int hello(struct connection *connection, int history_requested)
 {
-	aik_json *message = request(connection, "1", "hello",
-		"{\"versions\":[0],\"caps\":[\"sessions\",\"turn-stream\",\"watch-state\","
-		"\"watch-tasks\",\"task-replay\"],\"lang\":\"zh\",\"max_line\":65536}");
+	char params[256];
+
+	snprintf(params, sizeof(params),
+		 "{\"versions\":[0],\"caps\":[\"sessions\",\"turn-stream\",\"watch-state\","
+		 "\"watch-tasks\",\"task-replay\"%s],\"lang\":\"zh\",\"max_line\":65536}",
+		 history_requested ? ",\"history-page\"" : "");
+	aik_json *message = request(connection, "1", "hello", params);
 	const aik_json *result = aik_json_get(message, "result");
 	const aik_json *version = aik_json_get(result, "version");
 	const aik_json *line = aik_json_get(result, "max_line");
@@ -99,6 +116,7 @@ static int hello(struct connection *connection)
 		stream |= same(name, "turn-stream") || same(name, "watch-state");
 		connection->watch_tasks |= same(name, "watch-tasks");
 		connection->task_replay |= same(name, "task-replay");
+		connection->history_page |= history_requested && same(name, "history-page");
 	}
 	int valid = aik_json_typeof(version) == AIK_JSON_INT &&
 		aik_json_int(version) == 0 && aik_json_typeof(line) == AIK_JSON_INT &&
@@ -112,13 +130,13 @@ static int hello(struct connection *connection)
 }
 
 /* Render visible text without terminal escapes or directional controls. */
-static void print_line(const char *label, const char *text)
+static void print_visible(const char *label, const char *text, size_t limit)
 {
 	mbstate_t state = {0};
 	size_t size = text ? strlen(text) : 0;
 
 	fputs(label, stdout);
-	for (size_t count = 0; size && count < 160; ++count) {
+	for (size_t count = 0; size && count < limit; ++count) {
 		wchar_t value;
 		size_t consumed = mbrtowc(&value, text, size, &state);
 
@@ -141,6 +159,11 @@ static void print_line(const char *label, const char *text)
 	if (size)
 		fputs("...", stdout);
 	fputc('\n', stdout);
+}
+
+static void print_line(const char *label, const char *text)
+{
+	print_visible(label, text, 160);
 }
 
 static void describe_task(const aik_json *task)
@@ -246,7 +269,158 @@ static int accept_task_history(const aik_json *result, struct task_history *hist
 	return 1;
 }
 
-static int watch(struct connection *connection, const char *sid, struct task_history *history)
+static int request_history(struct connection *connection, const char *sid,
+			   struct history_ui *ui, int earlier)
+{
+	char params[192];
+
+	if (earlier && !ui->next[0]) {
+		puts("Beginning of history. Press r then Enter to reload.");
+		return 0;
+	}
+	if (ui->ordinal == UINT64_MAX)
+		return -1;
+	snprintf(ui->request_id, sizeof(ui->request_id), DSK_HISTORY_REQUEST_PREFIX "%" PRIu64,
+		 ++ui->ordinal);
+	if (earlier)
+		snprintf(params, sizeof(params), "{\"sid\":\"%s\",\"before\":\"%s\"}", sid, ui->next);
+	else
+		snprintf(params, sizeof(params), "{\"sid\":\"%s\"}", sid);
+	if (send_request(connection->fd, ui->request_id, "history.list", params))
+		return -1;
+	ui->earlier = earlier;
+	ui->pending = 1;
+	return 0;
+}
+
+static const char *message_text(const aik_json *item, const char *sid)
+{
+	const aik_json *parts = aik_json_get(item, "parts");
+	const aik_json *part = aik_json_at(parts, 0);
+	const char *role = field(item, "role");
+	const char *message = field(part, "text");
+
+	if (!same(field(item, "sid"), sid) || !field(item, "mid") ||
+	    (!same(role, "user") && !same(role, "assistant")) ||
+	    aik_json_typeof(parts) != AIK_JSON_ARR || aik_json_count(parts) > 1)
+		return NULL;
+	if (aik_json_count(parts) == 0)
+		return "";
+	return same(field(part, "type"), "text") && message &&
+		strlen(message) <= DSK_HISTORY_TEXT_BYTES ? message : NULL;
+}
+
+static int show_history_result(struct history_ui *ui, const char *sid,
+			       const aik_json *message)
+{
+	const aik_json *error = aik_json_get(message, "error");
+	const aik_json *result = aik_json_get(message, "result");
+	const aik_json *items = aik_json_get(result, "items");
+	const aik_json *next = aik_json_get(result, "next");
+	const char *token = field(result, "next");
+	size_t count = aik_json_count(items);
+	uint64_t head;
+
+	if (!ui->pending || !same(field(message, "id"), ui->request_id))
+		return -1;
+	ui->pending = 0;
+	if (same(field(error, "code"), "E_CURSOR_STALE")) {
+		ui->next[0] = 0;
+		puts("History changed. Press r then Enter to reload.");
+		return 0;
+	}
+	if (error) {
+		ui->next[0] = 0;
+		fputs("History unavailable. Press r then Enter to retry, or reopen the preview.\n",
+		      stderr);
+		return 0;
+	}
+	if (aik_json_typeof(items) != AIK_JSON_ARR || count > DSK_HISTORY_LIMIT ||
+	    !dsk_wire_sequence(field(result, "snapshot_head"), &head) ||
+	    (ui->earlier && head != ui->snapshot_head) ||
+	    (token && (strlen(token) != DSK_HISTORY_TOKEN_SIZE - 1 ||
+		       strspn(token, "0123456789abcdef") != DSK_HISTORY_TOKEN_SIZE - 1 ||
+		       !count || same(token, ui->next))) ||
+	    (!token && (!next || aik_json_typeof(next) != AIK_JSON_NULL)) ||
+	    aik_json_typeof(aik_json_get(result, "truncated")) != AIK_JSON_BOOL)
+		return -1;
+	for (size_t i = 0; i < count; ++i)
+		if (!message_text(aik_json_at(items, i), sid))
+			return -1;
+
+	printf("%s messages (%zu)\n", ui->earlier ? "Older" : "Recent", count);
+	for (size_t i = 0; i < count; ++i) {
+		const aik_json *item = aik_json_at(items, i);
+		const char *body = message_text(item, sid);
+
+		if (*body)
+			print_visible(same(field(item, "role"), "user") ? "You: " : "AI: ",
+				      body, DSK_HISTORY_TEXT_BYTES);
+	}
+	if (aik_json_bool(aik_json_get(result, "truncated")))
+		puts("Some messages are shown as excerpts.");
+	ui->snapshot_head = head;
+	snprintf(ui->next, sizeof(ui->next), "%s", token ? token : "");
+	puts(token ? "Press p then Enter for older messages, or r then Enter to reload." :
+	     "Beginning of history. Press r then Enter to reload.");
+	return 0;
+}
+
+static int history_input(struct connection *connection, const char *sid,
+			 struct history_ui *ui)
+{
+	char key;
+	ssize_t length = read(STDIN_FILENO, &key, 1);
+
+	if (length < 0 && (errno == EINTR || errno == EAGAIN))
+		return 0;
+	if (length <= 0) {
+		ui->input_open = 0;
+		return 0;
+	}
+	if (key == '\n') {
+		int command = ui->command;
+
+		ui->command = 0;
+		if (command == 'p' || command == 'r')
+			return request_history(connection, sid, ui, command == 'p');
+	} else {
+		ui->command = ui->command == 0 && (key == 'p' || key == 'r') ? key : -1;
+	}
+	return 0;
+}
+
+static int read_observation(struct connection *connection, const char *sid,
+			    struct history_ui *ui, aik_json **event)
+{
+	if (!connection->history_page)
+		return dsk_wire_read(connection->fd, &connection->reader, -1, event);
+	for (;;) {
+		struct pollfd ready[2] = {
+			{ .fd = connection->fd, .events = POLLIN },
+			{ .fd = ui->input_open && !ui->pending ? STDIN_FILENO : -1,
+			  .events = POLLIN },
+		};
+		int buffered = memchr(connection->reader.bytes, '\n', connection->reader.used) != NULL ||
+			connection->reader.used == sizeof(connection->reader.bytes);
+		int rc = poll(ready, 2, buffered ? 0 : ui->pending ? 10000 : -1);
+
+		if (rc < 0 && errno == EINTR)
+			continue;
+		if (rc < 0 || (!rc && !buffered))
+			return DSK_INVALID;
+		if (ready[1].revents && history_input(connection, sid, ui))
+			return DSK_INVALID;
+		if (buffered || ready[0].revents) {
+			rc = dsk_wire_read(connection->fd, &connection->reader, 250, event);
+			if (rc != DSK_TIMEOUT)
+				return rc;
+		}
+	}
+}
+
+static int watch(struct connection *connection, const char *sid,
+		 struct task_history *history, int history_requested)
 {
 	char params[192];
 	aik_json *message, *event;
@@ -254,8 +428,9 @@ static int watch(struct connection *connection, const char *sid, struct task_his
 	const char *sub;
 	uint64_t high_water;
 	int frame;
+	struct history_ui history_ui = { .input_open = 1 };
 
-	if (!hello(connection))
+	if (!hello(connection, history_requested))
 		return 1;
 	if (history->database[0] && !connection->task_replay) {
 		fputs("Task history replay is unavailable on this connection.\n", stderr);
@@ -291,11 +466,20 @@ static int watch(struct connection *connection, const char *sid, struct task_his
 		return 1;
 	}
 	puts("Listening for session events. Ctrl+C to exit.");
-	while ((frame = dsk_wire_read(connection->fd, &connection->reader,
-				      -1, &event)) == DSK_FRAME) {
-		int next = show_event(event, sid, sub, &high_water,
-				      connection->task_replay ? history : NULL);
+	if (history_requested && !connection->history_page)
+		fputs("History paging is unavailable on this connection.\n", stderr);
+	if (connection->history_page && request_history(connection, sid, &history_ui, 0)) {
+		aik_json_free(message);
+		return 1;
+	}
+	while ((frame = read_observation(connection, sid, &history_ui, &event)) == DSK_FRAME) {
+		int next;
 
+		if (connection->history_page && aik_json_get(event, "id"))
+			next = show_history_result(&history_ui, sid, event) == 0;
+		else
+			next = show_event(event, sid, sub, &high_water,
+					  connection->task_replay ? history : NULL);
 		aik_json_free(event);
 		if (!next) {
 			frame = -1;
@@ -378,10 +562,20 @@ int main(int argc, char **argv)
 			       "0123456789._:-";
 	char default_path[sizeof(((struct sockaddr_un *)0)->sun_path)];
 	const char *path, *sid;
-	int follow = argc > 1 && !strcmp(argv[1], "--follow");
-	int arguments = argc - 1 - follow;
+	int first = 1, follow = 0, history_requested = 0;
 	int retry_delay = 250, announced = 0;
 	struct task_history history = {0};
+
+	while (first < argc) {
+		if (!follow && !strcmp(argv[first], "--follow"))
+			follow = 1;
+		else if (!history_requested && !strcmp(argv[first], "--history"))
+			history_requested = 1;
+		else
+			break;
+		++first;
+	}
+	int arguments = argc - first;
 
 	if (arguments < 1 || arguments > 2)
 		goto usage;
@@ -389,7 +583,7 @@ int main(int argc, char **argv)
 	if (!sid[0] || strlen(sid) > 64 || strspn(sid, alphabet) != strlen(sid))
 		goto usage;
 	if (arguments == 2) {
-		path = argv[1 + follow];
+		path = argv[first];
 	} else {
 		if (!default_socket(default_path, sizeof(default_path))) {
 			fputs("A private XDG_RUNTIME_DIR is needed for the default desktop socket.\n",
@@ -408,7 +602,7 @@ int main(int argc, char **argv)
 
 		connection.fd = connect_local(path, follow);
 		if (connection.fd >= 0) {
-			int status = watch(&connection, sid, &history);
+			int status = watch(&connection, sid, &history, history_requested);
 
 			close(connection.fd);
 			if (status || !follow)
@@ -427,6 +621,6 @@ int main(int argc, char **argv)
 			retry_delay *= 2;
 	}
 usage:
-	fprintf(stderr, "Usage: %s [--follow] [/absolute/socket/path] session-id\n", argv[0]);
+	fprintf(stderr, "Usage: %s [--follow] [--history] [/absolute/socket/path] session-id\n", argv[0]);
 	return 2;
 }
