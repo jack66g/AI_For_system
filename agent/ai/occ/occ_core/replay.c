@@ -1,13 +1,11 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 /*
- * replay.c - TUI 历史回放规划器实现（OCC-DEBT；规则见 occ_replay.h）
+ * replay.c - 会话历史回放实现（OCC-DEBT；规则见 occ_replay.h）
  */
 #include "occ_replay.h"
 
 #include <stdlib.h>
 #include <string.h>
-
-#include "occ_core/occ_lang.h"		/* O-20 A2：语档文案面 */
 
 #define RP_COLS 72			/* 行估算口径（80 列减转写区留白） */
 
@@ -73,11 +71,11 @@ static int rp_tool_rc(const occ_tc_row *tcs, size_t ntc,
 	return 1;				/* 无记录：按失败渲染不谎报 ✓ */
 }
 
-int occ_replay_plan(const occ_msg_row *rows, size_t n,
-		    const occ_tc_row *tcs, size_t ntc,
-		    int max_lines,
-		    occ_replay_item **items, size_t *nitems,
-		    size_t *n_earlier)
+static int replay_plan(const occ_msg_row *rows, size_t n,
+		       const occ_tc_row *tcs, size_t ntc,
+		       int max_lines, occ_language language,
+		       occ_replay_item **items, size_t *nitems,
+		       size_t *n_earlier)
 {
 	occ_replay_item *out = NULL;
 	size_t cap = 0, cnt = 0;
@@ -212,7 +210,7 @@ int occ_replay_plan(const occ_msg_row *rows, size_t n,
 			out[cnt].kind = OCC_RP_TOOL_END;
 			out[cnt].text = c->tool ? c->tool : "?";
 			out[cnt].arg = summary ? summary :
-					L_("(结果未落库)");
+				occ_lang_lookup(language, "(结果未落库)");
 			out[cnt].rc = rc;
 			cnt++;
 		}
@@ -229,4 +227,51 @@ int occ_replay_plan(const occ_msg_row *rows, size_t n,
 	*nitems = cnt;
 	*n_earlier = earlier;
 	return 0;
+}
+
+int occ_replay_plan(const occ_msg_row *rows, size_t n,
+		    const occ_tc_row *tcs, size_t ntc,
+		    int max_lines,
+		    occ_replay_item **items, size_t *nitems,
+		    size_t *n_earlier)
+{
+	occ_language language = tui_lang_is_en() ? OCC_LANGUAGE_EN : OCC_LANGUAGE_ZH;
+
+	return replay_plan(rows, n, tcs, ntc, max_lines, language,
+			   items, nitems, n_earlier);
+}
+
+occ_replay_status occ_replay_load(occ_db *db, const char *session_id,
+				  int max_lines, occ_language language,
+				  occ_replay_snapshot *snapshot,
+				  char *err, size_t errlen)
+{
+	occ_tc_row *tcs = NULL;
+	size_t ntc = 0;
+	int rc;
+
+	if (!snapshot)
+		return OCC_REPLAY_READ_FAILED;
+	*snapshot = (occ_replay_snapshot){0};
+	if (occ_msg_list(db, session_id, &snapshot->rows, &snapshot->nrows,
+			 err, errlen) != 0)
+		return OCC_REPLAY_READ_FAILED;
+
+	(void)occ_toolcalls_since(db, session_id, 0, &tcs, &ntc, NULL, 0);
+	rc = replay_plan(snapshot->rows, snapshot->nrows, tcs, ntc,
+			 max_lines, language, &snapshot->items, &snapshot->count,
+			 &snapshot->earlier);
+	occ_tc_rows_free(tcs, ntc);
+	if (rc != 0) {
+		occ_replay_release(snapshot);
+		return OCC_REPLAY_PLAN_FAILED;
+	}
+	return OCC_REPLAY_LOADED;
+}
+
+void occ_replay_release(occ_replay_snapshot *snapshot)
+{
+	free(snapshot->items);
+	occ_msg_rows_free(snapshot->rows, snapshot->nrows);
+	*snapshot = (occ_replay_snapshot){0};
 }

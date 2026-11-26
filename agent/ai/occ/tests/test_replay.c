@@ -338,6 +338,22 @@ static void phase_pure(void)
 
 /* ---- 相 2：mock db 夹具（真 SQLite → 读回 → 规划） ---- */
 
+static int same_text(const char *first, const char *second)
+{
+	return first == second || (first && second && !strcmp(first, second));
+}
+
+static const char *tool_end_arg(const occ_replay_snapshot *snapshot)
+{
+	for (size_t i = 0; i < snapshot->count; i++) {
+		const occ_replay_item *item = &snapshot->items[i];
+
+		if (item->kind == OCC_RP_TOOL_END && item->rc == 1)
+			return item->arg;
+	}
+	return NULL;
+}
+
 static void phase_db(void)
 {
 	char dbp[512];
@@ -422,11 +438,74 @@ static void phase_db(void)
 			}
 			OK(ne == 0, "db-no-earlier");
 		}
+		occ_db *reader = occ_db_open_readonly(dbp, err, sizeof(err));
+		occ_replay_snapshot snapshot;
+		int same;
+
+		OK(reader != NULL, "snapshot-readonly-open");
+		OK(occ_replay_load(reader, ses.id, 200, OCC_LANGUAGE_ZH,
+				   &snapshot, err, sizeof(err)) == OCC_REPLAY_LOADED,
+		   "snapshot-load");
+		occ_db_close(reader);
+		same = snapshot.count == ni && snapshot.earlier == ne;
+		for (size_t k = 0; same && k < ni; k++) {
+			const occ_replay_item *item = &snapshot.items[k];
+
+			same = item->kind == it[k].kind && item->rc == it[k].rc &&
+			       same_text(item->text, it[k].text) &&
+			       same_text(item->arg, it[k].arg);
+		}
+		OK(same, "snapshot-matches-legacy-plan-after-close");
+		occ_replay_release(&snapshot);
+		OK(!snapshot.items && !snapshot.rows && snapshot.count == 0,
+		   "snapshot-release-reset");
 		free(it);
 		occ_tc_rows_free(tcs, ntc);
 	}
 	occ_msg_rows_free(rows, n);
+
+	/* Two clients hold separate replay results for the same durable turn
+	 * while the legacy language remains Chinese. */
+	calls[0].id = (char *)"call_missing";
+	OK(occ_msg_add_assistant_ex(db, ses.id, "未返回结果的调用", NULL, calls, 1,
+				    NULL, 0, "tool-calls", 1, NULL, 0,
+				    err, sizeof(err)) == 0,
+	   "snapshot-seed-unfinished");
 	occ_db_close(db);
+	{
+		occ_db *reader = occ_db_open_readonly(dbp, err, sizeof(err));
+		occ_replay_snapshot zh, en, empty;
+		const char *zh_arg, *en_arg, *legacy;
+
+		OK(occ_replay_load(reader, ses.id, 1, OCC_LANGUAGE_ZH,
+				   &zh, err, sizeof(err)) == OCC_REPLAY_LOADED,
+		   "snapshot-zh-small-budget");
+		OK(occ_replay_load(reader, ses.id, 1, OCC_LANGUAGE_EN,
+				   &en, err, sizeof(err)) == OCC_REPLAY_LOADED,
+		   "snapshot-en-small-budget");
+		OK(zh.earlier == 3 && en.earlier == 3, "snapshot-budget-earlier");
+		zh_arg = tool_end_arg(&zh);
+		en_arg = tool_end_arg(&en);
+		legacy = L_("(结果未落库)");
+		OK(zh_arg && !strcmp(zh_arg, "(结果未落库)"), "snapshot-zh-fallback");
+		OK(en_arg && !strcmp(en_arg, "(result not persisted)"),
+		   "snapshot-en-fallback");
+		OK(!strcmp(legacy, "(结果未落库)"), "snapshot-legacy-locale-unchanged");
+		occ_replay_release(&en);
+		OK(zh_arg && same_text(zh_arg, tool_end_arg(&zh)),
+		   "snapshot-other-owned-result-retained");
+		occ_replay_release(&zh);
+		OK(occ_replay_load(reader, "ses_missing_fixture", 1, OCC_LANGUAGE_ZH,
+				   &empty, err, sizeof(err)) == OCC_REPLAY_LOADED &&
+		   empty.count == 0 && empty.earlier == 0, "snapshot-empty");
+		occ_replay_release(&empty);
+		occ_db_close(reader);
+		OK(occ_replay_load(NULL, ses.id, 1, OCC_LANGUAGE_ZH,
+				   &empty, err, sizeof(err)) == OCC_REPLAY_READ_FAILED &&
+		   !empty.items && empty.count == 0 && strstr(err, "bad args"),
+		   "snapshot-read-error");
+		occ_replay_release(&empty);
+	}
 	unlink(dbp);
 	free(mid1);
 	free(mid2);

@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 /*
- * occ_replay.h - TUI 历史回放规划器（OCC-DEBT：偿还 T9C2 裁定 2）
+ * occ_replay.h - 会话历史回放（OCC-DEBT：偿还 T9C2 裁定 2）
  *
  * 纯函数：durable SQLite 读回的 occ_msg_row 升序行 → 回放事件序列。
  * 不触 DB、不触 UI（occ.c 拿计划逐条 tui_view_post；tui_view 把事件
@@ -22,6 +22,7 @@
 
 #include <stddef.h>
 
+#include "occ_lang.h"
 #include "occ_session.h"
 
 typedef enum {
@@ -37,7 +38,7 @@ typedef enum {
 
 typedef struct {
 	occ_replay_kind kind;
-	const char *text;	/* 指向 rows 内存储（rows 存活期内有效） */
+	const char *text;	/* 借用 rows 或静态文案（rows 存活期内有效） */
 	const char *arg;	/* 同上；SEP 恒 NULL */
 	int rc;			/* SEP=更早条数；TOOL_END=0 ok /1 fail */
 } occ_replay_item;
@@ -53,6 +54,33 @@ int occ_replay_plan(const occ_msg_row *rows, size_t n,
 		    int max_lines,
 		    occ_replay_item **items, size_t *nitems,
 		    size_t *n_earlier);
+
+typedef enum {
+	OCC_REPLAY_LOADED,
+	OCC_REPLAY_READ_FAILED,
+	OCC_REPLAY_PLAN_FAILED
+} occ_replay_status;
+
+/* 回放数据由调用方独占。items 的字符串在 release 前有效，rows 供
+ * 内部保有字符串所有权。再次加载同一对象前须 release。 */
+typedef struct {
+	occ_replay_item *items;
+	size_t count;
+	size_t earlier;
+	occ_msg_row *rows;
+	size_t nrows;
+} occ_replay_snapshot;
+
+/* 从指定会话读取并规划。可用只读库连接；调用方按该连接的现有并发
+ * 规则使用。max_lines 只限制输出尾部，底层仍读取全量会话历史。
+ * 空会话得到空快照。读消息失败时 err 由库填写；工具执行记录仍按
+ * 旧回放口径尽力读取，缺失时展示已有消息且不标成成功。
+ * snapshot 失败后为空；release 后也可安全重用。 */
+occ_replay_status occ_replay_load(occ_db *db, const char *session_id,
+				  int max_lines, occ_language language,
+				  occ_replay_snapshot *snapshot,
+				  char *err, size_t errlen);
+void occ_replay_release(occ_replay_snapshot *snapshot);
 
 /* 单消息行数估算（72 列口径；单测锚定）：user=1+⌈len/72⌉；
  * assistant=1(footer)+思维链 1+⌈len/72⌉+每调用 1；其余角色 0。 */

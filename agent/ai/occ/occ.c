@@ -747,10 +747,10 @@ static int app_replay_lines_budget(void)
 static int app_replay_run(struct tui_app *a, const char *sid, int clear_first,
 			  int budget, size_t *earlier_out)
 {
-	occ_msg_row *rows = NULL;
-	occ_tc_row *tcs = NULL;
-	occ_replay_item *plan = NULL;
-	size_t n = 0, ntc = 0, nplan = 0, nearlier = 0, i;
+	occ_replay_snapshot snapshot;
+	occ_replay_status status;
+	occ_language language;
+	size_t i;
 	char e[160];
 	int live;
 
@@ -766,23 +766,19 @@ static int app_replay_run(struct tui_app *a, const char *sid, int clear_first,
 	}
 	if (budget <= 0)
 		return -1;			/* 显式禁用（静默——配置意图） */
-	if (occ_msg_list(a->db, sid, &rows, &n, e, sizeof(e)) != 0) {
-		tui_view_notice(a->view, e);
-		return -1;
-	}
-	(void)occ_toolcalls_since(a->db, sid, 0, &tcs, &ntc, NULL, 0);
-	if (occ_replay_plan(rows, n, tcs, ntc, budget, &plan, &nplan,
-			    &nearlier) != 0) {
-		occ_msg_rows_free(rows, n);
-		occ_tc_rows_free(tcs, ntc);
-		tui_view_notice(a->view, L_("replay: 规划失败（OOM）"));
+	language = tui_lang_is_en() ? OCC_LANGUAGE_EN : OCC_LANGUAGE_ZH;
+	status = occ_replay_load(a->db, sid, budget, language, &snapshot,
+				 e, sizeof(e));
+	if (status != OCC_REPLAY_LOADED) {
+		tui_view_notice(a->view, status == OCC_REPLAY_READ_FAILED ?
+				e : L_("replay: 规划失败（OOM）"));
 		return -1;
 	}
 	if (clear_first)
 		(void)tui_view_post(a->view, TUI_VIEW_HIST_CLEAR, NULL, 0,
 				    NULL, 0);
-	for (i = 0; i < nplan; i++) {
-		const occ_replay_item *it = &plan[i];
+	for (i = 0; i < snapshot.count; i++) {
+		const occ_replay_item *it = &snapshot.items[i];
 
 		switch (it->kind) {
 		case OCC_RP_SEP: {
@@ -838,11 +834,9 @@ static int app_replay_run(struct tui_app *a, const char *sid, int clear_first,
 			(void)tui_view_flush(a->view);
 	}
 	(void)tui_view_flush(a->view);
-	free(plan);
-	occ_tc_rows_free(tcs, ntc);
-	occ_msg_rows_free(rows, n);
 	if (earlier_out)
-		*earlier_out = nearlier;
+		*earlier_out = snapshot.earlier;
+	occ_replay_release(&snapshot);
 	return 0;
 }
 
