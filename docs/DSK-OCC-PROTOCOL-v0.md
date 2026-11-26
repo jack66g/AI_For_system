@@ -23,6 +23,17 @@
 
 第一个请求必须是 `hello`。服务从交集选最高支持版本，返回能力交集、连接标识和基础档。能力列举 `sessions`、`turn-stream`、`history-page`、`confirm-ui`、`tasks`、`recover`、`canvas-actions`、`clip-read`，按方法表可缺；依赖能力的方法无可用能力时返回 `E_UNSUPPORTED`。握手返回的 `role` 只读，由服务导出。请求参数未知字段返回 `E_BAD_PARAMS`；客户端忽略未知响应字段及未订阅的新事件，不能忽略自己依赖的新语义。v0→v1 增加方法、可选字段与协商能力，字段含义、默认权限、事件排序和错误码保持；不兼容语义另起协议主版本，旧行为随原版本保留。
 
+### 1.1 G 路线只读联调子集（11-26）
+
+`agent/ai/desktop_g` 是首个 C 文字外壳。它显式连接 L1 夹具的绝对 Unix socket 路径，校验内核报告的对端 UID，使用三步请求 `hello` → `session.open(mode=watch)` → `subscribe`。只发送这三种方法。握手需要 v0、`sessions`、`turn-stream` 和协商的 64 KiB 上限。按订阅号、会话号和递增序号筛选事件，流断口提示重新打开。事件与会话标题经过终端文案过滤；确认全文和思维事件不显示。
+
+```sh
+build_dir=$(mktemp -d)
+make -C agent/ai/desktop_g BUILD_DIR="$build_dir" test
+```
+
+该目标在外部构建目录产出试验件，只连测试进程创建的 socket。L1 夹具负责会话快照与事件，测试中使用临时 HOME。真实 `occd`、历史重连、访问名单、受信任交互端和服务侧严格 JSON 线规归 DSK-02/03。G 原型复用 Store DOM，尚未成为共用的严格协议解码器。DSK-08 仍需真实服务和目标席位验证。
+
 ## 2. 身份、登录门与交互权限
 
 现役脚本在启动 occ 之前按 `console-gate.last` 选用户并降权，登录门成功后记录输入名，策略初始化读进程 UID。对照 `factory/usr/local/bin/aik-console:93,129–156`、`agent/ai/occ/occ_tui/tui_gate.c:1199–1205`、`agent/ai/occ/occ.c:4699–4707`；以任务书 CON-11 跟踪现役差异。
