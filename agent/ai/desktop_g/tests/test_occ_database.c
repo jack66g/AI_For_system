@@ -1,0 +1,43 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+#include "occ_core/occ_session.h"
+
+#include <stdio.h>
+#include <string.h>
+
+int main(int argc, char **argv)
+{
+	char error[160] = "";
+	occ_db *db;
+	occ_session_row session;
+	int rc;
+
+	if (argc < 3 || argc > 4)
+		return 2;
+	db = !strcmp(argv[1], "readonly")
+		? occ_db_open_readonly(argv[2], error, sizeof(error))
+		: occ_db_open(argv[2], error, sizeof(error));
+	if (!db) {
+		fprintf(stderr, "%s\n", error);
+		return 1;
+	}
+	if (argc == 3 && !strcmp(argv[1], "create")) {
+		rc = occ_session_create(db, "fixture-model", &session, error, sizeof(error));
+		if (!rc)
+			rc = occ_session_set_title(db, session.id, "真实会话·桌面测试",
+						   error, sizeof(error));
+		if (!rc)
+			puts(session.id);
+	} else if (argc == 4 && !strcmp(argv[1], "running")) {
+		rc = occ_session_set_status(db, argv[3], OCC_ST_RUNNING, error, sizeof(error));
+	} else if (argc == 4 && !strcmp(argv[1], "readonly")) {
+		rc = (occ_session_set_status(db, argv[3], OCC_ST_RUNNING, error, sizeof(error)) != 0 &&
+		      occ_session_get(db, argv[3], &session, error, sizeof(error)) == 1 &&
+		      !strcmp(session.status, OCC_ST_ACTIVE)) ? 0 : -1;
+	} else {
+		rc = -1;
+	}
+	occ_db_close(db);
+	if (rc)
+		fprintf(stderr, "%s\n", error);
+	return rc ? 1 : 0;
+}

@@ -552,6 +552,41 @@ occ_db *occ_db_open(const char *path, char *err, size_t errlen)
 	return db;
 }
 
+occ_db *occ_db_open_readonly(const char *path, char *err, size_t errlen)
+{
+	sqlite3_stmt *version = NULL;
+	occ_db *db;
+
+	if (!path || !*path || strlen(path) >= sizeof(db->path)) {
+		set_err(err, errlen, "occ_db_open_readonly: invalid path");
+		return NULL;
+	}
+	db = calloc(1, sizeof(*db));
+	if (!db) {
+		set_err(err, errlen, "occ_db_open_readonly: out of memory");
+		return NULL;
+	}
+	strcpy(db->path, path);
+	if (sqlite3_open_v2(path, &db->h, SQLITE_OPEN_READONLY |
+			    SQLITE_OPEN_FULLMUTEX | SQLITE_OPEN_NOFOLLOW, NULL) != SQLITE_OK ||
+	    sqlite3_db_readonly(db->h, "main") != 1 ||
+	    sqlite3_busy_timeout(db->h, 250) != SQLITE_OK ||
+	    sqlite3_db_config(db->h, SQLITE_DBCONFIG_TRUSTED_SCHEMA, 0, (int *)NULL) != SQLITE_OK) {
+		set_err(err, errlen, "occ_db_open_readonly: cannot open database");
+		occ_db_close(db);
+		return NULL;
+	}
+	if (sqlite3_prepare_v2(db->h, "PRAGMA user_version", -1, &version, NULL) != SQLITE_OK ||
+	    sqlite3_step(version) != SQLITE_ROW || sqlite3_column_int(version, 0) != 4) {
+		set_err(err, errlen, "occ_db_open_readonly: current schema required");
+		sqlite3_finalize(version);
+		occ_db_close(db);
+		return NULL;
+	}
+	sqlite3_finalize(version);
+	return db;
+}
+
 void occ_db_close(occ_db *db)
 {
 	if (!db)
@@ -1000,10 +1035,14 @@ int occ_session_get(occ_db *db, const char *id, occ_session_row *out,
 	}
 	sqlite3_bind_text(st, 1, idbuf, -1, SQLITE_TRANSIENT);
 	rc = sqlite3_step(st);
-	if (rc == SQLITE_ROW)
+	if (rc == SQLITE_ROW) {
 		rc = session_fill(out, st);
-	else
+	} else if (rc == SQLITE_DONE) {
 		rc = 0;
+	} else {
+		set_err(err, errlen, "read session: %s", sqlite3_errmsg(db->h));
+		rc = -1;
+	}
 	sqlite3_finalize(st);
 	return rc;
 }

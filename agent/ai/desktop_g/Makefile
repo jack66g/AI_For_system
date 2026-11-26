@@ -8,14 +8,35 @@ $(error Specify BUILD_DIR outside the source tree)
 endif
 
 preview := $(BUILD_DIR)/aik-desktop-preview
+bridge := $(BUILD_DIR)/aik-occ-watch
+fixture := $(BUILD_DIR)/test_occ_database
 json := ../store/store_json.c
+json_header := ../include/store/store_json.h
+wire := wire.c $(json)
+core := ../occ/occ_core/session.c ../occ/occ_core/task.c ../occ/occ_tui/tui_lang.c
+core_headers := ../occ/occ_core/occ_session.h ../occ/occ_core/task.h \
+	../occ/occ_tui/tui_lang.h ../occ/occ_tui/tui_lang_tab.h ../occ/occ_llm/occ_llm.h
+core_flags := -I../occ -I../third_party/sqlite3
+sqlite := ../store/libsqlite3.a
 
 .PHONY: all test
-all: $(preview)
+all: $(preview) $(bridge)
 
-$(preview): watch.c $(json) ../include/store/store_json.h
+$(preview): watch.c $(wire) wire.h $(json_header)
 	mkdir -p "$(BUILD_DIR)"
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) watch.c $(json) $(LDLIBS) -lm -o "$@"
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) watch.c $(wire) $(LDLIBS) -lm -o "$@"
 
-test: $(preview)
+$(sqlite): ../third_party/sqlite3/sqlite3.c ../third_party/sqlite3/sqlite3.h
+	$(MAKE) -C ../store libsqlite3.a
+
+$(bridge): bridge.c $(wire) wire.h $(json_header) $(core) $(core_headers) $(sqlite)
+	mkdir -p "$(BUILD_DIR)"
+	$(CC) $(CPPFLAGS) $(core_flags) $(CFLAGS) $(LDFLAGS) bridge.c $(wire) $(core) $(sqlite) $(LDLIBS) -lm -lpthread -o "$@"
+
+$(fixture): tests/test_occ_database.c $(json) $(json_header) $(core) $(core_headers) $(sqlite)
+	mkdir -p "$(BUILD_DIR)"
+	$(CC) $(CPPFLAGS) $(core_flags) $(CFLAGS) $(LDFLAGS) tests/test_occ_database.c $(json) $(core) $(sqlite) $(LDLIBS) -lm -lpthread -o "$@"
+
+test: $(preview) $(bridge) $(fixture)
 	python3 tests/test_watch.py "$(preview)"
+	python3 tests/test_bridge.py "$(bridge)" "$(preview)" "$(fixture)"

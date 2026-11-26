@@ -1,9 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 #define _GNU_SOURCE
 
-#include "store/store_json.h"
+#include "wire.h"
 
-#include <errno.h>
 #include <locale.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -14,11 +13,9 @@
 #include <unistd.h>
 #include <wchar.h>
 
-#define LINE_LIMIT (64 * 1024)
-
 struct connection {
 	int fd;
-	FILE *input;
+	struct dsk_reader reader;
 };
 
 static const char *field(const aik_json *object, const char *key)
@@ -34,25 +31,6 @@ static int same(const char *left, const char *right)
 	return left && !strcmp(left, right);
 }
 
-/* Stop at the negotiated bound, including when a peer never sends LF. */
-static int read_frame(FILE *input, aik_json **message)
-{
-	char line[LINE_LIMIT];
-	size_t size = 0;
-	int byte;
-
-	*message = NULL;
-	while ((byte = getc(input)) != EOF && byte != '\n') {
-		if (byte == '\0' || size == sizeof(line))
-			return -1;
-		line[size++] = (char)byte;
-	}
-	if (byte == EOF)
-		return size || ferror(input) ? -1 : 0;
-	*message = aik_json_parse_strict_object(line, size, NULL, 0);
-	return *message ? 1 : -1;
-}
-
 static int send_request(int fd, const char *id, const char *method,
 			const char *params)
 {
@@ -60,21 +38,9 @@ static int send_request(int fd, const char *id, const char *method,
 	int length = snprintf(line, sizeof(line),
 		"{\"id\":\"%s\",\"method\":\"%s\",\"params\":%s}\n",
 		id, method, params);
-	size_t position = 0;
-
 	if (length < 0 || (size_t)length >= sizeof(line))
 		return -1;
-	while (position < (size_t)length) {
-		ssize_t written = send(fd, line + position, (size_t)length - position,
-				       MSG_NOSIGNAL);
-
-		if (written < 0 && errno == EINTR)
-			continue;
-		if (written <= 0)
-			return -1;
-		position += (size_t)written;
-	}
-	return 0;
+	return dsk_wire_write(fd, line, (size_t)length);
 }
 
 static aik_json *request(struct connection *connection, const char *id,
@@ -83,7 +49,7 @@ static aik_json *request(struct connection *connection, const char *id,
 	aik_json *message = NULL;
 
 	if (send_request(connection->fd, id, method, params) ||
-	    read_frame(connection->input, &message) != 1 ||
+	    dsk_wire_read(connection->fd, &connection->reader, 10000, &message) != DSK_FRAME ||
 	    !same(field(message, "id"), id) || aik_json_get(message, "error") ||
 	    aik_json_typeof(aik_json_get(message, "result")) != AIK_JSON_OBJ) {
 		fprintf(stderr, "%s: request failed or response did not match\n", method);
@@ -96,7 +62,7 @@ static aik_json *request(struct connection *connection, const char *id,
 static int hello(struct connection *connection)
 {
 	aik_json *message = request(connection, "1", "hello",
-		"{\"versions\":[0],\"caps\":[\"sessions\",\"turn-stream\"],"
+		"{\"versions\":[0],\"caps\":[\"sessions\",\"turn-stream\",\"watch-state\"],"
 		"\"lang\":\"zh\",\"max_line\":65536}");
 	const aik_json *result = aik_json_get(message, "result");
 	const aik_json *version = aik_json_get(result, "version");
@@ -113,11 +79,11 @@ static int hello(struct connection *connection)
 		if (!name || strlen(name) != aik_json_strlen(cap))
 			continue;
 		sessions |= same(name, "sessions");
-		stream |= same(name, "turn-stream");
+		stream |= same(name, "turn-stream") || same(name, "watch-state");
 	}
 	int valid = aik_json_typeof(version) == AIK_JSON_INT &&
 		aik_json_int(version) == 0 && aik_json_typeof(line) == AIK_JSON_INT &&
-		aik_json_int(line) == LINE_LIMIT && aik_json_typeof(uid) == AIK_JSON_INT &&
+		aik_json_int(line) == DSK_LINE_LIMIT && aik_json_typeof(uid) == AIK_JSON_INT &&
 		aik_json_int(uid) == (long long)getuid() && sessions && stream;
 
 	aik_json_free(message);
@@ -242,7 +208,8 @@ static int watch(struct connection *connection, const char *sid)
 		return 1;
 	}
 	puts("Listening for session events. Ctrl+C to exit.");
-	while ((frame = read_frame(connection->input, &event)) == 1) {
+	while ((frame = dsk_wire_read(connection->fd, &connection->reader,
+				      -1, &event)) == DSK_FRAME) {
 		int next = show_event(event, sid, sub, &high_water);
 
 		aik_json_free(event);
@@ -293,7 +260,7 @@ static int connect_local(const char *path)
 
 int main(int argc, char **argv)
 {
-	struct connection connection;
+	struct connection connection = {0};
 	const char *alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 			       "0123456789._:-";
 	int status;
@@ -311,13 +278,7 @@ int main(int argc, char **argv)
 	connection.fd = connect_local(argv[1]);
 	if (connection.fd < 0)
 		return 1;
-	connection.input = fdopen(connection.fd, "r");
-	if (!connection.input) {
-		perror("fdopen");
-		close(connection.fd);
-		return 1;
-	}
 	status = watch(&connection, argv[2]);
-	fclose(connection.input);
+	close(connection.fd);
 	return status;
 }

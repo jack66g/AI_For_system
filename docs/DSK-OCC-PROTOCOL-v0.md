@@ -40,6 +40,14 @@ make -C agent/ai/desktop_g BUILD_DIR="$build_dir" test
 
 Store 原有 aik_json_parse 继续用于既有快照、WAL 和持久数据，保留历史兼容语义。服务的请求、结果和事件信封以及必填字段校验另由 DSK-03 负责。开发夹具覆盖对象解码、套接字分片、CRLF 和协商行上限。
 
+### 1.3 G 路线真实会话库只读桥（11-26）
+
+`aik-occ-watch` 由开发夹具交付已连接的 Unix stream socket（fd 0）和明确的同 UID 数据库绝对路径。桥接进程校验对端 UID，经 `occ_db_open_readonly` 打开已有 v4 库，复用 `occ_session_get`。旧库、缺库、链接及非本 UID 的文件当场拒绝。观察连接不建库、不迁移、不改变 journal mode，SQLite 正常使用 WAL 的锁和共享内存旁文件。测试用 occ 生产写接口新建隔离库并从另一个进程提交状态，记录真实读写交互。
+
+G 客户端与桥共用有界 LF 读取器、严格对象解码及有界写出。桥接子集以 `watch-state` 协商，只支持 hello、session.open(watch) 和 subscribe，不声明完整 `turn-stream`。session.open 返回现有会话 ID、标题与状态。订阅后以约 200 ms 间隔观察已提交的状态变化，用连接内递增序号发 `session.state`。连读之间的多次状态切换可能合并，数据不可读或消失时提示 `stream.gap`。该子集不提供轮内工具事件、重放、驱动、确认或写入。真实 `occd` 的席位监督器、完整对象形状和并发仍按 DSK-03 接续，协议草案表继续定义目标接口。
+
+开发测试由独立入口执行，G 桥和试验客户端均在外部构建目录生成。图形包、出厂默认与卸载守卫按 DSK-06/07 验收。
+
 ## 2. 身份、登录门与交互权限
 
 现役脚本在启动 occ 之前按 `console-gate.last` 选用户并降权，登录门成功后记录输入名，策略初始化读进程 UID。对照 `factory/usr/local/bin/aik-console:93,129–156`、`agent/ai/occ/occ_tui/tui_gate.c:1199–1205`、`agent/ai/occ/occ.c:4699–4707`；以任务书 CON-11 跟踪现役差异。

@@ -1,0 +1,26 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+#ifndef AIK_DSK_WIRE_H
+#define AIK_DSK_WIRE_H
+
+#include "store/store_json.h"
+
+#define DSK_LINE_LIMIT (64 * 1024)
+
+enum dsk_frame_status {
+	DSK_TIMEOUT = -2,
+	DSK_INVALID = -1,
+	DSK_EOF = 0,
+	DSK_FRAME = 1
+};
+
+struct dsk_reader {
+	size_t used;
+	char bytes[DSK_LINE_LIMIT + 1];
+};
+
+/* A timeout keeps partial input. Zero initializes a new reader. */
+int dsk_wire_read(int fd, struct dsk_reader *reader, int timeout_ms,
+		  aik_json **message);
+int dsk_wire_write(int fd, const char *bytes, size_t length);
+
+#endif

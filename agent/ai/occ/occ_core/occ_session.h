@@ -148,6 +148,12 @@ void occ_msg_rows_free(occ_msg_row *rows, size_t n);
  * user_version=4（P-50；v1/v2/v3 旧库自动链式迁移）。
  */
 occ_db *occ_db_open(const char *path, char *err, size_t errlen);
+/*
+ * Open an explicit existing database for observation. No creation, migration,
+ * or journal-mode change. Requires the current schema. SQLite may read and
+ * synchronize its normal WAL shared-memory sidecar.
+ */
+occ_db *occ_db_open_readonly(const char *path, char *err, size_t errlen);
 void occ_db_close(occ_db *db);
 const char *occ_db_path(const occ_db *db);	/* 诊断/测试 */
 
