@@ -154,6 +154,8 @@ occ_db *occ_db_open(const char *path, char *err, size_t errlen);
  * synchronize its normal WAL shared-memory sidecar.
  */
 occ_db *occ_db_open_readonly(const char *path, char *err, size_t errlen);
+/* Compare versions only on the same open connection. */
+int occ_db_data_version(occ_db *db, int *version);
 void occ_db_close(occ_db *db);
 const char *occ_db_path(const occ_db *db);	/* 诊断/测试 */
 

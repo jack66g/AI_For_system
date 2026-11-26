@@ -587,6 +587,22 @@ occ_db *occ_db_open_readonly(const char *path, char *err, size_t errlen)
 	return db;
 }
 
+int occ_db_data_version(occ_db *db, int *version)
+{
+	sqlite3_stmt *stmt = NULL;
+	int rc = -1;
+
+	if (!db || !version)
+		return -1;
+	if (sqlite3_prepare_v2(db->h, "PRAGMA data_version", -1, &stmt, NULL) == SQLITE_OK &&
+	    sqlite3_step(stmt) == SQLITE_ROW) {
+		*version = sqlite3_column_int(stmt, 0);
+		rc = 0;
+	}
+	sqlite3_finalize(stmt);
+	return rc;
+}
+
 void occ_db_close(occ_db *db)
 {
 	if (!db)

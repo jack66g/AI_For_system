@@ -45,7 +45,7 @@ class WatchPreview(unittest.TestCase):
                             peer.settimeout(4)
                             methods = []
                             responses = [
-                                ("hello", {"versions": [0], "caps": ["sessions", "turn-stream", "watch-state"],
+                                ("hello", {"versions": [0], "caps": ["sessions", "turn-stream", "watch-state", "watch-tasks"],
                                            "lang": "zh", "max_line": 65536}, "1",
                                  {"version": version, "caps": ["sessions", "turn-stream"],
                                   "max_line": 65536, "uid": os.getuid(), "connection": "fixture",

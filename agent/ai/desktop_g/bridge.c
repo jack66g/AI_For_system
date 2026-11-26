@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 #define _GNU_SOURCE
 
-#include "occ_core/occ_session.h"
+#include "occ_core/task.h"
 #include "wire.h"
 
 #include <stdint.h>
@@ -13,6 +13,13 @@
 #include <unistd.h>
 
 #define PEER_FD STDIN_FILENO
+#define TASK_WINDOW 50
+
+struct task_view {
+	occ_task_summary rows[TASK_WINDOW + 1];
+	size_t limit, count;
+	int truncated;
+};
 
 static const char *text(const aik_json *object, const char *key)
 {
@@ -107,18 +114,14 @@ static int has_version(const aik_json *versions)
 	return 0;
 }
 
-static int watch_capabilities(const aik_json *caps)
+static int watch_capability(const aik_json *caps, const char *name)
 {
-	int sessions = 0, watch = 0;
-
 	if (aik_json_typeof(caps) != AIK_JSON_ARR)
 		return 0;
-	for (size_t i = 0; i < aik_json_count(caps); ++i) {
-		const char *cap = aik_json_str(aik_json_at(caps, i));
-		sessions |= equal(cap, "sessions");
-		watch |= equal(cap, "watch-state");
-	}
-	return sessions && watch;
+	for (size_t i = 0; i < aik_json_count(caps); ++i)
+		if (equal(aik_json_str(aik_json_at(caps, i)), name))
+			return 1;
+	return 0;
 }
 
 static aik_json *open_result(const occ_session_row *row)
@@ -140,22 +143,69 @@ static aik_json *open_result(const occ_session_row *row)
 	return result;
 }
 
-static int subscribe_event(const occ_session_row *row, const char *sid,
-			   unsigned long long seq, int row_available)
+static int read_task_view(occ_db *db, const char *sid, struct task_view *view)
+{
+	size_t count;
+
+	if (occ_task_read_summaries(db, sid, view->rows, view->limit + 1, &count))
+		return -1;
+	view->truncated = count > view->limit;
+	view->count = view->truncated ? view->limit : count;
+	return 0;
+}
+
+static aik_json *task_json(const occ_task_summary *row, const char *sid)
+{
+	aik_json *task = aik_json_new_obj();
+	aik_json *budget = aik_json_new_obj();
+
+	if (put(budget, "input", aik_json_new_int(row->budget_in)) ||
+	    put(budget, "output", aik_json_new_int(row->budget_out))) {
+		aik_json_free(budget);
+		aik_json_free(task);
+		return NULL;
+	}
+	if (put(task, "budget", budget) ||
+	    put(task, "sid", aik_json_new_str(sid)) ||
+	    put(task, "task_id", aik_json_new_str(row->id)) ||
+	    put(task, "title", aik_json_new_str(row->title)) ||
+	    put(task, "state", aik_json_new_str(row->status)) ||
+	    (row->child_session[0] &&
+	     put(task, "child_sid", aik_json_new_str(row->child_session)))) {
+		aik_json_free(task);
+		return NULL;
+	}
+	return task;
+}
+
+static aik_json *list_result(const struct task_view *view, const char *sid)
+{
+	aik_json *items = aik_json_new_arr();
+	aik_json *result;
+
+	for (size_t i = 0; i < view->count; ++i) {
+		aik_json *task = task_json(&view->rows[i], sid);
+		if (!task || aik_json_arr_push(items, task) != 0) {
+			aik_json_free(task);
+			aik_json_free(items);
+			return NULL;
+		}
+	}
+	result = literal_object("{\"next\":null}");
+	if (put(result, "items", items) ||
+	    put(result, "truncated", aik_json_new_bool(view->truncated))) {
+		aik_json_free(result);
+		return NULL;
+	}
+	return result;
+}
+
+static int send_event(const char *kind, unsigned long long seq, aik_json *body)
 {
 	aik_json *message = literal_object("{\"sub\":\"watch\"}");
-	aik_json *body = aik_json_new_obj();
-	const char *kind = row_available ? "session.state" : "stream.gap";
 	char sequence[32];
 
 	snprintf(sequence, sizeof(sequence), "%llu", seq);
-	if (put(body, "sid", aik_json_new_str(sid)) ||
-	    put(body, row_available ? "status" : "reason",
-		aik_json_new_str(row_available ? row->status : "session_unavailable"))) {
-		aik_json_free(body);
-		aik_json_free(message);
-		return -1;
-	}
 	if (put(message, "body", body) ||
 	    put(message, "seq", aik_json_new_str(sequence)) ||
 	    put(message, "event", aik_json_new_str(kind))) {
@@ -165,17 +215,46 @@ static int subscribe_event(const occ_session_row *row, const char *sid,
 	return output(message);
 }
 
+static int send_state(const char *kind, unsigned long long seq, const char *sid,
+		      const char *key, const char *value)
+{
+	aik_json *body = aik_json_new_obj();
+
+	if (put(body, "sid", aik_json_new_str(sid)) ||
+	    put(body, key, aik_json_new_str(value))) {
+		aik_json_free(body);
+		return -1;
+	}
+	return send_event(kind, seq, body);
+}
+
+static int task_unchanged(const struct task_view *previous, const occ_task_summary *row)
+{
+	for (size_t i = 0; i < previous->count; ++i) {
+		const occ_task_summary *old = &previous->rows[i];
+		if (equal(row->id, old->id))
+			return equal(row->status, old->status) &&
+				equal(row->title, old->title) &&
+				equal(row->child_session, old->child_session) &&
+				row->budget_in == old->budget_in && row->budget_out == old->budget_out;
+	}
+	return 0;
+}
+
 static int stream(struct dsk_reader *reader, occ_db *db, const char *sid,
-		  const char *initial_status)
+		  const char *initial_status, struct task_view *initial_tasks)
 {
 	unsigned long long sequence = 0;
 	occ_session_row row;
 	char status[sizeof(row.status)];
+	struct task_view next = { .limit = initial_tasks->limit };
+	int observed = 0, version = 0;
 
 	strcpy(status, initial_status);
 	for (;;) {
 		aik_json *input = NULL;
 		int rc = dsk_wire_read(PEER_FD, reader, 200, &input);
+		int current;
 
 		if (rc == DSK_EOF)
 			return 0;
@@ -188,29 +267,49 @@ static int stream(struct dsk_reader *reader, occ_db *db, const char *sid,
 		}
 		if (rc != DSK_TIMEOUT)
 			return 1;
+		if (occ_db_data_version(db, &current)) {
+			(void)send_state("stream.gap", ++sequence, sid, "reason", "storage_unavailable");
+			return 1;
+		}
+		if (observed && current == version)
+			continue;
+		/* Read after sampling the version so a racing commit is seen again. */
+		observed = 1;
+		version = current;
 		if (occ_session_get(db, sid, &row, NULL, 0) != 1) {
-			(void)subscribe_event(&row, sid, ++sequence, 0);
+			(void)send_state("stream.gap", ++sequence, sid, "reason", "session_unavailable");
 			return 1;
 		}
 		if (!equal(row.status, status)) {
-			if (subscribe_event(&row, sid, ++sequence, 1))
+			if (send_state("session.state", ++sequence, sid, "status", row.status))
 				return 1;
 			strcpy(status, row.status);
 		}
+		if (!next.limit)
+			continue;
+		if (read_task_view(db, sid, &next)) {
+			(void)send_state("stream.gap", ++sequence, sid, "reason", "tasks_unavailable");
+			return 1;
+		}
+		for (size_t i = 0; i < next.count; ++i)
+			if (!task_unchanged(initial_tasks, &next.rows[i]) &&
+			    send_event("task.changed", ++sequence, task_json(&next.rows[i], sid)))
+				return 1;
+		*initial_tasks = next;
 	}
 }
 
 static int serve(occ_db *db)
 {
-	static const char *const methods[] = { "hello", "session.open", "subscribe" };
 	struct dsk_reader reader = {0};
-	char ids[3][65];
+	struct task_view tasks = {0};
+	char ids[4][65];
 	char sid[OCC_ID_LEN];
 	char boot[48];
 	occ_session_row row;
 
 	snprintf(boot, sizeof(boot), "watch-%ld", (long)getpid());
-	for (size_t phase = 0; phase < sizeof(methods) / sizeof(methods[0]); ++phase) {
+	for (size_t phase = 0; phase < sizeof(ids) / sizeof(ids[0]); ++phase) {
 		aik_json *input = NULL, *result = NULL;
 		const char *id, *method, *error = NULL, *description = NULL;
 		const aik_json *params;
@@ -234,16 +333,20 @@ static int serve(occ_db *db)
 			error = "E_BAD_PARAMS";
 		if (error) {
 			description = "Invalid request envelope";
-		} else if (!equal(method, methods[phase])) {
+		} else if ((phase == 0 && !equal(method, "hello")) ||
+			   (phase == 1 && !equal(method, "session.open")) ||
+			   (phase >= 2 && !equal(method, "subscribe") &&
+			    !(phase == 2 && tasks.limit && equal(method, "task.list")))) {
 			error = phase ? "E_UNSUPPORTED" : "E_HELLO_REQUIRED";
-			description = "Only hello, session.open watch and subscribe are available";
+			description = "Method unavailable in the current read-only phase";
 		} else if (phase == 0) {
 			const aik_json *max_line = aik_json_get(params, "max_line");
 			const char *lang = text(params, "lang");
+			const aik_json *caps = aik_json_get(params, "caps");
 			if (!has_version(aik_json_get(params, "versions"))) {
 				error = "E_VERSION";
 				description = "Only protocol v0 is available";
-			} else if (!watch_capabilities(aik_json_get(params, "caps")) ||
+			} else if (!watch_capability(caps, "sessions") || !watch_capability(caps, "watch-state") ||
 			    (!equal(lang, "zh") && !equal(lang, "en")) ||
 			    aik_json_count(params) != (max_line ? 4 : 3) ||
 			    (max_line && (aik_json_typeof(max_line) != AIK_JSON_INT ||
@@ -251,11 +354,17 @@ static int serve(occ_db *db)
 				error = "E_UNSUPPORTED";
 				description = "Read-only v0 caps and 64 KiB framing are required";
 			} else {
-				result = literal_object("{\"version\":0,\"caps\":[\"sessions\",\"watch-state\"],"
+				const char *supported = watch_capability(caps, "watch-tasks")
+					? "[\"sessions\",\"watch-state\",\"watch-tasks\"]"
+					: "[\"sessions\",\"watch-state\"]";
+				if (watch_capability(caps, "watch-tasks"))
+					tasks.limit = TASK_WINDOW;
+				result = literal_object("{\"version\":0,"
 					"\"max_line\":65536,\"connection\":\"watch\",\"role\":\"headless\","
 					"\"base_tier\":\"user\"}");
 				if (put(result, "uid", aik_json_new_int((long long)getuid())) ||
-				    put(result, "boot_id", aik_json_new_str(boot))) {
+				    put(result, "boot_id", aik_json_new_str(boot)) ||
+				    put(result, "caps", aik_json_parse(supported, strlen(supported), NULL, 0))) {
 					aik_json_free(result);
 					result = NULL;
 				}
@@ -276,6 +385,24 @@ static int serve(occ_db *db)
 					result = open_result(&row);
 				}
 			}
+		} else if (equal(method, "task.list")) {
+			const aik_json *limit = aik_json_get(params, "limit");
+			long long requested = limit ? aik_json_int(limit) : TASK_WINDOW;
+			if (!equal(text(params, "sid"), sid) ||
+			    aik_json_count(params) != (limit ? 2 : 1) ||
+			    (limit && aik_json_typeof(limit) != AIK_JSON_INT) ||
+			    requested < 1 || requested > TASK_WINDOW) {
+				error = "E_BAD_PARAMS";
+				description = "Use the open session and a recent limit from 1 to 50";
+			} else {
+				tasks.limit = (size_t)requested;
+				if (read_task_view(db, sid, &tasks)) {
+					error = "E_STORAGE";
+					description = "Task list is unavailable";
+				} else {
+					result = list_result(&tasks, sid);
+				}
+			}
 		} else if (aik_json_count(params) != 1 || !equal(text(params, "sid"), sid)) {
 			error = "E_BAD_PARAMS";
 			description = "Subscription must name the open session";
@@ -286,6 +413,7 @@ static int serve(occ_db *db)
 				result = NULL;
 			}
 		}
+		int subscribed = equal(method, "subscribe");
 		aik_json_free(input);
 		if (error) {
 			error_reply(ids[phase], error, description);
@@ -293,8 +421,10 @@ static int serve(occ_db *db)
 		}
 		if (!result || reply(ids[phase], "result", result))
 			return 1;
+		if (subscribed)
+			return stream(&reader, db, sid, row.status, &tasks);
 	}
-	return stream(&reader, db, sid, row.status);
+	return 1;
 }
 
 static int authorized_socket(void)

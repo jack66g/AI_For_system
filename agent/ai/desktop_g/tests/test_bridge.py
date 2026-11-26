@@ -64,9 +64,12 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(result["id"], id_)
         return result
 
-    def hello(self, client, reader):
+    def hello(self, client, reader, tasks=False):
+        capabilities = ["sessions", "watch-state", "turn-stream"]
+        if tasks:
+            capabilities.append("watch-tasks")
         return self.rpc(client, reader, "hello", {
-            "versions": [0], "caps": ["sessions", "watch-state", "turn-stream"],
+            "versions": [0], "caps": capabilities,
             "lang": "zh", "max_line": 65536,
         }, "1")["result"]
 
@@ -81,6 +84,9 @@ class BridgeTests(unittest.TestCase):
             accumulated.extend(chunk)
 
     def test_preview_reads_real_database_and_pushed_status(self):
+        own_task = self.fixture("task", self.database, self.session).strip()
+        foreign_session = self.fixture("create", self.database).strip()
+        foreign_task = self.fixture("task", self.database, foreign_session).strip()
         path = self.directory / "watch.sock"
         with socket.socket(socket.AF_UNIX) as listener:
             listener.bind(str(path))
@@ -98,12 +104,79 @@ class BridgeTests(unittest.TestCase):
         self.wait_output(proc, b"Listening for session events.", output)
         self.assertIn("Session: 真实会话·桌面测试".encode(), output)
         self.assertIn(b"Status: active", output)
+        self.assertIn(b"Recent tasks: 1", output)
+        self.assertIn(b"Agent task: pending", output)
+        self.assertIn(own_task.encode(), output)
+        self.fixture("dispatch", self.database, foreign_task)
         self.fixture("running", self.database, self.session)
         self.wait_output(proc, b"Session status: running\n", output)
+        self.fixture("dispatch", self.database, own_task)
+        self.wait_output(proc, b"Agent task: dispatched\n  Task ID: " +
+                         own_task.encode() + b"\n", output)
+        self.assertNotIn(foreign_task.encode(), output)
+        self.assertNotIn(b"fixture-brief-hidden", output)
         proc.terminate()
         proc.communicate(timeout=4)
         _, err = bridge.communicate(timeout=4)
         self.assertEqual((bridge.returncode, err), (0, b""))
+
+    def test_task_snapshot_limit_excludes_other_sessions_and_private_fields(self):
+        long_title = "桌" * 80
+        own = {
+            self.fixture("task", self.database, self.session, long_title).strip()
+            for _ in range(2)
+        }
+        foreign = self.fixture("create", self.database).strip()
+        self.fixture("task", self.database, foreign)
+        client, bridge = self.connected()
+        with client.makefile("rb") as reader:
+            self.assertEqual(self.hello(client, reader, tasks=True)["caps"],
+                             ["sessions", "watch-state", "watch-tasks"])
+            self.rpc(client, reader, "session.open", {"sid": self.session, "mode": "watch"}, "2")
+            result = self.rpc(client, reader, "task.list", {"sid": self.session, "limit": 1}, "3")
+            result = result["result"]
+            self.assertTrue(result["truncated"])
+            self.assertIsNone(result["next"])
+            self.assertEqual(len(result["items"]), 1)
+            task = result["items"][0]
+            self.assertEqual(task["sid"], self.session)
+            self.assertIn(task["task_id"], own)
+            self.assertEqual(task["title"], "桌" * 42)
+            self.assertEqual(set(task), {"sid", "task_id", "title", "state", "budget"})
+            self.assertNotIn("fixture-brief-hidden", json.dumps(result))
+        client.close()
+        bridge.communicate(timeout=4)
+        self.assertEqual(bridge.returncode, 0)
+
+    def test_task_list_must_match_the_open_session(self):
+        foreign = self.fixture("create", self.database).strip()
+        client, bridge = self.connected()
+        with client.makefile("rb") as reader:
+            self.hello(client, reader, tasks=True)
+            self.rpc(client, reader, "session.open", {"sid": self.session, "mode": "watch"}, "2")
+            result = self.rpc(client, reader, "task.list", {"sid": foreign}, "3")
+            self.assertEqual(result["error"]["code"], "E_BAD_PARAMS")
+        bridge.communicate(timeout=4)
+        self.assertEqual(bridge.returncode, 1)
+
+    def test_commit_between_task_snapshot_and_subscribe_is_observed(self):
+        own_task = self.fixture("task", self.database, self.session).strip()
+        client, bridge = self.connected()
+        with client.makefile("rb") as reader:
+            self.hello(client, reader, tasks=True)
+            self.rpc(client, reader, "session.open", {"sid": self.session, "mode": "watch"}, "2")
+            result = self.rpc(client, reader, "task.list", {"sid": self.session}, "3")
+            self.assertEqual(result["result"]["items"][0]["state"], "pending")
+            self.fixture("dispatch", self.database, own_task)
+            self.rpc(client, reader, "subscribe", {"sid": self.session}, "4")
+            event = json.loads(reader.readline())
+            self.assertEqual(event["event"], "task.changed")
+            self.assertEqual(event["seq"], "1")
+            self.assertEqual(event["body"]["task_id"], own_task)
+            self.assertEqual(event["body"]["state"], "dispatched")
+        client.close()
+        bridge.communicate(timeout=4)
+        self.assertEqual(bridge.returncode, 0)
 
     def test_same_user_observer_refuses_mutating_methods(self):
         before = hashlib.sha256(self.database.read_bytes()).digest()

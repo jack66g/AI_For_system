@@ -95,6 +95,19 @@ typedef struct occ_task_row {
 	long long updated;		/* epoch ms */
 } occ_task_row;
 
+/* Metadata suitable for a read-only view. Briefs and verdicts stay in the DB. */
+typedef struct occ_task_summary {
+	char id[OCC_ID_LEN];
+	char child_session[OCC_ID_LEN];
+	char title[OCC_TASK_TITLE_MAX];
+	char status[16];
+	long long budget_in, budget_out;
+} occ_task_summary;
+
+/* Recent tasks for one explicit session, into a caller-provided bounded array. */
+int occ_task_read_summaries(occ_db *db, const char *parent_session,
+			    occ_task_summary *rows, size_t capacity, size_t *count);
+
 typedef struct occ_task_event_row {
 	long long id;			/* AUTOINCREMENT 行号（升序锚） */
 	char task_id[OCC_ID_LEN];

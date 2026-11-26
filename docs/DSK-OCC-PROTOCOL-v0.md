@@ -46,6 +46,10 @@ Store 原有 aik_json_parse 继续用于既有快照、WAL 和持久数据，保
 
 G 客户端与桥共用有界 LF 读取器、严格对象解码及有界写出。桥接子集以 `watch-state` 协商，只支持 hello、session.open(watch) 和 subscribe，不声明完整 `turn-stream`。session.open 返回现有会话 ID、标题与状态。订阅后以约 200 ms 间隔观察已提交的状态变化，用连接内递增序号发 `session.state`。连读之间的多次状态切换可能合并，数据不可读或消失时提示 `stream.gap`。该子集不提供轮内工具事件、重放、驱动、确认或写入。真实 `occd` 的席位监督器、完整对象形状和并发仍按 DSK-03 接续，协议草案表继续定义目标接口。
 
+G 桥同时可选协商 `watch-tasks`。握手和打开 watch 会话后、subscribe 之前，可为同一会话请求一次 `task.list`。G 子集读取最近 1–50 条，顺序为更新时间倒序、相同更新时间按任务 ID，结果有 items、`next:null` 与 `truncated`。每项只投影 sid、task_id、title、state、可用的 child_sid 和 budget，不读取任务书原文或裁决原文。任务窗口外的数据仍通过完整 occd 的分页外观接续。
+
+订阅后首次读取与初始快照对账。之后每次唤醒先比较此 SQLite 连接的 `data_version`，数据库无外部提交时跳过会话和任务查询。版本改变时比较窗口内任务元数据，新增或变化发送 `task.changed`，并与 `session.state` 共用连接内递增序号。离开最近窗口本身没有删除含义。此方式展示已提交状态，可能合并两次采样间的变化，完整审计事件保留到 DSK-03 连续事件实现。
+
 开发测试由独立入口执行，G 桥和试验客户端均在外部构建目录生成。图形包、出厂默认与卸载守卫按 DSK-06/07 验收。
 
 ## 2. 身份、登录门与交互权限

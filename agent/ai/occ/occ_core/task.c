@@ -292,6 +292,52 @@ static int task_fill(occ_task_row *out, sqlite3_stmt *st)
 	return 1;
 }
 
+int occ_task_read_summaries(occ_db *db, const char *parent_session,
+			    occ_task_summary *rows, size_t capacity, size_t *count)
+{
+	static const char sql[] =
+		"SELECT id,COALESCE(child_session,''),title,status,budget_in,budget_out"
+		" FROM occ_task WHERE parent_session=?1 ORDER BY updated DESC,id LIMIT ?2";
+	sqlite3_stmt *stmt = NULL;
+	size_t used = 0;
+	int rc;
+
+	if (!db || !parent_session || !*parent_session || !rows ||
+	    !capacity || capacity > 200 || !count)
+		return -1;
+	*count = 0;
+	if (sqlite3_prepare_v2(occ_db_sqlite(db), sql, -1, &stmt, NULL) != SQLITE_OK)
+		return -1;
+	if (sqlite3_bind_text(stmt, 1, parent_session, -1, SQLITE_TRANSIENT) != SQLITE_OK ||
+	    sqlite3_bind_int(stmt, 2, (int)capacity) != SQLITE_OK) {
+		sqlite3_finalize(stmt);
+		return -1;
+	}
+	while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+		occ_task_summary *row = &rows[used++];
+
+		snprintf(row->id, sizeof(row->id), "%s", sqlite3_column_text(stmt, 0));
+		snprintf(row->child_session, sizeof(row->child_session), "%s",
+			 sqlite3_column_text(stmt, 1));
+		const unsigned char *title = sqlite3_column_text(stmt, 2);
+		size_t length = title ? strnlen((const char *)title, sizeof(row->title) - 1) : 0;
+		/* Keep the complete UTF-8 prefix when the column exceeds the view. */
+		while (length && (title[length] & 0xc0) == 0x80)
+			length--;
+		if (length)
+			memcpy(row->title, title, length);
+		row->title[length] = '\0';
+		snprintf(row->status, sizeof(row->status), "%s", sqlite3_column_text(stmt, 3));
+		row->budget_in = sqlite3_column_int64(stmt, 4);
+		row->budget_out = sqlite3_column_int64(stmt, 5);
+	}
+	sqlite3_finalize(stmt);
+	if (rc != SQLITE_DONE)
+		return -1;
+	*count = used;
+	return 0;
+}
+
 void occ_task_row_free(occ_task_row *r)
 {
 	if (!r)

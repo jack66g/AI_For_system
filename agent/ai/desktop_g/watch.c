@@ -16,6 +16,7 @@
 struct connection {
 	int fd;
 	struct dsk_reader reader;
+	int watch_tasks;
 };
 
 static const char *field(const aik_json *object, const char *key)
@@ -62,7 +63,7 @@ static aik_json *request(struct connection *connection, const char *id,
 static int hello(struct connection *connection)
 {
 	aik_json *message = request(connection, "1", "hello",
-		"{\"versions\":[0],\"caps\":[\"sessions\",\"turn-stream\",\"watch-state\"],"
+		"{\"versions\":[0],\"caps\":[\"sessions\",\"turn-stream\",\"watch-state\",\"watch-tasks\"],"
 		"\"lang\":\"zh\",\"max_line\":65536}");
 	const aik_json *result = aik_json_get(message, "result");
 	const aik_json *version = aik_json_get(result, "version");
@@ -80,6 +81,7 @@ static int hello(struct connection *connection)
 			continue;
 		sessions |= same(name, "sessions");
 		stream |= same(name, "turn-stream") || same(name, "watch-state");
+		connection->watch_tasks |= same(name, "watch-tasks");
 	}
 	int valid = aik_json_typeof(version) == AIK_JSON_INT &&
 		aik_json_int(version) == 0 && aik_json_typeof(line) == AIK_JSON_INT &&
@@ -124,6 +126,18 @@ static void print_line(const char *label, const char *text)
 	fputc('\n', stdout);
 }
 
+static void describe_task(const aik_json *task)
+{
+	const char *id = field(task, "task_id");
+	const char *title = field(task, "title");
+
+	print_line("Agent task: ", field(task, "state"));
+	if (id)
+		print_line("  Task ID: ", id);
+	if (title && *title)
+		print_line("  Task title: ", title);
+}
+
 static int sequence(const char *text, uint64_t *number)
 {
 	uint64_t value = 0;
@@ -164,13 +178,39 @@ static int show_event(const aik_json *message, const char *sid,
 	if (same(name, "session.state"))
 		print_line("Session status: ", field(body, "status"));
 	else if (same(name, "task.changed"))
-		print_line("Agent task: ", field(body, "state"));
+		describe_task(body);
 	else if (same(name, "turn.started"))
 		print_line("Turn started: ", field(body, "turn_id"));
 	else if (same(name, "turn.finished"))
 		print_line("Turn finished: ", field(body, "state"));
 	else if (same(name, "notice"))
 		print_line("Notice: ", field(body, "text"));
+	return 1;
+}
+
+static int show_initial_tasks(struct connection *connection, const char *sid)
+{
+	char params[160];
+	aik_json *message;
+	const aik_json *result, *items;
+
+	snprintf(params, sizeof(params), "{\"sid\":\"%s\",\"limit\":50}", sid);
+	message = request(connection, "3", "task.list", params);
+	result = aik_json_get(message, "result");
+	items = aik_json_get(result, "items");
+	if (aik_json_typeof(items) != AIK_JSON_ARR) {
+		aik_json_free(message);
+		return 0;
+	}
+	printf("Recent tasks: %zu\n", aik_json_count(items));
+	for (size_t i = 0; i < aik_json_count(items); ++i) {
+		const aik_json *task = aik_json_at(items, i);
+		if (same(field(task, "sid"), sid))
+			describe_task(task);
+	}
+	if (aik_json_bool(aik_json_get(result, "truncated")))
+		puts("Task list is limited to recent entries.");
+	aik_json_free(message);
 	return 1;
 }
 
@@ -198,8 +238,10 @@ static int watch(struct connection *connection, const char *sid)
 	print_line("Status: ", field(session, "status"));
 	aik_json_free(message);
 
+	if (connection->watch_tasks && !show_initial_tasks(connection, sid))
+		return 1;
 	snprintf(params, sizeof(params), "{\"sid\":\"%s\"}", sid);
-	message = request(connection, "3", "subscribe", params);
+	message = request(connection, connection->watch_tasks ? "4" : "3", "subscribe", params);
 	result = aik_json_get(message, "result");
 	sub = field(result, "sub");
 	if (!sub || !*sub || !sequence(field(result, "seq"), &high_water)) {

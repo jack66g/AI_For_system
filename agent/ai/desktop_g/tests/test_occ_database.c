@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0 */
-#include "occ_core/occ_session.h"
+#include "occ_core/task.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -11,7 +11,7 @@ int main(int argc, char **argv)
 	occ_session_row session;
 	int rc;
 
-	if (argc < 3 || argc > 4)
+	if (argc < 3 || argc > 5)
 		return 2;
 	db = !strcmp(argv[1], "readonly")
 		? occ_db_open_readonly(argv[2], error, sizeof(error))
@@ -27,6 +27,18 @@ int main(int argc, char **argv)
 						   error, sizeof(error));
 		if (!rc)
 			puts(session.id);
+	} else if (argc >= 4 && !strcmp(argv[1], "task")) {
+		occ_task_row task;
+		const char *title = argc == 5 ? argv[4] : "桌面任务·测试";
+
+		rc = occ_task_create(db, argv[3], title, "{\"goal\":\"fixture-brief-hidden\"}",
+				     0, &task, error, sizeof(error));
+		if (!rc) {
+			puts(task.id);
+			occ_task_row_free(&task);
+		}
+	} else if (argc == 4 && !strcmp(argv[1], "dispatch")) {
+		rc = occ_task_dispatch(db, argv[3], NULL, error, sizeof(error));
 	} else if (argc == 4 && !strcmp(argv[1], "running")) {
 		rc = occ_session_set_status(db, argv[3], OCC_ST_RUNNING, error, sizeof(error));
 	} else if (argc == 4 && !strcmp(argv[1], "readonly")) {
