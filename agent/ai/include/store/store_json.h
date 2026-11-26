@@ -40,6 +40,16 @@ typedef struct aik_json aik_json;
  */
 aik_json *aik_json_parse(const char *buf, size_t len, char *err, size_t errlen);
 
+/*
+ * Opt-in parser for local protocol messages. Requires one JSON object with
+ * at most 32 container levels, valid UTF-8 scalar values, no NUL in strings,
+ * unique decoded keys within each object, and finite numbers.
+ * The caller supplies a bounded complete frame, without its LF delimiter.
+ * Error and ownership conventions match aik_json_parse.
+ */
+aik_json *aik_json_parse_strict_object(const char *buf, size_t len,
+				      char *err, size_t errlen);
+
 /* 递归释放整棵树；NULL 安全 */
 void aik_json_free(aik_json *v);
 

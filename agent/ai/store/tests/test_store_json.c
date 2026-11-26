@@ -550,6 +550,58 @@ static void test_canonical(void)
 /* main                                                                */
 /* ------------------------------------------------------------------ */
 
+static void test_strict_object(void)
+{
+	static const char *const invalid[] = {
+		"[]", "true", "\xef\xbb\xbf{}", "{} {}", "{\"x\":}",
+		"{\"x\":1,\"x\":2}", "{\"x\":[{\"y\":1,\"\\u0079\":2}]}",
+		"{\"x\\u0000\":1}", "{\"x\":\"\\u0000\"}",
+		"{\"x\":\"\\uD800\"}", "{\"x\":\"\\uDC00\"}",
+		"{\"x\":\"\xc0\x80\"}", "{\"x\":\"\xed\xa0\x80\"}",
+		"{\"x\":\"\xf4\x90\x80\x80\"}", "{\"x\":\"\xe4\xb8\"}",
+		"{\"x\":1e999}",
+	};
+	const char *valid = "{\"z\":1.5,\"a\":\"桌面\","
+			    "\"emoji\":\"\\uD83D\\uDE00\",\"empty\":\"\"}";
+	const char *legacy = "{\"x\":1,\"x\":2,\"nul\":\"\\u0000\"}";
+	char depth[80], error[128];
+	aik_json *value = aik_json_parse_strict_object(valid, strlen(valid),
+						      error, sizeof(error));
+
+	CHECK(value && aik_json_num(aik_json_get(value, "z")) == 1.5);
+	CHECK(value && strcmp(aik_json_key_at(value, 0), "z") == 0);
+	CHECK(value && strcmp(aik_json_str(aik_json_get(value, "a")), "桌面") == 0);
+	CHECK(value && aik_json_strlen(aik_json_get(value, "emoji")) == 4);
+	CHECK(value && aik_json_typeof(aik_json_get(value, "empty")) == AIK_JSON_STR);
+	aik_json_free(value);
+
+	for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
+		value = aik_json_parse_strict_object(invalid[i], strlen(invalid[i]),
+						     error, sizeof(error));
+		CHECK(value == NULL);
+		CHECK(strncmp(error, "offset=", 7) == 0);
+		aik_json_free(value);
+	}
+	for (int count = 31; count <= 32; count++) {
+		memcpy(depth, "{\"x\":", 5);
+		memset(depth + 5, '[', count);
+		memset(depth + 5 + count, ']', count);
+		depth[5 + 2 * count] = '}';
+		value = aik_json_parse_strict_object(depth, 6 + 2 * count,
+						     error, sizeof(error));
+		CHECK((value != NULL) == (count == 31));
+		aik_json_free(value);
+		value = aik_json_parse(depth, 6 + 2 * count, error, sizeof(error));
+		CHECK(value != NULL);
+		aik_json_free(value);
+	}
+
+	value = aik_json_parse(legacy, strlen(legacy), error, sizeof(error));
+	CHECK(value && aik_json_int(aik_json_get(value, "x")) == 2);
+	CHECK(value && aik_json_strlen(aik_json_get(value, "nul")) == 1);
+	aik_json_free(value);
+}
+
 int main(void)
 {
 	char *path;
@@ -561,6 +613,7 @@ int main(void)
 	test_dup_keys();
 	test_numbers();
 	test_invalid();
+	test_strict_object();
 
 	path = vpath_alloc("dtoa.vectors.tsv");
 	if (!path) {

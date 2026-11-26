@@ -160,6 +160,30 @@ class WatchPreview(unittest.TestCase):
                 self.assertNotEqual(result, 0)
                 self.assertIn("event stream stopped", err)
 
+    def test_frame_at_negotiated_limit_with_crlf(self):
+        payload = event("notice", "21", text="limit-ok").rstrip(b"\n")
+        packet = payload + b" " * (65535 - len(payload)) + b"\r\n"
+        result, out, err, _ = self.run_exchange([packet])
+        self.assertEqual((result, err), (0, ""))
+        self.assertIn("Notice: limit-ok", out.splitlines())
+
+    def test_strict_decoder_rejects_invalid_object_frames(self):
+        prefix = event("notice", "21", text="must not render").rstrip(b"\n")[:-1]
+        for value in (
+            b'"node": {"a": 1, "\\u0061": 2}',
+            b'"node": "\\u0000"',
+            b'"node": "\\ud800"',
+            b'"node": "\xf4\x90\x80\x80"',
+            b'"node": 1e999',
+            b'"node": ' + b"[" * 32 + b"]" * 32,
+        ):
+            with self.subTest(value=value[:40]):
+                packet = prefix + b', "unknown": {' + value + b"}}\n"
+                result, out, err, _ = self.run_exchange([packet])
+                self.assertNotEqual(result, 0)
+                self.assertNotIn("must not render", out)
+                self.assertIn("event stream stopped", err)
+
     def test_invalid_subscription_cursor(self):
         for cursor in ("", "-1", "18446744073709551616"):
             with self.subTest(cursor=cursor):

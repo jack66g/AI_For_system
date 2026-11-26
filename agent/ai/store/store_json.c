@@ -29,9 +29,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wchar.h>
 
 /* 解析深度上限：防护恶意/损坏输入的栈溢出（快照实测深度 5） */
 #define AIK_JSON_MAX_DEPTH 512
+#define AIK_JSON_STRICT_MAX_DEPTH 32
 
 /* ------------------------------------------------------------------ */
 /* DOM 节点                                                            */
@@ -392,6 +394,8 @@ struct pctx {
 	size_t len;
 	size_t pos;
 	int depth;
+	int depth_limit;
+	int strict;
 	int failed;
 	char *err;
 	size_t errlen;
@@ -527,6 +531,23 @@ static int read_hex4(struct pctx *p, unsigned *out)
 	return 0;
 }
 
+/* The strict entry point pins a UTF-8 LC_CTYPE for this thread. */
+static int is_unicode_string(const char *buf, size_t len)
+{
+	mbstate_t state = {0};
+	while (len) {
+		wchar_t cp;
+		size_t used = mbrtowc(&cp, buf, len, &state);
+
+		if (used == 0 || used > len || cp < 0 || cp > 0x10ffff ||
+		    (cp >= 0xd800 && cp <= 0xdfff))
+			return 0;
+		buf += used;
+		len -= used;
+	}
+	return 1;
+}
+
 /*
  * parse_string_raw - 解析一个带引号的 JSON 字符串
  *
@@ -635,6 +656,10 @@ static int parse_string_raw(struct pctx *p, char **out, size_t *outlen)
 	}
 	if (sb_putc(&sb, '\0') != 0)
 		goto oom;
+	if (p->strict && !is_unicode_string(sb.p, sb.n - 1)) {
+		perr(p, "invalid UTF-8 scalar value or NUL in string");
+		goto fail;
+	}
 	*outlen = sb.n - 1;
 	*out = sb.p;
 	return 0;
@@ -789,11 +814,47 @@ static aik_json *parse_number(struct pctx *p)
 			perr(p, "invalid number");
 			return NULL;
 		}
+		if (p->strict && !isfinite(d)) {
+			perr(p, "number out of finite range");
+			return NULL;
+		}
 		v = aik_json_new_num(d);
 		if (!v)
 			perr(p, "out of memory");
 		return v;
 	}
+}
+
+static int compare_keys(const void *left, const void *right)
+{
+	return strcmp(*(char *const *)left, *(char *const *)right);
+}
+
+/* Check decoded keys in O(n log n), leaving DOM insertion order intact. */
+static int unique_keys(struct pctx *p, const aik_json *obj)
+{
+	size_t count = obj->u.o.n;
+	char **keys;
+	int unique = 1;
+
+	if (count < 2)
+		return 1;
+	keys = aik_malloc(count * sizeof(*keys));
+	if (!keys) {
+		perr(p, "out of memory");
+		return 0;
+	}
+	memcpy(keys, obj->u.o.k, count * sizeof(*keys));
+	qsort(keys, count, sizeof(*keys), compare_keys);
+	for (size_t i = 1; i < count; i++) {
+		if (strcmp(keys[i - 1], keys[i]) == 0) {
+			perr(p, "duplicate object key");
+			unique = 0;
+			break;
+		}
+	}
+	free(keys);
+	return unique;
 }
 
 static aik_json *parse_object(struct pctx *p)
@@ -802,7 +863,7 @@ static aik_json *parse_object(struct pctx *p)
 	char *key;
 	size_t klen;
 
-	if (p->depth >= AIK_JSON_MAX_DEPTH) {
+	if (p->depth >= p->depth_limit) {
 		perr(p, "nesting too deep");
 		return NULL;
 	}
@@ -835,7 +896,7 @@ static aik_json *parse_object(struct pctx *p)
 			free(key);
 			goto fail;
 		}
-		if (obj_put_len(obj, key, klen, val, 1) != 0) {
+		if (obj_put_len(obj, key, klen, val, !p->strict) != 0) {
 			perr(p, "out of memory");
 			free(key);
 			aik_json_free(val);
@@ -858,6 +919,8 @@ static aik_json *parse_object(struct pctx *p)
 		perr(p, "expected ',' or '}'");
 		goto fail;
 	}
+	if (p->strict && !unique_keys(p, obj))
+		goto fail;
 	p->depth--;
 	return obj;
 fail:
@@ -870,7 +933,7 @@ static aik_json *parse_array(struct pctx *p)
 {
 	aik_json *arr, *val;
 
-	if (p->depth >= AIK_JSON_MAX_DEPTH) {
+	if (p->depth >= p->depth_limit) {
 		perr(p, "nesting too deep");
 		return NULL;
 	}
@@ -967,7 +1030,8 @@ static aik_json *parse_value(struct pctx *p)
 	}
 }
 
-aik_json *aik_json_parse(const char *buf, size_t len, char *err, size_t errlen)
+static aik_json *parse_json(const char *buf, size_t len, char *err,
+			    size_t errlen, int strict)
 {
 	struct pctx p;
 	aik_json *v = NULL;
@@ -985,15 +1049,26 @@ aik_json *aik_json_parse(const char *buf, size_t len, char *err, size_t errlen)
 	p.len = len;
 	p.err = err;
 	p.errlen = errlen;
+	p.strict = strict;
+	p.depth_limit = strict ? AIK_JSON_STRICT_MAX_DEPTH : AIK_JSON_MAX_DEPTH;
 
-	/* 整个解析过程钉在 C locale，保证 strtod 的 '.' 语义（风险 S2） */
-	loc = aik_c_locale();
+	/* Legacy Store parsing keeps its numeric locale and Python semantics. */
+	loc = strict ? newlocale(LC_NUMERIC_MASK | LC_CTYPE_MASK, "C.UTF-8",
+				 (locale_t)0) : aik_c_locale();
 	if (loc)
 		old = uselocale(loc);
+	if (strict && !old) {
+		if (loc)
+			freelocale(loc);
+		perr(&p, "cannot use C.UTF-8 locale");
+		return NULL;
+	}
 
 	skip_ws(&p);
 	if (p.pos >= p.len) {
 		perr(&p, "unexpected end of input");
+	} else if (strict && p.buf[p.pos] != '{') {
+		perr(&p, "expected object");
 	} else {
 		v = parse_value(&p);
 		if (v) {
@@ -1008,9 +1083,22 @@ aik_json *aik_json_parse(const char *buf, size_t len, char *err, size_t errlen)
 
 	if (old)
 		(void)uselocale(old);
+	if (strict)
+		freelocale(loc);
 	if (!v && err && errlen && err[0] == '\0')
 		(void)snprintf(err, errlen, "offset=%zu: parse failed", p.pos);
 	return v;
+}
+
+aik_json *aik_json_parse(const char *buf, size_t len, char *err, size_t errlen)
+{
+	return parse_json(buf, len, err, errlen, 0);
+}
+
+aik_json *aik_json_parse_strict_object(const char *buf, size_t len,
+				      char *err, size_t errlen)
+{
+	return parse_json(buf, len, err, errlen, 1);
 }
 
 /* ------------------------------------------------------------------ */

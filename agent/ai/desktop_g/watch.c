@@ -49,13 +49,8 @@ static int read_frame(FILE *input, aik_json **message)
 	}
 	if (byte == EOF)
 		return size || ferror(input) ? -1 : 0;
-	*message = aik_json_parse(line, size, NULL, 0);
-	if (aik_json_typeof(*message) != AIK_JSON_OBJ) {
-		aik_json_free(*message);
-		*message = NULL;
-		return -1;
-	}
-	return 1;
+	*message = aik_json_parse_strict_object(line, size, NULL, 0);
+	return *message ? 1 : -1;
 }
 
 static int send_request(int fd, const char *id, const char *method,
