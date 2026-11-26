@@ -20,7 +20,7 @@
 
 #include "local/local_http.h"
 #include "store/store_json.h"
-#include "occ_tui/tui_lang.h"	/* O-20 A3：err 人话随档（协议/AI 面零字节） */
+#include "occ_core/occ_lang.h"	/* O-20 A3：err 人话随档（协议/AI 面零字节） */
 
 #include <stdio.h>
 #include <stdlib.h>

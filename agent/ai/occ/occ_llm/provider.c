@@ -24,7 +24,7 @@
 
 #include "occ_utf8.h"		/* E10②b：请求体出口 UTF-8 兜底净化 */
 
-#include "occ_tui/tui_lang.h"
+#include "occ_core/occ_lang.h"
 
 const char *occ_protocol_name(occ_protocol p)
 {

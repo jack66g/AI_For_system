@@ -21,7 +21,7 @@ static struct termios gate_term_orig;
 
 #include "tui_core.h"
 #include "tui_input.h"
-#include "tui_lang.h"
+#include "occ_core/occ_lang.h"
 #include "tui_theme.h"
 #include "tui_utf8.h"
 #include "tui_gate.h"

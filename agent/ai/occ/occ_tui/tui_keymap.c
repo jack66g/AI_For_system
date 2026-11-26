@@ -16,7 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "tui_lang.h"
+#include "occ_core/occ_lang.h"
 #include "tui_utf8.h"
 
 #define KM_ACT_NAME_MAX 40

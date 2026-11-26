@@ -34,7 +34,7 @@
 
 #include "tui_core.h"
 #include "tui_gate.h"
-#include "tui_lang.h"
+#include "occ_core/occ_lang.h"
 #include "tui_view.h"
 
 #include <dirent.h>

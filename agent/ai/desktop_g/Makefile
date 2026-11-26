@@ -13,9 +13,9 @@ fixture := $(BUILD_DIR)/test_occ_database
 json := ../store/store_json.c
 json_header := ../include/store/store_json.h
 wire := wire.c $(json)
-core := ../occ/occ_core/session.c ../occ/occ_core/task.c ../occ/occ_tui/tui_lang.c
+core := ../occ/occ_core/session.c ../occ/occ_core/task.c ../occ/occ_core/occ_lang.c
 core_headers := ../occ/occ_core/occ_session.h ../occ/occ_core/task.h \
-	../occ/occ_tui/tui_lang.h ../occ/occ_tui/tui_lang_tab.h ../occ/occ_llm/occ_llm.h
+	../occ/occ_core/occ_lang.h ../occ/occ_core/occ_lang_tab.h ../occ/occ_llm/occ_llm.h
 core_flags := -I../occ -I../third_party/sqlite3
 sqlite := ../store/libsqlite3.a
 

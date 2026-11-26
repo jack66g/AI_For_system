@@ -35,7 +35,7 @@
 
 #include "occ_revert.h"
 #include "occ_sysprompt.h"
-#include "occ_tui/tui_lang.h"		/* O-20 A：语档（en 判级段/提示基底选择） */
+#include "occ_core/occ_lang.h"		/* O-20 A：语档（en 判级段/提示基底选择） */
 #include "occ_tools/occ_tools.h"
 
 /* E3 主从编排：判级提示段开关 + task 工具执行面（occ_tool_ctx.orch） */

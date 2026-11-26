@@ -14,7 +14,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "task.h"
 
-#include "occ_tui/tui_lang.h"		/* O-20 A2：语档文案面 */
+#include "occ_core/occ_lang.h"		/* O-20 A2：语档文案面 */
 
 #include <fcntl.h>
 #include <stdarg.h>

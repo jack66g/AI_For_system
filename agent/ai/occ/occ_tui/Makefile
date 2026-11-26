@@ -2,7 +2,7 @@
 #
 # agent/ai/occ/occ_tui/Makefile - T9c1 自研 C 终端库（零第三方依赖）
 #
-# 独立可构建（绝不改 agent/ai/occ 顶层 Makefile——与 b2 棒互斥）：
+# 独立可构建，复用 occ_core 的纯 C 语言模块：
 #   make            # 库对象 + 测试二进制
 #   make test       # 构建并运行全部 golden 测试
 #   make clean
@@ -15,14 +15,14 @@ CC      ?= cc
 # _DEFAULT_SOURCE：-std=c11 严格模式下暴露 POSIX（struct sigaction/termios/
 # sigaction 等）；与各 .c 顶部的 #define _DEFAULT_SOURCE 同值共存。
 CFLAGS  := -Wall -Wextra -Werror -std=c11 -O2 -g -MMD -MP -D_DEFAULT_SOURCE
-INCLUDES := -I.
+INCLUDES := -I. -I..
 
 # c3：+theme（数据文件）+usage（token 公式）+keymap（键位表）+overlay
 #（全屏覆盖层）——全 libc。tui_data（aik_json）刻意不入本库（头注不变）。
 LIB_SRCS := tui_utf8.c tui_core.c tui_input.c tui_frame.c tui_chat.c \
 	    tui_inputbox.c tui_sidebar.c tui_view.c tui_theme.c \
-	    tui_usage.c tui_keymap.c tui_overlay.c tui_gate.c tui_lang.c
-LIB_OBJS := $(LIB_SRCS:%.c=obj/%.o)
+	    tui_usage.c tui_keymap.c tui_overlay.c tui_gate.c
+LIB_OBJS := $(LIB_SRCS:%.c=obj/%.o) obj/occ_lang.o
 
 # P-41/P-44：test_sinkbuf（缓冲汇+整帧原子刷+wd 单元）/ test_wd
 # （pty 级 wd 禁用回归门——缓冲化字节总序全等）
@@ -50,6 +50,10 @@ all: $(TEST_BINS)
 test: $(TEST_BINS)
 	@set -e; for t in $(TEST_BINS); do ./$$t; done; \
 	echo "occ_tui tests: ALL GREEN ($(TEST_BINS))"
+
+obj/occ_lang.o: ../occ_core/occ_lang.c ../occ_core/occ_lang.h ../occ_core/occ_lang_tab.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(INCLUDES) -c -o $@ $<
 
 obj/%.o: %.c
 	@mkdir -p $(dir $@)

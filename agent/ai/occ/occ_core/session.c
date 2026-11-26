@@ -35,7 +35,7 @@
 #include "task.h"			/* E1：occ_task 两表 DDL（迁移装配） */
 #include "store/store_json.h"
 
-#include "occ_tui/tui_lang.h"
+#include "occ_core/occ_lang.h"
 
 struct occ_db {
 	sqlite3 *h;

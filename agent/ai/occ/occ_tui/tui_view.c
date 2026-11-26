@@ -28,7 +28,7 @@
 #include "tui_frame.h"
 #include "tui_input.h"
 #include "tui_inputbox.h"
-#include "tui_lang.h"
+#include "occ_core/occ_lang.h"
 #include "tui_usage.h"
 #include "tui_utf8.h"
 

@@ -67,7 +67,7 @@
 #include "occ_tui/tui_utf8.h"
 #include "occ_tui/tui_view.h"
 #include "occ_tui/tui_gate.h"
-#include "occ_tui/tui_lang.h"
+#include "occ_core/occ_lang.h"
 #include "policy/ai_user_policy.h"	/* O-10（UX-O §3）：uid→档位 */
 #include "occ_tools/occ_tools.h"	/* O-9（UX-O §2）：occ_w2_gate 面 */
 

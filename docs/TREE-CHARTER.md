@@ -176,7 +176,7 @@
 | 5.3 | build/ 世代脚本 | refresh 12、build_iso 10、boot 8、install2 2；现役只有 w17n 三件 | ENG-03 |
 | 5.4 | 两份同名 `aistreamd.conf` 取值相反 | `agent/ai/aistreamd/aistreamd.conf` 对 `factory/etc/aikernel/aistreamd.conf`：`HOTPLUG_ENABLED` 0 对 1、`PARQUET_ENABLED` 0 对 1；共有键 34 个，另有 16 键只在源码侧、2 键只在出厂侧 | ENG-04 |
 | 5.5 | `tools.json` 族多份且互不一致 | 五个产物族各有 2–3 份实体、内容互不一致：`tools.json`、`tools.openai.json`、`tools-sandbox.json`、`tool_catalog.txt`、`sme-seed*.jsonl`。出厂镜像实装的 `/etc/aikernel/tools.json` 与仓内任何一份都不同 | ENG-04 |
-| 5.6 | 语言表生成器不在仓内 | `agent/ai/occ/occ_tui/tui_lang_tab.h` 头注声明由 `gen_lang_tab.py` / `mk_tab_delta.py` / `mk_tab_p2a.py` 生成，三者均未被跟踪 | ENG-04 |
+| 5.6 | 语言表生成器不在仓内 | `agent/ai/occ/occ_core/occ_lang_tab.h` 头注声明由 `gen_lang_tab.py` / `mk_tab_delta.py` / `mk_tab_p2a.py` 生成，三者均未被跟踪 | ENG-04 |
 | 5.7 | 打版机家目录散脚本 | 家目录顶层 `*.sh` / `*.py` 共 103 个 | ENG-13 |
 | 5.8 | 顶层 `MANIFEST.sha256` 失效 | 以 main@ccfc5f8 计：1448 条中 350 条 FAILED（83 条文件不存在、267 条哈希不符）；91 条指向已不再跟踪的路径；544 个被跟踪文件不在清单内。对照：`kernel-overlays/MANIFEST.sha256` 172 条全绿 | ENG-10 |
 | 5.9 | 打版链依赖未入库的构建产物 | `build/w17n_factory_refresh.py:91-92` 与 `build/w17n_build_iso.sh:79-81` 取用 `agent/ai/aistreamd/aik-pqdump`，该件未跟踪；`aik-sandbox` 同类且更糟——make 目标把产物输出到 `agent/ai/aik-sandbox`（`agent/ai/Makefile:337-341`），打版链却取 `agent/ai/sandbox/aik-sandbox`（refresh:161-162、build_iso:127-129），两处文件大小不同（1,111,040 对 1,111,080）。**11-25 ENG-14 定谳：这是「旧构建 vs 新构建」而非两条配方**——当前源码重编 = 1,111,080B / md5 6ad156b1，与出厂件、旧锚三者同一件；1,111,040B 是 O-8 修复前的陈旧构建。刷新脚本与打 ISO 已改取 Makefile 产物 `agent/ai/aik-sandbox`，旧 `sandbox/` 锚退役 | ENG-07、ENG-14 |

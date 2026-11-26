@@ -14,7 +14,7 @@
 
 #include "occ_llm/occ_llm.h"
 #include "occ_tools/occ_tools.h"
-#include "occ_tui/tui_lang.h"
+#include "occ_core/occ_lang.h"
 #include "store/store_json.h"
 
 static int fails, checks;

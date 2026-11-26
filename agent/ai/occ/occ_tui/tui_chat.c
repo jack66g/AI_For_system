@@ -15,7 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "tui_lang.h"
+#include "occ_core/occ_lang.h"
 #include "tui_utf8.h"
 
 /* ---- 内部类型 ---- */

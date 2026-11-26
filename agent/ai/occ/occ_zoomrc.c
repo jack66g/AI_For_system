@@ -7,7 +7,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#include "occ_tui/tui_lang.h"
+#include "occ_core/occ_lang.h"
 
 #include "occ_zoomrc.h"
 

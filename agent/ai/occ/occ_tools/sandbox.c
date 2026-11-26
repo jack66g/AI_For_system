@@ -37,7 +37,7 @@
 #include "occ_tools.h"
 #include "occ_tools_priv.h"
 
-#include "occ_tui/tui_lang.h"		/* O-20 A2：语档文案面 */
+#include "occ_core/occ_lang.h"		/* O-20 A2：语档文案面 */
 
 #include <errno.h>
 #include <fcntl.h>

@@ -49,7 +49,7 @@
 				 * （bash 工具结果源端净化与 occ_llm
 				 * 请求体出口兜底同一实现） */
 
-#include "occ_tui/tui_lang.h"		/* O-20 A2：语档文案面 */
+#include "occ_core/occ_lang.h"		/* O-20 A2：语档文案面 */
 
 #include "policy/ai_user_policy.h"	/* P-60/D3：W2 裁决落审计 */
 

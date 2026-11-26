@@ -61,7 +61,7 @@
 
 #include "store/store_json.h"
 
-#include "occ_tui/tui_lang.h"		/* O-20 A2：语档文案面 */
+#include "occ_core/occ_lang.h"		/* O-20 A2：语档文案面 */
 
 /* ============ MD5（RFC 1321；R-MD5「md5sum 对照」底座，零第三方） ============ */
 

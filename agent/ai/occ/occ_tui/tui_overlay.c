@@ -18,7 +18,7 @@
 #include <string.h>
 #include <time.h>
 
-#include "tui_lang.h"
+#include "occ_core/occ_lang.h"
 #include "tui_utf8.h"
 
 struct tui_overlay {

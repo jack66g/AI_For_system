@@ -35,7 +35,7 @@
 #include <string.h>
 
 #include "store/store_json.h"
-#include "occ_tui/tui_lang.h"	/* O-20 A3：工具定义面随档 */
+#include "occ_core/occ_lang.h"	/* O-20 A3：工具定义面随档 */
 
 /* ================= 请求构造 ================= */
 

@@ -7,7 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "occ_tui/tui_lang.h"		/* O-20 A2：语档文案面 */
+#include "occ_core/occ_lang.h"		/* O-20 A2：语档文案面 */
 
 #define RP_COLS 72			/* 行估算口径（80 列减转写区留白） */
 

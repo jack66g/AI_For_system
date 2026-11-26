@@ -37,7 +37,7 @@
 #include <string.h>
 
 #include "store/store_json.h"
-#include "occ_tui/tui_lang.h"	/* O-20 A3：工具定义面随档 */
+#include "occ_core/occ_lang.h"	/* O-20 A3：工具定义面随档 */
 
 #define ANT_DEFAULT_MAX_TOKENS 32000
 #define ANT_ID_BUF 160

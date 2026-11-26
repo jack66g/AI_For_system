@@ -47,7 +47,7 @@
 #include "orch.h"
 #include "review.h"			/* E4：终局机械预判挂点 */
 #include "occ_tokens.h"			/* E7：估算兜底 len/4 */
-#include "occ_tui/tui_lang.h"		/* O-20 A2：语档文案面 */
+#include "occ_core/occ_lang.h"		/* O-20 A2：语档文案面 */
 
 #include <sqlite3.h>			/* E7：子会话 usage 汇总直查 */
 

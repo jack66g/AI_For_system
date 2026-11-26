@@ -21,7 +21,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "tui_lang.h"
+#include "occ_core/occ_lang.h"
 
 /* 出厂缺省（= c2 编译期常量；顺序与 enum 槽位一致）。
  * T1-10 质感精修：底色再压一档（235→234，更沉稳）、次级文字随之下探

@@ -18,7 +18,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "tui_lang.h"
+#include "occ_core/occ_lang.h"
 
 #include "store/store_json.h"
 

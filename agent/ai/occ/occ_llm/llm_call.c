@@ -45,7 +45,7 @@
 #include "cloud/http/http_client.h"
 #include "store/store_json.h"
 
-#include "occ_tui/tui_lang.h"
+#include "occ_core/occ_lang.h"
 
 static pthread_mutex_t g_occ_http_lock = PTHREAD_MUTEX_INITIALIZER;
 static int g_http_inited;

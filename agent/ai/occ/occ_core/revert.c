@@ -58,7 +58,7 @@
 #include "occ_tools/sha256.h"		/* S-FINDING-01：快照校验 */
 #include "store/store_json.h"
 
-#include "occ_tui/tui_lang.h"		/* O-20 A2：语档文案面 */
+#include "occ_core/occ_lang.h"		/* O-20 A2：语档文案面 */
 
 static void set_err(char *err, size_t errlen, const char *fmt, ...)
 {

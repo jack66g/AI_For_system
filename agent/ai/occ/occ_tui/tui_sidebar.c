@@ -19,7 +19,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "tui_lang.h"
+#include "occ_core/occ_lang.h"
 #include "tui_utf8.h"
 
 /* 12345 → "12.3k"；≥1e6 → "12.3M" */

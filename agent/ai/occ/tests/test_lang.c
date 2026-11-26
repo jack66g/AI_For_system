@@ -12,7 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "occ_tui/tui_lang.h"
+#include "occ_core/occ_lang.h"
 
 static int fails, checks;
 
@@ -74,6 +74,18 @@ int main(void)
 		     "compact: ac unreachable (@ac:off)") == 0,
 	      "A3 compact err en");
 	tui_lang_set_en(0);
+
+	/* Per-connection choices can coexist without changing the legacy UI. */
+	occ_language chinese = occ_lang_parse("zh");
+	occ_language english = occ_lang_parse("en");
+	const char *label = "已切中文档";
+
+	CHECK(occ_lang_lookup(chinese, label) == label, "explicit zh identity");
+	CHECK(strcmp(occ_lang_lookup(english, label), "Switched to Chinese") == 0,
+	      "explicit en lookup");
+	CHECK(occ_lang_parse(NULL) == OCC_LANGUAGE_ZH, "explicit language default");
+	CHECK(occ_lang_parse("en-US") == OCC_LANGUAGE_ZH, "explicit invalid language fallback");
+	CHECK(!tui_lang_is_en() && L_(label) == label, "explicit lookup preserves legacy language");
 
 	printf("test_lang: %d checks, %d failures\n", checks, fails);
 	return fails ? 1 : 0;
