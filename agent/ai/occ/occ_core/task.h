@@ -108,6 +108,22 @@ typedef struct occ_task_summary {
 int occ_task_read_summaries(occ_db *db, const char *parent_session,
 			    occ_task_summary *rows, size_t capacity, size_t *count);
 
+/* Durable activity scoped to a parent session; payloads stay in SQLite. */
+typedef struct occ_task_activity {
+	long long id;
+	char task_id[OCC_ID_LEN];
+	char kind[16];
+	long long created;
+} occ_task_activity;
+
+/* Read the latest durable event ID for one session, or zero if empty. */
+int occ_task_activity_head(occ_db *db, const char *sid, long long *head);
+/* 1 if the anchor belongs to this session (zero also allowed), 0 if missing. */
+int occ_task_activity_has(occ_db *db, const char *sid, long long cursor);
+/* Ascending IDs strictly greater than after; all readers return -1 on error. */
+int occ_task_read_activity(occ_db *db, const char *sid, long long after,
+			   occ_task_activity *rows, size_t capacity, size_t *count);
+
 typedef struct occ_task_event_row {
 	long long id;			/* AUTOINCREMENT 行号（升序锚） */
 	char task_id[OCC_ID_LEN];

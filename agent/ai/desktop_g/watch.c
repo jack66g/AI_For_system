@@ -4,6 +4,8 @@
 #include "wire.h"
 
 #include <errno.h>
+#include <inttypes.h>
+#include <limits.h>
 #include <locale.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -20,6 +22,12 @@ struct connection {
 	int fd;
 	struct dsk_reader reader;
 	int watch_tasks;
+	int task_replay;
+};
+
+struct task_history {
+	char database[DSK_TASK_DB_ID_CAPACITY];
+	uint64_t cursor;
 };
 
 static const char *field(const aik_json *object, const char *key)
@@ -56,7 +64,12 @@ static aik_json *request(struct connection *connection, const char *id,
 	    dsk_wire_read(connection->fd, &connection->reader, 10000, &message) != DSK_FRAME ||
 	    !same(field(message, "id"), id) || aik_json_get(message, "error") ||
 	    aik_json_typeof(aik_json_get(message, "result")) != AIK_JSON_OBJ) {
-		fprintf(stderr, "%s: request failed or response did not match\n", method);
+		if (same(field(aik_json_get(message, "error"), "code"), "E_EVENT_GAP")) {
+			fputs("Task history cursor is unavailable. Reopen the preview for a fresh snapshot.\n",
+			      stderr);
+		} else {
+			fprintf(stderr, "%s: request failed or response did not match\n", method);
+		}
 		aik_json_free(message);
 		return NULL;
 	}
@@ -66,8 +79,8 @@ static aik_json *request(struct connection *connection, const char *id,
 static int hello(struct connection *connection)
 {
 	aik_json *message = request(connection, "1", "hello",
-		"{\"versions\":[0],\"caps\":[\"sessions\",\"turn-stream\",\"watch-state\",\"watch-tasks\"],"
-		"\"lang\":\"zh\",\"max_line\":65536}");
+		"{\"versions\":[0],\"caps\":[\"sessions\",\"turn-stream\",\"watch-state\","
+		"\"watch-tasks\",\"task-replay\"],\"lang\":\"zh\",\"max_line\":65536}");
 	const aik_json *result = aik_json_get(message, "result");
 	const aik_json *version = aik_json_get(result, "version");
 	const aik_json *line = aik_json_get(result, "max_line");
@@ -85,6 +98,7 @@ static int hello(struct connection *connection)
 		sessions |= same(name, "sessions");
 		stream |= same(name, "turn-stream") || same(name, "watch-state");
 		connection->watch_tasks |= same(name, "watch-tasks");
+		connection->task_replay |= same(name, "task-replay");
 	}
 	int valid = aik_json_typeof(version) == AIK_JSON_INT &&
 		aik_json_int(version) == 0 && aik_json_typeof(line) == AIK_JSON_INT &&
@@ -141,25 +155,8 @@ static void describe_task(const aik_json *task)
 		print_line("  Task title: ", title);
 }
 
-static int sequence(const char *text, uint64_t *number)
-{
-	uint64_t value = 0;
-
-	if (!text || !*text)
-		return 0;
-	for (; *text; ++text) {
-		unsigned int digit = (unsigned int)(*text - '0');
-
-		if (digit > 9 || value > (UINT64_MAX - digit) / 10)
-			return 0;
-		value = value * 10 + digit;
-	}
-	*number = value;
-	return 1;
-}
-
 static int show_event(const aik_json *message, const char *sid,
-		      const char *sub, uint64_t *high_water)
+		      const char *sub, uint64_t *high_water, struct task_history *history)
 {
 	const char *name = field(message, "event");
 	const aik_json *body = aik_json_get(message, "body");
@@ -167,7 +164,7 @@ static int show_event(const aik_json *message, const char *sid,
 
 	if (!name || !same(field(message, "sub"), sub))
 		return 1;
-	if (!sequence(field(message, "seq"), &next))
+	if (!dsk_wire_sequence(field(message, "seq"), &next))
 		return 0;
 	if (same(name, "stream.gap")) {
 		fputs("Stream requires a fresh snapshot. Reopen the preview.\n", stderr);
@@ -178,7 +175,21 @@ static int show_event(const aik_json *message, const char *sid,
 	*high_water = next;
 	if (!same(field(body, "sid"), sid))
 		return 1;
-	if (same(name, "session.state"))
+	if (same(name, "task.activity") && history) {
+		uint64_t cursor;
+		const char *id = field(body, "task_id");
+		const char *kind = field(body, "kind");
+
+		if (!id || !*id || !kind || !*kind ||
+		    !dsk_wire_sequence(field(body, "task_event_cursor"), &cursor) ||
+		    !cursor || cursor > LLONG_MAX)
+			return 0;
+		if (cursor > history->cursor) {
+			print_line("Task activity: ", kind);
+			print_line("  Task ID: ", id);
+			history->cursor = cursor;
+		}
+	} else if (same(name, "session.state"))
 		print_line("Session status: ", field(body, "status"));
 	else if (same(name, "task.changed"))
 		describe_task(body);
@@ -217,9 +228,27 @@ static int show_initial_tasks(struct connection *connection, const char *sid)
 	return 1;
 }
 
-static int watch(struct connection *connection, const char *sid)
+static int accept_task_history(const aik_json *result, struct task_history *history)
 {
-	char params[160];
+	const char *database = field(result, "task_db_id");
+	uint64_t cursor;
+	size_t size = database ? strlen(database) : 0;
+
+	if (!size || size >= sizeof(history->database) ||
+	    strspn(database, "0123456789abcdef:") != size ||
+	    !dsk_wire_sequence(field(result, "task_event_cursor"), &cursor) ||
+	    cursor > LLONG_MAX)
+		return 0;
+	if (history->database[0])
+		return same(database, history->database) && cursor == history->cursor;
+	strcpy(history->database, database);
+	history->cursor = cursor;
+	return 1;
+}
+
+static int watch(struct connection *connection, const char *sid, struct task_history *history)
+{
+	char params[192];
 	aik_json *message, *event;
 	const aik_json *result, *session;
 	const char *sub;
@@ -228,6 +257,10 @@ static int watch(struct connection *connection, const char *sid)
 
 	if (!hello(connection))
 		return 1;
+	if (history->database[0] && !connection->task_replay) {
+		fputs("Task history replay is unavailable on this connection.\n", stderr);
+		return 1;
+	}
 	snprintf(params, sizeof(params), "{\"sid\":\"%s\",\"mode\":\"watch\"}", sid);
 	message = request(connection, "2", "session.open", params);
 	session = aik_json_get(aik_json_get(message, "result"), "session");
@@ -243,11 +276,16 @@ static int watch(struct connection *connection, const char *sid)
 
 	if (connection->watch_tasks && !show_initial_tasks(connection, sid))
 		return 1;
-	snprintf(params, sizeof(params), "{\"sid\":\"%s\"}", sid);
+	if (connection->task_replay && history->database[0])
+		snprintf(params, sizeof(params), "{\"sid\":\"%s\",\"after_task_event\":\"%" PRIu64
+			 "\",\"task_db_id\":\"%s\"}", sid, history->cursor, history->database);
+	else
+		snprintf(params, sizeof(params), "{\"sid\":\"%s\"}", sid);
 	message = request(connection, connection->watch_tasks ? "4" : "3", "subscribe", params);
 	result = aik_json_get(message, "result");
 	sub = field(result, "sub");
-	if (!sub || !*sub || !sequence(field(result, "seq"), &high_water)) {
+	if (!sub || !*sub || !dsk_wire_sequence(field(result, "seq"), &high_water) ||
+	    (connection->task_replay && !accept_task_history(result, history))) {
 		aik_json_free(message);
 		fputs("subscribe: invalid stream cursor\n", stderr);
 		return 1;
@@ -255,7 +293,8 @@ static int watch(struct connection *connection, const char *sid)
 	puts("Listening for session events. Ctrl+C to exit.");
 	while ((frame = dsk_wire_read(connection->fd, &connection->reader,
 				      -1, &event)) == DSK_FRAME) {
-		int next = show_event(event, sid, sub, &high_water);
+		int next = show_event(event, sid, sub, &high_water,
+				      connection->task_replay ? history : NULL);
 
 		aik_json_free(event);
 		if (!next) {
@@ -342,6 +381,7 @@ int main(int argc, char **argv)
 	int follow = argc > 1 && !strcmp(argv[1], "--follow");
 	int arguments = argc - 1 - follow;
 	int retry_delay = 250, announced = 0;
+	struct task_history history = {0};
 
 	if (arguments < 1 || arguments > 2)
 		goto usage;
@@ -368,7 +408,7 @@ int main(int argc, char **argv)
 
 		connection.fd = connect_local(path, follow);
 		if (connection.fd >= 0) {
-			int status = watch(&connection, sid);
+			int status = watch(&connection, sid, &history);
 
 			close(connection.fd);
 			if (status || !follow)

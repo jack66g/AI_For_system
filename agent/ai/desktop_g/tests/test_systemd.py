@@ -148,6 +148,8 @@ class UserSocketTests(unittest.TestCase):
             pid = int(ctl("show", "-p", "MainPID", "--value", unit).stdout)
             self.assertGreater(pid, 0)
             self.assertEqual(Path(f"/proc/{pid}").stat().st_uid, os.getuid())
+        self.fixture("dispatch", self.database, self.task)
+        self.wait_output(main, first, b"Task activity: dispatch\n")
 
         ctl("stop", self.socket_name)
         self.assertFalse(self.socket.exists())
@@ -158,11 +160,16 @@ class UserSocketTests(unittest.TestCase):
         self.assertIn(b"Session event stream disconnected.", out)
 
         self.fixture("running", self.database, self.session)
-        self.fixture("dispatch", self.database, self.task)
+        self.fixture("review", self.database, self.task)
+        self.fixture("done", self.database, self.task)
         before = hashlib.sha256(self.database.read_bytes()).digest()
         ctl("start", self.socket_name)
         self.wait_output(main, first, b"Status: running\n")
-        self.wait_output(main, first, b"Agent task: dispatched\n")
+        self.wait_output(main, first, b"Agent task: done\n")
+        self.wait_output(main, first, b"Task activity: done\n")
+        events = [line.partition(b": ")[2] for line in first.splitlines()
+                  if line.startswith(b"Task activity: ")]
+        self.assertEqual(events, [b"dispatch", b"result", b"verdict", b"done"])
         self.assertEqual(first.count(b"AIKernel | Read-only desktop preview"), 2)
         self.assertEqual(len(self.workers()), 1)
         self.assertEqual(hashlib.sha256(self.database.read_bytes()).digest(), before)

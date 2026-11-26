@@ -39,6 +39,15 @@ int main(int argc, char **argv)
 		}
 	} else if (argc == 4 && !strcmp(argv[1], "dispatch")) {
 		rc = occ_task_dispatch(db, argv[3], NULL, error, sizeof(error));
+	} else if (argc == 4 && !strcmp(argv[1], "review")) {
+		rc = occ_task_review(db, argv[3], "{\"text\":\"fixture-result-hidden\"}", error, sizeof(error));
+	} else if (argc == 4 && !strcmp(argv[1], "done")) {
+		rc = occ_task_verdict(db, argv[3], 1, "{\"text\":\"fixture-verdict-hidden\"}", error, sizeof(error));
+	} else if (argc == 4 && !strcmp(argv[1], "notes")) {
+		rc = 0;
+		for (int i = 0; i < 70 && !rc; ++i)
+			rc = occ_task_note(db, argv[3], "{\"text\":\"fixture-note-hidden\"}",
+					   error, sizeof(error));
 	} else if (argc == 4 && !strcmp(argv[1], "running")) {
 		rc = occ_session_set_status(db, argv[3], OCC_ST_RUNNING, error, sizeof(error));
 	} else if (argc == 4 && !strcmp(argv[1], "readonly")) {

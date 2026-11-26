@@ -100,3 +100,20 @@ int dsk_wire_write(int fd, const char *bytes, size_t length)
 	}
 	return 0;
 }
+
+int dsk_wire_sequence(const char *text, uint64_t *number)
+{
+	uint64_t value = 0;
+
+	if (!text || !*text)
+		return 0;
+	for (; *text; ++text) {
+		unsigned int digit = (unsigned int)(*text - '0');
+
+		if (digit > 9 || value > (UINT64_MAX - digit) / 10)
+			return 0;
+		value = value * 10 + digit;
+	}
+	*number = value;
+	return 1;
+}

@@ -60,6 +60,12 @@ G 客户端可用 aik-desktop-preview session-id 从私有 XDG_RUNTIME_DIR 找�
 
 独立 `test-systemd` 门用唯一命名、运行时临时链接的用户单元和隔离数据库。验收双客户端并行，停止时的进程与端点回收，以及停机期间修改状态后重新读取同一会话。默认构建和默认启动仍沿现行口径。
 
+### 1.5 G 路线按会话续接任务活动（11-26）
+
+当双方在 `watch-tasks` 之外协商 `task-replay`，可读取已有 `occ_task_event` 的有序元数据。首次 session.open(watch) 记录该会话当前活动高水位，subscribe 响应包含 `task_db_id` 与 `task_event_cursor`。重连时，同一个客户端进程可让 subscribe 携带原 task_db_id 和 `after_task_event`。源库以设备号和 inode 标识，非零锚点必须仍存在并属于已打开的会话。库身份变动、锚点缺失或跨会话时返回 `E_EVENT_GAP`，客户端明确提示重新打开取快照。
+
+桥从该会话按持久行号升序、每批至多 64 条补发 `task.activity`。事件只包含 sid、task_id、kind、created_ms 与 task_event_cursor，原始任务结果、裁决和其它 payload 留在核心库。连接内 seq 依然重新起算。G 客户端按已消费的持久游标去重，重新取会话和任务快照与补发活动可以并行。该游标只保留在本次前端进程，覆盖同源数据库中的任务活动续接。原地覆盖数据库的备份恢复由用户重新打开新快照。会话全文、模型输出、工具流和跨进程持久游标继续按完整 DSK-03 接入。
+
 ## 2. 身份、登录门与交互权限
 
 现役脚本在启动 occ 之前按 `console-gate.last` 选用户并降权，登录门成功后记录输入名，策略初始化读进程 UID。对照 `factory/usr/local/bin/aik-console:93,129–156`、`agent/ai/occ/occ_tui/tui_gate.c:1199–1205`、`agent/ai/occ/occ.c:4699–4707`；以任务书 CON-11 跟踪现役差异。

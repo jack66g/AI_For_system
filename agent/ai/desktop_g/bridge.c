@@ -4,6 +4,8 @@
 #include "occ_core/task.h"
 #include "wire.h"
 
+#include <inttypes.h>
+#include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,6 +16,12 @@
 
 #define PEER_FD STDIN_FILENO
 #define TASK_WINDOW 50
+#define ACTIVITY_PAGE_SIZE 64
+
+struct task_replay {
+	int enabled;
+	long long cursor;
+};
 
 struct task_view {
 	occ_task_summary rows[TASK_WINDOW + 1];
@@ -228,6 +236,42 @@ static int send_state(const char *kind, unsigned long long seq, const char *sid,
 	return send_event(kind, seq, body);
 }
 
+static int send_activity(const occ_task_activity *row, const char *sid,
+			 unsigned long long sequence)
+{
+	aik_json *body = aik_json_new_obj();
+	char cursor[32];
+
+	snprintf(cursor, sizeof(cursor), "%lld", row->id);
+	if (put(body, "sid", aik_json_new_str(sid)) ||
+	    put(body, "task_id", aik_json_new_str(row->task_id)) ||
+	    put(body, "kind", aik_json_new_str(row->kind)) ||
+	    put(body, "created_ms", aik_json_new_int(row->created)) ||
+	    put(body, "task_event_cursor", aik_json_new_str(cursor))) {
+		aik_json_free(body);
+		return -1;
+	}
+	return send_event("task.activity", sequence, body);
+}
+
+static int send_activity_page(occ_db *db, const char *sid,
+			      struct task_replay *replay, unsigned long long *sequence)
+{
+	occ_task_activity page[ACTIVITY_PAGE_SIZE];
+	size_t count;
+
+	if (occ_task_read_activity(db, sid, replay->cursor, page, ACTIVITY_PAGE_SIZE, &count)) {
+		(void)send_state("stream.gap", ++*sequence, sid, "reason", "task_activity_unavailable");
+		return -1;
+	}
+	for (size_t i = 0; i < count; ++i) {
+		if (send_activity(&page[i], sid, ++*sequence))
+			return -1;
+		replay->cursor = page[i].id;
+	}
+	return count == ACTIVITY_PAGE_SIZE;
+}
+
 static int task_unchanged(const struct task_view *previous, const occ_task_summary *row)
 {
 	for (size_t i = 0; i < previous->count; ++i) {
@@ -242,19 +286,21 @@ static int task_unchanged(const struct task_view *previous, const occ_task_summa
 }
 
 static int stream(struct dsk_reader *reader, occ_db *db, const char *sid,
-		  const char *initial_status, struct task_view *initial_tasks)
+		  const char *initial_status, struct task_view *initial_tasks,
+		  struct task_replay replay)
 {
 	unsigned long long sequence = 0;
 	occ_session_row row;
 	char status[sizeof(row.status)];
 	struct task_view next = { .limit = initial_tasks->limit };
 	int observed = 0, version = 0;
+	int pending = replay.enabled;
 
 	strcpy(status, initial_status);
 	for (;;) {
 		aik_json *input = NULL;
-		int rc = dsk_wire_read(PEER_FD, reader, 200, &input);
-		int current;
+		int rc = dsk_wire_read(PEER_FD, reader, pending ? 1 : 200, &input);
+		int current, changed;
 
 		if (rc == DSK_EOF)
 			return 0;
@@ -271,38 +317,71 @@ static int stream(struct dsk_reader *reader, occ_db *db, const char *sid,
 			(void)send_state("stream.gap", ++sequence, sid, "reason", "storage_unavailable");
 			return 1;
 		}
-		if (observed && current == version)
+		changed = !observed || current != version;
+		if (!changed && !pending)
 			continue;
 		/* Read after sampling the version so a racing commit is seen again. */
 		observed = 1;
 		version = current;
-		if (occ_session_get(db, sid, &row, NULL, 0) != 1) {
-			(void)send_state("stream.gap", ++sequence, sid, "reason", "session_unavailable");
-			return 1;
-		}
-		if (!equal(row.status, status)) {
-			if (send_state("session.state", ++sequence, sid, "status", row.status))
+		if (changed) {
+			if (occ_session_get(db, sid, &row, NULL, 0) != 1) {
+				(void)send_state("stream.gap", ++sequence, sid, "reason",
+						 "session_unavailable");
 				return 1;
-			strcpy(status, row.status);
+			}
+			if (!equal(row.status, status)) {
+				if (send_state("session.state", ++sequence, sid, "status", row.status))
+					return 1;
+				strcpy(status, row.status);
+			}
+			if (next.limit) {
+				if (read_task_view(db, sid, &next)) {
+					(void)send_state("stream.gap", ++sequence, sid, "reason",
+							 "tasks_unavailable");
+					return 1;
+				}
+				for (size_t i = 0; i < next.count; ++i)
+					if (!task_unchanged(initial_tasks, &next.rows[i]) &&
+					    send_event("task.changed", ++sequence, task_json(&next.rows[i], sid)))
+						return 1;
+				*initial_tasks = next;
+			}
 		}
-		if (!next.limit)
-			continue;
-		if (read_task_view(db, sid, &next)) {
-			(void)send_state("stream.gap", ++sequence, sid, "reason", "tasks_unavailable");
-			return 1;
-		}
-		for (size_t i = 0; i < next.count; ++i)
-			if (!task_unchanged(initial_tasks, &next.rows[i]) &&
-			    send_event("task.changed", ++sequence, task_json(&next.rows[i], sid)))
+		if (replay.enabled) {
+			pending = send_activity_page(db, sid, &replay, &sequence);
+			if (pending < 0)
 				return 1;
-		*initial_tasks = next;
+		}
 	}
 }
 
-static int serve(occ_db *db)
+static const char *select_cursor(occ_db *db, const char *sid, const char *database,
+				 const aik_json *params, struct task_replay *replay)
+{
+	const char *after = text(params, "after_task_event");
+	const char *requested_db = text(params, "task_db_id");
+	uint64_t requested;
+	int found;
+
+	if (aik_json_count(params) == 1)
+		return equal(text(params, "sid"), sid) ? NULL : "E_BAD_PARAMS";
+	if (!replay->enabled || aik_json_count(params) != 3 || !equal(text(params, "sid"), sid) ||
+	    !requested_db || !dsk_wire_sequence(after, &requested) || requested > LLONG_MAX)
+		return "E_BAD_PARAMS";
+	if (!equal(requested_db, database))
+		return "E_EVENT_GAP";
+	found = occ_task_activity_has(db, sid, (long long)requested);
+	if (found != 1)
+		return found == 0 ? "E_EVENT_GAP" : "E_STORAGE";
+	replay->cursor = (long long)requested;
+	return NULL;
+}
+
+static int serve(occ_db *db, const char *database)
 {
 	struct dsk_reader reader = {0};
 	struct task_view tasks = {0};
+	struct task_replay replay = {0};
 	char ids[4][65];
 	char sid[OCC_ID_LEN];
 	char boot[48];
@@ -354,11 +433,14 @@ static int serve(occ_db *db)
 				error = "E_UNSUPPORTED";
 				description = "Read-only v0 caps and 64 KiB framing are required";
 			} else {
-				const char *supported = watch_capability(caps, "watch-tasks")
-					? "[\"sessions\",\"watch-state\",\"watch-tasks\"]"
-					: "[\"sessions\",\"watch-state\"]";
-				if (watch_capability(caps, "watch-tasks"))
+				const char *supported = "[\"sessions\",\"watch-state\"]";
+				if (watch_capability(caps, "watch-tasks")) {
 					tasks.limit = TASK_WINDOW;
+					replay.enabled = watch_capability(caps, "task-replay");
+					supported = replay.enabled
+						? "[\"sessions\",\"watch-state\",\"watch-tasks\",\"task-replay\"]"
+						: "[\"sessions\",\"watch-state\",\"watch-tasks\"]";
+				}
 				result = literal_object("{\"version\":0,"
 					"\"max_line\":65536,\"connection\":\"watch\",\"role\":\"headless\","
 					"\"base_tier\":\"user\"}");
@@ -375,6 +457,9 @@ static int serve(occ_db *db)
 			    !equal(text(params, "mode"), "watch")) {
 				error = "E_BAD_PARAMS";
 				description = "A real session ID and watch mode are required";
+			} else if (replay.enabled && occ_task_activity_head(db, requested, &replay.cursor)) {
+				error = "E_STORAGE";
+				description = "Task activity is unavailable";
 			} else {
 				int rc = occ_session_get(db, requested, &row, NULL, 0);
 				if (rc != 1) {
@@ -403,14 +488,23 @@ static int serve(occ_db *db)
 					result = list_result(&tasks, sid);
 				}
 			}
-		} else if (aik_json_count(params) != 1 || !equal(text(params, "sid"), sid)) {
-			error = "E_BAD_PARAMS";
-			description = "Subscription must name the open session";
 		} else {
-			result = literal_object("{\"sub\":\"watch\",\"seq\":\"0\",\"snapshot_head\":null}");
-			if (put(result, "boot_id", aik_json_new_str(boot))) {
-				aik_json_free(result);
-				result = NULL;
+			error = select_cursor(db, sid, database, params, &replay);
+			if (error) {
+				description = equal(error, "E_EVENT_GAP")
+					? "Task history cursor is no longer available"
+					: "Cannot subscribe to the requested session or cursor";
+			} else {
+				char cursor[32];
+				snprintf(cursor, sizeof(cursor), "%lld", replay.cursor);
+				result = literal_object("{\"sub\":\"watch\",\"seq\":\"0\",\"snapshot_head\":null}");
+				if (put(result, "boot_id", aik_json_new_str(boot)) ||
+				    (replay.enabled &&
+				     (put(result, "task_event_cursor", aik_json_new_str(cursor)) ||
+				      put(result, "task_db_id", aik_json_new_str(database))))) {
+					aik_json_free(result);
+					result = NULL;
+				}
 			}
 		}
 		int subscribed = equal(method, "subscribe");
@@ -422,7 +516,7 @@ static int serve(occ_db *db)
 		if (!result || reply(ids[phase], "result", result))
 			return 1;
 		if (subscribed)
-			return stream(&reader, db, sid, row.status, &tasks);
+			return stream(&reader, db, sid, row.status, &tasks, replay);
 	}
 	return 1;
 }
@@ -449,8 +543,8 @@ static int authorized_socket(void)
 
 int main(int argc, char **argv)
 {
-	struct stat file;
-	char error[128];
+	struct stat file, opened;
+	char error[128], database[DSK_TASK_DB_ID_CAPACITY];
 	occ_db *db;
 	int rc;
 
@@ -469,7 +563,15 @@ int main(int argc, char **argv)
 		fprintf(stderr, "%s\n", error);
 		return 1;
 	}
-	rc = serve(db);
+	if (lstat(argv[1], &opened) || opened.st_dev != file.st_dev ||
+	    opened.st_ino != file.st_ino) {
+		fputs("Database changed while opening.\n", stderr);
+		occ_db_close(db);
+		return 1;
+	}
+	snprintf(database, sizeof(database), "%jx:%jx",
+		 (uintmax_t)file.st_dev, (uintmax_t)file.st_ino);
+	rc = serve(db, database);
 	occ_db_close(db);
 	return rc;
 }

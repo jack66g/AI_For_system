@@ -338,6 +338,95 @@ int occ_task_read_summaries(occ_db *db, const char *parent_session,
 	return 0;
 }
 
+static const char ACTIVITY_HEAD_SQL[] =
+	"SELECT COALESCE(MAX(e.id),0) FROM occ_task t"
+	" JOIN occ_task_event e ON e.task_id=t.id WHERE t.parent_session=?1";
+static const char ACTIVITY_HAS_SQL[] =
+	"SELECT 1 FROM occ_task_event e JOIN occ_task t ON e.task_id=t.id"
+	" WHERE t.parent_session=?1 AND e.id=?2";
+static const char ACTIVITY_READ_SQL[] =
+	"SELECT e.id,e.task_id,e.kind,e.created FROM occ_task_event e"
+	" JOIN occ_task t ON e.task_id=t.id WHERE t.parent_session=?1 AND e.id>?2"
+	" ORDER BY e.id LIMIT ?3";
+
+static int activity_query(occ_db *db, const char *sid, const char *sql,
+			  sqlite3_stmt **stmt)
+{
+	if (!db || !sid || !*sid)
+		return -1;
+	if (sqlite3_prepare_v2(occ_db_sqlite(db), sql, -1, stmt, NULL) != SQLITE_OK ||
+	    sqlite3_bind_text(*stmt, 1, sid, -1, SQLITE_TRANSIENT) != SQLITE_OK) {
+		sqlite3_finalize(*stmt);
+		return -1;
+	}
+	return 0;
+}
+
+int occ_task_activity_head(occ_db *db, const char *sid, long long *head)
+{
+	sqlite3_stmt *stmt = NULL;
+
+	if (!head || activity_query(db, sid, ACTIVITY_HEAD_SQL, &stmt))
+		return -1;
+	int rc = sqlite3_step(stmt);
+	if (rc == SQLITE_ROW)
+		*head = sqlite3_column_int64(stmt, 0);
+	sqlite3_finalize(stmt);
+	return rc == SQLITE_ROW ? 0 : -1;
+}
+
+int occ_task_activity_has(occ_db *db, const char *sid, long long cursor)
+{
+	sqlite3_stmt *stmt = NULL;
+	int rc = -1;
+
+	if (!db || !sid || !*sid || cursor < 0)
+		return -1;
+	if (cursor == 0)
+		return 1;
+	if (activity_query(db, sid, ACTIVITY_HAS_SQL, &stmt))
+		return -1;
+	if (sqlite3_bind_int64(stmt, 2, cursor) == SQLITE_OK) {
+		int step = sqlite3_step(stmt);
+		if (step == SQLITE_ROW || step == SQLITE_DONE)
+			rc = step == SQLITE_ROW;
+	}
+	sqlite3_finalize(stmt);
+	return rc;
+}
+
+int occ_task_read_activity(occ_db *db, const char *sid, long long after,
+			   occ_task_activity *rows, size_t capacity, size_t *count)
+{
+	sqlite3_stmt *stmt = NULL;
+	size_t used = 0;
+	int rc;
+
+	if (!rows || !count || after < 0 || !capacity || capacity > 200)
+		return -1;
+	*count = 0;
+	if (activity_query(db, sid, ACTIVITY_READ_SQL, &stmt))
+		return -1;
+	if (sqlite3_bind_int64(stmt, 2, after) != SQLITE_OK ||
+	    sqlite3_bind_int(stmt, 3, (int)capacity) != SQLITE_OK) {
+		sqlite3_finalize(stmt);
+		return -1;
+	}
+	while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+		occ_task_activity *row = &rows[used++];
+
+		row->id = sqlite3_column_int64(stmt, 0);
+		snprintf(row->task_id, sizeof(row->task_id), "%s", sqlite3_column_text(stmt, 1));
+		snprintf(row->kind, sizeof(row->kind), "%s", sqlite3_column_text(stmt, 2));
+		row->created = sqlite3_column_int64(stmt, 3);
+	}
+	sqlite3_finalize(stmt);
+	if (rc != SQLITE_DONE)
+		return -1;
+	*count = used;
+	return 0;
+}
+
 void occ_task_row_free(occ_task_row *r)
 {
 	if (!r)

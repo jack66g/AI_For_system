@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import select
+import shutil
 import socket
 import sqlite3
 import subprocess
@@ -64,10 +65,12 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(result["id"], id_)
         return result
 
-    def hello(self, client, reader, tasks=False):
+    def hello(self, client, reader, tasks=False, replay=False):
         capabilities = ["sessions", "watch-state", "turn-stream"]
-        if tasks:
+        if tasks or replay:
             capabilities.append("watch-tasks")
+        if replay:
+            capabilities.append("task-replay")
         return self.rpc(client, reader, "hello", {
             "versions": [0], "caps": capabilities,
             "lang": "zh", "max_line": 65536,
@@ -112,6 +115,8 @@ class BridgeTests(unittest.TestCase):
         self.wait_output(proc, b"Session status: running\n", output)
         self.fixture("dispatch", self.database, own_task)
         self.wait_output(proc, b"Agent task: dispatched\n  Task ID: " +
+                         own_task.encode() + b"\n", output)
+        self.wait_output(proc, b"Task activity: dispatch\n  Task ID: " +
                          own_task.encode() + b"\n", output)
         self.assertNotIn(foreign_task.encode(), output)
         self.assertNotIn(b"fixture-brief-hidden", output)
@@ -177,6 +182,116 @@ class BridgeTests(unittest.TestCase):
         client.close()
         bridge.communicate(timeout=4)
         self.assertEqual(bridge.returncode, 0)
+
+    def test_task_replay_pages_and_filters_the_session_and_payload(self):
+        first = self.fixture("task", self.database, self.session).strip()
+        foreign_session = self.fixture("create", self.database).strip()
+        foreign = self.fixture("task", self.database, foreign_session).strip()
+        self.fixture("dispatch", self.database, first)
+        self.fixture("dispatch", self.database, foreign)
+        client, original = self.connected()
+        with client.makefile("rb") as reader:
+            caps = self.hello(client, reader, replay=True)["caps"]
+            self.assertIn("task-replay", caps)
+            self.rpc(client, reader, "session.open", {"sid": self.session, "mode": "watch"}, "2")
+            self.rpc(client, reader, "task.list", {"sid": self.session}, "3")
+            anchor = self.rpc(client, reader, "subscribe", {"sid": self.session}, "4")["result"]
+            self.assertGreater(int(anchor["task_event_cursor"]), 0)
+            client.close()
+        original.communicate(timeout=4)
+        self.assertEqual(original.returncode, 0)
+
+        # All commits happen before the next connection. 73 records span two pages.
+        self.fixture("notes", self.database, foreign)
+        self.fixture("notes", self.database, first)
+        self.fixture("review", self.database, first)
+        self.fixture("done", self.database, first)
+        client, resumed = self.connected()
+        with client.makefile("rb") as reader:
+            self.hello(client, reader, replay=True)
+            self.rpc(client, reader, "session.open", {"sid": self.session, "mode": "watch"}, "2")
+            self.rpc(client, reader, "task.list", {"sid": self.session}, "3")
+            ack = self.rpc(client, reader, "subscribe", {
+                "sid": self.session,
+                "after_task_event": anchor["task_event_cursor"],
+                "task_db_id": anchor["task_db_id"],
+            }, "4")["result"]
+            self.assertEqual(ack["task_event_cursor"], anchor["task_event_cursor"])
+            records = [json.loads(reader.readline()) for _ in range(73)]
+            expected = ["return"] * 70 + ["result", "verdict", "done"]
+            self.assertEqual([event["event"] for event in records], ["task.activity"] * len(expected))
+            self.assertEqual([int(event["seq"]) for event in records], list(range(1, 74)))
+            bodies = [event["body"] for event in records]
+            self.assertEqual([body["kind"] for body in bodies], expected)
+            self.assertEqual({body["task_id"] for body in bodies}, {first})
+            cursors = [int(body["task_event_cursor"]) for body in bodies]
+            self.assertEqual(cursors, sorted(set(cursors)))
+            self.assertGreater(cursors[0], int(anchor["task_event_cursor"]))
+            for body in bodies:
+                self.assertEqual(set(body), {"task_id", "task_event_cursor", "kind", "sid", "created_ms"})
+            client.settimeout(0.3)
+            with self.assertRaises(TimeoutError):
+                reader.readline()
+            client.close()
+        resumed.communicate(timeout=4)
+        self.assertEqual(resumed.returncode, 0)
+
+    def test_task_replay_rejects_wrong_database_and_foreign_cursor(self):
+        foreign = self.fixture("create", self.database).strip()
+        task = self.fixture("task", self.database, foreign).strip()
+        self.fixture("dispatch", self.database, task)
+        client, original = self.connected()
+        with client.makefile("rb") as reader:
+            self.hello(client, reader, replay=True)
+            self.rpc(client, reader, "session.open", {"sid": foreign, "mode": "watch"}, "2")
+            anchor = self.rpc(client, reader, "subscribe", {"sid": foreign}, "3")["result"]
+            client.close()
+        original.communicate(timeout=4)
+        self.assertGreater(int(anchor["task_event_cursor"]), 0)
+        for sid, cursor, database in (
+            (foreign, anchor["task_event_cursor"], "0:0"),
+            (self.session, anchor["task_event_cursor"], anchor["task_db_id"]),
+        ):
+            client, bridge = self.connected()
+            with client.makefile("rb") as reader:
+                self.hello(client, reader, replay=True)
+                self.rpc(client, reader, "session.open", {"sid": sid, "mode": "watch"}, "2")
+                reply = self.rpc(client, reader, "subscribe", {
+                    "sid": sid, "task_db_id": database, "after_task_event": cursor,
+                }, "3")
+                self.assertEqual(reply["error"]["code"], "E_EVENT_GAP")
+            bridge.communicate(timeout=4)
+            self.assertEqual(bridge.returncode, 1)
+
+    def test_task_replay_detects_a_replaced_database_file(self):
+        task = self.fixture("task", self.database, self.session).strip()
+        self.fixture("dispatch", self.database, task)
+        client, original = self.connected()
+        with client.makefile("rb") as reader:
+            self.hello(client, reader, replay=True)
+            self.rpc(client, reader, "session.open", {"sid": self.session, "mode": "watch"}, "2")
+            self.rpc(client, reader, "task.list", {"sid": self.session}, "3")
+            anchor = self.rpc(client, reader, "subscribe", {"sid": self.session}, "4")["result"]
+        client.close()
+        original.communicate(timeout=4)
+        self.assertEqual(original.returncode, 0)
+
+        original_file = self.database.stat()
+        replacement = self.directory / "replacement.db"
+        shutil.copyfile(self.database, replacement)
+        replacement.replace(self.database)
+        self.assertNotEqual(self.database.stat().st_ino, original_file.st_ino)
+        client, bridge = self.connected()
+        with client.makefile("rb") as reader:
+            self.hello(client, reader, replay=True)
+            self.rpc(client, reader, "session.open", {"sid": self.session, "mode": "watch"}, "2")
+            reply = self.rpc(client, reader, "subscribe", {
+                "sid": self.session, "task_db_id": anchor["task_db_id"],
+                "after_task_event": anchor["task_event_cursor"],
+            }, "3")
+            self.assertEqual(reply["error"]["code"], "E_EVENT_GAP")
+        bridge.communicate(timeout=4)
+        self.assertEqual(bridge.returncode, 1)
 
     def test_same_user_observer_refuses_mutating_methods(self):
         before = hashlib.sha256(self.database.read_bytes()).digest()
