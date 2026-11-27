@@ -13,7 +13,7 @@
 #include <time.h>
 #include <unistd.h>
 
-static int spawn_occ(int child_fd, int parent_fd, pid_t *pid, char *const argv[])
+int desktop_spawn_socket(int child_fd, int parent_fd, pid_t *pid, char *const argv[])
 {
 	posix_spawn_file_actions_t actions;
 	posix_spawnattr_t attributes;
@@ -59,7 +59,7 @@ int chat_process_start(struct chat_process *p, const char *occ, const char *db,
 	    fcntl(endpoints[0], F_SETFL, flags | O_NONBLOCK) ||
 	    dsk_wire_write(endpoints[0], prompt, size) ||
 	    shutdown(endpoints[0], SHUT_WR) ||
-	    spawn_occ(endpoints[1], endpoints[0], &pid, argv)) {
+	    desktop_spawn_socket(endpoints[1], endpoints[0], &pid, argv)) {
 		close(endpoints[0]);
 		close(endpoints[1]);
 		return -1;

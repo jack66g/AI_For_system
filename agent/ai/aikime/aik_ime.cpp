@@ -34,6 +34,7 @@
 #include <unistd.h>
 
 #include "im_proto.h"
+#include "desktop/ime_protocol.h"
 
 extern "C" {
 #include <rime_api.h>
@@ -387,14 +388,30 @@ static void mkdirs(const char *path)
 	mkdir(tmp, 0700);
 }
 
-static void *rime_init_thread(void *)
+static void *rime_init_thread(void *desktop)
 {
 	const char *data = getenv("AIK_IME_DATA");
 	if (!data || !*data) data = "/usr/share/rime-data";
 
 	char userdir[512];
-	const char *ud = getenv("AIK_IME_USERDIR");
-	if (ud && *ud) {
+	const char *ud = getenv(desktop ? "AIK_DESKTOP_IME_USERDIR" : "AIK_IME_USERDIR");
+	if (desktop) {
+		int length;
+		const char *base = getenv("XDG_DATA_HOME");
+		const char *home = getenv("HOME");
+
+		if (ud && *ud)
+			length = snprintf(userdir, sizeof(userdir), "%s", ud);
+		else if (base && base[0] == '/')
+			length = snprintf(userdir, sizeof(userdir), "%s/aikernel/desktop-ime", base);
+		else if (home && home[0] == '/')
+			length = snprintf(userdir, sizeof(userdir), "%s/.local/share/aikernel/desktop-ime", home);
+		else
+			return NULL;
+		if (length < 0 || (size_t)length >= sizeof(userdir) || userdir[0] != '/' ||
+		    access(data, R_OK | X_OK))
+			return NULL;
+	} else if (ud && *ud) {
 		snprintf(userdir, sizeof(userdir), "%s", ud);
 	} else {
 		const char *home = getenv("HOME");
@@ -402,6 +419,12 @@ static void *rime_init_thread(void *)
 		snprintf(userdir, sizeof(userdir), "%s/.config/aik-ime", home);
 	}
 	mkdirs(userdir);
+	if (desktop) {
+		struct stat dir;
+		if (lstat(userdir, &dir) || !S_ISDIR(dir.st_mode) || dir.st_uid != getuid() ||
+		    (dir.st_mode & 0077))
+			return NULL;
+	}
 
 	RIME_STRUCT(RimeTraits, traits);
 	traits.app_name = "aik-ime";
@@ -598,9 +621,127 @@ static void handle_sendkey(const char *bytes, uint16_t n)
 	draw_window();
 }
 
+/* The desktop protocol transports text state, independent of fbterm drawing. */
+static void copy_display_string(char *out, size_t capacity, const char *text)
+{
+	if (!text)
+		return;
+	size_t size = strlen(text);
+	if (size >= capacity) {
+		size = capacity - 1;
+		while (size && (static_cast<unsigned char>(text[size]) & 0xc0) == 0x80)
+			--size;
+	}
+	memcpy(out, text, size);
+	out[size] = 0;
+}
+
+static void desktop_snapshot(struct aik_ime_reply *reply)
+{
+	RIME_STRUCT(RimeContext, context);
+	if (!RimeGetContext(g_sid, &context))
+		return;
+	copy_display_string(reply->preedit, sizeof(reply->preedit), context.composition.preedit);
+	reply->composing = context.composition.length > 0;
+	reply->page = context.menu.page_no > 0 ? (unsigned)context.menu.page_no : 0;
+	reply->more = !context.menu.is_last_page;
+	for (int i = 0; i < context.menu.num_candidates && i < AIK_IME_CANDIDATES; ++i) {
+		copy_display_string(reply->candidate[i], sizeof(reply->candidate[i]),
+				    context.menu.candidates[i].text);
+		++reply->count;
+	}
+	if (context.menu.highlighted_candidate_index >= 0 &&
+	    (unsigned)context.menu.highlighted_candidate_index < reply->count)
+		reply->selected = context.menu.highlighted_candidate_index;
+	RimeFreeContext(&context);
+}
+
+static bool desktop_key(unsigned key, const struct aik_ime_reply &previous, const RimeApi *api)
+{
+	if (key == AIK_IME_RESET || (key == 27 && previous.composing)) {
+		RimeClearComposition(g_sid);
+		return true;
+	}
+	if (previous.composing) {
+		if (key == '-' || key == '=') {
+			if (key == '-' ? previous.page > 0 : previous.more)
+				api->change_page(g_sid, key == '-');
+			return true;
+		}
+		if (key == ' ' || key == '\r' || key == '\n' ||
+		    (key >= '1' && key <= '9') || key >= AIK_IME_PICK_FIRST) {
+			unsigned index = previous.selected;
+			if (key >= '1' && key <= '9')
+				index = key - '1';
+			else if (key >= AIK_IME_PICK_FIRST)
+				index = key - AIK_IME_PICK_FIRST;
+			if (index < previous.count)
+				api->select_candidate_on_current_page(g_sid, index);
+			return true;
+		}
+	} else if (!((key >= 'a' && key <= 'z') || (key >= 'A' && key <= 'Z'))) {
+		return false;
+	}
+	int sym = KeyDecode::map_plain((unsigned char)key);
+
+	return sym > 0 && RimeProcessKey(g_sid, sym, 0);
+}
+
+static int desktop_main(void)
+{
+	int kind;
+	socklen_t size = sizeof(kind);
+	if (getsockopt(STDIN_FILENO, SOL_SOCKET, SO_TYPE, &kind, &size) ||
+	    kind != SOCK_SEQPACKET)
+		return 2;
+	umask(0077);
+	if (rime_init_thread(&kind) || !g_rime_ready)
+		return 1;
+	const RimeApi *api = rime_get_api();
+	g_sid = RimeCreateSession();
+	int rc = 1;
+	if (g_sid && RimeSelectSchema(g_sid, g_schema) &&
+	    RIME_API_AVAILABLE(api, select_candidate_on_current_page) &&
+	    RIME_API_AVAILABLE(api, change_page)) {
+		struct aik_ime_reply reply = {};
+		reply.version = AIK_IME_VERSION;
+		while (send(STDIN_FILENO, &reply, sizeof(reply), MSG_NOSIGNAL) == sizeof(reply)) {
+			struct aik_ime_request request;
+			ssize_t n = recv(STDIN_FILENO, &request, sizeof(request), MSG_TRUNC);
+			if (n == 0) {
+				rc = 0;
+				break;
+			}
+			if (n != sizeof(request) || request.version != AIK_IME_VERSION ||
+			    (request.key > 127 &&
+			     (request.key < AIK_IME_PICK_FIRST ||
+			      request.key >= AIK_IME_PICK_FIRST + AIK_IME_CANDIDATES)))
+				break;
+			bool consumed = desktop_key(request.key, reply, api);
+			reply = {};
+			reply.version = AIK_IME_VERSION;
+			reply.consumed = consumed;
+			RIME_STRUCT(RimeCommit, commit);
+			if (RimeGetCommit(g_sid, &commit)) {
+				bool fits = commit.text && strlen(commit.text) < sizeof(reply.commit);
+				if (fits)
+					memcpy(reply.commit, commit.text, strlen(commit.text) + 1);
+				RimeFreeCommit(&commit);
+				if (!fits)
+					break;
+			}
+			desktop_snapshot(&reply);
+		}
+	}
+	if (g_sid)
+		RimeDestroySession(g_sid);
+	RimeFinalize();
+	return rc;
+}
+
 /* ---------- 主循环 ---------- */
 
-int main(void)
+int main(int argc, char **argv)
 {
 	signal(SIGPIPE, SIG_IGN);
 	setvbuf(stderr, NULL, _IOLBF, 0);
@@ -610,6 +751,9 @@ int main(void)
 
 	const char *schema = getenv("AIK_IME_SCHEMA");
 	if (schema && *schema) snprintf(g_schema, sizeof(g_schema), "%s", schema);
+
+	if (argc == 2 && !strcmp(argv[1], "--desktop"))
+		return desktop_main();
 
 	const char *fds = getenv("FBTERM_IM_SOCKET");
 	g_fd = fds ? atoi(fds) : -1;

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 #define _POSIX_C_SOURCE 200809L
 #include "fb_seat.h"
+#include "ime_process.h"
 #include "observer.h"
 #include "workspace.h"
 
@@ -22,11 +23,13 @@ struct stage {
 	const char *output;
 	struct fb_seat *seat;
 	int timer_fd;
-	size_t timer_source, chat_source, signal_source;
+	size_t timer_source, chat_source, signal_source, ime_source;
 	struct dsk_observer *observer;
-	const char *occ, *database;
+	const char *occ, *database, *ime_binary;
 	char source[DSK_TASK_DB_ID_CAPACITY];
 	struct chat_process child;
+	struct ime_process ime;
+	struct timespec ime_started;
 	struct termios terminal;
 	sigset_t original_mask;
 	int terminal_saved, input_signal;
@@ -276,12 +279,54 @@ static int update(void *context, enum dsk_view_update kind, const aik_json *data
 	return redraw(view, "Graphical frame ready.");
 }
 
+static void ime_lost(struct stage *v)
+{
+	struct composer *chat = &v->workspace.chat;
+
+	v->observer->control_fds[v->ime_source] = -1;
+	ime_process_close(&v->ime);
+	chat->ime = IME_UNAVAILABLE;
+	chat->pinyin = chat->ime_pick = 0;
+	chat->composition = (struct aik_ime_reply){0};
+	strcpy(chat->notice, "拼音不可用。已切回直接输入，草稿保留。");
+	puts("Pinyin input unavailable.");
+}
+
+static int ime_key(struct stage *v, unsigned key)
+{
+	struct composer *chat = &v->workspace.chat;
+	struct aik_ime_reply reply;
+
+	if (ime_process_key(&v->ime, key, &reply)) {
+		ime_lost(v);
+		return 1;
+	}
+	if (reply.commit[0])
+		workspace_commit(chat, reply.commit);
+	chat->composition = reply;
+	return reply.consumed || reply.commit[0];
+}
+
+static void cancel_composition(struct stage *v)
+{
+	if (v->workspace.chat.composition.composing)
+		ime_key(v, AIK_IME_RESET);
+}
+
 static enum dsk_control repaint(struct stage *v, enum dsk_control command)
 {
 	struct composer *chat = &v->workspace.chat;
 
 	if (command == DSK_CONTROL_QUIT)
 		return command;
+	if (!chat->editing || !chat->pinyin)
+		cancel_composition(v);
+	if (chat->ime_pick) {
+		int key = chat->ime_pick;
+
+		chat->ime_pick = 0;
+		ime_key(v, (unsigned)key);
+	}
 	if (command == DSK_CONTROL_SEND) {
 		if (!database_matches(v->database, v->source)) {
 			chat->source = 0;
@@ -379,10 +424,41 @@ static enum dsk_control keyboard(void *context, int command)
 static enum dsk_control byte_input(void *context, const unsigned char *bytes, size_t size)
 {
 	struct stage *v = context;
+	struct composer *chat = &v->workspace.chat;
 	enum dsk_control action = DSK_CONTROL_NONE;
 
-	for (size_t i = 0; i < size && action == DSK_CONTROL_NONE; ++i)
-		action = workspace_input(&v->workspace, bytes[i]);
+	if (v->seat && !v->seat->active)
+		return DSK_CONTROL_NONE;
+	for (size_t i = 0; i < size && action == DSK_CONTROL_NONE; ++i) {
+		unsigned char key = bytes[i];
+
+		if (chat->escape == 2) {
+			if (key >= 0x40 && key <= 0x7e)
+				chat->escape = 0;
+			continue;
+		}
+		if (chat->escape == 1) {
+			chat->escape = key == '[' || key == 'O' ? 2 : 0;
+			if (chat->escape)
+				continue;
+		}
+		if (chat->editing && chat->pinyin && chat->ime == IME_READY) {
+			int consumed = 0;
+
+			if (!key || key == 21 || key >= 128)
+				cancel_composition(v);
+			else
+				consumed = ime_key(v, key);
+			if (chat->ime == IME_UNAVAILABLE)
+				break;
+			if (consumed) {
+				if (key == 27)
+					chat->escape = 1;
+				continue;
+			}
+		}
+		action = workspace_input(&v->workspace, key);
+	}
 	return repaint(v, action);
 }
 
@@ -424,6 +500,36 @@ static int prepare_input(struct stage *v, struct dsk_observer *observer)
 	return 0;
 }
 
+static void start_ime(struct stage *v)
+{
+	struct dsk_observer *observer = v->observer;
+
+	v->ime_source = observer->control_count++;
+	observer->control_fds[v->ime_source] = -1;
+	if (clock_gettime(CLOCK_MONOTONIC, &v->ime_started) ||
+	    ime_process_start(&v->ime, v->ime_binary)) {
+		ime_lost(v);
+		return;
+	}
+	v->workspace.chat.ime = IME_STARTING;
+	observer->control_fds[v->ime_source] = v->ime.fd;
+}
+
+static enum dsk_control ime_update(struct stage *v)
+{
+	struct composer *chat = &v->workspace.chat;
+	struct aik_ime_reply ready;
+
+	if (chat->ime == IME_STARTING && !ime_process_receive(&v->ime, &ready) &&
+	    !ready.composing && !ready.count && !ready.consumed && !ready.commit[0]) {
+		chat->ime = IME_READY;
+		puts("Pinyin input ready.");
+	} else {
+		ime_lost(v);
+	}
+	return redraw(v, "Graphical frame ready.") ? DSK_CONTROL_ERROR : DSK_CONTROL_NONE;
+}
+
 static enum dsk_control sample_timer(struct stage *v)
 {
 	uint64_t expired;
@@ -434,6 +540,12 @@ static enum dsk_control sample_timer(struct stage *v)
 	if (bytes != sizeof(expired))
 		return DSK_CONTROL_ERROR;
 	workspace_sample(&v->workspace);
+	if (v->workspace.chat.ime == IME_STARTING) {
+		struct timespec now;
+
+		if (!clock_gettime(CLOCK_MONOTONIC, &now) && now.tv_sec - v->ime_started.tv_sec >= 60)
+			ime_lost(v);
+	}
 	if (v->child.pid > 0 && v->child.fd < 0) {
 		enum dsk_control action = chat_update(v);
 
@@ -471,12 +583,24 @@ static enum dsk_control control(void *context, size_t source)
 		return chat_update(v);
 	if (v->timer_fd >= 0 && source == v->timer_source)
 		return sample_timer(v);
+	if (v->ime_binary && source == v->ime_source)
+		return ime_update(v);
+
+	int was_active = v->seat->active;
 	enum seat_event event = source == 0 ? fb_seat_signal(v->seat) : fb_seat_mouse(v->seat);
 
 	if (event == SEAT_EXIT)
 		return DSK_CONTROL_QUIT;
 	if (event == SEAT_ERROR)
 		return DSK_CONTROL_ERROR;
+	if (was_active && !v->seat->active) {
+		cancel_composition(v);
+		v->workspace.chat.editing = 0;
+		v->workspace.chat.escape = 0;
+		v->workspace.chat.pending = 0;
+		return redraw(v, NULL) ? DSK_CONTROL_ERROR : DSK_CONTROL_NONE;
+	}
+
 	if (event == SEAT_IDLE)
 		return DSK_CONTROL_NONE;
 	if (event == SEAT_CLICK && fb_seat_position(v->seat, &v->surface, &x, &y)) {
@@ -491,7 +615,8 @@ static enum dsk_control control(void *context, size_t source)
 int main(int argc, char **argv)
 {
 	struct stage view = {
-		.timer_fd = -1, .input_signal = -1, .child = { .fd = -1, .pid = -1 },
+		.timer_fd = -1, .input_signal = -1,
+		.child = { .fd = -1, .pid = -1 }, .ime = { .fd = -1, .pid = -1 },
 	};
 	struct fb_seat seat;
 	struct dsk_observer observer = {
@@ -513,10 +638,16 @@ int main(int argc, char **argv)
 		view.database = argv[first + 2];
 		view.workspace.chat.enabled = 1;
 		first += 3;
+		if (argc > first && !strcmp(argv[first], "--ime")) {
+			if (argc <= first + 2 || argv[first + 1][0] != '/')
+				return 2;
+			view.ime_binary = argv[first + 1];
+			first += 2;
+		}
 	}
 	if (argc <= first || (hardware && !strcmp(argv[first], "--follow"))) {
-		fprintf(stderr, "Usage: %s frame.png font face-index [--chat OCC DB] [--follow] [socket] session-id\n"
-				"       %s --fb /dev/fbN /dev/ttyN /dev/input/eventN font face-index [--chat OCC DB] [socket] session-id\n",
+		fprintf(stderr, "Usage: %s frame.png font face-index [--chat OCC DB [--ime AIK-IME]] [--follow] [socket] session-id\n"
+				"       %s --fb /dev/fbN /dev/ttyN /dev/input/eventN font face-index [--chat OCC DB [--ime AIK-IME]] [socket] session-id\n",
 			argv[0], argv[0]);
 		return 2;
 	}
@@ -563,6 +694,8 @@ int main(int argc, char **argv)
 		fputs("Unable to prepare the conversation input.\n", stderr);
 		goto restore;
 	}
+	if (view.ime_binary)
+		start_ime(&view);
 	rc = dsk_preview_run(argc, argv, first, &observer);
 restore:
 	if (view.terminal_saved && tcsetattr(STDIN_FILENO, TCSANOW, &view.terminal))
@@ -574,6 +707,7 @@ restore:
 		rc = 1;
 	}
 	chat_process_close(&view.child);
+	ime_process_close(&view.ime);
 	if (view.input_signal >= 0) {
 		struct signalfd_siginfo pending;
 

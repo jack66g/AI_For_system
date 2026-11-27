@@ -399,11 +399,32 @@ static int can_edit(const struct workspace *w)
 	       !w->chat.sending && !w->history_unavailable;
 }
 
+static void candidates(struct workspace *w, struct surface *s)
+{
+	const struct aik_ime_reply *ime = &w->chat.composition;
+	char text[180];
+
+	paint_box(s, 50, 637, 838, 65, 7, HEADER);
+	paint_label(s, 63, 642, 478, 17, 1, LIGHT, ime->preedit);
+	snprintf(text, sizeof(text), "第 %u 页  ·  - / = 翻页  ·  空格或数字选字", ime->page + 1);
+	paint_label(s, 545, 643, 328, 15, 1, LIGHT, text);
+	for (size_t i = 0; i < ime->count; ++i) {
+		int x = 62 + (int)i * 163;
+
+		snprintf(text, sizeof(text), "%zu  %s", i + 1, ime->candidate[i]);
+		if (i == ime->selected)
+			paint_box(s, x, 666, 154, 28, 5, FOCUS);
+		paint_label(s, x + 8, 670, 138, 17, 1, i == ime->selected ? TEAL : LIGHT, text);
+		target(w, x, 666, 154, 28, WORK_CANDIDATE, i);
+	}
+}
+
 static void composer(struct workspace *w, struct surface *s)
 {
 	struct composer *chat = &w->chat;
 	int enabled = can_edit(w);
-	const char *placeholder = enabled ? "输入消息，Enter 发送" : "等待同一会话库的连接";
+	const char *placeholder = chat->composition.composing ? "选字后，按 Enter 发送" :
+		enabled ? "输入消息，Enter 发送" : "等待同一会话库的连接";
 	const char *notice = chat->notice;
 
 	if (chat->sending) {
@@ -415,9 +436,14 @@ static void composer(struct workspace *w, struct surface *s)
 	} else if (chat->full) {
 		notice = "草稿已达 4 KiB，请删减后发送。";
 	} else if (chat->editing && !notice[0]) {
-		notice = "Enter 发送  ·  Esc 结束编辑  ·  Ctrl+U 清空";
+		notice = chat->ime == IME_READY ?
+			"Enter 发送  ·  Ctrl+空格切换中英  ·  Ctrl+U 清空" :
+			"Enter 发送  ·  Esc 结束编辑  ·  Ctrl+U 清空";
 	}
-	paint_label(s, 51, 675, 820, 17, 1, MUTED, notice);
+	if (chat->editing && chat->composition.composing)
+		candidates(w, s);
+	else
+		paint_label(s, 51, 675, 820, 17, 1, MUTED, notice);
 	paint_box(s, 50, 707, 674, 66, 7, chat->editing ? FOCUS : SOFT);
 	if (chat->editing)
 		paint_box(s, 51, 710, 3, 60, 0, TEAL);
@@ -427,7 +453,16 @@ static void composer(struct workspace *w, struct surface *s)
 		target(w, 50, 707, 674, 66, WORK_EDIT, 0);
 	button(w, s, 744, 715, 141, chat->sending ? "停止 X" : "发送",
 	       chat->sending ? WORK_STOP : WORK_SEND,
-	       chat->sending || (enabled && chat->length && !chat->full) ? 1 : -1);
+	       chat->sending || (enabled && chat->length && !chat->full &&
+				 !chat->composition.composing) ? 1 : -1);
+	if (chat->ime != IME_ABSENT) {
+		const char *name = chat->ime == IME_STARTING ? "输入法加载中" :
+			chat->ime == IME_UNAVAILABLE ? "拼音不可用" :
+			chat->pinyin ? "中 · 拼音" : "英 · 切换拼音";
+
+		button(w, s, 480, 790, 176, name, WORK_IME,
+		       chat->ime == IME_READY && enabled ? chat->pinyin : -1);
+	}
 }
 
 static void history(struct workspace *w, struct surface *s)
@@ -600,7 +635,7 @@ static enum dsk_control switch_session(struct workspace *w, const char *sid,
 
 static enum dsk_control apply(struct workspace *w, enum workspace_action action, size_t index)
 {
-	if (action != WORK_EDIT && action != WORK_SEND)
+	if (action != WORK_EDIT && action != WORK_SEND && action != WORK_IME && action != WORK_CANDIDATE)
 		w->chat.editing = 0;
 	switch (action) {
 	case WORK_EDIT:
@@ -611,8 +646,20 @@ static enum dsk_control apply(struct workspace *w, enum workspace_action action,
 			w->chat.notice[0] = 0;
 		}
 		break;
+	case WORK_IME:
+		if (w->chat.ime == IME_READY && can_edit(w)) {
+			w->chat.pinyin = !w->chat.pinyin;
+			return apply(w, WORK_EDIT, 0);
+		}
+		break;
+	case WORK_CANDIDATE:
+		if (w->chat.editing && w->chat.composition.composing &&
+		    index < w->chat.composition.count)
+			w->chat.ime_pick = (int)index + AIK_IME_PICK_FIRST;
+		break;
 	case WORK_SEND:
-		if (can_edit(w) && !w->chat.full && w->chat.length &&
+		if (can_edit(w) && !w->chat.composition.composing &&
+		    !w->chat.full && w->chat.length &&
 		    strspn(w->chat.draft, " ") != w->chat.length)
 			return DSK_CONTROL_SEND;
 		break;
@@ -743,26 +790,45 @@ static void append_input(struct composer *chat, unsigned char value)
 	chat->pending = 0;
 }
 
+void workspace_commit(struct composer *chat, const char *text)
+{
+	const char *start = text;
+	size_t size = strlen(text);
+	size_t left = size;
+	mbstate_t state = {0};
+
+	if (size > AIK_CHAT_PROMPT_BYTES - chat->length) {
+		strcpy(chat->notice, "候选文字超过草稿上限。草稿已保留。");
+		return;
+	}
+	while (left) {
+		wchar_t point;
+		size_t n = mbrtowc(&point, text, left, &state);
+
+		if (!n || n > left || point < L' ' || point > 0x10ffff ||
+		    (point >= 0x7f && point <= 0x9f) || (point >= 0xd800 && point <= 0xdfff))
+			return;
+		text += n;
+		left -= n;
+	}
+	memcpy(chat->draft + chat->length, start, size + 1);
+	chat->length += size;
+	chat->notice[0] = 0;
+	chat->pending = 0;
+}
+
 enum dsk_control workspace_input(struct workspace *w, unsigned char value)
 {
 	struct composer *chat = &w->chat;
 
-	if (chat->escape == 2) {
-		if (value >= 0x40 && value <= 0x7e)
-			chat->escape = 0;
-		return DSK_CONTROL_NONE;
-	}
-	if (chat->escape == 1) {
-		chat->escape = value == '[' || value == 'O' ? 2 : 0;
-		if (chat->escape)
-			return DSK_CONTROL_NONE;
-	}
 	if (value == 27) {
 		chat->editing = 0;
 		chat->pending = 0;
 		chat->escape = 1;
 		return DSK_CONTROL_NONE;
 	}
+	if (!value)
+		return apply(w, WORK_IME, 0);
 	if (!chat->editing)
 		return workspace_key(w, value);
 	switch (value) {

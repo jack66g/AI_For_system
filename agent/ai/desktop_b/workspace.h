@@ -3,6 +3,7 @@
 #define AIK_DESKTOP_WORKSPACE_H
 
 #include "chat_process.h"
+#include "desktop/ime_protocol.h"
 #include "observer.h"
 #include "surface.h"
 #include "wire.h"
@@ -41,7 +42,7 @@ enum workspace_feedback { WORK_FEEDBACK_NONE, WORK_SWITCH_FAILED, WORK_TASK_MISS
 enum workspace_action {
 	WORK_SETTINGS, WORK_NOTICES, WORK_QUIT, WORK_HISTORY, WORK_OLDER,
 	WORK_REFRESH, WORK_TASK, WORK_NEXT, WORK_PREV, WORK_ACTIVITY,
-	WORK_SESSIONS, WORK_SESSION, WORK_EDIT, WORK_SEND, WORK_STOP,
+	WORK_SESSIONS, WORK_SESSION, WORK_EDIT, WORK_SEND, WORK_STOP, WORK_IME, WORK_CANDIDATE,
 };
 
 struct workspace_target {
@@ -50,6 +51,8 @@ struct workspace_target {
 	size_t index;
 };
 
+enum workspace_ime { IME_ABSENT, IME_STARTING, IME_READY, IME_UNAVAILABLE };
+
 struct composer {
 	char draft[AIK_CHAT_PROMPT_BYTES + 1];
 	char live[CHAT_LIVE_BYTES + 1];
@@ -57,6 +60,9 @@ struct composer {
 	size_t length, pending;
 	unsigned char utf8[4];
 	int enabled, source, editing, sending, escape, full;
+	enum workspace_ime ime;
+	int pinyin, ime_pick;
+	struct aik_ime_reply composition;
 };
 
 struct workspace {
@@ -86,6 +92,7 @@ void workspace_sample(struct workspace *w);
 void workspace_record(struct workspace *w, const char *sid, const char *title,
 		      const struct task_row *task);
 enum dsk_control workspace_click(struct workspace *w, int x, int y);
+void workspace_commit(struct composer *chat, const char *text);
 enum dsk_control workspace_input(struct workspace *w, unsigned char value);
 enum dsk_control workspace_key(struct workspace *w, int command);
 
