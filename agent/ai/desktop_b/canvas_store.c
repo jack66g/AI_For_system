@@ -1,0 +1,481 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+#define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
+#include "canvas_store.h"
+#include "occ_tools/sha256.h"
+#include "sqlite3.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <inttypes.h>
+#include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+#define CANVAS_DB "workspaces.db"
+#define CANVAS_APP_ID 1095320407
+
+struct canvas_store {
+	sqlite3 *db;
+};
+
+static const char schema[] =
+	"CREATE TABLE canvas(id INTEGER PRIMARY KEY,title TEXT NOT NULL,head INTEGER NOT NULL CHECK(head>=1),"
+	" FOREIGN KEY(id,head) REFERENCES revision(canvas_id,number) DEFERRABLE INITIALLY DEFERRED);"
+	"CREATE TABLE layout(hash TEXT PRIMARY KEY CHECK(length(hash)=64),"
+	" body TEXT NOT NULL CHECK(length(CAST(body AS BLOB)) BETWEEN 1 AND 16384)) WITHOUT ROWID;"
+	"CREATE TABLE revision(canvas_id INTEGER NOT NULL REFERENCES canvas(id),number INTEGER NOT NULL,"
+	" hash TEXT NOT NULL REFERENCES layout(hash),when_ms INTEGER NOT NULL,"
+	" origin INTEGER NOT NULL CHECK(origin BETWEEN 0 AND 4), source_id INTEGER NOT NULL,"
+	" source_revision INTEGER NOT NULL, PRIMARY KEY(canvas_id,number)) WITHOUT ROWID;"
+	"CREATE TABLE settings(one INTEGER PRIMARY KEY CHECK(one=1),last_canvas INTEGER NOT NULL REFERENCES canvas(id));"
+	"PRAGMA application_id=1095320407;PRAGMA user_version=1;";
+
+static int execute(struct canvas_store *s, const char *sql)
+{
+	return sqlite3_exec(s->db, sql, NULL, NULL, NULL);
+}
+
+static sqlite3_stmt *statement(struct canvas_store *s, const char *sql)
+{
+	sqlite3_stmt *q = NULL;
+
+	return sqlite3_prepare_v2(s->db, sql, -1, &q, NULL) == SQLITE_OK ? q : NULL;
+}
+
+static int done(sqlite3_stmt *q)
+{
+	int rc = sqlite3_step(q);
+
+	sqlite3_finalize(q);
+	return rc == SQLITE_DONE ? 0 : -1;
+}
+
+static enum canvas_result finish(struct canvas_store *s, enum canvas_result result)
+{
+	if (result == CANVAS_OK && execute(s, "COMMIT") == SQLITE_OK)
+		return CANVAS_OK;
+	execute(s, "ROLLBACK");
+	return result == CANVAS_OK ? CANVAS_IO : result;
+}
+
+static int64_t number(struct canvas_store *s, const char *sql)
+{
+	sqlite3_stmt *q = statement(s, sql);
+	int64_t value = -1;
+
+	if (q && sqlite3_step(q) == SQLITE_ROW)
+		value = sqlite3_column_int64(q, 0);
+	sqlite3_finalize(q);
+	return value;
+}
+
+static int mode_ok(const struct stat *st)
+{
+	return S_ISREG(st->st_mode) && st->st_uid == geteuid() && st->st_nlink == 1 && !(st->st_mode & 0077);
+}
+
+static int check_database(int dir, struct stat *out)
+{
+	const char *const sidecars[] = { CANVAS_DB "-journal", CANVAS_DB "-wal", CANVAS_DB "-shm" };
+
+	if (fstatat(dir, CANVAS_DB, out, AT_SYMLINK_NOFOLLOW) || !mode_ok(out))
+		return 0;
+	for (size_t i = 0; i < sizeof(sidecars) / sizeof(sidecars[0]); ++i) {
+		struct stat st;
+
+		if (!fstatat(dir, sidecars[i], &st, AT_SYMLINK_NOFOLLOW)) {
+			if (!mode_ok(&st))
+				return 0;
+		} else if (errno != ENOENT) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
+static int64_t wall_ms(void)
+{
+	struct timespec now;
+
+	return clock_gettime(CLOCK_REALTIME, &now) ? 0 : (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
+
+static int add_revision(struct canvas_store *s, int64_t id, int64_t revision, const char *hash,
+		       enum canvas_origin origin, int64_t from_id, int64_t from_rev)
+{
+	sqlite3_stmt *q = statement(s, "INSERT INTO revision VALUES(?,?,?,?,?,?,?)");
+
+	if (!q)
+		return -1;
+	sqlite3_bind_int64(q, 1, id);
+	sqlite3_bind_int64(q, 2, revision);
+	sqlite3_bind_text(q, 3, hash, -1, SQLITE_STATIC);
+	sqlite3_bind_int64(q, 4, wall_ms());
+	sqlite3_bind_int(q, 5, origin);
+	sqlite3_bind_int64(q, 6, from_id);
+	sqlite3_bind_int64(q, 7, from_rev);
+	return done(q);
+}
+
+static int put_layout(struct canvas_store *s, const char *body, char hash[65])
+{
+	struct canvas_layout layout;
+	size_t size = strlen(body);
+	sqlite3_stmt *q;
+
+	if (canvas_layout_read(body, size, &layout) || occ_sha256_hex(body, size, hash))
+		return -1;
+	q = statement(s, "INSERT INTO layout VALUES(?,?) ON CONFLICT(hash) DO NOTHING");
+	if (!q)
+		return -1;
+	sqlite3_bind_text(q, 1, hash, -1, SQLITE_STATIC);
+	sqlite3_bind_text(q, 2, body, (int)size, SQLITE_STATIC);
+	if (done(q))
+		return -1;
+	q = statement(s, "SELECT body FROM layout WHERE hash=?");
+	if (!q)
+		return -1;
+	sqlite3_bind_text(q, 1, hash, -1, SQLITE_STATIC);
+	int match = 0;
+
+	if (sqlite3_step(q) == SQLITE_ROW) {
+		const void *stored = sqlite3_column_blob(q, 0);
+
+		match = stored && (size_t)sqlite3_column_bytes(q, 0) == size && !memcmp(stored, body, size);
+	}
+	sqlite3_finalize(q);
+	return match ? 0 : -1;
+}
+
+static enum canvas_result fetch_layout(struct canvas_store *s, int64_t id, int64_t revision,
+					struct canvas_layout *out, char hash[65])
+{
+	sqlite3_stmt *q = statement(s, "SELECT l.hash,l.body FROM canvas c JOIN revision r ON r.canvas_id=c.id"
+		" JOIN layout l ON r.hash=l.hash WHERE c.id=? AND r.number=CASE ? WHEN 0 THEN c.head ELSE ? END");
+	struct canvas_layout decoded;
+	enum canvas_result result = CANVAS_IO;
+
+	if (!q)
+		return result;
+	sqlite3_bind_int64(q, 1, id);
+	sqlite3_bind_int64(q, 2, revision);
+	sqlite3_bind_int64(q, 3, revision);
+	int rc = sqlite3_step(q);
+
+	if (rc == SQLITE_ROW) {
+		const char *expected = (const char *)sqlite3_column_text(q, 0);
+		const char *body = (const char *)sqlite3_column_text(q, 1);
+		size_t size = (size_t)sqlite3_column_bytes(q, 1);
+		char actual[65];
+
+		if (expected && body && size <= CANVAS_LAYOUT_BYTES &&
+		    !occ_sha256_hex(body, size, actual) && !strcmp(expected, actual) &&
+		    !canvas_layout_read(body, size, out ? out : &decoded)) {
+			if (hash)
+				strcpy(hash, actual);
+			result = CANVAS_OK;
+		}
+	} else if (rc == SQLITE_DONE) {
+		result = CANVAS_MISSING;
+	}
+	sqlite3_finalize(q);
+	return result;
+}
+
+static int settings_set(struct canvas_store *s, int64_t id)
+{
+	sqlite3_stmt *q = statement(s, "INSERT INTO settings VALUES(1,?)"
+		" ON CONFLICT(one) DO UPDATE SET last_canvas=excluded.last_canvas");
+
+	if (!q)
+		return -1;
+	sqlite3_bind_int64(q, 1, id);
+	return done(q);
+}
+
+static int create_canvas(struct canvas_store *s, const char *hash, int64_t from_id, int64_t from_rev,
+			 int64_t *id)
+{
+	sqlite3_stmt *q = statement(s, "INSERT INTO canvas(title,head) VALUES('',1)");
+	char title[CANVAS_NAME];
+
+	if (!q || done(q))
+		return -1;
+	*id = sqlite3_last_insert_rowid(s->db);
+	if (*id == 1 && !from_id)
+		strcpy(title, "默认画布");
+	else
+		snprintf(title, sizeof(title), "画布 %" PRId64, *id);
+	q = statement(s, "UPDATE canvas SET title=? WHERE id=?");
+	if (!q)
+		return -1;
+	sqlite3_bind_text(q, 1, title, -1, SQLITE_STATIC);
+	sqlite3_bind_int64(q, 2, *id);
+	if (done(q) || add_revision(s, *id, 1, hash, from_id ? CANVAS_COPY : CANVAS_TEMPLATE, from_id, from_rev))
+		return -1;
+	return settings_set(s, *id);
+}
+
+static int initialize(struct canvas_store *s, int empty_file)
+{
+	int64_t id, app, version;
+	char hash[65];
+
+	if (execute(s, "BEGIN IMMEDIATE") != SQLITE_OK)
+		return -1;
+	app = number(s, "PRAGMA application_id");
+	version = number(s, "PRAGMA user_version");
+	if (app == CANVAS_APP_ID && version == 1)
+		return finish(s, CANVAS_OK) != CANVAS_OK;
+	if (app || version || !empty_file || number(s, "SELECT count(*) FROM sqlite_schema") ||
+	    execute(s, schema) || put_layout(s, canvas_template_body(CANVAS_FACTORY), hash) ||
+	    create_canvas(s, hash, 0, 0, &id))
+		return finish(s, CANVAS_IO) != CANVAS_OK;
+	return finish(s, CANVAS_OK) != CANVAS_OK;
+}
+
+struct canvas_store *canvas_open(const char *directory)
+{
+	char canonical[PATH_MAX], path[PATH_MAX];
+	struct stat before, after;
+	int dir, fd, length;
+	struct canvas_store *s = calloc(1, sizeof(*s));
+
+	if (!s)
+		return NULL;
+	if (!directory || directory[0] != '/' || !realpath(directory, canonical) || strcmp(directory, canonical))
+		goto free_store;
+	dir = open(directory, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+	if (dir < 0)
+		goto free_store;
+	if (fstat(dir, &before) || before.st_uid != geteuid() || (before.st_mode & 0777) != 0700)
+		goto close_dir;
+	fd = openat(dir, CANVAS_DB, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+	if (fd >= 0)
+		close(fd);
+	else if (errno != EEXIST)
+		goto close_dir;
+	if (!check_database(dir, &before))
+		goto close_dir;
+	length = snprintf(path, sizeof(path), "%s/" CANVAS_DB, canonical);
+	if (length <= 0 || (size_t)length >= sizeof(path) ||
+	    sqlite3_open_v2(path, &s->db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOFOLLOW, NULL))
+		goto close_dir;
+	if (!check_database(dir, &after) || before.st_dev != after.st_dev || before.st_ino != after.st_ino)
+		goto close_dir;
+	sqlite3_busy_timeout(s->db, 600);
+	if (sqlite3_db_config(s->db, SQLITE_DBCONFIG_DEFENSIVE, 1, NULL) ||
+	    execute(s, "PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF; PRAGMA synchronous=FULL;") ||
+	    initialize(s, before.st_size == 0))
+		goto close_dir;
+	close(dir);
+	return s;
+close_dir:
+	close(dir);
+free_store:
+	canvas_close(s);
+	return NULL;
+}
+
+void canvas_close(struct canvas_store *s)
+{
+	if (s) {
+		sqlite3_close(s->db);
+		free(s);
+	}
+}
+
+static int summary_read(sqlite3_stmt *q, struct canvas_summary *row)
+{
+	const char *title = (const char *)sqlite3_column_text(q, 1);
+
+	if (!canvas_text_valid(title, sizeof(row->title)) ||
+	    (size_t)sqlite3_column_bytes(q, 1) != strlen(title))
+		return -1;
+	row->id = sqlite3_column_int64(q, 0);
+	row->revision = sqlite3_column_int64(q, 2);
+	strcpy(row->title, title);
+	return 0;
+}
+
+enum canvas_result canvas_list(struct canvas_store *s, int64_t offset, struct canvas_summary *rows, size_t limit, size_t *count)
+{
+	sqlite3_stmt *q = statement(s, "SELECT id,title,head FROM canvas ORDER BY id LIMIT ? OFFSET ?");
+	int rc;
+
+	*count = 0;
+	if (!q)
+		return CANVAS_IO;
+	sqlite3_bind_int64(q, 1, (int64_t)limit);
+	sqlite3_bind_int64(q, 2, offset);
+	while ((rc = sqlite3_step(q)) == SQLITE_ROW) {
+		if (summary_read(q, &rows[*count])) {
+			rc = SQLITE_ERROR;
+			break;
+		}
+		++*count;
+	}
+	sqlite3_finalize(q);
+	return rc == SQLITE_DONE ? CANVAS_OK : CANVAS_IO;
+}
+
+enum canvas_result canvas_find(struct canvas_store *s, int64_t id, struct canvas_summary *row)
+{
+	sqlite3_stmt *q = statement(s, "SELECT id,title,head FROM canvas WHERE id=?");
+	enum canvas_result result = CANVAS_IO;
+
+	if (!q)
+		return result;
+	sqlite3_bind_int64(q, 1, id);
+	int rc = sqlite3_step(q);
+
+	if (rc == SQLITE_DONE)
+		result = CANVAS_MISSING;
+	else if (rc == SQLITE_ROW && !summary_read(q, row))
+		result = CANVAS_OK;
+	sqlite3_finalize(q);
+	return result;
+}
+
+enum canvas_result canvas_current(struct canvas_store *s, int64_t *id)
+{
+	*id = number(s, "SELECT last_canvas FROM settings WHERE one=1");
+	return *id > 0 ? CANVAS_OK : CANVAS_IO;
+}
+
+enum canvas_result canvas_select(struct canvas_store *s, int64_t id)
+{
+	return settings_set(s, id) ? CANVAS_IO : CANVAS_OK;
+}
+
+enum canvas_result canvas_create(struct canvas_store *s, int64_t source_id, int64_t revision, int64_t *id)
+{
+	char hash[65];
+	struct canvas_summary source;
+	enum canvas_result result = CANVAS_IO;
+
+	if (source_id < 0 || revision < 0 || (!source_id && revision))
+		return CANVAS_INVALID;
+	if (execute(s, "BEGIN IMMEDIATE"))
+		return result;
+	if (source_id) {
+		result = canvas_find(s, source_id, &source);
+		if (result != CANVAS_OK)
+			return finish(s, result);
+		if (!revision)
+			revision = source.revision;
+		result = fetch_layout(s, source_id, revision, NULL, hash);
+		if (result != CANVAS_OK)
+			return finish(s, result);
+	} else if (put_layout(s, canvas_template_body(CANVAS_FACTORY), hash)) {
+		return finish(s, CANVAS_IO);
+	}
+	return finish(s, create_canvas(s, hash, source_id, revision, id) ? CANVAS_IO : CANVAS_OK);
+}
+
+enum canvas_result canvas_rename(struct canvas_store *s, int64_t id, const char *title)
+{
+	if (!canvas_text_valid(title, CANVAS_NAME))
+		return CANVAS_INVALID;
+	sqlite3_stmt *q = statement(s, "UPDATE canvas SET title=? WHERE id=?");
+
+	if (!q)
+		return CANVAS_IO;
+	sqlite3_bind_text(q, 1, title, -1, SQLITE_STATIC);
+	sqlite3_bind_int64(q, 2, id);
+	if (done(q))
+		return CANVAS_IO;
+	return sqlite3_changes(s->db) == 1 ? CANVAS_OK : CANVAS_MISSING;
+}
+
+enum canvas_result canvas_load(struct canvas_store *s, int64_t id, int64_t revision, struct canvas_layout *out)
+{
+	return fetch_layout(s, id, revision, out, NULL);
+}
+
+enum canvas_result canvas_history(struct canvas_store *s, int64_t id, int64_t offset,
+				  struct canvas_revision *rows, size_t limit, size_t *count)
+{
+	sqlite3_stmt *q = statement(s, "SELECT number,when_ms,origin,source_id,source_revision FROM revision"
+		" WHERE canvas_id=? ORDER BY number DESC LIMIT ? OFFSET ?");
+	int rc;
+
+	*count = 0;
+	if (!q)
+		return CANVAS_IO;
+	sqlite3_bind_int64(q, 1, id);
+	sqlite3_bind_int64(q, 2, (int64_t)limit);
+	sqlite3_bind_int64(q, 3, offset);
+	while ((rc = sqlite3_step(q)) == SQLITE_ROW) {
+		rows[(*count)++] = (struct canvas_revision){
+			.number = sqlite3_column_int64(q, 0), .when_ms = sqlite3_column_int64(q, 1),
+			.origin = sqlite3_column_int(q, 2), .source_id = sqlite3_column_int64(q, 3),
+			.source_revision = sqlite3_column_int64(q, 4),
+		};
+	}
+	sqlite3_finalize(q);
+	return rc == SQLITE_DONE ? CANVAS_OK : CANVAS_IO;
+}
+
+static enum canvas_result change_head(struct canvas_store *s, int64_t id, int64_t expected,
+				     int64_t target, enum canvas_origin origin, const char *body)
+{
+	struct canvas_summary row;
+	char current[65], next[65];
+	enum canvas_result result;
+
+	if (execute(s, "BEGIN IMMEDIATE"))
+		return CANVAS_IO;
+	result = canvas_find(s, id, &row);
+	if (result != CANVAS_OK)
+		return finish(s, result);
+	if (row.revision != expected)
+		return finish(s, CANVAS_STALE);
+	if (expected >= 2147483647)
+		return finish(s, CANVAS_INVALID);
+	result = fetch_layout(s, id, expected, NULL, current);
+	if (result != CANVAS_OK)
+		return finish(s, result);
+	if (target) {
+		result = fetch_layout(s, id, target, NULL, next);
+		if (result != CANVAS_OK)
+			return finish(s, result);
+	} else if (put_layout(s, body, next)) {
+		return finish(s, CANVAS_IO);
+	}
+	if (!strcmp(current, next))
+		return finish(s, CANVAS_UNCHANGED);
+	if (add_revision(s, id, expected + 1, next, origin, target ? id : 0, target))
+		return finish(s, CANVAS_IO);
+	sqlite3_stmt *q = statement(s, "UPDATE canvas SET head=? WHERE id=?");
+
+	if (!q)
+		return finish(s, CANVAS_IO);
+	sqlite3_bind_int64(q, 1, expected + 1);
+	sqlite3_bind_int64(q, 2, id);
+	return finish(s, done(q) ? CANVAS_IO : CANVAS_OK);
+}
+
+enum canvas_result canvas_apply(struct canvas_store *s, int64_t id, int64_t expected, const char *body)
+{
+	struct canvas_layout layout;
+
+	if (!body || canvas_layout_read(body, strlen(body), &layout))
+		return CANVAS_INVALID;
+	return change_head(s, id, expected, 0, CANVAS_APPLY, body);
+}
+
+enum canvas_result canvas_restore(struct canvas_store *s, int64_t id, int64_t expected, int64_t revision)
+{
+	return revision > 0 ? change_head(s, id, expected, revision, CANVAS_RESTORE, NULL) : CANVAS_INVALID;
+}
+
+enum canvas_result canvas_reset(struct canvas_store *s, int64_t id, int64_t expected)
+{
+	return change_head(s, id, expected, 0, CANVAS_RESET, canvas_template_body(CANVAS_FACTORY));
+}

@@ -247,6 +247,8 @@ static void top_bar(struct workspace *w, struct surface *s)
 	paint_box(s, 37, 36, 28, 8, 3, HEADER);
 	paint_label(s, 87, 20, 240, 27, 1, LIGHT, "AIKernel");
 	paint_label(s, 231, 27, 142, 18, 1, 0xc4d4c8, "桌面一");
+	if (w->canvases)
+		button(w, s, 700, 18, 142, "桌面  D", WORK_DESKTOP, 0);
 	button(w, s, 856, 18, 142, "会话 V", WORK_SESSIONS,
 	       w->session_count ? w->panel == WORKSPACE_SESSIONS : -1);
 	button(w, s, 1010, 18, 142, notices, WORK_NOTICES, w->panel == WORKSPACE_NOTICES);
@@ -747,6 +749,10 @@ static enum dsk_control apply(struct workspace *w, enum workspace_action action,
 			}
 		}
 		break;
+	case WORK_DESKTOP:
+		if (w->canvases)
+			return DSK_CONTROL_DESKTOP_SWITCHER;
+		break;
 	case WORK_MODEL_EDIT:
 		if (w->panel == WORKSPACE_SETTINGS && w->model.phase == MODEL_VIEW &&
 		    (w->model.current.flags & AIK_SETUP_WRITABLE) && !w->chat.sending &&
@@ -854,6 +860,7 @@ enum dsk_control workspace_key(struct workspace *w, int command)
 			return apply(w, WORK_SESSION, index);
 	}
 	switch (command) {
+	case 'd': return apply(w, WORK_DESKTOP, 0);
 	case 'e': return apply(w, WORK_MODEL_EDIT, 0);
 	case 'i': return apply(w, WORK_EDIT, 0);
 	case 'x': return apply(w, WORK_STOP, 0);

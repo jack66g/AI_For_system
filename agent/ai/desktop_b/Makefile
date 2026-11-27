@@ -1,7 +1,7 @@
 # Opt-in B-route framebuffer canvas preview. The regular desktop and
 # the release build do not use this target.
 CC ?= cc
-CPPFLAGS += -I../include -I../desktop_g
+CPPFLAGS += -I../include -I../desktop_g -I../occ -I../third_party/sqlite3
 CFLAGS ?= -O2 -g
 CFLAGS += -std=c11 -Wall -Wextra -Werror
 DISPLAY_CFLAGS ?= $(shell pkg-config --cflags freetype2 libpng)
@@ -13,15 +13,21 @@ endif
 
 BINARY := $(BUILD_DIR)/aik-desktop-graphics
 CLIENT := ../desktop_g/watch.c ../desktop_g/wire.c ../store/store_json.c
+CANVAS := canvas_layout.c canvas_store.c canvas_ui.c ../occ/occ_tools/sha256.c
+CANVAS_HEADERS := canvas_layout.h canvas_store.h canvas_ui.h ../occ/occ_tools/sha256.h ../occ/occ_utf8.h
+SQLITE := ../store/libsqlite3.a
 HEADERS := ../desktop_g/observer.h ../desktop_g/wire.h ../include/store/store_json.h
 
 .PHONY: all
 all: $(BINARY)
 
-$(BINARY): shell.c chat_process.c chat_process.h ime_process.c ime_process.h model_process.c model_process.h ../include/desktop/occ_setup.h ../include/desktop/ime_protocol.h ../include/desktop/component_lease.h ../include/desktop/occ_chat.h workspace.c workspace.h surface.c surface.h fb_seat.c fb_seat.h $(CLIENT) $(HEADERS)
+$(BINARY): shell.c chat_process.c chat_process.h ime_process.c ime_process.h model_process.c model_process.h ../include/desktop/occ_setup.h ../include/desktop/ime_protocol.h ../include/desktop/component_lease.h ../include/desktop/occ_chat.h workspace.c workspace.h surface.c surface.h fb_seat.c fb_seat.h $(CLIENT) $(HEADERS) $(CANVAS) $(CANVAS_HEADERS) $(SQLITE)
 	mkdir -p "$(BUILD_DIR)"
 	$(CC) $(CPPFLAGS) $(DISPLAY_CFLAGS) $(CFLAGS) -DAIK_DESKTOP_GRAPHICS \
-		$(LDFLAGS) shell.c chat_process.c ime_process.c model_process.c workspace.c surface.c fb_seat.c $(CLIENT) $(DISPLAY_LIBS) $(LDLIBS) -lm -o "$@"
+		$(LDFLAGS) shell.c chat_process.c ime_process.c model_process.c workspace.c surface.c fb_seat.c $(CANVAS) $(CLIENT) $(SQLITE) $(DISPLAY_LIBS) $(LDLIBS) -lpthread -ldl -lm -o "$@"
+
+$(SQLITE): ../third_party/sqlite3/sqlite3.c ../third_party/sqlite3/sqlite3.h
+	$(MAKE) -C ../store libsqlite3.a
 
 FONT ?= /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc
 FONT_FACE ?= 2
@@ -71,3 +77,18 @@ test-model-setup: $(BINARY)
 		"$(abspath $(BUILD_DIR))/test_occ_database"
 	python3 tests/test_model_setup.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
 		"$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)" "$(OCC)"
+
+CANVAS_TEST := $(BUILD_DIR)/test_canvas_store
+
+$(CANVAS_TEST): tests/test_canvas_store.c canvas_layout.c canvas_store.c $(CANVAS_HEADERS) ../occ/occ_tools/sha256.c ../store/store_json.c $(HEADERS) $(SQLITE)
+	mkdir -p "$(BUILD_DIR)"
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) tests/test_canvas_store.c canvas_layout.c canvas_store.c \
+		../occ/occ_tools/sha256.c ../store/store_json.c $(SQLITE) $(LDLIBS) -lpthread -ldl -lm -o "$@"
+
+.PHONY: test-canvas
+test-canvas: $(BINARY) $(CANVAS_TEST)
+	$(MAKE) -C ../desktop_g BUILD_DIR="$(abspath $(BUILD_DIR))" all \
+		"$(abspath $(BUILD_DIR))/test_occ_database"
+	@set -eu; state=$$(mktemp -d); trap 'rm -rf "$$state"' EXIT; "$(CANVAS_TEST)" "$$state"
+	python3 tests/test_canvas.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
+		"$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)"

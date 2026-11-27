@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 #define _DEFAULT_SOURCE
 #define _POSIX_C_SOURCE 200809L
+#include "canvas_ui.h"
 #include "fb_seat.h"
 #include "desktop/component_lease.h"
 #include "ime_process.h"
@@ -42,6 +43,7 @@ struct stage {
 	sigset_t original_mask;
 	int terminal_saved, input_signal;
 	struct workspace workspace;
+	struct canvas_ui canvases;
 };
 
 static void model_cancel(struct stage *v);
@@ -66,7 +68,10 @@ static int redraw(struct stage *v, const char *announcement)
 			return -1;
 		}
 	}
-	workspace_draw(&v->workspace, s);
+	if (v->canvases.mode == CANVAS_HIDDEN)
+		workspace_draw(&v->workspace, s);
+	else
+		canvas_ui_draw(&v->canvases, s, v->workspace.ram, v->workspace.disk);
 	if (v->seat) {
 		if (fb_seat_present(v->seat, s)) {
 			perror("framebuffer draw");
@@ -422,6 +427,11 @@ static enum dsk_control repaint(struct stage *v, enum dsk_control command)
 	if (v->workspace.panel != WORKSPACE_SETTINGS && v->workspace.model.phase != MODEL_VIEW)
 		model_cancel(v);
 	switch (command) {
+	case DSK_CONTROL_DESKTOP_SWITCHER:
+		model_cancel(v);
+		canvas_ui_switcher(&v->canvases);
+		command = DSK_CONTROL_NONE;
+		break;
 	case DSK_CONTROL_MODEL_STATUS:
 	case DSK_CONTROL_MODEL_TEST:
 		model_start(v, command);
@@ -582,9 +592,14 @@ static enum dsk_control keyboard(void *context, int command)
 {
 	struct stage *v = context;
 
-	if (!strchr("CSNPRJKQVcsnprjkqv12345678", command))
+	if (!strchr("CDSNPRJKQVcdsnprjkqv12345678", command))
 		return DSK_CONTROL_NONE;
 	return repaint(v, workspace_key(&v->workspace, command));
+}
+
+static enum dsk_control canvas_control_result(enum canvas_control action)
+{
+	return action == CANVAS_EXIT ? DSK_CONTROL_QUIT : DSK_CONTROL_NONE;
 }
 
 static enum dsk_control byte_input(void *context, const unsigned char *bytes, size_t size)
@@ -607,6 +622,12 @@ static enum dsk_control byte_input(void *context, const unsigned char *bytes, si
 			chat->escape = key == '[' || key == 'O' ? 2 : 0;
 			if (chat->escape)
 				continue;
+		}
+		if (v->canvases.mode != CANVAS_HIDDEN) {
+			if (key == 27)
+				chat->escape = 1;
+			action = canvas_control_result(canvas_ui_key(&v->canvases, key));
+			continue;
 		}
 		if (chat->editing && chat->pinyin && chat->ime == IME_READY) {
 			int consumed = 0;
@@ -776,6 +797,8 @@ static enum dsk_control control(void *context, size_t source)
 		int logical_x = x * FRAME_WIDTH / v->surface.width;
 		int logical_y = y * FRAME_HEIGHT / v->surface.height;
 
+		if (v->canvases.mode != CANVAS_HIDDEN)
+			return repaint(v, canvas_control_result(canvas_ui_click(&v->canvases, logical_x, logical_y)));
 		return repaint(v, workspace_click(&v->workspace, logical_x, logical_y));
 	}
 	return fb_seat_present(v->seat, &v->surface) ? DSK_CONTROL_ERROR : DSK_CONTROL_NONE;
@@ -796,6 +819,7 @@ int main(int argc, char **argv)
 	int hardware = argc > 1 && !strcmp(argv[1], "--fb");
 	int font_arg = hardware ? 5 : 2;
 	int first = font_arg + 2;
+	const char *canvas_directory = NULL;
 	char *end;
 	long face;
 	int rc = 1;
@@ -805,6 +829,12 @@ int main(int argc, char **argv)
 		return 1;
 	}
 	view.observer = &observer;
+	if (argc > first && !strcmp(argv[first], "--canvas")) {
+		if (argc <= first + 2 || argv[first + 1][0] != '/')
+			return 2;
+		canvas_directory = argv[first + 1];
+		first += 2;
+	}
 	if (argc > first && !strcmp(argv[first], "--chat")) {
 		if (argc <= first + 3 || argv[first + 1][0] != '/' || argv[first + 2][0] != '/')
 			return 2;
@@ -831,8 +861,8 @@ int main(int argc, char **argv)
 		}
 	}
 	if (argc <= first || (hardware && !strcmp(argv[first], "--follow"))) {
-		fprintf(stderr, "Usage: %s frame.png font face-index [--chat OCC DB [--model-setup] [--ime AIK-IME] [--bridge WATCH]] [--follow] [socket] session-id\n"
-				"       %s --fb /dev/fbN /dev/ttyN /dev/input/eventN font face-index [--chat OCC DB [--model-setup] [--ime AIK-IME] [--bridge WATCH]] [socket] session-id\n",
+		fprintf(stderr, "Usage: %s frame.png font face-index [--canvas STATE] [--chat OCC DB [--model-setup] [--ime AIK-IME] [--bridge WATCH]] [--follow] [socket] session-id\n"
+				"       %s --fb /dev/fbN /dev/ttyN /dev/input/eventN font face-index [--canvas STATE] [--chat OCC DB [--model-setup] [--ime AIK-IME] [--bridge WATCH]] [socket] session-id\n",
 			argv[0], argv[0]);
 		return 2;
 	}
@@ -875,8 +905,15 @@ int main(int argc, char **argv)
 		goto restore;
 	}
 	enable_system_refresh(&view, &observer);
-	if (view.workspace.chat.enabled && (view.timer_fd < 0 || prepare_input(&view, &observer))) {
-		fputs("Unable to prepare the conversation input.\n", stderr);
+	if (canvas_directory) {
+		if (canvas_ui_open(&view.canvases, canvas_directory))
+			fputs("Canvas state is unavailable; the AI workspace remains usable.\n", stderr);
+		else
+			view.workspace.canvases = 1;
+	}
+	if ((view.workspace.chat.enabled || view.workspace.canvases) &&
+	    (view.timer_fd < 0 || prepare_input(&view, &observer))) {
+		fputs("Unable to prepare the graphical input.\n", stderr);
 		goto restore;
 	}
 	if (view.ime_binary)
@@ -908,6 +945,7 @@ restore:
 		close(view.input_signal);
 		sigprocmask(SIG_SETMASK, &view.original_mask, NULL);
 	}
+	canvas_ui_close(&view.canvases);
 	surface_close(&view.surface);
 	return rc;
 }

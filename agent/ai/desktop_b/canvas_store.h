@@ -1,0 +1,40 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+#ifndef AIK_NATIVE_CANVAS_STORE_H
+#define AIK_NATIVE_CANVAS_STORE_H
+
+#include "canvas_layout.h"
+#include <stdint.h>
+
+enum { CANVAS_NAME = 97 };
+
+enum canvas_result { CANVAS_OK, CANVAS_IO, CANVAS_INVALID, CANVAS_MISSING, CANVAS_STALE, CANVAS_UNCHANGED };
+enum canvas_origin { CANVAS_TEMPLATE, CANVAS_COPY, CANVAS_APPLY, CANVAS_RESTORE, CANVAS_RESET };
+
+struct canvas_store;
+struct canvas_summary {
+	int64_t id, revision;
+	char title[CANVAS_NAME];
+};
+struct canvas_revision {
+	int64_t number, when_ms, source_id, source_revision;
+	enum canvas_origin origin;
+};
+
+struct canvas_store *canvas_open(const char *directory);
+void canvas_close(struct canvas_store *store);
+
+enum canvas_result canvas_list(struct canvas_store *, int64_t offset, struct canvas_summary *, size_t limit, size_t *count);
+enum canvas_result canvas_find(struct canvas_store *, int64_t id, struct canvas_summary *);
+enum canvas_result canvas_current(struct canvas_store *, int64_t *id);
+enum canvas_result canvas_select(struct canvas_store *, int64_t id);
+enum canvas_result canvas_create(struct canvas_store *, int64_t source_id, int64_t revision, int64_t *id);
+enum canvas_result canvas_rename(struct canvas_store *, int64_t id, const char *title);
+
+/* Revision 0 is current. The layout is verified and only loaded on demand. */
+enum canvas_result canvas_load(struct canvas_store *, int64_t id, int64_t revision, struct canvas_layout *);
+enum canvas_result canvas_history(struct canvas_store *, int64_t id, int64_t offset,
+				  struct canvas_revision *, size_t limit, size_t *count);
+enum canvas_result canvas_apply(struct canvas_store *, int64_t id, int64_t expected, const char *layout);
+enum canvas_result canvas_restore(struct canvas_store *, int64_t id, int64_t expected, int64_t revision);
+enum canvas_result canvas_reset(struct canvas_store *, int64_t id, int64_t expected);
+#endif

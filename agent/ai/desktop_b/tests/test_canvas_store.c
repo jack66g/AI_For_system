@@ -1,0 +1,149 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+#define _POSIX_C_SOURCE 200809L
+#include "../canvas_store.h"
+#include "sqlite3.h"
+
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#define WORK "{\"columns\":2,\"items\":[{\"id\":\"today\",\"type\":\"text\",\"rect\":[0,0,2,1]," \
+	"\"label\":\"便笺\",\"value\":{\"literal\":\"会议前备份\"}}]}"
+
+static int64_t integer(sqlite3 *db, const char *sql)
+{
+	sqlite3_stmt *q;
+	int64_t value;
+
+	assert(sqlite3_prepare_v2(db, sql, -1, &q, NULL) == SQLITE_OK);
+	assert(sqlite3_step(q) == SQLITE_ROW);
+	value = sqlite3_column_int64(q, 0);
+	assert(sqlite3_finalize(q) == SQLITE_OK);
+	return value;
+}
+
+int main(int argc, char **argv)
+{
+	static const char *const invalid[] = {
+		"{\"columns\":12,\"columns\":8,\"items\":[]}",
+		"{\"columns\":12,\"items\":[],\"commands\":[]}",
+		"{\"columns\":2,\"items\":[{\"id\":\"clock\",\"type\":\"card\",\"rect\":[0,0,2,1],"
+			"\"label\":\"本地时间\",\"value\":{\"bind\":\"unknown\"}}]}",
+		"{\"columns\":2,\"items\":[{\"id\":\"clock\",\"type\":\"card\",\"rect\":[0,0,2,1],"
+			"\"label\":\"本地时间\",\"value\":{\"bind\":\"clock\"}},"
+			"{\"id\":\"ram\",\"type\":\"card\",\"rect\":[1,0,1,1],"
+			"\"label\":\"内存\",\"value\":{\"bind\":\"ram\"}}]}",
+	};
+	struct canvas_summary rows[6], row;
+	struct canvas_revision revisions[6];
+	struct canvas_layout layout;
+	struct canvas_store *s, *other;
+	struct stat st;
+	sqlite3 *db;
+	size_t count;
+	int64_t id, clone;
+	char path[4096], unsafe[4096];
+	const char sample[] = "keep the foreign file";
+
+	assert(argc == 2);
+	assert(snprintf(path, sizeof(path), "%s/workspaces.db", argv[1]) > 0);
+	assert(snprintf(unsafe, sizeof(unsafe), "%s/alias", argv[1]) > 0);
+	assert(!symlink(argv[1], unsafe));
+	assert(!canvas_open(unsafe));
+	assert(!unlink(unsafe));
+	assert(!chmod(argv[1], 0755));
+	assert(!canvas_open(argv[1]));
+	assert(access(path, F_OK) != 0);
+	assert(!chmod(argv[1], 0700));
+
+	FILE *file = fopen(path, "wb");
+
+	assert(file && !fchmod(fileno(file), 0600));
+	assert(fwrite(sample, sizeof(sample), 1, file) == 1 && !fclose(file));
+	assert(!canvas_open(argv[1]));
+	file = fopen(path, "rb");
+	char saved[sizeof(sample)];
+
+	assert(file && fread(saved, sizeof(saved), 1, file) == 1);
+	assert(!memcmp(sample, saved, sizeof(sample)) && fgetc(file) == EOF);
+	assert(!fclose(file) && !unlink(path));
+	s = canvas_open(argv[1]);
+	assert(s && !stat(path, &st) && (st.st_mode & 0777) == 0600);
+	assert(canvas_list(s, 0, rows, 6, &count) == CANVAS_OK && count == 1);
+	assert(rows[0].id == 1 && rows[0].revision == 1 && !strcmp(rows[0].title, "默认画布"));
+	assert(canvas_current(s, &id) == CANVAS_OK && id == 1);
+	assert(canvas_create(s, 1, 99, &id) == CANVAS_MISSING);
+	assert(canvas_create(s, 0, 2, &id) == CANVAS_INVALID);
+	assert(canvas_create(s, 0, 0, &id) == CANVAS_OK && id == 2);
+	assert(canvas_rename(s, 2, "工作画布") == CANVAS_OK);
+	assert(canvas_rename(s, 2, " \t") == CANVAS_INVALID);
+	assert(canvas_rename(s, 2, "\xe8\xbf") == CANVAS_INVALID);
+	for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i)
+		assert(canvas_apply(s, 2, 1, invalid[i]) == CANVAS_INVALID);
+	assert(canvas_reset(s, 2, 1) == CANVAS_UNCHANGED);
+	assert(canvas_apply(s, 2, 1, WORK) == CANVAS_OK);
+
+	other = canvas_open(argv[1]);
+	assert(other);
+	assert(canvas_apply(other, 2, 1, canvas_template_body(CANVAS_FOCUS)) == CANVAS_STALE);
+	assert(canvas_apply(s, 2, 2, canvas_template_body(CANVAS_FOCUS)) == CANVAS_OK);
+	assert(canvas_create(s, 2, 2, &clone) == CANVAS_OK && clone == 3);
+	assert(canvas_load(other, clone, 0, &layout) == CANVAS_OK && layout.count == 1);
+	assert(!strcmp(layout.tiles[0].text, "会议前备份"));
+	assert(canvas_restore(other, 2, 3, 2) == CANVAS_OK);
+	assert(canvas_reset(s, 2, 4) == CANVAS_OK);
+	assert(canvas_reset(s, 2, 5) == CANVAS_UNCHANGED);
+	assert(canvas_history(s, 2, 0, revisions, 6, &count) == CANVAS_OK && count == 5);
+	assert(revisions[0].number == 5 && revisions[0].origin == CANVAS_RESET);
+	assert(revisions[1].number == 4 && revisions[1].source_id == 2 &&
+	       revisions[1].source_revision == 2 && revisions[1].origin == CANVAS_RESTORE);
+	assert(canvas_history(s, clone, 0, revisions, 6, &count) == CANVAS_OK && count == 1);
+	assert(revisions[0].origin == CANVAS_COPY && revisions[0].source_id == 2 && revisions[0].source_revision == 2);
+
+	assert(sqlite3_open(path, &db) == SQLITE_OK);
+	assert(sqlite3_exec(db, "BEGIN IMMEDIATE", NULL, NULL, NULL) == SQLITE_OK);
+	assert(canvas_create(s, 0, 0, &id) == CANVAS_IO);
+	assert(sqlite3_exec(db, "ROLLBACK", NULL, NULL, NULL) == SQLITE_OK);
+	assert(canvas_list(s, 0, rows, 6, &count) == CANVAS_OK && count == 3);
+	for (int64_t expected = 4; expected <= 101; ++expected)
+		assert(canvas_create(s, 2, 0, &id) == CANVAS_OK && id == expected);
+	for (int64_t expected = 5; expected < 105; ++expected) {
+		const char *body = expected % 2 ? WORK : canvas_template_body(CANVAS_FACTORY);
+
+		assert(canvas_apply(s, 2, expected, body) == CANVAS_OK);
+	}
+	assert(canvas_list(s, 96, rows, 6, &count) == CANVAS_OK && count == 5 && rows[4].id == 101);
+	assert(canvas_history(s, 2, 100, revisions, 6, &count) == CANVAS_OK && count == 5 &&
+	       revisions[0].number == 5 && revisions[4].number == 1);
+	assert(canvas_select(s, 222) == CANVAS_IO);
+	assert(integer(db, "SELECT count(*) FROM revision") == 205);
+	assert(integer(db, "SELECT count(*) FROM layout") == 3);
+	assert(integer(db, "SELECT count(*) FROM pragma_foreign_key_check") == 0);
+	assert(sqlite3_close(db) == SQLITE_OK);
+	canvas_close(other);
+	canvas_close(s);
+
+	s = canvas_open(argv[1]);
+	assert(s && canvas_current(s, &id) == CANVAS_OK && id == 101);
+	assert(canvas_find(s, 2, &row) == CANVAS_OK && row.revision == 105);
+	assert(!strcmp(row.title, "工作画布"));
+	assert(canvas_load(s, clone, 1, &layout) == CANVAS_OK && !strcmp(layout.tiles[0].text, "会议前备份"));
+	assert(!stat(path, &st) && st.st_size < 128 * 1024);
+	printf("Canvas store: 101 canvases, 205 revisions, 3 layout bodies, %lld bytes. Validation, lock, reopen and isolation passed.\n",
+	       (long long)st.st_size);
+	assert(sqlite3_open(path, &db) == SQLITE_OK);
+	assert(sqlite3_exec(db, "UPDATE layout SET body='{}' WHERE hash IN"
+			   " (SELECT hash FROM revision WHERE canvas_id=2 AND number=3)", NULL, NULL, NULL) == SQLITE_OK);
+	assert(canvas_load(s, 2, 3, &layout) == CANVAS_IO);
+	assert(canvas_apply(s, 2, 105, canvas_template_body(CANVAS_FOCUS)) == CANVAS_IO);
+	assert(canvas_find(s, 2, &row) == CANVAS_OK && row.revision == 105);
+	assert(canvas_load(s, 2, 0, &layout) == CANVAS_OK);
+	assert(integer(db, "SELECT count(*) FROM revision") == 205);
+	assert(sqlite3_close(db) == SQLITE_OK);
+	puts("Corrupted historical body rejected without advancing the current revision.");
+	canvas_close(s);
+	return 0;
+}

@@ -44,7 +44,7 @@ enum workspace_action {
 	WORK_SETTINGS, WORK_NOTICES, WORK_QUIT, WORK_HISTORY, WORK_OLDER,
 	WORK_REFRESH, WORK_TASK, WORK_NEXT, WORK_PREV, WORK_ACTIVITY,
 	WORK_SESSIONS, WORK_SESSION, WORK_EDIT, WORK_SEND, WORK_STOP, WORK_IME, WORK_CANDIDATE,
-	WORK_MODEL_EDIT, WORK_MODEL_FIELD, WORK_MODEL_PROTOCOL, WORK_MODEL_TEST, WORK_MODEL_APPLY, WORK_MODEL_CANCEL,
+	WORK_MODEL_EDIT, WORK_MODEL_FIELD, WORK_MODEL_PROTOCOL, WORK_MODEL_TEST, WORK_MODEL_APPLY, WORK_MODEL_CANCEL, WORK_DESKTOP,
 };
 
 struct workspace_target {
@@ -90,6 +90,7 @@ struct workspace {
 	size_t message_count, task_count, task_start, activity_count, session_count;
 	int overview_truncated;
 	enum workspace_feedback feedback;
+	int canvases;
 	int connected, tasks_ready, history_ready, history_stale, history_unavailable;
 	int earlier, more, excerpt, history_open;
 	int unread[ACTIVITY_WINDOW];

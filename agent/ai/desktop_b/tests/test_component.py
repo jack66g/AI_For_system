@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tarfile
@@ -50,8 +51,9 @@ def run(work):
     console_digest = digest(console)
     occ_digest = digest(occ)
     state = home / ".local/state/aikernel/canvas/project.json"
-    state.parent.mkdir(parents=True)
+    state.parent.mkdir(parents=True, mode=0o700)
     state.write_text('{"name":"fixture canvas"}\n')
+    canvas_db = state.parent / "workspaces.db"
     database = home / "sessions.db"
     config = work / "model.toml"
     socket_dir = work / "unused-runtime"
@@ -93,6 +95,20 @@ def run(work):
     screen = work / "screen.png"
     preview = None
     output = bytearray()
+    def launch(sid):
+        return subprocess.Popen(
+            (loc / "aik-desktop-graphics", screen, FONT, FACE, "--canvas", state.parent,
+             "--chat", occ, database, "--ime", loc / "aik-ime", "--bridge", loc / "aik-occ-watch", sid),
+            stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
+        )
+
+    def canvas_rows():
+        conn = sqlite3.connect(canvas_db.as_uri() + "?mode=ro", uri=True)
+        try:
+            return conn.execute("SELECT id,head FROM canvas ORDER BY id").fetchall()
+        finally:
+            conn.close()
+
     try:
         sid = seed("create")
         seed("title", sid, "桌面安装卸载验证")
@@ -140,11 +156,7 @@ def run(work):
         assert "already installed" in upgrade(*install, want=1).stderr
         print("PASS optional install, recovery staging, receipt and legacy separation")
 
-        preview = subprocess.Popen(
-            (loc / "aik-desktop-graphics", screen, FONT, FACE, "--chat", occ, database,
-             "--ime", loc / "aik-ime", "--bridge", loc / "aik-occ-watch", sid),
-            stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
-        )
+        preview = launch(sid)
         mark = read_until(preview, output, "Recent messages (2)")
         mark = max(mark, read_until(preview, output, "Pinyin input ready."))
         mark = read_until(preview, output, "Graphical frame ready.", mark)
@@ -161,13 +173,25 @@ def run(work):
         assert "你好" in history(database, sid)[2][1]
         if target := os.environ.get("AIK_DESKTOP_PROOF"):
             (Path(target) / "installed-chat.png").write_bytes(read_frame(screen))
+        os.write(master, b"d")
+        mark = read_until(preview, output, "Desktop switcher opened.", mark)
+        mark = read_until(preview, output, "Graphical frame ready.", mark)
+        os.write(master, b"n")
+        mark = read_until(preview, output, "Canvas created.", mark)
+        mark = read_until(preview, output, "Graphical frame ready.", mark)
+        os.write(master, b"l\r")
+        mark = read_until(preview, output, "Canvas version committed.", mark)
+        read_until(preview, output, "Graphical frame ready.", mark)
+        assert canvas_rows() == [(1, 1), (2, 2)]
         os.write(master, b"q")
         _, error = preview.communicate(timeout=6)
         assert preview.returncode == 0 and not error, (preview.returncode, error)
         assert termios.tcgetattr(slave) == initial
         print("PASS installed graphics, private bridge, IME, busy removal refusal and text recovery")
 
+        canvas_digest = digest(canvas_db)
         known_files = {database: digest(database), state: digest(state), config: digest(config),
+                       canvas_db: canvas_digest,
                        occ: occ_digest, console: console_digest, native: native_fingerprint}
         rime_state = {path: digest(path) for path in dictionary.rglob("*") if path.is_file()}
         assert rime_state
@@ -195,6 +219,25 @@ def run(work):
         assert all(text in sent for text in ("暗号是旧松", "你好", "接着刚才的会话"))
         assert "接着刚才的会话" in history(database, sid)[-2][1]
         print("PASS removal preserves original session, text continuation, user data and unrelated W-7 backup")
+
+        upgrade(*install)
+        preview = launch(sid)
+        output.clear()
+        mark = read_until(preview, output, "Recent messages (4)")
+        mark = read_until(preview, output, "Graphical frame ready.", mark)
+        os.write(master, b"d")
+        mark = read_until(preview, output, "Desktop switcher opened.", mark)
+        mark = read_until(preview, output, "Graphical frame ready.", mark)
+        os.write(master, b"r")
+        mark = read_until(preview, output, "Canvas opened.", mark)
+        read_until(preview, output, "Graphical frame ready.", mark)
+        assert canvas_rows() == [(1, 1), (2, 2)] and digest(canvas_db) == canvas_digest
+        os.write(master, b"q")
+        _, error = preview.communicate(timeout=6)
+        assert preview.returncode == 0 and not error, (preview.returncode, error)
+        assert termios.tcgetattr(slave) == initial
+        upgrade(*remove)
+        print("PASS actual canvas database retained and reopened after reinstall")
     finally:
         os.close(master)
         os.close(slave)

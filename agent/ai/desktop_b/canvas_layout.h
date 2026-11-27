@@ -1,0 +1,28 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+#ifndef AIK_NATIVE_CANVAS_LAYOUT_H
+#define AIK_NATIVE_CANVAS_LAYOUT_H
+#include <stddef.h>
+
+enum { CANVAS_TILES = 24, CANVAS_ROWS = 8, CANVAS_TEXT = 256, CANVAS_LAYOUT_BYTES = 16384 };
+enum { CANVAS_FACTORY = 0, CANVAS_WORK, CANVAS_FOCUS, CANVAS_TEMPLATE_COUNT };
+
+enum canvas_value { CANVAS_LITERAL, CANVAS_CLOCK, CANVAS_RAM, CANVAS_DISK };
+
+struct canvas_tile {
+	int x, y, width, height, accent;
+	enum canvas_value value;
+	char id[40], title[CANVAS_TEXT], text[CANVAS_TEXT];
+};
+
+struct canvas_layout {
+	int columns;
+	size_t count;
+	struct canvas_tile tiles[CANVAS_TILES];
+};
+
+const char *canvas_template_title(size_t index);
+const char *canvas_template_body(size_t index);
+int canvas_text_valid(const char *text, size_t capacity);
+int canvas_layout_read(const char *body, size_t size, struct canvas_layout *out);
+
+#endif

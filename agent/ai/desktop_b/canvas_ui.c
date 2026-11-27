@@ -1,0 +1,492 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+#define _POSIX_C_SOURCE 200809L
+#include "canvas_ui.h"
+
+#include <inttypes.h>
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+
+enum {
+	WIDTH = 1440, HEIGHT = 900,
+	NIGHT = 0x183632, DARK = 0x112c29, PANEL = 0xf8f5eb, INK = 0x17362d,
+	WHITE = 0xf7f6ed, SUBTLE = 0xbdd3c9, FOCUS = 0xcfe7db, MUTE = 0x506b60,
+	WARN = 0xf4d2a7, DOCK = 0x244640,
+};
+
+static void panel(struct surface *s, int x, int y, int w, int h, int r, uint32_t color)
+{
+	int left = x * s->width / WIDTH;
+	int top = y * s->height / HEIGHT;
+
+	box(s, left, top, (x + w) * s->width / WIDTH - left,
+	    (y + h) * s->height / HEIGHT - top, r * s->width / WIDTH, color);
+}
+
+static void writing(struct surface *s, int x, int y, int w, int size, int lines, uint32_t color, const char *value)
+{
+	int actual = (size * s->width + WIDTH / 2) / WIDTH;
+
+	label(s, x * s->width / WIDTH, y * s->height / HEIGHT, w * s->width / WIDTH,
+	      actual < 1 ? 1 : actual, lines, color, value);
+}
+
+static void hot(struct canvas_ui *ui, int x, int y, int w, int h, int key)
+{
+	if (ui->hit_count < CANVAS_HITS)
+		ui->hits[ui->hit_count++] = (struct canvas_hotspot){ x, y, w, h, key };
+}
+
+static void button(struct canvas_ui *ui, struct surface *s, int x, int y, int w,
+		   const char *text, int key, int primary)
+{
+	panel(s, x, y, w, 46, 7, primary ? FOCUS : DOCK);
+	writing(s, x + 12, y + 13, w - 24, 18, 1, primary ? INK : WHITE, text);
+	if (key)
+		hot(ui, x, y, w, 46, key);
+}
+
+static const char *error_text(enum canvas_result result)
+{
+	switch (result) {
+	case CANVAS_OK: return "";
+	case CANVAS_STALE: return "此画布有更新。先回桌面列表重开，再预览。";
+	case CANVAS_MISSING: return "未找到这张画布或所选版本。";
+	case CANVAS_INVALID: return "名称、布局或版本超出支持范围。";
+	case CANVAS_UNCHANGED: return "当前布局已与此版本一致。";
+	default: return "无法读取或提交画布。已保存的版本保留。";
+	}
+}
+
+static const char *origin_text(enum canvas_origin origin)
+{
+	switch (origin) {
+	case CANVAS_TEMPLATE: return "从出厂模板新建";
+	case CANVAS_COPY: return "从另一画布新建";
+	case CANVAS_APPLY: return "应用布局";
+	case CANVAS_RESTORE: return "恢复旧版本";
+	case CANVAS_RESET: return "恢复出厂布局";
+	}
+	return "未知来源";
+}
+
+static void time_text(char *out, size_t capacity, int64_t ms, const char *format)
+{
+	time_t seconds = ms < 0 ? time(NULL) : (time_t)(ms / 1000);
+	struct tm local;
+
+	if (!localtime_r(&seconds, &local) || !strftime(out, capacity, format, &local))
+		snprintf(out, capacity, "%s", "时间不可用");
+}
+
+static void set_list(struct canvas_ui *ui, int64_t offset)
+{
+	size_t count = 0;
+
+	ui->result = canvas_list(ui->store, offset, ui->list, CANVAS_PAGE + 1, &count);
+	ui->count = count > CANVAS_PAGE ? CANVAS_PAGE : count;
+	ui->more = count > CANVAS_PAGE;
+	if (ui->result != CANVAS_OK)
+		ui->count = ui->more = 0;
+	ui->list_offset = offset;
+	ui->selected = 0;
+}
+
+int canvas_ui_open(struct canvas_ui *ui, const char *directory)
+{
+	ui->store = canvas_open(directory);
+	return ui->store ? 0 : -1;
+}
+
+void canvas_ui_close(struct canvas_ui *ui)
+{
+	canvas_close(ui->store);
+	ui->store = NULL;
+}
+
+void canvas_ui_switcher(struct canvas_ui *ui)
+{
+	ui->mode = CANVAS_SWITCHER;
+	set_list(ui, 0);
+	puts("Desktop switcher opened.");
+	int64_t recent;
+
+	if (ui->result == CANVAS_OK && canvas_current(ui->store, &recent) == CANVAS_OK) {
+		for (size_t i = 0; i < ui->count; ++i)
+			if (ui->list[i].id == recent)
+				ui->selected = i;
+	}
+}
+
+static void start_history(struct canvas_ui *ui, int64_t offset)
+{
+	size_t count = 0;
+
+	ui->mode = CANVAS_HISTORY;
+	ui->result = canvas_history(ui->store, ui->current.id, offset, ui->history, CANVAS_PAGE + 1, &count);
+	ui->count = count > CANVAS_PAGE ? CANVAS_PAGE : count;
+	ui->more = count > CANVAS_PAGE;
+	if (ui->result != CANVAS_OK)
+		ui->count = ui->more = 0;
+	ui->history_offset = offset;
+	ui->selected = 0;
+}
+
+static void use_canvas(struct canvas_ui *ui, int64_t id, int select)
+{
+	struct canvas_summary row;
+	struct canvas_layout layout;
+
+	ui->result = canvas_find(ui->store, id, &row);
+	if (ui->result == CANVAS_OK)
+		ui->result = canvas_load(ui->store, id, row.revision, &layout);
+	if (ui->result == CANVAS_OK && select)
+		ui->result = canvas_select(ui->store, id);
+	if (ui->result != CANVAS_OK)
+		return;
+	ui->current = row;
+	ui->layout = layout;
+	ui->mode = CANVAS_DESKTOP;
+	printf("Canvas opened.\n");
+}
+
+static void create(struct canvas_ui *ui, int64_t source, int64_t revision)
+{
+	int64_t id;
+
+	ui->result = canvas_create(ui->store, source, revision, &id);
+	if (ui->result == CANVAS_OK) {
+		puts("Canvas created.");
+		use_canvas(ui, id, 0);
+	}
+}
+
+static void preview_template(struct canvas_ui *ui, size_t index, enum canvas_origin origin)
+{
+	const char *body = canvas_template_body(index);
+
+	if (!body || canvas_layout_read(body, strlen(body), &ui->layout)) {
+		ui->result = CANVAS_INVALID;
+		return;
+	}
+	if (ui->mode != CANVAS_PREVIEW)
+		ui->preview_back = ui->mode;
+	ui->preview_template = index;
+	ui->preview_kind = origin;
+	ui->mode = CANVAS_PREVIEW;
+	ui->result = CANVAS_OK;
+	puts("Canvas layout preview.");
+}
+
+static void preview_history(struct canvas_ui *ui, int64_t revision)
+{
+	ui->result = canvas_load(ui->store, ui->current.id, revision, &ui->layout);
+	if (ui->result != CANVAS_OK)
+		return;
+	ui->preview_back = CANVAS_HISTORY;
+	ui->preview_kind = CANVAS_RESTORE;
+	ui->preview_revision = revision;
+	ui->mode = CANVAS_PREVIEW;
+	puts("Canvas revision preview.");
+}
+
+static void commit_preview(struct canvas_ui *ui)
+{
+	const struct canvas_summary *current = &ui->current;
+
+	switch (ui->preview_kind) {
+	case CANVAS_RESTORE:
+		ui->result = canvas_restore(ui->store, current->id, current->revision, ui->preview_revision);
+		break;
+	case CANVAS_RESET:
+		ui->result = canvas_reset(ui->store, current->id, current->revision);
+		break;
+	default:
+		ui->result = canvas_apply(ui->store, current->id, current->revision, canvas_template_body(ui->preview_template));
+		break;
+	}
+	if (ui->result == CANVAS_OK) {
+		puts("Canvas version committed.");
+		use_canvas(ui, current->id, 0);
+	}
+}
+
+static void draw_switcher(struct canvas_ui *ui, struct surface *s)
+{
+	char line[150];
+
+	writing(s, 54, 119, 980, 35, 1, WHITE, "桌面列表");
+	panel(s, 54, 187, 1332, 64, 10, FOCUS);
+	writing(s, 78, 208, 1014, 24, 1, INK, "桌面 1   AI 操作台");
+	writing(s, 1110, 211, 230, 17, 1, INK, "固定入口   A");
+	hot(ui, 54, 187, 1332, 64, 'a');
+	for (size_t i = 0; i < ui->count; ++i) {
+		const struct canvas_summary *row = &ui->list[i];
+		int y = 266 + (int)i * 68;
+
+		snprintf(line, sizeof(line), "桌面 %" PRId64 "   %s", ui->list_offset + (int64_t)i + 2, row->title);
+		panel(s, 54, y, 1332, 58, 8, i == ui->selected ? FOCUS : PANEL);
+		writing(s, 78, y + 17, 1012, 22, 1, INK, line);
+		snprintf(line, sizeof(line), "版本 %" PRId64, row->revision);
+		writing(s, 1144, y + 19, 214, 17, 1, MUTE, line);
+		hot(ui, 54, y, 1332, 58, '0' + (int)i + 1);
+	}
+	button(ui, s, 54, 756, 210, "新建桌面  N", 'n', 1);
+	button(ui, s, 279, 756, 233, "复制所选画布  C", ui->count ? 'c' : 0, 0);
+	button(ui, s, 527, 756, 152, "上一页  P", ui->list_offset ? 'p' : 0, 0);
+	button(ui, s, 694, 756, 152, "下一页  ]", ui->more ? ']' : 0, 0);
+	button(ui, s, 861, 756, 201, "最近画布  R", 'r', 0);
+}
+
+static void draw_history(struct canvas_ui *ui, struct surface *s)
+{
+	char line[160], when[64];
+
+	writing(s, 54, 121, 1030, 31, 1, WHITE, ui->current.title);
+	writing(s, 54, 168, 1030, 18, 1, SUBTLE, "版本历史");
+	for (size_t i = 0; i < ui->count; ++i) {
+		const struct canvas_revision *row = &ui->history[i];
+		int y = 216 + (int)i * 72;
+
+		if (row->source_id)
+			snprintf(line, sizeof(line), "版本 %" PRId64 "   %s  ·  源版本 %" PRId64,
+				 row->number, origin_text(row->origin), row->source_revision);
+		else
+			snprintf(line, sizeof(line), "版本 %" PRId64 "   %s", row->number, origin_text(row->origin));
+		panel(s, 54, y, 1332, 60, 8, i == ui->selected ? FOCUS : PANEL);
+		writing(s, 76, y + 17, 930, 22, 1, INK, line);
+		time_text(when, sizeof(when), row->when_ms, "%m-%d %H:%M");
+		writing(s, 1030, y + 19, 320, 17, 1, MUTE, when);
+		hot(ui, 54, y, 1332, 60, '0' + (int)i + 1);
+	}
+	button(ui, s, 54, 756, 212, "预览所选版本  ↵", ui->count ? '\r' : 0, 1);
+	button(ui, s, 281, 756, 216, "恢复出厂预览  F", 'f', 0);
+	button(ui, s, 512, 756, 151, "上一页  P", ui->history_offset ? 'p' : 0, 0);
+	button(ui, s, 678, 756, 151, "下一页  ]", ui->more ? ']' : 0, 0);
+	button(ui, s, 844, 756, 172, "回到画布  Esc", 27, 0);
+}
+
+static void draw_cards(struct canvas_ui *ui, struct surface *s, const char *ram, const char *disk)
+{
+	char clock[64], heading[165];
+	const struct canvas_layout *layout = &ui->layout;
+	const char *subtitle = "已应用布局";
+
+	if (ui->mode == CANVAS_PREVIEW) {
+		if (ui->preview_kind == CANVAS_RESTORE)
+			snprintf(heading, sizeof(heading), "预览旧版本 %" PRId64 "   %s", ui->preview_revision, ui->current.title);
+		else
+			snprintf(heading, sizeof(heading), "预览%s   %s",
+				 canvas_template_title(ui->preview_template), ui->current.title);
+		subtitle = ui->preview_kind == CANVAS_RESTORE ? "恢复时追加一条新版本，保留原记录。" :
+			"应用后才保存为此画布的新版本。";
+	} else {
+		snprintf(heading, sizeof(heading), "%s   ·   版本 %" PRId64, ui->current.title, ui->current.revision);
+	}
+	writing(s, 54, 121, 1332, 34, 1, WHITE, heading);
+	writing(s, 54, 178, 1250, 18, 1, SUBTLE, subtitle);
+	time_text(clock, sizeof(clock), -1, "%H:%M");
+	for (size_t i = 0; i < layout->count; ++i) {
+		const struct canvas_tile *tile = &layout->tiles[i];
+		int x = 54 + tile->x * 1332 / layout->columns;
+		int y = 245 + tile->y * 58;
+		int width = (tile->x + tile->width) * 1332 / layout->columns - (x - 54) - 18;
+		int height = tile->height * 58 - 12;
+		int compact = height < 75;
+		const char *value = tile->value == CANVAS_CLOCK ? clock :
+			tile->value == CANVAS_RAM ? ram : tile->value == CANVAS_DISK ? disk : tile->text;
+
+		panel(s, x, y, width, height, 13, tile->accent ? FOCUS : PANEL);
+		writing(s, x + 15, y + 9, width - 30, compact ? 13 : 19, 1, MUTE, tile->title);
+		writing(s, x + 15, y + (compact ? 25 : 55), width - 30, compact ? 14 : 32, 1, INK,
+			value[0] ? value : "等待本机采样");
+	}
+	if (ui->mode == CANVAS_PREVIEW) {
+		button(ui, s, 54, 756, 155, "应用  ↵", '\r', 1);
+		if (ui->preview_kind == CANVAS_RESTORE)
+			button(ui, s, 224, 756, 238, "从这版新建  N", 'n', 0);
+		else if (ui->preview_kind == CANVAS_APPLY) {
+			for (size_t i = 0; i < CANVAS_TEMPLATE_COUNT; ++i)
+				button(ui, s, 224 + (int)i * 198, 756, 185, canvas_template_title(i),
+				       '1' + (int)i, ui->preview_template == i);
+		}
+		button(ui, s, 1020, 756, 186, "取消  Esc", 27, 0);
+	} else if (ui->mode == CANVAS_RENAME) {
+		panel(s, 54, 725, 790, 77, 10, PANEL);
+		writing(s, 70, 734, 754, 15, 1, MUTE, "为当前画布命名");
+		writing(s, 70, 759, 754, 20, 1, INK, ui->name[0] ? ui->name : "输入名称");
+		button(ui, s, 859, 756, 145, "确认  ↵", '\r', 1);
+		button(ui, s, 1018, 756, 180, "取消  Esc", 27, 0);
+	} else {
+		button(ui, s, 54, 756, 214, "桌面列表  D", 'd', 1);
+		button(ui, s, 283, 756, 182, "版本历史  H", 'h', 0);
+		button(ui, s, 480, 756, 182, "更换布局  L", 'l', 0);
+		button(ui, s, 677, 756, 182, "画布改名  T", 't', 0);
+	}
+}
+
+void canvas_ui_draw(struct canvas_ui *ui, struct surface *s, const char *ram, const char *disk)
+{
+	ui->hit_count = 0;
+	panel(s, 0, 0, WIDTH, HEIGHT, 0, NIGHT);
+	panel(s, 0, 0, WIDTH, 85, 0, DARK);
+	writing(s, 54, 24, 470, 27, 1, WHITE, "AIKernel   超级画布");
+	button(ui, s, 1010, 19, 243, "AI 操作台  A", ui->mode == CANVAS_RENAME ? 0 : 'a', 0);
+	button(ui, s, 1269, 19, 117, "退出  Q", ui->mode == CANVAS_RENAME ? 0 : 'q', 0);
+	switch (ui->mode) {
+	case CANVAS_SWITCHER: draw_switcher(ui, s); break;
+	case CANVAS_HISTORY: draw_history(ui, s); break;
+	default: draw_cards(ui, s, ram, disk); break;
+	}
+	writing(s, 54, 831, 1332, 16, 1, WARN,
+		ui->mode == CANVAS_RENAME && ui->name_overflow ? "名称超过长度限制，请删减。" : error_text(ui->result));
+}
+
+static void rename_input(struct canvas_ui *ui, unsigned char key)
+{
+	switch (key) {
+	case 27:
+		ui->mode = CANVAS_DESKTOP;
+		ui->result = CANVAS_OK;
+		return;
+	case '\n':
+	case '\r':
+		if (!ui->name_overflow) {
+			ui->result = canvas_rename(ui->store, ui->current.id, ui->name);
+			if (ui->result == CANVAS_OK)
+				use_canvas(ui, ui->current.id, 0);
+		}
+		return;
+	case 21:
+		ui->name_len = ui->name_overflow = 0;
+		break;
+	case 8:
+	case 127:
+		if (ui->name_len)
+			do {
+				--ui->name_len;
+			} while (ui->name_len && ((unsigned char)ui->name[ui->name_len] & 0xc0) == 0x80);
+		ui->name_overflow = 0;
+		break;
+	default:
+		if (key >= 32) {
+			if (ui->name_len + 1 < sizeof(ui->name))
+				ui->name[ui->name_len++] = (char)key;
+			else
+				ui->name_overflow = 1;
+		}
+		break;
+	}
+	ui->name[ui->name_len] = 0;
+}
+
+static void navigation(struct canvas_ui *ui, unsigned char key)
+{
+	int history = ui->mode == CANVAS_HISTORY;
+	int64_t offset = history ? ui->history_offset : ui->list_offset;
+
+	if (key == 'j' && ui->selected + 1 < ui->count)
+		++ui->selected;
+	else if (key == 'k' && ui->selected)
+		--ui->selected;
+	else if ((key == 'p' && offset) || (key == ']' && ui->more)) {
+		offset += key == 'p' ? -CANVAS_PAGE : CANVAS_PAGE;
+		if (history)
+			start_history(ui, offset);
+		else
+			set_list(ui, offset);
+	}
+}
+
+enum canvas_control canvas_ui_key(struct canvas_ui *ui, unsigned char key)
+{
+	if (ui->mode == CANVAS_RENAME) {
+		rename_input(ui, key);
+		return CANVAS_STAY;
+	}
+	if (key >= 'A' && key <= 'Z')
+		key = (unsigned char)(key + 'a' - 'A');
+	if (key == 'q')
+		return CANVAS_EXIT;
+	if (key == 'a' || (key == 27 && ui->mode == CANVAS_SWITCHER)) {
+		ui->mode = CANVAS_HIDDEN;
+		return CANVAS_BACK_AI;
+	}
+	if (key == 'd') {
+		canvas_ui_switcher(ui);
+		return CANVAS_STAY;
+	}
+	size_t pick = key >= '1' && key <= '6' ? (size_t)(key - '1') : ui->selected;
+	int activate = key == '\n' || key == '\r' || (key >= '1' && key <= '6');
+
+	switch (ui->mode) {
+	case CANVAS_SWITCHER:
+		if (key == 'r') {
+			int64_t recent;
+
+			ui->result = canvas_current(ui->store, &recent);
+			if (ui->result == CANVAS_OK)
+				use_canvas(ui, recent, 0);
+		} else if (key == 'n')
+			create(ui, 0, 0);
+		else if (pick < ui->count && key == 'c')
+			create(ui, ui->list[pick].id, ui->list[pick].revision);
+		else if (pick < ui->count && activate)
+			use_canvas(ui, ui->list[pick].id, 1);
+		else
+			navigation(ui, key);
+		break;
+	case CANVAS_DESKTOP:
+		if (key == 'h')
+			start_history(ui, 0);
+		else if (key == 'l')
+			preview_template(ui, CANVAS_WORK, CANVAS_APPLY);
+		else if (key == 't') {
+			ui->mode = CANVAS_RENAME;
+			strcpy(ui->name, ui->current.title);
+			ui->name_len = strlen(ui->name);
+			ui->name_overflow = 0;
+			ui->result = CANVAS_OK;
+		}
+		break;
+	case CANVAS_HISTORY:
+		if (key == 27)
+			use_canvas(ui, ui->current.id, 0);
+		else if (key == 'f')
+			preview_template(ui, CANVAS_FACTORY, CANVAS_RESET);
+		else if (pick < ui->count && activate)
+			preview_history(ui, ui->history[pick].number);
+		else
+			navigation(ui, key);
+		break;
+	case CANVAS_PREVIEW:
+		if (key == 27) {
+			if (ui->preview_back == CANVAS_HISTORY)
+				start_history(ui, ui->history_offset);
+			else
+				use_canvas(ui, ui->current.id, 0);
+		} else if (key == '\n' || key == '\r') {
+			commit_preview(ui);
+		} else if (ui->preview_kind == CANVAS_APPLY &&
+			   key >= '1' && key < '1' + CANVAS_TEMPLATE_COUNT) {
+			preview_template(ui, (size_t)(key - '1'), CANVAS_APPLY);
+		} else if (key == 'n' && ui->preview_kind == CANVAS_RESTORE) {
+			create(ui, ui->current.id, ui->preview_revision);
+		}
+		break;
+	default:
+		break;
+	}
+	return CANVAS_STAY;
+}
+
+enum canvas_control canvas_ui_click(struct canvas_ui *ui, int x, int y)
+{
+	for (size_t i = 0; i < ui->hit_count; ++i) {
+		const struct canvas_hotspot *hit = &ui->hits[i];
+
+		if (x >= hit->x && x < hit->x + hit->width && y >= hit->y && y < hit->y + hit->height)
+			return canvas_ui_key(ui, (unsigned char)hit->key);
+	}
+	return CANVAS_STAY;
+}
