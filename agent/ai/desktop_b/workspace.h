@@ -63,7 +63,9 @@ struct workspace {
 	int earlier, more, excerpt, history_open;
 	int unread[ACTIVITY_WINDOW];
 	enum workspace_panel panel;
-	char ram[56], disk[56], load[24], sampled_at[16];
+	char ram[56], disk[56], load[24], cpu[24], sampled_at[16];
+	unsigned long long cpu_ticks, cpu_idle;
+	int cpu_seen, periodic_sample;
 	struct workspace_target targets[24];
 	size_t target_count;
 };

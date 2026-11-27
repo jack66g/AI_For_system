@@ -9,7 +9,7 @@
 #include <sys/socket.h>
 #include <time.h>
 
-static int64_t clock_ms(void)
+int64_t dsk_wire_monotonic_ms(void)
 {
 	struct timespec ts;
 
@@ -26,7 +26,7 @@ static int wait_ready(int fd, short events, int64_t deadline)
 	do {
 		int timeout = -1;
 		if (deadline >= 0) {
-			int64_t now = clock_ms();
+			int64_t now = dsk_wire_monotonic_ms();
 			if (now < 0)
 				return DSK_INVALID;
 			if (now >= deadline)
@@ -45,7 +45,7 @@ static int wait_ready(int fd, short events, int64_t deadline)
 int dsk_wire_read(int fd, struct dsk_reader *reader, int timeout_ms,
 		  aik_json **message)
 {
-	int64_t now = clock_ms();
+	int64_t now = dsk_wire_monotonic_ms();
 	int64_t deadline = timeout_ms >= 0 ? now + timeout_ms : -1;
 
 	*message = NULL;
@@ -82,7 +82,7 @@ int dsk_wire_read(int fd, struct dsk_reader *reader, int timeout_ms,
 
 int dsk_wire_write(int fd, const char *bytes, size_t length)
 {
-	int64_t deadline = clock_ms();
+	int64_t deadline = dsk_wire_monotonic_ms();
 
 	if (deadline < 0)
 		return -1;

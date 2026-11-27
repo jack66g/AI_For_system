@@ -34,6 +34,7 @@ int dsk_wire_read(int fd, struct dsk_reader *reader, int timeout_ms,
 		  aik_json **message);
 int dsk_wire_write(int fd, const char *bytes, size_t length);
 
+int64_t dsk_wire_monotonic_ms(void);
 int dsk_wire_session_id(const char *sid);
 int dsk_wire_sequence(const char *text, uint64_t *number);
 

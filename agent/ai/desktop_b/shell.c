@@ -10,12 +10,15 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/timerfd.h>
 #include <unistd.h>
 
 struct stage {
 	struct surface surface;
 	const char *output;
 	struct fb_seat *seat;
+	int timer_fd;
+	size_t timer_source;
 	struct workspace workspace;
 };
 
@@ -264,11 +267,44 @@ static enum dsk_control keyboard(void *context, int command)
 	return repaint(v, workspace_key(&v->workspace, command));
 }
 
+static enum dsk_control sample_timer(struct stage *v)
+{
+	uint64_t expired;
+	ssize_t bytes = read(v->timer_fd, &expired, sizeof(expired));
+
+	if (bytes < 0 && (errno == EAGAIN || errno == EINTR))
+		return DSK_CONTROL_NONE;
+	if (bytes != sizeof(expired))
+		return DSK_CONTROL_ERROR;
+	workspace_sample(&v->workspace);
+	return redraw(v, NULL) ? DSK_CONTROL_ERROR : DSK_CONTROL_NONE;
+}
+
+static void enable_system_refresh(struct stage *v, struct dsk_observer *observer)
+{
+	const struct itimerspec interval = { .it_interval.tv_sec = 2, .it_value.tv_sec = 2 };
+	int fd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
+
+	if (fd < 0)
+		return;
+	if (timerfd_settime(fd, 0, &interval, NULL)) {
+		close(fd);
+		return;
+	}
+	v->timer_fd = fd;
+	v->timer_source = observer->control_count;
+	v->workspace.periodic_sample = 1;
+	observer->control_fds[observer->control_count++] = fd;
+}
+
 static enum dsk_control control(void *context, size_t source)
 {
 	struct stage *v = context;
-	enum seat_event event = source == 0 ? fb_seat_signal(v->seat) : fb_seat_mouse(v->seat);
 	int x, y;
+
+	if (v->timer_fd >= 0 && source == v->timer_source)
+		return sample_timer(v);
+	enum seat_event event = source == 0 ? fb_seat_signal(v->seat) : fb_seat_mouse(v->seat);
 
 	if (event == SEAT_EXIT)
 		return DSK_CONTROL_QUIT;
@@ -287,11 +323,11 @@ static enum dsk_control control(void *context, size_t source)
 
 int main(int argc, char **argv)
 {
-	struct stage view = {0};
+	struct stage view = { .timer_fd = -1 };
 	struct fb_seat seat;
 	struct dsk_observer observer = {
 		.context = &view, .update = update, .history_limit = PAGE_SIZE,
-		.key = keyboard, .next_session = next_session,
+		.key = keyboard, .next_session = next_session, .control = control,
 	};
 	int hardware = argc > 1 && !strcmp(argv[1], "--fb");
 	int font_arg = hardware ? 5 : 2;
@@ -336,7 +372,6 @@ int main(int argc, char **argv)
 		observer.control_fds[0] = seat.signal_fd;
 		observer.control_fds[1] = seat.mouse_fd;
 		observer.control_count = 2;
-		observer.control = control;
 		fprintf(stderr, "Framebuffer %ux%u, %u bpp\n", seat.mode.xres, seat.mode.yres,
 		       seat.mode.bits_per_pixel);
 	}
@@ -345,8 +380,11 @@ int main(int argc, char **argv)
 		fputs("Could not open the graphical surface or font.\n", stderr);
 		goto restore;
 	}
+	enable_system_refresh(&view, &observer);
 	rc = dsk_preview_run(argc, argv, first, &observer);
 restore:
+	if (view.timer_fd >= 0)
+		close(view.timer_fd);
 	if (hardware && fb_seat_close(&seat)) {
 		fputs("Could not fully restore the text console.\n", stderr);
 		rc = 1;

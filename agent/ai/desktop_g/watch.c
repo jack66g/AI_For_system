@@ -34,6 +34,7 @@ struct connection {
 struct history_ui {
 	uint64_t ordinal;
 	uint64_t snapshot_head;
+	int64_t deadline;
 	char request_id[48];
 	char next[DSK_HISTORY_TOKEN_SIZE];
 	int pending;
@@ -361,6 +362,11 @@ static int request_history(struct connection *connection, const char *sid,
 	}
 	if (send_request(connection->fd, ui->request_id, "history.list", params))
 		return -1;
+	int64_t now = dsk_wire_monotonic_ms();
+
+	if (now < 0)
+		return -1;
+	ui->deadline = now + 10000;
 	ui->earlier = earlier;
 	ui->pending = 1;
 	return 0;
@@ -497,16 +503,27 @@ static int read_observation(struct connection *connection, const char *sid,
 		};
 		int buffered = memchr(connection->reader.bytes, '\n', connection->reader.used) != NULL ||
 			connection->reader.used == sizeof(connection->reader.bytes);
-		int rc;
+		int rc, timeout = -1;
 
+		if (ui->pending) {
+			int64_t now = dsk_wire_monotonic_ms();
+
+			if (now < 0 || now >= ui->deadline) {
+				fputs("History page request timed out.\n", stderr);
+				return DSK_INVALID;
+			}
+			timeout = (int)(ui->deadline - now);
+		}
 		for (size_t i = 0; i < extra; ++i)
 			ready[2 + i] = (struct pollfd){ .fd = observer->control_fds[i], .events = POLLIN };
-		rc = poll(ready, 2 + extra, buffered ? 0 : ui->pending ? 10000 : -1);
+		rc = poll(ready, 2 + extra, buffered ? 0 : timeout);
 
 		if (rc < 0 && errno == EINTR)
 			continue;
-		if (rc < 0 || (!rc && !buffered))
+		if (rc < 0)
 			return DSK_INVALID;
+		if (!rc && !buffered)
+			continue;
 		for (size_t i = 0; i < extra; ++i) {
 			enum dsk_control action;
 

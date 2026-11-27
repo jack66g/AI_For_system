@@ -2,6 +2,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "workspace.h"
 
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/statvfs.h>
@@ -111,6 +112,58 @@ void workspace_record(struct workspace *w, const char *sid, const char *title,
 	w->unread[0] = w->panel != WORKSPACE_NOTICES;
 }
 
+static int read_cpu(unsigned long long *ticks, unsigned long long *idle)
+{
+	FILE *input = fopen("/proc/stat", "r");
+	unsigned long long fields[8] = {0};
+	unsigned long long total = 0;
+	char line[256];
+	int count = 0;
+
+	if (!input)
+		return -1;
+	if (fgets(line, sizeof(line), input))
+		count = sscanf(line, "cpu %llu %llu %llu %llu %llu %llu %llu %llu",
+			      &fields[0], &fields[1], &fields[2], &fields[3],
+			      &fields[4], &fields[5], &fields[6], &fields[7]);
+	fclose(input);
+	if (count < 4)
+		return -1;
+	for (int i = 0; i < count; ++i) {
+		if (ULLONG_MAX - total < fields[i])
+			return -1;
+		total += fields[i];
+	}
+	*ticks = total;
+	*idle = fields[3] + fields[4];
+	return 0;
+}
+
+static void sample_cpu(struct workspace *w)
+{
+	unsigned long long ticks, idle;
+
+	if (read_cpu(&ticks, &idle)) {
+		strcpy(w->cpu, "不可用");
+		w->cpu_seen = 0;
+		return;
+	}
+	if (!w->cpu_seen || ticks < w->cpu_ticks || idle < w->cpu_idle) {
+		strcpy(w->cpu, "采样中");
+	} else if (ticks > w->cpu_ticks) {
+		unsigned long long all = ticks - w->cpu_ticks;
+		unsigned long long unused = idle - w->cpu_idle;
+
+		if (unused <= all)
+			snprintf(w->cpu, sizeof(w->cpu), "%.1f%%", 100.0 * (all - unused) / all);
+		else
+			strcpy(w->cpu, "采样中");
+	}
+	w->cpu_ticks = ticks;
+	w->cpu_idle = idle;
+	w->cpu_seen = 1;
+}
+
 void workspace_sample(struct workspace *w)
 {
 	const double kib_per_gib = 1024.0 * 1024;
@@ -123,6 +176,7 @@ void workspace_sample(struct workspace *w)
 	char line[256];
 	FILE *mem = fopen("/proc/meminfo", "r");
 
+	sample_cpu(w);
 	strcpy(w->ram, "不可用");
 	strcpy(w->disk, "不可用");
 	strcpy(w->load, "不可用");
@@ -239,17 +293,20 @@ static void header(struct workspace *w, struct surface *s)
 
 static void systems(const struct workspace *w, struct surface *s, int x, int y, int width)
 {
-	char stamp[80];
+	char stamp[96];
+	const char *labels[] = { "CPU 使用率", "系统 RAM", "根分区", "1 分钟系统负载" };
+	const char *values[] = { w->cpu, w->ram, w->disk, w->load };
 
 	paint_label(s, x, y, width, 23, 1, INK, "系统状态");
-	paint_label(s, x, y + 46, width - 164, 17, 1, MUTED, "系统 RAM");
-	paint_label(s, x + width - 166, y + 46, 166, 17, 1, INK, w->ram);
-	paint_label(s, x, y + 83, width - 164, 17, 1, MUTED, "根分区");
-	paint_label(s, x + width - 166, y + 83, 166, 17, 1, INK, w->disk);
-	paint_label(s, x, y + 120, width - 164, 17, 1, MUTED, "1 分钟系统负载");
-	paint_label(s, x + width - 166, y + 120, 166, 17, 1, INK, w->load);
-	snprintf(stamp, sizeof(stamp), "本机采样  %s", w->sampled_at);
-	paint_label(s, x, y + 157, width, 16, 1, MUTED, stamp);
+	for (size_t i = 0; i < sizeof(labels) / sizeof(labels[0]); ++i) {
+		int row = y + 38 + 31 * (int)i;
+
+		paint_label(s, x, row, width - 164, 17, 1, MUTED, labels[i]);
+		paint_label(s, x + width - 166, row, 166, 17, 1, INK, values[i]);
+	}
+	snprintf(stamp, sizeof(stamp), "本机采样  %s%s", w->sampled_at,
+		 w->periodic_sample ? "  ·  每 2 秒" : "");
+	paint_label(s, x, y + 166, width, 16, 1, MUTED, stamp);
 }
 
 static void memory(struct surface *s, int x, int y, int width)

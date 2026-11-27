@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the same socket and C render path that the graphical shell uses."""
 from pathlib import Path
+import json
 import os
 import select
 import socket
@@ -223,6 +224,11 @@ def run_overview(root):
             mark = max(read_until(preview, output, "本地可见历史"),
                        read_until(preview, output, "Workspace overview updated."))
             starting = read_frame(screen)
+            sample_deadline = time.monotonic() + 4
+            while read_frame(screen) == starting and time.monotonic() < sample_deadline:
+                time.sleep(0.05)
+            assert read_frame(screen) != starting, "system panel should redraw without an OCC event"
+            starting = read_frame(screen)
             press(b"v")
             mark = read_until(preview, output, "Graphical frame ready.", mark)
             assert read_frame(screen) != starting
@@ -278,9 +284,46 @@ def run_overview(root):
     print("Graphical overview: cross-session notice, direct navigation and deleted-target recovery passed")
 
 
+def run_stalled_history(root):
+    sid = "ses_" + "1" * 32
+    endpoint = root / "stalled.sock"
+    child = None
+    try:
+        with socket.socket(socket.AF_UNIX) as listener:
+            listener.bind(str(endpoint))
+            listener.listen(1)
+            listener.settimeout(4)
+            child = subprocess.Popen((PREVIEW, root / "out.png", FONT, FACE, endpoint, sid),
+                                     stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                     stderr=subprocess.PIPE)
+            peer, _ = listener.accept()
+            with peer, peer.makefile("rb") as reader:
+                peer.settimeout(4)
+
+                def answer(method, result):
+                    msg = json.loads(reader.readline())
+                    assert msg["method"] == method, msg
+                    peer.sendall((json.dumps({"id": msg["id"], "result": result}) + "\n").encode())
+
+                answer("hello", {"version": 0, "uid": os.getuid(), "max_line": 65536,
+                                 "caps": ["sessions", "watch-state", "history-page"]})
+                answer("session.open", {"session": {"sid": sid, "title": "慢源", "status": "active"}})
+                answer("subscribe", {"sub": "watch", "seq": "0"})
+                assert json.loads(reader.readline())["method"] == "history.list"
+                _, errors = child.communicate(timeout=13)
+                assert child.returncode == 1, child.returncode
+                assert b"History page request timed out." in errors, errors
+    finally:
+        stop(child)
+    print("Graphical telemetry: idle sampling and history deadline under timer activity passed")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="aik-graphics-") as directory:
         run(Path(directory))
 
     with tempfile.TemporaryDirectory(prefix="aik-overview-") as directory:
         run_overview(Path(directory))
+
+    with tempfile.TemporaryDirectory(prefix="aik-stalled-history-") as directory:
+        run_stalled_history(Path(directory))
