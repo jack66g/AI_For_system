@@ -34,6 +34,7 @@
 #include <unistd.h>
 
 #include "im_proto.h"
+#include "desktop/component_lease.h"
 #include "desktop/ime_protocol.h"
 
 extern "C" {
@@ -743,6 +744,10 @@ static int desktop_main(void)
 
 int main(int argc, char **argv)
 {
+	if (desktop_component_lease("aik-ime")) {
+		fputs("Desktop package is changing or unavailable.\n", stderr);
+		return 1;
+	}
 	signal(SIGPIPE, SIG_IGN);
 	setvbuf(stderr, NULL, _IOLBF, 0);
 

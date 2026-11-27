@@ -19,7 +19,7 @@ LDLIBS   ?= -lyaml-cpp -lleveldb -lmarisa -lopencc -lboost_regex -licuuc -licui1
 
 all: aik-ime
 
-aik-ime: aik_ime.cpp im_proto.h ../include/desktop/ime_protocol.h
+aik-ime: aik_ime.cpp im_proto.h ../include/desktop/ime_protocol.h ../include/desktop/component_lease.h
 	$(CXX) $(CXXFLAGS) $(RPATH_FLAGS) -I$(RIME_INC) -I../include -o $@ aik_ime.cpp $(RIME_LIB) $(LDLIBS)
 
 tests/mock_fbterm: tests/mock_fbterm.cpp im_proto.h

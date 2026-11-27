@@ -177,15 +177,16 @@ t5() {
 
 # ================================================================ T6
 t6() {
-    local sbx="$RUN/t1"                                    # 复用 T1 的成功安装态
+    local sbx="$RUN/t1" pieces                              # 复用 T1 的成功安装态
+    pieces="$(tar -xzOf "$PKG" manifest.tsv | grep -c .)"
     run_aik "$sbx" status
     [ "$RC" = 0 ] || terr "T6: status rc=$RC"
-    grep -qE '^last install: ts=[0-9T:Z-]+ pieces=6 result=ok backups=' "$OUTF" \
+    grep -qE "^last install: ts=[0-9T:Z-]+ pieces=$pieces result=ok backups=" "$OUTF" \
         || terr "T6: status userland line missing/wrong: $(grep 'last install' "$OUTF" || echo none)"
     # 审计行齐全：begin / 件级 ok / done / fail / rollback / userland-rollback
     local log; log="$(alog "$sbx")"
     [ "$(grep -c 'action=install-userland .*phase=begin' <<<"$log")" -ge 1 ] || terr "T6: no begin"
-    [ "$(grep -c 'action=install-userland .*phase=ok ' <<<"$log")" -ge 6 ] || terr "T6: <6 piece ok lines"
+    [ "$(grep -c 'action=install-userland .*phase=ok ' <<<"$log")" -ge "$pieces" ] || terr "T6: too few piece ok lines"
     [ "$(grep -c 'action=install-userland .*phase=done' <<<"$log")" -ge 1 ] || terr "T6: no done"
     local l4 l5
     l4="$(alog "$RUN/t4")"; l5="$(alog "$RUN/t5")"

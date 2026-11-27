@@ -618,6 +618,7 @@ USERLAND_STAGE=""
 # 包内件禁入领地：/boot 归 install kernel/commit 槽机制管，/proc /sys /dev
 # 是伪文件系统；备份目录与状态文件自身也不许被包覆盖（自噬防护）。
 USERLAND_FORBIDDEN='/proc /sys /dev /boot /var/lib/aikernel/userland-backups /var/lib/aikernel/userland-state'
+DESKTOP_MANAGED='/usr/local/libexec/aikernel/desktop /usr/local/libexec/aikernel/.desktop.installing /usr/local/libexec/aikernel/.desktop.removing /var/lib/aikernel/components'
 
 ul_path() {
     # ul_path <绝对路径>：加 AIK_UPGRADE_ROOT 前缀后的实际路径
@@ -666,7 +667,7 @@ userland_state_set() {
 userland_load_manifest() {
     # $1=staging 根：校验 manifest 合规模 + files/ 树逐件在位，装载全局
     # M_SHA/M_MODE/M_OG/M_TYPE/M_PATH 数组；任何问题 die（调用点保证零改动）
-    local stage="$1" line sha mode og type path zone n=0 dups extra bad
+    local stage="$1" line sha mode og type path zone canonical n=0 dups extra bad
     M_SHA=(); M_MODE=(); M_OG=(); M_TYPE=(); M_PATH=()
     [ -s "$stage/manifest.tsv" ] || die "package manifest.tsv missing or empty"
     while IFS=$'\t' read -r sha mode og type path || [ -n "${sha:-}" ]; do
@@ -685,6 +686,12 @@ userland_load_manifest() {
         for zone in $USERLAND_FORBIDDEN; do
             case "$path" in
                 "$zone"|"$zone"/*)	die "manifest line $n: path '$path' in forbidden zone $zone" ;;
+            esac
+        done
+        canonical="$(realpath -ms -- "$path")"
+        for zone in $DESKTOP_MANAGED; do
+            case "$canonical" in
+                "$zone"|"$zone"/*) die "manifest line $n: path belongs to the component channel" ;;
             esac
         done
         [ -f "$stage/files$path" ] || die "manifest line $n: files$path missing from package"
@@ -952,6 +959,22 @@ cmd_userland_rollback() {
     return 0
 }
 
+component_action() {
+    local action="$1" here rc
+    here="$(dirname -- "$(readlink -f -- "$0")")"
+    if AIK_UPGRADE_ROOT="$AIK_UPGRADE_ROOT" "$here/../libexec/aikernel/desktop-component" "$@"; then
+        if [ "$action" != status ]; then
+            audit desktop-component "operation=$action phase=done"
+        fi
+    else
+        rc=$?
+        if [ "$action" != status ]; then
+            AUDIT_RC="$rc" audit desktop-component "operation=$action phase=failed"
+        fi
+        return "$rc"
+    fi
+}
+
 # ---------------------------------------------------------------------------
 usage() {
     sed -n '2,45p' "$0" | grep -E '^#( |$)' | sed 's/^# \{0,1\}//'
@@ -962,12 +985,22 @@ usage() {
 main() {
     local cmd="${1:-}"; shift || true
     case "$cmd" in
-        status)		cmd_status ;;
+        status)		if [ "${1:-}" = components ]; then
+                            [ "$#" = 1 ] || usage
+                            component_action status
+                        else
+                            cmd_status
+                        fi ;;
         install)	local what="${1:-}"; shift || true
                 case "$what" in
                     kernel)	cmd_install_kernel "$@" ;;
                     shell)	cmd_install_shell "$@" ;;
-                    userland)	cmd_install_userland "$@" ;;
+                    userland)	if [ "${1:-}" = --component ]; then
+                                    shift
+                                    component_action install "$@"
+                                else
+                                    cmd_install_userland "$@"
+                                fi ;;
                     *)		usage ;;
                 esac ;;
         boot)		cmd_boot "$@" ;;
@@ -975,6 +1008,9 @@ main() {
         auto-commit)	cmd_auto_commit ;;
         rollback)	cmd_rollback "$@" ;;
         userland-rollback)	cmd_userland_rollback "$@" ;;
+        uninstall)     [ "${1:-}" = component ] || usage
+                       shift
+                       component_action uninstall "$@" ;;
         healthcheck)	cmd_healthcheck ;;
         export)		cmd_export "$@" ;;
         import)		cmd_import "$@" ;;

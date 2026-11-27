@@ -29,7 +29,7 @@ $(preview): watch.c $(wire) wire.h observer.h $(json_header)
 $(sqlite): ../third_party/sqlite3/sqlite3.c ../third_party/sqlite3/sqlite3.h
 	$(MAKE) -C ../store libsqlite3.a
 
-$(bridge): bridge.c $(wire) wire.h $(json_header) $(core) $(core_headers) $(sqlite)
+$(bridge): bridge.c $(wire) wire.h ../include/desktop/component_lease.h $(json_header) $(core) $(core_headers) $(sqlite)
 	mkdir -p "$(BUILD_DIR)"
 	$(CC) $(CPPFLAGS) $(core_flags) $(CFLAGS) $(LDFLAGS) bridge.c $(wire) $(core) $(sqlite) $(LDLIBS) -lm -lpthread -o "$@"
 

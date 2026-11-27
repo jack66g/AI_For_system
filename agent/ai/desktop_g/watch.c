@@ -767,7 +767,11 @@ int dsk_preview_run(int argc, char **argv, int first,
 	if (!initial[0] || strlen(initial) > 64 || strspn(initial, alphabet) != strlen(initial))
 		goto usage;
 	strcpy(sid, initial);
-	if (arguments == 2) {
+	if (observer && observer->open_connection) {
+		if (arguments != 1)
+			goto usage;
+		path = NULL;
+	} else if (arguments == 2) {
 		path = argv[first];
 	} else {
 		if (!default_socket(default_path, sizeof(default_path))) {
@@ -785,7 +789,8 @@ int dsk_preview_run(int argc, char **argv, int first,
 	for (;;) {
 		struct connection connection = { .observer = observer };
 
-		connection.fd = connect_local(path, follow);
+		connection.fd = path ? connect_local(path, follow) :
+			observer->open_connection(observer->context);
 		int status = 1;
 
 		if (connection.fd >= 0) {

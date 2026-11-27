@@ -18,7 +18,7 @@ HEADERS := ../desktop_g/observer.h ../desktop_g/wire.h ../include/store/store_js
 .PHONY: all
 all: $(BINARY)
 
-$(BINARY): shell.c chat_process.c chat_process.h ime_process.c ime_process.h ../include/desktop/ime_protocol.h ../include/desktop/occ_chat.h workspace.c workspace.h surface.c surface.h fb_seat.c fb_seat.h $(CLIENT) $(HEADERS)
+$(BINARY): shell.c chat_process.c chat_process.h ime_process.c ime_process.h ../include/desktop/ime_protocol.h ../include/desktop/component_lease.h ../include/desktop/occ_chat.h workspace.c workspace.h surface.c surface.h fb_seat.c fb_seat.h $(CLIENT) $(HEADERS)
 	mkdir -p "$(BUILD_DIR)"
 	$(CC) $(CPPFLAGS) $(DISPLAY_CFLAGS) $(CFLAGS) -DAIK_DESKTOP_GRAPHICS \
 		$(LDFLAGS) shell.c chat_process.c ime_process.c workspace.c surface.c fb_seat.c $(CLIENT) $(DISPLAY_LIBS) $(LDLIBS) -lm -o "$@"
@@ -52,3 +52,15 @@ test-ime: $(BINARY)
 		"$(abspath $(BUILD_DIR))/test_occ_database"
 	AIK_IME_DATA="$(RIME_DATA)" python3 tests/test_ime.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
 		"$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)" "$(OCC)" "$(IME)"
+
+# Run the W-7 preview transaction and installed workspace in an isolated root.
+.PHONY: test-component
+test-component: $(BINARY)
+	$(MAKE) -C ../aikime all
+	$(MAKE) -C ../desktop_g BUILD_DIR="$(abspath $(BUILD_DIR))" all \
+		"$(abspath $(BUILD_DIR))/test_occ_database"
+	@set -eu; stage=$$(mktemp -d); trap 'rm -rf "$$stage"' EXIT; \
+		python3 ../../../build/desktop_component_pkg.py "$$stage/desktop.tar.gz" \
+			--build-dir "$(BUILD_DIR)" --occ "$(OCC)" --ime "$(IME)"; \
+		AIK_IME_DATA="$(RIME_DATA)" python3 tests/test_component.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
+			"$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)" "$(OCC)" "$$stage/desktop.tar.gz"

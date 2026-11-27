@@ -2,6 +2,7 @@
 #define _GNU_SOURCE
 
 #include "occ_core/task.h"
+#include "desktop/component_lease.h"
 #include "wire.h"
 #include "sqlite3.h"
 
@@ -901,6 +902,10 @@ int main(int argc, char **argv)
 	occ_db *db;
 	int rc;
 
+	if (desktop_component_lease("aik-occ-watch")) {
+		fputs("Desktop package is changing or unavailable.\n", stderr);
+		return 1;
+	}
 	if (argc != 2 || !authorized_socket()) {
 		fputs("Usage: aik-occ-watch /absolute/sessions.db (connected same-user Unix socket on stdin)\n",
 		      stderr);

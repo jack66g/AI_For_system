@@ -39,6 +39,8 @@ struct dsk_observer {
 	size_t history_limit;
 	/* Called only in response to an explicit SWITCH action. */
 	const char *(*next_session)(void *context);
+	/* Optional private bridge. The receive loop owns the returned socket. */
+	int (*open_connection)(void *context);
 	enum dsk_control (*key)(void *context, int command);
 	/* Optional byte input from a frontend-managed terminal. */
 	enum dsk_control (*input)(void *context, const unsigned char *bytes, size_t size);

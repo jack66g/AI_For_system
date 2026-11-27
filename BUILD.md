@@ -174,6 +174,39 @@ Ctrl+Space 或点击输入区下方的语言按钮切换。候选出现时可按
 取得首个历史响应后才将当前终端切到图形模式。切换虚拟终端时暂停绘制，切回重绘。正常退出及 Ctrl+C 还原
 文字模式。正式登录席位的设备授权、强制终止恢复及 142 台架仍按 DSK-05/08 和 DSK-06 验收。
 
+### 可选图形预览包
+
+下面的开发包接入 W-7，适用于带新版 `aik-upgrade` 和配套 `occ` 的环境。只装图形工作台、观察桥和
+桌面拼音帮助进程。安装后手动启动。占用中的图形客户端或桥接会让卸载暂停，退出后可直接重试。
+会话库、模型配置、个人画布与词典由原归属保留。
+
+```sh
+builddir=/tmp/aik-graphics-build
+make -C agent/ai/desktop_b BUILD_DIR="$builddir" all
+make -C agent/ai/desktop_g BUILD_DIR="$builddir" all
+make -C agent/ai/aikime
+python3 build/desktop_component_pkg.py /tmp/aik-desktop.tar.gz --build-dir "$builddir"
+sudo aik-upgrade install userland --component aik-desktop /tmp/aik-desktop.tar.gz "$expected_sha256"
+aik-upgrade status components
+```
+
+安装时传入从可信构建者独立取得的 SHA-256，打包命令同时打印摘要供登记。预览包按目标 `occ` 字节
+核验依赖，`--occ` 可指定对应的已构建产物。正常在当前用户下手动打开一条已有会话：
+
+```sh
+desktop=/usr/local/libexec/aikernel/desktop
+db="$HOME/.occ/sessions.db"
+"$desktop/aik-desktop-graphics" /tmp/aik-desktop-frame.png "$font" 2 \
+  --chat /usr/local/bin/occ "$db" --ime "$desktop/aik-ime" \
+  --bridge "$desktop/aik-occ-watch" "$session_id"
+```
+
+`font` 指向实际字体，`session_id` 指向这个库中的原会话。加入已有的 `--fb` 参数可从获授权的
+前台 VT 用帧缓冲。此入口为本次工作台生成私有观察连接，同时保留已有用户 socket 用法。
+退出后用 `sudo aik-upgrade uninstall component aik-desktop` 卸载。查询和卸载按组件的回执执行。
+包内件有本地改动时保留现场。开发包的摘要验收与正式签名发布、席位集成、组件复位分开登记。
+`make -C agent/ai/desktop_b BUILD_DIR=/tmp/aik-graphics-build test-component` 验证完整预览生命周期。
+
 ## 4. 测试与审计
 
 仓根的聚合门禁与快速校验如下。

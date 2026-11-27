@@ -126,6 +126,7 @@ print("P33 gate: bzImage+softdog same-tree #82 verified")
 #    单一清单=build/factory_manifest.py；这里只装 installer=="refresh" 的件。
 #    每件装后立刻断言 md5 == 后处理后的仓内件；strip 只在临时副本上做，
 #    绝不改仓内产物（旧 build-rootfs.sh 的就地 strip 不再沿用）。
+ensure_dir("/usr/local/libexec/aikernel", 0o755)
 _n_inst = 0
 for _e in FM.ENTRIES:
     if _e["installer"] != "refresh":

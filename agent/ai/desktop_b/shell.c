@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 #define _POSIX_C_SOURCE 200809L
 #include "fb_seat.h"
+#include "desktop/component_lease.h"
 #include "ime_process.h"
 #include "observer.h"
 #include "workspace.h"
@@ -13,8 +14,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/signalfd.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
 #include <sys/stat.h>
 #include <termios.h>
+#include <time.h>
 #include <sys/timerfd.h>
 #include <unistd.h>
 
@@ -25,7 +29,8 @@ struct stage {
 	int timer_fd;
 	size_t timer_source, chat_source, signal_source, ime_source;
 	struct dsk_observer *observer;
-	const char *occ, *database, *ime_binary;
+	const char *occ, *database, *ime_binary, *bridge_binary;
+	pid_t bridge_pid;
 	char source[DSK_TASK_DB_ID_CAPACITY];
 	struct chat_process child;
 	struct ime_process ime;
@@ -405,6 +410,47 @@ static enum dsk_control chat_update(struct stage *v)
 	return refresh ? DSK_CONTROL_REFRESH : DSK_CONTROL_NONE;
 }
 
+static void close_bridge(struct stage *v)
+{
+	if (v->bridge_pid <= 0)
+		return;
+	for (int i = 0; i < 10; ++i) {
+		pid_t result = waitpid(v->bridge_pid, NULL, WNOHANG);
+
+		if (result == v->bridge_pid || (result < 0 && errno == ECHILD)) {
+			v->bridge_pid = -1;
+			return;
+		}
+		nanosleep(&(struct timespec){ .tv_nsec = 10000000 }, NULL);
+	}
+	kill(v->bridge_pid, SIGKILL);
+	while (waitpid(v->bridge_pid, NULL, 0) < 0 && errno == EINTR)
+		;
+	v->bridge_pid = -1;
+}
+
+static int connect_bridge(void *context)
+{
+	struct stage *v = context;
+	char *const argv[] = { (char *)v->bridge_binary, (char *)v->database, NULL };
+	int endpoints[2];
+
+	close_bridge(v);
+	if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, endpoints)) {
+		perror("Could not open a private observation socket");
+		return -1;
+	}
+	if (endpoints[0] < 3 || endpoints[1] < 3 ||
+	    desktop_spawn_socket(endpoints[1], endpoints[0], &v->bridge_pid, argv)) {
+		close(endpoints[0]);
+		close(endpoints[1]);
+		fputs("Could not launch the private observation bridge.\n", stderr);
+		return -1;
+	}
+	close(endpoints[1]);
+	return endpoints[0];
+}
+
 static const char *next_session(void *context)
 {
 	const struct stage *v = context;
@@ -615,7 +661,7 @@ static enum dsk_control control(void *context, size_t source)
 int main(int argc, char **argv)
 {
 	struct stage view = {
-		.timer_fd = -1, .input_signal = -1,
+		.timer_fd = -1, .input_signal = -1, .bridge_pid = -1,
 		.child = { .fd = -1, .pid = -1 }, .ime = { .fd = -1, .pid = -1 },
 	};
 	struct fb_seat seat;
@@ -630,6 +676,10 @@ int main(int argc, char **argv)
 	long face;
 	int rc = 1;
 
+	if (desktop_component_lease("aik-desktop-graphics")) {
+		fputs("Desktop package is changing or unavailable.\n", stderr);
+		return 1;
+	}
 	view.observer = &observer;
 	if (argc > first && !strcmp(argv[first], "--chat")) {
 		if (argc <= first + 3 || argv[first + 1][0] != '/' || argv[first + 2][0] != '/')
@@ -644,10 +694,17 @@ int main(int argc, char **argv)
 			view.ime_binary = argv[first + 1];
 			first += 2;
 		}
+		if (argc > first && !strcmp(argv[first], "--bridge")) {
+			if (argc <= first + 2 || argv[first + 1][0] != '/')
+				return 2;
+			view.bridge_binary = argv[first + 1];
+			observer.open_connection = connect_bridge;
+			first += 2;
+		}
 	}
 	if (argc <= first || (hardware && !strcmp(argv[first], "--follow"))) {
-		fprintf(stderr, "Usage: %s frame.png font face-index [--chat OCC DB [--ime AIK-IME]] [--follow] [socket] session-id\n"
-				"       %s --fb /dev/fbN /dev/ttyN /dev/input/eventN font face-index [--chat OCC DB [--ime AIK-IME]] [socket] session-id\n",
+		fprintf(stderr, "Usage: %s frame.png font face-index [--chat OCC DB [--ime AIK-IME] [--bridge WATCH]] [--follow] [socket] session-id\n"
+				"       %s --fb /dev/fbN /dev/ttyN /dev/input/eventN font face-index [--chat OCC DB [--ime AIK-IME] [--bridge WATCH]] [socket] session-id\n",
 			argv[0], argv[0]);
 		return 2;
 	}
@@ -708,6 +765,7 @@ restore:
 	}
 	chat_process_close(&view.child);
 	ime_process_close(&view.ime);
+	close_bridge(&view);
 	if (view.input_signal >= 0) {
 		struct signalfd_siginfo pending;
 

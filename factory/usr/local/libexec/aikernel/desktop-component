@@ -1,0 +1,280 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-2.0
+"""W-7 transaction for the opt-in desktop preview. Its files share one directory."""
+
+import fcntl
+import gzip
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import stat
+import sys
+import tarfile
+
+COMPONENT = "aik-desktop"
+FORMAT = "aikernel.desktop-preview.v1"
+PARENT = "usr/local/libexec/aikernel"
+NAMES = ("aik-desktop-graphics", "aik-occ-watch", "aik-ime")
+DESTINATION = f"{PARENT}/desktop"
+REGISTRY = "var/lib/aikernel/components"
+RECEIPT = ".install.json"
+STAGING = ".desktop.installing"
+REMOVING = ".desktop.removing"
+CORE = "usr/local/bin/occ"
+CONSOLE = "usr/local/bin/aik-console"
+LIMIT = 24 * 1024 * 1024
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def digest_text(value):
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value)
+
+
+def manifest(files):
+    return "".join(
+        f"{sha(files[name])}\t0755\troot:root\tf\t/{DESTINATION}/{name}\n"
+        for name in NAMES
+    ).encode()
+
+
+def describe(occ_digest):
+    return {"format": FORMAT, "id": COMPONENT, "arch": "x86_64", "occ_sha256": occ_digest}
+
+
+def read_limit(path):
+    with path.open("rb") as f:
+        return f.read(LIMIT + 1)
+
+
+def read_package(path, expected):
+    require(digest_text(expected), "supply the expected package SHA-256 from a trusted source")
+    archive = read_limit(path)
+    require(len(archive) <= LIMIT and sha(archive) == expected, "package size or SHA-256 mismatch")
+    with gzip.GzipFile(fileobj=io.BytesIO(archive)) as stream:
+        raw = stream.read(LIMIT + 1)
+    require(len(raw) <= LIMIT, "unpacked package is too large")
+    names = {"manifest.tsv", "component.json", *(f"files/{DESTINATION}/{name}" for name in NAMES)}
+    entries = {}
+    with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as tar:
+        for member in tar:
+            require(member.name in names and member.name not in entries and member.isreg(),
+                    "unexpected, duplicate or nonregular component package member")
+            entries[member.name] = tar.extractfile(member).read()
+    require(entries.keys() == names, "package members incomplete")
+    files = {name: entries[f"files/{DESTINATION}/{name}"] for name in NAMES}
+    require(entries["manifest.tsv"] == manifest(files), "component manifest mismatch")
+    meta = json.loads(entries["component.json"])
+    require(isinstance(meta, dict) and digest_text(meta.get("occ_sha256")) and
+            meta == describe(meta["occ_sha256"]) and platform.machine() == meta["arch"],
+            "unsupported component, architecture or dependency")
+    for binary in files.values():
+        require(binary[:6] == b"\x7fELF\x02\x01" and binary[18:20] == b"\x3e\x00",
+                "component payload is not a native x86-64 ELF")
+    return meta, files
+
+
+def directory(path, owner):
+    info = path.lstat()
+    require(stat.S_ISDIR(info.st_mode) and info.st_uid == owner and not info.st_mode & 0o022,
+            f"unsafe component directory: {path}")
+    return path
+
+
+def path_exists(path):
+    return os.path.lexists(path)
+
+
+def directory_chain(root, relative, owner, create=False):
+    path = root
+    for name in relative.split("/"):
+        path = path / name
+        if create and not path_exists(path):
+            try:
+                path.mkdir(mode=0o755)
+                flush_directory(path.parent)
+            except FileExistsError:
+                pass
+        directory(path, owner)
+    return path
+
+
+def regular(path, owner, mode=None):
+    info = path.lstat()
+    require(stat.S_ISREG(info.st_mode) and info.st_uid == owner and not info.st_mode & 0o022 and
+            (mode is None or stat.S_IMODE(info.st_mode) == mode), f"unexpected file or mode: {path}")
+
+
+def flush_directory(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def write_file(path, contents, mode):
+    with path.open("xb") as f:
+        os.fchmod(f.fileno(), mode)
+        f.write(contents)
+        f.flush()
+        os.fsync(f.fileno())
+
+
+def launch_lock(registry, owner):
+    path = registry / "desktop.lock"
+    try:
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_RDONLY | os.O_NOFOLLOW, 0o644)
+    except FileExistsError:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    else:
+        os.fchmod(fd, 0o644)
+        os.fsync(fd)
+        flush_directory(registry)
+    try:
+        info = os.fstat(fd)
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == owner and
+                stat.S_IMODE(info.st_mode) == 0o644, "unsafe desktop lock")
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        raise ValueError("desktop is active or changing; close its workspace and observation connection first")
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def inspect_install(path, owner):
+    directory(path, owner)
+    require({item.name for item in path.iterdir()} == {*NAMES, RECEIPT},
+            "desktop directory has unregistered or missing files")
+    regular(path / RECEIPT, owner, 0o644)
+    receipt = json.loads(read_limit(path / RECEIPT))
+    require(isinstance(receipt, dict) and set(receipt) == {"package_sha256", "metadata", "files"},
+            "invalid desktop receipt")
+    require(digest_text(receipt["package_sha256"]) and isinstance(receipt["files"], dict) and
+            set(receipt["files"]) == set(NAMES), "invalid desktop receipt")
+    metadata = receipt["metadata"]
+    require(isinstance(metadata, dict) and digest_text(metadata.get("occ_sha256")) and
+            metadata == describe(metadata["occ_sha256"]), "invalid desktop receipt")
+    for name in NAMES:
+        regular(path / name, owner, 0o755)
+        require(sha(read_limit(path / name)) == receipt["files"][name], f"desktop file changed: {name}")
+    return receipt
+
+
+def clean_pending(path, owner):
+    if not path_exists(path):
+        return
+    directory(path, owner)
+    require(all(item.name in (*NAMES, RECEIPT) for item in path.iterdir()),
+            f"unexpected files in desktop transaction: {path}")
+    for name in (*NAMES, RECEIPT):
+        if path_exists(path / name):
+            regular(path / name, owner)
+            (path / name).unlink()
+    path.rmdir()
+    flush_directory(path.parent)
+
+
+def check_console(root, owner):
+    directory_chain(root, "usr/local/bin", owner)
+    for name in (CORE, CONSOLE):
+        target = root / name
+        regular(target, owner)
+        require(target.stat().st_mode & 0o111, f"missing executable for text recovery: /{name}")
+
+
+def component_status(root, owner):
+    parent = root / PARENT
+    installed = root / DESTINATION
+    if path_exists(parent):
+        directory_chain(root, PARENT, owner)
+    state = {"id": COMPONENT, "installed": False,
+             "pending_cleanup": any(path_exists(parent / name) for name in (STAGING, REMOVING))}
+    if path_exists(installed):
+        state.update(installed=True, **inspect_install(installed, owner))
+    print(json.dumps(state, sort_keys=True))
+
+
+def change(root, owner, args):
+    install = args[0] == "install"
+    if install:
+        require(len(args) == 4 and args[1] == COMPONENT,
+                "usage: aik-upgrade install userland --component aik-desktop PACKAGE SHA256")
+        metadata, files = read_package(Path(args[2]), args[3])
+        check_console(root, owner)
+        require(sha(read_limit(root / CORE)) == metadata["occ_sha256"],
+                "installed occ does not match this desktop preview build")
+    else:
+        require(args == ["uninstall", COMPONENT], "usage: aik-upgrade uninstall component aik-desktop")
+        if not path_exists(root / PARENT):
+            component_status(root, owner)
+            return
+    registry = directory_chain(root, REGISTRY, owner, create=True)
+    with os.fdopen(launch_lock(registry, owner), "rb"):
+        parent = directory_chain(root, PARENT, owner, create=install)
+        ready, stage, removed = (parent / name for name in ("desktop", STAGING, REMOVING))
+        clean_pending(stage, owner)
+        clean_pending(removed, owner)
+        if install:
+            require(not path_exists(ready), "desktop already installed; uninstall before replacing its preview")
+            stage.mkdir(mode=0o755)
+            try:
+                for name in NAMES:
+                    write_file(stage / name, files[name], 0o755)
+                receipt = {"metadata": metadata, "package_sha256": args[3],
+                           "files": {name: sha(files[name]) for name in NAMES}}
+                write_file(stage / RECEIPT, json.dumps(receipt, sort_keys=True).encode() + b"\n", 0o644)
+                inspect_install(stage, owner)
+                flush_directory(stage)
+                stage.rename(ready)
+                flush_directory(parent)
+            finally:
+                clean_pending(stage, owner)
+            component_status(root, owner)
+        else:
+            if not path_exists(ready):
+                component_status(root, owner)
+                return
+            check_console(root, owner)
+            inspect_install(ready, owner)
+            ready.rename(removed)
+            flush_directory(parent)
+            clean_pending(removed, owner)
+            component_status(root, owner)
+
+
+def main(args):
+    root_arg = os.environ.get("AIK_UPGRADE_ROOT", "/")
+    root = Path(root_arg)
+    require(root.is_absolute() and root.resolve(strict=True) == root, "invalid component root")
+    owner = root.stat().st_uid
+    directory(root, owner)
+    require(root != Path("/") or owner == 0, "invalid system component root owner")
+    if args == ["status"]:
+        component_status(root, owner)
+    else:
+        require(args and args[0] in ("install", "uninstall"), "unsupported component command")
+        require(os.geteuid() == owner, "component changes require the system administrator")
+        change(root, owner, args)
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except (OSError, ValueError, RuntimeError, tarfile.TarError, EOFError) as error:
+        print(f"aik-desktop: {error}", file=sys.stderr)
+        sys.exit(1)

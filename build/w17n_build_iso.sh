@@ -97,6 +97,9 @@ tar -xOf "$TAR" ./etc/aikernel/models.d/cloud.toml | \
 [ "$(tmd5 ./usr/local/sbin/aik-upgrade)" = \
   "$(md5sum "$REPO/factory/usr/local/sbin/aik-upgrade" | cut -d" " -f1)" ] || {
     echo "aik-upgrade in tar != factory tree"; exit 1; }
+[ "$(tmd5 ./usr/local/libexec/aikernel/desktop-component)" = \
+  "$(md5sum "$REPO/factory/usr/local/libexec/aikernel/desktop-component" | cut -d" " -f1)" ] || {
+    echo "desktop component installer in tar != factory tree"; exit 1; }
 [ "$(tmd5 ./usr/local/sbin/aik-reset)" = \
   "$(md5sum "$REPO/factory/usr/local/sbin/aik-reset" | cut -d" " -f1)" ] || {
     echo "aik-reset in tar != factory tree"; exit 1; }
@@ -150,6 +153,8 @@ echo "p55+o8+p56 anchors ok"
 TAR_DENY=(
     '^\./opt/w7s(/|$)'
     '^\./opt/aikdesktop/aik-desktop\.service$'
+    '^\./usr/local/libexec/aikernel/(desktop|\.desktop\.(installing|removing))(/|$)'
+    '^\./var/lib/aikernel/components/desktop\.lock$'
     '^\./usr/local/bin/[^/]*\.pre-[^/]*$'
     '\.(bak|old|orig|rej|dpkg-old|dpkg-dist|ucf-old|swp|tmp)$'
     '/[^/]*~$'
