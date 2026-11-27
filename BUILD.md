@@ -156,6 +156,12 @@ aik-desktop-graphics --fb /dev/fb0 /dev/tty1 /dev/input/eventN FONT FACE_INDEX S
 选择本席位实际的相对鼠标设备。可点击任务、通知、设置、历史按钮或退出。键盘输入后按回车，
 `j` / `k` 选择任务，`c` 切换任务与原会话，`s` 打开或收起设置，`n` 查看任务变更通知，
 `p` / `r` 访更早记录或刷新，`q` 退出。
+可选纯文字对话预览在字体索引后追加 `--chat /absolute/occ /absolute/sessions.db`。
+会话库须与只读桥打开的库一致。按 I 或点输入框进入编辑，Enter 发送，Esc 结束编辑，Ctrl+U 清空。
+流式回复可按 X 或点「停止」，收口后按原会话重读历史。此入口使用现有模型配置，中文字符可经
+UTF-8 输入路径发送。中文输入法候选、工具审批和正式席位仍需后续验收。
+`make -C agent/ai/desktop_b BUILD_DIR=/tmp/aik-graphics-build test-chat` 使用本地模拟模型和临时会话库。
+
 取得首个历史响应后才将当前终端切到图形模式。切换虚拟终端时暂停绘制，切回重绘。正常退出及 Ctrl+C 还原
 文字模式。正式登录席位的设备授权、强制终止恢复及 142 台架仍按 DSK-05/08 和 DSK-06 验收。
 

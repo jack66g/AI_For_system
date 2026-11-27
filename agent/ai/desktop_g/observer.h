@@ -6,6 +6,7 @@
 
 enum dsk_view_update {
 	DSK_VIEW_SESSION,
+	DSK_VIEW_SOURCE,
 	DSK_VIEW_OVERVIEW,
 	DSK_VIEW_SWITCH_FAILED,
 	DSK_VIEW_TASKS,
@@ -24,9 +25,11 @@ enum dsk_control {
 	DSK_CONTROL_REFRESH,
 	DSK_CONTROL_QUIT,
 	DSK_CONTROL_SWITCH,
+	DSK_CONTROL_SEND,
+	DSK_CONTROL_STOP,
 };
 
-#define DSK_CONTROL_LIMIT 3
+#define DSK_CONTROL_LIMIT 4
 
 /* A borrowed, validated snapshot or change, valid until update returns. */
 struct dsk_observer {
@@ -37,6 +40,8 @@ struct dsk_observer {
 	/* Called only in response to an explicit SWITCH action. */
 	const char *(*next_session)(void *context);
 	enum dsk_control (*key)(void *context, int command);
+	/* Optional byte input from a frontend-managed terminal. */
+	enum dsk_control (*input)(void *context, const unsigned char *bytes, size_t size);
 	int control_fds[DSK_CONTROL_LIMIT];
 	size_t control_count;
 	enum dsk_control (*control)(void *context, size_t source);

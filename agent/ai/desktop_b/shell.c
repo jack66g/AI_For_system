@@ -6,10 +6,14 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <inttypes.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/signalfd.h>
 #include <sys/stat.h>
+#include <termios.h>
 #include <sys/timerfd.h>
 #include <unistd.h>
 
@@ -18,7 +22,14 @@ struct stage {
 	const char *output;
 	struct fb_seat *seat;
 	int timer_fd;
-	size_t timer_source;
+	size_t timer_source, chat_source, signal_source;
+	struct dsk_observer *observer;
+	const char *occ, *database;
+	char source[DSK_TASK_DB_ID_CAPACITY];
+	struct chat_process child;
+	struct termios terminal;
+	sigset_t original_mask;
+	int terminal_saved, input_signal;
 	struct workspace workspace;
 };
 
@@ -158,6 +169,18 @@ static void update_task(struct workspace *v, const aik_json *message, int recent
 		workspace_record(v, v->sid, v->title, row);
 }
 
+static int database_matches(const char *path, const char *expected)
+{
+	struct stat info;
+	char id[48];
+
+	if (!path || !expected[0] || lstat(path, &info) || !S_ISREG(info.st_mode) ||
+	    info.st_uid != getuid())
+		return 0;
+	snprintf(id, sizeof(id), "%jx:%jx", (uintmax_t)info.st_dev, (uintmax_t)info.st_ino);
+	return !strcmp(id, expected);
+}
+
 static int update(void *context, enum dsk_view_update kind, const aik_json *data,
 		  int earlier)
 {
@@ -177,6 +200,8 @@ static int update(void *context, enum dsk_view_update kind, const aik_json *data
 			snprintf(v->sid, sizeof(v->sid), "%s", sid);
 		}
 		v->wanted_sid[0] = '\0';
+		v->chat.source = 0;
+		view->source[0] = 0;
 
 		snprintf(v->title, sizeof(v->title), "%s", title[0] ? title : "未命名会话");
 		snprintf(v->status, sizeof(v->status), "%s", field(data, "status"));
@@ -187,6 +212,12 @@ static int update(void *context, enum dsk_view_update kind, const aik_json *data
 		workspace_sample(v);
 		break;
 	}
+	case DSK_VIEW_SOURCE:
+		snprintf(view->source, sizeof(view->source), "%s", field(data, "task_db_id"));
+		v->chat.source = database_matches(view->database, view->source);
+		if (v->chat.source)
+			puts("Chat source ready.");
+		break;
 	case DSK_VIEW_OVERVIEW:
 		update_overview(v, data);
 		return redraw(view, "Workspace overview updated.");
@@ -239,6 +270,7 @@ static int update(void *context, enum dsk_view_update kind, const aik_json *data
 		if (!v->connected)
 			return 0;
 		v->connected = 0;
+		v->chat.source = 0;
 		break;
 	}
 	return redraw(view, "Graphical frame ready.");
@@ -246,9 +278,86 @@ static int update(void *context, enum dsk_view_update kind, const aik_json *data
 
 static enum dsk_control repaint(struct stage *v, enum dsk_control command)
 {
+	struct composer *chat = &v->workspace.chat;
+
 	if (command == DSK_CONTROL_QUIT)
 		return command;
+	if (command == DSK_CONTROL_SEND) {
+		if (!database_matches(v->database, v->source)) {
+			chat->source = 0;
+			strcpy(chat->notice, "会话库已变化，请重新打开工作台。");
+		} else if (chat_process_start(&v->child, v->occ, v->database, v->workspace.sid,
+					      v->source, chat->draft)) {
+			strcpy(chat->notice, "无法启动对话进程。草稿已保留。");
+		} else {
+			v->observer->control_fds[v->chat_source] = v->child.fd;
+			chat->sending = 1;
+			chat->editing = 0;
+			chat->notice[0] = chat->live[0] = 0;
+			puts("Chat turn submitted.");
+		}
+		command = DSK_CONTROL_NONE;
+	} else if (command == DSK_CONTROL_STOP) {
+		chat_process_stop(&v->child);
+		strcpy(chat->notice, "正在停止回复…");
+		puts("Chat stop requested.");
+		command = DSK_CONTROL_NONE;
+	}
 	return redraw(v, "Graphical frame ready.") ? DSK_CONTROL_ERROR : command;
+}
+
+static enum dsk_control chat_update(struct stage *v)
+{
+	struct composer *chat = &v->workspace.chat;
+	enum chat_result result = chat_process_update(&v->child);
+	const char *message;
+
+	v->observer->control_fds[v->chat_source] = v->child.fd;
+	if (result == CHAT_ACTIVE) {
+		int changed = strcmp(chat->live, v->child.live);
+
+		if (changed) {
+			int first = !chat->live[0] && v->child.live[0];
+
+			strcpy(chat->live, v->child.live);
+			if (redraw(v, first ? "Chat reply streaming." : NULL))
+				return DSK_CONTROL_ERROR;
+		}
+		return DSK_CONTROL_NONE;
+	}
+	chat->sending = 0;
+	chat->live[0] = 0;
+	switch (result) {
+	case CHAT_COMPLETE:
+		message = "回复已保存到当前会话。";
+		break;
+	case CHAT_STOPPED:
+		message = "已停止本轮。已提交的输入保留在历史中。";
+		break;
+	case CHAT_NO_MODEL:
+		message = "需要先在文字控制台配置模型。草稿已保留。";
+		break;
+	case CHAT_SESSION_BUSY:
+		message = "会话有进行中或待处理的轮次。草稿已保留。";
+		break;
+	case CHAT_SOURCE_CHANGED:
+		chat->source = 0;
+		message = "会话库不可用。草稿已保留。";
+		break;
+	default:
+		message = "本轮未完成，已请求刷新历史。";
+		break;
+	}
+	int refresh = result == CHAT_COMPLETE || result == CHAT_STOPPED || result == CHAT_FAILED;
+
+	if (refresh) {
+		chat->draft[0] = 0;
+		chat->length = 0;
+	}
+	snprintf(chat->notice, sizeof(chat->notice), "%s", message);
+	if (redraw(v, result == CHAT_COMPLETE ? "Chat turn saved." : "Chat turn ended."))
+		return DSK_CONTROL_ERROR;
+	return refresh ? DSK_CONTROL_REFRESH : DSK_CONTROL_NONE;
 }
 
 static const char *next_session(void *context)
@@ -267,6 +376,54 @@ static enum dsk_control keyboard(void *context, int command)
 	return repaint(v, workspace_key(&v->workspace, command));
 }
 
+static enum dsk_control byte_input(void *context, const unsigned char *bytes, size_t size)
+{
+	struct stage *v = context;
+	enum dsk_control action = DSK_CONTROL_NONE;
+
+	for (size_t i = 0; i < size && action == DSK_CONTROL_NONE; ++i)
+		action = workspace_input(&v->workspace, bytes[i]);
+	return repaint(v, action);
+}
+
+static int prepare_input(struct stage *v, struct dsk_observer *observer)
+{
+	if (!v->seat) {
+		sigset_t watch;
+
+		sigemptyset(&watch);
+		sigaddset(&watch, SIGINT);
+		sigaddset(&watch, SIGTERM);
+		if (sigprocmask(SIG_BLOCK, &watch, &v->original_mask))
+			return -1;
+		v->input_signal = signalfd(-1, &watch, SFD_CLOEXEC | SFD_NONBLOCK);
+		if (v->input_signal < 0) {
+			sigprocmask(SIG_SETMASK, &v->original_mask, NULL);
+			return -1;
+		}
+		v->signal_source = observer->control_count;
+		observer->control_fds[observer->control_count++] = v->input_signal;
+	}
+	if (isatty(STDIN_FILENO)) {
+		struct termios input;
+
+		if (tcgetattr(STDIN_FILENO, &v->terminal))
+			return -1;
+		input = v->terminal;
+		input.c_lflag &= ~(ICANON | ECHO | IEXTEN);
+		input.c_iflag &= ~(IXON | IXOFF);
+		input.c_cc[VMIN] = 1;
+		input.c_cc[VTIME] = 0;
+		if (tcsetattr(STDIN_FILENO, TCSANOW, &input))
+			return -1;
+		v->terminal_saved = 1;
+	}
+	v->chat_source = observer->control_count;
+	observer->control_fds[observer->control_count++] = -1;
+	observer->input = byte_input;
+	return 0;
+}
+
 static enum dsk_control sample_timer(struct stage *v)
 {
 	uint64_t expired;
@@ -277,6 +434,12 @@ static enum dsk_control sample_timer(struct stage *v)
 	if (bytes != sizeof(expired))
 		return DSK_CONTROL_ERROR;
 	workspace_sample(&v->workspace);
+	if (v->child.pid > 0 && v->child.fd < 0) {
+		enum dsk_control action = chat_update(v);
+
+		if (action != DSK_CONTROL_NONE)
+			return action;
+	}
 	return redraw(v, NULL) ? DSK_CONTROL_ERROR : DSK_CONTROL_NONE;
 }
 
@@ -302,6 +465,10 @@ static enum dsk_control control(void *context, size_t source)
 	struct stage *v = context;
 	int x, y;
 
+	if (v->input_signal >= 0 && source == v->signal_source)
+		return DSK_CONTROL_QUIT;
+	if (v->workspace.chat.enabled && source == v->chat_source)
+		return chat_update(v);
 	if (v->timer_fd >= 0 && source == v->timer_source)
 		return sample_timer(v);
 	enum seat_event event = source == 0 ? fb_seat_signal(v->seat) : fb_seat_mouse(v->seat);
@@ -323,7 +490,9 @@ static enum dsk_control control(void *context, size_t source)
 
 int main(int argc, char **argv)
 {
-	struct stage view = { .timer_fd = -1 };
+	struct stage view = {
+		.timer_fd = -1, .input_signal = -1, .child = { .fd = -1, .pid = -1 },
+	};
 	struct fb_seat seat;
 	struct dsk_observer observer = {
 		.context = &view, .update = update, .history_limit = PAGE_SIZE,
@@ -336,9 +505,18 @@ int main(int argc, char **argv)
 	long face;
 	int rc = 1;
 
+	view.observer = &observer;
+	if (argc > first && !strcmp(argv[first], "--chat")) {
+		if (argc <= first + 3 || argv[first + 1][0] != '/' || argv[first + 2][0] != '/')
+			return 2;
+		view.occ = argv[first + 1];
+		view.database = argv[first + 2];
+		view.workspace.chat.enabled = 1;
+		first += 3;
+	}
 	if (argc <= first || (hardware && !strcmp(argv[first], "--follow"))) {
-		fprintf(stderr, "Usage: %s frame.png font face-index [--follow] [socket] session-id\n"
-				"       %s --fb /dev/fbN /dev/ttyN /dev/input/eventN font face-index [socket] session-id\n",
+		fprintf(stderr, "Usage: %s frame.png font face-index [--chat OCC DB] [--follow] [socket] session-id\n"
+				"       %s --fb /dev/fbN /dev/ttyN /dev/input/eventN font face-index [--chat OCC DB] [socket] session-id\n",
 			argv[0], argv[0]);
 		return 2;
 	}
@@ -381,13 +559,28 @@ int main(int argc, char **argv)
 		goto restore;
 	}
 	enable_system_refresh(&view, &observer);
+	if (view.workspace.chat.enabled && (view.timer_fd < 0 || prepare_input(&view, &observer))) {
+		fputs("Unable to prepare the conversation input.\n", stderr);
+		goto restore;
+	}
 	rc = dsk_preview_run(argc, argv, first, &observer);
 restore:
+	if (view.terminal_saved && tcsetattr(STDIN_FILENO, TCSANOW, &view.terminal))
+		rc = 1;
 	if (view.timer_fd >= 0)
 		close(view.timer_fd);
 	if (hardware && fb_seat_close(&seat)) {
 		fputs("Could not fully restore the text console.\n", stderr);
 		rc = 1;
+	}
+	chat_process_close(&view.child);
+	if (view.input_signal >= 0) {
+		struct signalfd_siginfo pending;
+
+		while (read(view.input_signal, &pending, sizeof(pending)) == sizeof(pending))
+			;
+		close(view.input_signal);
+		sigprocmask(SIG_SETMASK, &view.original_mask, NULL);
 	}
 	surface_close(&view.surface);
 	return rc;

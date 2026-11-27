@@ -48,6 +48,8 @@ struct occ_orch;			/* 前向（occ_core/orch.h；opts.orch） */
 #define OCC_LOOP_ETOOLS (-3)		/* 保留（a3 语义位）；b1 起工具
 					 * 调用为期望路径，环不再返回 */
 
+#define OCC_LOOP_EBUSY (-4)		/* 会话正在被另一轮驱动 */
+
 /* 可注入传输（默认 occ_llm_call；单测注入 fixture 回放伪传输） */
 typedef int (*occ_llm_call_fn)(const occ_provider *p, const occ_llm_req *req,
 			       occ_event_cb cb, void *ud, char **err_out);
@@ -111,6 +113,7 @@ typedef struct occ_loop_opts {
 	struct occ_w2_gate *w2;		/* O-9（UX-O §2）：W2 确认门
 					 * （NULL=旧行为）；透传
 					 * occ_tool_ctx.w2 */
+	int text_only;			/* 仅此入口拒绝工具、恢复待执行工具和外部绑定 */
 } occ_loop_opts;
 
 typedef struct occ_loop_result {

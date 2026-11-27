@@ -23,14 +23,18 @@
  * 有意差异（PLAN §6 在案）：opencode 每 tool-call 并发 fiber → occ
  * 顺序执行+每工具超时（终端场景收益低、可审计性高）。
  */
-#define _POSIX_C_SOURCE 200809L
+#define _GNU_SOURCE
 #include "occ_loop.h"
 
+#include <errno.h>
+#include <fcntl.h>
+#include <stdint.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "occ_revert.h"
@@ -825,6 +829,45 @@ static void pend_free(occ_toolcall_part *p, size_t n)
 	free(p);
 }
 
+/* Guard a session across frontends. The zero-length sidecar keeps these
+ * byte-range locks separate from SQLite's locks on the database itself. */
+static int turn_lock(occ_db *db, const char *sid)
+{
+	char *canonical = realpath(occ_db_path(db), NULL);
+	char *sidecar = NULL;
+	struct stat info;
+	uint64_t hash = UINT64_C(14695981039346656037);
+	int fd = -1;
+
+	if (!canonical || asprintf(&sidecar, "%s.turn-lock", canonical) < 0)
+		goto done;
+	fd = open(sidecar, O_RDWR | O_CLOEXEC | O_CREAT | O_NOFOLLOW | O_NONBLOCK, 0600);
+	if (fd < 0)
+		goto done;
+	if (fstat(fd, &info) || !S_ISREG(info.st_mode) || info.st_uid != geteuid()) {
+		close(fd);
+		fd = -1;
+		goto done;
+	}
+	for (const unsigned char *ch = (const unsigned char *)sid; *ch; ++ch)
+		hash = (hash ^ *ch) * UINT64_C(1099511628211);
+	struct flock lock = {
+		.l_type = F_WRLCK, .l_whence = SEEK_SET,
+		.l_start = (off_t)(hash & UINT64_C(0xffffffffffff)), .l_len = 1,
+	};
+
+	if (fcntl(fd, F_OFD_SETLK, &lock)) {
+		int busy = errno == EACCES || errno == EAGAIN;
+
+		close(fd);
+		fd = busy ? -2 : -1;
+	}
+done:
+	free(sidecar);
+	free(canonical);
+	return fd;
+}
+
 int occ_loop_run(occ_db *db, const occ_provider *p, const char *session_id,
 		 const occ_loop_opts *opts, occ_loop_result *res,
 		 char *err, size_t errlen)
@@ -842,7 +885,7 @@ int occ_loop_run(occ_db *db, const occ_provider *p, const char *session_id,
 	char mid[OCC_ID_LEN];
 	char dbuf_err[160];
 	int steps = 0, len_conts = 0, total_calls = 0;
-	int rc = OCC_LOOP_OK;
+	int rc = OCC_LOOP_OK, lock = -1;
 	int replayed = 0;
 	int interrupted = 0;			/* b2：SIGINT 安全点停 */
 	size_t i;
@@ -868,8 +911,8 @@ int occ_loop_run(occ_db *db, const occ_provider *p, const char *session_id,
 		memset(&def_opts, 0, sizeof(def_opts));
 		opts = &def_opts;
 	}
-	bind = occ_bind_active(opts);		/* T9d 外部绑定总闸 */
-	tdefs = occ_tool_defs(&ntools);
+	bind = !opts->text_only && occ_bind_active(opts);
+	tdefs = opts->text_only ? NULL : occ_tool_defs(&ntools);
 
 	/* 1) 会话：新建或续接 */
 	if (!session_id) {
@@ -888,6 +931,34 @@ int occ_loop_run(occ_db *db, const occ_provider *p, const char *session_id,
 			goto out;
 		}
 		snprintf(sess.id, sizeof(sess.id), "%s", session_id);
+	}
+
+	lock = turn_lock(db, sess.id);
+	if (lock < 0) {
+		set_err(err, errlen, lock == -2 ? "Session already has a turn" : "Could not lock session");
+		rc = lock == -2 ? OCC_LOOP_EBUSY : OCC_LOOP_EARGS;
+		goto out;
+	}
+	if (opts->text_only) {
+		occ_toolcall_part *pending = NULL;
+		size_t count = 0;
+
+		if (occ_session_get(db, sess.id, &sess, err, errlen) != 1 ||
+		    !strcmp(sess.status, OCC_ST_RUNNING) || !strcmp(sess.status, OCC_ST_ARCHIVED)) {
+			set_err(err, errlen, "Session is not ready for a new text turn");
+			rc = OCC_LOOP_EBUSY;
+			goto out;
+		}
+		if (occ_msg_pending_calls(db, sess.id, &pending, &count, NULL, 0, err, errlen) < 0) {
+			rc = OCC_LOOP_EARGS;
+			goto out;
+		}
+		pend_free(pending, count);
+		if (count) {
+			set_err(err, errlen, "Finish pending tool calls in the console first");
+			rc = OCC_LOOP_EBUSY;
+			goto out;
+		}
 	}
 
 	/* b2：工具工作目录落库（undo 相对路径解析与执行时同口径） */
@@ -1117,6 +1188,12 @@ int occ_loop_run(occ_db *db, const occ_provider *p, const char *session_id,
 			goto out;
 		}
 		if (npend > 0) {
+			if (opts->text_only) {
+				pend_free(pend, npend);
+				set_err(err, errlen, "Pending tools require the console");
+				rc = OCC_LOOP_EARGS;
+				goto out;
+			}
 			/* 轮 B：执行未应答调用（新落库或崩溃残留；b2 中断
 			 * 安全点与合成闭合在 exec_pending 内） */
 			total_calls += (int)exec_pending(db, sess.id, pend,
@@ -1229,6 +1306,8 @@ int occ_loop_run(occ_db *db, const occ_provider *p, const char *session_id,
 
 					/* 重置收集器后 direct 重试
 					 *（occ_smoke 先例） */
+					if (opts->text_only)
+						sink_emit(opts, OCC_SINK_RESET, NULL, 0, NULL, 0);
 					free(llm_err);
 					llm_err = NULL;
 					ev_ctx_reset_keep_opts(&ctx);
@@ -1257,6 +1336,10 @@ int occ_loop_run(occ_db *db, const occ_provider *p, const char *session_id,
 		}
 		free(llm_err);
 		llm_err = NULL;
+		if (opts->text_only && ctx.ncalls) {
+			snprintf(ctx.last_error, sizeof(ctx.last_error), "Model returned an unrequested tool call");
+			goto llm_fail;
+		}
 
 		/* assistant 落库（携带 toolCall → interim=1，status=running）*/
 		{
@@ -1483,5 +1566,7 @@ out:
 	ev_ctx_free(&ctx);
 	free(llm_err);
 	free(mem_blk);
+	if (lock >= 0)
+		close(lock);
 	return rc;
 }

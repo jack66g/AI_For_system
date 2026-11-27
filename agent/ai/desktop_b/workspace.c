@@ -7,6 +7,7 @@
 #include <string.h>
 #include <sys/statvfs.h>
 #include <time.h>
+#include <wchar.h>
 
 enum {
 	PAPER = 0xf2efe8, PANEL = 0xfffdf7, INK = 0x1f302a, MUTED = 0x4f6259,
@@ -272,7 +273,8 @@ static void header(struct workspace *w, struct surface *s)
 		state = "目标会话不可用，已保留原会话";
 	else if (w->feedback == WORK_TASK_MISSING)
 		state = "关联任务已离开近期窗口";
-	snprintf(subtitle, sizeof(subtitle), "%s  ·  %s  ·  只读", w->title, state);
+	snprintf(subtitle, sizeof(subtitle), "%s  ·  %s  ·  %s", w->title, state,
+		 w->chat.source ? "对话预览" : "只读");
 	task_counts(w->tasks, w->task_count, &running, &waiting);
 	for (size_t i = 0; i < w->session_count; ++i) {
 		const struct workspace_session *session = &w->sessions[i];
@@ -325,11 +327,13 @@ static void rail(struct workspace *w, struct surface *s)
 	memory(s, x, 429, width);
 	paint_box(s, x, 512, width, 1, 0, LINE);
 	paint_label(s, x, 531, width, 23, 1, INK, "模型连接");
-	paint_label(s, x, 572, width, 18, 1, MUTED, "配置状态待接入");
+	paint_label(s, x, 572, width, 18, 1, MUTED,
+		    w->chat.source ? "沿用文字控制台配置" : "配置状态待接入");
 	button(w, s, x, 610, 134, "打开设置", WORK_SETTINGS, 0);
 	paint_box(s, x, 675, width, 1, 0, LINE);
 	paint_label(s, x, 695, width, 23, 1, INK, "会话状态");
 	paint_label(s, x, 737, width, 18, 1, w->connected ? TEAL : MUTED,
+	      w->chat.sending ? "对话回复中" :
 	      w->connected ? state_text(w->status) : "连接已断开");
 	paint_label(s, x, 771, width, 16, 2, MUTED, "任务和历史来自当前会话。");
 }
@@ -389,9 +393,48 @@ static void task_queue(struct workspace *w, struct surface *s)
 	button(w, s, LEFT + INSET, action_y, 187, "查看原会话 C", WORK_HISTORY, 0);
 }
 
+static int can_edit(const struct workspace *w)
+{
+	return w->chat.enabled && w->chat.source && w->connected && w->history_ready &&
+	       !w->chat.sending && !w->history_unavailable;
+}
+
+static void composer(struct workspace *w, struct surface *s)
+{
+	struct composer *chat = &w->chat;
+	int enabled = can_edit(w);
+	const char *placeholder = enabled ? "输入消息，Enter 发送" : "等待同一会话库的连接";
+	const char *notice = chat->notice;
+
+	if (chat->sending) {
+		paint_box(s, 50, 477, 838, 192, 8, FOCUS);
+		paint_label(s, 65, 488, 790, 19, 1, TEAL, "你  ·  本轮输入");
+		paint_label(s, 65, 516, 797, 17, 1, INK, chat->draft);
+		paint_label(s, 65, 546, 790, 19, 1, TEAL, "AI  ·  正在回复");
+		paint_label(s, 65, 577, 797, 19, 3, INK, chat->live[0] ? chat->live : "等待回复…");
+	} else if (chat->full) {
+		notice = "草稿已达 4 KiB，请删减后发送。";
+	} else if (chat->editing && !notice[0]) {
+		notice = "Enter 发送  ·  Esc 结束编辑  ·  Ctrl+U 清空";
+	}
+	paint_label(s, 51, 675, 820, 17, 1, MUTED, notice);
+	paint_box(s, 50, 707, 674, 66, 7, chat->editing ? FOCUS : SOFT);
+	if (chat->editing)
+		paint_box(s, 51, 710, 3, 60, 0, TEAL);
+	paint_label(s, 63, 719, 648, 19, 2, chat->draft[0] ? INK : MUTED,
+		    chat->sending ? "本轮输入已提交" : chat->draft[0] ? chat->draft : placeholder);
+	if (enabled)
+		target(w, 50, 707, 674, 66, WORK_EDIT, 0);
+	button(w, s, 744, 715, 141, chat->sending ? "停止 X" : "发送",
+	       chat->sending ? WORK_STOP : WORK_SEND,
+	       chat->sending || (enabled && chat->length && !chat->full) ? 1 : -1);
+}
+
 static void history(struct workspace *w, struct surface *s)
 {
 	char count[72];
+	size_t begin = w->chat.sending && w->message_count > 2 ? w->message_count - 2 : 0;
+	int stride = w->chat.enabled ? 96 : 122;
 
 	paint_box(s, LEFT, TOP, LEFT_W, CONTENT_H, 12, PANEL);
 	paint_label(s, LEFT + INSET, 207, 249, 24, 1, INK, "会话记录");
@@ -407,18 +450,21 @@ static void history(struct workspace *w, struct surface *s)
 		paint_label(s, LEFT + INSET, 279, 777, 18, 1, MUTED,
 		      w->history_ready ? "此会话暂无可见消息。" : "正在读取会话历史。");
 
-	for (size_t i = 0; i < w->message_count; ++i) {
+	for (size_t i = begin; i < w->message_count; ++i) {
 		const struct message_row *row = &w->messages[i];
-		int y = 267 + (int)i * 122;
+		int y = 267 + (int)(i - begin) * stride;
 
-		paint_box(s, LEFT + INSET, y, LEFT_W - 2 * INSET, 104, 8, row->assistant ? SOFT : FOCUS);
+		paint_box(s, LEFT + INSET, y, LEFT_W - 2 * INSET, stride - 8, 8, row->assistant ? SOFT : FOCUS);
 		paint_label(s, LEFT + INSET + 12, y + 13, 46, 18, 1, TEAL, row->assistant ? "AI" : "你");
-		paint_label(s, LEFT + INSET + 62, y + 13, 758, 22, 3, INK, row->body[0] ? row->body : "无正文");
+		paint_label(s, LEFT + INSET + 62, y + 13, 758, 22, w->chat.enabled ? 2 : 3, INK,
+			    row->body[0] ? row->body : "无正文");
 	}
+	if (w->chat.enabled)
+		composer(w, s);
 	button(w, s, LEFT + INSET, 790, 140, "回到任务 C", WORK_HISTORY, 0);
-	button(w, s, 204, 790, 142, "更早记录 P", WORK_OLDER, w->more && w->connected ? 0 : -1);
+	button(w, s, 204, 790, 142, "更早记录 P", WORK_OLDER, w->more && w->connected && !w->chat.sending ? 0 : -1);
 	button(w, s, 358, 790, 110, "刷新 R", WORK_REFRESH,
-	       w->connected && !w->history_unavailable ? 0 : -1);
+	       w->connected && !w->history_unavailable && !w->chat.sending ? 0 : -1);
 	if (w->excerpt)
 		paint_label(s, 687, 800, 187, 16, 1, MUTED, "长消息显示预览");
 }
@@ -527,6 +573,12 @@ static enum dsk_control switch_session(struct workspace *w, const char *sid,
 {
 	if (!w->connected || !dsk_wire_session_id(sid))
 		return DSK_CONTROL_NONE;
+	if (strcmp(sid, w->sid) && (w->chat.length || w->chat.sending)) {
+		strcpy(w->chat.notice, "请先完成当前回复，或清空草稿后再切换会话。");
+		w->panel = WORKSPACE_MAIN;
+		w->history_open = 1;
+		return DSK_CONTROL_NONE;
+	}
 	w->feedback = WORK_FEEDBACK_NONE;
 	if (!strcmp(sid, w->sid)) {
 		w->panel = WORKSPACE_MAIN;
@@ -548,7 +600,26 @@ static enum dsk_control switch_session(struct workspace *w, const char *sid,
 
 static enum dsk_control apply(struct workspace *w, enum workspace_action action, size_t index)
 {
+	if (action != WORK_EDIT && action != WORK_SEND)
+		w->chat.editing = 0;
 	switch (action) {
+	case WORK_EDIT:
+		if (can_edit(w)) {
+			w->panel = WORKSPACE_MAIN;
+			w->history_open = 1;
+			w->chat.editing = 1;
+			w->chat.notice[0] = 0;
+		}
+		break;
+	case WORK_SEND:
+		if (can_edit(w) && !w->chat.full && w->chat.length &&
+		    strspn(w->chat.draft, " ") != w->chat.length)
+			return DSK_CONTROL_SEND;
+		break;
+	case WORK_STOP:
+		if (w->chat.sending)
+			return DSK_CONTROL_STOP;
+		break;
 	case WORK_SETTINGS:
 		w->panel = w->panel == WORKSPACE_SETTINGS ? WORKSPACE_MAIN : WORKSPACE_SETTINGS;
 		if (w->panel == WORKSPACE_SETTINGS)
@@ -566,6 +637,8 @@ static enum dsk_control apply(struct workspace *w, enum workspace_action action,
 		break;
 	case WORK_OLDER:
 	case WORK_REFRESH:
+		if (w->chat.sending)
+			break;
 		w->panel = WORKSPACE_MAIN;
 		w->history_open = 1;
 		if (w->connected && !w->history_unavailable &&
@@ -623,6 +696,8 @@ enum dsk_control workspace_key(struct workspace *w, int command)
 			return apply(w, WORK_SESSION, index);
 	}
 	switch (command) {
+	case 'i': return apply(w, WORK_EDIT, 0);
+	case 'x': return apply(w, WORK_STOP, 0);
 	case 'v': return apply(w, WORK_SESSIONS, 0);
 	case 'c': return apply(w, WORK_HISTORY, 0);
 	case 's': return apply(w, WORK_SETTINGS, 0);
@@ -637,6 +712,84 @@ enum dsk_control workspace_key(struct workspace *w, int command)
 	case 'k':
 		if (w->panel == WORKSPACE_MAIN && !w->history_open && pick)
 			seek_task(w, pick - 1);
+		break;
+	}
+	return DSK_CONTROL_NONE;
+}
+
+static void append_input(struct composer *chat, unsigned char value)
+{
+	wchar_t point;
+	mbstate_t state = {0};
+
+	if (chat->pending && (value & 0xc0) != 0x80)
+		chat->pending = 0;
+	chat->utf8[chat->pending++] = value;
+	size_t decoded = mbrtowc(&point, (const char *)chat->utf8, chat->pending, &state);
+
+	if (decoded == (size_t)-2 && chat->pending < sizeof(chat->utf8))
+		return;
+	if (decoded == chat->pending && point >= L' ' && point <= 0x10ffff &&
+	    !(point >= 0x7f && point <= 0x9f) && !(point >= 0xd800 && point <= 0xdfff)) {
+		if (chat->length + decoded <= AIK_CHAT_PROMPT_BYTES) {
+			memcpy(chat->draft + chat->length, chat->utf8, decoded);
+			chat->length += decoded;
+			chat->draft[chat->length] = 0;
+			chat->notice[0] = 0;
+		} else {
+			chat->full = 1;
+		}
+	}
+	chat->pending = 0;
+}
+
+enum dsk_control workspace_input(struct workspace *w, unsigned char value)
+{
+	struct composer *chat = &w->chat;
+
+	if (chat->escape == 2) {
+		if (value >= 0x40 && value <= 0x7e)
+			chat->escape = 0;
+		return DSK_CONTROL_NONE;
+	}
+	if (chat->escape == 1) {
+		chat->escape = value == '[' || value == 'O' ? 2 : 0;
+		if (chat->escape)
+			return DSK_CONTROL_NONE;
+	}
+	if (value == 27) {
+		chat->editing = 0;
+		chat->pending = 0;
+		chat->escape = 1;
+		return DSK_CONTROL_NONE;
+	}
+	if (!chat->editing)
+		return workspace_key(w, value);
+	switch (value) {
+	case '\r':
+	case '\n':
+		chat->pending = 0;
+		return apply(w, WORK_SEND, 0);
+	case 21: /* Ctrl+U */
+		chat->length = 0;
+		chat->draft[0] = 0;
+		chat->pending = chat->full = 0;
+		break;
+	case 8:
+	case 127:
+		if (chat->pending) {
+			chat->pending = 0;
+		} else if (chat->length) {
+			do {
+				--chat->length;
+			} while (chat->length && ((unsigned char)chat->draft[chat->length] & 0xc0) == 0x80);
+			chat->draft[chat->length] = 0;
+			chat->full = 0;
+		}
+		break;
+	default:
+		if (value >= 0x20)
+			append_input(chat, value);
 		break;
 	}
 	return DSK_CONTROL_NONE;

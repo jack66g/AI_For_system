@@ -37,7 +37,7 @@ struct history_ui {
 	int64_t deadline;
 	char request_id[48];
 	char next[DSK_HISTORY_TOKEN_SIZE];
-	int pending;
+	int pending, refresh_after;
 	int earlier;
 	int input_open;
 	int command;
@@ -433,7 +433,7 @@ static int show_history_result(const struct connection *connection,
 		const aik_json *item = aik_json_at(items, i);
 		const char *body = message_text(item, sid);
 
-		if (*body)
+		if (*body && !(connection->observer && connection->observer->input))
 			print_visible(same(field(item, "role"), "user") ? "You: " : "AI: ",
 				      body, DSK_HISTORY_TEXT_BYTES);
 	}
@@ -451,8 +451,9 @@ enum { PREVIEW_QUIT = 2, PREVIEW_SWITCH = 3 };
 static int history_input(struct connection *connection, const char *sid,
 			 struct history_ui *ui)
 {
-	char key;
-	ssize_t length = read(STDIN_FILENO, &key, 1);
+	const struct dsk_observer *observer = connection->observer;
+	unsigned char bytes[128];
+	ssize_t length = read(STDIN_FILENO, bytes, observer && observer->input ? sizeof(bytes) : 1);
 
 	if (length < 0 && (errno == EINTR || errno == EAGAIN))
 		return 0;
@@ -460,6 +461,22 @@ static int history_input(struct connection *connection, const char *sid,
 		ui->input_open = 0;
 		return 0;
 	}
+	if (connection->observer && connection->observer->input) {
+		enum dsk_control action = observer->input(observer->context, bytes, (size_t)length);
+
+		if (action == DSK_CONTROL_ERROR)
+			return -1;
+		if (action == DSK_CONTROL_QUIT)
+			return PREVIEW_QUIT;
+		if (action == DSK_CONTROL_SWITCH)
+			return PREVIEW_SWITCH;
+		if (connection->history_page &&
+		    (action == DSK_CONTROL_OLDER || action == DSK_CONTROL_REFRESH))
+			return request_history(connection, sid, ui, action == DSK_CONTROL_OLDER);
+		return 0;
+	}
+	unsigned char key = bytes[0];
+
 	if (key == '\n') {
 		int command = ui->command;
 
@@ -505,6 +522,11 @@ static int read_observation(struct connection *connection, const char *sid,
 			connection->reader.used == sizeof(connection->reader.bytes);
 		int rc, timeout = -1;
 
+		if (ui->refresh_after && !ui->pending) {
+			ui->refresh_after = 0;
+			if (request_history(connection, sid, ui, 0))
+				return DSK_INVALID;
+		}
 		if (ui->pending) {
 			int64_t now = dsk_wire_monotonic_ms();
 
@@ -536,10 +558,13 @@ static int read_observation(struct connection *connection, const char *sid,
 				return PREVIEW_QUIT;
 			if (action == DSK_CONTROL_SWITCH)
 				return PREVIEW_SWITCH;
-			if (!ui->pending && connection->history_page &&
-			    (action == DSK_CONTROL_OLDER || action == DSK_CONTROL_REFRESH) &&
-			    request_history(connection, sid, ui, action == DSK_CONTROL_OLDER))
+			if (connection->history_page && action == DSK_CONTROL_REFRESH && ui->pending) {
+				ui->refresh_after = 1;
+			} else if (!ui->pending && connection->history_page &&
+				   (action == DSK_CONTROL_OLDER || action == DSK_CONTROL_REFRESH) &&
+				   request_history(connection, sid, ui, action == DSK_CONTROL_OLDER)) {
 				return DSK_INVALID;
+			}
 		}
 		if (ready[1].revents && !ui->pending) {
 			rc = history_input(connection, sid, ui);
@@ -604,6 +629,12 @@ static int watch(struct connection *connection, const char *sid,
 	    (connection->task_replay && !accept_task_history(result, history))) {
 		aik_json_free(message);
 		fputs("subscribe: invalid stream cursor\n", stderr);
+		return 1;
+	}
+	if (connection->task_replay && connection->history_page &&
+	    connection->observer && connection->observer->input &&
+	    observe(connection, DSK_VIEW_SOURCE, result, 0)) {
+		aik_json_free(message);
 		return 1;
 	}
 	puts("Listening for session events. Ctrl+C to exit.");

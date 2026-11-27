@@ -381,7 +381,7 @@ static int mkdirs(const char *path)
 	return mkdir(tmp, 0755) && errno != EEXIST ? -1 : 0;
 }
 
-occ_db *occ_db_open(const char *path, char *err, size_t errlen)
+static occ_db *db_open(const char *path, char *err, size_t errlen, int create)
 {
 	occ_db *db;
 	char dir[512];
@@ -408,7 +408,7 @@ occ_db *occ_db_open(const char *path, char *err, size_t errlen)
 	/* 递归建父目录（T2 aik_sqlite_open 同语义） */
 	snprintf(dir, sizeof(dir), "%s", db->path);
 	slash = strrchr(dir, '/');
-	if (slash && slash != dir) {
+	if (create && slash && slash != dir) {
 		*slash = '\0';
 		if (mkdirs(dir) && errno != EEXIST) {
 			set_err(err, errlen, "occ_db_open: mkdir %s: %s",
@@ -418,8 +418,8 @@ occ_db *occ_db_open(const char *path, char *err, size_t errlen)
 		}
 	}
 	if (sqlite3_open_v2(db->path, &db->h,
-			    SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE |
-			    SQLITE_OPEN_FULLMUTEX, NULL) != SQLITE_OK) {
+			    SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX |
+			    (create ? SQLITE_OPEN_CREATE : SQLITE_OPEN_NOFOLLOW), NULL) != SQLITE_OK) {
 		set_err(err, errlen, "occ_db_open: %s",
 			db->h ? sqlite3_errmsg(db->h) : "open failed");
 		if (db->h)
@@ -550,6 +550,20 @@ occ_db *occ_db_open(const char *path, char *err, size_t errlen)
 		}
 	}
 	return db;
+}
+
+occ_db *occ_db_open(const char *path, char *err, size_t errlen)
+{
+	return db_open(path, err, errlen, 1);
+}
+
+occ_db *occ_db_open_existing(const char *path, char *err, size_t errlen)
+{
+	if (!path || path[0] != '/') {
+		set_err(err, errlen, "occ_db_open_existing: absolute path required");
+		return NULL;
+	}
+	return db_open(path, err, errlen, 0);
 }
 
 occ_db *occ_db_open_readonly(const char *path, char *err, size_t errlen)

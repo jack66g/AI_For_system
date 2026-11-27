@@ -40,6 +40,9 @@
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <inttypes.h>
+#include <locale.h>
+#include <wchar.h>
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
@@ -53,6 +56,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "desktop/occ_chat.h"
 #include "occ_core/occ_ac.h"
 #include "occ_core/occ_loop.h"
 #include "occ_core/occ_replay.h"
@@ -325,6 +329,95 @@ static int run_turn(occ_db *db, occ_provider *p, const char *session_id,
 	fprintf(stderr, "occ: %s\n", err);
 	occ_loop_result_free(&res);
 	return 1;
+}
+
+static int chat_frame(unsigned type, const char *text, size_t size)
+{
+	unsigned char header[] = { (unsigned char)type, (unsigned char)(size >> 8),
+				   (unsigned char)size };
+
+	return fwrite(header, 1, sizeof(header), stdout) != sizeof(header) ||
+	       (size && fwrite(text, 1, size, stdout) != size) || fflush(stdout);
+}
+
+static void desktop_chat_sink(void *context, const occ_sink_ev *event)
+{
+	int *failed = context;
+
+	if (*failed)
+		return;
+	if (event->kind == OCC_SINK_RESET)
+		*failed = chat_frame(AIK_CHAT_RESET, NULL, 0);
+	if (event->kind != OCC_SINK_TEXT || !event->text)
+		return;
+	for (size_t offset = 0; offset < event->len && !*failed;) {
+		size_t size = event->len - offset;
+
+		if (size > AIK_CHAT_CHUNK_BYTES)
+			size = AIK_CHAT_CHUNK_BYTES;
+		*failed = chat_frame(AIK_CHAT_TEXT, event->text + offset, size);
+		offset += size;
+	}
+}
+
+static int chat_database(const char *path, const char *expected)
+{
+	struct stat info;
+	char identity[48];
+
+	if (path[0] != '/' || lstat(path, &info) || !S_ISREG(info.st_mode) ||
+	    info.st_uid != getuid() || getuid() != geteuid())
+		return 0;
+	snprintf(identity, sizeof(identity), "%jx:%jx", (uintmax_t)info.st_dev, (uintmax_t)info.st_ino);
+	return !strcmp(identity, expected);
+}
+
+static int desktop_chat(const char *model_toml, const char *provider_toml,
+			const char *path, const char *sid, const char *identity)
+{
+	char prompt[AIK_CHAT_PROMPT_BYTES + 1], error[512];
+	struct sigaction old_int;
+	occ_provider provider = {0};
+	occ_loop_result result;
+	occ_db *db;
+	int failed = 0, rc;
+	occ_loop_opts options = {
+		.prompt = prompt, .text_only = 1, .sink = { desktop_chat_sink, &failed },
+	};
+
+	if (isatty(STDIN_FILENO) || isatty(STDOUT_FILENO) ||
+	    strlen(sid) != 36 || strncmp(sid, "ses_", 4) ||
+	    strspn(sid + 4, "0123456789abcdef") != 32 || !chat_database(path, identity))
+		return 2;
+	size_t size = fread(prompt, 1, sizeof(prompt), stdin);
+
+	if (!size || size > AIK_CHAT_PROMPT_BYTES || ferror(stdin) || memchr(prompt, 0, size))
+		return 2;
+	prompt[size] = 0;
+	if (!setlocale(LC_CTYPE, "C.UTF-8") || mbstowcs(NULL, prompt, 0) == (size_t)-1 ||
+	    strspn(prompt, " \r\n\t") == size)
+		return 2;
+	if (resolve_provider(model_toml, provider_toml, &provider, error, sizeof(error)))
+		return AIK_CHAT_UNCONFIGURED;
+	db = occ_db_open_existing(path, error, sizeof(error));
+	if (!db || !chat_database(path, identity)) {
+		occ_db_close(db);
+		occ_provider_free(&provider);
+		return 2;
+	}
+	sigint_install(&old_int);
+	rc = occ_loop_run(db, &provider, sid, &options, &result, error, sizeof(error));
+	sigaction(SIGINT, &old_int, NULL);
+	if (result.interrupted)
+		rc = 130;
+	else if (rc == OCC_LOOP_EBUSY)
+		rc = AIK_CHAT_BUSY;
+	else
+		rc = rc == OCC_LOOP_OK && !failed && result.assistant_msg_id[0] ? 0 : 1;
+	occ_loop_result_free(&result);
+	occ_db_close(db);
+	occ_provider_free(&provider);
+	return rc;
 }
 
 static int cmd_recover(occ_db *db, occ_provider *p, const char *id,
@@ -4767,6 +4860,11 @@ int main(int argc, char **argv)
 		snprintf(pbuf, sizeof(pbuf), "%s/.aikernel/provider.toml",
 			 home ? home : "");
 		provider_toml = pbuf;
+	}
+	if (argc >= 2 && !strcmp(argv[1], "--desktop-chat")) {
+		if (argc != 5)
+			return 2;
+		return desktop_chat(model_toml, provider_toml, argv[2], argv[3], argv[4]);
 	}
 	db_path = env_or("OCC_DB", NULL);
 

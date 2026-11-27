@@ -18,10 +18,10 @@ HEADERS := ../desktop_g/observer.h ../desktop_g/wire.h ../include/store/store_js
 .PHONY: all
 all: $(BINARY)
 
-$(BINARY): shell.c workspace.c workspace.h surface.c surface.h fb_seat.c fb_seat.h $(CLIENT) $(HEADERS)
+$(BINARY): shell.c chat_process.c chat_process.h ../include/desktop/occ_chat.h workspace.c workspace.h surface.c surface.h fb_seat.c fb_seat.h $(CLIENT) $(HEADERS)
 	mkdir -p "$(BUILD_DIR)"
 	$(CC) $(CPPFLAGS) $(DISPLAY_CFLAGS) $(CFLAGS) -DAIK_DESKTOP_GRAPHICS \
-		$(LDFLAGS) shell.c workspace.c surface.c fb_seat.c $(CLIENT) $(DISPLAY_LIBS) $(LDLIBS) -lm -o "$@"
+		$(LDFLAGS) shell.c chat_process.c workspace.c surface.c fb_seat.c $(CLIENT) $(DISPLAY_LIBS) $(LDLIBS) -lm -o "$@"
 
 FONT ?= /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc
 FONT_FACE ?= 2
@@ -32,3 +32,12 @@ test: $(BINARY)
 		"$(abspath $(BUILD_DIR))/test_occ_database"
 	python3 tests/test_preview.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
 		"$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)"
+
+# Exercise the real optional writer with a local, disposable model fixture.
+OCC ?= $(abspath ../occ/occ)
+.PHONY: test-chat
+test-chat: $(BINARY)
+	$(MAKE) -C ../desktop_g BUILD_DIR="$(abspath $(BUILD_DIR))" all \
+		"$(abspath $(BUILD_DIR))/test_occ_database"
+	python3 tests/test_chat.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
+		"$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)" "$(OCC)"
