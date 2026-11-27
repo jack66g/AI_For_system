@@ -213,6 +213,21 @@ Esc 返回选择，A 回到会话。如果其他客户端先更新了目标，�
 布局中的文件快捷方式按 `type:app`、`value:{"app":"files"}` 登记。预览图标仅显示位置。应用后才可打开。
 以前保存的布局按原内容读取，可从停靠栏打开文件管理器，也可选新出厂布局或用 AI 草稿加入图标。
 
+点击底部「应用」或按 M 打开列表。直接输入名称或应用 ID 搜索，Tab 选择，Enter 或点击应用卡片启动。
+Ctrl+P / Ctrl+N 翻页，Ctrl+U 清空，Ctrl+R 重新读取已登记应用，Esc 回到画布。内置文件管理器始终可用。
+席位有 GIO 时，列表采用应用登记的可见性规则并显示可读的 PNG 图标。图标缺失时使用原生占位。
+GIO 由图形预览按需发现，已装预览包的 ELF 无 GIO 直接依赖。应用目录显示最多 512 项系统登记。
+
+外部图形程序的本轮入口使用已运行的本地 X11 会话，当前进程须有与该席位匹配的 DISPLAY 和认证。
+图形进入当前已提供的会话，窗口的焦点、合成和生命周期由该会话负责。无 X11 时列表仍可查，界面提示先决条件。
+终端类型和 D-Bus 激活类型在首轮显示单独提示。启动请求只对用户点选的已登记条目生效，启动前对照条目文件。
+程序使用登记的入口和最小图形会话环境，标准输入输出与工作台分开。
+`make -C agent/ai/desktop_b BUILD_DIR=/tmp/aik-graphics-build test-apps` 验证本地应用列表。
+测试环境可指定 `AIK_TEST_XVFB=/absolute/Xvfb`，用独立 X11 验真实窗口出现。
+
+登记读取、可见性和启动参考 [GIO AppInfo](https://docs.gtk.org/gio/iface.AppInfo.html)、
+[Desktop Entry Specification](https://specifications.freedesktop.org/desktop-entry/latest/)。
+
 取得首个历史响应后才将当前终端切到图形模式。切换虚拟终端时暂停绘制，切回重绘。正常退出及 Ctrl+C 还原
 文字模式。正式登录席位的设备授权、强制终止恢复及 142 台架仍按 DSK-05/08 和 DSK-06 验收。
 

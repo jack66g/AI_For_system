@@ -8,7 +8,7 @@
 #include <time.h>
 
 enum {
-	WIDTH = 1440, HEIGHT = 900,
+	WIDTH = 1440, HEIGHT = 900, APP_MOUSE = 256,
 	NIGHT = 0x183632, DARK = 0x112c29, PANEL = 0xf8f5eb, INK = 0x17362d,
 	WHITE = 0xf7f6ed, SUBTLE = 0xbdd3c9, FOCUS = 0xcfe7db, MUTE = 0x506b60,
 	WARN = 0xf4d2a7, DOCK = 0x244640,
@@ -56,15 +56,21 @@ static void folder_icon(struct surface *s, int x, int y, int size)
 
 static void desktop_dock(struct canvas_ui *ui, struct surface *s)
 {
-	panel(s, 177, 743, 1086, 74, 17, DARK);
-	panel(s, 191, 754, 171, 52, 10, FOCUS);
-	folder_icon(s, 200, 760, 40);
-	writing(s, 250, 769, 105, 17, 1, INK, "文件  F");
-	hot(ui, 191, 754, 171, 52, 'f');
-	button(ui, s, 375, 757, 211, "桌面列表  D", 'd', 0);
-	button(ui, s, 600, 757, 205, "版本历史  H", 'h', 0);
-	button(ui, s, 819, 757, 205, "更换布局  L", 'l', 0);
-	button(ui, s, 1038, 757, 211, "画布改名  T", 't', 0);
+	panel(s, 113, 743, 1214, 74, 17, DARK);
+	panel(s, 127, 754, 166, 52, 10, FOCUS);
+	for (int row = 0; row < 2; ++row)
+		for (int column = 0; column < 2; ++column)
+			panel(s, 140 + column * 13, 767 + row * 13, 10, 10, 2, INK);
+	writing(s, 178, 769, 108, 17, 1, INK, "应用  M");
+	hot(ui, 127, 754, 166, 52, 'm');
+	panel(s, 305, 757, 157, 46, 8, DOCK);
+	folder_icon(s, 314, 762, 36);
+	writing(s, 359, 769, 91, 17, 1, WHITE, "文件  F");
+	hot(ui, 305, 757, 157, 46, 'f');
+	button(ui, s, 474, 757, 198, "桌面列表  D", 'd', 0);
+	button(ui, s, 684, 757, 198, "版本历史  H", 'h', 0);
+	button(ui, s, 894, 757, 198, "更换布局  L", 'l', 0);
+	button(ui, s, 1104, 757, 209, "画布改名  T", 't', 0);
 }
 
 static const char *error_text(enum canvas_result result)
@@ -123,9 +129,19 @@ int canvas_ui_open(struct canvas_ui *ui, const char *directory)
 	return ui->store ? 0 : -1;
 }
 
+static void clear_app_icons(struct canvas_ui *ui)
+{
+	for (size_t i = 0; i < APP_PAGE; ++i) {
+		app_icon_clear(&ui->app_icons[i]);
+		ui->app_page[i] = NULL;
+	}
+}
+
 void canvas_ui_close(struct canvas_ui *ui)
 {
 	file_browser_close(&ui->files);
+	clear_app_icons(ui);
+	app_catalog_close(&ui->apps);
 	canvas_close(ui->store);
 	ui->store = NULL;
 }
@@ -481,15 +497,90 @@ static void draw_file_window(struct canvas_ui *ui, struct surface *s)
 		button(ui, s, 748, 728, 169, "下一页  ]", ']', 0);
 }
 
+static void app_icon_draw(struct surface *s, int x, int y, const struct app_icon *icon)
+{
+	int left = x * s->width / WIDTH, top = y * s->height / HEIGHT;
+	unsigned side = (unsigned)(50 * s->width / WIDTH);
+	unsigned width = icon->width >= icon->height ? side : side * icon->width / icon->height;
+	unsigned height = icon->height >= icon->width ? side : side * icon->height / icon->width;
+
+	left += (int)((side - width) / 2);
+	top += (int)((side - height) / 2);
+	for (unsigned y = 0; y < height; ++y) {
+		for (unsigned x = 0; x < width; ++x) {
+			const unsigned char *src = icon->rgba + 4 * ((size_t)(y * icon->height / height) *
+				icon->width + (x * icon->width / width));
+			unsigned char *dst = s->rgb + 3 * ((size_t)(top + (int)y) * s->width + left + x);
+			unsigned alpha = src[3];
+
+			for (unsigned channel = 0; channel < 3; ++channel)
+				dst[channel] = (unsigned char)((src[channel] * alpha + dst[channel] * (255 - alpha) + 127) / 255);
+		}
+	}
+}
+
+static void draw_apps(struct canvas_ui *ui, struct surface *s)
+{
+	char pages[72];
+
+	writing(s, 71, 119, 814, 35, 1, WHITE, "应用列表");
+	button(ui, s, 1189, 120, 168, "返回  Esc", 27, 0);
+	panel(s, 71, 195, 1286, 58, 10, PANEL);
+	writing(s, 94, 209, 1168, 22, 1, ui->app_query[0] ? INK : MUTE,
+		ui->app_query[0] ? ui->app_query : "搜索应用名称");
+	if (ui->app_query[0])
+		button(ui, s, 1199, 201, 145, "清空", 21, 0);
+	for (size_t i = 0; i < ui->app_count; ++i) {
+		const struct app_item *item = ui->app_page[i];
+		int x = 71 + (int)(i % 4) * 326, y = 282 + (int)(i / 4) * 177;
+		int native = !strcmp(item->id, "files");
+		const char *description = native ? "内置应用" : item->terminal ? "终端应用" :
+			ui->apps.local_display ? "本机图形应用" : "需要图形会话";
+
+		panel(s, x, y, 308, 157, 12, i == ui->app_selected ? FOCUS : PANEL);
+		if (native)
+			folder_icon(s, x + 19, y + 15, 50);
+		else if (ui->app_icons[i].rgba)
+			app_icon_draw(s, x + 20, y + 15, &ui->app_icons[i]);
+		else {
+			panel(s, x + 20, y + 16, 48, 48, 10, 0xa5c3cb);
+			panel(s, x + 30, y + 26, 28, 27, 4, 0x325260);
+			panel(s, x + 34, y + 33, 20, 15, 2, 0xd4e4e6);
+		}
+		writing(s, x + 19, y + 77, 270, 23, 1, INK, item->name);
+		writing(s, x + 19, y + 116, 270, 17, 1, MUTE, description);
+		hot(ui, x, y, 308, 157, APP_MOUSE + (int)i);
+	}
+	if (!ui->app_count)
+		writing(s, 78, 292, 1069, 25, 1, WHITE, "没有匹配的应用");
+	if (ui->app_total > APP_PAGE) {
+		snprintf(pages, sizeof(pages), "%zu / %zu 页", ui->app_offset / APP_PAGE + 1,
+			 (ui->app_total + APP_PAGE - 1) / APP_PAGE);
+		writing(s, 78, 686, 303, 20, 1, SUBTLE, pages);
+	}
+	if (ui->app_offset)
+		button(ui, s, 71, 740, 190, "上一页  Ctrl+P", 16, 0);
+	if (ui->app_offset + APP_PAGE < ui->app_total)
+		button(ui, s, 279, 740, 190, "下一页  Ctrl+N", 14, 0);
+	button(ui, s, 1148, 740, 210, "刷新  Ctrl+R", 18, 0);
+	writing(s, 75, 813, 1290, 19, 1, ui->app_notice[0] ? WARN : SUBTLE,
+		ui->app_notice[0] ? ui->app_notice : ui->apps.gio ?
+		"Tab 选择   Enter 打开" : "此席位可以打开内置应用");
+}
+
 void canvas_ui_draw(struct canvas_ui *ui, struct surface *s, const char *ram, const char *disk)
 {
 	ui->hit_count = 0;
 	uint32_t background = ui->mode == CANVAS_DESKTOP || ui->mode == CANVAS_FILES ||
-			      ui->mode == CANVAS_DRAFT_REVIEW ? 0x173239 : NIGHT;
+			      ui->mode == CANVAS_DRAFT_REVIEW || ui->mode == CANVAS_APPS ? 0x173239 : NIGHT;
 
 	panel(s, 0, 0, WIDTH, HEIGHT, 0, background);
 	panel(s, 0, 0, WIDTH, 85, 0, DARK);
 	writing(s, 54, 24, 470, 27, 1, WHITE, "AIKernel   超级画布");
+	if (ui->mode == CANVAS_APPS) {
+		draw_apps(ui, s);
+		return;
+	}
 	button(ui, s, 1010, 19, 243, "AI 操作台  A", ui->mode == CANVAS_RENAME ? 0 : 'a', 0);
 	button(ui, s, 1269, 19, 117, "退出  Q", ui->mode == CANVAS_RENAME ? 0 : 'q', 0);
 	switch (ui->mode) {
@@ -564,8 +655,128 @@ static void navigation(struct canvas_ui *ui, unsigned char key)
 	}
 }
 
+static void open_files(struct canvas_ui *ui)
+{
+	if (file_browser_open(&ui->files, ui->files_root)) {
+		ui->result = CANVAS_IO;
+		puts("File manager could not open the directory.");
+	} else {
+		ui->mode = CANVAS_FILES;
+		ui->result = CANVAS_OK;
+		puts("File manager opened.");
+	}
+}
+
+static void pick_app_page(struct canvas_ui *ui, size_t offset)
+{
+	const struct app_item *page[APP_PAGE] = {0};
+
+	ui->app_offset = offset;
+	ui->app_selected = 0;
+	ui->app_total = app_catalog_filter(&ui->apps, ui->app_query, offset, page, &ui->app_count);
+	for (size_t i = 0; i < APP_PAGE; ++i) {
+		if (ui->app_page[i] == page[i])
+			continue;
+		app_icon_clear(&ui->app_icons[i]);
+		ui->app_page[i] = page[i];
+		if (page[i])
+			app_catalog_icon(&ui->apps, page[i], &ui->app_icons[i]);
+	}
+}
+
+static void open_apps(struct canvas_ui *ui)
+{
+	clear_app_icons(ui);
+	app_catalog_refresh(&ui->apps);
+	ui->app_input = 0;
+	ui->app_notice[0] = ui->app_query[0] = 0;
+	pick_app_page(ui, 0);
+	ui->mode = CANVAS_APPS;
+	puts("Application picker opened.");
+}
+
+static void run_app(struct canvas_ui *ui, size_t row)
+{
+	if (row >= ui->app_count)
+		return;
+	ui->app_selected = row;
+	const char *notice;
+
+	switch (app_catalog_launch(&ui->apps, ui->app_page[row])) {
+	case APP_OPEN_FILES:
+		open_files(ui);
+		if (ui->mode == CANVAS_FILES) {
+			clear_app_icons(ui);
+			return;
+		}
+		notice = "文件管理器打不开当前目录。";
+		break;
+	case APP_LAUNCHED:
+		notice = "启动请求已交给当前图形会话。";
+		puts("Desktop app launch dispatched.");
+		break;
+	case APP_NEEDS_DISPLAY:
+		notice = "这个应用需要已运行的本地图形会话。";
+		puts("Desktop app needs an X11 session.");
+		break;
+	case APP_NEEDS_TERMINAL:
+		notice = "这是终端程序，请从文字终端打开。";
+		puts("Desktop app needs a terminal.");
+		break;
+	case APP_NEEDS_BUS:
+		notice = "这个应用需要桌面会话的 D-Bus 启动服务。";
+		puts("Desktop app needs D-Bus activation.");
+		break;
+	case APP_CHANGED:
+		notice = "应用登记已变化。请刷新目录后重试。";
+		puts("Desktop app entry changed.");
+		break;
+	default:
+		notice = "应用启动失败。";
+		break;
+	}
+	snprintf(ui->app_notice, sizeof(ui->app_notice), "%s", notice);
+}
+
+static void app_input(struct canvas_ui *ui, unsigned char key)
+{
+	if (key == 27) {
+		clear_app_icons(ui);
+		ui->mode = CANVAS_DESKTOP;
+	} else if (key == '\r' || key == '\n') {
+		run_app(ui, ui->app_selected);
+	} else if (key == '\t' && ui->app_count) {
+		ui->app_selected = (ui->app_selected + 1) % ui->app_count;
+	} else if (key == 18) { /* Ctrl+R */
+		clear_app_icons(ui);
+		app_catalog_refresh(&ui->apps);
+		ui->app_notice[0] = 0;
+		pick_app_page(ui, 0);
+	} else if ((key == 16 && ui->app_offset) || (key == 14 && ui->app_offset + APP_PAGE < ui->app_total)) {
+		ui->app_notice[0] = 0;
+		pick_app_page(ui, key == 16 ? ui->app_offset - APP_PAGE : ui->app_offset + APP_PAGE);
+	} else if (key == 21 || key == 8 || key == 127 || key >= 32) {
+		if (key == 21) {
+			ui->app_input = 0;
+		} else if (key == 8 || key == 127) {
+			if (ui->app_input)
+				do {
+					--ui->app_input;
+				} while (ui->app_input && ((unsigned char)ui->app_query[ui->app_input] & 0xc0) == 0x80);
+		} else if (ui->app_input + 1 < sizeof(ui->app_query)) {
+			ui->app_query[ui->app_input++] = (char)key;
+		}
+		ui->app_query[ui->app_input] = ui->app_notice[0] = 0;
+		pick_app_page(ui, 0);
+	}
+}
+
 enum canvas_control canvas_ui_key(struct canvas_ui *ui, unsigned char key)
 {
+	if (ui->mode == CANVAS_APPS) {
+		app_input(ui, key);
+		return CANVAS_STAY;
+	}
 	if (ui->mode == CANVAS_RENAME) {
 		rename_input(ui, key);
 		return CANVAS_STAY;
@@ -641,16 +852,11 @@ enum canvas_control canvas_ui_key(struct canvas_ui *ui, unsigned char key)
 			navigation(ui, key);
 		break;
 	case CANVAS_DESKTOP:
-		if (key == 'f') {
-			if (file_browser_open(&ui->files, ui->files_root)) {
-				ui->result = CANVAS_IO;
-				puts("File manager could not open the directory.");
-			} else {
-				ui->mode = CANVAS_FILES;
-				ui->result = CANVAS_OK;
-				puts("File manager opened.");
-			}
-		} else if (key == 'h')
+		if (key == 'f')
+			open_files(ui);
+		else if (key == 'm')
+			open_apps(ui);
+		else if (key == 'h')
 			start_history(ui, 0);
 		else if (key == 'l')
 			preview_template(ui, CANVAS_WORK, CANVAS_APPLY);
@@ -698,8 +904,13 @@ enum canvas_control canvas_ui_click(struct canvas_ui *ui, int x, int y)
 	for (size_t i = 0; i < ui->hit_count; ++i) {
 		const struct canvas_hotspot *hit = &ui->hits[i];
 
-		if (x >= hit->x && x < hit->x + hit->width && y >= hit->y && y < hit->y + hit->height)
+		if (x >= hit->x && x < hit->x + hit->width && y >= hit->y && y < hit->y + hit->height) {
+			if (ui->mode == CANVAS_APPS && hit->key >= APP_MOUSE) {
+				run_app(ui, (size_t)(hit->key - APP_MOUSE));
+				return CANVAS_STAY;
+			}
 			return canvas_ui_key(ui, (unsigned char)hit->key);
+		}
 	}
 	return CANVAS_STAY;
 }

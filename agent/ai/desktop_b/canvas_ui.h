@@ -1,12 +1,13 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 #ifndef AIK_NATIVE_CANVAS_UI_H
 #define AIK_NATIVE_CANVAS_UI_H
+#include "app_catalog.h"
 #include "canvas_store.h"
 #include "file_browser.h"
 #include "surface.h"
 
 enum { CANVAS_PAGE = 6, CANVAS_HITS = 40 };
-enum canvas_mode { CANVAS_HIDDEN, CANVAS_SWITCHER, CANVAS_DRAFT_TARGET, CANVAS_DRAFT_REVIEW, CANVAS_DESKTOP, CANVAS_FILES, CANVAS_HISTORY, CANVAS_PREVIEW, CANVAS_RENAME };
+enum canvas_mode { CANVAS_HIDDEN, CANVAS_SWITCHER, CANVAS_DRAFT_TARGET, CANVAS_DRAFT_REVIEW, CANVAS_DESKTOP, CANVAS_FILES, CANVAS_APPS, CANVAS_HISTORY, CANVAS_PREVIEW, CANVAS_RENAME };
 enum canvas_control { CANVAS_STAY, CANVAS_BACK_AI, CANVAS_EXIT };
 
 struct canvas_hotspot {
@@ -17,6 +18,11 @@ struct canvas_ui {
 	struct canvas_store *store;
 	const char *files_root;
 	struct file_browser files;
+	struct app_catalog apps;
+	const struct app_item *app_page[APP_PAGE];
+	struct app_icon app_icons[APP_PAGE];
+	size_t app_offset, app_total, app_count, app_selected, app_input;
+	char app_query[96], app_notice[132];
 	enum canvas_mode mode, preview_back;
 	enum canvas_origin preview_kind;
 	enum canvas_result result;

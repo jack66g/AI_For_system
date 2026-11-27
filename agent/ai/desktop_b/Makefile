@@ -13,8 +13,8 @@ endif
 
 BINARY := $(BUILD_DIR)/aik-desktop-graphics
 CLIENT := ../desktop_g/watch.c ../desktop_g/wire.c ../store/store_json.c
-CANVAS := canvas_layout.c canvas_store.c canvas_ui.c file_browser.c ../occ/occ_tools/sha256.c
-CANVAS_HEADERS := canvas_layout.h canvas_store.h canvas_ui.h file_browser.h ../occ/occ_tools/sha256.h ../occ/occ_utf8.h
+CANVAS := canvas_layout.c canvas_store.c canvas_ui.c file_browser.c app_catalog.c ../occ/occ_tools/sha256.c
+CANVAS_HEADERS := canvas_layout.h canvas_store.h canvas_ui.h file_browser.h app_catalog.h ../occ/occ_tools/sha256.h ../occ/occ_utf8.h
 SQLITE := ../store/libsqlite3.a
 HEADERS := ../desktop_g/observer.h ../desktop_g/wire.h ../include/store/store_json.h
 
@@ -106,3 +106,10 @@ test-canvas-draft: $(BINARY)
 		"$(abspath $(BUILD_DIR))/test_occ_database"
 	python3 tests/test_canvas_draft.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
 		"$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)" "$(OCC)"
+
+.PHONY: test-apps
+test-apps: $(BINARY)
+	$(MAKE) -C ../desktop_g BUILD_DIR="$(abspath $(BUILD_DIR))" all \
+		"$(abspath $(BUILD_DIR))/test_occ_database"
+	python3 tests/test_apps.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
+		"$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)"
