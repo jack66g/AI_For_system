@@ -8,7 +8,7 @@
 #include <time.h>
 
 enum {
-	WIDTH = 1440, HEIGHT = 900, APP_MOUSE = 256,
+	WIDTH = 1440, HEIGHT = 900, APP_MOUSE = 256, APP_PIN_MOUSE = APP_MOUSE + APP_PAGE, CANVAS_PIN_MOUSE = 320,
 	NIGHT = 0x183632, DARK = 0x112c29, PANEL = 0xf8f5eb, INK = 0x17362d,
 	WHITE = 0xf7f6ed, SUBTLE = 0xbdd3c9, FOCUS = 0xcfe7db, MUTE = 0x506b60,
 	WARN = 0xf4d2a7, DOCK = 0x244640,
@@ -137,10 +137,20 @@ static void clear_app_icons(struct canvas_ui *ui)
 	}
 }
 
+static void clear_pins(struct canvas_ui *ui)
+{
+	for (size_t i = 0; i < CANVAS_TILES; ++i) {
+		app_icon_clear(&ui->pins[i].icon);
+		ui->pins[i].id[0] = 0;
+	}
+	ui->pin_selected = CANVAS_TILES;
+}
+
 void canvas_ui_close(struct canvas_ui *ui)
 {
 	file_browser_close(&ui->files);
 	clear_app_icons(ui);
+	clear_pins(ui);
 	app_catalog_close(&ui->apps);
 	canvas_close(ui->store);
 	ui->store = NULL;
@@ -164,6 +174,8 @@ int canvas_ui_offer(struct canvas_ui *ui, const char *reply)
 {
 	if (canvas_draft_read(reply, ui->draft_body, &ui->draft))
 		return -1;
+	ui->reviewing_pin = 0;
+	ui->app_notice[0] = 0;
 	ui->mode = CANVAS_DRAFT_TARGET;
 	set_list(ui, 0);
 	puts("Canvas draft target requested.");
@@ -175,6 +187,7 @@ static void start_history(struct canvas_ui *ui, int64_t offset)
 	size_t count = 0;
 
 	ui->mode = CANVAS_HISTORY;
+	ui->app_notice[0] = 0;
 	ui->result = canvas_history(ui->store, ui->current.id, offset, ui->history, CANVAS_PAGE + 1, &count);
 	ui->count = count > CANVAS_PAGE ? CANVAS_PAGE : count;
 	ui->more = count > CANVAS_PAGE;
@@ -198,6 +211,8 @@ static void use_canvas(struct canvas_ui *ui, int64_t id, int select)
 		return;
 	ui->current = row;
 	ui->layout = layout;
+	ui->app_notice[0] = 0;
+	clear_pins(ui);
 	ui->mode = CANVAS_DESKTOP;
 	printf("Canvas opened.\n");
 }
@@ -207,6 +222,12 @@ static void review_draft(struct canvas_ui *ui, int64_t id)
 	use_canvas(ui, id, 0);
 	if (ui->result != CANVAS_OK)
 		return;
+	if (!canvas_draft_keeps_registered_apps(&ui->layout, &ui->draft)) {
+		ui->mode = CANVAS_DRAFT_TARGET;
+		strcpy(ui->app_notice, "草稿包含新的应用快捷方式。请先在应用列表固定。");
+		puts("Canvas draft contains an unpinned app.");
+		return;
+	}
 	ui->diff = canvas_layout_diff(&ui->layout, &ui->draft);
 	ui->show_base = 0;
 	ui->mode = CANVAS_DRAFT_REVIEW;
@@ -224,9 +245,23 @@ static void apply_draft(struct canvas_ui *ui)
 		ui->result = CANVAS_UNCHANGED;
 		return;
 	}
+	if (ui->reviewing_pin) {
+		struct app_item current;
+
+		if (app_catalog_resolve(&ui->apps, ui->pin_registration.id, &current) ||
+		    !app_catalog_registration_matches(&current, &ui->pin_registration)) {
+			ui->result = CANVAS_STALE;
+			strcpy(ui->app_notice, "应用登记已变化。返回应用列表刷新后再固定。");
+			puts("Canvas pin registration changed.");
+			return;
+		}
+	}
 	ui->result = canvas_apply(ui->store, ui->current.id, ui->current.revision, ui->draft_body);
 	if (ui->result == CANVAS_OK) {
-		puts("Canvas draft applied.");
+		puts(ui->reviewing_pin ? "Canvas app pinned." : "Canvas draft applied.");
+		if (ui->reviewing_pin)
+			clear_app_icons(ui);
+		ui->reviewing_pin = 0;
 		use_canvas(ui, ui->current.id, 0);
 	} else if (ui->result == CANVAS_STALE) {
 		puts("Canvas draft base changed.");
@@ -355,6 +390,48 @@ static void draw_history(struct canvas_ui *ui, struct surface *s)
 	button(ui, s, 844, 756, 172, "回到画布  Esc", 27, 0);
 }
 
+static void app_icon_draw(struct surface *s, int x, int y, const struct app_icon *icon);
+
+static void app_icon_fallback(struct surface *s, int x, int y)
+{
+	panel(s, x, y, 48, 48, 10, 0xa5c3cb);
+	panel(s, x + 10, y + 10, 28, 27, 4, 0x325260);
+	panel(s, x + 14, y + 17, 20, 15, 2, 0xd4e4e6);
+}
+
+static struct canvas_app_pin *resolve_pin(struct canvas_ui *ui, size_t index, const char *id)
+{
+	struct canvas_app_pin *cached = &ui->pins[index];
+
+	if (strcmp(cached->id, id)) {
+		app_icon_clear(&cached->icon);
+		strcpy(cached->id, id);
+		cached->available = !app_catalog_resolve(&ui->apps, id, &cached->item);
+		if (cached->available)
+			app_catalog_icon(&ui->apps, &cached->item, &cached->icon);
+	}
+	return cached;
+}
+
+static void draw_pin(struct canvas_ui *ui, struct surface *s, const struct canvas_tile *tile,
+		     size_t index, int x, int y, int width, int height)
+{
+	const struct canvas_app_pin *pin = resolve_pin(ui, index, tile->app_id);
+
+	if (ui->mode == CANVAS_DESKTOP && ui->pin_selected == index)
+		panel(s, x, y, width, height, 10, DOCK);
+	if (pin->icon.rgba)
+		app_icon_draw(s, x + 6, y + 4, &pin->icon);
+	else
+		app_icon_fallback(s, x + 6, y + 4);
+	writing(s, x + 6, y + 58, width - 12, 17, 1, WHITE,
+		pin->available ? pin->item.name : tile->title);
+	if (!pin->available)
+		writing(s, x + 6, y + 81, width - 12, 14, 1, WARN, "暂不可用");
+	if (ui->mode == CANVAS_DESKTOP)
+		hot(ui, x, y, width, height, CANVAS_PIN_MOUSE + (int)index);
+}
+
 static void draw_cards(struct canvas_ui *ui, struct surface *s, const char *ram, const char *disk)
 {
 	char clock[64], heading[165], review_line[190];
@@ -365,7 +442,7 @@ static void draw_cards(struct canvas_ui *ui, struct surface *s, const char *ram,
 		if (!ui->show_base)
 			layout = &ui->draft;
 		snprintf(heading, sizeof(heading), "%s   ·   %s",
-			 ui->show_base ? "当前布局" : "AI 草稿", ui->current.title);
+			 ui->show_base ? "当前布局" : ui->reviewing_pin ? "固定到画布" : "AI 草稿", ui->current.title);
 		snprintf(review_line, sizeof(review_line),
 			 "基础版本 %" PRId64 "   ·   新增 %zu   移除 %zu   修改 %zu%s",
 			 ui->current.revision, ui->diff.added, ui->diff.removed, ui->diff.changed,
@@ -394,6 +471,10 @@ static void draw_cards(struct canvas_ui *ui, struct surface *s, const char *ram,
 		int height = tile->height * 58 - 12;
 		int compact = height < 75;
 
+		if (tile->value == CANVAS_APP_EXTERNAL) {
+			draw_pin(ui, s, tile, i, x, y, width, height);
+			continue;
+		}
 		if (tile->value == CANVAS_APP_FILES) {
 			int icon = width < 110 ? 46 : 56;
 
@@ -413,7 +494,7 @@ static void draw_cards(struct canvas_ui *ui, struct surface *s, const char *ram,
 	}
 	if (ui->mode == CANVAS_DRAFT_REVIEW) {
 		if (!ui->show_base && ui->result != CANVAS_STALE && draft_changed(ui))
-			button(ui, s, 54, 756, 190, "应用草稿  Enter", '\r', 1);
+			button(ui, s, 54, 756, 190, ui->reviewing_pin ? "确认固定  Enter" : "应用草稿  Enter", '\r', 1);
 		button(ui, s, 260, 756, 210, ui->show_base ? "查看草稿  V" : "对照原版  V", 'v', 0);
 		button(ui, s, 486, 756, 151, "返回  Esc", 27, 0);
 	} else if (ui->mode == CANVAS_PREVIEW) {
@@ -542,11 +623,10 @@ static void draw_apps(struct canvas_ui *ui, struct surface *s)
 			folder_icon(s, x + 19, y + 15, 50);
 		else if (ui->app_icons[i].rgba)
 			app_icon_draw(s, x + 20, y + 15, &ui->app_icons[i]);
-		else {
-			panel(s, x + 20, y + 16, 48, 48, 10, 0xa5c3cb);
-			panel(s, x + 30, y + 26, 28, 27, 4, 0x325260);
-			panel(s, x + 34, y + 33, 20, 15, 2, 0xd4e4e6);
-		}
+		else
+			app_icon_fallback(s, x + 20, y + 16);
+		if (!native)
+			button(ui, s, x + 208, y + 15, 84, "固定", APP_PIN_MOUSE + (int)i, 0);
 		writing(s, x + 19, y + 77, 270, 23, 1, INK, item->name);
 		writing(s, x + 19, y + 116, 270, 17, 1, MUTE, description);
 		hot(ui, x, y, 308, 157, APP_MOUSE + (int)i);
@@ -565,7 +645,7 @@ static void draw_apps(struct canvas_ui *ui, struct surface *s)
 	button(ui, s, 1148, 740, 210, "刷新  Ctrl+R", 18, 0);
 	writing(s, 75, 813, 1290, 19, 1, ui->app_notice[0] ? WARN : SUBTLE,
 		ui->app_notice[0] ? ui->app_notice : ui->apps.gio ?
-		"Tab 选择   Enter 打开" : "此席位可以打开内置应用");
+		"Tab 选择   Enter 打开   Ctrl+G 固定所选" : "此席位可以打开内置应用");
 }
 
 void canvas_ui_draw(struct canvas_ui *ui, struct surface *s, const char *ram, const char *disk)
@@ -595,8 +675,10 @@ void canvas_ui_draw(struct canvas_ui *ui, struct surface *s, const char *ram, co
 	}
 	writing(s, 54, 831, 1332, 16, 1, WARN,
 		ui->mode == CANVAS_RENAME && ui->name_overflow ? "名称超过长度限制，请删减。" :
+		ui->app_notice[0] ? ui->app_notice :
 		ui->mode == CANVAS_DRAFT_REVIEW && ui->result == CANVAS_STALE ?
-		"目标画布已更新。按 Esc 重新选择目标并预览。" : error_text(ui->result));
+		(ui->reviewing_pin ? "画布已更新。按 Esc 返回应用列表重新预览。" :
+		 "目标画布已更新。按 Esc 重新选择目标并预览。") : error_text(ui->result));
 }
 
 static void rename_input(struct canvas_ui *ui, unsigned char key)
@@ -695,19 +777,17 @@ static void open_apps(struct canvas_ui *ui)
 	puts("Application picker opened.");
 }
 
-static void run_app(struct canvas_ui *ui, size_t row)
+static enum app_launch run_app_item(struct canvas_ui *ui, const struct app_item *item)
 {
-	if (row >= ui->app_count)
-		return;
-	ui->app_selected = row;
 	const char *notice;
+	enum app_launch result = app_catalog_launch(&ui->apps, item);
 
-	switch (app_catalog_launch(&ui->apps, ui->app_page[row])) {
+	switch (result) {
 	case APP_OPEN_FILES:
 		open_files(ui);
 		if (ui->mode == CANVAS_FILES) {
 			clear_app_icons(ui);
-			return;
+			return result;
 		}
 		notice = "文件管理器打不开当前目录。";
 		break;
@@ -736,13 +816,105 @@ static void run_app(struct canvas_ui *ui, size_t row)
 		break;
 	}
 	snprintf(ui->app_notice, sizeof(ui->app_notice), "%s", notice);
+	return result;
+}
+
+static void run_app(struct canvas_ui *ui, size_t row)
+{
+	if (row >= ui->app_count)
+		return;
+	ui->app_selected = row;
+	run_app_item(ui, ui->app_page[row]);
+}
+
+static void run_pin(struct canvas_ui *ui, size_t index)
+{
+	if (index >= ui->layout.count || ui->layout.tiles[index].value != CANVAS_APP_EXTERNAL)
+		return;
+	const struct canvas_tile *tile = &ui->layout.tiles[index];
+	struct canvas_app_pin *cached = resolve_pin(ui, index, tile->app_id);
+
+	ui->pin_selected = index;
+	if (!cached->available) {
+		strcpy(ui->app_notice, "应用暂不可用。重新安装或按 R 刷新。");
+		puts("Pinned application unavailable.");
+	}
+	if (!cached->available || run_app_item(ui, &cached->item) == APP_CHANGED)
+		cached->id[0] = 0;
+}
+
+static void select_next_pin(struct canvas_ui *ui)
+{
+	size_t count = ui->layout.count;
+
+	for (size_t i = 0; i < count; ++i) {
+		size_t index = (i + (ui->pin_selected < count ? ui->pin_selected + 1 : 0)) % count;
+
+		if (ui->layout.tiles[index].value == CANVAS_APP_EXTERNAL) {
+			ui->pin_selected = index;
+			return;
+		}
+	}
+}
+
+static void begin_pin(struct canvas_ui *ui, size_t index)
+{
+	char current_body[CANVAS_LAYOUT_BYTES + 1];
+	struct canvas_summary current;
+	struct app_item resolved;
+
+	if (index >= ui->app_count || !canvas_external_app_id(ui->app_page[index]->id))
+		return;
+	const struct app_item *selection = ui->app_page[index];
+
+	ui->app_selected = index;
+	ui->app_notice[0] = 0;
+	if (app_catalog_resolve(&ui->apps, selection->id, &resolved) ||
+	    !app_catalog_registration_matches(selection, &resolved)) {
+		strcpy(ui->app_notice, "应用登记已变化。请刷新目录后重试。");
+		puts("Canvas pin registration changed.");
+		return;
+	}
+	if (canvas_find(ui->store, ui->current.id, &current) != CANVAS_OK ||
+	    canvas_copy_body(ui->store, current.id, current.revision, current_body, sizeof(current_body)) != CANVAS_OK ||
+	    canvas_layout_read(current_body, strlen(current_body), &ui->layout)) {
+		strcpy(ui->app_notice, "当前画布不可用。请返回桌面列表重开。");
+		return;
+	}
+	ui->current = current;
+	switch (canvas_layout_pin(current_body, resolved.id, resolved.name, ui->draft_body, &ui->draft)) {
+	case CANVAS_PIN_OK:
+		clear_pins(ui);
+		ui->pin_registration = resolved;
+		ui->reviewing_pin = 1;
+		ui->diff = canvas_layout_diff(&ui->layout, &ui->draft);
+		ui->show_base = 0;
+		ui->result = CANVAS_OK;
+		ui->mode = CANVAS_DRAFT_REVIEW;
+		puts("Canvas pin preview opened.");
+		break;
+	case CANVAS_PIN_EXISTS:
+		strcpy(ui->app_notice, "此应用已固定在当前画布。");
+		puts("Canvas app already pinned.");
+		break;
+	case CANVAS_PIN_FULL:
+		strcpy(ui->app_notice, "当前画布没有可放置快捷方式的空位。");
+		puts("Canvas pin has no space.");
+		break;
+	default:
+		strcpy(ui->app_notice, "当前画布无法生成快捷方式预览。");
+		break;
+	}
 }
 
 static void app_input(struct canvas_ui *ui, unsigned char key)
 {
 	if (key == 27) {
 		clear_app_icons(ui);
+		ui->app_notice[0] = 0;
 		ui->mode = CANVAS_DESKTOP;
+	} else if (key == 7) { /* Ctrl+G */
+		begin_pin(ui, ui->app_selected);
 	} else if (key == '\r' || key == '\n') {
 		run_app(ui, ui->app_selected);
 	} else if (key == '\t' && ui->app_count) {
@@ -816,8 +988,14 @@ enum canvas_control canvas_ui_key(struct canvas_ui *ui, unsigned char key)
 		if (key == 'v')
 			ui->show_base = !ui->show_base;
 		else if (key == 27) {
-			ui->mode = CANVAS_DRAFT_TARGET;
-			set_list(ui, ui->list_offset);
+			if (ui->reviewing_pin) {
+				ui->mode = CANVAS_APPS;
+				ui->reviewing_pin = 0;
+				ui->result = CANVAS_OK;
+			} else {
+				ui->mode = CANVAS_DRAFT_TARGET;
+				set_list(ui, ui->list_offset);
+			}
 		} else if (!ui->show_base && ui->result != CANVAS_STALE && (key == '\r' || key == '\n')) {
 			apply_draft(ui);
 		}
@@ -856,7 +1034,14 @@ enum canvas_control canvas_ui_key(struct canvas_ui *ui, unsigned char key)
 			open_files(ui);
 		else if (key == 'm')
 			open_apps(ui);
-		else if (key == 'h')
+		else if (key == '\t')
+			select_next_pin(ui);
+		else if (key == '\r' || key == '\n')
+			run_pin(ui, ui->pin_selected);
+		else if (key == 'r') {
+			clear_pins(ui);
+			ui->app_notice[0] = 0;
+		} else if (key == 'h')
 			start_history(ui, 0);
 		else if (key == 'l')
 			preview_template(ui, CANVAS_WORK, CANVAS_APPLY);
@@ -906,7 +1091,14 @@ enum canvas_control canvas_ui_click(struct canvas_ui *ui, int x, int y)
 
 		if (x >= hit->x && x < hit->x + hit->width && y >= hit->y && y < hit->y + hit->height) {
 			if (ui->mode == CANVAS_APPS && hit->key >= APP_MOUSE) {
-				run_app(ui, (size_t)(hit->key - APP_MOUSE));
+				if (hit->key >= APP_PIN_MOUSE)
+					begin_pin(ui, (size_t)(hit->key - APP_PIN_MOUSE));
+				else
+					run_app(ui, (size_t)(hit->key - APP_MOUSE));
+				return CANVAS_STAY;
+			}
+			if (ui->mode == CANVAS_DESKTOP && hit->key >= CANVAS_PIN_MOUSE) {
+				run_pin(ui, (size_t)(hit->key - CANVAS_PIN_MOUSE));
 				return CANVAS_STAY;
 			}
 			return canvas_ui_key(ui, (unsigned char)hit->key);

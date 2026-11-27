@@ -404,9 +404,9 @@ enum canvas_result canvas_load(struct canvas_store *s, int64_t id, int64_t revis
 	return fetch_layout(s, id, revision, out, NULL, NULL, 0);
 }
 
-enum canvas_result canvas_copy_body(struct canvas_store *s, int64_t id, char *body, size_t capacity)
+enum canvas_result canvas_copy_body(struct canvas_store *s, int64_t id, int64_t revision, char *body, size_t capacity)
 {
-	return fetch_layout(s, id, 0, NULL, NULL, body, capacity);
+	return fetch_layout(s, id, revision, NULL, NULL, body, capacity);
 }
 
 enum canvas_result canvas_history(struct canvas_store *s, int64_t id, int64_t offset,

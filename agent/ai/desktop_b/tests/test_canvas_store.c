@@ -52,6 +52,39 @@ static void draft_cases(void)
 	assert(canvas_draft_read(CANVAS_DRAFT_FENCE "\n{\"columns\":4,\"items\":[],\"action\":3}\n```", parsed, &draft));
 }
 
+static void pin_cases(void)
+{
+	static const char *const name = "时钟 \"工作\"";
+	const char *factory = canvas_template_body(CANVAS_FACTORY);
+	struct canvas_layout base, pinned, moved;
+	char body[CANVAS_LAYOUT_BYTES + 1], duplicate[CANVAS_LAYOUT_BYTES + 1];
+	const char *clock = "org.example.Clock.desktop";
+
+	assert(!canvas_layout_read(factory, strlen(factory), &base));
+	assert(canvas_layout_pin(factory, clock, name, body, &pinned) == CANVAS_PIN_OK);
+	assert(pinned.count == base.count + 1);
+	const struct canvas_tile *shortcut = &pinned.tiles[base.count];
+
+	assert(shortcut->x == 2 && shortcut->y == 3 && shortcut->width == 2 && shortcut->height == 2);
+	assert(shortcut->value == CANVAS_APP_EXTERNAL && !strcmp(shortcut->app_id, clock));
+	assert(!strcmp(shortcut->title, name));
+	assert(!canvas_draft_keeps_registered_apps(&base, &pinned));
+	moved = pinned;
+	moved.tiles[base.count].x = 5;
+	assert(canvas_draft_keeps_registered_apps(&pinned, &moved));
+	assert(canvas_layout_diff(&pinned, &moved).changed == 1);
+	strcpy(moved.tiles[base.count].app_id, "org.example.Other.desktop");
+	assert(!canvas_draft_keeps_registered_apps(&pinned, &moved));
+	assert(canvas_layout_diff(&pinned, &moved).changed == 1);
+	assert(canvas_layout_pin(body, clock, name, duplicate, &moved) == CANVAS_PIN_EXISTS);
+	assert(canvas_layout_pin(factory, "../bad.desktop", name, duplicate, &moved) == CANVAS_PIN_BAD);
+	assert(canvas_layout_pin("{\"columns\":1,\"items\":[]}", clock, name, duplicate, &moved) == CANVAS_PIN_OK);
+	assert(moved.tiles[0].width == 1);
+	assert(canvas_layout_pin("{\"columns\":1,\"items\":[{\"id\":\"occupied\",\"type\":\"card\","
+				 "\"rect\":[0,0,1,8],\"label\":\"空间\",\"value\":{\"bind\":\"clock\"}}]}",
+				 clock, name, duplicate, &moved) == CANVAS_PIN_FULL);
+}
+
 int main(int argc, char **argv)
 {
 	static const char *const invalid[] = {
@@ -77,6 +110,7 @@ int main(int argc, char **argv)
 
 	assert(argc == 2);
 	draft_cases();
+	pin_cases();
 	assert(snprintf(path, sizeof(path), "%s/workspaces.db", argv[1]) > 0);
 	assert(snprintf(unsafe, sizeof(unsafe), "%s/alias", argv[1]) > 0);
 	assert(!symlink(argv[1], unsafe));
@@ -105,9 +139,9 @@ int main(int argc, char **argv)
 	assert(canvas_current(s, &id) == CANVAS_OK && id == 1);
 	char body[1500];
 
-	assert(canvas_copy_body(s, id, body, sizeof(body)) == CANVAS_OK);
+	assert(canvas_copy_body(s, id, 0, body, sizeof(body)) == CANVAS_OK);
 	assert(!strcmp(body, canvas_template_body(CANVAS_FACTORY)));
-	assert(canvas_copy_body(s, id, body, 5) == CANVAS_INVALID);
+	assert(canvas_copy_body(s, id, 0, body, 5) == CANVAS_INVALID);
 	assert(canvas_create(s, 1, 99, &id) == CANVAS_MISSING);
 	assert(canvas_create(s, 0, 2, &id) == CANVAS_INVALID);
 	assert(canvas_create(s, 0, 0, &id) == CANVAS_OK && id == 2);

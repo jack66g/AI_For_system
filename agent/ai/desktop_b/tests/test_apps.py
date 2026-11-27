@@ -5,6 +5,7 @@ from pathlib import Path
 import os
 import select
 import socket
+import sqlite3
 import struct
 import subprocess
 import tempfile
@@ -106,8 +107,18 @@ def run(root):
                    stdout=subprocess.DEVNULL)
     frames = {}
 
+    def canvas_rows(canvas_id=1):
+        connection = sqlite3.connect(state / "workspaces.db")
+        try:
+            return connection.execute(
+                "SELECT c.head, l.body FROM canvas c JOIN revision r ON c.id=r.canvas_id AND c.head=r.number"
+                " JOIN layout l ON l.hash=r.hash WHERE c.id=?", (canvas_id,)
+            ).fetchone()
+        finally:
+            connection.close()
+
     @contextmanager
-    def seat(name, display=None):
+    def seat(name, display=None, app_picker=True):
         endpoint = root / (name + ".sock")
         screen = root / (name + ".png")
         master, slave = os.openpty()
@@ -149,7 +160,8 @@ def run(root):
 
             send(b"d", "Desktop switcher opened.")
             send(b"1", "Canvas opened.")
-            send(b"m", "Application picker opened.", proof=f"{name}-01-picker")
+            if app_picker:
+                send(b"m", "Application picker opened.", proof=f"{name}-01-picker")
             yield send
             os.write(master, b"q")
             _, stderr = preview.communicate(timeout=7)
@@ -177,16 +189,48 @@ def run(root):
             key(b"\x15" + "文件".encode())
             key(b"\r", "File manager opened.")
             key(b"\x1b")
+            head, original_layout = canvas_rows()
+            assert head == 1 and "aik-clock.desktop" not in original_layout
+            key(b"m", "Application picker opened.")
+            key(b"analog")
+            key(b"\x07", "Canvas pin preview opened.", proof="pin-01-preview")
+            assert canvas_rows() == (1, original_layout)
+            key(b"\x1b")
+            key(b"\x07", "Canvas pin preview opened.")
+            with (folder / "aik-clock.desktop").open("a") as entry:
+                entry.write("# registration changed during preview\n")
+            key(b"\r", "Canvas pin registration changed.")
+            assert canvas_rows() == (1, original_layout)
+            key(b"\x1b")
+            key(b"\x12")
+            key(b"\x07", "Canvas pin preview opened.")
+            key(b"\r", "Canvas app pinned.", proof="pin-02-applied")
+            head, saved = canvas_rows()
+            assert head == 2 and saved.count("aik-clock.desktop") == 1
+            key(b"m", "Application picker opened.")
+            key(b"analog")
+            key(b"\x07", "Canvas app already pinned.")
+            assert canvas_rows() == (2, saved)
+            key(b"\x1b")
+            key(b"d", "Desktop switcher opened.")
+            key(b"n", "Canvas created.")
+            assert canvas_rows(2)[0] == 1 and "aik-clock.desktop" not in canvas_rows(2)[1]
+            key(b"m", "Application picker opened.")
+            key(b"analog")
+            key(b"\x07", "Canvas pin preview opened.")
+            key(b"\r", "Canvas app pinned.")
+            assert canvas_rows() == (2, saved)
+            assert canvas_rows(2)[0] == 2 and "aik-clock.desktop" in canvas_rows(2)[1]
         if x_binary := os.environ.get("AIK_TEST_XVFB"):
             with x_server(root, x_binary) as display:
-                def clock_in_session():
-                    return b"AIKernel isolated clock" in subprocess.check_output(
-                        ("xwininfo", "-root", "-tree"), env={**env, **display})
+                def clock_count():
+                    return subprocess.check_output(
+                        ("xwininfo", "-root", "-tree"), env={**env, **display}).count(b"AIKernel isolated clock")
 
                 with seat("local-x11", display) as key:
                     key(b"analog")
                     key(b"\r", "Desktop app launch dispatched.", proof="local-x11-02-dispatch")
-                    wait_for(clock_in_session)
+                    wait_for(lambda: clock_count() >= 1)
                     key(b"\x15bus act")
                     key(b"\r", "Desktop app needs D-Bus activation.")
                     key(b"\x15environment")
@@ -198,7 +242,26 @@ def run(root):
                         entry.write("# changed during review\n")
                     key(b"\r", "Desktop app entry changed.")
                     key(b"\x1b")
-                assert clock_in_session()
+                assert clock_count() == 1
+                with seat("pinned-app", display, app_picker=False) as key:
+                    assert canvas_rows()[1].count("aik-clock.desktop") == 1
+                    key(b"\t\r", "Desktop app launch dispatched.", proof="pin-03-reopened")
+                    wait_for(lambda: clock_count() == 2)
+                    clock_file = folder / "aik-clock.desktop"
+                    parked = folder / "aik-clock.disabled"
+                    clock_file.rename(parked)
+                    key(b"\r", "Desktop app entry changed.")
+                    key(b"\r", "Pinned application unavailable.", proof="pin-04-unregistered")
+                    assert canvas_rows()[0] == 2
+                    parked.rename(clock_file)
+                    key(b"r")
+                    key(b"\t\r", "Desktop app launch dispatched.")
+                    wait_for(lambda: clock_count() == 3)
+                    key(b"h")
+                    key(b"2", "Canvas revision preview.")
+                    key(b"\r", "Canvas version committed.", proof="pin-05-rollback")
+                    assert canvas_rows() == (3, original_layout)
+                    assert canvas_rows(2)[0] == 2 and "aik-clock.desktop" in canvas_rows(2)[1]
                 if output := os.environ.get("AIK_APP_PROOF"):
                     tree = subprocess.check_output(("xwininfo", "-root", "-tree"), env={**env, **display})
                     (Path(output) / "xclock-window-tree.txt").write_bytes(tree)
@@ -209,6 +272,7 @@ def run(root):
                 (Path(output) / name).write_bytes(frame)
 
     print("Applications picker: installed entries, search, pagination, display boundary, files and tty passed.")
+    print("Application pin: preview, cancel, apply, duplicate, restart, missing entry, reinstall and rollback passed.")
 
 
 with tempfile.TemporaryDirectory(prefix="aik-desktop-apps-") as directory:

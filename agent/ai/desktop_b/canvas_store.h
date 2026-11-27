@@ -32,7 +32,7 @@ enum canvas_result canvas_rename(struct canvas_store *, int64_t id, const char *
 
 /* Revision 0 is current. The layout is verified and only loaded on demand. */
 enum canvas_result canvas_load(struct canvas_store *, int64_t id, int64_t revision, struct canvas_layout *);
-enum canvas_result canvas_copy_body(struct canvas_store *, int64_t id, char *body, size_t capacity);
+enum canvas_result canvas_copy_body(struct canvas_store *, int64_t id, int64_t revision, char *body, size_t capacity);
 enum canvas_result canvas_history(struct canvas_store *, int64_t id, int64_t offset,
 				  struct canvas_revision *, size_t limit, size_t *count);
 enum canvas_result canvas_apply(struct canvas_store *, int64_t id, int64_t expected, const char *layout);

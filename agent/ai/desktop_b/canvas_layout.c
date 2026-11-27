@@ -3,6 +3,8 @@
 #include "occ_utf8.h"
 #include "store/store_json.h"
 
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static const struct {
@@ -46,6 +48,22 @@ int canvas_text_valid(const char *text, size_t capacity)
 		if (*p < 32 || *p == 127 || (*p == 0xc2 && p[1] >= 0x80 && p[1] <= 0x9f))
 			return 0;
 	return 1;
+}
+
+int canvas_external_app_id(const char *id)
+{
+	static const char permitted[] =
+		"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-";
+	size_t n = id ? strlen(id) : 0;
+
+	return n > 8 && n < CANVAS_APP_ID_BYTES && id[0] != '.' &&
+	       strspn(id, permitted) == n && !strcmp(id + n - 8, ".desktop");
+}
+
+static int overlaps(const struct canvas_tile *a, const struct canvas_tile *b)
+{
+	return a->x < b->x + b->width && b->x < a->x + a->width &&
+	       a->y < b->y + b->height && b->y < a->y + a->height;
 }
 
 static int fields(const aik_json *object, const char *const *names, size_t count)
@@ -103,9 +121,16 @@ static int tile_read(const aik_json *object, int columns, struct canvas_tile *ti
 	if (!strcmp(type, "app")) {
 		const char *app = aik_json_str(aik_json_get(value, "app"));
 
-		if (!app || strcmp(app, "files") || height < 2)
+		if (!app || height < 2)
 			return 0;
-		tile->value = CANVAS_APP_FILES;
+		if (!strcmp(app, "files"))
+			tile->value = CANVAS_APP_FILES;
+		else if (canvas_external_app_id(app)) {
+			tile->value = CANVAS_APP_EXTERNAL;
+			strcpy(tile->app_id, app);
+		} else {
+			return 0;
+		}
 	} else if (canvas_text_valid(literal, sizeof(tile->text))) {
 		tile->value = CANVAS_LITERAL;
 		strcpy(tile->text, literal);
@@ -153,9 +178,9 @@ int canvas_layout_read(const char *body, size_t size, struct canvas_layout *out)
 		for (size_t j = 0; j < i; ++j) {
 			const struct canvas_tile *previous = &out->tiles[j];
 
-			if (!strcmp(tile->id, previous->id) ||
-			    (tile->x < previous->x + previous->width && previous->x < tile->x + tile->width &&
-			     tile->y < previous->y + previous->height && previous->y < tile->y + tile->height))
+			if (!strcmp(tile->id, previous->id) || overlaps(tile, previous) ||
+			    (tile->value == CANVAS_APP_EXTERNAL && previous->value == CANVAS_APP_EXTERNAL &&
+			     !strcmp(tile->app_id, previous->app_id)))
 				goto done;
 		}
 	}
@@ -205,7 +230,7 @@ static int tile_changed(const struct canvas_tile *a, const struct canvas_tile *b
 {
 	return a->x != b->x || a->y != b->y || a->width != b->width || a->height != b->height ||
 	       a->accent != b->accent || a->value != b->value || strcmp(a->title, b->title) ||
-	       strcmp(a->text, b->text);
+	       strcmp(a->text, b->text) || strcmp(a->app_id, b->app_id);
 }
 
 struct canvas_diff canvas_layout_diff(const struct canvas_layout *base, const struct canvas_layout *draft)
@@ -225,4 +250,123 @@ struct canvas_diff canvas_layout_diff(const struct canvas_layout *base, const st
 		if (!tile_by_id(draft, base->tiles[i].id))
 			++diff.removed;
 	return diff;
+}
+
+int canvas_draft_keeps_registered_apps(const struct canvas_layout *base, const struct canvas_layout *draft)
+{
+	for (size_t i = 0; i < draft->count; ++i) {
+		const struct canvas_tile *tile = &draft->tiles[i];
+
+		if (tile->value == CANVAS_APP_EXTERNAL) {
+			const struct canvas_tile *previous = tile_by_id(base, tile->id);
+
+			if (!previous || previous->value != CANVAS_APP_EXTERNAL ||
+			    strcmp(tile->app_id, previous->app_id))
+				return 0;
+		}
+	}
+	return 1;
+}
+
+static int try_pin_rect(const struct canvas_layout *layout, struct canvas_tile *pin)
+{
+	for (int width = layout->columns < 2 ? 1 : 2; width > 0; --width) {
+		pin->width = width;
+		for (pin->y = 0; pin->y + pin->height <= CANVAS_ROWS; ++pin->y)
+			for (pin->x = 0; pin->x + width <= layout->columns; ++pin->x) {
+				size_t n = 0;
+
+				while (n < layout->count && !overlaps(pin, &layout->tiles[n]))
+					++n;
+				if (n == layout->count)
+					return 1;
+			}
+	}
+	return 0;
+}
+
+/* Consumes the new property even on failure. */
+static int pin_field(aik_json *object, const char *key, aik_json *value)
+{
+	if (!value || aik_json_obj_put(object, key, value)) {
+		aik_json_free(value);
+		return -1;
+	}
+	return 0;
+}
+
+static aik_json *pin_value(const struct canvas_tile *pin, const char *label)
+{
+	aik_json *tile = aik_json_new_obj();
+	aik_json *value = aik_json_new_obj();
+	aik_json *rect = aik_json_new_arr();
+
+	if (!tile || !value || !rect)
+		goto fail;
+	const int dimensions[] = { pin->x, pin->y, pin->width, pin->height };
+
+	for (size_t i = 0; i < sizeof(dimensions) / sizeof(dimensions[0]); ++i) {
+		aik_json *number = aik_json_new_int(dimensions[i]);
+
+		if (!number || aik_json_arr_push(rect, number)) {
+			aik_json_free(number);
+			goto fail;
+		}
+	}
+	if (pin_field(tile, "id", aik_json_new_str(pin->id)) || pin_field(tile, "type", aik_json_new_str("app")) ||
+	    pin_field(tile, "label", aik_json_new_str(label)) ||
+	    pin_field(value, "app", aik_json_new_str(pin->app_id)) ||
+	    aik_json_obj_put(tile, "rect", rect))
+		goto fail;
+	rect = NULL;
+	if (aik_json_obj_put(tile, "value", value))
+		goto fail;
+	return tile;
+fail:
+	aik_json_free(rect);
+	aik_json_free(tile);
+	aik_json_free(value);
+	return NULL;
+}
+
+enum canvas_pin_result canvas_layout_pin(const char *body, const char *app, const char *label,
+					char out[CANVAS_LAYOUT_BYTES + 1], struct canvas_layout *layout)
+{
+	struct canvas_tile pin = { .height = 2, .value = CANVAS_APP_EXTERNAL };
+	aik_json *root, *entry;
+	char *updated = NULL;
+	size_t size;
+	enum canvas_pin_result result = CANVAS_PIN_BAD;
+
+	if (!body || !canvas_external_app_id(app) || !canvas_text_valid(label, CANVAS_TEXT) ||
+	    canvas_layout_read(body, strlen(body), layout))
+		return result;
+	for (size_t i = 0; i < layout->count; ++i)
+		if (!strcmp(layout->tiles[i].app_id, app))
+			return CANVAS_PIN_EXISTS;
+	if (layout->count == CANVAS_TILES || !try_pin_rect(layout, &pin))
+		return CANVAS_PIN_FULL;
+	for (size_t i = 1; i <= layout->count + 1; ++i) {
+		snprintf(pin.id, sizeof(pin.id), "app-%zu", i);
+		if (!tile_by_id(layout, pin.id))
+			break;
+	}
+	strcpy(pin.app_id, app);
+	root = aik_json_parse_strict_object(body, strlen(body), NULL, 0);
+	if (!root)
+		return result;
+	entry = pin_value(&pin, label);
+	/* The items array belongs to the private DOM parsed above. */
+	aik_json *items = (aik_json *)aik_json_get(root, "items");
+
+	if (!entry || aik_json_arr_push(items, entry)) {
+		aik_json_free(entry);
+	} else if (!aik_json_dump(root, &updated, &size) && size <= CANVAS_LAYOUT_BYTES &&
+		   !canvas_layout_read(updated, size, layout)) {
+		memcpy(out, updated, size + 1);
+		result = CANVAS_PIN_OK;
+	}
+	free(updated);
+	aik_json_free(root);
+	return result;
 }

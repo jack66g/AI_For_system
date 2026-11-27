@@ -93,16 +93,6 @@ fail:
 	return NULL;
 }
 
-static int visible_id(const char *id)
-{
-	static const char permitted[] =
-		"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-";
-	size_t n = id ? strlen(id) : 0;
-
-	return n > 8 && n < APP_ID_BYTES && id[0] != '.' &&
-	       strspn(id, permitted) == n && !strcmp(id + n - 8, ".desktop");
-}
-
 static int active_display(void)
 {
 	const char *display = getenv("DISPLAY");
@@ -134,13 +124,63 @@ static int item_order(const void *av, const void *bv)
 	return rc ? rc : strcmp(a->id, b->id);
 }
 
-void app_catalog_refresh(struct app_catalog *catalog)
+static struct app_gio *get_backend(struct app_catalog *catalog)
 {
 	if (!catalog->tried_gio) {
 		catalog->gio = desktop_backend();
 		catalog->tried_gio = 1;
 	}
-	struct app_gio *g = catalog->gio;
+	return catalog->gio;
+}
+
+static int read_entry(const struct app_gio *g, AppInfo *app, struct app_item *item)
+{
+	DesktopAppInfo *desktop = (DesktopAppInfo *)app;
+	const char *id = g->id(app), *name = g->name(app), *filename = g->filename(desktop);
+	struct stat st;
+
+	if (!canvas_external_app_id(id) || !canvas_text_valid(name, APP_LABEL_BYTES) ||
+	    !g->show(app) || !filename || stat(filename, &st) || !S_ISREG(st.st_mode))
+		return -1;
+	char *icon = g->string(desktop, "Icon");
+
+	*item = (struct app_item){ .entry = st, .terminal = g->boolean(desktop, "Terminal") };
+	strcpy(item->name, name);
+	strcpy(item->id, id);
+	if (canvas_text_valid(icon, sizeof(item->icon)))
+		strcpy(item->icon, icon);
+	g->free_value(icon);
+	return 0;
+}
+
+int app_catalog_resolve(struct app_catalog *catalog, const char *id, struct app_item *item)
+{
+	struct app_gio *g = get_backend(catalog);
+
+	if (!g || !canvas_external_app_id(id))
+		return -1;
+	DesktopAppInfo *entry = g->by_id(id);
+
+	if (!entry)
+		return -1;
+	int status = read_entry(g, (AppInfo *)entry, item);
+
+	g->unref(entry);
+	return status || strcmp(item->id, id) ? -1 : 0;
+}
+
+int app_catalog_registration_matches(const struct app_item *a, const struct app_item *b)
+{
+	return !strcmp(a->id, b->id) && !strcmp(a->name, b->name) &&
+	       a->entry.st_dev == b->entry.st_dev && a->entry.st_ino == b->entry.st_ino &&
+	       a->entry.st_size == b->entry.st_size &&
+	       a->entry.st_ctim.tv_sec == b->entry.st_ctim.tv_sec &&
+	       a->entry.st_ctim.tv_nsec == b->entry.st_ctim.tv_nsec;
+}
+
+void app_catalog_refresh(struct app_catalog *catalog)
+{
+	struct app_gio *g = get_backend(catalog);
 
 	free(catalog->items);
 	catalog->items = NULL;
@@ -153,28 +193,9 @@ void app_catalog_refresh(struct app_catalog *catalog)
 		return;
 	List *all = g->list();
 
-	for (const List *i = all; i && catalog->count < APP_CATALOG_MAX; i = i->next) {
-		AppInfo *app = i->data;
-		const char *id = g->id(app), *name = g->name(app);
-
-		const char *filename = g->filename((DesktopAppInfo *)app);
-		struct stat st;
-
-		if (!visible_id(id) || !canvas_text_valid(name, APP_LABEL_BYTES) || !g->show(app) ||
-		    !filename || stat(filename, &st) || !S_ISREG(st.st_mode))
-			continue;
-		struct app_item *item = &catalog->items[catalog->count++];
-		char *icon_name = g->string((DesktopAppInfo *)app, "Icon");
-
-		item->entry = st;
-		item->terminal = g->boolean((DesktopAppInfo *)app, "Terminal");
-
-		strcpy(item->name, name);
-		strcpy(item->id, id);
-		if (canvas_text_valid(icon_name, sizeof(item->icon)))
-			strcpy(item->icon, icon_name);
-		g->free_value(icon_name);
-	}
+	for (const List *i = all; i && catalog->count < APP_CATALOG_MAX; i = i->next)
+		if (!read_entry(g, i->data, &catalog->items[catalog->count]))
+			++catalog->count;
 	g->free_list(all, g->unref);
 	qsort(catalog->items, catalog->count, sizeof(catalog->items[0]), item_order);
 }
@@ -263,23 +284,16 @@ enum app_launch app_catalog_launch(const struct app_catalog *catalog, const stru
 	struct app_gio *g = catalog->gio;
 	DesktopAppInfo *entry;
 	enum app_launch result = APP_CHANGED;
-	const char *name, *filename;
-	struct stat st;
-	const struct stat *seen = &item->entry;
+	struct app_item current;
 
 	if (item == &files)
 		return APP_OPEN_FILES;
-	if (!g || !visible_id(item->id))
+	if (!g || !canvas_external_app_id(item->id))
 		return APP_CHANGED;
 	entry = g->by_id(item->id);
 	if (!entry)
 		return APP_CHANGED;
-	name = g->name((AppInfo *)entry);
-	filename = g->filename(entry);
-	if (name && !strcmp(name, item->name) && g->show((AppInfo *)entry) &&
-	    filename && !stat(filename, &st) && S_ISREG(st.st_mode) &&
-	    st.st_dev == seen->st_dev && st.st_ino == seen->st_ino && st.st_size == seen->st_size &&
-	    st.st_ctim.tv_sec == seen->st_ctim.tv_sec && st.st_ctim.tv_nsec == seen->st_ctim.tv_nsec) {
+	if (!read_entry(g, (AppInfo *)entry, &current) && app_catalog_registration_matches(item, &current)) {
 		if (g->boolean(entry, "Terminal"))
 			result = APP_NEEDS_TERMINAL;
 		else if (!active_display())

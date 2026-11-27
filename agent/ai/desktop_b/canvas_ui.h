@@ -14,6 +14,13 @@ struct canvas_hotspot {
 	int x, y, width, height, key;
 };
 
+struct canvas_app_pin {
+	char id[CANVAS_APP_ID_BYTES];
+	struct app_item item;
+	struct app_icon icon;
+	int available;
+};
+
 struct canvas_ui {
 	struct canvas_store *store;
 	const char *files_root;
@@ -23,6 +30,10 @@ struct canvas_ui {
 	struct app_icon app_icons[APP_PAGE];
 	size_t app_offset, app_total, app_count, app_selected, app_input;
 	char app_query[96], app_notice[132];
+	struct canvas_app_pin pins[CANVAS_TILES];
+	struct app_item pin_registration;
+	size_t pin_selected;
+	int reviewing_pin;
 	enum canvas_mode mode, preview_back;
 	enum canvas_origin preview_kind;
 	enum canvas_result result;
@@ -33,7 +44,7 @@ struct canvas_ui {
 	struct canvas_summary current, list[CANVAS_PAGE + 1];
 	struct canvas_revision history[CANVAS_PAGE + 1];
 	struct canvas_layout layout, draft;
-	char draft_body[CANVAS_DRAFT_BYTES + 1];
+	char draft_body[CANVAS_LAYOUT_BYTES + 1];
 	struct canvas_hotspot hits[CANVAS_HITS];
 	char name[CANVAS_NAME];
 	size_t name_len;

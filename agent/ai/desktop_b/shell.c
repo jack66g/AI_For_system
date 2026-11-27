@@ -488,6 +488,7 @@ static enum dsk_control repaint(struct stage *v, enum dsk_control command)
 			"unique lowercase IDs, card or text, labels and values {bind:clock|ram|disk} or "
 			"{literal:short text}. For a file manager shortcut use type app, "
 			"value {\"app\":\"files\"}, height at least 2. "
+			"Existing .desktop shortcuts in the reference can move. Keep their tile ID and app value. "
 			"Optional style: normal or accent. No other fields. "
 			"Match the user's language. Keep elements unaffected by the request.";
 		char design_request[AIK_CHAT_PROMPT_BYTES + 1];
@@ -507,7 +508,7 @@ static enum dsk_control repaint(struct stage *v, enum dsk_control command)
 			size_t used = chat->length + sizeof(canvas_prompt) - 1;
 
 			if (canvas_current(v->canvases.store, &id) == CANVAS_OK &&
-			    canvas_copy_body(v->canvases.store, id, base, sizeof(base)) == CANVAS_OK &&
+			    canvas_copy_body(v->canvases.store, id, 0, base, sizeof(base)) == CANVAS_OK &&
 			    strlen(base) + sizeof(reference) <= sizeof(design_request) - used) {
 				memcpy(design_request + used, reference, sizeof(reference) - 1);
 				strcpy(design_request + used + sizeof(reference) - 1, base);
