@@ -117,3 +117,9 @@ int dsk_wire_sequence(const char *text, uint64_t *number)
 	*number = value;
 	return 1;
 }
+
+int dsk_wire_session_id(const char *sid)
+{
+	return sid && strlen(sid) == 36 && !strncmp(sid, "ses_", 4) &&
+		strspn(sid + 4, "0123456789abcdef") == 32;
+}

@@ -3,6 +3,7 @@
 
 #include "occ_core/task.h"
 #include "wire.h"
+#include "sqlite3.h"
 
 #include <inttypes.h>
 #include <limits.h>
@@ -114,12 +115,6 @@ static int ascii_id(const char *id)
 		if (id[i] < 0x20 || id[i] > 0x7e)
 			return 0;
 	return 1;
-}
-
-static int session_id(const char *sid)
-{
-	return sid && strlen(sid) == 36 && !strncmp(sid, "ses_", 4) &&
-		strspn(sid + 4, "0123456789abcdef") == 32;
 }
 
 static int has_version(const aik_json *versions)
@@ -513,11 +508,117 @@ static int history_request(occ_db *db, const char *sid, struct history_view *vie
 	return show_history_page(db, sid, view, id, params);
 }
 
+static aik_json *overview_task(const occ_task_summary *row)
+{
+	aik_json *task = aik_json_new_obj();
+	char title[DSK_HISTORY_TEXT_BYTES + 1];
+
+	history_excerpt(title, row->title, strlen(row->title));
+	if (put(task, "task_id", aik_json_new_str(row->id)) ||
+	    put(task, "title", aik_json_new_str(title)) ||
+	    put(task, "state", aik_json_new_str(row->status))) {
+		aik_json_free(task);
+		return NULL;
+	}
+	return task;
+}
+
+static aik_json *overview_session(occ_db *db, sqlite3_stmt *session)
+{
+	const char *id = (const char *)sqlite3_column_text(session, 0);
+	const char *title = (const char *)sqlite3_column_text(session, 1);
+	const char *status = (const char *)sqlite3_column_text(session, 2);
+	occ_task_summary rows[DSK_WORKSPACE_TASKS + 1];
+	char visible[DSK_HISTORY_TEXT_BYTES + 1];
+	size_t count;
+	aik_json *value, *tasks;
+
+	if (!dsk_wire_session_id(id) || !title || !status ||
+	    occ_task_read_summaries(db, id, rows, DSK_WORKSPACE_TASKS + 1, &count))
+		return NULL;
+	history_excerpt(visible, title, strnlen(title, 127));
+	value = aik_json_new_obj();
+	tasks = aik_json_new_arr();
+	if (put(value, "tasks", tasks))
+		goto fail;
+	for (size_t i = 0; i < count && i < DSK_WORKSPACE_TASKS; ++i)
+		if (push(tasks, overview_task(&rows[i])))
+			goto fail;
+	if (put(value, "sid", aik_json_new_str(id)) ||
+	    put(value, "title", aik_json_new_str(visible)) ||
+	    put(value, "status", aik_json_new_str(status)) ||
+	    put(value, "tasks_truncated", aik_json_new_bool(count > DSK_WORKSPACE_TASKS)))
+		goto fail;
+	return value;
+fail:
+	aik_json_free(value);
+	return NULL;
+}
+
+static aik_json *overview_snapshot(occ_db *db, const char *sid)
+{
+	static const char query[] =
+		"SELECT id,title,status FROM occ_session WHERE id=?1"
+		" UNION ALL SELECT id,title,status FROM ("
+		" SELECT id,title,status FROM occ_session WHERE id<>?1"
+		" ORDER BY rowid DESC LIMIT ?2)";
+	sqlite3_stmt *stmt = NULL;
+	aik_json *body = aik_json_new_obj();
+	aik_json *items = aik_json_new_arr();
+	size_t seen = 0;
+	int step;
+
+	/* The active statement pins the read view for all scoped lookups. */
+	if (put(body, "sessions", items) ||
+	    sqlite3_prepare_v2(occ_db_sqlite(db), query, -1, &stmt, NULL) != SQLITE_OK ||
+	    sqlite3_bind_text(stmt, 1, sid, -1, SQLITE_TRANSIENT) != SQLITE_OK ||
+	    sqlite3_bind_int(stmt, 2, DSK_WORKSPACE_SESSIONS) != SQLITE_OK)
+		goto fail;
+	while ((step = sqlite3_step(stmt)) == SQLITE_ROW) {
+		if (++seen <= DSK_WORKSPACE_SESSIONS && push(items, overview_session(db, stmt)))
+			goto fail;
+	}
+	if (step != SQLITE_DONE || !seen ||
+	    put(body, "sid", aik_json_new_str(sid)) ||
+	    put(body, "truncated", aik_json_new_bool(seen > DSK_WORKSPACE_SESSIONS)))
+		goto fail;
+	sqlite3_finalize(stmt);
+	return body;
+fail:
+	sqlite3_finalize(stmt);
+	aik_json_free(body);
+	return NULL;
+}
+
+static int publish_overview(occ_db *db, const char *sid, unsigned long long *seq,
+			    char previous[DSK_LINE_LIMIT + 1])
+{
+	aik_json *snapshot = overview_snapshot(db, sid);
+	char *bytes = NULL;
+	size_t length;
+	int rc = -1;
+
+	if (!snapshot || aik_json_dump(snapshot, &bytes, &length) || length > DSK_LINE_LIMIT)
+		goto done;
+	if (!strcmp(bytes, previous)) {
+		rc = 0;
+		goto done;
+	}
+	memcpy(previous, bytes, length + 1);
+	rc = send_event("workspace.snapshot", ++*seq, snapshot);
+	snapshot = NULL;
+done:
+	aik_json_free(snapshot);
+	free(bytes);
+	return rc;
+}
+
 static int stream(struct dsk_reader *reader, occ_db *db, const char *sid,
 		  const char *initial_status, struct task_view *initial_tasks,
-		  struct task_replay replay, struct history_view *history)
+		  struct task_replay replay, struct history_view *history, int overview)
 {
 	unsigned long long sequence = 0;
+	char previous[DSK_LINE_LIMIT + 1] = "";
 	occ_session_row row;
 	char status[sizeof(row.status)];
 	struct task_view next = { .limit = initial_tasks->limit };
@@ -541,7 +642,8 @@ static int stream(struct dsk_reader *reader, occ_db *db, const char *sid,
 		} else if (rc != DSK_TIMEOUT) {
 			return 1;
 		}
-		if (occ_db_data_version(db, &current)) {
+		if ((overview && !same_history_database(history)) ||
+		    occ_db_data_version(db, &current)) {
 			(void)send_state("stream.gap", ++sequence, sid, "reason", "storage_unavailable");
 			return 1;
 		}
@@ -574,6 +676,8 @@ static int stream(struct dsk_reader *reader, occ_db *db, const char *sid,
 						return 1;
 				*initial_tasks = next;
 			}
+			if (overview && publish_overview(db, sid, &sequence, previous))
+				return 1;
 		}
 		if (replay.enabled) {
 			pending = send_activity_page(db, sid, &replay, &sequence);
@@ -615,6 +719,7 @@ static int serve(occ_db *db, const char *path, const char *database)
 	char sid[OCC_ID_LEN];
 	char boot[48];
 	occ_session_row row;
+	int overview = 0;
 
 	snprintf(boot, sizeof(boot), "watch-%ld", (long)getpid());
 	for (size_t phase = 0; phase < sizeof(ids) / sizeof(ids[0]); ++phase) {
@@ -676,12 +781,15 @@ static int serve(occ_db *db, const char *path, const char *database)
 						? "[\"sessions\",\"watch-state\",\"watch-tasks\",\"task-replay\"]"
 						: "[\"sessions\",\"watch-state\",\"watch-tasks\"]";
 				}
-				history.enabled = watch_capability(caps, "history-page") &&
-					setlocale(LC_CTYPE, "C.UTF-8") != NULL;
+				history.enabled = watch_capability(caps, "history-page");
+				overview = watch_capability(caps, DSK_WORKSPACE_CAP);
+				if ((history.enabled || overview) && !setlocale(LC_CTYPE, "C.UTF-8"))
+					history.enabled = overview = 0;
 				aik_json *chosen = aik_json_parse(supported, strlen(supported), NULL, 0);
 
 				if (!chosen || (history.enabled &&
-				    push(chosen, aik_json_new_str("history-page")))) {
+				    push(chosen, aik_json_new_str("history-page"))) ||
+				    (overview && push(chosen, aik_json_new_str(DSK_WORKSPACE_CAP)))) {
 					aik_json_free(chosen);
 					aik_json_free(input);
 					return 1;
@@ -698,7 +806,7 @@ static int serve(occ_db *db, const char *path, const char *database)
 			}
 		} else if (phase == 1) {
 			const char *requested = text(params, "sid");
-			if (aik_json_count(params) != 2 || !session_id(requested) ||
+			if (aik_json_count(params) != 2 || !dsk_wire_session_id(requested) ||
 			    !equal(text(params, "mode"), "watch")) {
 				error = "E_BAD_PARAMS";
 				description = "A real session ID and watch mode are required";
@@ -761,7 +869,7 @@ static int serve(occ_db *db, const char *path, const char *database)
 		if (!result || reply(ids[phase], "result", result))
 			return 1;
 		if (subscribed)
-			return stream(&reader, db, sid, row.status, &tasks, replay, &history);
+			return stream(&reader, db, sid, row.status, &tasks, replay, &history, overview);
 	}
 	return 1;
 }

@@ -7,6 +7,10 @@
 #include <stdint.h>
 
 #define DSK_LINE_LIMIT (64 * 1024)
+#define DSK_WORKSPACE_SESSIONS 8
+#define DSK_WORKSPACE_TASKS 5
+#define DSK_WORKSPACE_SID 37
+#define DSK_WORKSPACE_CAP "workspace-overview"
 #define DSK_TASK_DB_ID_CAPACITY 40
 #define DSK_HISTORY_LIMIT 16
 #define DSK_HISTORY_TEXT_BYTES 512
@@ -30,6 +34,7 @@ int dsk_wire_read(int fd, struct dsk_reader *reader, int timeout_ms,
 		  aik_json **message);
 int dsk_wire_write(int fd, const char *bytes, size_t length);
 
+int dsk_wire_session_id(const char *sid);
 int dsk_wire_sequence(const char *text, uint64_t *number);
 
 #endif

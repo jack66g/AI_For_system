@@ -62,6 +62,12 @@ G 客户端可用 aik-desktop-preview session-id 从私有 XDG_RUNTIME_DIR 找�
 
 ### 1.5 G 路线按会话续接任务活动（11-26）
 
+在同 UID 私有数据库桥上，图形端可选协商 `workspace-overview`。订阅后接收
+`workspace.snapshot`，`body.sid` 为当前观察会话，`body.sessions` 首先包含当前会话，
+随后是最近登记的会话，合计至多八个。会话只投影 `sid/title/status` 及近期至多五项任务的
+`task_id/title/state`。会话窗口和任务窗口分别有 `truncated` / `tasks_truncated`。
+源库提交改变投影时按同一序号流送新快照，连续变化可合并。当前会话的任务、历史与游标沿用原会话读面。
+
 当双方在 `watch-tasks` 之外协商 `task-replay`，可读取已有 `occ_task_event` 的有序元数据。首次 session.open(watch) 记录该会话当前活动高水位，subscribe 响应包含 `task_db_id` 与 `task_event_cursor`。重连时，同一个客户端进程可让 subscribe 携带原 task_db_id 和 `after_task_event`。源库以设备号和 inode 标识，非零锚点必须仍存在并属于已打开的会话。库身份变动、锚点缺失或跨会话时返回 `E_EVENT_GAP`，客户端明确提示重新打开取快照。
 
 桥从该会话按持久行号升序、每批至多 64 条补发 `task.activity`。事件只包含 sid、task_id、kind、created_ms 与 task_event_cursor，原始任务结果、裁决和其它 payload 留在核心库。连接内 seq 依然重新起算。G 客户端按已消费的持久游标去重，重新取会话和任务快照与补发活动可以并行。该游标只保留在本次前端进程，覆盖同源数据库中的任务活动续接。原地覆盖数据库的备份恢复由用户重新打开新快照。会话全文、模型输出、工具流和跨进程持久游标继续按完整 DSK-03 接入。

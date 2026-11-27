@@ -67,7 +67,7 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(result["id"], id_)
         return result
 
-    def hello(self, client, reader, tasks=False, replay=False, history=False):
+    def hello(self, client, reader, tasks=False, replay=False, history=False, overview=False):
         capabilities = ["sessions", "watch-state", "turn-stream"]
         if tasks or replay:
             capabilities.append("watch-tasks")
@@ -75,6 +75,8 @@ class BridgeTests(unittest.TestCase):
             capabilities.append("task-replay")
         if history:
             capabilities.append("history-page")
+        if overview:
+            capabilities.append("workspace-overview")
         return self.rpc(client, reader, "hello", {
             "versions": [0], "caps": capabilities,
             "lang": "zh", "max_line": 65536,
@@ -285,6 +287,84 @@ class BridgeTests(unittest.TestCase):
             self.fixture("create", replacement)
             os.replace(replacement, self.database)
             self.assertEqual(self.history(client, reader, 2)["error"]["code"], "E_EVENT_GAP")
+        bridge.communicate(timeout=4)
+        self.assertEqual(bridge.returncode, 1)
+
+    def open_overview(self, client, reader):
+        self.assertIn("workspace-overview", self.hello(client, reader, overview=True)["caps"])
+        self.rpc(client, reader, "session.open", {"sid": self.session, "mode": "watch"}, "2")
+        self.rpc(client, reader, "subscribe", {"sid": self.session}, "3")
+
+    def read_overview(self, reader):
+        frame = reader.readline(65538)
+        self.assertLessEqual(len(frame), 65537)
+        event = json.loads(frame)
+        self.assertEqual(event["event"], "workspace.snapshot")
+        self.assertEqual(event["body"]["sid"], self.session)
+        return event
+
+    def test_workspace_overview_keeps_current_session_and_bounds_projection(self):
+        other_db = self.directory / "other.db"
+        excluded = self.fixture("create", other_db).strip()
+        others = [self.fixture("create", self.database).strip() for _ in range(10)]
+        newest = others[-1]
+        for n in range(7):
+            self.fixture("task", self.database, newest, "边界任务" + str(n))
+        self.fixture("user", self.database, newest, "fixture-message-hidden")
+        client, bridge = self.connected()
+        with client.makefile("rb") as reader:
+            self.open_overview(client, reader)
+            event = self.read_overview(reader)
+            body = event["body"]
+            self.assertEqual(event["seq"], "1")
+            self.assertTrue(body["truncated"])
+            self.assertEqual(len(body["sessions"]), 8)
+            self.assertEqual(body["sessions"][0]["sid"], self.session)
+            self.assertEqual(body["sessions"][1]["sid"], newest)
+            self.assertNotIn(excluded, json.dumps(body))
+            entry = body["sessions"][1]
+            self.assertEqual(set(entry), {"sid", "title", "status", "tasks", "tasks_truncated"})
+            self.assertTrue(entry["tasks_truncated"])
+            self.assertEqual(len(entry["tasks"]), 5)
+            self.assertEqual(set(entry["tasks"][0]), {"task_id", "title", "state"})
+            self.assertNotIn("fixture-", json.dumps(body))
+        client.close()
+        bridge.communicate(timeout=4)
+        self.assertEqual(bridge.returncode, 0)
+
+    def test_workspace_overview_only_emits_changed_projection(self):
+        other = self.fixture("create", self.database).strip()
+        task = self.fixture("task", self.database, other, "后台任务").strip()
+        self.fixture("running", self.database, self.session)
+        client, bridge = self.connected()
+        with client.makefile("rb") as reader:
+            self.open_overview(client, reader)
+            self.read_overview(reader)
+            self.fixture("user", self.database, self.session, "fixture-private-message")
+            self.assertEqual(select.select([client], [], [], 0.5)[0], [])
+            self.fixture("dispatch", self.database, task)
+            event = self.read_overview(reader)
+            self.assertEqual(event["seq"], "2")
+            entry = event["body"]["sessions"][1]
+            self.assertEqual(entry["sid"], other)
+            self.assertEqual(entry["tasks"], [{
+                "task_id": task, "title": "后台任务", "state": "dispatched",
+            }])
+        client.close()
+        bridge.communicate(timeout=4)
+        self.assertEqual(bridge.returncode, 0)
+
+    def test_workspace_overview_stops_on_replaced_source(self):
+        client, bridge = self.connected()
+        with client.makefile("rb") as reader:
+            self.open_overview(client, reader)
+            self.read_overview(reader)
+            moved = self.database.with_suffix(".previous")
+            self.database.rename(moved)
+            self.fixture("create", self.database)
+            event = json.loads(reader.readline(65538))
+            self.assertEqual(event["event"], "stream.gap")
+            self.assertEqual(event["body"]["reason"], "storage_unavailable")
         bridge.communicate(timeout=4)
         self.assertEqual(bridge.returncode, 1)
 
