@@ -245,7 +245,7 @@ def run(root):
                 assert clock_count() == 1
                 with seat("pinned-app", display, app_picker=False) as key:
                     assert canvas_rows()[1].count("aik-clock.desktop") == 1
-                    key(b"\t\r", "Desktop app launch dispatched.", proof="pin-03-reopened")
+                    key(b"\t\t\r", "Desktop app launch dispatched.", proof="pin-03-reopened")
                     wait_for(lambda: clock_count() == 2)
                     clock_file = folder / "aik-clock.desktop"
                     parked = folder / "aik-clock.disabled"
@@ -255,12 +255,16 @@ def run(root):
                     assert canvas_rows()[0] == 2
                     parked.rename(clock_file)
                     key(b"r")
-                    key(b"\t\r", "Desktop app launch dispatched.")
+                    key(b"\t\t\r", "Desktop app launch dispatched.")
                     wait_for(lambda: clock_count() == 3)
+                    key(b"u", "Canvas shortcut removed.")
+                    assert canvas_rows() == (3, original_layout)
+                    assert canvas_rows(2)[0] == 2 and "aik-clock.desktop" in canvas_rows(2)[1]
+                    assert clock_count() == 3
                     key(b"h")
                     key(b"2", "Canvas revision preview.")
                     key(b"\r", "Canvas version committed.", proof="pin-05-rollback")
-                    assert canvas_rows() == (3, original_layout)
+                    assert canvas_rows() == (4, saved)
                     assert canvas_rows(2)[0] == 2 and "aik-clock.desktop" in canvas_rows(2)[1]
                 if output := os.environ.get("AIK_APP_PROOF"):
                     tree = subprocess.check_output(("xwininfo", "-root", "-tree"), env={**env, **display})

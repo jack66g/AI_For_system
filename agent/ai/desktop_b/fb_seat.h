@@ -8,7 +8,7 @@
 #include <linux/vt.h>
 #include <signal.h>
 
-enum seat_event { SEAT_IDLE, SEAT_POINTER, SEAT_CLICK, SEAT_EXIT, SEAT_ERROR };
+enum seat_event { SEAT_IDLE, SEAT_POINTER, SEAT_CLICK, SEAT_DRAG, SEAT_CONTEXT, SEAT_EXIT, SEAT_ERROR };
 
 struct fb_seat {
 	int tty_fd, fb_fd, signal_fd, mouse_fd;
@@ -20,6 +20,8 @@ struct fb_seat {
 	unsigned char *pixels;
 	int x, y, left, top, width, height;
 	int pressed, click, dropped, hit_x, hit_y;
+	int down_x, down_y, from_x, from_y, dragged, drag_cancelled;
+	int right_pressed, right_click;
 };
 
 int fb_seat_open(struct fb_seat *seat, const char *fb, const char *tty, const char *mouse,
@@ -29,7 +31,7 @@ int fb_seat_close(struct fb_seat *seat);
 int fb_seat_present(const struct fb_seat *seat, const struct surface *frame);
 enum seat_event fb_seat_signal(struct fb_seat *seat);
 enum seat_event fb_seat_mouse(struct fb_seat *seat);
-int fb_seat_position(const struct fb_seat *seat, const struct surface *frame,
-		     int *x, int *y);
+int fb_seat_map(const struct fb_seat *s, const struct surface *frame, int px, int py,
+		int *x, int *y);
 
 #endif

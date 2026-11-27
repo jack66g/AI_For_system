@@ -30,6 +30,7 @@ struct canvas_layout {
 };
 
 enum canvas_pin_result { CANVAS_PIN_OK, CANVAS_PIN_BAD, CANVAS_PIN_EXISTS, CANVAS_PIN_FULL };
+enum canvas_edit_result { CANVAS_EDIT_OK, CANVAS_EDIT_BAD, CANVAS_EDIT_BLOCKED, CANVAS_EDIT_SAME };
 
 int canvas_external_app_id(const char *id);
 const char *canvas_template_title(size_t index);
@@ -41,5 +42,9 @@ int canvas_draft_read(const char *reply, char body[CANVAS_DRAFT_BYTES + 1], stru
 struct canvas_diff canvas_layout_diff(const struct canvas_layout *base, const struct canvas_layout *draft);
 enum canvas_pin_result canvas_layout_pin(const char *body, const char *app, const char *label,
 					char out[CANVAS_LAYOUT_BYTES + 1], struct canvas_layout *layout);
+int canvas_tile_is_shortcut(const struct canvas_tile *);
+int canvas_shortcut_fits(const struct canvas_layout *, size_t index, int x, int y);
+enum canvas_edit_result canvas_layout_edit_shortcut(const char *body, const char *id, int remove, int x, int y,
+					       char out[CANVAS_LAYOUT_BYTES + 1], struct canvas_layout *);
 int canvas_draft_keeps_registered_apps(const struct canvas_layout *base, const struct canvas_layout *draft);
 #endif

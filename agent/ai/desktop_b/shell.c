@@ -663,6 +663,9 @@ static enum dsk_control byte_input(void *context, const unsigned char *bytes, si
 
 	if (v->seat && !v->seat->active)
 		return DSK_CONTROL_NONE;
+	if (v->seat && v->seat->pressed)
+		v->seat->drag_cancelled = 1;
+	canvas_ui_drag_clear(&v->canvases);
 	for (size_t i = 0; i < size && action == DSK_CONTROL_NONE; ++i) {
 		unsigned char key = bytes[i];
 
@@ -817,6 +820,15 @@ static void enable_system_refresh(struct stage *v, struct dsk_observer *observer
 	observer->control_fds[observer->control_count++] = fd;
 }
 
+static int pointer_location(const struct stage *v, int px, int py, int *x, int *y)
+{
+	if (!fb_seat_map(v->seat, &v->surface, px, py, x, y))
+		return 0;
+	*x = *x * FRAME_WIDTH / v->surface.width;
+	*y = *y * FRAME_HEIGHT / v->surface.height;
+	return 1;
+}
+
 static enum dsk_control control(void *context, size_t source)
 {
 	struct stage *v = context;
@@ -841,6 +853,7 @@ static enum dsk_control control(void *context, size_t source)
 	if (event == SEAT_ERROR)
 		return DSK_CONTROL_ERROR;
 	if (was_active && !v->seat->active) {
+		canvas_ui_drag_clear(&v->canvases);
 		cancel_composition(v);
 		model_cancel(v);
 		v->workspace.chat.editing = 0;
@@ -851,13 +864,36 @@ static enum dsk_control control(void *context, size_t source)
 
 	if (event == SEAT_IDLE)
 		return DSK_CONTROL_NONE;
-	if (event == SEAT_CLICK && fb_seat_position(v->seat, &v->surface, &x, &y)) {
-		int logical_x = x * FRAME_WIDTH / v->surface.width;
-		int logical_y = y * FRAME_HEIGHT / v->surface.height;
+	if (event == SEAT_DRAG || event == SEAT_CONTEXT) {
+		int from_x, from_y;
 
+		canvas_ui_drag_clear(&v->canvases);
+		int mapped = pointer_location(v, v->seat->hit_x, v->seat->hit_y, &x, &y);
+
+		if (v->canvases.mode == CANVAS_DESKTOP && mapped) {
+			if (event == SEAT_CONTEXT) {
+				canvas_ui_context(&v->canvases, x, y);
+			} else if (pointer_location(v, v->seat->from_x, v->seat->from_y, &from_x, &from_y)) {
+				canvas_ui_drop(&v->canvases, from_x, from_y, x, y);
+			}
+		}
+		return repaint(v, DSK_CONTROL_NONE);
+	}
+	if (event == SEAT_POINTER) {
+		int from_x, from_y;
+		int dragging = v->seat->pressed && v->seat->dragged && !v->seat->drag_cancelled &&
+			pointer_location(v, v->seat->down_x, v->seat->down_y, &from_x, &from_y) &&
+			pointer_location(v, v->seat->x, v->seat->y, &x, &y);
+
+		if (dragging && canvas_ui_drag_hint(&v->canvases, from_x, from_y, x, y))
+			return redraw(v, NULL) ? DSK_CONTROL_ERROR : DSK_CONTROL_NONE;
+		if (!dragging && canvas_ui_drag_clear(&v->canvases))
+			return redraw(v, NULL) ? DSK_CONTROL_ERROR : DSK_CONTROL_NONE;
+	}
+	if (event == SEAT_CLICK && pointer_location(v, v->seat->hit_x, v->seat->hit_y, &x, &y)) {
 		if (v->canvases.mode != CANVAS_HIDDEN)
-			return repaint(v, canvas_control_result(canvas_ui_click(&v->canvases, logical_x, logical_y)));
-		return repaint(v, workspace_click(&v->workspace, logical_x, logical_y));
+			return repaint(v, canvas_control_result(canvas_ui_click(&v->canvases, x, y)));
+		return repaint(v, workspace_click(&v->workspace, x, y));
 	}
 	return fb_seat_present(v->seat, &v->surface) ? DSK_CONTROL_ERROR : DSK_CONTROL_NONE;
 }

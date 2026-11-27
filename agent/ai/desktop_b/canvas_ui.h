@@ -33,6 +33,7 @@ struct canvas_ui {
 	struct canvas_app_pin pins[CANVAS_TILES];
 	struct app_item pin_registration;
 	size_t pin_selected;
+	int drag_visible, drag_valid, drag_x, drag_y, drag_width, drag_height;
 	int reviewing_pin;
 	enum canvas_mode mode, preview_back;
 	enum canvas_origin preview_kind;
@@ -57,5 +58,9 @@ void canvas_ui_switcher(struct canvas_ui *);
 int canvas_ui_offer(struct canvas_ui *, const char *reply);
 void canvas_ui_draw(struct canvas_ui *, struct surface *, const char *ram, const char *disk);
 enum canvas_control canvas_ui_key(struct canvas_ui *, unsigned char key);
+void canvas_ui_context(struct canvas_ui *, int x, int y);
+void canvas_ui_drop(struct canvas_ui *, int from_x, int from_y, int x, int y);
+int canvas_ui_drag_hint(struct canvas_ui *, int from_x, int from_y, int x, int y);
+int canvas_ui_drag_clear(struct canvas_ui *);
 enum canvas_control canvas_ui_click(struct canvas_ui *, int x, int y);
 #endif

@@ -9,6 +9,7 @@
 
 enum {
 	WIDTH = 1440, HEIGHT = 900, APP_MOUSE = 256, APP_PIN_MOUSE = APP_MOUSE + APP_PAGE, CANVAS_PIN_MOUSE = 320,
+	GRID_LEFT = 54, GRID_TOP = 245, GRID_WIDTH = 1332, GRID_STEP = 58,
 	NIGHT = 0x183632, DARK = 0x112c29, PANEL = 0xf8f5eb, INK = 0x17362d,
 	WHITE = 0xf7f6ed, SUBTLE = 0xbdd3c9, FOCUS = 0xcfe7db, MUTE = 0x506b60,
 	WARN = 0xf4d2a7, DOCK = 0x244640,
@@ -465,10 +466,10 @@ static void draw_cards(struct canvas_ui *ui, struct surface *s, const char *ram,
 	time_text(clock, sizeof(clock), -1, "%H:%M");
 	for (size_t i = 0; i < layout->count; ++i) {
 		const struct canvas_tile *tile = &layout->tiles[i];
-		int x = 54 + tile->x * 1332 / layout->columns;
-		int y = 245 + tile->y * 58;
-		int width = (tile->x + tile->width) * 1332 / layout->columns - (x - 54) - 18;
-		int height = tile->height * 58 - 12;
+		int x = GRID_LEFT + tile->x * GRID_WIDTH / layout->columns;
+		int y = GRID_TOP + tile->y * GRID_STEP;
+		int width = (tile->x + tile->width) * GRID_WIDTH / layout->columns - (x - GRID_LEFT) - 18;
+		int height = tile->height * GRID_STEP - 12;
 		int compact = height < 75;
 
 		if (tile->value == CANVAS_APP_EXTERNAL) {
@@ -476,10 +477,10 @@ static void draw_cards(struct canvas_ui *ui, struct surface *s, const char *ram,
 			continue;
 		}
 		if (tile->value == CANVAS_APP_FILES) {
-			int icon = width < 110 ? 46 : 56;
-
-			folder_icon(s, x + 5, y + 4, icon);
-			writing(s, x + 5, y + icon + 12, width - 10, 17, 1, WHITE, tile->title);
+			if (ui->mode == CANVAS_DESKTOP && ui->pin_selected == i)
+				panel(s, x, y, width, height, 10, DOCK);
+			folder_icon(s, x + 6, y + 4, 50);
+			writing(s, x + 6, y + 58, width - 12, 17, 1, WHITE, tile->title);
 			if (ui->mode == CANVAS_DESKTOP)
 				hot(ui, x, y, width, height, 'f');
 			continue;
@@ -514,7 +515,21 @@ static void draw_cards(struct canvas_ui *ui, struct surface *s, const char *ram,
 		button(ui, s, 859, 756, 145, "确认  Enter", '\r', 1);
 		button(ui, s, 1018, 756, 180, "取消  Esc", 27, 0);
 	} else if (ui->mode == CANVAS_DESKTOP) {
+		if (ui->drag_visible) {
+			int left = GRID_LEFT + ui->drag_x * GRID_WIDTH / layout->columns;
+			int top = GRID_TOP + ui->drag_y * GRID_STEP;
+			int width = (ui->drag_x + ui->drag_width) * GRID_WIDTH / layout->columns - (left - GRID_LEFT) - 18;
+			int height = ui->drag_height * GRID_STEP - 12;
+			uint32_t color = ui->drag_valid ? FOCUS : WARN;
+
+			panel(s, left, top, width, 3, 0, color);
+			panel(s, left, top + height - 3, width, 3, 0, color);
+			panel(s, left, top, 3, height, 0, color);
+			panel(s, left + width - 3, top, 3, height, 0, color);
+		}
 		desktop_dock(ui, s);
+		if (ui->pin_selected < ui->layout.count)
+			button(ui, s, 1118, 825, 246, "移出快捷方式  U", 'u', 0);
 	}
 }
 
@@ -673,7 +688,8 @@ void canvas_ui_draw(struct canvas_ui *ui, struct surface *s, const char *ram, co
 		break;
 	default: draw_cards(ui, s, ram, disk); break;
 	}
-	writing(s, 54, 831, 1332, 16, 1, WARN,
+	writing(s, 54, 831, ui->mode == CANVAS_DESKTOP && ui->pin_selected < ui->layout.count ? 1030 : 1332,
+		16, 1, WARN,
 		ui->mode == CANVAS_RENAME && ui->name_overflow ? "名称超过长度限制，请删减。" :
 		ui->app_notice[0] ? ui->app_notice :
 		ui->mode == CANVAS_DRAFT_REVIEW && ui->result == CANVAS_STALE ?
@@ -829,9 +845,16 @@ static void run_app(struct canvas_ui *ui, size_t row)
 
 static void run_pin(struct canvas_ui *ui, size_t index)
 {
-	if (index >= ui->layout.count || ui->layout.tiles[index].value != CANVAS_APP_EXTERNAL)
+	if (index >= ui->layout.count)
 		return;
 	const struct canvas_tile *tile = &ui->layout.tiles[index];
+
+	if (tile->value == CANVAS_APP_FILES) {
+		open_files(ui);
+		return;
+	}
+	if (tile->value != CANVAS_APP_EXTERNAL)
+		return;
 	struct canvas_app_pin *cached = resolve_pin(ui, index, tile->app_id);
 
 	ui->pin_selected = index;
@@ -850,7 +873,7 @@ static void select_next_pin(struct canvas_ui *ui)
 	for (size_t i = 0; i < count; ++i) {
 		size_t index = (i + (ui->pin_selected < count ? ui->pin_selected + 1 : 0)) % count;
 
-		if (ui->layout.tiles[index].value == CANVAS_APP_EXTERNAL) {
+		if (canvas_tile_is_shortcut(&ui->layout.tiles[index])) {
 			ui->pin_selected = index;
 			return;
 		}
@@ -941,6 +964,132 @@ static void app_input(struct canvas_ui *ui, unsigned char key)
 		ui->app_query[ui->app_input] = ui->app_notice[0] = 0;
 		pick_app_page(ui, 0);
 	}
+}
+
+static size_t shortcut_at(const struct canvas_ui *ui, int x, int y)
+{
+	const struct canvas_layout *layout = &ui->layout;
+
+	for (size_t i = 0; i < layout->count; ++i) {
+		const struct canvas_tile *tile = &layout->tiles[i];
+		int left = GRID_LEFT + tile->x * GRID_WIDTH / layout->columns;
+		int top = GRID_TOP + tile->y * GRID_STEP;
+		int right = GRID_LEFT + (tile->x + tile->width) * GRID_WIDTH / layout->columns - 18;
+
+		if (canvas_tile_is_shortcut(tile) && x >= left && x < right &&
+		    y >= top && y < top + tile->height * GRID_STEP - 12)
+			return i;
+	}
+	return CANVAS_TILES;
+}
+
+static int grid_delta(int value, int step)
+{
+	return (value >= 0 ? value + step / 2 : value - step / 2) / step;
+}
+
+static void shortcut_destination(const struct canvas_ui *ui, size_t index, int dx, int dy, int *x, int *y)
+{
+	const struct canvas_tile *tile = &ui->layout.tiles[index];
+
+	*x = tile->x + grid_delta(dx * ui->layout.columns, GRID_WIDTH);
+	*y = tile->y + grid_delta(dy, GRID_STEP);
+}
+
+int canvas_ui_drag_clear(struct canvas_ui *ui)
+{
+	int visible = ui->drag_visible;
+
+	ui->drag_visible = 0;
+	return visible;
+}
+
+int canvas_ui_drag_hint(struct canvas_ui *ui, int from_x, int from_y, int x, int y)
+{
+	if (ui->mode != CANVAS_DESKTOP)
+		return canvas_ui_drag_clear(ui);
+	size_t index = shortcut_at(ui, from_x, from_y);
+
+	if (index >= ui->layout.count)
+		return canvas_ui_drag_clear(ui);
+	const struct canvas_tile *tile = &ui->layout.tiles[index];
+	int gx, gy;
+
+	shortcut_destination(ui, index, x - from_x, y - from_y, &gx, &gy);
+	if (gx < 0 || gy < 0 || gx + tile->width > ui->layout.columns || gy + tile->height > CANVAS_ROWS)
+		return canvas_ui_drag_clear(ui);
+	int fits = canvas_shortcut_fits(&ui->layout, index, gx, gy);
+
+	if (ui->drag_visible && ui->drag_x == gx && ui->drag_y == gy && ui->drag_valid == fits)
+		return 0;
+	if (!ui->drag_visible)
+		ui->app_notice[0] = 0;
+	ui->drag_visible = 1;
+	ui->drag_valid = fits;
+	ui->drag_x = gx;
+	ui->drag_y = gy;
+	ui->drag_width = tile->width;
+	ui->drag_height = tile->height;
+	return 1;
+}
+
+static void edit_shortcut(struct canvas_ui *ui, size_t index, int remove, int x, int y)
+{
+	char body[CANVAS_LAYOUT_BYTES + 1];
+
+	if (index >= ui->layout.count || !canvas_tile_is_shortcut(&ui->layout.tiles[index]))
+		return;
+	if (canvas_copy_body(ui->store, ui->current.id, ui->current.revision, body, sizeof(body)) != CANVAS_OK) {
+		strcpy(ui->app_notice, "无法读取当前布局。");
+		return;
+	}
+	enum canvas_edit_result candidate = canvas_layout_edit_shortcut(body, ui->layout.tiles[index].id,
+						remove, x, y, ui->draft_body, &ui->draft);
+
+	if (candidate == CANVAS_EDIT_BLOCKED) {
+		strcpy(ui->app_notice, "此位置放不下快捷方式，已保留原位置。");
+		puts("Canvas shortcut destination blocked.");
+		return;
+	}
+	if (candidate != CANVAS_EDIT_OK) {
+		if (candidate != CANVAS_EDIT_SAME)
+			strcpy(ui->app_notice, "无法编辑选中的快捷方式。");
+		return;
+	}
+	enum canvas_result result = canvas_apply(ui->store, ui->current.id, ui->current.revision, ui->draft_body);
+
+	if (result == CANVAS_OK || result == CANVAS_STALE)
+		use_canvas(ui, ui->current.id, 0);
+	if (result == CANVAS_OK) {
+		strcpy(ui->app_notice, remove ? "已移出快捷方式，可从版本历史恢复。" : "快捷方式位置已保存，可从版本历史恢复。");
+		puts(remove ? "Canvas shortcut removed." : "Canvas shortcut moved.");
+	} else if (result == CANVAS_STALE) {
+		strcpy(ui->app_notice, "画布已有其他改动，请在更新后的画布上重试。");
+		puts("Canvas shortcut revision changed.");
+	} else {
+		strcpy(ui->app_notice, "无法保存快捷方式改动。");
+	}
+}
+
+void canvas_ui_context(struct canvas_ui *ui, int x, int y)
+{
+	ui->pin_selected = shortcut_at(ui, x, y);
+	ui->app_notice[0] = 0;
+}
+
+void canvas_ui_drop(struct canvas_ui *ui, int from_x, int from_y, int x, int y)
+{
+	size_t index = shortcut_at(ui, from_x, from_y);
+	int gx, gy;
+
+	if (index >= ui->layout.count)
+		return;
+	if (x < GRID_LEFT || x >= GRID_LEFT + GRID_WIDTH || y < GRID_TOP || y >= GRID_TOP + GRID_STEP * CANVAS_ROWS) {
+		strcpy(ui->app_notice, "请把快捷方式放在画布上。");
+		return;
+	}
+	shortcut_destination(ui, index, x - from_x, y - from_y, &gx, &gy);
+	edit_shortcut(ui, index, 0, gx, gy);
 }
 
 enum canvas_control canvas_ui_key(struct canvas_ui *ui, unsigned char key)
@@ -1038,6 +1187,8 @@ enum canvas_control canvas_ui_key(struct canvas_ui *ui, unsigned char key)
 			select_next_pin(ui);
 		else if (key == '\r' || key == '\n')
 			run_pin(ui, ui->pin_selected);
+		else if (key == 'u')
+			edit_shortcut(ui, ui->pin_selected, 1, 0, 0);
 		else if (key == 'r') {
 			clear_pins(ui);
 			ui->app_notice[0] = 0;

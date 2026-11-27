@@ -65,7 +65,7 @@ static void pin_cases(void)
 	assert(pinned.count == base.count + 1);
 	const struct canvas_tile *shortcut = &pinned.tiles[base.count];
 
-	assert(shortcut->x == 2 && shortcut->y == 3 && shortcut->width == 2 && shortcut->height == 2);
+	assert(shortcut->x == 2 && shortcut->y == 4 && shortcut->width == 2 && shortcut->height == 2);
 	assert(shortcut->value == CANVAS_APP_EXTERNAL && !strcmp(shortcut->app_id, clock));
 	assert(!strcmp(shortcut->title, name));
 	assert(!canvas_draft_keeps_registered_apps(&base, &pinned));
@@ -80,6 +80,18 @@ static void pin_cases(void)
 	assert(canvas_layout_pin(factory, "../bad.desktop", name, duplicate, &moved) == CANVAS_PIN_BAD);
 	assert(canvas_layout_pin("{\"columns\":1,\"items\":[]}", clock, name, duplicate, &moved) == CANVAS_PIN_OK);
 	assert(moved.tiles[0].width == 1);
+	assert(canvas_layout_edit_shortcut(body, "app-1", 0, 2, 4, duplicate, &moved) == CANVAS_EDIT_SAME);
+	assert(canvas_layout_edit_shortcut(body, "app-1", 0, 0, 0, duplicate, &moved) == CANVAS_EDIT_BLOCKED);
+	assert(canvas_layout_edit_shortcut(body, "app-1", 0, 11, 7, duplicate, &moved) == CANVAS_EDIT_BLOCKED);
+	assert(canvas_layout_edit_shortcut(body, "now", 1, 0, 0, duplicate, &moved) == CANVAS_EDIT_BAD);
+	assert(canvas_layout_edit_shortcut(body, "app-1", 0, 6, 5, duplicate, &moved) == CANVAS_EDIT_OK);
+	assert(moved.tiles[base.count].x == 6 && moved.tiles[base.count].y == 5);
+	assert(canvas_layout_diff(&pinned, &moved).changed == 1);
+	assert(!strcmp(moved.tiles[base.count].app_id, clock));
+	assert(canvas_layout_edit_shortcut(body, "app-1", 1, 0, 0, duplicate, &moved) == CANVAS_EDIT_OK);
+	assert(!strcmp(duplicate, factory));
+	assert(canvas_layout_edit_shortcut(factory, "files", 0, 4, 4, duplicate, &moved) == CANVAS_EDIT_OK);
+	assert(moved.tiles[3].x == 4 && moved.tiles[3].value == CANVAS_APP_FILES);
 	assert(canvas_layout_pin("{\"columns\":1,\"items\":[{\"id\":\"occupied\",\"type\":\"card\","
 				 "\"rect\":[0,0,1,8],\"label\":\"空间\",\"value\":{\"bind\":\"clock\"}}]}",
 				 clock, name, duplicate, &moved) == CANVAS_PIN_FULL);

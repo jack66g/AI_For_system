@@ -268,19 +268,51 @@ int canvas_draft_keeps_registered_apps(const struct canvas_layout *base, const s
 	return 1;
 }
 
+int canvas_tile_is_shortcut(const struct canvas_tile *tile)
+{
+	return tile->value == CANVAS_APP_FILES || tile->value == CANVAS_APP_EXTERNAL;
+}
+
+static int rect_fits(const struct canvas_layout *layout, size_t skip, const struct canvas_tile *candidate)
+{
+	if (candidate->x < 0 || candidate->y < 0 ||
+	    candidate->x > layout->columns - candidate->width || candidate->y > CANVAS_ROWS - candidate->height)
+		return 0;
+	for (size_t i = 0; i < layout->count; ++i)
+		if (i != skip && overlaps(candidate, &layout->tiles[i]))
+			return 0;
+	return 1;
+}
+
+int canvas_shortcut_fits(const struct canvas_layout *layout, size_t index, int x, int y)
+{
+	if (index >= layout->count || !canvas_tile_is_shortcut(&layout->tiles[index]))
+		return 0;
+	struct canvas_tile candidate = layout->tiles[index];
+
+	candidate.x = x;
+	candidate.y = y;
+	return rect_fits(layout, index, &candidate);
+}
+
 static int try_pin_rect(const struct canvas_layout *layout, struct canvas_tile *pin)
 {
+	int rows = CANVAS_ROWS - pin->height + 1;
+	int preferred = 4;
+
+	for (size_t i = 0; i < layout->count; ++i)
+		if (canvas_tile_is_shortcut(&layout->tiles[i])) {
+			preferred = layout->tiles[i].y;
+			break;
+		}
 	for (int width = layout->columns < 2 ? 1 : 2; width > 0; --width) {
 		pin->width = width;
-		for (pin->y = 0; pin->y + pin->height <= CANVAS_ROWS; ++pin->y)
-			for (pin->x = 0; pin->x + width <= layout->columns; ++pin->x) {
-				size_t n = 0;
-
-				while (n < layout->count && !overlaps(pin, &layout->tiles[n]))
-					++n;
-				if (n == layout->count)
+		for (int row = 0; row < rows; ++row) {
+			pin->y = (preferred + row) % rows;
+			for (pin->x = 0; pin->x + width <= layout->columns; ++pin->x)
+				if (rect_fits(layout, layout->count, pin))
 					return 1;
-			}
+		}
 	}
 	return 0;
 }
@@ -295,24 +327,33 @@ static int pin_field(aik_json *object, const char *key, aik_json *value)
 	return 0;
 }
 
-static aik_json *pin_value(const struct canvas_tile *pin, const char *label)
+static aik_json *rect_value(const struct canvas_tile *tile)
 {
-	aik_json *tile = aik_json_new_obj();
-	aik_json *value = aik_json_new_obj();
+	const int dimensions[] = { tile->x, tile->y, tile->width, tile->height };
 	aik_json *rect = aik_json_new_arr();
 
-	if (!tile || !value || !rect)
-		goto fail;
-	const int dimensions[] = { pin->x, pin->y, pin->width, pin->height };
-
+	if (!rect)
+		return NULL;
 	for (size_t i = 0; i < sizeof(dimensions) / sizeof(dimensions[0]); ++i) {
 		aik_json *number = aik_json_new_int(dimensions[i]);
 
 		if (!number || aik_json_arr_push(rect, number)) {
 			aik_json_free(number);
-			goto fail;
+			aik_json_free(rect);
+			return NULL;
 		}
 	}
+	return rect;
+}
+
+static aik_json *pin_value(const struct canvas_tile *pin, const char *label)
+{
+	aik_json *tile = aik_json_new_obj();
+	aik_json *value = aik_json_new_obj();
+	aik_json *rect = rect_value(pin);
+
+	if (!tile || !value || !rect)
+		goto fail;
 	if (pin_field(tile, "id", aik_json_new_str(pin->id)) || pin_field(tile, "type", aik_json_new_str("app")) ||
 	    pin_field(tile, "label", aik_json_new_str(label)) ||
 	    pin_field(value, "app", aik_json_new_str(pin->app_id)) ||
@@ -365,6 +406,83 @@ enum canvas_pin_result canvas_layout_pin(const char *body, const char *app, cons
 		   !canvas_layout_read(updated, size, layout)) {
 		memcpy(out, updated, size + 1);
 		result = CANVAS_PIN_OK;
+	}
+	free(updated);
+	aik_json_free(root);
+	return result;
+}
+
+static int remove_item(aik_json *root, const aik_json *items, size_t skip)
+{
+	aik_json *remaining = aik_json_new_arr();
+
+	if (!remaining)
+		return -1;
+	for (size_t i = 0; i < aik_json_count(items); ++i) {
+		char *serialized = NULL;
+		size_t size;
+		aik_json *copy;
+
+		if (i == skip)
+			continue;
+		if (aik_json_dump(aik_json_at(items, i), &serialized, &size))
+			goto fail;
+		copy = aik_json_parse_strict_object(serialized, size, NULL, 0);
+		free(serialized);
+		if (!copy || aik_json_arr_push(remaining, copy)) {
+			aik_json_free(copy);
+			goto fail;
+		}
+	}
+	if (!aik_json_obj_set(root, "items", remaining))
+		return 0;
+fail:
+	aik_json_free(remaining);
+	return -1;
+}
+
+enum canvas_edit_result canvas_layout_edit_shortcut(const char *body, const char *id, int remove, int x, int y,
+					       char out[CANVAS_LAYOUT_BYTES + 1], struct canvas_layout *layout)
+{
+	if (!body || !id || canvas_layout_read(body, strlen(body), layout))
+		return CANVAS_EDIT_BAD;
+	const struct canvas_tile *tile = tile_by_id(layout, id);
+
+	if (!tile || !canvas_tile_is_shortcut(tile))
+		return CANVAS_EDIT_BAD;
+	size_t index = (size_t)(tile - layout->tiles);
+
+	if (!remove && tile->x == x && tile->y == y)
+		return CANVAS_EDIT_SAME;
+	if (!remove && !canvas_shortcut_fits(layout, index, x, y))
+		return CANVAS_EDIT_BLOCKED;
+	aik_json *root = aik_json_parse_strict_object(body, strlen(body), NULL, 0);
+
+	if (!root)
+		return CANVAS_EDIT_BAD;
+	const aik_json *items = aik_json_get(root, "items");
+	enum canvas_edit_result result = CANVAS_EDIT_BAD;
+	char *updated = NULL;
+	size_t size;
+	int failed;
+
+	if (remove) {
+		failed = remove_item(root, items, index);
+	} else {
+		struct canvas_tile position = *tile;
+
+		position.x = x;
+		position.y = y;
+		aik_json *rect = rect_value(&position);
+
+		failed = !rect || aik_json_obj_set((aik_json *)aik_json_at(items, index), "rect", rect);
+		if (failed)
+			aik_json_free(rect);
+	}
+	if (!failed && !aik_json_dump(root, &updated, &size) && size <= CANVAS_LAYOUT_BYTES &&
+	    !canvas_layout_read(updated, size, layout)) {
+		memcpy(out, updated, size + 1);
+		result = CANVAS_EDIT_OK;
 	}
 	free(updated);
 	aik_json_free(root);
