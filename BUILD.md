@@ -146,7 +146,7 @@ make -C agent/ai/desktop_b BUILD_DIR=/tmp/aik-graphics-build test
 任务。支持工作台快照的观察桥还会提供最近八个会话的状态。按 `v` 加回车打开会话总览，
 用鼠标或数字键选择。跨会话通知保留所属会话与任务，打开后定位到该任务。
 设置集中显示本机 CPU、RAM、根分区和负载。Linux 定时器每两秒更新带时间的读数，CPU
-利用率从累计计数差值计算。AI 记忆和可信模型配置入口仍待接入。
+利用率从累计计数差值计算。AI 记忆授权仍待接入。模型配置预览见下文。
 也可以在已取得设备权限的当前前台 Linux 虚拟终端上，显式指定帧缓冲和相对鼠标：
 
 ```sh
@@ -170,6 +170,18 @@ Ctrl+Space 或点击输入区下方的语言按钮切换。候选出现时可按
 用 `-` / `=` 翻页。候选上屏后再按 Enter 发送草稿。Esc 取消当前拼音。帮助进程退出后回到直接输入，
 已录入草稿保留。`make -C agent/ai/desktop_b BUILD_DIR=/tmp/aik-graphics-build test-ime` 用实际 librime、
 本地模拟模型和隔离会话库测试整个路径。桌面安装卸载与正式图形席位继续按对应任务验收。
+
+要从统一设置配置模型，在 `--chat OCC DB` 后加 `--model-setup` 并使用同时构建的 occ。
+按 S 打开设置，按 E 或点击「配置连接」进入表单。可选 OpenAI 兼容或 Anthropic Messages。
+Tab 在地址、模型 ID 和掩码密钥间切换，Ctrl+U 清空当前字段。Ctrl+T 启动最短连接测试，
+测试通过再按 Ctrl+S 应用。Esc 可退出填写或放弃未应用的测试。远端地址使用 HTTPS，
+同机测试可用 `http://127.0.0.1`。测试请求生成上限为 1 token。
+
+保存通过同用户 occ 的独立私有通道，原子更新 `~/.aikernel/model.toml`。新增或更新
+`[models.aik_desktop]` 并设为有效默认，保留其他槽位和设置。图形不会回显已存密钥。
+环境变量 `OCC_MODEL_TOML` 接管时，界面显示受运行环境管理。测试配用隔离 HOME 和模拟服务。
+`make -C agent/ai/desktop_b BUILD_DIR=/tmp/aik-graphics-build test-model-setup` 验收本地路径。
+正式登录席位的可信交接和在线账号验证继续按 DSK-03/09 验收。
 
 取得首个历史响应后才将当前终端切到图形模式。切换虚拟终端时暂停绘制，切回重绘。正常退出及 Ctrl+C 还原
 文字模式。正式登录席位的设备授权、强制终止恢复及 142 台架仍按 DSK-05/08 和 DSK-06 验收。

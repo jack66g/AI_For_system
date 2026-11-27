@@ -187,8 +187,8 @@ int occ_provider_validate_url(const char *url, char *err, size_t errlen);
 
 /*
  * occ_provider_toml_add_slot - 向导写辅助：[models.<slot->id>] 段整段
- * 替换（不存在则文件尾追加）。原子写（<path>.tmp → chmod 600 →
- * rename）；api_key=NULL 则不写该键。成功 0。
+ * 替换（不存在则文件尾追加）。持有同路径写锁，0600 暂存后原子替换；
+ * api_key=NULL 则不写该键。成功 0。
  */
 int occ_provider_toml_add_slot(const char *toml_path,
 			       const occ_model_slot *slot);
@@ -196,5 +196,10 @@ int occ_provider_toml_add_slot(const char *toml_path,
 /* 同上，写 [provider.<def->name>] 段（type/key/base_url） */
 int occ_provider_toml_add_provider(const char *toml_path,
 				   const occ_provider_def *def);
+
+/* The desktop uses the same per-file writer lock as the text wizard.
+ * Prepare a private copy only; the owner checks the original before rename. */
+int occ_provider_toml_lock(const char *path);
+int occ_provider_toml_stage_active(const char *stage_path, const occ_model_slot *slot);
 
 #endif /* _OCC_PROVIDER_H */

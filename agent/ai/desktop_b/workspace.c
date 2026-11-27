@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0 */
+#define _DEFAULT_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #include "workspace.h"
 
@@ -6,6 +7,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/statvfs.h>
+#include <sys/prctl.h>
 #include <time.h>
 #include <wchar.h>
 
@@ -328,6 +330,7 @@ static void rail(struct workspace *w, struct surface *s)
 	paint_box(s, x, 512, width, 1, 0, LINE);
 	paint_label(s, x, 531, width, 23, 1, INK, "模型连接");
 	paint_label(s, x, 572, width, 18, 1, MUTED,
+		    w->model.current.model[0] ? w->model.current.model :
 		    w->chat.source ? "沿用文字控制台配置" : "配置状态待接入");
 	button(w, s, x, 610, 134, "打开设置", WORK_SETTINGS, 0);
 	paint_box(s, x, 675, width, 1, 0, LINE);
@@ -559,6 +562,57 @@ static void sessions(struct workspace *w, struct surface *s)
 	button(w, s, LEFT + INSET, bottom + 13, 171, "回到工作台 V", WORK_SESSIONS, 0);
 }
 
+static const char *protocol_name(unsigned protocol)
+{
+	return protocol == AIK_SETUP_ANTHROPIC ? "Anthropic Messages" : "OpenAI 兼容";
+}
+
+static const char *setup_error(unsigned result)
+{
+	switch (result) {
+	case AIK_SETUP_INVALID: return "填写有效地址、模型和密钥后重试。远端使用 HTTPS。";
+	case AIK_SETUP_PROBE_FAILED: return "连接测试未通过。请核对地址、模型和密钥。";
+	case AIK_SETUP_STALE: return "配置在测试后被修改。请重新测试。";
+	case AIK_SETUP_UNSAFE: return "当前用户配置目录或文件权限不允许写入。";
+	case AIK_SETUP_WRITE_FAILED: return "保存失败。请检查用户配置目录后重试。";
+	default: return "";
+	}
+}
+
+static void model_editor(struct workspace *w, struct surface *s, int x, int width)
+{
+	const struct model_settings *m = &w->model;
+	static const char *const names[] = { "Base URL", "模型 ID", "API 密钥" };
+	const char *const values[] = {
+		m->form.url, m->form.model,
+		m->phase != MODEL_EDIT ? "已提交验证" : m->form.key[0] ? "● ● ● ● ● ●" : "输入密钥",
+	};
+
+	paint_label(s, x, 270, width, 23, 1, INK, "模型与密钥");
+	button(w, s, x, 311, width, protocol_name(m->form.protocol), WORK_MODEL_PROTOCOL,
+	       m->phase == MODEL_EDIT ? 0 : -1);
+	for (size_t i = 0; i < 3; ++i) {
+		int y = 380 + (int)i * 82;
+
+		paint_label(s, x, y, width, 16, 1, MUTED, names[i]);
+		paint_box(s, x, y + 24, width, 45, 6, m->field == i && m->phase == MODEL_EDIT ? FOCUS : SOFT);
+		paint_label(s, x + 10, y + 34, width - 20, 17, 1, INK, values[i]);
+		if (m->phase == MODEL_EDIT)
+			target(w, x, y + 24, width, 45, WORK_MODEL_FIELD, i);
+	}
+	const char *notice = m->phase == MODEL_TESTING ? "正在连接并测试一条最短请求…" :
+		m->phase == MODEL_TESTED ? "测试通过。应用后，下一轮使用新连接。" :
+		m->phase == MODEL_APPLYING ? "正在保存用户配置…" :
+		m->overflow ? "输入超过长度上限，请删减。" :
+		m->error ? setup_error(m->error) : "Tab 切换输入项。先测试，再应用。";
+	paint_label(s, x, 642, width, 18, 2, m->error ? WARN : TEAL, notice);
+	button(w, s, x, 724, 210, m->phase == MODEL_TESTED ? "应用  Ctrl+S" : "测试连接  Ctrl+T",
+	       m->phase == MODEL_TESTED ? WORK_MODEL_APPLY : WORK_MODEL_TEST,
+	       m->phase == MODEL_TESTED || (m->phase == MODEL_EDIT && !m->overflow) ? 1 : -1);
+	button(w, s, x + 229, 724, 170, "取消  Esc", WORK_MODEL_CANCEL,
+	       m->phase == MODEL_APPLYING ? -1 : 0);
+}
+
 static void settings(struct workspace *w, struct surface *s)
 {
 	const int x = RIGHT + INSET, width = RIGHT_W - 2 * INSET;
@@ -566,9 +620,24 @@ static void settings(struct workspace *w, struct surface *s)
 	paint_box(s, RIGHT, TOP, RIGHT_W, CONTENT_H, 12, PANEL);
 	paint_label(s, x, 204, width, 27, 1, INK, "设置");
 	paint_box(s, x, 253, width, 1, 0, LINE);
+	if (workspace_model_grabs(w)) {
+		model_editor(w, s, x, width);
+		return;
+	}
+	const struct model_settings *m = &w->model;
+	unsigned flags = m->current.flags;
+	const char *status = !m->enabled ? "沿用文字控制台配置" :
+		m->phase == MODEL_LOADING ? "正在读取模型状态…" :
+		m->saved ? "已保存，下一轮生效" : flags & AIK_SETUP_MANAGED ? "由运行环境指定配置" :
+		flags & AIK_SETUP_HAS_KEY ? "密钥已配置" : flags & AIK_SETUP_CONFIGURED ? "未配置密钥" :
+		flags & AIK_SETUP_WRITABLE ? "尚未配置模型" : "当前配置入口不可用";
+
 	paint_label(s, x, 271, width, 23, 1, INK, "模型与密钥");
-	paint_label(s, x, 312, width, 18, 2, MUTED, "提供者、模型 ID、连接地址与 API 密钥");
-	paint_label(s, x, 365, width, 18, 2, MUTED, "可信入口待接入。可在文字控制台配置。");
+	paint_label(s, x, 306, width, 18, 1, INK, m->current.model[0] ? m->current.model : status);
+	if (m->current.model[0])
+		paint_label(s, x, 333, width, 16, 1, MUTED, status);
+	if (flags & AIK_SETUP_WRITABLE)
+		button(w, s, x, 367, 176, "配置连接 E", WORK_MODEL_EDIT, w->chat.sending ? -1 : 0);
 	paint_box(s, x, 426, width, 1, 0, LINE);
 	systems(w, s, x, 443, width);
 	paint_box(s, x, 633, width, 1, 0, LINE);
@@ -669,8 +738,50 @@ static enum dsk_control apply(struct workspace *w, enum workspace_action action,
 		break;
 	case WORK_SETTINGS:
 		w->panel = w->panel == WORKSPACE_SETTINGS ? WORKSPACE_MAIN : WORKSPACE_SETTINGS;
-		if (w->panel == WORKSPACE_SETTINGS)
+		if (w->panel == WORKSPACE_SETTINGS) {
 			workspace_sample(w);
+			if (w->model.enabled && w->model.phase == MODEL_VIEW) {
+				w->model.phase = MODEL_LOADING;
+				w->model.saved = 0;
+				return DSK_CONTROL_MODEL_STATUS;
+			}
+		}
+		break;
+	case WORK_MODEL_EDIT:
+		if (w->panel == WORKSPACE_SETTINGS && w->model.phase == MODEL_VIEW &&
+		    (w->model.current.flags & AIK_SETUP_WRITABLE) && !w->chat.sending &&
+		    !prctl(PR_SET_DUMPABLE, 0, 0, 0, 0)) {
+			w->model.phase = MODEL_EDIT;
+			w->model.saved = 0;
+			w->model.error = w->model.overflow = 0;
+			w->model.field = 0;
+			w->model.form = (struct aik_setup_request){
+				.version = AIK_SETUP_VERSION, .operation = AIK_SETUP_TEST,
+				.protocol = w->model.current.protocol == AIK_SETUP_ANTHROPIC ?
+					AIK_SETUP_ANTHROPIC : AIK_SETUP_OPENAI,
+			};
+		}
+		break;
+	case WORK_MODEL_FIELD:
+		if (w->model.phase == MODEL_EDIT && index < 3)
+			w->model.field = index;
+		break;
+	case WORK_MODEL_PROTOCOL:
+		if (w->model.phase == MODEL_EDIT)
+			w->model.form.protocol = w->model.form.protocol == AIK_SETUP_OPENAI ?
+				AIK_SETUP_ANTHROPIC : AIK_SETUP_OPENAI;
+		break;
+	case WORK_MODEL_TEST:
+		if (w->model.phase == MODEL_EDIT && !w->model.overflow)
+			return DSK_CONTROL_MODEL_TEST;
+		break;
+	case WORK_MODEL_APPLY:
+		if (w->model.phase == MODEL_TESTED)
+			return DSK_CONTROL_MODEL_APPLY;
+		break;
+	case WORK_MODEL_CANCEL:
+		if (w->model.phase != MODEL_APPLYING)
+			return DSK_CONTROL_MODEL_CANCEL;
 		break;
 	case WORK_NOTICES:
 		w->panel = w->panel == WORKSPACE_NOTICES ? WORKSPACE_MAIN : WORKSPACE_NOTICES;
@@ -743,6 +854,7 @@ enum dsk_control workspace_key(struct workspace *w, int command)
 			return apply(w, WORK_SESSION, index);
 	}
 	switch (command) {
+	case 'e': return apply(w, WORK_MODEL_EDIT, 0);
 	case 'i': return apply(w, WORK_EDIT, 0);
 	case 'x': return apply(w, WORK_STOP, 0);
 	case 'v': return apply(w, WORK_SESSIONS, 0);
@@ -817,10 +929,66 @@ void workspace_commit(struct composer *chat, const char *text)
 	chat->pending = 0;
 }
 
+int workspace_model_grabs(const struct workspace *w)
+{
+	return w->panel == WORKSPACE_SETTINGS && w->model.phase >= MODEL_EDIT;
+}
+
+static enum dsk_control model_input(struct workspace *w, unsigned char value)
+{
+	struct model_settings *m = &w->model;
+
+	if (value == 27)
+		return apply(w, WORK_MODEL_CANCEL, 0);
+	if (m->phase == MODEL_TESTED && value == 19) /* Ctrl+S */
+		return apply(w, WORK_MODEL_APPLY, 0);
+	if (m->phase != MODEL_EDIT)
+		return DSK_CONTROL_NONE;
+	if (value == 20) /* Ctrl+T */
+		return apply(w, WORK_MODEL_TEST, 0);
+	if (value == 16) /* Ctrl+P */
+		return apply(w, WORK_MODEL_PROTOCOL, 0);
+	if (value == '\t' || value == '\r' || value == '\n') {
+		m->field = (m->field + 1) % 3;
+		return DSK_CONTROL_NONE;
+	}
+	char *const fields[] = { m->form.url, m->form.model, m->form.key };
+	const size_t sizes[] = { sizeof(m->form.url), sizeof(m->form.model), sizeof(m->form.key) };
+	char *field = fields[m->field];
+	size_t len = strlen(field);
+
+	unsigned bit = 1u << m->field;
+
+	if (value == 21) {
+		explicit_bzero(field, sizes[m->field]);
+		m->overflow &= ~bit;
+	} else if (value == 8 || value == 127) {
+		if (len)
+			field[len - 1] = 0;
+		m->overflow &= ~bit;
+	} else if (value > 32 && value < 127) {
+		if (len < sizes[m->field] - 1) {
+			field[len] = (char)value;
+			field[len + 1] = 0;
+		} else {
+			m->overflow |= bit;
+		}
+	}
+	m->error = 0;
+	return DSK_CONTROL_NONE;
+}
+
 enum dsk_control workspace_input(struct workspace *w, unsigned char value)
 {
 	struct composer *chat = &w->chat;
 
+	if (workspace_model_grabs(w)) {
+		if (value == 27)
+			chat->escape = 1;
+		return model_input(w, value);
+	}
+	if (value == 27 && w->panel == WORKSPACE_SETTINGS)
+		return apply(w, WORK_SETTINGS, 0);
 	if (value == 27) {
 		chat->editing = 0;
 		chat->pending = 0;

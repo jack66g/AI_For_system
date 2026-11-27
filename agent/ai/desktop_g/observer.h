@@ -27,9 +27,13 @@ enum dsk_control {
 	DSK_CONTROL_SWITCH,
 	DSK_CONTROL_SEND,
 	DSK_CONTROL_STOP,
+	DSK_CONTROL_MODEL_STATUS,
+	DSK_CONTROL_MODEL_TEST,
+	DSK_CONTROL_MODEL_APPLY,
+	DSK_CONTROL_MODEL_CANCEL,
 };
 
-#define DSK_CONTROL_LIMIT 5
+#define DSK_CONTROL_LIMIT 6
 
 /* A borrowed, validated snapshot or change, valid until update returns. */
 struct dsk_observer {

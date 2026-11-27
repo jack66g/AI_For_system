@@ -4,6 +4,7 @@
 
 #include "chat_process.h"
 #include "desktop/ime_protocol.h"
+#include "desktop/occ_setup.h"
 #include "observer.h"
 #include "surface.h"
 #include "wire.h"
@@ -43,6 +44,7 @@ enum workspace_action {
 	WORK_SETTINGS, WORK_NOTICES, WORK_QUIT, WORK_HISTORY, WORK_OLDER,
 	WORK_REFRESH, WORK_TASK, WORK_NEXT, WORK_PREV, WORK_ACTIVITY,
 	WORK_SESSIONS, WORK_SESSION, WORK_EDIT, WORK_SEND, WORK_STOP, WORK_IME, WORK_CANDIDATE,
+	WORK_MODEL_EDIT, WORK_MODEL_FIELD, WORK_MODEL_PROTOCOL, WORK_MODEL_TEST, WORK_MODEL_APPLY, WORK_MODEL_CANCEL,
 };
 
 struct workspace_target {
@@ -65,9 +67,21 @@ struct composer {
 	struct aik_ime_reply composition;
 };
 
+enum model_phase { MODEL_VIEW, MODEL_LOADING, MODEL_EDIT, MODEL_TESTING, MODEL_TESTED, MODEL_APPLYING };
+
+struct model_settings {
+	struct aik_setup_request form;
+	struct aik_setup_reply current;
+	int enabled, saved;
+	enum model_phase phase;
+	size_t field;
+	unsigned error, overflow;
+};
+
 struct workspace {
 	char sid[65], title[160], status[24], selection[65];
 	struct composer chat;
+	struct model_settings model;
 	struct message_row messages[PAGE_SIZE];
 	struct task_row tasks[TASK_WINDOW];
 	struct workspace_activity activity[ACTIVITY_WINDOW];
@@ -93,6 +107,7 @@ void workspace_record(struct workspace *w, const char *sid, const char *title,
 		      const struct task_row *task);
 enum dsk_control workspace_click(struct workspace *w, int x, int y);
 void workspace_commit(struct composer *chat, const char *text);
+int workspace_model_grabs(const struct workspace *w);
 enum dsk_control workspace_input(struct workspace *w, unsigned char value);
 enum dsk_control workspace_key(struct workspace *w, int command);
 

@@ -13,7 +13,8 @@
 #include <time.h>
 #include <unistd.h>
 
-int desktop_spawn_socket(int child_fd, int parent_fd, pid_t *pid, char *const argv[])
+int desktop_spawn_socket_env(int child_fd, int parent_fd, pid_t *pid,
+			     char *const argv[], char *const env[])
 {
 	posix_spawn_file_actions_t actions;
 	posix_spawnattr_t attributes;
@@ -33,12 +34,17 @@ int desktop_spawn_socket(int child_fd, int parent_fd, pid_t *pid, char *const ar
 	    posix_spawnattr_setsigmask(&attributes, &empty) ||
 	    posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETSIGMASK))
 		goto done;
-	rc = posix_spawn(pid, argv[0], &actions, &attributes, argv, environ);
+	rc = posix_spawn(pid, argv[0], &actions, &attributes, argv, env);
 done:
 	posix_spawnattr_destroy(&attributes);
 files:
 	posix_spawn_file_actions_destroy(&actions);
 	return rc;
+}
+
+int desktop_spawn_socket(int child_fd, int parent_fd, pid_t *pid, char *const argv[])
+{
+	return desktop_spawn_socket_env(child_fd, parent_fd, pid, argv, environ);
 }
 
 int chat_process_start(struct chat_process *p, const char *occ, const char *db,

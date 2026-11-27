@@ -13,6 +13,8 @@
 #define _POSIX_C_SOURCE 200809L
 #include "occ_provider.h"
 
+#include <fcntl.h>
+#include <sys/file.h>
 #include <dirent.h>			/* P-2a：models.d 目录收集 */
 #include <stdio.h>
 #include <stdlib.h>
@@ -1195,10 +1197,10 @@ static int def_values_safe(const occ_provider_def *d)
 
 /*
  * 段替换核心：读原文件（可不存在=新建）→ 同名段整段替换（无则文件尾
- * 追加）→ <path>.tmp 写出 → chmod 0600 → rename。section_text 为完整
+ * 追加）→ 0600 临时文件写入并刷盘 → rename。section_text 为完整
  * 段文本（"[name]\n" + 键值行，行尾 \n）。
  */
-static int toml_replace_section(const char *toml_path, const char *sec_name,
+static int toml_replace_section_unlocked(const char *toml_path, const char *sec_name,
 				const char *section_text)
 {
 	char *txt = NULL;
@@ -1207,8 +1209,9 @@ static int toml_replace_section(const char *toml_path, const char *sec_name,
 	size_t nsecs = 0, i, root_end = 0;
 	char *out;
 	size_t out_cap, out_len = 0;
-	char tmp_path[512];
+	char tmp_path[1024];
 	FILE *f;
+	int fd, n, failed;
 	int replaced = 0;
 
 	txt = read_file(toml_path, &txtlen);
@@ -1277,19 +1280,23 @@ static int toml_replace_section(const char *toml_path, const char *sec_name,
 	}
 	free(txt);
 
-	snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", toml_path);
-	f = fopen(tmp_path, "w");
+	n = snprintf(tmp_path, sizeof(tmp_path), "%s.tmp.XXXXXX", toml_path);
+	if (n <= 0 || (size_t)n >= sizeof(tmp_path) || (fd = mkstemp(tmp_path)) < 0) {
+		free(out);
+		return -1;
+	}
+	f = fdopen(fd, "w");
 	if (!f) {
-		free(out);
-		return -1;
-	}
-	if (fwrite(out, 1, out_len, f) != out_len || fclose(f) != 0) {
-		free(out);
+		close(fd);
 		unlink(tmp_path);
+		free(out);
 		return -1;
 	}
+	failed = fwrite(out, 1, out_len, f) != out_len || fflush(f) || fsync(fd);
+	if (fclose(f))
+		failed = 1;
 	free(out);
-	if (chmod(tmp_path, 0600) != 0 || rename(tmp_path, toml_path) != 0) {
+	if (failed || rename(tmp_path, toml_path)) {
 		unlink(tmp_path);
 		return -1;
 	}
@@ -1298,6 +1305,38 @@ oom:
 	free(txt);
 	free(out);
 	return -1;
+}
+
+int occ_provider_toml_lock(const char *path)
+{
+	struct stat st;
+	char lock_path[1024];
+	int n = snprintf(lock_path, sizeof(lock_path), "%s.lock", path);
+	int fd;
+
+	if (n <= 0 || (size_t)n >= sizeof(lock_path))
+		return -1;
+	fd = open(lock_path, O_RDONLY | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0600);
+	if (fd < 0)
+		return -1;
+	if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_uid != getuid() ||
+	    (st.st_mode & 0077) || flock(fd, LOCK_EX | LOCK_NB)) {
+		close(fd);
+		return -1;
+	}
+	return fd;
+}
+
+static int toml_replace_section(const char *path, const char *name, const char *section)
+{
+	int lock = occ_provider_toml_lock(path);
+
+	if (lock < 0)
+		return -1;
+	int rc = toml_replace_section_unlocked(path, name, section);
+
+	close(lock);
+	return rc;
 }
 
 int occ_provider_toml_add_slot(const char *toml_path,
@@ -1339,5 +1378,96 @@ int occ_provider_toml_add_provider(const char *toml_path,
 		return -1;
 	rc = toml_replace_section(toml_path, hdr, full);
 	free(full);
+	return rc;
+}
+
+/* Keep every other field in [default] while making the staged slot active. */
+static char *render_default(const char *path, const char *id)
+{
+	struct toml_sec sections[TOML_MAX_SECS];
+	char *text = read_file(path, NULL), *out = NULL;
+	const char *body = NULL, *end = NULL;
+	size_t count, used;
+	int found = 0;
+
+	if (!text)
+		return NULL;
+	count = toml_split_sections(text, sections, TOML_MAX_SECS);
+	if (count > TOML_MAX_SECS)
+		goto done;
+	for (size_t i = 0; i < count; ++i) {
+		if (strcmp(sections[i].name, "default"))
+			continue;
+		if (found++)
+			goto done;
+		end = text + sections[i].seg_end;
+		body = memchr(text + sections[i].head_off, '\n',
+			      (size_t)(end - text - sections[i].head_off));
+		body = body ? body + 1 : end;
+	}
+	size_t capacity = (body ? (size_t)(end - body) : 0) + OCC_TOML_ID_MAX + 36;
+
+	out = malloc(capacity);
+	if (!out)
+		goto done;
+	used = (size_t)snprintf(out, capacity, "[default]\nmodel = \"%s\"\n", id);
+	while (body && body < end) {
+		const char *next = memchr(body, '\n', (size_t)(end - body));
+		const char *key = body + strspn(body, " \t");
+		const char *eq = key;
+
+		next = next ? next + 1 : end;
+		if (next - key >= 5 && !strncmp(key, "model", 5))
+			eq = key + 5 + strspn(key + 5, " \t");
+		if (eq == key || eq >= next || *eq != '=') {
+			memcpy(out + used, body, (size_t)(next - body));
+			used += (size_t)(next - body);
+		}
+		body = next;
+	}
+	out[used] = 0;
+done:
+	free(text);
+	return out;
+}
+
+int occ_provider_toml_stage_active(const char *stage_path, const occ_model_slot *slot)
+{
+	char name[TOML_SEC_NAME_MAX];
+	char *body;
+	occ_provider_config cfg;
+	occ_provider resolved = {0};
+	int rc = -1;
+
+	if (!slot || !slot->id[0] || strspn(slot->id, "abcdefghijklmnopqrstuvwxyz_") != strlen(slot->id) ||
+	    !slot_values_safe(slot))
+		return -1;
+	snprintf(name, sizeof(name), "models.%s", slot->id);
+	body = render_slot_section(slot);
+	if (!body)
+		return -1;
+	rc = toml_replace_section_unlocked(stage_path, name, body);
+	free(body);
+	if (rc)
+		return -1;
+	body = render_default(stage_path, slot->id);
+	if (!body)
+		return -1;
+	rc = toml_replace_section_unlocked(stage_path, "default", body);
+	free(body);
+	if (rc)
+		return -1;
+	rc = -1;
+	occ_provider_config_init(&cfg);
+	if (!occ_provider_load_all(&cfg, stage_path, NULL)) {
+		const char *active = occ_provider_default_slot(&cfg);
+
+		if (active && !strcmp(active, slot->id) && !occ_provider_resolve(&cfg, active, &resolved) &&
+		    !strcmp(resolved.base_url, slot->base_url) && !strcmp(resolved.model, slot->model) &&
+		    resolved.proto == slot->proto && resolved.api_key && !strcmp(resolved.api_key, slot->api_key))
+			rc = 0;
+	}
+	occ_provider_free(&resolved);
+	occ_provider_config_free(&cfg);
 	return rc;
 }

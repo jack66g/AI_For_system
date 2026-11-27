@@ -57,6 +57,7 @@
 #include <unistd.h>
 
 #include "desktop/occ_chat.h"
+#include "desktop/occ_setup.h"
 #include "occ_core/occ_ac.h"
 #include "occ_core/occ_loop.h"
 #include "occ_core/occ_replay.h"
@@ -4861,6 +4862,8 @@ int main(int argc, char **argv)
 			 home ? home : "");
 		provider_toml = pbuf;
 	}
+	if (argc == 2 && !strcmp(argv[1], "--desktop-model"))
+		return occ_desktop_model_setup(model_toml, provider_toml);
 	if (argc >= 2 && !strcmp(argv[1], "--desktop-chat")) {
 		if (argc != 5)
 			return 2;

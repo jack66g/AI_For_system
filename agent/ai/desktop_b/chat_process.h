@@ -27,6 +27,8 @@ int chat_process_start(struct chat_process *p, const char *occ, const char *db,
 enum chat_result chat_process_update(struct chat_process *p);
 void chat_process_stop(struct chat_process *p);
 int desktop_spawn_socket(int child_fd, int parent_fd, pid_t *pid, char *const argv[]);
+int desktop_spawn_socket_env(int child_fd, int parent_fd, pid_t *pid,
+			     char *const argv[], char *const env[]);
 void chat_process_close(struct chat_process *p);
 
 #endif

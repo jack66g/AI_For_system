@@ -1,8 +1,10 @@
 /* SPDX-License-Identifier: GPL-2.0 */
+#define _DEFAULT_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #include "fb_seat.h"
 #include "desktop/component_lease.h"
 #include "ime_process.h"
+#include "model_process.h"
 #include "observer.h"
 #include "workspace.h"
 
@@ -27,19 +29,22 @@ struct stage {
 	const char *output;
 	struct fb_seat *seat;
 	int timer_fd;
-	size_t timer_source, chat_source, signal_source, ime_source;
+	size_t timer_source, chat_source, signal_source, ime_source, model_source;
 	struct dsk_observer *observer;
 	const char *occ, *database, *ime_binary, *bridge_binary;
 	pid_t bridge_pid;
 	char source[DSK_TASK_DB_ID_CAPACITY];
 	struct chat_process child;
 	struct ime_process ime;
+	struct model_process model;
 	struct timespec ime_started;
 	struct termios terminal;
 	sigset_t original_mask;
 	int terminal_saved, input_signal;
 	struct workspace workspace;
 };
+
+static void model_cancel(struct stage *v);
 
 static const char *field(const aik_json *object, const char *key)
 {
@@ -275,6 +280,7 @@ static int update(void *context, enum dsk_view_update kind, const aik_json *data
 		snprintf(v->status, sizeof(v->status), "%s", field(data, "status"));
 		break;
 	case DSK_VIEW_DISCONNECTED:
+		model_cancel(view);
 		if (!v->connected)
 			return 0;
 		v->connected = 0;
@@ -318,12 +324,126 @@ static void cancel_composition(struct stage *v)
 		ime_key(v, AIK_IME_RESET);
 }
 
+static void model_disconnect(struct stage *v)
+{
+	if (v->workspace.model.enabled)
+		v->observer->control_fds[v->model_source] = -1;
+	model_process_close(&v->model);
+}
+
+static void model_cancel(struct stage *v)
+{
+	struct model_settings *m = &v->workspace.model;
+
+	if (m->phase == MODEL_APPLYING)
+		return;
+	model_disconnect(v);
+	explicit_bzero(&m->form, sizeof(m->form));
+	m->phase = MODEL_VIEW;
+	m->error = 0;
+}
+
+static void model_start(struct stage *v, enum dsk_control action)
+{
+	struct model_settings *m = &v->workspace.model;
+	const struct aik_setup_request status = { .version = AIK_SETUP_VERSION, .operation = AIK_SETUP_STATUS };
+	int edit = action == DSK_CONTROL_MODEL_TEST;
+	const struct aik_setup_request *request = edit ? &m->form : &status;
+	int rc = model_process_start(&v->model, v->occ, request);
+
+	if (edit)
+		explicit_bzero(m->form.key, sizeof(m->form.key));
+	m->error = 0;
+	if (rc) {
+		m->phase = edit ? MODEL_EDIT : MODEL_VIEW;
+		if (edit)
+			m->error = AIK_SETUP_UNSAFE;
+		return;
+	}
+	m->phase = edit ? MODEL_TESTING : MODEL_LOADING;
+	v->observer->control_fds[v->model_source] = v->model.fd;
+}
+
+static enum dsk_control model_update(struct stage *v)
+{
+	struct model_settings *m = &v->workspace.model;
+	struct aik_setup_reply reply = {0};
+	const char *notice = "Model setup unavailable.";
+	int valid = !model_process_receive(&v->model, &reply);
+
+	switch (m->phase) {
+	case MODEL_LOADING:
+		m->current = (struct aik_setup_reply){0};
+		if (valid && reply.result == AIK_SETUP_VIEW) {
+			m->current = reply;
+			notice = "Model settings loaded.";
+		}
+		m->phase = MODEL_VIEW;
+		break;
+	case MODEL_TESTING:
+		if (valid && reply.result == AIK_SETUP_TESTED) {
+			m->phase = MODEL_TESTED;
+			return redraw(v, "Model connection tested.") ? DSK_CONTROL_ERROR : DSK_CONTROL_NONE;
+		}
+		m->phase = MODEL_EDIT;
+		m->error = valid && reply.result >= AIK_SETUP_INVALID ? reply.result : AIK_SETUP_PROBE_FAILED;
+		notice = "Model setup test failed.";
+		break;
+	case MODEL_APPLYING:
+		if (valid && reply.result == AIK_SETUP_APPLIED) {
+			m->current = reply;
+			m->saved = 1;
+			m->phase = MODEL_VIEW;
+			explicit_bzero(&m->form, sizeof(m->form));
+			notice = "Model settings applied.";
+		} else {
+			m->phase = MODEL_EDIT;
+			m->error = valid && reply.result >= AIK_SETUP_INVALID ? reply.result : AIK_SETUP_WRITE_FAILED;
+			notice = "Model settings were not applied.";
+		}
+		break;
+	case MODEL_TESTED:
+		m->phase = MODEL_EDIT;
+		m->error = AIK_SETUP_STALE;
+		break;
+	default:
+		break;
+	}
+	model_disconnect(v);
+	return redraw(v, notice) ? DSK_CONTROL_ERROR : DSK_CONTROL_NONE;
+}
+
 static enum dsk_control repaint(struct stage *v, enum dsk_control command)
 {
 	struct composer *chat = &v->workspace.chat;
 
 	if (command == DSK_CONTROL_QUIT)
 		return command;
+	if (v->workspace.panel != WORKSPACE_SETTINGS && v->workspace.model.phase != MODEL_VIEW)
+		model_cancel(v);
+	switch (command) {
+	case DSK_CONTROL_MODEL_STATUS:
+	case DSK_CONTROL_MODEL_TEST:
+		model_start(v, command);
+		command = DSK_CONTROL_NONE;
+		break;
+	case DSK_CONTROL_MODEL_APPLY:
+		if (model_process_apply(&v->model)) {
+			model_disconnect(v);
+			v->workspace.model.phase = MODEL_EDIT;
+			v->workspace.model.error = AIK_SETUP_STALE;
+		} else {
+			v->workspace.model.phase = MODEL_APPLYING;
+		}
+		command = DSK_CONTROL_NONE;
+		break;
+	case DSK_CONTROL_MODEL_CANCEL:
+		model_cancel(v);
+		command = DSK_CONTROL_NONE;
+		break;
+	default:
+		break;
+	}
 	if (!chat->editing || !chat->pinyin)
 		cancel_composition(v);
 	if (chat->ime_pick) {
@@ -631,6 +751,8 @@ static enum dsk_control control(void *context, size_t source)
 		return sample_timer(v);
 	if (v->ime_binary && source == v->ime_source)
 		return ime_update(v);
+	if (v->workspace.model.enabled && source == v->model_source)
+		return model_update(v);
 
 	int was_active = v->seat->active;
 	enum seat_event event = source == 0 ? fb_seat_signal(v->seat) : fb_seat_mouse(v->seat);
@@ -641,6 +763,7 @@ static enum dsk_control control(void *context, size_t source)
 		return DSK_CONTROL_ERROR;
 	if (was_active && !v->seat->active) {
 		cancel_composition(v);
+		model_cancel(v);
 		v->workspace.chat.editing = 0;
 		v->workspace.chat.escape = 0;
 		v->workspace.chat.pending = 0;
@@ -663,6 +786,7 @@ int main(int argc, char **argv)
 	struct stage view = {
 		.timer_fd = -1, .input_signal = -1, .bridge_pid = -1,
 		.child = { .fd = -1, .pid = -1 }, .ime = { .fd = -1, .pid = -1 },
+		.model = { .fd = -1, .pid = -1 },
 	};
 	struct fb_seat seat;
 	struct dsk_observer observer = {
@@ -688,6 +812,10 @@ int main(int argc, char **argv)
 		view.database = argv[first + 2];
 		view.workspace.chat.enabled = 1;
 		first += 3;
+		if (argc > first && !strcmp(argv[first], "--model-setup")) {
+			view.workspace.model.enabled = 1;
+			++first;
+		}
 		if (argc > first && !strcmp(argv[first], "--ime")) {
 			if (argc <= first + 2 || argv[first + 1][0] != '/')
 				return 2;
@@ -703,8 +831,8 @@ int main(int argc, char **argv)
 		}
 	}
 	if (argc <= first || (hardware && !strcmp(argv[first], "--follow"))) {
-		fprintf(stderr, "Usage: %s frame.png font face-index [--chat OCC DB [--ime AIK-IME] [--bridge WATCH]] [--follow] [socket] session-id\n"
-				"       %s --fb /dev/fbN /dev/ttyN /dev/input/eventN font face-index [--chat OCC DB [--ime AIK-IME] [--bridge WATCH]] [socket] session-id\n",
+		fprintf(stderr, "Usage: %s frame.png font face-index [--chat OCC DB [--model-setup] [--ime AIK-IME] [--bridge WATCH]] [--follow] [socket] session-id\n"
+				"       %s --fb /dev/fbN /dev/ttyN /dev/input/eventN font face-index [--chat OCC DB [--model-setup] [--ime AIK-IME] [--bridge WATCH]] [socket] session-id\n",
 			argv[0], argv[0]);
 		return 2;
 	}
@@ -753,6 +881,10 @@ int main(int argc, char **argv)
 	}
 	if (view.ime_binary)
 		start_ime(&view);
+	if (view.workspace.model.enabled) {
+		view.model_source = observer.control_count++;
+		observer.control_fds[view.model_source] = -1;
+	}
 	rc = dsk_preview_run(argc, argv, first, &observer);
 restore:
 	if (view.terminal_saved && tcsetattr(STDIN_FILENO, TCSANOW, &view.terminal))
@@ -765,6 +897,8 @@ restore:
 	}
 	chat_process_close(&view.child);
 	ime_process_close(&view.ime);
+	model_process_close(&view.model);
+	explicit_bzero(&view.workspace.model.form, sizeof(view.workspace.model.form));
 	close_bridge(&view);
 	if (view.input_signal >= 0) {
 		struct signalfd_siginfo pending;
