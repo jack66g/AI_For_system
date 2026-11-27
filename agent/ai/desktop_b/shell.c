@@ -227,6 +227,7 @@ static int update(void *context, enum dsk_view_update kind, const aik_json *data
 		v->message_count = v->task_count = 0;
 		v->tasks_ready = v->history_ready = v->history_stale = 0;
 		v->history_unavailable = v->more = v->excerpt = 0;
+		v->chat.canvas_design = 0;
 		workspace_sample(v);
 		break;
 	}
@@ -270,6 +271,10 @@ static int update(void *context, enum dsk_view_update kind, const aik_json *data
 
 			snprintf(v->messages[i].body, sizeof(v->messages[i].body), "%s", field(part, "text"));
 			v->messages[i].assistant = !strcmp(field(item, "role"), "assistant");
+			v->messages[i].complete =
+				aik_json_typeof(aik_json_get(item, "text_truncated")) == AIK_JSON_BOOL &&
+				!aik_json_bool(aik_json_get(item, "text_truncated")) &&
+				!aik_json_bool(aik_json_get(item, "reverted"));
 		}
 		break;
 	}
@@ -427,6 +432,16 @@ static enum dsk_control repaint(struct stage *v, enum dsk_control command)
 	if (v->workspace.panel != WORKSPACE_SETTINGS && v->workspace.model.phase != MODEL_VIEW)
 		model_cancel(v);
 	switch (command) {
+	case DSK_CONTROL_CANVAS_REVIEW: {
+		const char *reply = workspace_canvas_reply(&v->workspace);
+
+		if (reply && canvas_ui_offer(&v->canvases, reply)) {
+			strcpy(chat->notice, "草稿格式或卡片不符合预览要求。请让 AI 生成更短的布局。");
+			puts("Canvas draft rejected.");
+		}
+		command = DSK_CONTROL_NONE;
+		break;
+	}
 	case DSK_CONTROL_DESKTOP_SWITCHER:
 		model_cancel(v);
 		canvas_ui_switcher(&v->canvases);
@@ -463,15 +478,38 @@ static enum dsk_control repaint(struct stage *v, enum dsk_control command)
 		ime_key(v, (unsigned)key);
 	}
 	if (command == DSK_CONTROL_SEND) {
+		static const char canvas_prompt[] =
+			"\n\nAIKernel canvas design: return only one fenced block with language aik-canvas, "
+			"total <=512 UTF-8 bytes. Example:\n"
+			"```aik-canvas\n"
+			"{\"columns\":12,\"items\":[{\"id\":\"clock\",\"type\":\"card\","
+			"\"rect\":[0,0,6,3],\"label\":\"时间\",\"value\":{\"bind\":\"clock\"}}]}\n```\n"
+			"Use at most 12 columns and 8 rows, non-overlapping integer rects [x,y,w,h], "
+			"unique lowercase IDs, card or text, labels and values {bind:clock|ram|disk} or "
+			"{literal:short text}. Optional style: normal or accent. No other fields. "
+			"Match the user's language and use only supported cards and literal text.";
+		char design_request[AIK_CHAT_PROMPT_BYTES + 1];
+		const char *prompt = chat->draft;
+
+		if (chat->canvas_design) {
+			if (chat->length + sizeof(canvas_prompt) > sizeof(design_request)) {
+				strcpy(chat->notice, "设计说明过长，请删减后发送。");
+				return redraw(v, "Graphical frame ready.") ? DSK_CONTROL_ERROR : DSK_CONTROL_NONE;
+			}
+			memcpy(design_request, chat->draft, chat->length);
+			memcpy(design_request + chat->length, canvas_prompt, sizeof(canvas_prompt));
+			prompt = design_request;
+		}
 		if (!database_matches(v->database, v->source)) {
 			chat->source = 0;
 			strcpy(chat->notice, "会话库已变化，请重新打开工作台。");
 		} else if (chat_process_start(&v->child, v->occ, v->database, v->workspace.sid,
-					      v->source, chat->draft)) {
+					      v->source, prompt)) {
 			strcpy(chat->notice, "无法启动对话进程。草稿已保留。");
 		} else {
 			v->observer->control_fds[v->chat_source] = v->child.fd;
 			chat->sending = 1;
+			chat->canvas_design = 0;
 			chat->editing = 0;
 			chat->notice[0] = chat->live[0] = 0;
 			puts("Chat turn submitted.");
@@ -592,7 +630,7 @@ static enum dsk_control keyboard(void *context, int command)
 {
 	struct stage *v = context;
 
-	if (!strchr("CDSNPRJKQVcdsnprjkqv12345678", command))
+	if (!strchr("BCDGSNPRJKQVbcdgsnprjkqv12345678", command))
 		return DSK_CONTROL_NONE;
 	return repaint(v, workspace_key(&v->workspace, command));
 }
@@ -624,9 +662,14 @@ static enum dsk_control byte_input(void *context, const unsigned char *bytes, si
 				continue;
 		}
 		if (v->canvases.mode != CANVAS_HIDDEN) {
+			int review_visible = v->canvases.mode == CANVAS_DRAFT_REVIEW && !v->canvases.show_base;
+
 			if (key == 27)
 				chat->escape = 1;
 			action = canvas_control_result(canvas_ui_key(&v->canvases, key));
+			/* Require a drawn preview before handling another input. */
+			if (!review_visible && v->canvases.mode == CANVAS_DRAFT_REVIEW && !v->canvases.show_base)
+				break;
 			continue;
 		}
 		if (chat->editing && chat->pinyin && chat->ime == IME_READY) {

@@ -158,3 +158,64 @@ done:
 	aik_json_free(root);
 	return rc;
 }
+
+int canvas_draft_read(const char *reply, char body[CANVAS_DRAFT_BYTES + 1], struct canvas_layout *out)
+{
+	static const char fence[] = CANVAS_DRAFT_FENCE;
+	size_t size = strlen(reply);
+
+	if (size > CANVAS_DRAFT_BYTES || strncmp(reply, fence, sizeof(fence) - 1))
+		return -1;
+	const char *begin = reply + sizeof(fence) - 1;
+	const char *end = reply + size;
+
+	if (*begin == '\r')
+		++begin;
+	if (*begin != '\n')
+		return -1;
+	++begin;
+	while (end > begin && strchr(" \t\r\n", end[-1]))
+		--end;
+	if (end - begin < 4 || memcmp(end - 4, "\n```", 4))
+		return -1;
+	end -= 4;
+	if (canvas_layout_read(begin, (size_t)(end - begin), out))
+		return -1;
+	memcpy(body, begin, (size_t)(end - begin));
+	body[end - begin] = 0;
+	return 0;
+}
+
+static const struct canvas_tile *tile_by_id(const struct canvas_layout *layout, const char *id)
+{
+	for (size_t i = 0; i < layout->count; ++i)
+		if (!strcmp(layout->tiles[i].id, id))
+			return &layout->tiles[i];
+	return NULL;
+}
+
+static int tile_changed(const struct canvas_tile *a, const struct canvas_tile *b)
+{
+	return a->x != b->x || a->y != b->y || a->width != b->width || a->height != b->height ||
+	       a->accent != b->accent || a->value != b->value || strcmp(a->title, b->title) ||
+	       strcmp(a->text, b->text);
+}
+
+struct canvas_diff canvas_layout_diff(const struct canvas_layout *base, const struct canvas_layout *draft)
+{
+	struct canvas_diff diff = { .grid = base->columns != draft->columns };
+
+	for (size_t i = 0; i < draft->count; ++i) {
+		const struct canvas_tile *tile = &draft->tiles[i];
+		const struct canvas_tile *previous = tile_by_id(base, tile->id);
+
+		if (!previous)
+			++diff.added;
+		else if (tile_changed(previous, tile))
+			++diff.changed;
+	}
+	for (size_t i = 0; i < base->count; ++i)
+		if (!tile_by_id(draft, base->tiles[i].id))
+			++diff.removed;
+	return diff;
+}

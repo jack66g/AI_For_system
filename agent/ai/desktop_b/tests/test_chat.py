@@ -19,7 +19,7 @@ FACE = sys.argv[5]
 
 
 class Model:
-    def __init__(self):
+    def __init__(self, replies=None):
         self.calls = []
         self.release = threading.Event()
         self.release_stop = threading.Event()
@@ -43,12 +43,14 @@ class Model:
                     self.wfile.flush()
 
                 try:
-                    text = {1: "第一段回复。", 2: "上下文保留了蓝杉。", 3: "暂停测试正文。"}[number]
+                    text = replies[number - 1] if replies else {
+                        1: "第一段回复。", 2: "上下文保留了蓝杉。", 3: "暂停测试正文。",
+                    }[number]
                     event({"role": "assistant", "content": text})
-                    if number == 1:
+                    if replies is None and number == 1:
                         fixture.release.wait(10)
                         event({"content": "已经读到此前的会话。"})
-                    if number == 3:
+                    if replies is None and number == 3:
                         fixture.release_stop.wait(8)
                     event({}, "stop")
                     self.wfile.write(b"data: [DONE]\n\n")

@@ -16,7 +16,7 @@ enum {
 
 struct message_row {
 	char body[DSK_HISTORY_TEXT_BYTES + 1];
-	int assistant;
+	int assistant, complete;
 };
 
 struct task_row {
@@ -45,6 +45,7 @@ enum workspace_action {
 	WORK_REFRESH, WORK_TASK, WORK_NEXT, WORK_PREV, WORK_ACTIVITY,
 	WORK_SESSIONS, WORK_SESSION, WORK_EDIT, WORK_SEND, WORK_STOP, WORK_IME, WORK_CANDIDATE,
 	WORK_MODEL_EDIT, WORK_MODEL_FIELD, WORK_MODEL_PROTOCOL, WORK_MODEL_TEST, WORK_MODEL_APPLY, WORK_MODEL_CANCEL, WORK_DESKTOP,
+	WORK_CANVAS_DESIGN, WORK_CANVAS_REVIEW,
 };
 
 struct workspace_target {
@@ -61,7 +62,7 @@ struct composer {
 	char notice[136];
 	size_t length, pending;
 	unsigned char utf8[4];
-	int enabled, source, editing, sending, escape, full;
+	int enabled, source, editing, sending, escape, full, canvas_design;
 	enum workspace_ime ime;
 	int pinyin, ime_pick;
 	struct aik_ime_reply composition;
@@ -103,6 +104,7 @@ struct workspace {
 };
 
 void workspace_draw(struct workspace *w, struct surface *s);
+const char *workspace_canvas_reply(const struct workspace *w);
 void workspace_sample(struct workspace *w);
 void workspace_record(struct workspace *w, const char *sid, const char *title,
 		      const struct task_row *task);

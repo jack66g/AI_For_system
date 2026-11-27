@@ -25,6 +25,28 @@ static int64_t integer(sqlite3 *db, const char *sql)
 	return value;
 }
 
+static void draft_cases(void)
+{
+	const char work[] = CANVAS_DRAFT_FENCE "\r\n" WORK "\r\n```";
+	struct canvas_layout base, draft;
+	struct canvas_diff diff;
+	char parsed[CANVAS_DRAFT_BYTES + 1];
+	const char *factory = canvas_template_body(CANVAS_FACTORY);
+
+	assert(!canvas_layout_read(factory, strlen(factory), &base));
+	assert(!canvas_draft_read(work, parsed, &draft));
+	diff = canvas_layout_diff(&base, &draft);
+	assert(diff.grid && diff.added == 1 && diff.removed == 3 && diff.changed == 0);
+	diff = canvas_layout_diff(&draft, &draft);
+	assert(!diff.grid && !diff.added && !diff.removed && !diff.changed);
+	assert(canvas_draft_read("", parsed, &draft));
+	assert(canvas_draft_read(CANVAS_DRAFT_FENCE, parsed, &draft));
+	assert(canvas_draft_read(CANVAS_DRAFT_FENCE "\n" WORK "\n``` extra", parsed, &draft));
+	assert(canvas_draft_read(CANVAS_DRAFT_FENCE "\n" WORK "\n```\n" CANVAS_DRAFT_FENCE
+				 "\n" WORK "\n```", parsed, &draft));
+	assert(canvas_draft_read(CANVAS_DRAFT_FENCE "\n{\"columns\":4,\"items\":[],\"action\":3}\n```", parsed, &draft));
+}
+
 int main(int argc, char **argv)
 {
 	static const char *const invalid[] = {
@@ -49,6 +71,7 @@ int main(int argc, char **argv)
 	const char sample[] = "keep the foreign file";
 
 	assert(argc == 2);
+	draft_cases();
 	assert(snprintf(path, sizeof(path), "%s/workspaces.db", argv[1]) > 0);
 	assert(snprintf(unsafe, sizeof(unsafe), "%s/alias", argv[1]) > 0);
 	assert(!symlink(argv[1], unsafe));

@@ -92,3 +92,10 @@ test-canvas: $(BINARY) $(CANVAS_TEST)
 	@set -eu; state=$$(mktemp -d); trap 'rm -rf "$$state"' EXIT; "$(CANVAS_TEST)" "$$state"
 	python3 tests/test_canvas.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
 		"$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)"
+
+.PHONY: test-canvas-draft
+test-canvas-draft: $(BINARY)
+	$(MAKE) -C ../desktop_g BUILD_DIR="$(abspath $(BUILD_DIR))" all \
+		"$(abspath $(BUILD_DIR))/test_occ_database"
+	python3 tests/test_canvas_draft.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
+		"$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)" "$(OCC)"

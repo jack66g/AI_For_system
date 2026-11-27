@@ -2,6 +2,7 @@
 #define _DEFAULT_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #include "workspace.h"
+#include "canvas_layout.h"
 
 #include <limits.h>
 #include <stdio.h>
@@ -404,6 +405,18 @@ static int can_edit(const struct workspace *w)
 	       !w->chat.sending && !w->history_unavailable;
 }
 
+const char *workspace_canvas_reply(const struct workspace *w)
+{
+	if (!w->canvases || !w->connected || w->history_stale || !w->history_ready ||
+	    w->earlier || w->chat.sending || !w->message_count || !w->history_open ||
+	    w->panel != WORKSPACE_MAIN)
+		return NULL;
+	const struct message_row *row = &w->messages[w->message_count - 1];
+
+	return row->assistant && row->complete &&
+	       !strncmp(row->body, CANVAS_DRAFT_FENCE, sizeof(CANVAS_DRAFT_FENCE) - 1) ? row->body : NULL;
+}
+
 static void candidates(struct workspace *w, struct surface *s)
 {
 	const struct aik_ime_reply *ime = &w->chat.composition;
@@ -429,7 +442,8 @@ static void composer(struct workspace *w, struct surface *s)
 	struct composer *chat = &w->chat;
 	int enabled = can_edit(w);
 	const char *placeholder = chat->composition.composing ? "选字后，按 Enter 发送" :
-		enabled ? "输入消息，Enter 发送" : "等待同一会话库的连接";
+		enabled ? (chat->canvas_design ? "描述你想要的画布，Enter 发送" : "输入消息，Enter 发送") :
+		"等待同一会话库的连接";
 	const char *notice = chat->notice;
 
 	if (chat->sending) {
@@ -460,6 +474,9 @@ static void composer(struct workspace *w, struct surface *s)
 	       chat->sending ? WORK_STOP : WORK_SEND,
 	       chat->sending || (enabled && chat->length && !chat->full &&
 				 !chat->composition.composing) ? 1 : -1);
+	if (w->canvases)
+		button(w, s, 668, 790, 216, chat->canvas_design ? "设计画布 · 已启用" : "设计画布  B",
+		       WORK_CANVAS_DESIGN, enabled ? chat->canvas_design : -1);
 	if (chat->ime != IME_ABSENT) {
 		const char *name = chat->ime == IME_STARTING ? "输入法加载中" :
 			chat->ime == IME_UNAVAILABLE ? "拼音不可用" :
@@ -473,11 +490,14 @@ static void composer(struct workspace *w, struct surface *s)
 static void history(struct workspace *w, struct surface *s)
 {
 	char count[72];
+	const char *draft = workspace_canvas_reply(w);
 	size_t begin = w->chat.sending && w->message_count > 2 ? w->message_count - 2 : 0;
 	int stride = w->chat.enabled ? 96 : 122;
 
 	paint_box(s, LEFT, TOP, LEFT_W, CONTENT_H, 12, PANEL);
 	paint_label(s, LEFT + INSET, 207, 249, 24, 1, INK, "会话记录");
+	if (draft)
+		button(w, s, 427, 199, 232, "预览最新草稿  G", WORK_CANVAS_REVIEW, 1);
 	snprintf(count, sizeof(count), "%s · %zu 条", w->earlier ? "更早" : "最近", w->message_count);
 	if (w->history_ready && !w->history_stale)
 		paint_label(s, 698, 214, 180, 17, 1, MUTED, count);
@@ -497,7 +517,7 @@ static void history(struct workspace *w, struct surface *s)
 		paint_box(s, LEFT + INSET, y, LEFT_W - 2 * INSET, stride - 8, 8, row->assistant ? SOFT : FOCUS);
 		paint_label(s, LEFT + INSET + 12, y + 13, 46, 18, 1, TEAL, row->assistant ? "AI" : "你");
 		paint_label(s, LEFT + INSET + 62, y + 13, 758, 22, w->chat.enabled ? 2 : 3, INK,
-			    row->body[0] ? row->body : "无正文");
+			    row->body == draft ? "AI 生成了画布布局草稿" : row->body[0] ? row->body : "无正文");
 	}
 	if (w->chat.enabled)
 		composer(w, s);
@@ -506,7 +526,7 @@ static void history(struct workspace *w, struct surface *s)
 	button(w, s, 358, 790, 110, "刷新 R", WORK_REFRESH,
 	       w->connected && !w->history_unavailable && !w->chat.sending ? 0 : -1);
 	if (w->excerpt)
-		paint_label(s, 687, 800, 187, 16, 1, MUTED, "长消息显示预览");
+		paint_label(s, 701, w->chat.enabled && w->canvases ? 870 : 800, 175, 16, 1, MUTED, "长消息显示预览");
 }
 
 static void notices(struct workspace *w, struct surface *s)
@@ -728,6 +748,16 @@ static enum dsk_control apply(struct workspace *w, enum workspace_action action,
 		    index < w->chat.composition.count)
 			w->chat.ime_pick = (int)index + AIK_IME_PICK_FIRST;
 		break;
+	case WORK_CANVAS_DESIGN:
+		if (w->canvases && can_edit(w)) {
+			w->chat.canvas_design = !w->chat.canvas_design;
+			return apply(w, WORK_EDIT, 0);
+		}
+		break;
+	case WORK_CANVAS_REVIEW:
+		if (workspace_canvas_reply(w))
+			return DSK_CONTROL_CANVAS_REVIEW;
+		break;
 	case WORK_SEND:
 		if (can_edit(w) && !w->chat.composition.composing &&
 		    !w->chat.full && w->chat.length &&
@@ -861,6 +891,8 @@ enum dsk_control workspace_key(struct workspace *w, int command)
 	}
 	switch (command) {
 	case 'd': return apply(w, WORK_DESKTOP, 0);
+	case 'b': return apply(w, WORK_CANVAS_DESIGN, 0);
+	case 'g': return apply(w, WORK_CANVAS_REVIEW, 0);
 	case 'e': return apply(w, WORK_MODEL_EDIT, 0);
 	case 'i': return apply(w, WORK_EDIT, 0);
 	case 'x': return apply(w, WORK_STOP, 0);

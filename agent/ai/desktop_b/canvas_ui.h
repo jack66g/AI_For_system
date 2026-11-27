@@ -5,7 +5,7 @@
 #include "surface.h"
 
 enum { CANVAS_PAGE = 6, CANVAS_HITS = 24 };
-enum canvas_mode { CANVAS_HIDDEN, CANVAS_SWITCHER, CANVAS_DESKTOP, CANVAS_HISTORY, CANVAS_PREVIEW, CANVAS_RENAME };
+enum canvas_mode { CANVAS_HIDDEN, CANVAS_SWITCHER, CANVAS_DRAFT_TARGET, CANVAS_DRAFT_REVIEW, CANVAS_DESKTOP, CANVAS_HISTORY, CANVAS_PREVIEW, CANVAS_RENAME };
 enum canvas_control { CANVAS_STAY, CANVAS_BACK_AI, CANVAS_EXIT };
 
 struct canvas_hotspot {
@@ -19,10 +19,12 @@ struct canvas_ui {
 	enum canvas_result result;
 	int64_t list_offset, history_offset, preview_revision;
 	size_t count, selected, preview_template, hit_count;
-	int more;
+	int more, show_base;
+	struct canvas_diff diff;
 	struct canvas_summary current, list[CANVAS_PAGE + 1];
 	struct canvas_revision history[CANVAS_PAGE + 1];
-	struct canvas_layout layout;
+	struct canvas_layout layout, draft;
+	char draft_body[CANVAS_DRAFT_BYTES + 1];
 	struct canvas_hotspot hits[CANVAS_HITS];
 	char name[CANVAS_NAME];
 	size_t name_len;
@@ -32,6 +34,7 @@ struct canvas_ui {
 int canvas_ui_open(struct canvas_ui *, const char *directory);
 void canvas_ui_close(struct canvas_ui *);
 void canvas_ui_switcher(struct canvas_ui *);
+int canvas_ui_offer(struct canvas_ui *, const char *reply);
 void canvas_ui_draw(struct canvas_ui *, struct surface *, const char *ram, const char *disk);
 enum canvas_control canvas_ui_key(struct canvas_ui *, unsigned char key);
 enum canvas_control canvas_ui_click(struct canvas_ui *, int x, int y);
