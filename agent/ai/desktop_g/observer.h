@@ -6,6 +6,8 @@
 
 enum dsk_view_update {
 	DSK_VIEW_SESSION,
+	DSK_VIEW_OVERVIEW,
+	DSK_VIEW_SWITCH_FAILED,
 	DSK_VIEW_TASKS,
 	DSK_VIEW_HISTORY,
 	DSK_VIEW_HISTORY_STALE,
@@ -21,6 +23,7 @@ enum dsk_control {
 	DSK_CONTROL_OLDER,
 	DSK_CONTROL_REFRESH,
 	DSK_CONTROL_QUIT,
+	DSK_CONTROL_SWITCH,
 };
 
 #define DSK_CONTROL_LIMIT 2
@@ -31,6 +34,8 @@ struct dsk_observer {
 	int (*update)(void *context, enum dsk_view_update kind,
 		      const aik_json *data, int earlier);
 	size_t history_limit;
+	/* Called only in response to an explicit SWITCH action. */
+	const char *(*next_session)(void *context);
 	enum dsk_control (*key)(void *context, int command);
 	int control_fds[DSK_CONTROL_LIMIT];
 	size_t control_count;

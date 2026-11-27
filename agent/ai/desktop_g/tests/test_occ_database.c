@@ -27,6 +27,8 @@ int main(int argc, char **argv)
 						   error, sizeof(error));
 		if (!rc)
 			puts(session.id);
+	} else if (argc == 5 && !strcmp(argv[1], "title")) {
+		rc = occ_session_set_title(db, argv[3], argv[4], error, sizeof(error));
 	} else if (argc == 5 && !strcmp(argv[1], "user")) {
 		char id[OCC_ID_LEN];
 

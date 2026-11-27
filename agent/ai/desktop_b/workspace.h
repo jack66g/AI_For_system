@@ -8,7 +8,7 @@
 
 enum {
 	FRAME_WIDTH = 1440, FRAME_HEIGHT = 900, PAGE_SIZE = 4,
-	TASK_WINDOW = 50, TASK_PAGE = 5, ACTIVITY_WINDOW = 3,
+	TASK_WINDOW = 50, TASK_PAGE = 5, ACTIVITY_WINDOW = 5,
 };
 
 struct message_row {
@@ -20,10 +20,27 @@ struct task_row {
 	char id[65], title[160], state[24];
 };
 
-enum workspace_panel { WORKSPACE_MAIN, WORKSPACE_SETTINGS, WORKSPACE_NOTICES };
+struct workspace_session {
+	char sid[DSK_WORKSPACE_SID], title[160], status[24];
+	struct task_row tasks[DSK_WORKSPACE_TASKS];
+	size_t task_count;
+	int truncated;
+};
+
+struct workspace_activity {
+	char sid[65], session_title[160];
+	struct task_row task;
+};
+
+enum workspace_panel {
+	WORKSPACE_MAIN, WORKSPACE_SETTINGS, WORKSPACE_NOTICES, WORKSPACE_SESSIONS,
+};
+enum workspace_feedback { WORK_FEEDBACK_NONE, WORK_SWITCH_FAILED, WORK_TASK_MISSING };
+
 enum workspace_action {
 	WORK_SETTINGS, WORK_NOTICES, WORK_QUIT, WORK_HISTORY, WORK_OLDER,
 	WORK_REFRESH, WORK_TASK, WORK_NEXT, WORK_PREV, WORK_ACTIVITY,
+	WORK_SESSIONS, WORK_SESSION,
 };
 
 struct workspace_target {
@@ -35,8 +52,13 @@ struct workspace_target {
 struct workspace {
 	char sid[65], title[160], status[24], selection[65];
 	struct message_row messages[PAGE_SIZE];
-	struct task_row tasks[TASK_WINDOW], activity[ACTIVITY_WINDOW];
-	size_t message_count, task_count, task_start, activity_count;
+	struct task_row tasks[TASK_WINDOW];
+	struct workspace_activity activity[ACTIVITY_WINDOW];
+	struct workspace_session sessions[DSK_WORKSPACE_SESSIONS];
+	char wanted_sid[DSK_WORKSPACE_SID], wanted_task[65];
+	size_t message_count, task_count, task_start, activity_count, session_count;
+	int overview_truncated;
+	enum workspace_feedback feedback;
 	int connected, tasks_ready, history_ready, history_stale, history_unavailable;
 	int earlier, more, excerpt, history_open;
 	int unread[ACTIVITY_WINDOW];
@@ -48,7 +70,8 @@ struct workspace {
 
 void workspace_draw(struct workspace *w, struct surface *s);
 void workspace_sample(struct workspace *w);
-void workspace_record(struct workspace *w, const struct task_row *task);
+void workspace_record(struct workspace *w, const char *sid, const char *title,
+		      const struct task_row *task);
 enum dsk_control workspace_click(struct workspace *w, int x, int y);
 enum dsk_control workspace_key(struct workspace *w, int command);
 

@@ -178,6 +178,109 @@ def run(root):
     print("Graphical preview: workspace, settings, activity, history, live updates and paging passed (8 frames)")
 
 
+def run_overview(root):
+    database = root / "sessions.db"
+    env = {**os.environ, "HOME": str(root)}
+
+    def fixture(command, *args):
+        return subprocess.check_output((FIXTURE, command, database, *args),
+                                       text=True, encoding="utf-8", env=env).strip()
+
+    primary = fixture("create")
+    secondary = fixture("create")
+    fixture("title", primary, "本地会话")
+    fixture("title", secondary, "后台会话")
+    fixture("task", primary, "会话一任务")
+    source = fixture("task", secondary, "从通知定位的任务")
+    fixture("user", primary, "本地可见历史")
+    fixture("user", secondary, "后台可见历史")
+    screen = root / "screen.png"
+    endpoint = root / "observe.sock"
+    master, slave = os.openpty()
+    workers = []
+    preview = None
+    output = bytearray()
+
+    def accept_worker(listener):
+        peer, _ = listener.accept()
+        with peer:
+            child = subprocess.Popen((BRIDGE, database), stdin=peer, stdout=subprocess.PIPE,
+                                     stderr=subprocess.PIPE, env=env)
+        workers.append(child)
+
+    def press(key):
+        os.write(master, key + b"\r")
+
+    try:
+        with socket.socket(socket.AF_UNIX) as listener:
+            listener.bind(str(endpoint))
+            listener.listen(2)
+            listener.settimeout(5)
+            preview = subprocess.Popen((PREVIEW, screen, FONT, FACE, endpoint, primary),
+                                       stdin=slave, stdout=subprocess.PIPE,
+                                       stderr=subprocess.PIPE, env=env)
+            accept_worker(listener)
+            mark = max(read_until(preview, output, "本地可见历史"),
+                       read_until(preview, output, "Workspace overview updated."))
+            starting = read_frame(screen)
+            press(b"v")
+            mark = read_until(preview, output, "Graphical frame ready.", mark)
+            assert read_frame(screen) != starting
+
+            fixture("dispatch", source)
+            mark = read_until(preview, output, "Workspace overview updated.", mark)
+            fixture("task", secondary, "较新的同会话任务")
+            mark = read_until(preview, output, "Workspace overview updated.", mark)
+            press(b"n")
+            mark = read_until(preview, output, "Graphical frame ready.", mark)
+            press(b"1")
+            accept_worker(listener)
+            mark = read_until(preview, output, "Session: 后台会话", mark)
+            mark = max(read_until(preview, output, "后台可见历史", mark),
+                       read_until(preview, output, "Workspace overview updated.", mark))
+            assert "从通知定位的任务".encode() in output
+
+            press(b"v")
+            mark = read_until(preview, output, "Graphical frame ready.", mark)
+            press(b"2")
+            accept_worker(listener)
+            mark = read_until(preview, output, "Session: 本地会话", mark)
+            mark = max(read_until(preview, output, "本地可见历史", mark),
+                       read_until(preview, output, "Workspace overview updated.", mark))
+
+            press(b"v")
+            mark = read_until(preview, output, "Graphical frame ready.", mark)
+            press(b"2")
+            incoming, _ = listener.accept()
+            with incoming:
+                with sqlite3.connect(database) as writer:
+                    writer.execute("DELETE FROM occ_session WHERE id=?", (secondary,))
+                workers.append(subprocess.Popen((BRIDGE, database), stdin=incoming,
+                                                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                                env=env))
+            accept_worker(listener)
+            mark = read_until(preview, output, "Session: 本地会话", mark)
+            read_until(preview, output, "本地可见历史", mark)
+            read_until(preview, output, "Workspace overview updated.", mark)
+            press(b"q")
+            _, errors = preview.communicate(timeout=5)
+            assert preview.returncode == 0, errors
+            assert b"session.open:" in errors, errors
+        for i, child in enumerate(workers):
+            child.communicate(timeout=5)
+            assert child.returncode == (1 if i == len(workers) - 2 else 0), (i, child.returncode)
+    finally:
+        os.close(slave)
+        os.close(master)
+        stop(preview)
+        for child in workers:
+            stop(child)
+    print("Graphical overview: cross-session notice, direct navigation and deleted-target recovery passed")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="aik-graphics-") as directory:
         run(Path(directory))
+
+    with tempfile.TemporaryDirectory(prefix="aik-overview-") as directory:
+        run_overview(Path(directory))

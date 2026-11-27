@@ -26,6 +26,8 @@ struct connection {
 	int watch_tasks;
 	int task_replay;
 	int history_page;
+	int overview;
+	int session_opened;
 	const struct dsk_observer *observer;
 };
 
@@ -105,8 +107,10 @@ static int hello(struct connection *connection, int history_requested)
 
 	snprintf(params, sizeof(params),
 		 "{\"versions\":[0],\"caps\":[\"sessions\",\"turn-stream\",\"watch-state\","
-		 "\"watch-tasks\",\"task-replay\"%s],\"lang\":\"zh\",\"max_line\":65536}",
-		 history_requested ? ",\"history-page\"" : "");
+		 "\"watch-tasks\",\"task-replay\"%s%s],\"lang\":\"zh\",\"max_line\":65536}",
+		 history_requested ? ",\"history-page\"" : "",
+		 connection->observer && connection->observer->next_session ?
+		 ",\"" DSK_WORKSPACE_CAP "\"" : "");
 	aik_json *message = request(connection, "1", "hello", params);
 	const aik_json *result = aik_json_get(message, "result");
 	const aik_json *version = aik_json_get(result, "version");
@@ -127,6 +131,8 @@ static int hello(struct connection *connection, int history_requested)
 		connection->watch_tasks |= same(name, "watch-tasks");
 		connection->task_replay |= same(name, "task-replay");
 		connection->history_page |= history_requested && same(name, "history-page");
+		connection->overview |= connection->observer && connection->observer->next_session &&
+			same(name, DSK_WORKSPACE_CAP);
 	}
 	int valid = aik_json_typeof(version) == AIK_JSON_INT &&
 		aik_json_int(version) == 0 && aik_json_typeof(line) == AIK_JSON_INT &&
@@ -188,6 +194,48 @@ static void describe_task(const aik_json *task)
 		print_line("  Task title: ", title);
 }
 
+static int workspace_text(const aik_json *object, const char *key, size_t max, int required)
+{
+	const char *value = field(object, key);
+
+	return value && (!required || *value) && strlen(value) <= max;
+}
+
+static int valid_overview(const aik_json *body, const char *sid)
+{
+	const aik_json *sessions = aik_json_get(body, "sessions");
+	const size_t count = aik_json_count(sessions);
+
+	if (aik_json_typeof(sessions) != AIK_JSON_ARR || !count ||
+	    count > DSK_WORKSPACE_SESSIONS ||
+	    aik_json_typeof(aik_json_get(body, "truncated")) != AIK_JSON_BOOL ||
+	    !same(field(aik_json_at(sessions, 0), "sid"), sid))
+		return 0;
+	for (size_t i = 0; i < count; ++i) {
+		const aik_json *session = aik_json_at(sessions, i);
+		const char *id = field(session, "sid");
+		const aik_json *tasks = aik_json_get(session, "tasks");
+
+		if (!dsk_wire_session_id(id) || !workspace_text(session, "title", 127, 0) ||
+		    !workspace_text(session, "status", 15, 1) ||
+		    aik_json_typeof(tasks) != AIK_JSON_ARR || aik_json_count(tasks) > DSK_WORKSPACE_TASKS ||
+		    aik_json_typeof(aik_json_get(session, "tasks_truncated")) != AIK_JSON_BOOL)
+			return 0;
+		for (size_t previous = 0; previous < i; ++previous)
+			if (same(field(aik_json_at(sessions, previous), "sid"), id))
+				return 0;
+		for (size_t j = 0; j < aik_json_count(tasks); ++j) {
+			const aik_json *task = aik_json_at(tasks, j);
+
+			if (!workspace_text(task, "task_id", 64, 1) ||
+			    !workspace_text(task, "title", 159, 0) ||
+			    !workspace_text(task, "state", 15, 1))
+				return 0;
+		}
+	}
+	return 1;
+}
+
 static int show_event(const struct connection *connection,
 		      const aik_json *message, const char *sid,
 		      const char *sub, uint64_t *high_water, struct task_history *history)
@@ -209,6 +257,8 @@ static int show_event(const struct connection *connection,
 	*high_water = next;
 	if (!same(field(body, "sid"), sid))
 		return 1;
+	if (same(name, "workspace.snapshot") && connection->overview)
+		return valid_overview(body, sid) && observe(connection, DSK_VIEW_OVERVIEW, body, 0) == 0;
 	if (same(name, "task.activity") && history) {
 		uint64_t cursor;
 		const char *id = field(body, "task_id");
@@ -390,7 +440,7 @@ static int show_history_result(const struct connection *connection,
 	return observe(connection, DSK_VIEW_HISTORY, result, ui->earlier);
 }
 
-enum { PREVIEW_QUIT_FRAME = 2, PREVIEW_QUIT = 2 };
+enum { PREVIEW_QUIT = 2, PREVIEW_SWITCH = 3 };
 
 static int history_input(struct connection *connection, const char *sid,
 			 struct history_ui *ui)
@@ -409,7 +459,7 @@ static int history_input(struct connection *connection, const char *sid,
 
 		ui->command = 0;
 		if (command == 'q')
-			return PREVIEW_QUIT_FRAME;
+			return PREVIEW_QUIT;
 		if (command > 0 && connection->observer && connection->observer->key) {
 			const struct dsk_observer *observer = connection->observer;
 			enum dsk_control action = observer->key(observer->context, command);
@@ -417,7 +467,9 @@ static int history_input(struct connection *connection, const char *sid,
 			if (action == DSK_CONTROL_ERROR)
 				return -1;
 			if (action == DSK_CONTROL_QUIT)
-				return PREVIEW_QUIT_FRAME;
+				return PREVIEW_QUIT;
+			if (action == DSK_CONTROL_SWITCH)
+				return PREVIEW_SWITCH;
 			command = action == DSK_CONTROL_OLDER ? 'p' :
 				  action == DSK_CONTROL_REFRESH ? 'r' : 0;
 		}
@@ -464,7 +516,9 @@ static int read_observation(struct connection *connection, const char *sid,
 			if (action == DSK_CONTROL_ERROR)
 				return DSK_INVALID;
 			if (action == DSK_CONTROL_QUIT)
-				return PREVIEW_QUIT_FRAME;
+				return PREVIEW_QUIT;
+			if (action == DSK_CONTROL_SWITCH)
+				return PREVIEW_SWITCH;
 			if (!ui->pending && connection->history_page &&
 			    (action == DSK_CONTROL_OLDER || action == DSK_CONTROL_REFRESH) &&
 			    request_history(connection, sid, ui, action == DSK_CONTROL_OLDER))
@@ -472,7 +526,7 @@ static int read_observation(struct connection *connection, const char *sid,
 		}
 		if (ready[1].revents && !ui->pending) {
 			rc = history_input(connection, sid, ui);
-			if (rc == PREVIEW_QUIT_FRAME)
+			if (rc == PREVIEW_QUIT || rc == PREVIEW_SWITCH)
 				return rc;
 			if (rc)
 				return DSK_INVALID;
@@ -510,6 +564,7 @@ static int watch(struct connection *connection, const char *sid,
 		fputs("session.open: response did not identify the requested session\n", stderr);
 		return 1;
 	}
+	connection->session_opened = 1;
 	puts("AIKernel | Read-only desktop preview");
 	print_line("Session: ", field(session, "title"));
 	print_line("Status: ", field(session, "status"));
@@ -561,8 +616,8 @@ static int watch(struct connection *connection, const char *sid,
 		}
 	}
 	aik_json_free(message);
-	if (frame == PREVIEW_QUIT_FRAME)
-		return PREVIEW_QUIT;
+	if (frame == PREVIEW_QUIT || frame == PREVIEW_SWITCH)
+		return frame;
 	if (frame < 0) {
 		fputs("Session event stream stopped before it could be read safely.\n", stderr);
 		return 1;
@@ -638,7 +693,9 @@ int dsk_preview_run(int argc, char **argv, int first,
 	const char *alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 			       "0123456789._:-";
 	char default_path[sizeof(((struct sockaddr_un *)0)->sun_path)];
-	const char *path, *sid;
+	const char *path, *initial;
+	char sid[65], fallback[65] = "";
+	struct task_history fallback_history = {0};
 	int follow = 0, history_requested = observer != NULL;
 	int retry_delay = 250, announced = 0;
 	struct task_history history = {0};
@@ -658,9 +715,10 @@ int dsk_preview_run(int argc, char **argv, int first,
 	    (observer && (observer->control_count > DSK_CONTROL_LIMIT ||
 	     (observer->control_count && !observer->control))))
 		goto usage;
-	sid = argv[argc - 1];
-	if (!sid[0] || strlen(sid) > 64 || strspn(sid, alphabet) != strlen(sid))
+	initial = argv[argc - 1];
+	if (!initial[0] || strlen(initial) > 64 || strspn(initial, alphabet) != strlen(initial))
 		goto usage;
+	strcpy(sid, initial);
 	if (arguments == 2) {
 		path = argv[first];
 	} else {
@@ -680,18 +738,41 @@ int dsk_preview_run(int argc, char **argv, int first,
 		struct connection connection = { .observer = observer };
 
 		connection.fd = connect_local(path, follow);
-		if (connection.fd >= 0) {
-			int status = watch(&connection, sid, &history, history_requested);
+		int status = 1;
 
+		if (connection.fd >= 0) {
+			status = watch(&connection, sid, &history, history_requested);
 			close(connection.fd);
-			if (status == PREVIEW_QUIT)
-				return 0;
+		}
+		if (status == PREVIEW_QUIT)
+			return 0;
+		if (status == PREVIEW_SWITCH) {
+			const char *chosen = connection.overview ? observer->next_session(observer->context) : NULL;
+
+			if (!dsk_wire_session_id(chosen) || same(chosen, sid))
+				return 1;
+			strcpy(fallback, sid);
+			strcpy(sid, chosen);
+			fallback_history = history;
+			history = (struct task_history){0};
+			continue;
+		}
+		if (fallback[0] && !connection.session_opened) {
+			if (observe(&connection, DSK_VIEW_SWITCH_FAILED, NULL, 0))
+				return 1;
+			strcpy(sid, fallback);
+			fallback[0] = 0;
+			history = fallback_history;
+			continue;
+		}
+		if (connection.fd >= 0) {
 			if (observe(&connection, DSK_VIEW_DISCONNECTED, NULL, 0))
 				return 1;
 			if (status || !follow)
 				return status;
 			retry_delay = 250;
 			announced = 0;
+			fallback[0] = 0;
 		} else if (!follow || connection.fd != SOCKET_RETRY) {
 			return 1;
 		}

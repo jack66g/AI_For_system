@@ -26,7 +26,7 @@ static const char *field(const aik_json *object, const char *key)
 	return value ? value : "";
 }
 
-static int redraw(struct stage *v)
+static int redraw(struct stage *v, const char *announcement)
 {
 	struct surface *s = &v->surface;
 
@@ -49,8 +49,82 @@ static int redraw(struct stage *v)
 		fprintf(stderr, "Could not publish the graphical frame to %s\n", v->output);
 		return -1;
 	}
-	puts("Graphical frame ready.");
+	if (announcement)
+		puts(announcement);
 	return 0;
+}
+
+static void project_task(struct task_row *task, const aik_json *data)
+{
+	snprintf(task->id, sizeof(task->id), "%s", field(data, "task_id"));
+	snprintf(task->title, sizeof(task->title), "%s", field(data, "title"));
+	snprintf(task->state, sizeof(task->state), "%s", field(data, "state"));
+}
+
+static const struct workspace_session *find_session(const struct workspace *v, const char *sid)
+{
+	for (size_t i = 0; i < v->session_count; ++i)
+		if (!strcmp(v->sessions[i].sid, sid))
+			return &v->sessions[i];
+	return NULL;
+}
+
+static void background_changes(struct workspace *v, const struct workspace_session *current)
+{
+	const struct workspace_session *previous;
+
+	if (!strcmp(current->sid, v->sid))
+		return; /* The dedicated task stream carries the open session. */
+	previous = find_session(v, current->sid);
+	if (!previous)
+		return;
+	for (size_t i = 0; i < current->task_count; ++i)
+		for (size_t j = 0; j < previous->task_count; ++j) {
+			const struct task_row *after = &current->tasks[i];
+			const struct task_row *before = &previous->tasks[j];
+
+			if (!strcmp(after->id, before->id) && strcmp(after->state, before->state))
+				workspace_record(v, current->sid, current->title, after);
+		}
+}
+
+static void update_overview(struct workspace *v, const aik_json *data)
+{
+	const aik_json *rows = aik_json_get(data, "sessions");
+	struct workspace_session next[DSK_WORKSPACE_SESSIONS] = {0};
+	size_t count = aik_json_count(rows);
+
+	for (size_t i = 0; i < count; ++i) {
+		const aik_json *item = aik_json_at(rows, i);
+		const aik_json *tasks = aik_json_get(item, "tasks");
+		struct workspace_session *entry = &next[i];
+		const char *title = field(item, "title");
+
+		snprintf(entry->sid, sizeof(entry->sid), "%s", field(item, "sid"));
+		snprintf(entry->title, sizeof(entry->title), "%s", title[0] ? title : "未命名会话");
+		snprintf(entry->status, sizeof(entry->status), "%s", field(item, "status"));
+		entry->truncated = aik_json_bool(aik_json_get(item, "tasks_truncated"));
+		entry->task_count = aik_json_count(tasks);
+		for (size_t j = 0; j < entry->task_count; ++j)
+			project_task(&entry->tasks[j], aik_json_at(tasks, j));
+		background_changes(v, entry);
+	}
+	memcpy(v->sessions, next, sizeof(next));
+	v->session_count = count;
+	v->overview_truncated = aik_json_bool(aik_json_get(data, "truncated"));
+}
+
+static void locate_requested_task(struct workspace *v)
+{
+	if (!v->wanted_task[0])
+		return;
+	strcpy(v->selection, v->wanted_task);
+	v->wanted_task[0] = '\0';
+	for (size_t i = 0; i < v->task_count; ++i)
+		if (!strcmp(v->selection, v->tasks[i].id))
+			return;
+	v->selection[0] = '\0';
+	v->feedback = WORK_TASK_MISSING;
 }
 
 static void update_task(struct workspace *v, const aik_json *message, int recent)
@@ -76,11 +150,9 @@ static void update_task(struct workspace *v, const aik_json *message, int recent
 		return;
 	struct task_row *row = &v->tasks[i];
 
-	snprintf(row->id, sizeof(row->id), "%s", id);
-	snprintf(row->title, sizeof(row->title), "%s", field(message, "title"));
-	snprintf(row->state, sizeof(row->state), "%s", field(message, "state"));
+	project_task(row, message);
 	if (recent)
-		workspace_record(v, row);
+		workspace_record(v, v->sid, v->title, row);
 }
 
 static int update(void *context, enum dsk_view_update kind, const aik_json *data,
@@ -90,9 +162,18 @@ static int update(void *context, enum dsk_view_update kind, const aik_json *data
 	struct workspace *v = &view->workspace;
 
 	switch (kind) {
-	case DSK_VIEW_SESSION:
-		snprintf(v->sid, sizeof(v->sid), "%s", field(data, "sid"));
+	case DSK_VIEW_SESSION: {
+		const char *sid = field(data, "sid");
 		const char *title = field(data, "title");
+
+		if (strcmp(v->sid, sid)) {
+			v->selection[0] = '\0';
+			v->task_start = 0;
+			v->history_open = 0;
+			v->panel = WORKSPACE_MAIN;
+			snprintf(v->sid, sizeof(v->sid), "%s", sid);
+		}
+		v->wanted_sid[0] = '\0';
 
 		snprintf(v->title, sizeof(v->title), "%s", title[0] ? title : "未命名会话");
 		snprintf(v->status, sizeof(v->status), "%s", field(data, "status"));
@@ -100,15 +181,22 @@ static int update(void *context, enum dsk_view_update kind, const aik_json *data
 		v->message_count = v->task_count = 0;
 		v->tasks_ready = v->history_ready = v->history_stale = 0;
 		v->history_unavailable = v->more = v->excerpt = 0;
-		v->activity_count = 0;
-		memset(v->unread, 0, sizeof(v->unread));
 		workspace_sample(v);
+		break;
+	}
+	case DSK_VIEW_OVERVIEW:
+		update_overview(v, data);
+		return redraw(view, "Workspace overview updated.");
+	case DSK_VIEW_SWITCH_FAILED:
+		v->wanted_sid[0] = v->wanted_task[0] = '\0';
+		v->feedback = WORK_SWITCH_FAILED;
 		break;
 	case DSK_VIEW_TASKS:
 		v->tasks_ready = 1;
 		v->task_count = 0;
 		for (size_t i = 0; i < aik_json_count(data); ++i)
 			update_task(v, aik_json_at(data, i), 0);
+		locate_requested_task(v);
 		break;
 	case DSK_VIEW_TASK_CHANGED:
 		update_task(v, data, 1);
@@ -150,21 +238,28 @@ static int update(void *context, enum dsk_view_update kind, const aik_json *data
 		v->connected = 0;
 		break;
 	}
-	return redraw(view);
+	return redraw(view, "Graphical frame ready.");
 }
 
 static enum dsk_control repaint(struct stage *v, enum dsk_control command)
 {
 	if (command == DSK_CONTROL_QUIT)
 		return command;
-	return redraw(v) ? DSK_CONTROL_ERROR : command;
+	return redraw(v, "Graphical frame ready.") ? DSK_CONTROL_ERROR : command;
+}
+
+static const char *next_session(void *context)
+{
+	const struct stage *v = context;
+
+	return v->workspace.wanted_sid;
 }
 
 static enum dsk_control keyboard(void *context, int command)
 {
 	struct stage *v = context;
 
-	if (!strchr("CSNPRJKQcsnprjkq", command))
+	if (!strchr("CSNPRJKQVcsnprjkqv12345678", command))
 		return DSK_CONTROL_NONE;
 	return repaint(v, workspace_key(&v->workspace, command));
 }
@@ -195,7 +290,8 @@ int main(int argc, char **argv)
 	struct stage view = {0};
 	struct fb_seat seat;
 	struct dsk_observer observer = {
-		.context = &view, .update = update, .history_limit = PAGE_SIZE, .key = keyboard,
+		.context = &view, .update = update, .history_limit = PAGE_SIZE,
+		.key = keyboard, .next_session = next_session,
 	};
 	int hardware = argc > 1 && !strcmp(argv[1], "--fb");
 	int font_arg = hardware ? 5 : 2;
