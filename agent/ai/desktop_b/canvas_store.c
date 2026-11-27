@@ -153,7 +153,7 @@ static int put_layout(struct canvas_store *s, const char *body, char hash[65])
 }
 
 static enum canvas_result fetch_layout(struct canvas_store *s, int64_t id, int64_t revision,
-					struct canvas_layout *out, char hash[65])
+					struct canvas_layout *out, char hash[65], char *body_out, size_t capacity)
 {
 	sqlite3_stmt *q = statement(s, "SELECT l.hash,l.body FROM canvas c JOIN revision r ON r.canvas_id=c.id"
 		" JOIN layout l ON r.hash=l.hash WHERE c.id=? AND r.number=CASE ? WHEN 0 THEN c.head ELSE ? END");
@@ -179,6 +179,12 @@ static enum canvas_result fetch_layout(struct canvas_store *s, int64_t id, int64
 			if (hash)
 				strcpy(hash, actual);
 			result = CANVAS_OK;
+			if (body_out) {
+				if (size < capacity)
+					memcpy(body_out, body, size + 1);
+				else
+					result = CANVAS_INVALID;
+			}
 		}
 	} else if (rc == SQLITE_DONE) {
 		result = CANVAS_MISSING;
@@ -369,7 +375,7 @@ enum canvas_result canvas_create(struct canvas_store *s, int64_t source_id, int6
 			return finish(s, result);
 		if (!revision)
 			revision = source.revision;
-		result = fetch_layout(s, source_id, revision, NULL, hash);
+		result = fetch_layout(s, source_id, revision, NULL, hash, NULL, 0);
 		if (result != CANVAS_OK)
 			return finish(s, result);
 	} else if (put_layout(s, canvas_template_body(CANVAS_FACTORY), hash)) {
@@ -395,7 +401,12 @@ enum canvas_result canvas_rename(struct canvas_store *s, int64_t id, const char 
 
 enum canvas_result canvas_load(struct canvas_store *s, int64_t id, int64_t revision, struct canvas_layout *out)
 {
-	return fetch_layout(s, id, revision, out, NULL);
+	return fetch_layout(s, id, revision, out, NULL, NULL, 0);
+}
+
+enum canvas_result canvas_copy_body(struct canvas_store *s, int64_t id, char *body, size_t capacity)
+{
+	return fetch_layout(s, id, 0, NULL, NULL, body, capacity);
 }
 
 enum canvas_result canvas_history(struct canvas_store *s, int64_t id, int64_t offset,
@@ -438,11 +449,11 @@ static enum canvas_result change_head(struct canvas_store *s, int64_t id, int64_
 		return finish(s, CANVAS_STALE);
 	if (expected >= 2147483647)
 		return finish(s, CANVAS_INVALID);
-	result = fetch_layout(s, id, expected, NULL, current);
+	result = fetch_layout(s, id, expected, NULL, current, NULL, 0);
 	if (result != CANVAS_OK)
 		return finish(s, result);
 	if (target) {
-		result = fetch_layout(s, id, target, NULL, next);
+		result = fetch_layout(s, id, target, NULL, next, NULL, 0);
 		if (result != CANVAS_OK)
 			return finish(s, result);
 	} else if (put_layout(s, body, next)) {

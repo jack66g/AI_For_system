@@ -36,9 +36,14 @@ static void draft_cases(void)
 	assert(!canvas_layout_read(factory, strlen(factory), &base));
 	assert(!canvas_draft_read(work, parsed, &draft));
 	diff = canvas_layout_diff(&base, &draft);
-	assert(diff.grid && diff.added == 1 && diff.removed == 3 && diff.changed == 0);
+	assert(diff.grid && diff.added == 1 && diff.removed == 4 && diff.changed == 0);
 	diff = canvas_layout_diff(&draft, &draft);
 	assert(!diff.grid && !diff.added && !diff.removed && !diff.changed);
+	assert(base.tiles[3].value == CANVAS_APP_FILES && !strcmp(base.tiles[3].id, "files"));
+	const char unknown[] = "{\"columns\":2,\"items\":[{\"id\":\"bad\",\"type\":\"app\","
+		"\"rect\":[0,0,2,2],\"label\":\"unknown\",\"value\":{\"app\":\"arbitrary\"}}]}";
+
+	assert(canvas_layout_read(unknown, strlen(unknown), &draft));
 	assert(canvas_draft_read("", parsed, &draft));
 	assert(canvas_draft_read(CANVAS_DRAFT_FENCE, parsed, &draft));
 	assert(canvas_draft_read(CANVAS_DRAFT_FENCE "\n" WORK "\n``` extra", parsed, &draft));
@@ -98,6 +103,11 @@ int main(int argc, char **argv)
 	assert(canvas_list(s, 0, rows, 6, &count) == CANVAS_OK && count == 1);
 	assert(rows[0].id == 1 && rows[0].revision == 1 && !strcmp(rows[0].title, "默认画布"));
 	assert(canvas_current(s, &id) == CANVAS_OK && id == 1);
+	char body[1500];
+
+	assert(canvas_copy_body(s, id, body, sizeof(body)) == CANVAS_OK);
+	assert(!strcmp(body, canvas_template_body(CANVAS_FACTORY)));
+	assert(canvas_copy_body(s, id, body, 5) == CANVAS_INVALID);
 	assert(canvas_create(s, 1, 99, &id) == CANVAS_MISSING);
 	assert(canvas_create(s, 0, 2, &id) == CANVAS_INVALID);
 	assert(canvas_create(s, 0, 0, &id) == CANVAS_OK && id == 2);

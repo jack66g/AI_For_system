@@ -46,6 +46,27 @@ static void button(struct canvas_ui *ui, struct surface *s, int x, int y, int w,
 		hot(ui, x, y, w, 46, key);
 }
 
+static void folder_icon(struct surface *s, int x, int y, int size)
+{
+	panel(s, x, y, size, size, 10, 0xfbdb8e);
+	panel(s, x + size / 5, y + size / 4, size * 2 / 7, size / 4, 3, 0xa15a30);
+	panel(s, x + size / 5, y + size * 2 / 5, size * 3 / 5, size * 2 / 5, 3, 0xb37342);
+	panel(s, x + size / 4, y + size * 3 / 5, size / 2, size / 10, 2, 0xe2a25d);
+}
+
+static void desktop_dock(struct canvas_ui *ui, struct surface *s)
+{
+	panel(s, 177, 743, 1086, 74, 17, DARK);
+	panel(s, 191, 754, 171, 52, 10, FOCUS);
+	folder_icon(s, 200, 760, 40);
+	writing(s, 250, 769, 105, 17, 1, INK, "文件  F");
+	hot(ui, 191, 754, 171, 52, 'f');
+	button(ui, s, 375, 757, 211, "桌面列表  D", 'd', 0);
+	button(ui, s, 600, 757, 205, "版本历史  H", 'h', 0);
+	button(ui, s, 819, 757, 205, "更换布局  L", 'l', 0);
+	button(ui, s, 1038, 757, 211, "画布改名  T", 't', 0);
+}
+
 static const char *error_text(enum canvas_result result)
 {
 	switch (result) {
@@ -70,13 +91,17 @@ static const char *origin_text(enum canvas_origin origin)
 	return "未知来源";
 }
 
-static void time_text(char *out, size_t capacity, int64_t ms, const char *format)
+static void format_time(char *out, size_t capacity, time_t seconds, const char *format)
 {
-	time_t seconds = ms < 0 ? time(NULL) : (time_t)(ms / 1000);
 	struct tm local;
 
 	if (!localtime_r(&seconds, &local) || !strftime(out, capacity, format, &local))
 		snprintf(out, capacity, "%s", "时间不可用");
+}
+
+static void time_text(char *out, size_t capacity, int64_t ms, const char *format)
+{
+	format_time(out, capacity, ms < 0 ? time(NULL) : (time_t)(ms / 1000), format);
 }
 
 static void set_list(struct canvas_ui *ui, int64_t offset)
@@ -100,6 +125,7 @@ int canvas_ui_open(struct canvas_ui *ui, const char *directory)
 
 void canvas_ui_close(struct canvas_ui *ui)
 {
+	file_browser_close(&ui->files);
 	canvas_close(ui->store);
 	ui->store = NULL;
 }
@@ -317,7 +343,7 @@ static void draw_cards(struct canvas_ui *ui, struct surface *s, const char *ram,
 {
 	char clock[64], heading[165], review_line[190];
 	const struct canvas_layout *layout = &ui->layout;
-	const char *subtitle = "已应用布局";
+	const char *subtitle = NULL;
 
 	if (ui->mode == CANVAS_DRAFT_REVIEW) {
 		if (!ui->show_base)
@@ -341,7 +367,8 @@ static void draw_cards(struct canvas_ui *ui, struct surface *s, const char *ram,
 		snprintf(heading, sizeof(heading), "%s   ·   版本 %" PRId64, ui->current.title, ui->current.revision);
 	}
 	writing(s, 54, 121, 1332, 34, 1, WHITE, heading);
-	writing(s, 54, 178, 1250, 18, 1, SUBTLE, subtitle);
+	if (subtitle)
+		writing(s, 54, 178, 1250, 18, 1, SUBTLE, subtitle);
 	time_text(clock, sizeof(clock), -1, "%H:%M");
 	for (size_t i = 0; i < layout->count; ++i) {
 		const struct canvas_tile *tile = &layout->tiles[i];
@@ -350,6 +377,16 @@ static void draw_cards(struct canvas_ui *ui, struct surface *s, const char *ram,
 		int width = (tile->x + tile->width) * 1332 / layout->columns - (x - 54) - 18;
 		int height = tile->height * 58 - 12;
 		int compact = height < 75;
+
+		if (tile->value == CANVAS_APP_FILES) {
+			int icon = width < 110 ? 46 : 56;
+
+			folder_icon(s, x + 5, y + 4, icon);
+			writing(s, x + 5, y + icon + 12, width - 10, 17, 1, WHITE, tile->title);
+			if (ui->mode == CANVAS_DESKTOP)
+				hot(ui, x, y, width, height, 'f');
+			continue;
+		}
 		const char *value = tile->value == CANVAS_CLOCK ? clock :
 			tile->value == CANVAS_RAM ? ram : tile->value == CANVAS_DISK ? disk : tile->text;
 
@@ -379,18 +416,78 @@ static void draw_cards(struct canvas_ui *ui, struct surface *s, const char *ram,
 		writing(s, 70, 759, 754, 20, 1, INK, ui->name[0] ? ui->name : "输入名称");
 		button(ui, s, 859, 756, 145, "确认  Enter", '\r', 1);
 		button(ui, s, 1018, 756, 180, "取消  Esc", 27, 0);
-	} else {
-		button(ui, s, 54, 756, 214, "桌面列表  D", 'd', 1);
-		button(ui, s, 283, 756, 182, "版本历史  H", 'h', 0);
-		button(ui, s, 480, 756, 182, "更换布局  L", 'l', 0);
-		button(ui, s, 677, 756, 182, "画布改名  T", 't', 0);
+	} else if (ui->mode == CANVAS_DESKTOP) {
+		desktop_dock(ui, s);
 	}
+}
+
+static void draw_file_window(struct canvas_ui *ui, struct surface *s)
+{
+	const struct file_browser *b = &ui->files;
+	const char *folder = b->depth > 1 ? b->folder[b->depth - 1] :
+			     ui->files_root ? "工作目录" : "个人目录";
+	char line[64];
+
+	ui->hit_count = 0;
+	panel(s, 177, 107, 1100, 721, 18, 0x122d31);
+	panel(s, 165, 97, 1100, 714, 17, PANEL);
+	panel(s, 165, 97, 1100, 145, 17, DARK);
+	folder_icon(s, 192, 115, 51);
+	writing(s, 258, 122, 745, 30, 1, WHITE, "文件管理器");
+	writing(s, 195, 189, 823, 22, 1, SUBTLE, folder);
+	button(ui, s, 1062, 124, 177, "关闭  Esc", 27, 0);
+	writing(s, 207, 257, 680, 16, 1, MUTE, "名称");
+	writing(s, 940, 257, 138, 16, 1, MUTE, "类型");
+	writing(s, 1091, 257, 147, 16, 1, MUTE, "大小");
+	for (size_t i = 0; i < b->count; ++i) {
+		const struct file_entry *row = &b->rows[i];
+		int folder_row = S_ISDIR(row->info.st_mode);
+		int y = 283 + (int)i * 48;
+
+		panel(s, 195, y, 1040, 41, 6, i == b->selected ? FOCUS : 0xecece4);
+		if (folder_row)
+			folder_icon(s, 205, y + 7, 27);
+		else {
+			panel(s, 211, y + 8, 16, 23, 2, 0x90aaa0);
+			panel(s, 214, y + 15, 10, 2, 1, WHITE);
+			panel(s, 214, y + 21, 10, 2, 1, WHITE);
+		}
+		writing(s, 249, y + 9, 650, 19, 1, INK, row->name);
+		writing(s, 940, y + 11, 137, 17, 1, MUTE, folder_row ? "文件夹" : "文件");
+		if (!folder_row) {
+			snprintf(line, sizeof(line), "%ju B", (uintmax_t)row->info.st_size);
+			writing(s, 1091, y + 11, 147, 17, 1, MUTE, line);
+		}
+		hot(ui, 195, y, 1040, 41, '1' + (int)i);
+	}
+	if (!b->count)
+		writing(s, 206, 312, 880, 24, 1, MUTE, "当前目录没有可显示的文件。");
+	if (b->error)
+		writing(s, 205, 683, 980, 17, 1, INK, "目录或条目已变化，按 R 刷新。");
+	else if (b->details && b->selected < b->count) {
+		const struct file_entry *row = &b->rows[b->selected];
+		char when[48];
+
+		format_time(when, sizeof(when), row->info.st_mtime, "%Y-%m-%d %H:%M");
+		snprintf(line, sizeof(line), "修改时间 %s", when);
+		writing(s, 205, 683, 980, 17, 1, INK, line);
+	}
+	if (b->depth > 1)
+		button(ui, s, 195, 728, 183, "上一级  U", 'u', 0);
+	button(ui, s, 393, 728, 152, "刷新  R", 'r', 0);
+	if (b->offset)
+		button(ui, s, 560, 728, 173, "上一页  P", 'p', 0);
+	if (b->more)
+		button(ui, s, 748, 728, 169, "下一页  ]", ']', 0);
 }
 
 void canvas_ui_draw(struct canvas_ui *ui, struct surface *s, const char *ram, const char *disk)
 {
 	ui->hit_count = 0;
-	panel(s, 0, 0, WIDTH, HEIGHT, 0, NIGHT);
+	uint32_t background = ui->mode == CANVAS_DESKTOP || ui->mode == CANVAS_FILES ||
+			      ui->mode == CANVAS_DRAFT_REVIEW ? 0x173239 : NIGHT;
+
+	panel(s, 0, 0, WIDTH, HEIGHT, 0, background);
 	panel(s, 0, 0, WIDTH, 85, 0, DARK);
 	writing(s, 54, 24, 470, 27, 1, WHITE, "AIKernel   超级画布");
 	button(ui, s, 1010, 19, 243, "AI 操作台  A", ui->mode == CANVAS_RENAME ? 0 : 'a', 0);
@@ -399,6 +496,10 @@ void canvas_ui_draw(struct canvas_ui *ui, struct surface *s, const char *ram, co
 	case CANVAS_DRAFT_TARGET:
 	case CANVAS_SWITCHER: draw_switcher(ui, s); break;
 	case CANVAS_HISTORY: draw_history(ui, s); break;
+	case CANVAS_FILES:
+		draw_cards(ui, s, ram, disk);
+		draw_file_window(ui, s);
+		break;
 	default: draw_cards(ui, s, ram, disk); break;
 	}
 	writing(s, 54, 831, 1332, 16, 1, WARN,
@@ -471,6 +572,21 @@ enum canvas_control canvas_ui_key(struct canvas_ui *ui, unsigned char key)
 	}
 	if (key >= 'A' && key <= 'Z')
 		key = (unsigned char)(key + 'a' - 'A');
+	if (ui->mode == CANVAS_FILES) {
+		if (key == 27 || key == 'a' || key == 'd' || key == 'q') {
+			file_browser_close(&ui->files);
+			ui->mode = CANVAS_DESKTOP;
+			if (key == 27)
+				return CANVAS_STAY;
+		} else {
+			size_t depth = ui->files.depth;
+
+			file_browser_key(&ui->files, key);
+			if (ui->files.depth > depth)
+				puts("File manager entered a folder.");
+			return CANVAS_STAY;
+		}
+	}
 	if (key == 'q')
 		return CANVAS_EXIT;
 	if (key == 'a' || (key == 27 && (ui->mode == CANVAS_SWITCHER || ui->mode == CANVAS_DRAFT_TARGET))) {
@@ -525,7 +641,16 @@ enum canvas_control canvas_ui_key(struct canvas_ui *ui, unsigned char key)
 			navigation(ui, key);
 		break;
 	case CANVAS_DESKTOP:
-		if (key == 'h')
+		if (key == 'f') {
+			if (file_browser_open(&ui->files, ui->files_root)) {
+				ui->result = CANVAS_IO;
+				puts("File manager could not open the directory.");
+			} else {
+				ui->mode = CANVAS_FILES;
+				ui->result = CANVAS_OK;
+				puts("File manager opened.");
+			}
+		} else if (key == 'h')
 			start_history(ui, 0);
 		else if (key == 'l')
 			preview_template(ui, CANVAS_WORK, CANVAS_APPLY);

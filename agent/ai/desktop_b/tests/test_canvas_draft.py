@@ -15,10 +15,10 @@ from test_preview import read_frame, read_until, stop
 
 
 DRAFT = {"columns": 12, "items": [
-    {"id": "note", "type": "text", "rect": [0, 0, 6, 4], "label": "写作",
-     "value": {"literal": "先写完工作日志"}, "style": "accent"},
-    {"id": "now", "type": "card", "rect": [6, 0, 6, 3], "label": "时间",
-     "value": {"bind": "clock"}},
+    {"id": "now", "type": "card", "rect": [0, 0, 4, 3], "label": "本地时间", "style": "accent", "value": {"bind": "clock"}},
+    {"id": "ram", "type": "card", "rect": [4, 0, 4, 3], "label": "系统内存", "value": {"bind": "ram"}},
+    {"id": "disk", "type": "card", "rect": [8, 0, 4, 3], "label": "根分区余量", "value": {"bind": "disk"}},
+    {"id": "files", "type": "app", "rect": [9, 4, 2, 2], "label": "文件管理器", "value": {"app": "files"}},
 ]}
 FENCE = "```aik-canvas\n"
 
@@ -28,9 +28,10 @@ def fenced(layout):
 
 
 def run(root):
-    home, canvas = root / "home", root / "canvas"
-    for directory in (home, canvas):
+    home, canvas, files = root / "home", root / "canvas", root / "files"
+    for directory in (home, canvas, files):
         directory.mkdir(mode=0o700)
+    (files / "项目文档").mkdir()
     database = root / "sessions.db"
     config = root / "model.toml"
     model = Model((fenced(DRAFT), fenced({"columns": 12, "items": [], "settings": []}),
@@ -72,7 +73,8 @@ def run(root):
         output = bytearray()
         try:
             process = subprocess.Popen(
-                (PREVIEW, screen, FONT, FACE, "--canvas", canvas, "--chat", OCC, database,
+                (PREVIEW, screen, FONT, FACE, "--canvas", canvas, "--files-root", files,
+                 "--chat", OCC, database,
                  "--bridge", BRIDGE, sid), env=env, stdin=slave, stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
             )
@@ -109,14 +111,24 @@ def run(root):
         with seat("send", 2) as key:
             key(b"d", "Desktop switcher opened.")
             key(b"n", "Canvas created.")
+            desktop = key(b"f", "File manager opened.", proof="00-file-manager")
+            assert key(b"1") != desktop
+            key(b"\x1b")
             key(b"a")
             key(b"b", proof="01-design-in-chat")
-            natural = "做一张写工作日志的画布，放一张任务便笺和时钟。"
+            natural = "把文件管理器快捷方式移到右下角，其他布局照旧。"
             key(natural.encode())
             key(b"\r", "Chat turn saved.", "Recent messages (4)", proof="02-saved-draft")
             assert len(model.calls) == 1 and not model.calls[0].get("tools")
             turns = json.dumps(model.calls[0]["messages"], ensure_ascii=False)
             assert all(value in turns for value in ("蓝杉", natural, "aik-canvas", "<=512"))
+            request = model.calls[0]["messages"][-1]["content"]
+            reference = request.split("Current layout of the most recently opened canvas:\n", 1)[1]
+            shortcuts = [tile for tile in json.loads(reference)["items"] if tile["type"] == "app"]
+            assert len(shortcuts) == 1 and shortcuts[0]["rect"] == [0, 4, 2, 2]
+            base = json.loads(reference)
+            base["items"][-1]["rect"] = [9, 4, 2, 2]
+            assert base == DRAFT
             assert json.loads(history(database, sid)[-1][1])[0]["text"] == fenced(DRAFT)
             assert heads() == [(1,), (1,)]
 
@@ -150,6 +162,8 @@ def run(root):
             key(b"2", "Canvas draft review opened.")
             key(b"\r", "Canvas draft applied.", proof="07-applied")
             assert heads() == [(1,), (3,)]
+            key(b"f", "File manager opened.")
+            key(b"\x1b")
             assert json.loads(query(
                 "SELECT l.body FROM layout l JOIN revision r ON r.hash=l.hash WHERE r.canvas_id=2 AND r.number=3"
             )[0][0]) == DRAFT

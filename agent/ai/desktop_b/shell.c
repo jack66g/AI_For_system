@@ -486,8 +486,10 @@ static enum dsk_control repaint(struct stage *v, enum dsk_control command)
 			"\"rect\":[0,0,6,3],\"label\":\"时间\",\"value\":{\"bind\":\"clock\"}}]}\n```\n"
 			"Use at most 12 columns and 8 rows, non-overlapping integer rects [x,y,w,h], "
 			"unique lowercase IDs, card or text, labels and values {bind:clock|ram|disk} or "
-			"{literal:short text}. Optional style: normal or accent. No other fields. "
-			"Match the user's language and use only supported cards and literal text.";
+			"{literal:short text}. For a file manager shortcut use type app, "
+			"value {\"app\":\"files\"}, height at least 2. "
+			"Optional style: normal or accent. No other fields. "
+			"Match the user's language. Keep elements unaffected by the request.";
 		char design_request[AIK_CHAT_PROMPT_BYTES + 1];
 		const char *prompt = chat->draft;
 
@@ -496,8 +498,20 @@ static enum dsk_control repaint(struct stage *v, enum dsk_control command)
 				strcpy(chat->notice, "设计说明过长，请删减后发送。");
 				return redraw(v, "Graphical frame ready.") ? DSK_CONTROL_ERROR : DSK_CONTROL_NONE;
 			}
+			static const char reference[] = "\nCurrent layout of the most recently opened canvas:\n";
+			char base[1537];
+			int64_t id;
+
 			memcpy(design_request, chat->draft, chat->length);
 			memcpy(design_request + chat->length, canvas_prompt, sizeof(canvas_prompt));
+			size_t used = chat->length + sizeof(canvas_prompt) - 1;
+
+			if (canvas_current(v->canvases.store, &id) == CANVAS_OK &&
+			    canvas_copy_body(v->canvases.store, id, base, sizeof(base)) == CANVAS_OK &&
+			    strlen(base) + sizeof(reference) <= sizeof(design_request) - used) {
+				memcpy(design_request + used, reference, sizeof(reference) - 1);
+				strcpy(design_request + used + sizeof(reference) - 1, base);
+			}
 			prompt = design_request;
 		}
 		if (!database_matches(v->database, v->source)) {
@@ -862,7 +876,7 @@ int main(int argc, char **argv)
 	int hardware = argc > 1 && !strcmp(argv[1], "--fb");
 	int font_arg = hardware ? 5 : 2;
 	int first = font_arg + 2;
-	const char *canvas_directory = NULL;
+	const char *canvas_directory = NULL, *files_root = NULL;
 	char *end;
 	long face;
 	int rc = 1;
@@ -877,6 +891,12 @@ int main(int argc, char **argv)
 			return 2;
 		canvas_directory = argv[first + 1];
 		first += 2;
+		if (argc > first && !strcmp(argv[first], "--files-root")) {
+			if (argc <= first + 2 || argv[first + 1][0] != '/')
+				return 2;
+			files_root = argv[first + 1];
+			first += 2;
+		}
 	}
 	if (argc > first && !strcmp(argv[first], "--chat")) {
 		if (argc <= first + 3 || argv[first + 1][0] != '/' || argv[first + 2][0] != '/')
@@ -904,8 +924,8 @@ int main(int argc, char **argv)
 		}
 	}
 	if (argc <= first || (hardware && !strcmp(argv[first], "--follow"))) {
-		fprintf(stderr, "Usage: %s frame.png font face-index [--canvas STATE] [--chat OCC DB [--model-setup] [--ime AIK-IME] [--bridge WATCH]] [--follow] [socket] session-id\n"
-				"       %s --fb /dev/fbN /dev/ttyN /dev/input/eventN font face-index [--canvas STATE] [--chat OCC DB [--model-setup] [--ime AIK-IME] [--bridge WATCH]] [socket] session-id\n",
+		fprintf(stderr, "Usage: %s frame.png font face-index [--canvas STATE [--files-root DIRECTORY]] [--chat OCC DB [--model-setup] [--ime AIK-IME] [--bridge WATCH]] [--follow] [socket] session-id\n"
+				"       %s --fb /dev/fbN /dev/ttyN /dev/input/eventN font face-index [--canvas STATE [--files-root DIRECTORY]] [--chat OCC DB [--model-setup] [--ime AIK-IME] [--bridge WATCH]] [socket] session-id\n",
 			argv[0], argv[0]);
 		return 2;
 	}
@@ -951,8 +971,10 @@ int main(int argc, char **argv)
 	if (canvas_directory) {
 		if (canvas_ui_open(&view.canvases, canvas_directory))
 			fputs("Canvas state is unavailable; the AI workspace remains usable.\n", stderr);
-		else
+		else {
 			view.workspace.canvases = 1;
+			view.canvases.files_root = files_root;
+		}
 	}
 	if ((view.workspace.chat.enabled || view.workspace.canvases) &&
 	    (view.timer_fd < 0 || prepare_input(&view, &observer))) {

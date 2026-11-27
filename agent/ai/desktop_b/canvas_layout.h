@@ -9,7 +9,7 @@ enum { CANVAS_DRAFT_BYTES = 512 };
 
 enum { CANVAS_FACTORY = 0, CANVAS_WORK, CANVAS_FOCUS, CANVAS_TEMPLATE_COUNT };
 
-enum canvas_value { CANVAS_LITERAL, CANVAS_CLOCK, CANVAS_RAM, CANVAS_DISK };
+enum canvas_value { CANVAS_LITERAL, CANVAS_CLOCK, CANVAS_RAM, CANVAS_DISK, CANVAS_APP_FILES };
 
 struct canvas_tile {
 	int x, y, width, height, accent;

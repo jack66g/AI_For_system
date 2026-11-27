@@ -12,7 +12,8 @@ static const struct {
 	  "{\"columns\":12,\"items\":["
 	  "{\"id\":\"now\",\"type\":\"card\",\"rect\":[0,0,4,3],\"label\":\"本地时间\",\"style\":\"accent\",\"value\":{\"bind\":\"clock\"}},"
 	  "{\"id\":\"ram\",\"type\":\"card\",\"rect\":[4,0,4,3],\"label\":\"系统内存\",\"value\":{\"bind\":\"ram\"}},"
-	  "{\"id\":\"disk\",\"type\":\"card\",\"rect\":[8,0,4,3],\"label\":\"根分区余量\",\"value\":{\"bind\":\"disk\"}}]}" },
+	  "{\"id\":\"disk\",\"type\":\"card\",\"rect\":[8,0,4,3],\"label\":\"根分区余量\",\"value\":{\"bind\":\"disk\"}},"
+	  "{\"id\":\"files\",\"type\":\"app\",\"rect\":[0,4,2,2],\"label\":\"文件管理器\",\"value\":{\"app\":\"files\"}}]}" },
 	{ "工作布局",
 	  "{\"columns\":12,\"items\":["
 	  "{\"id\":\"ram\",\"type\":\"card\",\"rect\":[0,0,7,3],\"label\":\"系统内存\",\"style\":\"accent\",\"value\":{\"bind\":\"ram\"}},"
@@ -85,7 +86,7 @@ static int tile_read(const aik_json *object, int columns, struct canvas_tile *ti
 	    strlen(id) >= sizeof(tile->id) || *id < 'a' || *id > 'z' ||
 	    strspn(id, "abcdefghijklmnopqrstuvwxyz0123456789-") != strlen(id) ||
 	    !canvas_text_valid(title, sizeof(tile->title)) ||
-	    !type || (strcmp(type, "card") && strcmp(type, "text")) ||
+	    !type || (strcmp(type, "card") && strcmp(type, "text") && strcmp(type, "app")) ||
 	    (style_node && (!style || (strcmp(style, "accent") && strcmp(style, "normal")))) ||
 	    aik_json_typeof(rect) != AIK_JSON_ARR || aik_json_count(rect) != 4 ||
 	    aik_json_typeof(value) != AIK_JSON_OBJ || aik_json_count(value) != 1)
@@ -99,7 +100,13 @@ static int tile_read(const aik_json *object, int columns, struct canvas_tile *ti
 	const char *literal = aik_json_str(aik_json_get(value, "literal"));
 	const char *binding = aik_json_str(aik_json_get(value, "bind"));
 
-	if (canvas_text_valid(literal, sizeof(tile->text))) {
+	if (!strcmp(type, "app")) {
+		const char *app = aik_json_str(aik_json_get(value, "app"));
+
+		if (!app || strcmp(app, "files") || height < 2)
+			return 0;
+		tile->value = CANVAS_APP_FILES;
+	} else if (canvas_text_valid(literal, sizeof(tile->text))) {
 		tile->value = CANVAS_LITERAL;
 		strcpy(tile->text, literal);
 	} else if (binding && !strcmp(binding, "clock")) {

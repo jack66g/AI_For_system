@@ -13,8 +13,8 @@ endif
 
 BINARY := $(BUILD_DIR)/aik-desktop-graphics
 CLIENT := ../desktop_g/watch.c ../desktop_g/wire.c ../store/store_json.c
-CANVAS := canvas_layout.c canvas_store.c canvas_ui.c ../occ/occ_tools/sha256.c
-CANVAS_HEADERS := canvas_layout.h canvas_store.h canvas_ui.h ../occ/occ_tools/sha256.h ../occ/occ_utf8.h
+CANVAS := canvas_layout.c canvas_store.c canvas_ui.c file_browser.c ../occ/occ_tools/sha256.c
+CANVAS_HEADERS := canvas_layout.h canvas_store.h canvas_ui.h file_browser.h ../occ/occ_tools/sha256.h ../occ/occ_utf8.h
 SQLITE := ../store/libsqlite3.a
 HEADERS := ../desktop_g/observer.h ../desktop_g/wire.h ../include/store/store_json.h
 
@@ -79,6 +79,12 @@ test-model-setup: $(BINARY)
 		"$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)" "$(OCC)"
 
 CANVAS_TEST := $(BUILD_DIR)/test_canvas_store
+FILE_BROWSER_TEST := $(BUILD_DIR)/test_file_browser
+
+$(FILE_BROWSER_TEST): tests/test_file_browser.c file_browser.c canvas_layout.c $(CANVAS_HEADERS) ../store/store_json.c $(HEADERS)
+	mkdir -p "$(BUILD_DIR)"
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) tests/test_file_browser.c file_browser.c canvas_layout.c \
+		../store/store_json.c $(LDLIBS) -lm -o "$@"
 
 $(CANVAS_TEST): tests/test_canvas_store.c canvas_layout.c canvas_store.c $(CANVAS_HEADERS) ../occ/occ_tools/sha256.c ../store/store_json.c $(HEADERS) $(SQLITE)
 	mkdir -p "$(BUILD_DIR)"
@@ -86,10 +92,11 @@ $(CANVAS_TEST): tests/test_canvas_store.c canvas_layout.c canvas_store.c $(CANVA
 		../occ/occ_tools/sha256.c ../store/store_json.c $(SQLITE) $(LDLIBS) -lpthread -ldl -lm -o "$@"
 
 .PHONY: test-canvas
-test-canvas: $(BINARY) $(CANVAS_TEST)
+test-canvas: $(BINARY) $(CANVAS_TEST) $(FILE_BROWSER_TEST)
 	$(MAKE) -C ../desktop_g BUILD_DIR="$(abspath $(BUILD_DIR))" all \
 		"$(abspath $(BUILD_DIR))/test_occ_database"
 	@set -eu; state=$$(mktemp -d); trap 'rm -rf "$$state"' EXIT; "$(CANVAS_TEST)" "$$state"
+	@set -eu; root=$$(mktemp -d); trap 'rm -rf "$$root"' EXIT; "$(FILE_BROWSER_TEST)" "$$root"
 	python3 tests/test_canvas.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
 		"$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)"
 
