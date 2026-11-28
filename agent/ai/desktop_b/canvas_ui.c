@@ -4,11 +4,13 @@
 
 #include <inttypes.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
 enum {
-	WIDTH = DESKTOP_WIDTH, HEIGHT = DESKTOP_HEIGHT, APP_MOUSE = 256, APP_PIN_MOUSE = APP_MOUSE + APP_PAGE, CANVAS_PIN_MOUSE = 320,
+	WIDTH = DESKTOP_WIDTH, HEIGHT = DESKTOP_HEIGHT, APP_MOUSE = 256, APP_PIN_MOUSE = APP_MOUSE + APP_PAGE, CANVAS_PIN_MOUSE = 320, DESKTOP_COPY_MOUSE = 400,
+	THUMB_WIDTH = 320, THUMB_HEIGHT = 192,
 	GRID_LEFT = 54, GRID_TOP = 170, GRID_WIDTH = 1332, GRID_STEP = 58,
 	NIGHT = 0x253138, DARK = 0x20292e, PANEL = 0xf6f7f2, INK = 0x24352f,
 	WHITE = 0xf2f4ef, SUBTLE = 0xc7d6d2, FOCUS = 0xdcebe6, MUTE = 0x485c54,
@@ -154,6 +156,10 @@ static void set_list(struct canvas_ui *ui, int64_t offset)
 		ui->count = ui->more = 0;
 	ui->list_offset = offset;
 	ui->selected = 0;
+	if (ui->mode == CANVAS_SWITCHER)
+		for (size_t i = 0; i < ui->count; ++i)
+			ui->overview_loaded[i] = canvas_load(ui->store, ui->list[i].id, ui->list[i].revision,
+							     &ui->overview_layout[i]) == CANVAS_OK;
 }
 
 int canvas_ui_open(struct canvas_ui *ui, const char *directory)
@@ -185,6 +191,10 @@ void canvas_ui_close(struct canvas_ui *ui)
 	clear_app_icons(ui);
 	clear_pins(ui);
 	wallpaper_clear(&ui->wallpaper);
+	for (size_t i = 0; i < CANVAS_WALLPAPERS; ++i) {
+		free(ui->overview_art[i]);
+		ui->overview_art[i] = NULL;
+	}
 	app_catalog_close(&ui->apps);
 	canvas_close(ui->store);
 	ui->store = NULL;
@@ -192,16 +202,25 @@ void canvas_ui_close(struct canvas_ui *ui)
 
 void canvas_ui_switcher(struct canvas_ui *ui)
 {
-	ui->mode = CANVAS_SWITCHER;
-	set_list(ui, 0);
-	puts("Desktop switcher opened.");
-	int64_t recent;
-
-	if (ui->result == CANVAS_OK && canvas_current(ui->store, &recent) == CANVAS_OK) {
-		for (size_t i = 0; i < ui->count; ++i)
-			if (ui->list[i].id == recent)
-				ui->selected = i;
+	if (ui->mode == CANVAS_SWITCHER) {
+		ui->mode = ui->overview_back;
+		return;
 	}
+	ui->overview_back = ui->mode == CANVAS_HIDDEN ? CANVAS_HIDDEN : CANVAS_DESKTOP;
+	ui->overview_active = ui->overview_back == CANVAS_DESKTOP ? ui->current.id : 0;
+	ui->app_notice[0] = 0;
+	ui->mode = CANVAS_SWITCHER;
+	int64_t recent = ui->overview_active, offset = 0;
+
+	if (!recent)
+		canvas_current(ui->store, &recent);
+	if (recent > 0)
+		canvas_position(ui->store, recent, &offset);
+	set_list(ui, offset / CANVAS_PAGE * CANVAS_PAGE);
+	for (size_t i = 0; i < ui->count; ++i)
+		if (ui->list[i].id == recent)
+			ui->selected = i;
+	puts("Desktop switcher opened.");
 }
 
 int canvas_ui_offer(struct canvas_ui *ui, const char *reply)
@@ -287,6 +306,30 @@ static void use_canvas(struct canvas_ui *ui, int64_t id, int select)
 		return;
 	adopt_canvas(ui, &row, &layout);
 	puts("Canvas opened.");
+}
+
+void canvas_ui_step(struct canvas_ui *ui, int direction)
+{
+	if (!ui->store ||
+	    (ui->mode != CANVAS_HIDDEN && ui->mode != CANVAS_DESKTOP && ui->mode != CANVAS_SWITCHER))
+		return;
+	int64_t current = ui->mode == CANVAS_SWITCHER ? ui->overview_active :
+			  ui->mode == CANVAS_DESKTOP ? ui->current.id : 0;
+	int64_t neighbor;
+
+	if (!current && direction < 0)
+		return;
+	enum canvas_result result = canvas_neighbor(ui->store, current, direction, &neighbor);
+
+	if (result == CANVAS_OK) {
+		use_canvas(ui, neighbor, 1);
+	} else if (result == CANVAS_MISSING && current && direction < 0) {
+		ui->mode = CANVAS_HIDDEN;
+		wallpaper_clear(&ui->wallpaper);
+		puts("AI workspace opened.");
+	} else if (result != CANVAS_MISSING) {
+		ui->result = result;
+	}
 }
 
 static void review_draft(struct canvas_ui *ui, int64_t id)
@@ -471,13 +514,126 @@ static void apply_wallpaper(struct canvas_ui *ui)
 	}
 }
 
+static void thumbnail_art(struct canvas_ui *ui, struct surface *s, enum canvas_wallpaper choice,
+			  int x, int y, int width, int height)
+{
+	if (choice == CANVAS_PLAIN)
+		return;
+	if (!ui->overview_art[choice]) {
+		struct wallpaper_canvas decoded = {0};
+		struct surface thumbnail = {
+			.width = THUMB_WIDTH, .height = THUMB_HEIGHT,
+			.rgb = malloc((size_t)THUMB_WIDTH * THUMB_HEIGHT * 3),
+		};
+
+		if (thumbnail.rgb && !wallpaper_draw(&decoded, choice, &thumbnail))
+			ui->overview_art[choice] = thumbnail.rgb;
+		else
+			free(thumbnail.rgb);
+		wallpaper_clear(&decoded);
+	}
+	const unsigned char *pixels = ui->overview_art[choice];
+
+	if (!pixels)
+		return;
+	int left = x * s->width / WIDTH, top = y * s->height / HEIGHT;
+	int span = (x + width) * s->width / WIDTH - left;
+	int rows = (y + height) * s->height / HEIGHT - top;
+
+	for (int row = 0; row < rows; ++row) {
+		unsigned char *dst = s->rgb + 3 * ((size_t)(top + row) * s->width + left);
+		const unsigned char *src = pixels + 3 * (size_t)(row * THUMB_HEIGHT / rows) * THUMB_WIDTH;
+
+		for (int col = 0; col < span; ++col)
+			memcpy(dst + 3 * col, src + 3 * (col * THUMB_WIDTH / span), 3);
+	}
+}
+
+static void thumbnail_layout(struct canvas_ui *ui, struct surface *s, size_t index,
+			      int x, int y, int width, int height)
+{
+	panel(s, x, y, width, height, 0, 0x294249);
+	if (!ui->overview_loaded[index]) {
+		writing(s, x + 12, y + 14, width - 24, 16, 1, WHITE, "预览暂不可用");
+		return;
+	}
+	const struct canvas_layout *layout = &ui->overview_layout[index];
+
+	thumbnail_art(ui, s, layout->wallpaper, x, y, width, height);
+	panel(s, x, y, width, 9, 0, DARK);
+	for (size_t i = 0; i < layout->count; ++i) {
+		const struct canvas_tile *tile = &layout->tiles[i];
+		int left = x + (GRID_LEFT + tile->x * GRID_WIDTH / layout->columns) * width / WIDTH;
+		int right = x + (GRID_LEFT + (tile->x + tile->width) * GRID_WIDTH / layout->columns - 18) * width / WIDTH;
+		int top = y + (GRID_TOP + tile->y * GRID_STEP) * height / HEIGHT;
+
+		if (canvas_tile_is_shortcut(tile)) {
+			panel(s, (left + right - 10) / 2, top + 1, 10, 10, 2,
+			      tile->value == CANVAS_APP_FILES ? 0xfbdb8e : 0xa5c3cb);
+		} else {
+			int h = (tile->height * GRID_STEP - 12) * height / HEIGHT;
+
+			panel(s, left, top, right - left, h, 3, tile->accent ? FOCUS : PANEL);
+		}
+	}
+	panel(s, x + width / 3, y + height - 20, width / 3, 11, 3, DARK);
+}
+
+static void draw_overview(struct canvas_ui *ui, struct surface *s)
+{
+	size_t total = ui->count + 1;
+	int columns = total < 4 ? (int)total : 4;
+	int width = columns < 3 ? 455 : columns == 3 ? 410 : 318;
+	int image_height = columns < 3 ? 248 : columns == 3 ? 202 : 163;
+	int left = (WIDTH - columns * width - (columns - 1) * 18) / 2;
+	int row_height = image_height + 65;
+
+	writing(s, 54, 72, 970, 28, 1, WHITE, "桌面总览");
+	button(ui, s, 1068, 68, 147, "新建桌面  N", 'n', 1);
+	button(ui, s, 1231, 68, 155, "返回  Esc", 27, 0);
+	for (size_t i = 0; i < total; ++i) {
+		int x = left + (int)(i % columns) * (width + 18);
+		int y = 149 + (int)(i / columns) * (row_height + 23);
+		const struct canvas_summary *row = i ? &ui->list[i - 1] : NULL;
+		int active = ui->overview_active == (row ? row->id : 0);
+		int selected = row && i - 1 == ui->selected;
+		char note[70];
+
+		panel(s, x, y, width, row_height, 10, active ? 0x74bba5 : selected ? 0xa3b9b2 : 0x425259);
+		panel(s, x + 3, y + 3, width - 6, row_height - 6, 8, active ? FOCUS : PANEL);
+		if (row) {
+			thumbnail_layout(ui, s, i - 1, x + 7, y + 7, width - 14, image_height - 4);
+			snprintf(note, sizeof(note), "%s版本 %" PRId64, active ? "当前  ·  " : "", row->revision);
+			writing(s, x + 13, y + image_height + 8, width - 103, 19, 1, INK, row->title);
+			writing(s, x + 13, y + image_height + 36, width - 100, 16, 1, MUTE, note);
+			button(ui, s, x + width - 85, y + image_height + 10, 72, "复制", DESKTOP_COPY_MOUSE + (int)i - 1, 0);
+			hot(ui, x, y, width, row_height, '1' + (int)i - 1);
+		} else {
+			panel(s, x + 7, y + 7, width - 14, image_height - 4, 0, 0xe9ede9);
+			panel(s, x + 7, y + 7, width - 14, 12, 0, DARK);
+			panel(s, x + 22, y + 34, width * 5 / 9, 11, 3, 0x526762);
+			panel(s, x + 22, y + 59, width - 44, image_height - 74, 6, PANEL);
+			for (int j = 0; j < 3; ++j)
+				panel(s, x + 37, y + 72 + j * 19, width * (j + 3) / 8, 6, 2, 0xc2d5ce);
+			writing(s, x + 13, y + image_height + 8, width - 26, 19, 1, INK, "AI 操作台");
+			writing(s, x + 13, y + image_height + 36, width - 26, 16, 1, MUTE,
+				active ? "当前  ·  固定桌面" : "固定桌面");
+			hot(ui, x, y, width, row_height, 'a');
+		}
+	}
+	if (ui->list_offset)
+		button(ui, s, 54, 756, 153, "上一页  P", 'p', 0);
+	if (ui->more)
+		button(ui, s, 226, 756, 155, "下一页  ]", ']', 0);
+	button(ui, s, 401, 756, 178, "最近画布  R", 'r', 0);
+	writing(s, 940, 770, 433, 18, 1, SUBTLE, "F7 上一桌面  ·  F8 下一桌面");
+}
+
 static void draw_switcher(struct canvas_ui *ui, struct surface *s)
 {
 	char line[150];
 
-	int choosing = ui->mode == CANVAS_DRAFT_TARGET;
-
-	writing(s, 54, 119, 980, 35, 1, WHITE, choosing ? "选择画布以预览 AI 草稿" : "桌面列表");
+	writing(s, 54, 119, 980, 35, 1, WHITE, "选择画布以预览 AI 草稿");
 	panel(s, 54, 187, 1332, 64, 10, FOCUS);
 	writing(s, 78, 208, 1014, 24, 1, INK, "桌面 1   AI 操作台");
 	writing(s, 1110, 211, 230, 17, 1, INK, "固定入口   A");
@@ -493,12 +649,7 @@ static void draw_switcher(struct canvas_ui *ui, struct surface *s)
 		writing(s, 1144, y + 19, 214, 17, 1, MUTE, line);
 		hot(ui, 54, y, 1332, 58, '0' + (int)i + 1);
 	}
-	if (choosing)
-		button(ui, s, 54, 756, 269, "预览所选  Enter", ui->count ? '\r' : 0, 1);
-	else {
-		button(ui, s, 54, 756, 210, "新建桌面  N", 'n', 1);
-		button(ui, s, 279, 756, 233, "复制所选画布  C", ui->count ? 'c' : 0, 0);
-	}
+	button(ui, s, 54, 756, 269, "预览所选  Enter", ui->count ? '\r' : 0, 1);
 	button(ui, s, 527, 756, 152, "上一页  P", ui->list_offset ? 'p' : 0, 0);
 	button(ui, s, 694, 756, 152, "下一页  ]", ui->more ? ']' : 0, 0);
 	button(ui, s, 861, 756, 201, "最近画布  R", 'r', 0);
@@ -591,6 +742,20 @@ static struct canvas_app_pin *resolve_pin(struct canvas_ui *ui, size_t index, co
 	return cached;
 }
 
+static void shortcut_caption(struct surface *s, int x, int y, int width, const char *name, int available)
+{
+	int caption_width = width > 180 ? 172 : width - 8;
+	int left = (x + (width - caption_width) / 2) * s->width / WIDTH;
+	int pixels = caption_width * s->width / WIDTH;
+	int size = (17 * s->width + WIDTH / 2) / WIDTH;
+
+	surface_caption(s, left, (y + 55) * s->height / HEIGHT, pixels,
+			size, available ? 2 : 1, WHITE, DARK, name);
+	if (!available)
+		surface_caption(s, left, (y + 79) * s->height / HEIGHT,
+				pixels, (14 * s->width + WIDTH / 2) / WIDTH, 1, WARN, DARK, "暂不可用");
+}
+
 static void draw_pin(struct canvas_ui *ui, struct surface *s, const struct canvas_tile *tile,
 		     size_t index, int x, int y, int width, int height)
 {
@@ -599,14 +764,10 @@ static void draw_pin(struct canvas_ui *ui, struct surface *s, const struct canva
 	if (ui->mode == CANVAS_DESKTOP && ui->pin_selected == index)
 		panel(s, x, y, width, height, 10, DOCK);
 	if (pin->icon.rgba)
-		app_icon_draw(s, x + 6, y + 4, &pin->icon);
+		app_icon_draw(s, x + (width - 50) / 2, y + 4, &pin->icon);
 	else
-		app_icon_fallback(s, x + 6, y + 4);
-	panel(s, x + 3, y + 51, width - 6, pin->available ? 30 : 51, 6, DARK);
-	writing(s, x + 9, y + 58, width - 18, 17, 1, WHITE,
-		pin->available ? pin->item.name : tile->title);
-	if (!pin->available)
-		writing(s, x + 9, y + 81, width - 18, 14, 1, WARN, "暂不可用");
+		app_icon_fallback(s, x + (width - 48) / 2, y + 4);
+	shortcut_caption(s, x, y, width, pin->available ? pin->item.name : tile->title, pin->available);
 	if (ui->mode == CANVAS_DESKTOP)
 		hot(ui, x, y, width, height, CANVAS_PIN_MOUSE + (int)index);
 }
@@ -698,11 +859,8 @@ static void draw_cards(struct canvas_ui *ui, struct surface *s, const char *ram,
 		if (tile->value == CANVAS_APP_FILES) {
 			if (ui->mode == CANVAS_DESKTOP && ui->pin_selected == i)
 				panel(s, x, y, width, height, 10, DOCK);
-			folder_icon(s, x + 6, y + 4, 50);
-			int chip = width > 134 ? 128 : width - 6;
-
-			panel(s, x + 3, y + 51, chip, 29, 6, DARK);
-			writing(s, x + 9, y + 57, chip - 12, 16, 1, WHITE, tile->title);
+			folder_icon(s, x + (width - 50) / 2, y + 4, 50);
+			shortcut_caption(s, x, y, width, tile->title, 1);
 			if (ui->mode == CANVAS_DESKTOP)
 				hot(ui, x, y, width, height, 'f');
 			continue;
@@ -993,8 +1151,8 @@ void canvas_ui_draw(struct canvas_ui *ui, struct surface *s, const struct deskto
 		return;
 	}
 	switch (ui->mode) {
-	case CANVAS_DRAFT_TARGET:
-	case CANVAS_SWITCHER: draw_switcher(ui, s); break;
+	case CANVAS_DRAFT_TARGET: draw_switcher(ui, s); break;
+	case CANVAS_SWITCHER: draw_overview(ui, s); break;
 	case CANVAS_REMINDERS: draw_reminders(ui, s); break;
 	case CANVAS_HISTORY: draw_history(ui, s); break;
 	case CANVAS_MANAGE:
@@ -1597,7 +1755,13 @@ enum canvas_control canvas_ui_key(struct canvas_ui *ui, unsigned char key)
 	}
 	if (key == 'q')
 		return CANVAS_EXIT;
-	if (key == 'a' || (key == 27 && (ui->mode == CANVAS_SWITCHER || ui->mode == CANVAS_DRAFT_TARGET))) {
+	if (key == 27 && ui->mode == CANVAS_SWITCHER) {
+		ui->mode = ui->overview_back;
+		ui->result = CANVAS_OK;
+		puts("Desktop switcher closed.");
+		return CANVAS_STAY;
+	}
+	if (key == 'a' || (key == 27 && ui->mode == CANVAS_DRAFT_TARGET)) {
 		ui->mode = CANVAS_HIDDEN;
 		wallpaper_clear(&ui->wallpaper);
 		return CANVAS_BACK_AI;
@@ -1774,6 +1938,12 @@ enum canvas_control canvas_ui_click(struct canvas_ui *ui, int x, int y)
 					begin_pin(ui, (size_t)(hit->key - APP_PIN_MOUSE));
 				else
 					run_app(ui, (size_t)(hit->key - APP_MOUSE));
+				return CANVAS_STAY;
+			}
+			if (ui->mode == CANVAS_SWITCHER && hit->key >= DESKTOP_COPY_MOUSE) {
+				const struct canvas_summary *row = &ui->list[hit->key - DESKTOP_COPY_MOUSE];
+
+				create(ui, row->id, row->revision);
 				return CANVAS_STAY;
 			}
 			if (ui->mode == CANVAS_DESKTOP && hit->key >= CANVAS_PIN_MOUSE) {

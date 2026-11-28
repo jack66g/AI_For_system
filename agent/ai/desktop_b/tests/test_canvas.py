@@ -9,6 +9,7 @@ import sqlite3
 import subprocess
 import tempfile
 import termios
+import time
 
 from test_preview import BRIDGE, FACE, FIXTURE, FONT, PREVIEW, read_frame, read_until, stop
 
@@ -81,6 +82,12 @@ def run(root):
                     frames[proof + ".png"] = frame
                 return frame
 
+            if boot == "first":
+                # The two parts of a terminal escape can arrive in separate reads.
+                os.write(master, b"\x1b[")
+                time.sleep(0.01)
+                press(b"19~", "Canvas opened.")
+                press(b"\x1b[18~", "AI workspace opened.")
             assert press(b"d", proof=boot + "-01-switcher") != ai_root
             if boot == "first":
                 assert catalog() == [(1, "默认画布", 1)]
@@ -118,6 +125,9 @@ def run(root):
                 assert catalog() == [(1, "默认画布", 1), (2, "工作画布", 5), (3, "画布 3", 1)]
                 assert query("SELECT last_canvas FROM settings") == [(3,)]
                 press(b"r", "Canvas opened.", "reopen-02-latest")
+                press(b"d", "Desktop switcher opened.")
+                press(b"\x1b", "Desktop switcher closed.")
+                assert query("SELECT last_canvas FROM settings") == [(3,)]
                 press(b"h", proof="reopen-03-copy-history")
                 assert len(hashes(2)) == 5 and len(hashes(3)) == 1
             assert press(b"a", proof=boot + "-08-return-ai") != frames[boot + "-01-switcher.png"]

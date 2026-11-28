@@ -43,7 +43,11 @@ struct canvas_ui {
 	int64_t timer_proposed;
 	char timer_digits[5];
 	size_t timer_length;
-	enum canvas_mode mode, preview_back, reminders_back;
+	enum canvas_mode mode, preview_back, reminders_back, overview_back;
+	int64_t overview_active;
+	struct canvas_layout overview_layout[CANVAS_PAGE];
+	int overview_loaded[CANVAS_PAGE];
+	unsigned char *overview_art[CANVAS_WALLPAPERS];
 	enum canvas_result reminders_result;
 	int64_t reminders_total, reminders_offset;
 	size_t reminders_count;
@@ -69,6 +73,7 @@ struct canvas_ui {
 int canvas_ui_open(struct canvas_ui *, const char *directory);
 void canvas_ui_close(struct canvas_ui *);
 void canvas_ui_switcher(struct canvas_ui *);
+void canvas_ui_step(struct canvas_ui *, int direction);
 void canvas_ui_refresh_reminders(struct canvas_ui *);
 void canvas_ui_reminders(struct canvas_ui *);
 int canvas_ui_offer(struct canvas_ui *, const char *reply);

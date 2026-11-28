@@ -33,6 +33,8 @@ void label(struct surface *s, int x, int y, int width, int size,
 void surface_desktop_bar(struct surface *);
 void surface_bar_item(struct surface *, int x, int width, const char *text, int state);
 void surface_bar_clock(struct surface *);
+void surface_caption(struct surface *, int x, int y, int width, int size, int lines,
+		     uint32_t ink, uint32_t background, const char *);
 int surface_publish(const struct surface *s, const char *path);
 
 #endif

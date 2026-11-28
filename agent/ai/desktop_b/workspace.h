@@ -62,7 +62,7 @@ struct composer {
 	char notice[136];
 	size_t length, pending;
 	unsigned char utf8[4];
-	int enabled, source, editing, sending, escape, full, canvas_design;
+	int enabled, source, editing, sending, full, canvas_design;
 	enum workspace_ime ime;
 	int pinyin, ime_pick;
 	struct aik_ime_reply composition;

@@ -36,7 +36,7 @@ enum dsk_control {
 	DSK_CONTROL_REMINDERS,
 };
 
-#define DSK_CONTROL_LIMIT 6
+#define DSK_CONTROL_LIMIT 7
 
 /* A borrowed, validated snapshot or change, valid until update returns. */
 struct dsk_observer {

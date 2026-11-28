@@ -306,6 +306,13 @@ int main(int argc, char **argv)
 	assert(canvas_list(s, 96, rows, 6, &count) == CANVAS_OK && count == 5 && rows[4].id == 101);
 	assert(canvas_history(s, 2, 100, revisions, 6, &count) == CANVAS_OK && count == 5 &&
 	       revisions[0].number == 5 && revisions[4].number == 1);
+	int64_t offset, neighbor;
+
+	assert(canvas_position(s, 101, &offset) == CANVAS_OK && offset == 100);
+	assert(canvas_neighbor(s, 0, 1, &neighbor) == CANVAS_OK && neighbor == 1);
+	assert(canvas_neighbor(s, 1, -1, &neighbor) == CANVAS_MISSING);
+	assert(canvas_neighbor(s, 101, 1, &neighbor) == CANVAS_MISSING);
+	assert(canvas_neighbor(s, 101, -1, &neighbor) == CANVAS_OK && neighbor == 100);
 	assert(canvas_select(s, 222) == CANVAS_IO);
 	assert(integer(db, "SELECT count(*) FROM revision") == 205);
 	assert(integer(db, "SELECT count(*) FROM layout") == 3);

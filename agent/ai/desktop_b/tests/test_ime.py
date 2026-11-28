@@ -18,6 +18,8 @@ def run(directory):
     ime = Path(sys.argv[7]).resolve()
     home = directory / "isolated-home"
     home.mkdir()
+    canvas = directory / "canvas"
+    canvas.mkdir(mode=0o700)
     dictionary = directory / "desktop-dictionary"
     database = directory / "sessions.db"
     config = directory / "model.toml"
@@ -58,7 +60,8 @@ def run(directory):
             listener.listen(1)
             listener.settimeout(6)
             preview = subprocess.Popen(
-                (PREVIEW, screen, FONT, FACE, "--chat", OCC, database, "--ime", ime, endpoint, sid),
+                (PREVIEW, screen, FONT, FACE, "--canvas", canvas,
+                 "--chat", OCC, database, "--ime", ime, endpoint, sid),
                 stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
             )
             peer, _ = listener.accept()
@@ -92,6 +95,11 @@ def run(directory):
         assert candidate != next_page
         press(b"\x1b")
         evidence["03-composition.png"] = press(b"nihaox\x7f")
+        press(b"\x1b[19~")
+        assert b"Canvas opened." in output
+        press(b"\x1b[18~")
+        assert b"AI workspace opened." in output
+        assert not model.calls
         evidence["04-committed-draft.png"] = press(b"\r")
         assert evidence["04-committed-draft.png"] != evidence["03-composition.png"]
         assert not model.calls and len(history(database, sid)) == 2

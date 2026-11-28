@@ -29,8 +29,10 @@ struct stage {
 	struct surface surface;
 	const char *output;
 	struct fb_seat *seat;
-	int timer_fd;
-	size_t timer_source, chat_source, signal_source, ime_source, model_source;
+	int timer_fd, key_fd;
+	size_t timer_source, chat_source, signal_source, ime_source, model_source, key_source;
+	size_t key_length;
+	unsigned char sequence[16];
 	struct dsk_observer *observer;
 	const char *occ, *database, *ime_binary, *bridge_binary;
 	pid_t bridge_pid;
@@ -669,61 +671,115 @@ static enum dsk_control canvas_control_result(enum canvas_control action)
 	return action == CANVAS_EXIT ? DSK_CONTROL_QUIT : DSK_CONTROL_NONE;
 }
 
+static enum dsk_control input_key(struct stage *v, unsigned char key, int *stop)
+{
+	struct composer *chat = &v->workspace.chat;
+
+	if (v->canvases.mode != CANVAS_HIDDEN) {
+		int review_visible = v->canvases.mode == CANVAS_DRAFT_REVIEW && !v->canvases.show_base;
+		int time_visible = v->canvases.mode == CANVAS_TIMER_PANEL && v->canvases.timer_proposed;
+		enum dsk_control action = canvas_control_result(canvas_ui_key(&v->canvases, key));
+
+		/* Draw confirmation before accepting another key from the same input. */
+		*stop = (!review_visible && v->canvases.mode == CANVAS_DRAFT_REVIEW && !v->canvases.show_base) ||
+			(!time_visible && v->canvases.mode == CANVAS_TIMER_PANEL && v->canvases.timer_proposed);
+		return action;
+	}
+	if (chat->editing && chat->pinyin && chat->ime == IME_READY) {
+		int consumed = 0;
+
+		if (!key || key == 21 || key >= 128)
+			cancel_composition(v);
+		else
+			consumed = ime_key(v, key);
+		if (chat->ime == IME_UNAVAILABLE || consumed) {
+			*stop = chat->ime == IME_UNAVAILABLE;
+			return DSK_CONTROL_NONE;
+		}
+	}
+	return workspace_input(&v->workspace, key);
+}
+
+static void desktop_sequence(struct stage *v)
+{
+	const unsigned char *key = v->sequence;
+	size_t len = v->key_length;
+
+	if (workspace_model_grabs(&v->workspace))
+		return;
+	if ((len == 5 && !memcmp(key, "\x1b[18~", 5)) ||
+	    (len == 6 && !memcmp(key, "\x1b[1;5D", 6)))
+		canvas_ui_step(&v->canvases, -1);
+	else if ((len == 5 && !memcmp(key, "\x1b[19~", 5)) ||
+		 (len == 6 && !memcmp(key, "\x1b[1;5C", 6)))
+		canvas_ui_step(&v->canvases, 1);
+}
+
 static enum dsk_control byte_input(void *context, const unsigned char *bytes, size_t size)
 {
 	struct stage *v = context;
-	struct composer *chat = &v->workspace.chat;
 	enum dsk_control action = DSK_CONTROL_NONE;
+	int stop = 0, processed = 0;
 
 	if (v->seat && !v->seat->active)
 		return DSK_CONTROL_NONE;
 	if (v->seat && v->seat->pressed)
 		v->seat->drag_cancelled = 1;
 	canvas_ui_drag_clear(&v->canvases);
-	for (size_t i = 0; i < size && action == DSK_CONTROL_NONE; ++i) {
+	for (size_t i = 0; i < size && action == DSK_CONTROL_NONE && !stop; ++i) {
 		unsigned char key = bytes[i];
 
-		if (chat->escape == 2) {
-			if (key >= 0x40 && key <= 0x7e)
-				chat->escape = 0;
+		if (v->key_length >= 2) {
+			if (v->key_length < sizeof(v->sequence))
+				v->sequence[v->key_length++] = key;
+			if (key >= 0x40 && key <= 0x7e) {
+				desktop_sequence(v);
+				v->key_length = 0;
+				processed = 1;
+			}
 			continue;
 		}
-		if (chat->escape == 1) {
-			chat->escape = key == '[' || key == 'O' ? 2 : 0;
-			if (chat->escape)
-				continue;
-		}
-		if (v->canvases.mode != CANVAS_HIDDEN) {
-			int review_visible = v->canvases.mode == CANVAS_DRAFT_REVIEW && !v->canvases.show_base;
-			int time_visible = v->canvases.mode == CANVAS_TIMER_PANEL && v->canvases.timer_proposed;
-
-			if (key == 27)
-				chat->escape = 1;
-			action = canvas_control_result(canvas_ui_key(&v->canvases, key));
-			/* Require a drawn preview before handling another input. */
-			if ((!review_visible && v->canvases.mode == CANVAS_DRAFT_REVIEW && !v->canvases.show_base) ||
-			    (!time_visible && v->canvases.mode == CANVAS_TIMER_PANEL && v->canvases.timer_proposed))
-				break;
-			continue;
-		}
-		if (chat->editing && chat->pinyin && chat->ime == IME_READY) {
-			int consumed = 0;
-
-			if (!key || key == 21 || key >= 128)
-				cancel_composition(v);
-			else
-				consumed = ime_key(v, key);
-			if (chat->ime == IME_UNAVAILABLE)
-				break;
-			if (consumed) {
-				if (key == 27)
-					chat->escape = 1;
+		if (v->key_length == 1) {
+			if (key == '[' || key == 'O') {
+				v->sequence[v->key_length++] = key;
 				continue;
 			}
+			v->key_length = 0;
+			action = input_key(v, 27, &stop);
+			processed = 1;
+			if (action != DSK_CONTROL_NONE || stop)
+				break;
 		}
-		action = workspace_input(&v->workspace, key);
+		if (key == 27) {
+			v->sequence[0] = key;
+			v->key_length = 1;
+		} else {
+			action = input_key(v, key, &stop);
+			processed = 1;
+		}
 	}
-	return repaint(v, action);
+	struct itimerspec timeout = { .it_value.tv_nsec = v->key_length ? 45000000 : 0 };
+
+	if (timerfd_settime(v->key_fd, 0, &timeout, NULL))
+		return DSK_CONTROL_ERROR;
+	return processed ? repaint(v, action) : DSK_CONTROL_NONE;
+}
+
+static enum dsk_control key_deadline(struct stage *v)
+{
+	uint64_t expired;
+	ssize_t bytes = read(v->key_fd, &expired, sizeof(expired));
+
+	if (bytes < 0 && (errno == EAGAIN || errno == EINTR))
+		return DSK_CONTROL_NONE;
+	if (bytes != sizeof(expired))
+		return DSK_CONTROL_ERROR;
+	int escape = v->key_length == 1;
+	int stop = 0;
+
+	v->key_length = 0;
+	return escape && (!v->seat || v->seat->active) ?
+		repaint(v, input_key(v, 27, &stop)) : DSK_CONTROL_NONE;
 }
 
 static int prepare_input(struct stage *v, struct dsk_observer *observer)
@@ -758,6 +814,11 @@ static int prepare_input(struct stage *v, struct dsk_observer *observer)
 			return -1;
 		v->terminal_saved = 1;
 	}
+	v->key_fd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
+	if (v->key_fd < 0)
+		return -1;
+	v->key_source = observer->control_count;
+	observer->control_fds[observer->control_count++] = v->key_fd;
 	v->chat_source = observer->control_count;
 	observer->control_fds[observer->control_count++] = -1;
 	observer->input = byte_input;
@@ -856,6 +917,8 @@ static enum dsk_control control(void *context, size_t source)
 		return chat_update(v);
 	if (v->timer_fd >= 0 && source == v->timer_source)
 		return sample_timer(v);
+	if (v->key_fd >= 0 && source == v->key_source)
+		return key_deadline(v);
 	if (v->ime_binary && source == v->ime_source)
 		return ime_update(v);
 	if (v->workspace.model.enabled && source == v->model_source)
@@ -873,7 +936,7 @@ static enum dsk_control control(void *context, size_t source)
 		cancel_composition(v);
 		model_cancel(v);
 		v->workspace.chat.editing = 0;
-		v->workspace.chat.escape = 0;
+		v->key_length = 0;
 		v->workspace.chat.pending = 0;
 		return redraw(v, NULL) ? DSK_CONTROL_ERROR : DSK_CONTROL_NONE;
 	}
@@ -917,7 +980,7 @@ static enum dsk_control control(void *context, size_t source)
 int main(int argc, char **argv)
 {
 	struct stage view = {
-		.timer_fd = -1, .input_signal = -1, .bridge_pid = -1,
+		.timer_fd = -1, .key_fd = -1, .input_signal = -1, .bridge_pid = -1,
 		.child = { .fd = -1, .pid = -1 }, .ime = { .fd = -1, .pid = -1 },
 		.model = { .fd = -1, .pid = -1 },
 	};
@@ -1046,6 +1109,8 @@ restore:
 		rc = 1;
 	if (view.timer_fd >= 0)
 		close(view.timer_fd);
+	if (view.key_fd >= 0)
+		close(view.key_fd);
 	if (hardware && fb_seat_close(&seat)) {
 		fputs("Could not fully restore the text console.\n", stderr);
 		rc = 1;

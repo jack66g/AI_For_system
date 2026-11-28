@@ -359,6 +359,43 @@ enum canvas_result canvas_current(struct canvas_store *s, int64_t *id)
 	return *id > 0 ? CANVAS_OK : CANVAS_IO;
 }
 
+enum canvas_result canvas_position(struct canvas_store *s, int64_t id, int64_t *offset)
+{
+	sqlite3_stmt *q = statement(s, "SELECT count(*) FROM canvas WHERE id<?");
+	enum canvas_result result = CANVAS_IO;
+
+	if (!q)
+		return result;
+	sqlite3_bind_int64(q, 1, id);
+	if (sqlite3_step(q) == SQLITE_ROW) {
+		*offset = sqlite3_column_int64(q, 0);
+		result = CANVAS_OK;
+	}
+	sqlite3_finalize(q);
+	return result;
+}
+
+enum canvas_result canvas_neighbor(struct canvas_store *s, int64_t id, int direction, int64_t *neighbor)
+{
+	sqlite3_stmt *q = statement(s, direction < 0 ? "SELECT id FROM canvas WHERE id<? ORDER BY id DESC LIMIT 1" :
+					      "SELECT id FROM canvas WHERE id>? ORDER BY id LIMIT 1");
+	enum canvas_result result = CANVAS_IO;
+
+	if (!q)
+		return result;
+	sqlite3_bind_int64(q, 1, id);
+	int rc = sqlite3_step(q);
+
+	if (rc == SQLITE_DONE) {
+		result = CANVAS_MISSING;
+	} else if (rc == SQLITE_ROW) {
+		*neighbor = sqlite3_column_int64(q, 0);
+		result = CANVAS_OK;
+	}
+	sqlite3_finalize(q);
+	return result;
+}
+
 enum canvas_result canvas_select(struct canvas_store *s, int64_t id)
 {
 	return settings_set(s, id) ? CANVAS_IO : CANVAS_OK;

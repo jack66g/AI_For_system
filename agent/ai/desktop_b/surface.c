@@ -95,6 +95,29 @@ static void blend_glyph(struct surface *s, int x, int baseline, uint32_t rgb)
 	}
 }
 
+static wchar_t read_rune(const char **cursor, size_t *remaining, mbstate_t *state)
+{
+	wchar_t rune;
+	size_t count = mbrtowc(&rune, *cursor, *remaining, state);
+
+	if (!count || count == (size_t)-1 || count == (size_t)-2) {
+		count = 1;
+		rune = L'?';
+		*state = (mbstate_t){0};
+	}
+	*cursor += count;
+	*remaining -= count;
+	return rune;
+}
+
+static wchar_t visible_rune(wchar_t rune)
+{
+	if (rune < 0x20 || (rune >= 0x7f && rune <= 0x9f) ||
+	    (rune >= 0x2028 && rune <= 0x202e) || (rune >= 0x2066 && rune <= 0x2069))
+		return L' ';
+	return rune;
+}
+
 void label(struct surface *s, int x, int y, int width, int size,
 	   int lines, uint32_t color, const char *value)
 {
@@ -106,27 +129,16 @@ void label(struct surface *s, int x, int y, int width, int size,
 	if (FT_Set_Pixel_Sizes(s->face, 0, (FT_UInt)size))
 		return;
 	while (remaining) {
-		wchar_t rune;
-		size_t n = mbrtowc(&rune, cursor, remaining, &state);
+		wchar_t rune = read_rune(&cursor, &remaining, &state);
 		int advance;
 
-		if (!n || n == (size_t)-1 || n == (size_t)-2) {
-			n = 1;
-			rune = L'?';
-			state = (mbstate_t){0};
-		}
-		cursor += n;
-		remaining -= n;
 		if (rune == L'\n' && line < lines) {
 			++line;
 			pen = x;
 			baseline += size + 7;
 			continue;
 		}
-		if (rune < 0x20 || (rune >= 0x7f && rune <= 0x9f) ||
-		    (rune >= 0x2028 && rune <= 0x202e) ||
-		    (rune >= 0x2066 && rune <= 0x2069))
-			rune = L' ';
+		rune = visible_rune(rune);
 		if (FT_Load_Char(s->face, (FT_ULong)rune, FT_LOAD_RENDER))
 			continue;
 		advance = (int)(s->face->glyph->advance.x >> 6);
@@ -149,6 +161,73 @@ void label(struct surface *s, int x, int y, int width, int size,
 		}
 		blend_glyph(s, pen, baseline, color);
 		pen += advance;
+	}
+}
+
+void surface_caption(struct surface *s, int x, int y, int width, int size, int lines,
+		     uint32_t ink, uint32_t background, const char *text)
+{
+	enum { CAPTION_LIMIT = 192, PADDING = 4 };
+	struct {
+		wchar_t rune;
+		int advance;
+	} glyphs[CAPTION_LIMIT];
+	mbstate_t state = {0};
+	size_t remaining = strlen(text), count = 0, start = 0;
+	const int limit = width - 2 * PADDING;
+	int ellipse = size;
+
+	if (limit < 1 || FT_Set_Pixel_Sizes(s->face, 0, (FT_UInt)size))
+		return;
+	if (!FT_Load_Char(s->face, 0x2026, FT_LOAD_DEFAULT))
+		ellipse = (int)(s->face->glyph->advance.x >> 6);
+	while (remaining && count < CAPTION_LIMIT) {
+		wchar_t rune = visible_rune(read_rune(&text, &remaining, &state));
+
+		if (!FT_Load_Char(s->face, (FT_ULong)rune, FT_LOAD_DEFAULT)) {
+			glyphs[count].rune = rune;
+			glyphs[count++].advance = (int)(s->face->glyph->advance.x >> 6);
+		}
+	}
+	for (int line = 0; line < lines && start < count; ++line, y += size + 6) {
+		size_t end = start, gap = start;
+		int used = 0, gap_width = 0, cut = 0;
+
+		while (end < count && used + glyphs[end].advance <= limit) {
+			if (glyphs[end].rune == L' ') {
+				gap = end;
+				gap_width = used;
+			}
+			used += glyphs[end++].advance;
+		}
+		if (line + 1 < lines && gap > start && end < count) {
+			end = gap;
+			used = gap_width;
+		}
+		if ((line + 1 == lines && (end < count || remaining)) || end == start) {
+			if (ellipse > limit)
+				break;
+			while (end > start && used + ellipse > limit)
+				used -= glyphs[--end].advance;
+			used += ellipse;
+			cut = 1;
+		}
+		int pen = x + (width - used) / 2;
+
+		box(s, pen - PADDING, y + 1, used + 2 * PADDING, size + 4, 3, background);
+		for (size_t i = start; i < end; ++i) {
+			if (!FT_Load_Char(s->face, (FT_ULong)glyphs[i].rune, FT_LOAD_RENDER))
+				blend_glyph(s, pen, y + size, ink);
+			pen += glyphs[i].advance;
+		}
+		if (cut) {
+			if (!FT_Load_Char(s->face, 0x2026, FT_LOAD_RENDER))
+				blend_glyph(s, pen, y + size, ink);
+			break;
+		}
+		start = end;
+		while (start < count && glyphs[start].rune == L' ')
+			++start;
 	}
 }
 

@@ -1070,11 +1070,8 @@ enum dsk_control workspace_input(struct workspace *w, unsigned char value)
 {
 	struct composer *chat = &w->chat;
 
-	if (workspace_model_grabs(w)) {
-		if (value == 27)
-			chat->escape = 1;
+	if (workspace_model_grabs(w))
 		return model_input(w, value);
-	}
 	if (value == 27 && w->panel == WORKSPACE_STATUS)
 		return apply(w, WORK_STATUS, 0);
 	if (value == 27 && w->panel == WORKSPACE_SETTINGS)
@@ -1082,7 +1079,6 @@ enum dsk_control workspace_input(struct workspace *w, unsigned char value)
 	if (value == 27) {
 		chat->editing = 0;
 		chat->pending = 0;
-		chat->escape = 1;
 		return DSK_CONTROL_NONE;
 	}
 	if (!value)

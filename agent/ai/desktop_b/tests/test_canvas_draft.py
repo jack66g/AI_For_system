@@ -115,6 +115,9 @@ def run(root):
             key(b"b", proof="01-design-in-chat")
             natural = "把文件管理器快捷方式移到右下角，其他布局照旧。"
             key(natural.encode())
+            key(b"\x1b[19~", "Canvas opened.")
+            key(b"\x1b[18~", "AI workspace opened.")
+            assert not model.calls, "desktop navigation must not send the draft"
             key(b"\r", "Chat turn saved.", "Recent messages (4)", proof="02-saved-draft")
             assert len(model.calls) == 1 and not model.calls[0].get("tools")
             turns = json.dumps(model.calls[0]["messages"], ensure_ascii=False)
@@ -147,7 +150,7 @@ def run(root):
             key(b"2", "Canvas draft review opened.")
             with seat("parallel", 4) as other:
                 other(b"d", "Desktop switcher opened.")
-                other(b"r", "Canvas opened.")
+                other(b"2", "Canvas opened.")
                 other(b"l", "Canvas layout preview.")
                 other(b"\r", "Canvas version committed.")
                 other(b"a")
