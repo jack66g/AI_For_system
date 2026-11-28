@@ -12,6 +12,7 @@ import sys
 import tarfile
 import tempfile
 import termios
+import time
 
 from test_chat import FACE, FIXTURE, FONT, OCC, Model, history
 from test_preview import read_frame, read_until, stop
@@ -102,10 +103,10 @@ def run(work):
             stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
         )
 
-    def canvas_rows():
+    def canvas_rows(sql="SELECT id,head FROM canvas ORDER BY id"):
         conn = sqlite3.connect(canvas_db.as_uri() + "?mode=ro", uri=True)
         try:
-            return conn.execute("SELECT id,head FROM canvas ORDER BY id").fetchall()
+            return conn.execute(sql).fetchall()
         finally:
             conn.close()
 
@@ -183,6 +184,24 @@ def run(work):
         mark = read_until(preview, output, "Canvas version committed.", mark)
         read_until(preview, output, "Graphical frame ready.", mark)
         assert canvas_rows() == [(1, 1), (2, 2)]
+        os.write(master, b"gn\r")
+        mark = read_until(preview, output, "Canvas timer layout preview.", mark)
+        mark = read_until(preview, output, "Graphical frame ready.", mark)
+        assert canvas_rows() == [(1, 1), (2, 2)]
+        os.write(master, b"\r")
+        mark = read_until(preview, output, "Canvas timer layout applied.", mark)
+        mark = read_until(preview, output, "Graphical frame ready.", mark)
+        expected_deadline = (int(time.time()) // 60 + 20) * 60
+        clock = time.strftime("%H%M", time.localtime(expected_deadline)).encode("ascii")
+        os.write(master, b"j" + clock + b"\r\r")
+        mark = read_until(preview, output, "Canvas reminder time preview.", mark)
+        mark = read_until(preview, output, "Graphical frame ready.", mark)
+        assert canvas_rows("SELECT count(*) FROM timer") == [(0,)]
+        os.write(master, b"\r")
+        mark = read_until(preview, output, "Canvas reminder armed.", mark)
+        mark = read_until(preview, output, "Graphical frame ready.", mark)
+        assert canvas_rows() == [(1, 1), (2, 3)]
+        assert canvas_rows("SELECT canvas_id,generation,deadline FROM timer") == [(2, 1, expected_deadline)]
         os.write(master, b"q")
         _, error = preview.communicate(timeout=6)
         assert preview.returncode == 0 and not error, (preview.returncode, error)
@@ -231,13 +250,14 @@ def run(work):
         os.write(master, b"r")
         mark = read_until(preview, output, "Canvas opened.", mark)
         read_until(preview, output, "Graphical frame ready.", mark)
-        assert canvas_rows() == [(1, 1), (2, 2)] and digest(canvas_db) == canvas_digest
+        assert canvas_rows() == [(1, 1), (2, 3)] and digest(canvas_db) == canvas_digest
+        assert canvas_rows("SELECT canvas_id,generation,deadline FROM timer") == [(2, 1, expected_deadline)]
         os.write(master, b"q")
         _, error = preview.communicate(timeout=6)
         assert preview.returncode == 0 and not error, (preview.returncode, error)
         assert termios.tcgetattr(slave) == initial
         upgrade(*remove)
-        print("PASS actual canvas database retained and reopened after reinstall")
+        print("PASS actual canvas database and reminder retained and reopened after reinstall")
     finally:
         os.close(master)
         os.close(slave)

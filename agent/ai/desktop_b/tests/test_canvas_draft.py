@@ -35,7 +35,7 @@ def run(root):
     database = root / "sessions.db"
     config = root / "model.toml"
     model = Model((fenced(DRAFT), fenced({"columns": 12, "items": [], "settings": []}),
-                   FENCE + "a" * 525 + "\n```", fenced(DRAFT), fenced({**DRAFT, "wallpaper": "plain"})))
+                   FENCE + "a" * 525 + "\n```", fenced(DRAFT), fenced({**DRAFT, "wallpaper": "plain"}), fenced({"operation": "timer.add"})))
     config.write_text(
         '[models.cloud]\nprovider_type="openai_compatible"\nmodel_name="fixture-chat"\n'
         f'base_url="http://127.0.0.1:{model.server.server_port}/v1"\napi_key="fixture-not-a-key"\n',
@@ -217,6 +217,26 @@ def run(root):
             )]
             assert bodies == [{**DRAFT, "wallpaper": "basalt"}, {**DRAFT, "wallpaper": "plain"}]
             assert len(model.calls) == 5 and all(not call.get("tools") for call in model.calls)
+
+            key(b"a")
+            key(b"b")
+            key("加一张定时提醒卡片，其余内容照旧。".encode())
+            key(b"\r", "Chat turn saved.", "Recent messages (4)")
+            assert '"operation":"timer.add"' in model.calls[5]["messages"][-1]["content"]
+            key(b"g", "Canvas draft target requested.")
+            key(b"2", "Canvas draft review opened.")
+            assert heads() == [(1,), (7,)]
+            assert query("SELECT count(*) FROM timer") == [(0,)]
+            key(b"\r", "Canvas draft applied.", proof="09-reminder-card")
+            assert heads() == [(1,), (8,)]
+            assert query("SELECT count(*) FROM timer") == [(0,)]
+            current = json.loads(query(
+                "SELECT l.body FROM layout l JOIN revision r ON r.hash=l.hash "
+                "WHERE r.canvas_id=2 AND r.number=8"
+            )[0][0])
+            tile = current["items"].pop()
+            assert tile["type"] == "timer" and tile["value"] == {"bind": "timer"}
+            assert current == {**DRAFT, "wallpaper": "plain"}
     finally:
         if evidence := os.environ.get("AIK_CANVAS_DRAFT_PROOF"):
             for name, png in frames.items():

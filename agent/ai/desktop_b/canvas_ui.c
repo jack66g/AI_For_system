@@ -174,9 +174,10 @@ void canvas_ui_switcher(struct canvas_ui *ui)
 
 int canvas_ui_offer(struct canvas_ui *ui, const char *reply)
 {
-	if (canvas_draft_read(reply, ui->draft_body, &ui->draft))
+	ui->draft_kind = canvas_draft_read(reply, ui->draft_body, &ui->draft);
+	if (ui->draft_kind == CANVAS_DRAFT_INVALID)
 		return -1;
-	ui->reviewing_pin = 0;
+	ui->review = CANVAS_REVIEW_AI;
 	ui->app_notice[0] = 0;
 	ui->mode = CANVAS_DRAFT_TARGET;
 	set_list(ui, 0);
@@ -224,7 +225,24 @@ static void review_draft(struct canvas_ui *ui, int64_t id)
 	use_canvas(ui, id, 0);
 	if (ui->result != CANVAS_OK)
 		return;
-	if (canvas_layout_read(ui->draft_body, strlen(ui->draft_body), &ui->draft)) {
+	if (ui->draft_kind == CANVAS_DRAFT_TIMER_ADD) {
+		char body[CANVAS_LAYOUT_BYTES + 1];
+
+		ui->result = canvas_copy_body(ui->store, id, ui->current.revision, body, sizeof(body));
+		if (ui->result != CANVAS_OK) {
+			ui->mode = CANVAS_DRAFT_TARGET;
+			return;
+		}
+		enum canvas_pin_result added = canvas_layout_add_timer(body, ui->draft_body, &ui->draft);
+
+		if (added != CANVAS_PIN_OK) {
+			ui->mode = CANVAS_DRAFT_TARGET;
+			strcpy(ui->app_notice, added == CANVAS_PIN_EXISTS ? "这张画布已有提醒卡片。" :
+			       added == CANVAS_PIN_FULL ? "这张画布放不下提醒卡片。" : "无法预览提醒卡片。");
+			puts("Canvas draft timer unavailable.");
+			return;
+		}
+	} else if (canvas_layout_read(ui->draft_body, strlen(ui->draft_body), &ui->draft)) {
 		ui->mode = CANVAS_DRAFT_TARGET;
 		ui->result = CANVAS_INVALID;
 		return;
@@ -254,7 +272,7 @@ static void apply_draft(struct canvas_ui *ui)
 		ui->result = CANVAS_UNCHANGED;
 		return;
 	}
-	if (ui->reviewing_pin) {
+	if (ui->review == CANVAS_REVIEW_PIN) {
 		struct app_item current;
 
 		if (app_catalog_resolve(&ui->apps, ui->pin_registration.id, &current) ||
@@ -277,10 +295,11 @@ static void apply_draft(struct canvas_ui *ui)
 	}
 	ui->result = canvas_apply(ui->store, ui->current.id, ui->current.revision, body);
 	if (ui->result == CANVAS_OK) {
-		puts(ui->reviewing_pin ? "Canvas app pinned." : "Canvas draft applied.");
-		if (ui->reviewing_pin)
+		puts(ui->review == CANVAS_REVIEW_PIN ? "Canvas app pinned." :
+		     ui->review == CANVAS_REVIEW_TIMER ? "Canvas timer layout applied." : "Canvas draft applied.");
+		if (ui->review == CANVAS_REVIEW_PIN)
 			clear_app_icons(ui);
-		ui->reviewing_pin = 0;
+		ui->review = CANVAS_REVIEW_AI;
 		use_canvas(ui, ui->current.id, 0);
 	} else if (ui->result == CANVAS_STALE) {
 		puts("Canvas draft base changed.");
@@ -487,6 +506,33 @@ static void draw_pin(struct canvas_ui *ui, struct surface *s, const struct canva
 		hot(ui, x, y, width, height, CANVAS_PIN_MOUSE + (int)index);
 }
 
+static void draw_timer_card(struct canvas_ui *ui, struct surface *s, const struct canvas_tile *tile,
+			    int x, int y, int width, int height)
+{
+	char value[64];
+	struct canvas_timer timer = {0};
+	int live = ui->mode == CANVAS_DESKTOP || ui->mode == CANVAS_TIMER_PANEL;
+	enum canvas_result result = live ? canvas_timer_get(ui->store, ui->current.id, &timer) : CANVAS_OK;
+	int due = timer.deadline && timer.deadline <= (int64_t)time(NULL);
+
+	panel(s, x, y, width, height, 13, due ? WARN : tile->accent ? FOCUS : PANEL);
+	writing(s, x + 15, y + 9, width - 30, 19, 1, MUTE, tile->title);
+	if (!live)
+		snprintf(value, sizeof(value), "%s", "一次性提醒");
+	else if (timer.deadline)
+		format_time(value, sizeof(value), (time_t)timer.deadline, "%m-%d %H:%M");
+	else
+		snprintf(value, sizeof(value), "%s", result == CANVAS_OK ? "尚未设置" : "读取失败");
+	writing(s, x + 15, y + 51, width - 30, 29, 1, INK, value);
+	if (!live)
+		writing(s, x + 15, y + 112, width - 30, 17, 1, MUTE, "定时提醒组件预览");
+	else if (ui->mode == CANVAS_DESKTOP) {
+		button(ui, s, x + 15, y + 101, width - 30,
+		       due ? "提醒已到  ·  打开 J" : "打开提醒设置  J", 'j', due);
+		hot(ui, x, y, width, height, 'j');
+	}
+}
+
 static void draw_cards(struct canvas_ui *ui, struct surface *s, const char *ram, const char *disk)
 {
 	char clock[64], heading[165], review_line[190];
@@ -497,7 +543,9 @@ static void draw_cards(struct canvas_ui *ui, struct surface *s, const char *ram,
 		if (!ui->show_base)
 			layout = &ui->draft;
 		snprintf(heading, sizeof(heading), "%s   ·   %s",
-			 ui->show_base ? "当前布局" : ui->reviewing_pin ? "固定到画布" : "AI 草稿", ui->current.title);
+			 ui->show_base ? "当前布局" : ui->review == CANVAS_REVIEW_PIN ? "固定到画布" :
+			 ui->review == CANVAS_REVIEW_TIMER ? (ui->diff.added ? "添加提醒组件" : "移出提醒组件") : "AI 草稿",
+			 ui->current.title);
 		snprintf(review_line, sizeof(review_line),
 			 "基础版本 %" PRId64 "   ·   新增 %zu   移除 %zu   修改 %zu%s%s",
 			 ui->current.revision, ui->diff.added, ui->diff.removed, ui->diff.changed,
@@ -532,6 +580,10 @@ static void draw_cards(struct canvas_ui *ui, struct surface *s, const char *ram,
 		int height = tile->height * GRID_STEP - 12;
 		int compact = height < 75;
 
+		if (tile->value == CANVAS_TIMER) {
+			draw_timer_card(ui, s, tile, x, y, width, height);
+			continue;
+		}
 		if (tile->value == CANVAS_APP_EXTERNAL) {
 			draw_pin(ui, s, tile, i, x, y, width, height);
 			continue;
@@ -556,7 +608,8 @@ static void draw_cards(struct canvas_ui *ui, struct surface *s, const char *ram,
 	}
 	if (ui->mode == CANVAS_DRAFT_REVIEW) {
 		if (!ui->show_base && ui->result != CANVAS_STALE && draft_changed(ui))
-			button(ui, s, 54, 756, 190, ui->reviewing_pin ? "确认固定  Enter" : "应用草稿  Enter", '\r', 1);
+			button(ui, s, 54, 756, 190, ui->review == CANVAS_REVIEW_PIN ? "确认固定  Enter" :
+			       ui->review == CANVAS_REVIEW_TIMER ? "确认布局  Enter" : "应用草稿  Enter", '\r', 1);
 		button(ui, s, 260, 756, 210, ui->show_base ? "查看草稿  V" : "对照原版  V", 'v', 0);
 		button(ui, s, 486, 756, 151, "返回  Esc", 27, 0);
 	} else if (ui->mode == CANVAS_PREVIEW) {
@@ -735,13 +788,64 @@ static void draw_apps(struct canvas_ui *ui, struct surface *s)
 		"Tab 选择   Enter 打开   Ctrl+G 固定所选" : "此席位可以打开内置应用");
 }
 
+static void draw_timer_panel(struct canvas_ui *ui, struct surface *s)
+{
+	char local[80], digits[12], summary[140];
+	struct canvas_timer timer;
+	int installed = canvas_layout_has_timer(&ui->layout);
+	enum canvas_result status = canvas_timer_get(ui->store, ui->current.id, &timer);
+	int due = status == CANVAS_OK && timer.deadline && timer.deadline <= (int64_t)time(NULL);
+
+	ui->hit_count = 0;
+	panel(s, 378, 141, 684, 604, 15, DARK);
+	panel(s, 392, 155, 656, 576, 14, PANEL);
+	writing(s, 420, 181, 410, 32, 1, INK, "定时提醒");
+	button(ui, s, 835, 170, 178, ui->timer_proposed ? "继续编辑  Esc" : "返回  Esc", 27, 0);
+	writing(s, 420, 229, 594, 17, 1, MUTE, ui->current.title);
+
+	if (status != CANVAS_OK)
+		snprintf(summary, sizeof(summary), "%s", "无法读取提醒");
+	else if (timer.deadline) {
+		format_time(local, sizeof(local), (time_t)timer.deadline, "%Y-%m-%d %H:%M %Z");
+		snprintf(summary, sizeof(summary), "%s   %s", due ? "提醒已到" : "已设提醒", local);
+	} else {
+		snprintf(summary, sizeof(summary), "%s", "尚未设置提醒");
+	}
+	panel(s, 419, 273, 601, 66, 8, due ? WARN : FOCUS);
+	writing(s, 436, 294, 565, 22, 1, INK, summary);
+
+	if (ui->timer_proposed) {
+		format_time(local, sizeof(local), (time_t)ui->timer_proposed, "%Y-%m-%d %H:%M %Z");
+		writing(s, 420, 370, 593, 24, 1, INK, local);
+		writing(s, 420, 418, 593, 17, 1, MUTE,
+			ui->timer_expected.deadline ? "确认后替换这张画布的提醒。" : "确认后创建这张画布的提醒。");
+		button(ui, s, 420, 526, 251, "确认提醒  Enter", '\r', 1);
+	} else if (installed) {
+		char slots[4] = { '_', '_', '_', '_' };
+
+		memcpy(slots, ui->timer_digits, ui->timer_length);
+		snprintf(digits, sizeof(digits), "%c%c:%c%c", slots[0], slots[1], slots[2], slots[3]);
+		writing(s, 420, 369, 592, 17, 1, MUTE, "输入本地时间（四位数字，24 小时制）");
+		panel(s, 420, 405, 240, 73, 8, FOCUS);
+		writing(s, 440, 420, 210, 32, 1, INK, digits);
+		button(ui, s, 420, 526, 207, "预览时间  Enter", ui->timer_length == 4 ? '\r' : 0, ui->timer_length == 4);
+		button(ui, s, 645, 526, 182, "移出卡片  U", 'u', 0);
+	} else {
+		writing(s, 420, 371, 589, 19, 2, INK, "将一次性提醒卡片放到当前画布。");
+		button(ui, s, 420, 526, 257, "预览添加  N", 'n', 1);
+	}
+	if (status == CANVAS_OK && timer.deadline && !ui->timer_proposed)
+		button(ui, s, 420, 590, 251, due ? "关闭已到提醒  C" : "取消已设提醒  C", 'c', 0);
+	writing(s, 420, 673, 595, 16, 1, MUTE, "当前画布打开时显示到期提示。");
+}
+
 void canvas_ui_draw(struct canvas_ui *ui, struct surface *s, const char *ram, const char *disk)
 {
 	ui->hit_count = 0;
 	const struct canvas_layout *layout = &ui->layout;
 	int show_wallpaper = ui->mode == CANVAS_DESKTOP || ui->mode == CANVAS_FILES ||
 			     ui->mode == CANVAS_DRAFT_REVIEW || ui->mode == CANVAS_PREVIEW ||
-			     ui->mode == CANVAS_RENAME || ui->mode == CANVAS_APPEARANCE;
+			     ui->mode == CANVAS_RENAME || ui->mode == CANVAS_APPEARANCE || ui->mode == CANVAS_TIMER_PANEL;
 
 	if (ui->mode == CANVAS_DRAFT_REVIEW && !ui->show_base)
 		layout = &ui->draft;
@@ -753,18 +857,26 @@ void canvas_ui_draw(struct canvas_ui *ui, struct surface *s, const char *ram, co
 		panel(s, 0, 0, WIDTH, HEIGHT, 0, show_wallpaper || ui->mode == CANVAS_APPS ? 0x173239 : NIGHT);
 	panel(s, 0, 0, WIDTH, 85, 0, DARK);
 	writing(s, 54, 24, 470, 27, 1, WHITE, "AIKernel   超级画布");
-	if (ui->mode == CANVAS_DESKTOP)
+	if (ui->mode == CANVAS_DESKTOP) {
+		button(ui, s, 578, 19, 200, "组件  G", 'g', 0);
 		button(ui, s, 794, 19, 200, "外观  W", 'w', 0);
+	}
 	if (ui->mode == CANVAS_APPS) {
 		draw_apps(ui, s);
 		return;
 	}
-	button(ui, s, 1010, 19, 243, "AI 操作台  A", ui->mode == CANVAS_RENAME ? 0 : 'a', 0);
-	button(ui, s, 1269, 19, 117, "退出  Q", ui->mode == CANVAS_RENAME ? 0 : 'q', 0);
+	if (ui->mode != CANVAS_TIMER_PANEL) {
+		button(ui, s, 1010, 19, 243, "AI 操作台  A", ui->mode == CANVAS_RENAME ? 0 : 'a', 0);
+		button(ui, s, 1269, 19, 117, "退出  Q", ui->mode == CANVAS_RENAME ? 0 : 'q', 0);
+	}
 	switch (ui->mode) {
 	case CANVAS_DRAFT_TARGET:
 	case CANVAS_SWITCHER: draw_switcher(ui, s); break;
 	case CANVAS_HISTORY: draw_history(ui, s); break;
+	case CANVAS_TIMER_PANEL:
+		draw_cards(ui, s, ram, disk);
+		draw_timer_panel(ui, s);
+		break;
 	case CANVAS_FILES:
 		draw_cards(ui, s, ram, disk);
 		draw_file_window(ui, s);
@@ -776,7 +888,8 @@ void canvas_ui_draw(struct canvas_ui *ui, struct surface *s, const char *ram, co
 		ui->mode == CANVAS_RENAME && ui->name_overflow ? "名称超过长度限制，请删减。" :
 		ui->app_notice[0] ? ui->app_notice :
 		ui->mode == CANVAS_DRAFT_REVIEW && ui->result == CANVAS_STALE ?
-		(ui->reviewing_pin ? "画布已更新。按 Esc 返回应用列表重新预览。" :
+		(ui->review == CANVAS_REVIEW_PIN ? "画布已更新。按 Esc 返回应用列表重新预览。" :
+		 ui->review == CANVAS_REVIEW_TIMER ? "画布已更新。按 Esc 重开组件面板。" :
 		 "目标画布已更新。按 Esc 重新选择目标并预览。") : error_text(ui->result));
 }
 
@@ -949,6 +1062,128 @@ static void run_pin(struct canvas_ui *ui, size_t index)
 		cached->id[0] = 0;
 }
 
+static void open_timer_panel(struct canvas_ui *ui)
+{
+	ui->timer_proposed = 0;
+	ui->timer_length = 0;
+	ui->timer_expected = (struct canvas_timer){0};
+	ui->app_notice[0] = 0;
+	ui->result = canvas_timer_get(ui->store, ui->current.id, &ui->timer_expected);
+	ui->mode = CANVAS_TIMER_PANEL;
+	puts("Canvas timer panel opened.");
+}
+
+static void preview_timer_card(struct canvas_ui *ui, int remove)
+{
+	char body[CANVAS_LAYOUT_BYTES + 1];
+
+	ui->result = canvas_copy_body(ui->store, ui->current.id, ui->current.revision, body, sizeof(body));
+	if (ui->result != CANVAS_OK)
+		return;
+	int rc = remove ? canvas_layout_remove_timer(body, ui->draft_body, &ui->draft) :
+		(int)canvas_layout_add_timer(body, ui->draft_body, &ui->draft);
+
+	if (rc) {
+		strcpy(ui->app_notice, rc == CANVAS_PIN_FULL ? "当前画布放不下提醒卡片。" : "无法预览这次组件改动。");
+		return;
+	}
+	ui->review = CANVAS_REVIEW_TIMER;
+	ui->diff = canvas_layout_diff(&ui->layout, &ui->draft);
+	ui->show_base = 0;
+	ui->mode = CANVAS_DRAFT_REVIEW;
+	puts("Canvas timer layout preview.");
+}
+
+static int64_t next_local_minute(const char digits[5])
+{
+	int hour = (digits[0] - '0') * 10 + digits[1] - '0';
+	int minute = (digits[2] - '0') * 10 + digits[3] - '0';
+	time_t now = time(NULL);
+	struct tm date;
+
+	if (hour > 23 || minute > 59 || now < 0)
+		return 0;
+	/* Walk actual instants so skipped or repeated civil times are handled correctly. */
+	time_t candidate = now - now % 60 + 60;
+
+	for (int step = 0; step < 48 * 60; ++step, candidate += 60)
+		if (localtime_r(&candidate, &date) && date.tm_hour == hour && date.tm_min == minute)
+			return (int64_t)candidate;
+	return 0;
+}
+
+static void save_timer(struct canvas_ui *ui, int64_t deadline)
+{
+	if (ui->result != CANVAS_OK)
+		return;
+	enum canvas_result result = canvas_timer_set(ui->store, ui->current.id, ui->current.revision,
+						    ui->timer_expected.generation, deadline);
+
+	if (result == CANVAS_OK) {
+		use_canvas(ui, ui->current.id, 0);
+		strcpy(ui->app_notice, deadline ? "提醒已设置。" : "提醒已关闭。");
+		puts(deadline ? "Canvas reminder armed." : "Canvas reminder cleared.");
+	} else if (result == CANVAS_STALE) {
+		use_canvas(ui, ui->current.id, 0);
+		strcpy(ui->app_notice, "提醒或画布已有更新。请重新打开组件面板。");
+	} else if (result != CANVAS_UNCHANGED) {
+		ui->timer_proposed = 0;
+		strcpy(ui->app_notice, "提醒未保存。请重新核对时间。");
+	}
+}
+
+static void timer_input(struct canvas_ui *ui, unsigned char key)
+{
+	int installed = canvas_layout_has_timer(&ui->layout);
+
+	switch (key) {
+	case 27:
+		if (ui->timer_proposed)
+			ui->timer_proposed = 0;
+		else
+			use_canvas(ui, ui->current.id, 0);
+		break;
+	case 'n':
+		if (!installed)
+			preview_timer_card(ui, 0);
+		break;
+	case 'u':
+		if (installed && !ui->timer_proposed)
+			preview_timer_card(ui, 1);
+		break;
+	case 'c':
+		if (ui->timer_expected.deadline && !ui->timer_proposed)
+			save_timer(ui, 0);
+		break;
+	case '\r':
+	case '\n':
+		if (ui->timer_proposed) {
+			save_timer(ui, ui->timer_proposed);
+		} else if (installed && ui->timer_length == 4) {
+			ui->timer_proposed = next_local_minute(ui->timer_digits);
+			if (ui->timer_proposed) {
+				ui->app_notice[0] = 0;
+				puts("Canvas reminder time preview.");
+			} else {
+				strcpy(ui->app_notice, "请输入有效的本地时间。");
+				puts("Canvas reminder time invalid.");
+			}
+		}
+		break;
+	case 8:
+	case 127:
+		if (ui->timer_length && !ui->timer_proposed)
+			--ui->timer_length;
+		break;
+	default:
+		if (installed && !ui->timer_proposed && key >= '0' && key <= '9' && ui->timer_length < 4) {
+			ui->timer_digits[ui->timer_length++] = (char)key;
+			ui->app_notice[0] = 0;
+		}
+		break;
+	}
+}
+
 static void select_next_pin(struct canvas_ui *ui)
 {
 	size_t count = ui->layout.count;
@@ -992,7 +1227,7 @@ static void begin_pin(struct canvas_ui *ui, size_t index)
 	case CANVAS_PIN_OK:
 		clear_pins(ui);
 		ui->pin_registration = resolved;
-		ui->reviewing_pin = 1;
+		ui->review = CANVAS_REVIEW_PIN;
 		ui->diff = canvas_layout_diff(&ui->layout, &ui->draft);
 		ui->show_base = 0;
 		ui->result = CANVAS_OK;
@@ -1187,6 +1422,10 @@ enum canvas_control canvas_ui_key(struct canvas_ui *ui, unsigned char key)
 	}
 	if (key >= 'A' && key <= 'Z')
 		key = (unsigned char)(key + 'a' - 'A');
+	if (ui->mode == CANVAS_TIMER_PANEL) {
+		timer_input(ui, key);
+		return CANVAS_STAY;
+	}
 	if (ui->mode == CANVAS_FILES) {
 		if (key == 27 || key == 'a' || key == 'd' || key == 'q') {
 			file_browser_close(&ui->files);
@@ -1221,10 +1460,14 @@ enum canvas_control canvas_ui_key(struct canvas_ui *ui, unsigned char key)
 		if (key == 'v')
 			ui->show_base = !ui->show_base;
 		else if (key == 27) {
-			if (ui->reviewing_pin) {
+			if (ui->review == CANVAS_REVIEW_PIN) {
 				ui->mode = CANVAS_APPS;
-				ui->reviewing_pin = 0;
+				ui->review = CANVAS_REVIEW_AI;
 				ui->result = CANVAS_OK;
+			} else if (ui->review == CANVAS_REVIEW_TIMER) {
+				use_canvas(ui, ui->current.id, 0);
+				if (ui->result == CANVAS_OK)
+					open_timer_panel(ui);
 			} else {
 				ui->mode = CANVAS_DRAFT_TARGET;
 				set_list(ui, ui->list_offset);
@@ -1280,6 +1523,8 @@ enum canvas_control canvas_ui_key(struct canvas_ui *ui, unsigned char key)
 			start_history(ui, 0);
 		else if (key == 'l')
 			preview_template(ui, CANVAS_WORK, CANVAS_APPLY);
+		else if (key == 'g' || (key == 'j' && canvas_layout_has_timer(&ui->layout)))
+			open_timer_panel(ui);
 		else if (key == 'w') {
 			ui->app_notice[0] = 0;
 			ui->result = CANVAS_OK;

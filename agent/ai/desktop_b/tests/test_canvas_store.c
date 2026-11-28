@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #define WORK "{\"columns\":2,\"items\":[{\"id\":\"today\",\"type\":\"text\",\"rect\":[0,0,2,1]," \
@@ -120,11 +121,53 @@ static void pin_cases(void)
 				 clock, name, duplicate, &moved) == CANVAS_PIN_FULL);
 }
 
+static void timer_cases(struct canvas_store *s, struct canvas_store *other)
+{
+	struct canvas_timer timer;
+	struct canvas_layout layout;
+	char installed[CANVAS_LAYOUT_BYTES + 1], removed[CANVAS_LAYOUT_BYTES + 1];
+	const char *factory = canvas_template_body(CANVAS_FACTORY);
+	int64_t deadline = (int64_t)time(NULL) + 900, clone;
+
+	assert(canvas_timer_get(s, 1, &timer) == CANVAS_OK && !timer.generation && !timer.deadline);
+	assert(canvas_timer_set(s, 1, 1, 0, deadline) == CANVAS_INVALID);
+	assert(canvas_layout_add_timer(factory, installed, &layout) == CANVAS_PIN_OK);
+	assert(canvas_layout_has_timer(&layout) && layout.tiles[4].value == CANVAS_TIMER);
+	assert(canvas_layout_add_timer(installed, removed, &layout) == CANVAS_PIN_EXISTS);
+	assert(canvas_layout_add_timer(WORK, removed, &layout) == CANVAS_PIN_FULL);
+	assert(canvas_layout_remove_timer(installed, removed, &layout) == 0);
+	assert(!strcmp(factory, removed) && !canvas_layout_has_timer(&layout));
+	assert(canvas_apply(s, 1, 1, installed) == CANVAS_OK);
+	assert(canvas_timer_set(s, 1, 1, 0, deadline) == CANVAS_STALE);
+	assert(canvas_timer_set(s, 1, 2, 0, deadline - 1000) == CANVAS_INVALID);
+	assert(canvas_timer_set(s, 1, 2, 0, deadline) == CANVAS_OK);
+	assert(canvas_timer_get(other, 1, &timer) == CANVAS_OK && timer.generation == 1 && timer.deadline == deadline);
+	assert(canvas_timer_set(other, 1, 2, 0, deadline + 60) == CANVAS_STALE);
+	assert(canvas_create(s, 1, 2, &clone) == CANVAS_OK);
+	assert(canvas_load(s, clone, 1, &layout) == CANVAS_OK && canvas_layout_has_timer(&layout));
+	assert(canvas_timer_get(s, clone, &timer) == CANVAS_OK && !timer.generation && !timer.deadline);
+	assert(canvas_apply(s, 1, 2, removed) == CANVAS_OK);
+	assert(canvas_timer_get(s, 1, &timer) == CANVAS_OK && timer.generation == 1 && timer.deadline == deadline);
+	assert(canvas_timer_set(other, 1, 3, 1, 0) == CANVAS_OK);
+	assert(canvas_restore(s, 1, 3, 2) == CANVAS_OK);
+	assert(canvas_timer_get(s, 1, &timer) == CANVAS_OK && timer.generation == 2 && !timer.deadline);
+	assert(canvas_timer_set(s, 1, 4, 2, 0) == CANVAS_UNCHANGED);
+	puts("Canvas timer: typed card, stale layout and action, independent clone, removal and recovery passed.");
+}
+
 int main(int argc, char **argv)
 {
 	static const char *const invalid[] = {
 		"{\"columns\":12,\"columns\":8,\"items\":[]}",
 		"{\"columns\":12,\"items\":[],\"commands\":[]}",
+		"{\"columns\":12,\"items\":[{\"id\":\"time\",\"type\":\"timer\",\"rect\":[0,0,3,3],"
+			"\"label\":\"时间\",\"value\":{\"bind\":\"timer\",\"deadline\":123}}]}",
+		"{\"columns\":12,\"items\":[{\"id\":\"time\",\"type\":\"timer\",\"rect\":[0,0,2,3],"
+			"\"label\":\"时间\",\"value\":{\"bind\":\"timer\"}}]}",
+		"{\"columns\":12,\"items\":[{\"id\":\"time\",\"type\":\"timer\",\"rect\":[0,0,3,3],"
+			"\"label\":\"时间\",\"value\":{\"bind\":\"timer\"}},"
+			"{\"id\":\"time2\",\"type\":\"timer\",\"rect\":[3,0,3,3],"
+			"\"label\":\"时间2\",\"value\":{\"bind\":\"timer\"}}]}",
 		"{\"columns\":12,\"items\":[],\"wallpaper\":null}",
 		"{\"columns\":12,\"items\":[],\"wallpaper\":\"file:///wall.jpg\"}",
 		"{\"columns\":12,\"items\":[],\"wallpaper\":\"fjord\",\"wallpaper\":\"basalt\"}",
@@ -250,6 +293,16 @@ int main(int argc, char **argv)
 	assert(integer(db, "SELECT count(*) FROM revision") == 205);
 	assert(sqlite3_close(db) == SQLITE_OK);
 	puts("Corrupted historical body rejected without advancing the current revision.");
+	/* Emulate an existing v1 file written before this optional table existed. */
+	assert(sqlite3_open(path, &db) == SQLITE_OK);
+	assert(sqlite3_exec(db, "DROP TABLE timer", NULL, NULL, NULL) == SQLITE_OK);
+	assert(sqlite3_close(db) == SQLITE_OK);
+	canvas_close(s);
+	s = canvas_open(argv[1]);
+	other = canvas_open(argv[1]);
+	assert(s && other);
+	timer_cases(s, other);
+	canvas_close(other);
 	canvas_close(s);
 	return 0;
 }

@@ -489,6 +489,8 @@ static enum dsk_control repaint(struct stage *v, enum dsk_control command)
 			"{literal:short text}. For a file manager shortcut use type app, "
 			"value {\"app\":\"files\"}, height at least 2. "
 			"Existing .desktop shortcuts in the reference can move. Keep their tile ID and app value. "
+			"For one reminder card use type timer, value {\"bind\":\"timer\"}, at least 3x3. The user sets the time later. "
+			"To only add one timer card use {\"operation\":\"timer.add\"} as the entire fenced JSON. "
 			"Optional style: normal or accent. Optional top-level wallpaper: fjord, basalt or plain. "
 			"Only set wallpaper to change it. A wallpaper-only edit must include the current items and columns. "
 			"Match the user's language. Keep elements unaffected by the request.";
@@ -682,12 +684,14 @@ static enum dsk_control byte_input(void *context, const unsigned char *bytes, si
 		}
 		if (v->canvases.mode != CANVAS_HIDDEN) {
 			int review_visible = v->canvases.mode == CANVAS_DRAFT_REVIEW && !v->canvases.show_base;
+			int time_visible = v->canvases.mode == CANVAS_TIMER_PANEL && v->canvases.timer_proposed;
 
 			if (key == 27)
 				chat->escape = 1;
 			action = canvas_control_result(canvas_ui_key(&v->canvases, key));
 			/* Require a drawn preview before handling another input. */
-			if (!review_visible && v->canvases.mode == CANVAS_DRAFT_REVIEW && !v->canvases.show_base)
+			if ((!review_visible && v->canvases.mode == CANVAS_DRAFT_REVIEW && !v->canvases.show_base) ||
+			    (!time_visible && v->canvases.mode == CANVAS_TIMER_PANEL && v->canvases.timer_proposed))
 				break;
 			continue;
 		}

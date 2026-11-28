@@ -35,6 +35,10 @@ static const char schema[] =
 	"CREATE TABLE settings(one INTEGER PRIMARY KEY CHECK(one=1),last_canvas INTEGER NOT NULL REFERENCES canvas(id));"
 	"PRAGMA application_id=1095320407;PRAGMA user_version=1;";
 
+static const char timer_schema[] =
+	"CREATE TABLE IF NOT EXISTS timer(canvas_id INTEGER PRIMARY KEY REFERENCES canvas(id),"
+	" generation INTEGER NOT NULL CHECK(generation>0), deadline INTEGER NOT NULL CHECK(deadline>=0));";
+
 static int execute(struct canvas_store *s, const char *sql)
 {
 	return sqlite3_exec(s->db, sql, NULL, NULL, NULL);
@@ -237,9 +241,9 @@ static int initialize(struct canvas_store *s, int empty_file)
 	app = number(s, "PRAGMA application_id");
 	version = number(s, "PRAGMA user_version");
 	if (app == CANVAS_APP_ID && version == 1)
-		return finish(s, CANVAS_OK) != CANVAS_OK;
+		return finish(s, execute(s, timer_schema) ? CANVAS_IO : CANVAS_OK) != CANVAS_OK;
 	if (app || version || !empty_file || number(s, "SELECT count(*) FROM sqlite_schema") ||
-	    execute(s, schema) || put_layout(s, canvas_template_body(CANVAS_FACTORY), hash) ||
+	    execute(s, schema) || execute(s, timer_schema) || put_layout(s, canvas_template_body(CANVAS_FACTORY), hash) ||
 	    create_canvas(s, hash, 0, 0, &id))
 		return finish(s, CANVAS_IO) != CANVAS_OK;
 	return finish(s, CANVAS_OK) != CANVAS_OK;
@@ -489,4 +493,69 @@ enum canvas_result canvas_restore(struct canvas_store *s, int64_t id, int64_t ex
 enum canvas_result canvas_reset(struct canvas_store *s, int64_t id, int64_t expected)
 {
 	return change_head(s, id, expected, 0, CANVAS_RESET, canvas_template_body(CANVAS_FACTORY));
+}
+
+enum canvas_result canvas_timer_get(struct canvas_store *s, int64_t id, struct canvas_timer *out)
+{
+	sqlite3_stmt *q = statement(s, "SELECT coalesce(t.generation,0),coalesce(t.deadline,0)"
+				    " FROM canvas c LEFT JOIN timer t ON t.canvas_id=c.id WHERE c.id=?");
+	enum canvas_result result = CANVAS_IO;
+
+	if (!q)
+		return result;
+	sqlite3_bind_int64(q, 1, id);
+	int rc = sqlite3_step(q);
+
+	if (rc == SQLITE_ROW) {
+		*out = (struct canvas_timer){ sqlite3_column_int64(q, 0), sqlite3_column_int64(q, 1) };
+		result = CANVAS_OK;
+	} else if (rc == SQLITE_DONE) {
+		result = CANVAS_MISSING;
+	}
+	sqlite3_finalize(q);
+	return result;
+}
+
+enum canvas_result canvas_timer_set(struct canvas_store *s, int64_t id, int64_t revision,
+				   int64_t generation, int64_t deadline)
+{
+	struct canvas_summary row;
+	struct canvas_layout layout;
+	struct canvas_timer current;
+	enum canvas_result result;
+	time_t now = time(NULL);
+
+	if (deadline && (now < 0 || deadline <= (int64_t)now || deadline - (int64_t)now > 48 * 3600))
+		return CANVAS_INVALID;
+	if (execute(s, "BEGIN IMMEDIATE"))
+		return CANVAS_IO;
+	result = canvas_find(s, id, &row);
+	if (result != CANVAS_OK)
+		return finish(s, result);
+	if (row.revision != revision)
+		return finish(s, CANVAS_STALE);
+	result = canvas_load(s, id, revision, &layout);
+	if (result != CANVAS_OK)
+		return finish(s, result);
+	/* A hidden card's reminder can be cleared from the component panel. */
+	if (deadline && !canvas_layout_has_timer(&layout))
+		return finish(s, CANVAS_INVALID);
+	result = canvas_timer_get(s, id, &current);
+	if (result != CANVAS_OK)
+		return finish(s, result);
+	if (current.generation != generation)
+		return finish(s, CANVAS_STALE);
+	if (current.deadline == deadline)
+		return finish(s, CANVAS_UNCHANGED);
+	if (generation == INT64_MAX)
+		return finish(s, CANVAS_INVALID);
+	sqlite3_stmt *q = statement(s, "INSERT INTO timer VALUES(?,?,?) ON CONFLICT(canvas_id)"
+				    " DO UPDATE SET generation=excluded.generation,deadline=excluded.deadline");
+
+	if (!q)
+		return finish(s, CANVAS_IO);
+	sqlite3_bind_int64(q, 1, id);
+	sqlite3_bind_int64(q, 2, generation + 1);
+	sqlite3_bind_int64(q, 3, deadline);
+	return finish(s, done(q) ? CANVAS_IO : CANVAS_OK);
 }

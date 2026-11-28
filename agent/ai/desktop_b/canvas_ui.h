@@ -8,8 +8,10 @@
 #include "wallpaper.h"
 
 enum { CANVAS_PAGE = 6, CANVAS_HITS = 40 };
-enum canvas_mode { CANVAS_HIDDEN, CANVAS_SWITCHER, CANVAS_DRAFT_TARGET, CANVAS_DRAFT_REVIEW, CANVAS_DESKTOP, CANVAS_FILES, CANVAS_APPS, CANVAS_APPEARANCE, CANVAS_HISTORY, CANVAS_PREVIEW, CANVAS_RENAME };
+enum canvas_mode { CANVAS_HIDDEN, CANVAS_SWITCHER, CANVAS_DRAFT_TARGET, CANVAS_DRAFT_REVIEW, CANVAS_DESKTOP, CANVAS_FILES, CANVAS_APPS, CANVAS_APPEARANCE, CANVAS_TIMER_PANEL, CANVAS_HISTORY, CANVAS_PREVIEW, CANVAS_RENAME };
 enum canvas_control { CANVAS_STAY, CANVAS_BACK_AI, CANVAS_EXIT };
+
+enum canvas_review { CANVAS_REVIEW_AI, CANVAS_REVIEW_PIN, CANVAS_REVIEW_TIMER };
 
 struct canvas_hotspot {
 	int x, y, width, height, key;
@@ -35,7 +37,12 @@ struct canvas_ui {
 	struct app_item pin_registration;
 	size_t pin_selected;
 	int drag_visible, drag_valid, drag_x, drag_y, drag_width, drag_height;
-	int reviewing_pin;
+	enum canvas_review review;
+	enum canvas_draft_kind draft_kind;
+	struct canvas_timer timer_expected;
+	int64_t timer_proposed;
+	char timer_digits[5];
+	size_t timer_length;
 	enum canvas_mode mode, preview_back;
 	enum canvas_origin preview_kind;
 	enum canvas_wallpaper wallpaper_choice;

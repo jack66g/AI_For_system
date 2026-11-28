@@ -20,6 +20,14 @@ struct canvas_revision {
 	enum canvas_origin origin;
 };
 
+struct canvas_timer {
+	int64_t generation, deadline;
+};
+
+enum canvas_result canvas_timer_get(struct canvas_store *, int64_t id, struct canvas_timer *);
+enum canvas_result canvas_timer_set(struct canvas_store *, int64_t id, int64_t revision,
+				   int64_t generation, int64_t deadline);
+
 struct canvas_store *canvas_open(const char *directory);
 void canvas_close(struct canvas_store *store);
 
