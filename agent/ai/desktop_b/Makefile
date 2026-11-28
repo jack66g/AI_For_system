@@ -13,18 +13,19 @@ endif
 
 BINARY := $(BUILD_DIR)/aik-desktop-graphics
 CLIENT := ../desktop_g/watch.c ../desktop_g/wire.c ../store/store_json.c
-CANVAS := canvas_layout.c canvas_store.c canvas_ui.c file_browser.c app_catalog.c ../occ/occ_tools/sha256.c
-CANVAS_HEADERS := canvas_layout.h canvas_store.h canvas_ui.h file_browser.h app_catalog.h ../occ/occ_tools/sha256.h ../occ/occ_utf8.h
+CANVAS := canvas_layout.c canvas_store.c canvas_ui.c file_browser.c app_catalog.c wallpaper.c ../occ/occ_tools/sha256.c
+WALLPAPERS := wallpaper_assets.S wallpapers/fjord.png wallpapers/basalt.png
+CANVAS_HEADERS := canvas_layout.h canvas_store.h canvas_ui.h file_browser.h app_catalog.h wallpaper.h ../occ/occ_tools/sha256.h ../occ/occ_utf8.h
 SQLITE := ../store/libsqlite3.a
 HEADERS := ../desktop_g/observer.h ../desktop_g/wire.h ../include/store/store_json.h
 
 .PHONY: all
 all: $(BINARY)
 
-$(BINARY): shell.c chat_process.c chat_process.h ime_process.c ime_process.h model_process.c model_process.h ../include/desktop/occ_setup.h ../include/desktop/ime_protocol.h ../include/desktop/component_lease.h ../include/desktop/occ_chat.h workspace.c workspace.h surface.c surface.h fb_seat.c fb_seat.h $(CLIENT) $(HEADERS) $(CANVAS) $(CANVAS_HEADERS) $(SQLITE)
+$(BINARY): shell.c chat_process.c chat_process.h ime_process.c ime_process.h model_process.c model_process.h ../include/desktop/occ_setup.h ../include/desktop/ime_protocol.h ../include/desktop/component_lease.h ../include/desktop/occ_chat.h workspace.c workspace.h surface.c surface.h fb_seat.c fb_seat.h $(CLIENT) $(HEADERS) $(CANVAS) $(CANVAS_HEADERS) $(WALLPAPERS) $(SQLITE)
 	mkdir -p "$(BUILD_DIR)"
 	$(CC) $(CPPFLAGS) $(DISPLAY_CFLAGS) $(CFLAGS) -DAIK_DESKTOP_GRAPHICS \
-		$(LDFLAGS) shell.c chat_process.c ime_process.c model_process.c workspace.c surface.c fb_seat.c $(CANVAS) $(CLIENT) $(SQLITE) $(DISPLAY_LIBS) $(LDLIBS) -lpthread -ldl -lm -o "$@"
+		$(LDFLAGS) shell.c chat_process.c ime_process.c model_process.c workspace.c surface.c fb_seat.c $(CANVAS) wallpaper_assets.S $(CLIENT) $(SQLITE) $(DISPLAY_LIBS) $(LDLIBS) -lpthread -ldl -lm -o "$@"
 
 $(SQLITE): ../third_party/sqlite3/sqlite3.c ../third_party/sqlite3/sqlite3.h
 	$(MAKE) -C ../store libsqlite3.a

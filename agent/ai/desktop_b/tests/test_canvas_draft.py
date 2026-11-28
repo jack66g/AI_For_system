@@ -35,7 +35,7 @@ def run(root):
     database = root / "sessions.db"
     config = root / "model.toml"
     model = Model((fenced(DRAFT), fenced({"columns": 12, "items": [], "settings": []}),
-                   FENCE + "a" * 525 + "\n```"))
+                   FENCE + "a" * 525 + "\n```", fenced(DRAFT), fenced({**DRAFT, "wallpaper": "plain"})))
     config.write_text(
         '[models.cloud]\nprovider_type="openai_compatible"\nmodel_name="fixture-chat"\n'
         f'base_url="http://127.0.0.1:{model.server.server_port}/v1"\napi_key="fixture-not-a-key"\n',
@@ -185,6 +185,38 @@ def run(root):
             key(b"g")
             assert heads() == [(1,), (4,)]
             assert len(model.calls) == 3 and all(not call.get("tools") for call in model.calls)
+
+            key(b"d", "Desktop switcher opened.")
+            key(b"2", "Canvas opened.")
+            key(b"w", "Canvas appearance opened.")
+            key(b"2")
+            key(b"\r", "Canvas wallpaper applied.")
+            assert heads() == [(1,), (5,)]
+            key(b"a")
+            key(b"b")
+            key("移动文件图标，保留壁纸。".encode())
+            key(b"\r", "Chat turn saved.", "Recent messages (4)")
+            reference = model.calls[3]["messages"][-1]["content"]
+            assert '"wallpaper":"basalt"' in reference and "fjord, basalt or plain" in reference
+            key(b"g", "Canvas draft target requested.")
+            key(b"2", "Canvas draft review opened.")
+            key(b"\r", "Canvas draft applied.")
+            assert heads() == [(1,), (6,)]
+            key(b"a")
+            key(b"b")
+            key("把这张画布换成素色壁纸。".encode())
+            key(b"\r", "Chat turn saved.", "Recent messages (4)")
+            key(b"g", "Canvas draft target requested.")
+            key(b"2", "Canvas draft review opened.")
+            assert heads() == [(1,), (6,)]
+            key(b"\r", "Canvas draft applied.")
+            assert heads() == [(1,), (7,)]
+            bodies = [json.loads(row[0]) for row in query(
+                "SELECT l.body FROM layout l JOIN revision r ON r.hash=l.hash "
+                "WHERE r.canvas_id=2 AND r.number IN (6,7) ORDER BY r.number"
+            )]
+            assert bodies == [{**DRAFT, "wallpaper": "basalt"}, {**DRAFT, "wallpaper": "plain"}]
+            assert len(model.calls) == 5 and all(not call.get("tools") for call in model.calls)
     finally:
         if evidence := os.environ.get("AIK_CANVAS_DRAFT_PROOF"):
             for name, png in frames.items():

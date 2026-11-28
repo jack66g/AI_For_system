@@ -9,6 +9,8 @@ enum { CANVAS_DRAFT_BYTES = 512, CANVAS_APP_ID_BYTES = 192 };
 
 enum { CANVAS_FACTORY = 0, CANVAS_WORK, CANVAS_FOCUS, CANVAS_TEMPLATE_COUNT };
 
+enum canvas_wallpaper { CANVAS_FJORD, CANVAS_BASALT, CANVAS_PLAIN, CANVAS_WALLPAPERS };
+
 enum canvas_value { CANVAS_LITERAL, CANVAS_CLOCK, CANVAS_RAM, CANVAS_DISK, CANVAS_APP_FILES, CANVAS_APP_EXTERNAL };
 
 struct canvas_tile {
@@ -20,11 +22,13 @@ struct canvas_tile {
 
 struct canvas_diff {
 	size_t added, removed, changed;
-	int grid;
+	int grid, wallpaper;
 };
 
 struct canvas_layout {
 	int columns;
+	enum canvas_wallpaper wallpaper;
+	int wallpaper_set;
 	size_t count;
 	struct canvas_tile tiles[CANVAS_TILES];
 };
@@ -37,6 +41,9 @@ const char *canvas_template_title(size_t index);
 const char *canvas_template_body(size_t index);
 int canvas_text_valid(const char *text, size_t capacity);
 int canvas_layout_read(const char *body, size_t size, struct canvas_layout *out);
+
+const char *canvas_wallpaper_title(enum canvas_wallpaper);
+int canvas_layout_set_wallpaper(const char *body, enum canvas_wallpaper, char out[CANVAS_LAYOUT_BYTES + 1]);
 
 int canvas_draft_read(const char *reply, char body[CANVAS_DRAFT_BYTES + 1], struct canvas_layout *out);
 struct canvas_diff canvas_layout_diff(const struct canvas_layout *base, const struct canvas_layout *draft);

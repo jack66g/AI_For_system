@@ -52,6 +52,29 @@ static void draft_cases(void)
 	assert(canvas_draft_read(CANVAS_DRAFT_FENCE "\n{\"columns\":4,\"items\":[],\"action\":3}\n```", parsed, &draft));
 }
 
+static void wallpaper_cases(void)
+{
+	const char *factory = canvas_template_body(CANVAS_FACTORY);
+	char body[CANVAS_LAYOUT_BYTES + 1], reverted[CANVAS_LAYOUT_BYTES + 1];
+	struct canvas_layout base, styled;
+	struct canvas_diff diff;
+
+	assert(!canvas_layout_read(factory, strlen(factory), &base));
+	assert(!base.wallpaper_set && base.wallpaper == CANVAS_FJORD);
+	assert(!canvas_layout_set_wallpaper(factory, CANVAS_BASALT, body));
+	assert(!canvas_layout_read(body, strlen(body), &styled));
+	assert(styled.wallpaper_set && styled.wallpaper == CANVAS_BASALT);
+	diff = canvas_layout_diff(&base, &styled);
+	assert(diff.wallpaper && !diff.grid && !diff.added && !diff.removed && !diff.changed);
+	assert(!canvas_layout_set_wallpaper(body, CANVAS_FJORD, reverted));
+	assert(!strcmp(reverted, factory));
+	assert(canvas_layout_set_wallpaper(factory, CANVAS_WALLPAPERS, reverted));
+	assert(canvas_layout_pin(body, "Clock.desktop", "Clock", reverted, &styled) == CANVAS_PIN_OK);
+	assert(styled.wallpaper == CANVAS_BASALT);
+	assert(canvas_layout_edit_shortcut(reverted, "app-1", 0, 6, 5, body, &styled) == CANVAS_EDIT_OK);
+	assert(styled.wallpaper == CANVAS_BASALT);
+}
+
 static void pin_cases(void)
 {
 	static const char *const name = "时钟 \"工作\"";
@@ -102,6 +125,9 @@ int main(int argc, char **argv)
 	static const char *const invalid[] = {
 		"{\"columns\":12,\"columns\":8,\"items\":[]}",
 		"{\"columns\":12,\"items\":[],\"commands\":[]}",
+		"{\"columns\":12,\"items\":[],\"wallpaper\":null}",
+		"{\"columns\":12,\"items\":[],\"wallpaper\":\"file:///wall.jpg\"}",
+		"{\"columns\":12,\"items\":[],\"wallpaper\":\"fjord\",\"wallpaper\":\"basalt\"}",
 		"{\"columns\":2,\"items\":[{\"id\":\"clock\",\"type\":\"card\",\"rect\":[0,0,2,1],"
 			"\"label\":\"本地时间\",\"value\":{\"bind\":\"unknown\"}}]}",
 		"{\"columns\":2,\"items\":[{\"id\":\"clock\",\"type\":\"card\",\"rect\":[0,0,2,1],"
@@ -122,6 +148,7 @@ int main(int argc, char **argv)
 
 	assert(argc == 2);
 	draft_cases();
+	wallpaper_cases();
 	pin_cases();
 	assert(snprintf(path, sizeof(path), "%s/workspaces.db", argv[1]) > 0);
 	assert(snprintf(unsafe, sizeof(unsafe), "%s/alias", argv[1]) > 0);

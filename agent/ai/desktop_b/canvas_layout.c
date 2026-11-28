@@ -153,9 +153,22 @@ static int tile_read(const aik_json *object, int columns, struct canvas_tile *ti
 	return 1;
 }
 
+static const struct {
+	const char *id, *title;
+} wallpapers[CANVAS_WALLPAPERS] = {
+	[CANVAS_FJORD] = { "fjord", "峡湾晨光" },
+	[CANVAS_BASALT] = { "basalt", "赤岩暮色" },
+	[CANVAS_PLAIN] = { "plain", "素色" },
+};
+
+const char *canvas_wallpaper_title(enum canvas_wallpaper wallpaper)
+{
+	return wallpapers[wallpaper].title;
+}
+
 int canvas_layout_read(const char *body, size_t size, struct canvas_layout *out)
 {
-	static const char *const names[] = { "columns", "items" };
+	static const char *const names[] = { "columns", "items", "wallpaper" };
 	aik_json *root;
 	int rc = -1;
 
@@ -165,6 +178,19 @@ int canvas_layout_read(const char *body, size_t size, struct canvas_layout *out)
 	memset(out, 0, sizeof(*out));
 	if (!root || !fields(root, names, sizeof(names) / sizeof(names[0])))
 		goto done;
+	const aik_json *wallpaper = aik_json_get(root, "wallpaper");
+
+	if (wallpaper) {
+		const char *id = aik_json_str(wallpaper);
+
+		if (!id)
+			goto done;
+		while (out->wallpaper < CANVAS_WALLPAPERS && strcmp(wallpapers[out->wallpaper].id, id))
+			++out->wallpaper;
+		if (out->wallpaper == CANVAS_WALLPAPERS)
+			goto done;
+		out->wallpaper_set = 1;
+	}
 	out->columns = integer(aik_json_get(root, "columns"), 1, 12);
 	const aik_json *items = aik_json_get(root, "items");
 
@@ -189,6 +215,32 @@ int canvas_layout_read(const char *body, size_t size, struct canvas_layout *out)
 done:
 	aik_json_free(root);
 	return rc;
+}
+
+int canvas_layout_set_wallpaper(const char *body, enum canvas_wallpaper wallpaper,
+				char out[CANVAS_LAYOUT_BYTES + 1])
+{
+	struct canvas_layout layout;
+	size_t length = body ? strlen(body) : 0;
+
+	if ((unsigned)wallpaper >= CANVAS_WALLPAPERS || canvas_layout_read(body, length, &layout))
+		return -1;
+	aik_json *root = aik_json_parse_strict_object(body, length, NULL, 0);
+	char *items = NULL;
+	size_t size;
+	int written = -1;
+
+	if (root && !aik_json_dump(aik_json_get(root, "items"), &items, &size)) {
+		if (wallpaper == CANVAS_FJORD)
+			written = snprintf(out, CANVAS_LAYOUT_BYTES + 1, "{\"columns\":%d,\"items\":%s}",
+					   layout.columns, items);
+		else
+			written = snprintf(out, CANVAS_LAYOUT_BYTES + 1, "{\"columns\":%d,\"wallpaper\":\"%s\",\"items\":%s}",
+					   layout.columns, wallpapers[wallpaper].id, items);
+	}
+	free(items);
+	aik_json_free(root);
+	return written >= 0 && written <= CANVAS_LAYOUT_BYTES ? 0 : -1;
 }
 
 int canvas_draft_read(const char *reply, char body[CANVAS_DRAFT_BYTES + 1], struct canvas_layout *out)
@@ -235,7 +287,10 @@ static int tile_changed(const struct canvas_tile *a, const struct canvas_tile *b
 
 struct canvas_diff canvas_layout_diff(const struct canvas_layout *base, const struct canvas_layout *draft)
 {
-	struct canvas_diff diff = { .grid = base->columns != draft->columns };
+	struct canvas_diff diff = {
+		.grid = base->columns != draft->columns,
+		.wallpaper = base->wallpaper != draft->wallpaper,
+	};
 
 	for (size_t i = 0; i < draft->count; ++i) {
 		const struct canvas_tile *tile = &draft->tiles[i];

@@ -489,7 +489,8 @@ static enum dsk_control repaint(struct stage *v, enum dsk_control command)
 			"{literal:short text}. For a file manager shortcut use type app, "
 			"value {\"app\":\"files\"}, height at least 2. "
 			"Existing .desktop shortcuts in the reference can move. Keep their tile ID and app value. "
-			"Optional style: normal or accent. No other fields. "
+			"Optional style: normal or accent. Optional top-level wallpaper: fjord, basalt or plain. "
+			"Only set wallpaper to change it. A wallpaper-only edit must include the current items and columns. "
 			"Match the user's language. Keep elements unaffected by the request.";
 		char design_request[AIK_CHAT_PROMPT_BYTES + 1];
 		const char *prompt = chat->draft;

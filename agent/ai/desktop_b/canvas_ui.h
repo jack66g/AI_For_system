@@ -5,9 +5,10 @@
 #include "canvas_store.h"
 #include "file_browser.h"
 #include "surface.h"
+#include "wallpaper.h"
 
 enum { CANVAS_PAGE = 6, CANVAS_HITS = 40 };
-enum canvas_mode { CANVAS_HIDDEN, CANVAS_SWITCHER, CANVAS_DRAFT_TARGET, CANVAS_DRAFT_REVIEW, CANVAS_DESKTOP, CANVAS_FILES, CANVAS_APPS, CANVAS_HISTORY, CANVAS_PREVIEW, CANVAS_RENAME };
+enum canvas_mode { CANVAS_HIDDEN, CANVAS_SWITCHER, CANVAS_DRAFT_TARGET, CANVAS_DRAFT_REVIEW, CANVAS_DESKTOP, CANVAS_FILES, CANVAS_APPS, CANVAS_APPEARANCE, CANVAS_HISTORY, CANVAS_PREVIEW, CANVAS_RENAME };
 enum canvas_control { CANVAS_STAY, CANVAS_BACK_AI, CANVAS_EXIT };
 
 struct canvas_hotspot {
@@ -37,6 +38,8 @@ struct canvas_ui {
 	int reviewing_pin;
 	enum canvas_mode mode, preview_back;
 	enum canvas_origin preview_kind;
+	enum canvas_wallpaper wallpaper_choice;
+	struct wallpaper_canvas wallpaper;
 	enum canvas_result result;
 	int64_t list_offset, history_offset, preview_revision;
 	size_t count, selected, preview_template, hit_count;

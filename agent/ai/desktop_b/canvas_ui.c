@@ -152,6 +152,7 @@ void canvas_ui_close(struct canvas_ui *ui)
 	file_browser_close(&ui->files);
 	clear_app_icons(ui);
 	clear_pins(ui);
+	wallpaper_clear(&ui->wallpaper);
 	app_catalog_close(&ui->apps);
 	canvas_close(ui->store);
 	ui->store = NULL;
@@ -223,12 +224,19 @@ static void review_draft(struct canvas_ui *ui, int64_t id)
 	use_canvas(ui, id, 0);
 	if (ui->result != CANVAS_OK)
 		return;
+	if (canvas_layout_read(ui->draft_body, strlen(ui->draft_body), &ui->draft)) {
+		ui->mode = CANVAS_DRAFT_TARGET;
+		ui->result = CANVAS_INVALID;
+		return;
+	}
 	if (!canvas_draft_keeps_registered_apps(&ui->layout, &ui->draft)) {
 		ui->mode = CANVAS_DRAFT_TARGET;
 		strcpy(ui->app_notice, "草稿包含新的应用快捷方式。请先在应用列表固定。");
 		puts("Canvas draft contains an unpinned app.");
 		return;
 	}
+	if (!ui->draft.wallpaper_set)
+		ui->draft.wallpaper = ui->layout.wallpaper;
 	ui->diff = canvas_layout_diff(&ui->layout, &ui->draft);
 	ui->show_base = 0;
 	ui->mode = CANVAS_DRAFT_REVIEW;
@@ -237,7 +245,7 @@ static void review_draft(struct canvas_ui *ui, int64_t id)
 
 static int draft_changed(const struct canvas_ui *ui)
 {
-	return ui->diff.added || ui->diff.removed || ui->diff.changed || ui->diff.grid;
+	return ui->diff.added || ui->diff.removed || ui->diff.changed || ui->diff.grid || ui->diff.wallpaper;
 }
 
 static void apply_draft(struct canvas_ui *ui)
@@ -257,7 +265,17 @@ static void apply_draft(struct canvas_ui *ui)
 			return;
 		}
 	}
-	ui->result = canvas_apply(ui->store, ui->current.id, ui->current.revision, ui->draft_body);
+	const char *body = ui->draft_body;
+	char inherited[CANVAS_LAYOUT_BYTES + 1];
+
+	if (!ui->draft.wallpaper_set && ui->draft.wallpaper != CANVAS_FJORD) {
+		if (canvas_layout_set_wallpaper(body, ui->draft.wallpaper, inherited)) {
+			ui->result = CANVAS_INVALID;
+			return;
+		}
+		body = inherited;
+	}
+	ui->result = canvas_apply(ui->store, ui->current.id, ui->current.revision, body);
 	if (ui->result == CANVAS_OK) {
 		puts(ui->reviewing_pin ? "Canvas app pinned." : "Canvas draft applied.");
 		if (ui->reviewing_pin)
@@ -283,11 +301,14 @@ static void create(struct canvas_ui *ui, int64_t source, int64_t revision)
 static void preview_template(struct canvas_ui *ui, size_t index, enum canvas_origin origin)
 {
 	const char *body = canvas_template_body(index);
+	enum canvas_wallpaper wallpaper = ui->layout.wallpaper;
 
 	if (!body || canvas_layout_read(body, strlen(body), &ui->layout)) {
 		ui->result = CANVAS_INVALID;
 		return;
 	}
+	if (origin == CANVAS_APPLY)
+		ui->layout.wallpaper = wallpaper;
 	if (ui->mode != CANVAS_PREVIEW)
 		ui->preview_back = ui->mode;
 	ui->preview_template = index;
@@ -320,13 +341,45 @@ static void commit_preview(struct canvas_ui *ui)
 	case CANVAS_RESET:
 		ui->result = canvas_reset(ui->store, current->id, current->revision);
 		break;
-	default:
-		ui->result = canvas_apply(ui->store, current->id, current->revision, canvas_template_body(ui->preview_template));
+	default: {
+		const char *body = canvas_template_body(ui->preview_template);
+		char styled[CANVAS_LAYOUT_BYTES + 1];
+
+		if (ui->layout.wallpaper != CANVAS_FJORD) {
+			if (canvas_layout_set_wallpaper(body, ui->layout.wallpaper, styled)) {
+				ui->result = CANVAS_INVALID;
+				return;
+			}
+			body = styled;
+		}
+		ui->result = canvas_apply(ui->store, current->id, current->revision, body);
 		break;
+	}
 	}
 	if (ui->result == CANVAS_OK) {
 		puts("Canvas version committed.");
 		use_canvas(ui, current->id, 0);
+	}
+}
+
+static void apply_wallpaper(struct canvas_ui *ui)
+{
+	char current[CANVAS_LAYOUT_BYTES + 1], styled[CANVAS_LAYOUT_BYTES + 1];
+
+	if (ui->wallpaper_choice == ui->layout.wallpaper)
+		return;
+	ui->result = canvas_copy_body(ui->store, ui->current.id, ui->current.revision, current, sizeof(current));
+	if (ui->result != CANVAS_OK)
+		return;
+	if (canvas_layout_set_wallpaper(current, ui->wallpaper_choice, styled)) {
+		ui->result = CANVAS_INVALID;
+		return;
+	}
+	ui->result = canvas_apply(ui->store, ui->current.id, ui->current.revision, styled);
+	if (ui->result == CANVAS_OK) {
+		use_canvas(ui, ui->current.id, 0);
+		strcpy(ui->app_notice, "壁纸已保存，可从版本历史恢复。");
+		puts("Canvas wallpaper applied.");
 	}
 }
 
@@ -425,10 +478,11 @@ static void draw_pin(struct canvas_ui *ui, struct surface *s, const struct canva
 		app_icon_draw(s, x + 6, y + 4, &pin->icon);
 	else
 		app_icon_fallback(s, x + 6, y + 4);
-	writing(s, x + 6, y + 58, width - 12, 17, 1, WHITE,
+	panel(s, x + 3, y + 51, width - 6, pin->available ? 30 : 51, 6, DARK);
+	writing(s, x + 9, y + 58, width - 18, 17, 1, WHITE,
 		pin->available ? pin->item.name : tile->title);
 	if (!pin->available)
-		writing(s, x + 6, y + 81, width - 12, 14, 1, WARN, "暂不可用");
+		writing(s, x + 9, y + 81, width - 18, 14, 1, WARN, "暂不可用");
 	if (ui->mode == CANVAS_DESKTOP)
 		hot(ui, x, y, width, height, CANVAS_PIN_MOUSE + (int)index);
 }
@@ -445,9 +499,9 @@ static void draw_cards(struct canvas_ui *ui, struct surface *s, const char *ram,
 		snprintf(heading, sizeof(heading), "%s   ·   %s",
 			 ui->show_base ? "当前布局" : ui->reviewing_pin ? "固定到画布" : "AI 草稿", ui->current.title);
 		snprintf(review_line, sizeof(review_line),
-			 "基础版本 %" PRId64 "   ·   新增 %zu   移除 %zu   修改 %zu%s",
+			 "基础版本 %" PRId64 "   ·   新增 %zu   移除 %zu   修改 %zu%s%s",
 			 ui->current.revision, ui->diff.added, ui->diff.removed, ui->diff.changed,
-			 ui->diff.grid ? "   ·   网格变化" : "");
+			 ui->diff.grid ? "   ·   网格变化" : "", ui->diff.wallpaper ? "   ·   壁纸变化" : "");
 		subtitle = review_line;
 	} else if (ui->mode == CANVAS_PREVIEW) {
 		if (ui->preview_kind == CANVAS_RESTORE)
@@ -455,8 +509,14 @@ static void draw_cards(struct canvas_ui *ui, struct surface *s, const char *ram,
 		else
 			snprintf(heading, sizeof(heading), "预览%s   %s",
 				 canvas_template_title(ui->preview_template), ui->current.title);
-		subtitle = ui->preview_kind == CANVAS_RESTORE ? "恢复时追加一条新版本，保留原记录。" :
-			"应用后才保存为此画布的新版本。";
+		snprintf(review_line, sizeof(review_line), "壁纸  %s   ·   %s", canvas_wallpaper_title(layout->wallpaper),
+			 ui->preview_kind == CANVAS_RESTORE ? "恢复后会追加一条版本" : "确认后才保存");
+		subtitle = review_line;
+	} else if (ui->mode == CANVAS_APPEARANCE) {
+		snprintf(heading, sizeof(heading), "%s   ·   外观", ui->current.title);
+		snprintf(review_line, sizeof(review_line), "当前  %s   ·   预览  %s",
+			 canvas_wallpaper_title(layout->wallpaper), canvas_wallpaper_title(ui->wallpaper_choice));
+		subtitle = review_line;
 	} else {
 		snprintf(heading, sizeof(heading), "%s   ·   版本 %" PRId64, ui->current.title, ui->current.revision);
 	}
@@ -480,7 +540,8 @@ static void draw_cards(struct canvas_ui *ui, struct surface *s, const char *ram,
 			if (ui->mode == CANVAS_DESKTOP && ui->pin_selected == i)
 				panel(s, x, y, width, height, 10, DOCK);
 			folder_icon(s, x + 6, y + 4, 50);
-			writing(s, x + 6, y + 58, width - 12, 17, 1, WHITE, tile->title);
+			panel(s, x + 3, y + 51, width - 6, 30, 6, DARK);
+			writing(s, x + 9, y + 58, width - 18, 17, 1, WHITE, tile->title);
 			if (ui->mode == CANVAS_DESKTOP)
 				hot(ui, x, y, width, height, 'f');
 			continue;
@@ -508,6 +569,17 @@ static void draw_cards(struct canvas_ui *ui, struct surface *s, const char *ram,
 				       '1' + (int)i, ui->preview_template == i);
 		}
 		button(ui, s, 1020, 756, 186, "取消  Esc", 27, 0);
+	} else if (ui->mode == CANVAS_APPEARANCE) {
+		panel(s, 54, 743, 1332, 74, 14, DARK);
+		for (int i = 0; i < CANVAS_WALLPAPERS; ++i) {
+			char choice[70];
+
+			snprintf(choice, sizeof(choice), "%s  %d", canvas_wallpaper_title((enum canvas_wallpaper)i), i + 1);
+			button(ui, s, 70 + i * 216, 757, 200, choice, '1' + i, ui->wallpaper_choice == (enum canvas_wallpaper)i);
+		}
+		if (ui->wallpaper_choice != layout->wallpaper && ui->result != CANVAS_STALE)
+			button(ui, s, 888, 757, 226, "应用壁纸  Enter", '\r', 1);
+		button(ui, s, 1130, 757, 224, "返回画布  Esc", 27, 0);
 	} else if (ui->mode == CANVAS_RENAME) {
 		panel(s, 54, 725, 790, 77, 10, PANEL);
 		writing(s, 70, 734, 754, 15, 1, MUTE, "为当前画布命名");
@@ -666,12 +738,23 @@ static void draw_apps(struct canvas_ui *ui, struct surface *s)
 void canvas_ui_draw(struct canvas_ui *ui, struct surface *s, const char *ram, const char *disk)
 {
 	ui->hit_count = 0;
-	uint32_t background = ui->mode == CANVAS_DESKTOP || ui->mode == CANVAS_FILES ||
-			      ui->mode == CANVAS_DRAFT_REVIEW || ui->mode == CANVAS_APPS ? 0x173239 : NIGHT;
+	const struct canvas_layout *layout = &ui->layout;
+	int show_wallpaper = ui->mode == CANVAS_DESKTOP || ui->mode == CANVAS_FILES ||
+			     ui->mode == CANVAS_DRAFT_REVIEW || ui->mode == CANVAS_PREVIEW ||
+			     ui->mode == CANVAS_RENAME || ui->mode == CANVAS_APPEARANCE;
 
-	panel(s, 0, 0, WIDTH, HEIGHT, 0, background);
+	if (ui->mode == CANVAS_DRAFT_REVIEW && !ui->show_base)
+		layout = &ui->draft;
+	enum canvas_wallpaper choice = ui->mode == CANVAS_APPEARANCE ? ui->wallpaper_choice : layout->wallpaper;
+
+	if (!show_wallpaper)
+		wallpaper_clear(&ui->wallpaper);
+	if (!show_wallpaper || wallpaper_draw(&ui->wallpaper, choice, s))
+		panel(s, 0, 0, WIDTH, HEIGHT, 0, show_wallpaper || ui->mode == CANVAS_APPS ? 0x173239 : NIGHT);
 	panel(s, 0, 0, WIDTH, 85, 0, DARK);
 	writing(s, 54, 24, 470, 27, 1, WHITE, "AIKernel   超级画布");
+	if (ui->mode == CANVAS_DESKTOP)
+		button(ui, s, 794, 19, 200, "外观  W", 'w', 0);
 	if (ui->mode == CANVAS_APPS) {
 		draw_apps(ui, s);
 		return;
@@ -1123,6 +1206,7 @@ enum canvas_control canvas_ui_key(struct canvas_ui *ui, unsigned char key)
 		return CANVAS_EXIT;
 	if (key == 'a' || (key == 27 && (ui->mode == CANVAS_SWITCHER || ui->mode == CANVAS_DRAFT_TARGET))) {
 		ui->mode = CANVAS_HIDDEN;
+		wallpaper_clear(&ui->wallpaper);
 		return CANVAS_BACK_AI;
 	}
 	if (key == 'd') {
@@ -1196,13 +1280,27 @@ enum canvas_control canvas_ui_key(struct canvas_ui *ui, unsigned char key)
 			start_history(ui, 0);
 		else if (key == 'l')
 			preview_template(ui, CANVAS_WORK, CANVAS_APPLY);
-		else if (key == 't') {
+		else if (key == 'w') {
+			ui->app_notice[0] = 0;
+			ui->result = CANVAS_OK;
+			ui->wallpaper_choice = ui->layout.wallpaper;
+			ui->mode = CANVAS_APPEARANCE;
+			puts("Canvas appearance opened.");
+		} else if (key == 't') {
 			ui->mode = CANVAS_RENAME;
 			strcpy(ui->name, ui->current.title);
 			ui->name_len = strlen(ui->name);
 			ui->name_overflow = 0;
 			ui->result = CANVAS_OK;
 		}
+		break;
+	case CANVAS_APPEARANCE:
+		if (key == 27)
+			use_canvas(ui, ui->current.id, 0);
+		else if (key >= '1' && key < '1' + CANVAS_WALLPAPERS)
+			ui->wallpaper_choice = (enum canvas_wallpaper)(key - '1');
+		else if ((key == '\r' || key == '\n') && ui->result != CANVAS_STALE)
+			apply_wallpaper(ui);
 		break;
 	case CANVAS_HISTORY:
 		if (key == 27)
