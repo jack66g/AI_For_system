@@ -19,6 +19,7 @@ def run(root):
     state = root / "canvas"
     for directory in (home, state):
         directory.mkdir(mode=0o700)
+    (home / "项目" / "资料" / "归档").mkdir(parents=True)
     env = {**os.environ, "HOME": str(home)}
     db = root / "sessions.db"
     screen = root / "screen.png"
@@ -55,7 +56,8 @@ def run(root):
                 listener.listen(1)
                 listener.settimeout(6)
                 preview = subprocess.Popen(
-                    (PREVIEW, screen, FONT, FACE, "--canvas", state, endpoint, sid), env=env,
+                    (PREVIEW, screen, FONT, FACE, "--canvas", state, "--files-root", home, endpoint, sid),
+                    env=env,
                     stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 )
                 peer, _ = listener.accept()
@@ -95,6 +97,30 @@ def run(root):
                 press(b"t")
                 press(b"\x15" + "工作画布".encode() + b"\r", "Canvas opened.")
                 assert catalog()[1] == (2, "工作画布", 1)
+                original_catalog = catalog()
+                press(b"f", "File manager opened.")
+                for _ in range(3):
+                    press(b"\r", "File manager entered a folder.")
+                press(b"-", "File manager minimized.", "first-window-dock")
+                press(b"f", "File manager restored.", "first-window-restored")
+                press(b"\x1b[18~", "Canvas opened.")
+                press(b"f", "File manager opened.")
+                press(b"\r", "File manager entered a folder.")
+                press(b"\x1b[19~", "Canvas opened.")
+                press(b"f", "File manager restored.")
+                start = len(output)
+                press(b"\r")
+                assert b"File manager entered a folder." not in output[start:]
+                press(b"\x1b", "File manager closed.")
+                press(b"\x1b[18~", "Canvas opened.")
+                press(b"f", "File manager restored.")
+                press(b"\r", "File manager entered a folder.")
+                press(b"\x1b", "File manager closed.")
+                press(b"\x1b[19~", "Canvas opened.")
+                press(b"f", "File manager opened.")
+                press(b"\r", "File manager entered a folder.")
+                press(b"\x1b", "File manager closed.")
+                assert catalog() == original_catalog
                 press(b"l", "Canvas layout preview.", "first-02-work-preview")
                 assert catalog()[1][2] == 1
                 press(b"\r", "Canvas version committed.", "first-03-work-applied")
@@ -149,7 +175,7 @@ def run(root):
             stop(preview)
             stop(bridge)
 
-    print("Canvas desktop: first launch, new and renamed desktop, preview, copy, restore, reset, restart, return to AI and tty passed.")
+    print("Canvas desktop: native window lifetime, independent canvas state, preview, copy, restore, reset, restart and tty passed.")
 
 
 with tempfile.TemporaryDirectory(prefix="aik-canvas-") as temp:

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 #define _POSIX_C_SOURCE 200809L
 #include "canvas_ui.h"
+#include "file_browser.h"
 
 #include <inttypes.h>
 #include <stdio.h>
@@ -11,11 +12,39 @@
 enum {
 	WIDTH = DESKTOP_WIDTH, HEIGHT = DESKTOP_HEIGHT, APP_MOUSE = 256, APP_PIN_MOUSE = APP_MOUSE + APP_PAGE, CANVAS_PIN_MOUSE = 320, DESKTOP_COPY_MOUSE = 400, FILE_PATH_MOUSE = 512, APPS_COLUMNS = 4,
 	THUMB_WIDTH = 320, THUMB_HEIGHT = 192,
+	FILE_WINDOW_WIDTH = 1100, FILE_WINDOW_HEIGHT = 714, FILE_TITLE_HEIGHT = 54,
+	FILE_MINIMIZE_X = 825,
 	GRID_LEFT = 54, GRID_TOP = 170, GRID_WIDTH = 1332, GRID_STEP = 58,
 	NIGHT = 0x253138, DARK = 0x20292e, PANEL = 0xf6f7f2, INK = 0x24352f,
 	WHITE = 0xf2f4ef, SUBTLE = 0xc7d6d2, FOCUS = 0xdcebe6, MUTE = 0x485c54,
 	WARN = 0xf4d2a7, DOCK = 0x34454a,
 };
+
+struct canvas_file_window {
+	struct canvas_file_window *next;
+	struct file_browser browser;
+	int64_t canvas_id;
+	enum canvas_mode back;
+	int x, y, moving, drag_x, drag_y;
+};
+
+static struct canvas_file_window **file_window_slot(struct canvas_ui *ui)
+{
+	struct canvas_file_window **slot = &ui->file_windows;
+
+	while (*slot && (*slot)->canvas_id != ui->current.id)
+		slot = &(*slot)->next;
+	return slot;
+}
+
+static void close_file_window(struct canvas_file_window **slot)
+{
+	struct canvas_file_window *window = *slot;
+
+	*slot = window->next;
+	file_browser_close(&window->browser);
+	free(window);
+}
 
 static void panel(struct surface *s, int x, int y, int w, int h, int r, uint32_t color)
 {
@@ -77,6 +106,8 @@ static void desktop_dock(struct canvas_ui *ui, struct surface *s)
 	panel(s, 727, 794, 169, 50, 8, DOCK);
 	folder_icon(s, 740, 801, 35);
 	writing(s, 786, 808, 105, 18, 1, WHITE, "文件");
+	if (*file_window_slot(ui))
+		panel(s, 794, 836, 37, 3, 1, FOCUS);
 	hot(ui, 727, 794, 169, 50, 'f');
 }
 
@@ -170,7 +201,8 @@ static void clear_pins(struct canvas_ui *ui)
 
 void canvas_ui_close(struct canvas_ui *ui)
 {
-	file_browser_close(&ui->files);
+	while (ui->file_windows)
+		close_file_window(&ui->file_windows);
 	clear_app_icons(ui);
 	clear_pins(ui);
 	wallpaper_clear(&ui->wallpaper);
@@ -258,8 +290,6 @@ void canvas_ui_refresh_reminders(struct canvas_ui *ui, int show_list)
 
 void canvas_ui_hide(struct canvas_ui *ui)
 {
-	if (ui->mode == CANVAS_FILES)
-		file_browser_close(&ui->files);
 	if (ui->mode == CANVAS_FILES || ui->mode == CANVAS_APPS)
 		clear_app_icons(ui);
 	ui->mode = CANVAS_HIDDEN;
@@ -268,6 +298,8 @@ void canvas_ui_hide(struct canvas_ui *ui)
 
 static void adopt_canvas(struct canvas_ui *ui, const struct canvas_summary *row, const struct canvas_layout *layout)
 {
+	if (ui->mode == CANVAS_FILES)
+		clear_app_icons(ui);
 	ui->current = *row;
 	ui->layout = *layout;
 	ui->app_notice[0] = 0;
@@ -294,10 +326,11 @@ static void use_canvas(struct canvas_ui *ui, int64_t id, int select)
 void canvas_ui_step(struct canvas_ui *ui, int direction)
 {
 	if (!ui->store ||
-	    (ui->mode != CANVAS_HIDDEN && ui->mode != CANVAS_DESKTOP && ui->mode != CANVAS_SWITCHER))
+	    (ui->mode != CANVAS_HIDDEN && ui->mode != CANVAS_DESKTOP && ui->mode != CANVAS_FILES &&
+	     ui->mode != CANVAS_SWITCHER))
 		return;
 	int64_t current = ui->mode == CANVAS_SWITCHER ? ui->overview_active :
-			  ui->mode == CANVAS_DESKTOP ? ui->current.id : 0;
+			  ui->mode == CANVAS_HIDDEN ? 0 : ui->current.id;
 	int64_t neighbor;
 
 	if (!current && direction < 0)
@@ -307,8 +340,7 @@ void canvas_ui_step(struct canvas_ui *ui, int direction)
 	if (result == CANVAS_OK) {
 		use_canvas(ui, neighbor, 1);
 	} else if (result == CANVAS_MISSING && current && direction < 0) {
-		ui->mode = CANVAS_HIDDEN;
-		wallpaper_clear(&ui->wallpaper);
+		canvas_ui_hide(ui);
 		puts("AI workspace opened.");
 	} else if (result != CANVAS_MISSING) {
 		ui->result = result;
@@ -884,21 +916,20 @@ static void file_chip(struct canvas_ui *ui, struct surface *s, int x, int y, int
 		hot(ui, x, y, width, 36, key);
 }
 
-static void file_path(struct canvas_ui *ui, struct surface *s)
+static void file_path(struct canvas_ui *ui, struct surface *s, const struct file_browser *b, int left, int top)
 {
-	const struct file_browser *b = &ui->files;
 	size_t first = b->depth > 4 ? b->depth - 3 : 1;
-	int x = 387;
+	int x = left + 222;
 
-	file_chip(ui, s, 252, 163, 118, ui->files_root ? "工作目录" : "个人目录",
+	file_chip(ui, s, left + 87, top + 66, 118, ui->files_root ? "工作目录" : "个人目录",
 		  b->depth > 1 ? FILE_PATH_MOUSE : 0);
 	if (first > 1) {
-		writing(s, x, 171, 31, 18, 1, MUTE, "…");
+		writing(s, x, top + 74, 31, 18, 1, MUTE, "…");
 		x += 34;
 	}
 	for (size_t level = first; level < b->depth; ++level) {
-		writing(s, x - 13, 170, 13, 18, 1, MUTE, "›");
-		file_chip(ui, s, x + 3, 163, 211, b->folder[level],
+		writing(s, x - 13, top + 73, 13, 18, 1, MUTE, "›");
+		file_chip(ui, s, x + 3, top + 66, 211, b->folder[level],
 			  level + 1 < b->depth ? FILE_PATH_MOUSE + (int)level : 0);
 		x += 228;
 	}
@@ -922,81 +953,87 @@ static void file_size(char *out, size_t size, uintmax_t bytes)
 
 static void draw_file_window(struct canvas_ui *ui, struct surface *s)
 {
-	const struct file_browser *b = &ui->files;
+	const struct canvas_file_window *window = *file_window_slot(ui);
+	const struct file_browser *b = &window->browser;
+	int left = window->moving ? window->drag_x : window->x;
+	int top = window->moving ? window->drag_y : window->y;
 	char line[128];
 
-	panel(s, 173, 105, 1100, 714, 15, 0x122d31);
-	panel(s, 165, 97, 1100, 714, 15, PANEL);
-	panel(s, 166, 98, 1098, 54, 13, DARK);
-	folder_icon(s, 187, 111, 27);
-	writing(s, 228, 110, 745, 24, 1, WHITE, "文件管理器");
-	panel(s, 1128, 107, 114, 35, 6, DOCK);
-	writing(s, 1140, 114, 95, 17, 1, WHITE, "关闭 Esc");
-	hot(ui, 1128, 107, 114, 35, 27);
+	panel(s, left + 8, top + 8, FILE_WINDOW_WIDTH, FILE_WINDOW_HEIGHT, 15, 0x122d31);
+	panel(s, left, top, FILE_WINDOW_WIDTH, FILE_WINDOW_HEIGHT, 15, PANEL);
+	panel(s, left + 1, top + 1, FILE_WINDOW_WIDTH - 2, FILE_TITLE_HEIGHT, 13, DARK);
+	folder_icon(s, left + 22, top + 14, 27);
+	writing(s, left + 63, top + 13, 745, 24, 1, WHITE, "文件管理器");
+	panel(s, left + FILE_MINIMIZE_X, top + 10, 120, 35, 6, DOCK);
+	writing(s, left + FILE_MINIMIZE_X + 12, top + 17, 96, 17, 1, WHITE, "最小化  -");
+	hot(ui, left + FILE_MINIMIZE_X, top + 10, 120, 35, '-');
+	panel(s, left + 963, top + 10, 114, 35, 6, DOCK);
+	writing(s, left + 975, top + 17, 95, 17, 1, WHITE, "关闭 Esc");
+	hot(ui, left + 963, top + 10, 114, 35, 27);
 	if (b->depth > 1)
-		file_chip(ui, s, 189, 163, 55, "↑", 'u');
-	file_path(ui, s);
-	file_chip(ui, s, 1136, 163, 106, "刷新 R", 'r');
-	panel(s, 190, 211, 1050, 1, 0, FOCUS);
+		file_chip(ui, s, left + 24, top + 66, 55, "↑", 'u');
+	file_path(ui, s, b, left, top);
+	file_chip(ui, s, left + 971, top + 66, 106, "刷新 R", 'r');
+	panel(s, left + 25, top + 114, 1050, 1, 0, FOCUS);
 	if (b->count) {
-		writing(s, 204, 225, 670, 16, 1, MUTE, "名称");
-		writing(s, 939, 225, 135, 16, 1, MUTE, "类型");
-		writing(s, 1090, 225, 146, 16, 1, MUTE, "大小");
+		writing(s, left + 39, top + 128, 670, 16, 1, MUTE, "名称");
+		writing(s, left + 774, top + 128, 135, 16, 1, MUTE, "类型");
+		writing(s, left + 925, top + 128, 146, 16, 1, MUTE, "大小");
 	}
 	for (size_t i = 0; i < b->count; ++i) {
 		const struct file_entry *row = &b->rows[i];
 		int folder = S_ISDIR(row->info.st_mode);
-		int y = 254 + (int)i * 47;
+		int y = top + 157 + (int)i * 47;
 
 		if (i == b->selected) {
-			panel(s, 189, y, 1053, 42, 6, FOCUS);
-			panel(s, 191, y + 8, 3, 26, 1, 0x356b5b);
+			panel(s, left + 24, y, 1053, 42, 6, FOCUS);
+			panel(s, left + 26, y + 8, 3, 26, 1, 0x356b5b);
 		} else {
-			panel(s, 200, y + 42, 1032, 1, 0, 0xe5eae4);
+			panel(s, left + 35, y + 42, 1032, 1, 0, 0xe5eae4);
 		}
 		if (folder)
-			folder_icon(s, 205, y + 7, 27);
+			folder_icon(s, left + 40, y + 7, 27);
 		else {
-			panel(s, 211, y + 8, 16, 23, 2, 0x90aaa0);
-			panel(s, 214, y + 15, 10, 2, 1, WHITE);
-			panel(s, 214, y + 21, 10, 2, 1, WHITE);
+			panel(s, left + 46, y + 8, 16, 23, 2, 0x90aaa0);
+			panel(s, left + 49, y + 15, 10, 2, 1, WHITE);
+			panel(s, left + 49, y + 21, 10, 2, 1, WHITE);
 		}
-		writing(s, 250, y + 9, 650, 19, 1, INK, row->name);
-		writing(s, 939, y + 11, 137, 17, 1, MUTE, folder ? "文件夹" : "文件");
+		writing(s, left + 85, y + 9, 650, 19, 1, INK, row->name);
+		writing(s, left + 774, y + 11, 137, 17, 1, MUTE, folder ? "文件夹" : "文件");
 		if (!folder) {
 			file_size(line, sizeof(line), (uintmax_t)row->info.st_size);
-			writing(s, 1090, y + 11, 147, 17, 1, MUTE, line);
+			writing(s, left + 925, y + 11, 147, 17, 1, MUTE, line);
 		}
-		hot(ui, 189, y, 1053, 42, '1' + (int)i);
+		hot(ui, left + 24, y, 1053, 42, '1' + (int)i);
 	}
 	if (!b->count) {
-		folder_icon(s, 682, 329, 56);
-		centered_caption(s, 442, 409, 540, 24, 1, INK, PANEL,
+		folder_icon(s, left + 517, top + 232, 56);
+		centered_caption(s, left + 277, top + 312, 540, 24, 1, INK, PANEL,
 				 b->offset ? "这一页已变化" : "这个文件夹没有可显示的项目");
-		centered_caption(s, 414, 451, 596, 17, 1, MUTE, PANEL,
+		centered_caption(s, left + 249, top + 354, 596, 17, 1, MUTE, PANEL,
 				 b->offset ? "可刷新目录或回上一页" : "隐藏项和符号链接已略过");
 	}
-	panel(s, 189, 637, 1053, 1, 0, FOCUS);
+	panel(s, left + 24, top + 540, 1053, 1, 0, FOCUS);
 	if (b->error) {
-		writing(s, 202, 659, 988, 18, 1, 0x924525, "目录或条目已变化，按 R 刷新。");
+		writing(s, left + 37, top + 562, 988, 18, 1, 0x924525, "目录或条目已变化，按 R 刷新。");
 	} else if (b->details && b->selected < b->count) {
 		const struct file_entry *row = &b->rows[b->selected];
 		char when[48];
 
-		writing(s, 202, 648, 1016, 18, 2, INK, row->name);
+		writing(s, left + 37, top + 551, 1016, 18, 2, INK, row->name);
 		format_time(when, sizeof(when), row->info.st_mtime, "%Y-%m-%d %H:%M");
 		snprintf(line, sizeof(line), "%ju 字节   ·   修改于 %s", (uintmax_t)row->info.st_size, when);
-		writing(s, 202, 706, 1016, 17, 1, MUTE, line);
+		writing(s, left + 37, top + 609, 1016, 17, 1, MUTE, line);
 	} else if (b->count) {
-		writing(s, 202, 662, 1016, 17, 1, MUTE,
+		writing(s, left + 37, top + 565, 1016, 17, 1, MUTE,
 			"↑ ↓ 选择   Enter 进入文件夹或查看文件信息");
 	}
 	snprintf(line, sizeof(line), "第 %zu 页   ·   本页 %zu 项", b->offset / FILE_PAGE + 1, b->count);
-	writing(s, 202, 756, 556, 17, 1, MUTE, line);
+	writing(s, left + 37, top + 659, 556, 17, 1, MUTE, line);
 	if (b->offset)
-		file_chip(ui, s, 954, 746, 132, "上一页 P", 'p');
+		file_chip(ui, s, left + 789, top + 649, 132, "上一页 P", 'p');
 	if (b->more)
-		file_chip(ui, s, 1101, 746, 141, "下一页 ]", ']');
+		file_chip(ui, s, left + 936, top + 649, 141, "下一页 ]", ']');
 }
 
 static void app_icon_draw(struct surface *s, int x, int y, const struct app_icon *icon)
@@ -1257,17 +1294,29 @@ static void navigation(struct canvas_ui *ui, unsigned char key)
 
 static void open_files(struct canvas_ui *ui)
 {
-	if (file_browser_open(&ui->files, ui->files_root)) {
-		ui->result = CANVAS_OK;
-		strcpy(ui->app_notice, "打不开当前目录。请检查目录是否可读。");
-		puts("File manager could not open the directory.");
-	} else {
-		ui->file_back = ui->mode == CANVAS_APPS ? CANVAS_APPS : CANVAS_DESKTOP;
-		ui->mode = CANVAS_FILES;
-		ui->app_notice[0] = 0;
-		ui->result = CANVAS_OK;
-		puts("File manager opened.");
+	struct canvas_file_window **slot = file_window_slot(ui);
+	struct canvas_file_window *window = *slot;
+	int reopening = window != NULL;
+
+	if (!reopening) {
+		window = calloc(1, sizeof(*window));
+		if (!window || file_browser_open(&window->browser, ui->files_root)) {
+			free(window);
+			ui->result = CANVAS_OK;
+			strcpy(ui->app_notice, "打不开当前目录。请检查目录是否可读。");
+			puts("File manager could not open the directory.");
+			return;
+		}
+		window->canvas_id = ui->current.id;
+		window->x = (WIDTH - FILE_WINDOW_WIDTH) / 2 - 5;
+		window->y = 97;
+		*slot = window;
 	}
+	window->back = ui->mode == CANVAS_APPS ? CANVAS_APPS : CANVAS_DESKTOP;
+	ui->mode = CANVAS_FILES;
+	ui->app_notice[0] = 0;
+	ui->result = CANVAS_OK;
+	puts(reopening ? "File manager restored." : "File manager opened.");
 }
 
 static void pick_app_page(struct canvas_ui *ui, size_t offset)
@@ -1393,8 +1442,6 @@ enum canvas_result canvas_ui_visit_reminder(struct canvas_ui *ui, size_t index)
 		puts("Canvas reminder changed before opening.");
 		return rc;
 	}
-	if (ui->mode == CANVAS_FILES)
-		file_browser_close(&ui->files);
 	if (ui->mode == CANVAS_FILES || ui->mode == CANVAS_APPS)
 		clear_app_icons(ui);
 	adopt_canvas(ui, &row, &layout);
@@ -1619,7 +1666,8 @@ void canvas_ui_arrow(struct canvas_ui *ui, enum canvas_arrow arrow)
 {
 	if (ui->mode == CANVAS_FILES) {
 		if (arrow == CANVAS_UP || arrow == CANVAS_DOWN || arrow == CANVAS_LEFT)
-			file_browser_key(&ui->files, arrow == CANVAS_UP ? 'k' : arrow == CANVAS_DOWN ? 'j' : 'u');
+			file_browser_key(&(*file_window_slot(ui))->browser,
+					 arrow == CANVAS_UP ? 'k' : arrow == CANVAS_DOWN ? 'j' : 'u');
 		return;
 	}
 	if (ui->mode != CANVAS_APPS || !ui->app_count)
@@ -1682,16 +1730,51 @@ static void shortcut_destination(const struct canvas_ui *ui, size_t index, int d
 	*y = tile->y + grid_delta(dy, GRID_STEP);
 }
 
+static int limit_coordinate(int value, int low, int high)
+{
+	return value < low ? low : value > high ? high : value;
+}
+
+static int file_window_position(const struct canvas_file_window *window, int from_x, int from_y,
+				int x, int y, int *left, int *top)
+{
+	if (from_x < window->x || from_x >= window->x + FILE_MINIMIZE_X ||
+	    from_y < window->y || from_y >= window->y + FILE_TITLE_HEIGHT)
+		return 0;
+	*left = limit_coordinate(window->x + x - from_x, 14, WIDTH - FILE_WINDOW_WIDTH - 14);
+	*top = limit_coordinate(window->y + y - from_y, DESKTOP_BAR_HEIGHT + 10, HEIGHT - FILE_WINDOW_HEIGHT - 18);
+	return 1;
+}
+
 int canvas_ui_drag_clear(struct canvas_ui *ui)
 {
 	int visible = ui->drag_visible;
 
 	ui->drag_visible = 0;
+	if (ui->mode == CANVAS_FILES) {
+		struct canvas_file_window *window = *file_window_slot(ui);
+
+		visible |= window->moving;
+		window->moving = 0;
+	}
 	return visible;
 }
 
 int canvas_ui_drag_hint(struct canvas_ui *ui, int from_x, int from_y, int x, int y)
 {
+	if (ui->mode == CANVAS_FILES) {
+		struct canvas_file_window *window = *file_window_slot(ui);
+		int left, top;
+
+		if (!file_window_position(window, from_x, from_y, x, y, &left, &top))
+			return canvas_ui_drag_clear(ui);
+		if (window->moving && left == window->drag_x && top == window->drag_y)
+			return 0;
+		window->moving = 1;
+		window->drag_x = left;
+		window->drag_y = top;
+		return 1;
+	}
 	if (ui->mode != CANVAS_DESKTOP)
 		return canvas_ui_drag_clear(ui);
 	size_t index = shortcut_at(ui, from_x, from_y);
@@ -1765,6 +1848,19 @@ void canvas_ui_context(struct canvas_ui *ui, int x, int y)
 
 void canvas_ui_drop(struct canvas_ui *ui, int from_x, int from_y, int x, int y)
 {
+	if (ui->mode == CANVAS_FILES) {
+		struct canvas_file_window *window = *file_window_slot(ui);
+		int left, top;
+
+		if (file_window_position(window, from_x, from_y, x, y, &left, &top)) {
+			window->x = left;
+			window->y = top;
+			puts("File manager window moved.");
+		}
+		return;
+	}
+	if (ui->mode != CANVAS_DESKTOP)
+		return;
 	size_t index = shortcut_at(ui, from_x, from_y);
 	int gx, gy;
 
@@ -1795,17 +1891,27 @@ enum canvas_control canvas_ui_key(struct canvas_ui *ui, unsigned char key)
 		return CANVAS_STAY;
 	}
 	if (ui->mode == CANVAS_FILES) {
-		if (key == 27 || key == 'a' || key == 'd' || key == 'q') {
-			file_browser_close(&ui->files);
-			ui->mode = key == 27 ? ui->file_back : CANVAS_DESKTOP;
-			if (key == 27)
-				return CANVAS_STAY;
-			clear_app_icons(ui);
-		} else {
-			size_t depth = ui->files.depth;
+		struct canvas_file_window **slot = file_window_slot(ui);
+		struct canvas_file_window *window = *slot;
 
-			file_browser_key(&ui->files, key);
-			if (ui->files.depth > depth)
+		if (key == 27) {
+			ui->mode = window->back;
+			close_file_window(slot);
+			puts("File manager closed.");
+			return CANVAS_STAY;
+		}
+		if (key == '-' || key == 'a' || key == 'd' || key == 'q') {
+			ui->mode = CANVAS_DESKTOP;
+			clear_app_icons(ui);
+			if (key == '-') {
+				puts("File manager minimized.");
+				return CANVAS_STAY;
+			}
+		} else {
+			size_t depth = window->browser.depth;
+
+			file_browser_key(&window->browser, key);
+			if (window->browser.depth > depth)
 				puts("File manager entered a folder.");
 			return CANVAS_STAY;
 		}
@@ -1975,7 +2081,8 @@ enum canvas_control canvas_ui_click(struct canvas_ui *ui, int x, int y)
 
 		if (x >= hit->x && x < hit->x + hit->width && y >= hit->y && y < hit->y + hit->height) {
 			if (ui->mode == CANVAS_FILES && hit->key >= FILE_PATH_MOUSE) {
-				file_browser_level(&ui->files, (size_t)(hit->key - FILE_PATH_MOUSE));
+				file_browser_level(&(*file_window_slot(ui))->browser,
+						   (size_t)(hit->key - FILE_PATH_MOUSE));
 				return CANVAS_STAY;
 			}
 			if (ui->mode == CANVAS_APPS && hit->key >= APP_MOUSE) {

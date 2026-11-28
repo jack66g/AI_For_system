@@ -3,7 +3,6 @@
 #define AIK_NATIVE_CANVAS_UI_H
 #include "app_catalog.h"
 #include "canvas_store.h"
-#include "file_browser.h"
 #include "surface.h"
 #include "wallpaper.h"
 
@@ -26,10 +25,12 @@ struct canvas_app_pin {
 	int available;
 };
 
+struct canvas_file_window;
+
 struct canvas_ui {
 	struct canvas_store *store;
 	const char *files_root;
-	struct file_browser files;
+	struct canvas_file_window *file_windows;
 	struct app_catalog apps;
 	const struct app_item *app_page[APP_PAGE];
 	struct app_icon app_icons[APP_PAGE];
@@ -45,7 +46,7 @@ struct canvas_ui {
 	int64_t timer_proposed;
 	char timer_digits[5];
 	size_t timer_length;
-	enum canvas_mode mode, preview_back, overview_back, file_back;
+	enum canvas_mode mode, preview_back, overview_back;
 	int64_t overview_active;
 	struct canvas_layout overview_layout[CANVAS_PAGE];
 	int overview_loaded[CANVAS_PAGE];

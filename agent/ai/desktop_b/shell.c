@@ -1083,9 +1083,10 @@ static enum dsk_control control(void *context, size_t source)
 		int mapped = pointer_location(v, v->seat->hit_x, v->seat->hit_y, &x, &y);
 
 		if (v->notice.tab == NOTICE_CLOSED && v->workspace.settings == SETTINGS_CLOSED &&
-		    v->canvases.mode == CANVAS_DESKTOP && mapped) {
+		    mapped) {
 			if (event == SEAT_CONTEXT) {
-				canvas_ui_context(&v->canvases, x, y);
+				if (v->canvases.mode == CANVAS_DESKTOP)
+					canvas_ui_context(&v->canvases, x, y);
 			} else if (pointer_location(v, v->seat->from_x, v->seat->from_y, &from_x, &from_y)) {
 				canvas_ui_drop(&v->canvases, from_x, from_y, x, y);
 			}
