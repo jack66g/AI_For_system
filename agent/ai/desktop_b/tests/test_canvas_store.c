@@ -37,10 +37,10 @@ static void draft_cases(void)
 	assert(!canvas_layout_read(factory, strlen(factory), &base));
 	assert(!canvas_draft_read(work, parsed, &draft));
 	diff = canvas_layout_diff(&base, &draft);
-	assert(diff.grid && diff.added == 1 && diff.removed == 4 && diff.changed == 0);
+	assert(diff.grid && diff.added == 1 && diff.removed == 1 && diff.changed == 0);
 	diff = canvas_layout_diff(&draft, &draft);
 	assert(!diff.grid && !diff.added && !diff.removed && !diff.changed);
-	assert(base.tiles[3].value == CANVAS_APP_FILES && !strcmp(base.tiles[3].id, "files"));
+	assert(base.count == 1 && base.tiles[0].value == CANVAS_APP_FILES && !strcmp(base.tiles[0].id, "files"));
 	const char unknown[] = "{\"columns\":2,\"items\":[{\"id\":\"bad\",\"type\":\"app\","
 		"\"rect\":[0,0,2,2],\"label\":\"unknown\",\"value\":{\"app\":\"arbitrary\"}}]}";
 
@@ -89,7 +89,7 @@ static void pin_cases(void)
 	assert(pinned.count == base.count + 1);
 	const struct canvas_tile *shortcut = &pinned.tiles[base.count];
 
-	assert(shortcut->x == 2 && shortcut->y == 4 && shortcut->width == 2 && shortcut->height == 2);
+	assert(shortcut->x == 2 && shortcut->y == 0 && shortcut->width == 2 && shortcut->height == 2);
 	assert(shortcut->value == CANVAS_APP_EXTERNAL && !strcmp(shortcut->app_id, clock));
 	assert(!strcmp(shortcut->title, name));
 	assert(!canvas_draft_keeps_registered_apps(&base, &pinned));
@@ -104,7 +104,7 @@ static void pin_cases(void)
 	assert(canvas_layout_pin(factory, "../bad.desktop", name, duplicate, &moved) == CANVAS_PIN_BAD);
 	assert(canvas_layout_pin("{\"columns\":1,\"items\":[]}", clock, name, duplicate, &moved) == CANVAS_PIN_OK);
 	assert(moved.tiles[0].width == 1);
-	assert(canvas_layout_edit_shortcut(body, "app-1", 0, 2, 4, duplicate, &moved) == CANVAS_EDIT_SAME);
+	assert(canvas_layout_edit_shortcut(body, "app-1", 0, 2, 0, duplicate, &moved) == CANVAS_EDIT_SAME);
 	assert(canvas_layout_edit_shortcut(body, "app-1", 0, 0, 0, duplicate, &moved) == CANVAS_EDIT_BLOCKED);
 	assert(canvas_layout_edit_shortcut(body, "app-1", 0, 11, 7, duplicate, &moved) == CANVAS_EDIT_BLOCKED);
 	assert(canvas_layout_edit_shortcut(body, "now", 1, 0, 0, duplicate, &moved) == CANVAS_EDIT_BAD);
@@ -115,7 +115,7 @@ static void pin_cases(void)
 	assert(canvas_layout_edit_shortcut(body, "app-1", 1, 0, 0, duplicate, &moved) == CANVAS_EDIT_OK);
 	assert(!strcmp(duplicate, factory));
 	assert(canvas_layout_edit_shortcut(factory, "files", 0, 4, 4, duplicate, &moved) == CANVAS_EDIT_OK);
-	assert(moved.tiles[3].x == 4 && moved.tiles[3].value == CANVAS_APP_FILES);
+	assert(moved.tiles[0].x == 4 && moved.tiles[0].value == CANVAS_APP_FILES);
 	assert(canvas_layout_pin("{\"columns\":1,\"items\":[{\"id\":\"occupied\",\"type\":\"card\","
 				 "\"rect\":[0,0,1,8],\"label\":\"空间\",\"value\":{\"bind\":\"clock\"}}]}",
 				 clock, name, duplicate, &moved) == CANVAS_PIN_FULL);
@@ -132,7 +132,7 @@ static void timer_cases(struct canvas_store *s, struct canvas_store *other, cons
 	assert(canvas_timer_get(s, 1, &timer) == CANVAS_OK && !timer.generation && !timer.deadline);
 	assert(canvas_timer_set(s, 1, 1, 0, deadline) == CANVAS_INVALID);
 	assert(canvas_layout_add_timer(factory, installed, &layout) == CANVAS_PIN_OK);
-	assert(canvas_layout_has_timer(&layout) && layout.tiles[4].value == CANVAS_TIMER);
+	assert(canvas_layout_has_timer(&layout) && layout.tiles[1].value == CANVAS_TIMER);
 	assert(canvas_layout_add_timer(installed, removed, &layout) == CANVAS_PIN_EXISTS);
 	assert(canvas_layout_add_timer(WORK, removed, &layout) == CANVAS_PIN_FULL);
 	assert(canvas_layout_remove_timer(installed, removed, &layout) == 0);

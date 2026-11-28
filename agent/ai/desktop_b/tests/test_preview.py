@@ -223,11 +223,13 @@ def run_overview(root):
             accept_worker(listener)
             mark = max(read_until(preview, output, "本地可见历史"),
                        read_until(preview, output, "Workspace overview updated."))
+            press(b"z")
+            mark = read_until(preview, output, "Graphical frame ready.", mark)
             starting = read_frame(screen)
             sample_deadline = time.monotonic() + 4
             while read_frame(screen) == starting and time.monotonic() < sample_deadline:
                 time.sleep(0.05)
-            assert read_frame(screen) != starting, "system panel should redraw without an OCC event"
+            assert read_frame(screen) != starting, "opened system panel should redraw without an OCC event"
             starting = read_frame(screen)
             press(b"v")
             mark = read_until(preview, output, "Graphical frame ready.", mark)

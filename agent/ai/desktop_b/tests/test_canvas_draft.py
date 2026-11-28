@@ -15,9 +15,6 @@ from test_preview import read_frame, read_until, stop
 
 
 DRAFT = {"columns": 12, "items": [
-    {"id": "now", "type": "card", "rect": [0, 0, 4, 3], "label": "本地时间", "style": "accent", "value": {"bind": "clock"}},
-    {"id": "ram", "type": "card", "rect": [4, 0, 4, 3], "label": "系统内存", "value": {"bind": "ram"}},
-    {"id": "disk", "type": "card", "rect": [8, 0, 4, 3], "label": "根分区余量", "value": {"bind": "disk"}},
     {"id": "files", "type": "app", "rect": [9, 4, 2, 2], "label": "文件管理器", "value": {"app": "files"}},
 ]}
 FENCE = "```aik-canvas\n"
@@ -125,7 +122,7 @@ def run(root):
             request = model.calls[0]["messages"][-1]["content"]
             reference = request.split("Current layout of the most recently opened canvas:\n", 1)[1]
             shortcuts = [tile for tile in json.loads(reference)["items"] if tile["type"] == "app"]
-            assert len(shortcuts) == 1 and shortcuts[0]["rect"] == [0, 4, 2, 2]
+            assert len(shortcuts) == 1 and shortcuts[0]["rect"] == [0, 0, 2, 2]
             base = json.loads(reference)
             base["items"][-1]["rect"] = [9, 4, 2, 2]
             assert base == DRAFT

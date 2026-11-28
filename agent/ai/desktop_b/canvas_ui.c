@@ -8,11 +8,11 @@
 #include <time.h>
 
 enum {
-	WIDTH = 1440, HEIGHT = 900, APP_MOUSE = 256, APP_PIN_MOUSE = APP_MOUSE + APP_PAGE, CANVAS_PIN_MOUSE = 320,
-	GRID_LEFT = 54, GRID_TOP = 245, GRID_WIDTH = 1332, GRID_STEP = 58,
-	NIGHT = 0x183632, DARK = 0x112c29, PANEL = 0xf8f5eb, INK = 0x17362d,
-	WHITE = 0xf7f6ed, SUBTLE = 0xbdd3c9, FOCUS = 0xcfe7db, MUTE = 0x506b60,
-	WARN = 0xf4d2a7, DOCK = 0x244640,
+	WIDTH = DESKTOP_WIDTH, HEIGHT = DESKTOP_HEIGHT, APP_MOUSE = 256, APP_PIN_MOUSE = APP_MOUSE + APP_PAGE, CANVAS_PIN_MOUSE = 320,
+	GRID_LEFT = 54, GRID_TOP = 170, GRID_WIDTH = 1332, GRID_STEP = 58,
+	NIGHT = 0x253138, DARK = 0x20292e, PANEL = 0xf6f7f2, INK = 0x24352f,
+	WHITE = 0xf2f4ef, SUBTLE = 0xc7d6d2, FOCUS = 0xdcebe6, MUTE = 0x485c54,
+	WARN = 0xf4d2a7, DOCK = 0x34454a,
 };
 
 static void panel(struct surface *s, int x, int y, int w, int h, int r, uint32_t color)
@@ -47,6 +47,14 @@ static void button(struct canvas_ui *ui, struct surface *s, int x, int y, int w,
 		hot(ui, x, y, w, 46, key);
 }
 
+static void bar_action(struct canvas_ui *ui, struct surface *s, int x, int w,
+		       const char *text, int key, int active)
+{
+	surface_bar_item(s, x, w, text, active);
+	if (key)
+		hot(ui, x, DESKTOP_BAR_Y, w, DESKTOP_BAR_ITEM_HEIGHT, key);
+}
+
 static void folder_icon(struct surface *s, int x, int y, int size)
 {
 	panel(s, x, y, size, size, 10, 0xfbdb8e);
@@ -57,21 +65,45 @@ static void folder_icon(struct surface *s, int x, int y, int size)
 
 static void desktop_dock(struct canvas_ui *ui, struct surface *s)
 {
-	panel(s, 113, 743, 1214, 74, 17, DARK);
-	panel(s, 127, 754, 166, 52, 10, FOCUS);
+	panel(s, 532, 784, 376, 70, 15, DARK);
+	panel(s, 544, 794, 173, 50, 8, FOCUS);
 	for (int row = 0; row < 2; ++row)
 		for (int column = 0; column < 2; ++column)
-			panel(s, 140 + column * 13, 767 + row * 13, 10, 10, 2, INK);
-	writing(s, 178, 769, 108, 17, 1, INK, "应用  M");
-	hot(ui, 127, 754, 166, 52, 'm');
-	panel(s, 305, 757, 157, 46, 8, DOCK);
-	folder_icon(s, 314, 762, 36);
-	writing(s, 359, 769, 91, 17, 1, WHITE, "文件  F");
-	hot(ui, 305, 757, 157, 46, 'f');
-	button(ui, s, 474, 757, 198, "桌面列表  D", 'd', 0);
-	button(ui, s, 684, 757, 198, "版本历史  H", 'h', 0);
-	button(ui, s, 894, 757, 198, "更换布局  L", 'l', 0);
-	button(ui, s, 1104, 757, 209, "画布改名  T", 't', 0);
+			panel(s, 563 + column * 13, 807 + row * 13, 9, 9, 2, INK);
+	writing(s, 603, 808, 107, 18, 1, INK, "应用");
+	hot(ui, 544, 794, 173, 50, 'm');
+	panel(s, 727, 794, 169, 50, 8, DOCK);
+	folder_icon(s, 740, 801, 35);
+	writing(s, 786, 808, 105, 18, 1, WHITE, "文件");
+	hot(ui, 727, 794, 169, 50, 'f');
+}
+
+static void draw_manage(struct canvas_ui *ui, struct surface *s)
+{
+	panel(s, 782, 60, 265, 334, 12, DARK);
+	writing(s, 800, 75, 229, 17, 1, SUBTLE, ui->current.title);
+	button(ui, s, 798, 111, 233, "外观  W", 'w', 0);
+	button(ui, s, 798, 166, 233, "组件  G", 'g', 0);
+	button(ui, s, 798, 221, 233, "版本历史  H", 'h', 0);
+	button(ui, s, 798, 276, 233, "更换布局  L", 'l', 0);
+	button(ui, s, 798, 331, 233, "画布改名  T", 't', 0);
+}
+
+static void draw_status(struct canvas_ui *ui, struct surface *s, const struct desktop_readings *readings)
+{
+	const char *names[] = { "CPU", "内存", "根分区", "负载" };
+	const char *values[] = { readings->cpu, readings->ram, readings->disk, readings->load };
+
+	panel(s, 936, 60, 465, 275, 13, DARK);
+	writing(s, 957, 82, 284, 22, 1, WHITE, "系统状态");
+	button(ui, s, 1241, 72, 140, "关闭  Esc", 27, 0);
+	for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); ++i) {
+		int y = 128 + (int)i * 45;
+
+		panel(s, 955, y, 428, 1, 0, DOCK);
+		writing(s, 961, y + 11, 149, 18, 1, SUBTLE, names[i]);
+		writing(s, 1124, y + 11, 250, 18, 1, WHITE, values[i][0] ? values[i] : "等待读取");
+	}
 }
 
 static const char *error_text(enum canvas_result result)
@@ -584,7 +616,8 @@ static void draw_timer_card(struct canvas_ui *ui, struct surface *s, const struc
 {
 	char value[64];
 	struct canvas_timer timer = {0};
-	int live = ui->mode == CANVAS_DESKTOP || ui->mode == CANVAS_TIMER_PANEL;
+	int live = ui->mode == CANVAS_DESKTOP || ui->mode == CANVAS_TIMER_PANEL ||
+		   ui->mode == CANVAS_MANAGE || ui->mode == CANVAS_STATUS;
 	enum canvas_result result = live ? canvas_timer_get(ui->store, ui->current.id, &timer) : CANVAS_OK;
 	int due = timer.deadline && timer.deadline <= (int64_t)time(NULL);
 
@@ -639,11 +672,12 @@ static void draw_cards(struct canvas_ui *ui, struct surface *s, const char *ram,
 			 canvas_wallpaper_title(layout->wallpaper), canvas_wallpaper_title(ui->wallpaper_choice));
 		subtitle = review_line;
 	} else {
-		snprintf(heading, sizeof(heading), "%s   ·   版本 %" PRId64, ui->current.title, ui->current.revision);
+		heading[0] = 0;
 	}
-	writing(s, 54, 121, 1332, 34, 1, WHITE, heading);
+	if (heading[0])
+		writing(s, 54, 66, 1332, 27, 1, WHITE, heading);
 	if (subtitle)
-		writing(s, 54, 178, 1250, 18, 1, SUBTLE, subtitle);
+		writing(s, 54, 109, 1250, 18, 1, SUBTLE, subtitle);
 	time_text(clock, sizeof(clock), -1, "%H:%M");
 	for (size_t i = 0; i < layout->count; ++i) {
 		const struct canvas_tile *tile = &layout->tiles[i];
@@ -665,8 +699,10 @@ static void draw_cards(struct canvas_ui *ui, struct surface *s, const char *ram,
 			if (ui->mode == CANVAS_DESKTOP && ui->pin_selected == i)
 				panel(s, x, y, width, height, 10, DOCK);
 			folder_icon(s, x + 6, y + 4, 50);
-			panel(s, x + 3, y + 51, width - 6, 30, 6, DARK);
-			writing(s, x + 9, y + 58, width - 18, 17, 1, WHITE, tile->title);
+			int chip = width > 134 ? 128 : width - 6;
+
+			panel(s, x + 3, y + 51, chip, 29, 6, DARK);
+			writing(s, x + 9, y + 57, chip - 12, 16, 1, WHITE, tile->title);
 			if (ui->mode == CANVAS_DESKTOP)
 				hot(ui, x, y, width, height, 'f');
 			continue;
@@ -912,13 +948,14 @@ static void draw_timer_panel(struct canvas_ui *ui, struct surface *s)
 	writing(s, 420, 673, 595, 16, 1, MUTE, "当前画布打开时显示到期提示。");
 }
 
-void canvas_ui_draw(struct canvas_ui *ui, struct surface *s, const char *ram, const char *disk)
+void canvas_ui_draw(struct canvas_ui *ui, struct surface *s, const struct desktop_readings *readings)
 {
 	ui->hit_count = 0;
 	const struct canvas_layout *layout = &ui->layout;
 	int show_wallpaper = ui->mode == CANVAS_DESKTOP || ui->mode == CANVAS_FILES ||
 			     ui->mode == CANVAS_DRAFT_REVIEW || ui->mode == CANVAS_PREVIEW ||
-			     ui->mode == CANVAS_RENAME || ui->mode == CANVAS_APPEARANCE || ui->mode == CANVAS_TIMER_PANEL;
+			     ui->mode == CANVAS_RENAME || ui->mode == CANVAS_APPEARANCE || ui->mode == CANVAS_TIMER_PANEL ||
+			     ui->mode == CANVAS_MANAGE || ui->mode == CANVAS_STATUS;
 
 	if (ui->mode == CANVAS_DRAFT_REVIEW && !ui->show_base)
 		layout = &ui->draft;
@@ -928,10 +965,12 @@ void canvas_ui_draw(struct canvas_ui *ui, struct surface *s, const char *ram, co
 		wallpaper_clear(&ui->wallpaper);
 	if (!show_wallpaper || wallpaper_draw(&ui->wallpaper, choice, s))
 		panel(s, 0, 0, WIDTH, HEIGHT, 0, show_wallpaper || ui->mode == CANVAS_APPS ? 0x173239 : NIGHT);
-	panel(s, 0, 0, WIDTH, 85, 0, DARK);
-	writing(s, 54, 24, 470, 27, 1, WHITE,
-		ui->mode == CANVAS_REMINDERS ? "AIKernel   通知" : "AIKernel   超级画布");
-	if (ui->mode == CANVAS_DESKTOP) {
+	surface_desktop_bar(s);
+	surface_bar_clock(s);
+	if (ui->mode == CANVAS_DESKTOP || ui->mode == CANVAS_MANAGE || ui->mode == CANVAS_STATUS) {
+		bar_action(ui, s, 28, 115, "桌面 D", 'd', 0);
+		surface_bar_item(s, 157, 547, ui->current.title, 0);
+		bar_action(ui, s, 700, 118, "AI 操作台", 'a', 0);
 		char notices[50];
 
 		if (ui->reminders_total > 99)
@@ -940,32 +979,43 @@ void canvas_ui_draw(struct canvas_ui *ui, struct surface *s, const char *ram, co
 			snprintf(notices, sizeof(notices), "通知 N · %" PRId64, ui->reminders_total);
 		else
 			strcpy(notices, "通知  N");
-		button(ui, s, 373, 19, 189, notices, 'n', ui->reminders_total != 0);
-		button(ui, s, 578, 19, 200, "组件  G", 'g', 0);
-		button(ui, s, 794, 19, 200, "外观  W", 'w', 0);
+		bar_action(ui, s, 829, 113, "布置 E", 'e', ui->mode == CANVAS_MANAGE);
+		bar_action(ui, s, 948, 144, notices, 'n', ui->reminders_total != 0);
+		bar_action(ui, s, 1100, 113, "状态 Z", 'z', ui->mode == CANVAS_STATUS);
+		bar_action(ui, s, 1222, 101, "退出 Q", 'q', 0);
+	} else if (ui->mode != CANVAS_APPS && ui->mode != CANVAS_RENAME && ui->mode != CANVAS_TIMER_PANEL) {
+		bar_action(ui, s, 28, 115, "桌面 D", 'd', 0);
+		bar_action(ui, s, 1100, 113, "AI 操作台", 'a', 0);
+		bar_action(ui, s, 1222, 101, "退出 Q", 'q', 0);
 	}
 	if (ui->mode == CANVAS_APPS) {
 		draw_apps(ui, s);
 		return;
-	}
-	if (ui->mode != CANVAS_TIMER_PANEL) {
-		button(ui, s, 1010, 19, 243, "AI 操作台  A", ui->mode == CANVAS_RENAME ? 0 : 'a', 0);
-		button(ui, s, 1269, 19, 117, "退出  Q", ui->mode == CANVAS_RENAME ? 0 : 'q', 0);
 	}
 	switch (ui->mode) {
 	case CANVAS_DRAFT_TARGET:
 	case CANVAS_SWITCHER: draw_switcher(ui, s); break;
 	case CANVAS_REMINDERS: draw_reminders(ui, s); break;
 	case CANVAS_HISTORY: draw_history(ui, s); break;
+	case CANVAS_MANAGE:
+		draw_cards(ui, s, readings->ram, readings->disk);
+		desktop_dock(ui, s);
+		draw_manage(ui, s);
+		break;
+	case CANVAS_STATUS:
+		draw_cards(ui, s, readings->ram, readings->disk);
+		desktop_dock(ui, s);
+		draw_status(ui, s, readings);
+		break;
 	case CANVAS_TIMER_PANEL:
-		draw_cards(ui, s, ram, disk);
+		draw_cards(ui, s, readings->ram, readings->disk);
 		draw_timer_panel(ui, s);
 		break;
 	case CANVAS_FILES:
-		draw_cards(ui, s, ram, disk);
+		draw_cards(ui, s, readings->ram, readings->disk);
 		draw_file_window(ui, s);
 		break;
-	default: draw_cards(ui, s, ram, disk); break;
+	default: draw_cards(ui, s, readings->ram, readings->disk); break;
 	}
 	writing(s, 54, 831, ui->mode == CANVAS_DESKTOP && ui->pin_selected < ui->layout.count ? 1030 : 1332,
 		16, 1, WARN,
@@ -1552,6 +1602,14 @@ enum canvas_control canvas_ui_key(struct canvas_ui *ui, unsigned char key)
 		wallpaper_clear(&ui->wallpaper);
 		return CANVAS_BACK_AI;
 	}
+	if (ui->mode == CANVAS_MANAGE || ui->mode == CANVAS_STATUS) {
+		enum canvas_mode previous = ui->mode;
+
+		ui->mode = CANVAS_DESKTOP;
+		if (key == 27 || (previous == CANVAS_MANAGE && key == 'e') ||
+		    (previous == CANVAS_STATUS && key == 'z'))
+			return CANVAS_STAY;
+	}
 	if (key == 'd') {
 		canvas_ui_switcher(ui);
 		return CANVAS_STAY;
@@ -1620,7 +1678,13 @@ enum canvas_control canvas_ui_key(struct canvas_ui *ui, unsigned char key)
 			select_next_pin(ui);
 		else if (key == '\r' || key == '\n')
 			run_pin(ui, ui->pin_selected);
-		else if (key == 'u')
+		else if (key == 'e') {
+			ui->mode = CANVAS_MANAGE;
+			puts("Canvas arrangement opened.");
+		} else if (key == 'z') {
+			ui->mode = CANVAS_STATUS;
+			puts("Canvas status opened.");
+		} else if (key == 'u')
 			edit_shortcut(ui, ui->pin_selected, 1, 0, 0);
 		else if (key == 'r') {
 			clear_pins(ui);

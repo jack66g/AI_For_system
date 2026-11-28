@@ -12,10 +12,7 @@ static const struct {
 } templates[CANVAS_TEMPLATE_COUNT] = {
 	{ "出厂布局",
 	  "{\"columns\":12,\"items\":["
-	  "{\"id\":\"now\",\"type\":\"card\",\"rect\":[0,0,4,3],\"label\":\"本地时间\",\"style\":\"accent\",\"value\":{\"bind\":\"clock\"}},"
-	  "{\"id\":\"ram\",\"type\":\"card\",\"rect\":[4,0,4,3],\"label\":\"系统内存\",\"value\":{\"bind\":\"ram\"}},"
-	  "{\"id\":\"disk\",\"type\":\"card\",\"rect\":[8,0,4,3],\"label\":\"根分区余量\",\"value\":{\"bind\":\"disk\"}},"
-	  "{\"id\":\"files\",\"type\":\"app\",\"rect\":[0,4,2,2],\"label\":\"文件管理器\",\"value\":{\"app\":\"files\"}}]}" },
+	  "{\"id\":\"files\",\"type\":\"app\",\"rect\":[0,0,2,2],\"label\":\"文件管理器\",\"value\":{\"app\":\"files\"}}]}" },
 	{ "工作布局",
 	  "{\"columns\":12,\"items\":["
 	  "{\"id\":\"ram\",\"type\":\"card\",\"rect\":[0,0,7,3],\"label\":\"系统内存\",\"style\":\"accent\",\"value\":{\"bind\":\"ram\"}},"

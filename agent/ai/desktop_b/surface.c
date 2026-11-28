@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 #include <wchar.h>
 
@@ -185,4 +186,37 @@ int surface_publish(const struct surface *s, const char *path)
 		return 0;
 	unlink(temporary);
 	return -1;
+}
+
+void surface_desktop_bar(struct surface *s)
+{
+	int bottom = DESKTOP_BAR_HEIGHT * s->height / DESKTOP_HEIGHT;
+
+	box(s, 0, 0, s->width, bottom, 0, 0x20292e);
+	box(s, 0, bottom - 1, s->width, 1, 0, 0x3b474d);
+}
+
+void surface_bar_item(struct surface *s, int x, int width, const char *text, int state)
+{
+	int left = x * s->width / DESKTOP_WIDTH;
+	int right = (x + width) * s->width / DESKTOP_WIDTH;
+	int top = DESKTOP_BAR_Y * s->height / DESKTOP_HEIGHT;
+	int bottom = (DESKTOP_BAR_Y + DESKTOP_BAR_ITEM_HEIGHT) * s->height / DESKTOP_HEIGHT;
+	int pixels = (17 * s->width + DESKTOP_WIDTH / 2) / DESKTOP_WIDTH;
+
+	if (state > 0)
+		box(s, left, top, right - left, bottom - top, 6 * s->width / DESKTOP_WIDTH, 0xdcebe6);
+	label(s, (x + 11) * s->width / DESKTOP_WIDTH, 13 * s->height / DESKTOP_HEIGHT,
+	      (width - 22) * s->width / DESKTOP_WIDTH, pixels > 0 ? pixels : 1, 1,
+	      state > 0 ? 0x202e2b : state < 0 ? 0x82908f : 0xe6eeeb, text);
+}
+
+void surface_bar_clock(struct surface *s)
+{
+	char clock[16];
+	time_t now = time(NULL);
+	struct tm local;
+
+	if (localtime_r(&now, &local) && strftime(clock, sizeof(clock), "%H:%M", &local))
+		surface_bar_item(s, 1332, 85, clock, 0);
 }

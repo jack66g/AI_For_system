@@ -72,8 +72,13 @@ static int redraw(struct stage *v, const char *announcement)
 	v->workspace.due_reminders = v->canvases.reminders_total;
 	if (v->canvases.mode == CANVAS_HIDDEN)
 		workspace_draw(&v->workspace, s);
-	else
-		canvas_ui_draw(&v->canvases, s, v->workspace.ram, v->workspace.disk);
+	else {
+		const struct desktop_readings readings = {
+			v->workspace.cpu, v->workspace.ram, v->workspace.disk, v->workspace.load,
+		};
+
+		canvas_ui_draw(&v->canvases, s, &readings);
+	}
 	if (v->seat) {
 		if (fb_seat_present(v->seat, s)) {
 			perror("framebuffer draw");
@@ -654,7 +659,7 @@ static enum dsk_control keyboard(void *context, int command)
 {
 	struct stage *v = context;
 
-	if (!strchr("BCDGSNPRJKQVbcdgsnprjkqv12345678", command))
+	if (!strchr("BCDGSNPRJKQVZbcdgsnprjkqvz12345678", command))
 		return DSK_CONTROL_NONE;
 	return repaint(v, workspace_key(&v->workspace, command));
 }

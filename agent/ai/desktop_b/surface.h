@@ -7,6 +7,15 @@
 
 #include <stdint.h>
 
+enum {
+	DESKTOP_WIDTH = 1440, DESKTOP_HEIGHT = 900, DESKTOP_BAR_HEIGHT = 48,
+	DESKTOP_BAR_Y = 6, DESKTOP_BAR_ITEM_HEIGHT = 35,
+};
+
+struct desktop_readings {
+	const char *cpu, *ram, *disk, *load;
+};
+
 struct surface {
 	int width, height;
 	unsigned char *rgb;
@@ -21,6 +30,9 @@ void box(struct surface *s, int x, int y, int width, int height,
 	 int radius, uint32_t rgb);
 void label(struct surface *s, int x, int y, int width, int size,
 	   int lines, uint32_t color, const char *text);
+void surface_desktop_bar(struct surface *);
+void surface_bar_item(struct surface *, int x, int width, const char *text, int state);
+void surface_bar_clock(struct surface *);
 int surface_publish(const struct surface *s, const char *path);
 
 #endif

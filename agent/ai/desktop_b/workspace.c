@@ -14,13 +14,13 @@
 #include <wchar.h>
 
 enum {
-	PAPER = 0xf2efe8, PANEL = 0xfffdf7, INK = 0x1f302a, MUTED = 0x4f6259,
-	HEADER = 0x1a3029, LIGHT = 0xf2f7ef, FOCUS = 0xe1eee6, LINE = 0xdadfd3,
+	PAPER = 0xf1f2ef, PANEL = 0xfdfefa, INK = 0x1f302a, MUTED = 0x4f6259,
+	HEADER = 0x20292e, LIGHT = 0xf2f7ef, FOCUS = 0xe1eee6, LINE = 0xdadfd3,
 	TEAL = 0x145647, AMBER = 0x79501c, WARN = 0x944524, SOFT = 0xf7f4eb,
 };
 enum {
-	LEFT = 28, LEFT_W = 882, RIGHT = 928, RIGHT_W = 484, TOP = 188,
-	CONTENT_H = 673, INSET = 22, ROW_Y = 252, ROW_H = 69,
+	LEFT = 28, LEFT_W = 882, RIGHT = 928, RIGHT_W = 484, TOP = 151,
+	CONTENT_H = 710, INSET = 22, ROW_Y = 218, ROW_H = 60,
 };
 
 /* Layout uses a fixed aspect ratio. Rasterize at the device's fitted size. */
@@ -232,6 +232,14 @@ static void button(struct workspace *w, struct surface *s, int x, int y, int wid
 		target(w, x, y, width, BUTTON_HEIGHT, action, 0);
 }
 
+static void bar_action(struct workspace *w, struct surface *s, int x, int width,
+		       const char *text, enum workspace_action action, int state)
+{
+	surface_bar_item(s, x, width, text, state);
+	if (state >= 0)
+		target(w, x, DESKTOP_BAR_Y, width, DESKTOP_BAR_ITEM_HEIGHT, action, 0);
+}
+
 static void top_bar(struct workspace *w, struct surface *s)
 {
 	char notices[48];
@@ -245,19 +253,16 @@ static void top_bar(struct workspace *w, struct surface *s)
 		snprintf(notices, sizeof(notices), "通知 N · %" PRId64, unread);
 	else
 		strcpy(notices, "通知 N");
-	paint_box(s, 0, 0, FRAME_WIDTH, 80, 0, HEADER);
-	paint_box(s, LEFT, 17, 46, 46, 9, 0xc8e8bd);
-	paint_box(s, 47, 26, 8, 28, 3, HEADER);
-	paint_box(s, 37, 36, 28, 8, 3, HEADER);
-	paint_label(s, 87, 20, 240, 27, 1, LIGHT, "AIKernel");
-	paint_label(s, 231, 27, 142, 18, 1, 0xc4d4c8, "桌面一");
+	surface_desktop_bar(s);
 	if (w->canvases)
-		button(w, s, 700, 18, 142, "桌面  D", WORK_DESKTOP, 0);
-	button(w, s, 856, 18, 142, "会话 V", WORK_SESSIONS,
-	       w->session_count ? w->panel == WORKSPACE_SESSIONS : -1);
-	button(w, s, 1010, 18, 142, notices, WORK_NOTICES, w->panel == WORKSPACE_NOTICES || w->due_reminders > 0);
-	button(w, s, 1164, 18, 120, "设置 S", WORK_SETTINGS, w->panel == WORKSPACE_SETTINGS);
-	button(w, s, 1296, 18, 116, "退出 Q", WORK_QUIT, 0);
+		bar_action(w, s, 28, 111, "桌面 D", WORK_DESKTOP, 0);
+	bar_action(w, s, w->canvases ? 156 : 28, 119, "会话 V", WORK_SESSIONS,
+		   w->session_count ? w->panel == WORKSPACE_SESSIONS : -1);
+	bar_action(w, s, 837, 143, notices, WORK_NOTICES, w->panel == WORKSPACE_NOTICES || unread > 0);
+	bar_action(w, s, 986, 110, "状态 Z", WORK_STATUS, w->panel == WORKSPACE_STATUS);
+	bar_action(w, s, 1104, 107, "设置 S", WORK_SETTINGS, w->panel == WORKSPACE_SETTINGS);
+	bar_action(w, s, 1222, 101, "退出 Q", WORK_QUIT, 0);
+	surface_bar_clock(s);
 }
 
 static void task_counts(const struct task_row *tasks, size_t count,
@@ -271,7 +276,7 @@ static void task_counts(const struct task_row *tasks, size_t count,
 
 static void header(struct workspace *w, struct surface *s)
 {
-	char subtitle[288], counters[100];
+	char subtitle[152], counters[100];
 	size_t running = 0, waiting = 0;
 	const char *state = w->connected ? "观察连接在线" : "连接已断开";
 
@@ -281,8 +286,7 @@ static void header(struct workspace *w, struct surface *s)
 		state = "目标会话不可用，已保留原会话";
 	else if (w->feedback == WORK_TASK_MISSING)
 		state = "关联任务已离开近期窗口";
-	snprintf(subtitle, sizeof(subtitle), "%s  ·  %s  ·  %s", w->title, state,
-		 w->chat.source ? "对话预览" : "只读");
+	snprintf(subtitle, sizeof(subtitle), "%s  ·  %s", state, w->chat.source ? "可对话" : "只读");
 	task_counts(w->tasks, w->task_count, &running, &waiting);
 	for (size_t i = 0; i < w->session_count; ++i) {
 		const struct workspace_session *session = &w->sessions[i];
@@ -295,10 +299,10 @@ static void header(struct workspace *w, struct surface *s)
 			 w->session_count, running, waiting);
 	else
 		snprintf(counters, sizeof(counters), "近期 %zu 项已派发  %zu 项待审阅", running, waiting);
-	paint_label(s, LEFT, 99, 600, 34, 1, INK, "工作台");
-	paint_label(s, LEFT, 150, 894, 17, 1, MUTED, subtitle);
+	paint_label(s, LEFT, 67, 930, 29, 1, INK, w->title[0] ? w->title : "AI 会话");
+	paint_label(s, LEFT + 1, 112, 880, 17, 1, MUTED, subtitle);
 	if (w->tasks_ready && w->connected)
-		paint_label(s, RIGHT, 147, RIGHT_W - 12, 19, 1, TEAL, counters);
+		paint_label(s, 1035, 115, 377, 18, 1, TEAL, counters);
 }
 
 static void systems(const struct workspace *w, struct surface *s, int x, int y, int width)
@@ -325,7 +329,7 @@ static void memory(struct surface *s, int x, int y, int width)
 	paint_label(s, x, y + 41, width, 18, 1, MUTED, "本席位的授权读口待接入。");
 }
 
-static void rail(struct workspace *w, struct surface *s)
+static void status_panel(struct workspace *w, struct surface *s)
 {
 	const int x = RIGHT + INSET, width = RIGHT_W - 2 * INSET;
 
@@ -344,62 +348,80 @@ static void rail(struct workspace *w, struct surface *s)
 	paint_label(s, x, 737, width, 18, 1, w->connected ? TEAL : MUTED,
 	      w->chat.sending ? "对话回复中" :
 	      w->connected ? state_text(w->status) : "连接已断开");
-	paint_label(s, x, 771, width, 16, 2, MUTED, "任务和历史来自当前会话。");
+	button(w, s, x, 792, 163, "关闭状态 Z", WORK_STATUS, 0);
+}
+
+static int content_width(const struct workspace *w)
+{
+	return w->panel == WORKSPACE_STATUS || w->panel == WORKSPACE_SETTINGS ? LEFT_W : FRAME_WIDTH - 2 * LEFT;
+}
+
+static void conversation_preview(struct workspace *w, struct surface *s, int y, int width)
+{
+	if (!w->history_ready || w->history_stale || w->earlier || !w->message_count)
+		return;
+	size_t count = w->message_count > 2 ? 2 : w->message_count;
+	int line_top = y + 53;
+
+	paint_box(s, LEFT, y, width, 60 + (int)count * 62, 12, PANEL);
+	paint_label(s, LEFT + INSET, y + 13, 270, 23, 1, INK, "最近对话");
+	for (size_t i = 0; i < count; ++i) {
+		const struct message_row *message = &w->messages[w->message_count - count + i];
+		int top = line_top + (int)i * 62;
+		const char *text = message->assistant && !strncmp(message->body, CANVAS_DRAFT_FENCE,
+								    sizeof(CANVAS_DRAFT_FENCE) - 1) ?
+			"AI 生成了画布草稿" : message->body;
+
+		paint_box(s, LEFT + INSET, top, width - 2 * INSET, 1, 0, LINE);
+		paint_label(s, LEFT + INSET, top + 10, 50, 17, 1, TEAL, message->assistant ? "AI" : "你");
+		paint_label(s, LEFT + INSET + 62, top + 9, width - 127, 18, 2, INK, text);
+	}
+	target(w, LEFT, y, width, 60 + (int)count * 62, WORK_HISTORY, 0);
 }
 
 static void task_queue(struct workspace *w, struct surface *s)
 {
 	size_t pick = selected_index(w), end = w->task_start + TASK_PAGE;
-	int detail_y, action_y;
+	int detail_y, action_y, width = content_width(w);
+	int edge = LEFT + width - INSET;
 	char info[128];
 
 	if (end > w->task_count)
 		end = w->task_count;
 	detail_y = ROW_Y + (int)(end - w->task_start) * ROW_H;
 	action_y = detail_y + (w->task_count > TASK_PAGE ? 60 : 0);
-	action_y += pick < w->task_count ? 124 : 63;
-	paint_box(s, LEFT, TOP, LEFT_W, action_y + 64 - TOP, 12, PANEL);
-	paint_label(s, LEFT + INSET, 207, 240, 24, 1, INK, "会话与任务");
-	paint_label(s, 494, 215, 373, 16, 1, MUTED, "J / K 选择任务  ·  C 查看原会话");
+	action_y += end == w->task_start ? 56 : 16;
+	paint_box(s, LEFT, TOP, width, action_y + 64 - TOP, 12, PANEL);
+	paint_label(s, LEFT + INSET, 170, 240, 23, 1, INK, "任务");
+	paint_label(s, edge - 372, 177, 372, 16, 1, MUTED, "J / K 选择任务");
 	for (size_t i = w->task_start; i < end; ++i) {
 		const struct task_row *task = &w->tasks[i];
 		int y = ROW_Y + (int)(i - w->task_start) * ROW_H;
 		uint32_t tone = task_color(task->state);
 
 		if (i == pick) {
-			paint_box(s, LEFT + 1, y, LEFT_W - 2, ROW_H, 0, FOCUS);
+			paint_box(s, LEFT + 1, y, width - 2, ROW_H, 0, FOCUS);
 			paint_box(s, LEFT + 1, y, 4, ROW_H, 0, TEAL);
 		}
-		paint_box(s, LEFT + INSET, y, LEFT_W - 2 * INSET, 1, 0, LINE);
-		paint_box(s, LEFT + INSET + 2, y + 28, 9, 9, 4, tone);
-		paint_label(s, LEFT + INSET + 27, y + 16, 603, 22, 1, INK,
+		paint_box(s, LEFT + INSET, y, width - 2 * INSET, 1, 0, LINE);
+		paint_box(s, LEFT + INSET + 2, y + 25, 9, 9, 4, tone);
+		paint_label(s, LEFT + INSET + 27, y + 14, width - 239, 21, 1, INK,
 		      task->title[0] ? task->title : "未命名任务");
-		paint_label(s, 735, y + 19, 147, 19, 1, tone, state_text(task->state));
-		target(w, LEFT, y, LEFT_W, ROW_H, WORK_TASK, i);
+		paint_label(s, edge - 148, y + 17, 148, 18, 1, tone, state_text(task->state));
+		target(w, LEFT, y, width, ROW_H, WORK_TASK, i);
 	}
 	if (!w->task_count)
-		paint_label(s, LEFT + INSET, ROW_Y + 17, LEFT_W - 2 * INSET, 19, 1, MUTED,
+		paint_label(s, LEFT + INSET, ROW_Y + 17, width - 2 * INSET, 19, 1, MUTED,
 		      w->tasks_ready ? "本会话暂无任务" : "等待任务快照");
 	if (w->task_count > TASK_PAGE) {
 		snprintf(info, sizeof(info), "近期 %zu 项 · %zu–%zu", w->task_count, w->task_start + 1, end);
 		paint_label(s, LEFT + INSET, detail_y + 20, 500, 17, 1, MUTED, info);
-		button(w, s, 620, detail_y + 8, 120, "上一组", WORK_PREV, w->task_start ? 0 : -1);
-		button(w, s, 753, detail_y + 8, 120, "下一组", WORK_NEXT,
+		button(w, s, edge - 253, detail_y + 8, 120, "上一组", WORK_PREV, w->task_start ? 0 : -1);
+		button(w, s, edge - 120, detail_y + 8, 120, "下一组", WORK_NEXT,
 		       end < w->task_count ? 0 : -1);
-		detail_y += 60;
 	}
-	if (pick < w->task_count) {
-		const struct task_row *task = &w->tasks[pick];
-		int y = detail_y + 12;
-
-		paint_box(s, LEFT + INSET, y, LEFT_W - 2 * INSET, 1, 0, LINE);
-		paint_label(s, LEFT + INSET, y + 14, 600, 17, 1, MUTED, "选中任务");
-		paint_label(s, LEFT + INSET, y + 43, 791, 23, 1, INK,
-		      task->title[0] ? task->title : "未命名任务");
-		snprintf(info, sizeof(info), "状态  ·  %s", state_text(task->state));
-		paint_label(s, LEFT + INSET, y + 79, 770, 18, 1, task_color(task->state), info);
-	}
-	button(w, s, LEFT + INSET, action_y, 187, "查看原会话 C", WORK_HISTORY, 0);
+	button(w, s, LEFT + INSET, action_y, 187, "打开会话 C", WORK_HISTORY, 0);
+	conversation_preview(w, s, action_y + 80, width);
 }
 
 static int can_edit(const struct workspace *w)
@@ -443,18 +465,18 @@ static void candidates(struct workspace *w, struct surface *s)
 static void composer(struct workspace *w, struct surface *s)
 {
 	struct composer *chat = &w->chat;
-	int enabled = can_edit(w);
+	int enabled = can_edit(w), width = content_width(w) - 2 * INSET;
 	const char *placeholder = chat->composition.composing ? "选字后，按 Enter 发送" :
 		enabled ? (chat->canvas_design ? "描述你想要的画布，Enter 发送" : "输入消息，Enter 发送") :
 		"等待同一会话库的连接";
 	const char *notice = chat->notice;
 
 	if (chat->sending) {
-		paint_box(s, 50, 477, 838, 192, 8, FOCUS);
+		paint_box(s, 50, 477, width, 192, 8, FOCUS);
 		paint_label(s, 65, 488, 790, 19, 1, TEAL, "你  ·  本轮输入");
-		paint_label(s, 65, 516, 797, 17, 1, INK, chat->draft);
+		paint_label(s, 65, 516, width - 41, 17, 1, INK, chat->draft);
 		paint_label(s, 65, 546, 790, 19, 1, TEAL, "AI  ·  正在回复");
-		paint_label(s, 65, 577, 797, 19, 3, INK, chat->live[0] ? chat->live : "等待回复…");
+		paint_label(s, 65, 577, width - 41, 19, 3, INK, chat->live[0] ? chat->live : "等待回复…");
 	} else if (chat->full) {
 		notice = "草稿已达 4 KiB，请删减后发送。";
 	} else if (chat->editing && !notice[0]) {
@@ -466,26 +488,26 @@ static void composer(struct workspace *w, struct surface *s)
 		candidates(w, s);
 	else
 		paint_label(s, 51, 675, 820, 17, 1, MUTED, notice);
-	paint_box(s, 50, 707, 674, 66, 7, chat->editing ? FOCUS : SOFT);
+	paint_box(s, 50, 707, width - 164, 66, 7, chat->editing ? FOCUS : SOFT);
 	if (chat->editing)
 		paint_box(s, 51, 710, 3, 60, 0, TEAL);
-	paint_label(s, 63, 719, 648, 19, 2, chat->draft[0] ? INK : MUTED,
+	paint_label(s, 63, 719, width - 190, 19, 2, chat->draft[0] ? INK : MUTED,
 		    chat->sending ? "本轮输入已提交" : chat->draft[0] ? chat->draft : placeholder);
 	if (enabled)
-		target(w, 50, 707, 674, 66, WORK_EDIT, 0);
-	button(w, s, 744, 715, 141, chat->sending ? "停止 X" : "发送",
+		target(w, 50, 707, width - 164, 66, WORK_EDIT, 0);
+	button(w, s, 50 + width - 144, 715, 141, chat->sending ? "停止 X" : "发送",
 	       chat->sending ? WORK_STOP : WORK_SEND,
 	       chat->sending || (enabled && chat->length && !chat->full &&
 				 !chat->composition.composing) ? 1 : -1);
 	if (w->canvases)
-		button(w, s, 668, 790, 216, chat->canvas_design ? "设计画布 · 已启用" : "设计画布  B",
+		button(w, s, 50 + width - 220, 790, 216, chat->canvas_design ? "设计画布 · 已启用" : "设计画布  B",
 		       WORK_CANVAS_DESIGN, enabled ? chat->canvas_design : -1);
 	if (chat->ime != IME_ABSENT) {
 		const char *name = chat->ime == IME_STARTING ? "输入法加载中" :
 			chat->ime == IME_UNAVAILABLE ? "拼音不可用" :
 			chat->pinyin ? "中 · 拼音" : "英 · 切换拼音";
 
-		button(w, s, 480, 790, 176, name, WORK_IME,
+		button(w, s, 50 + width - 408, 790, 176, name, WORK_IME,
 		       chat->ime == IME_READY && enabled ? chat->pinyin : -1);
 	}
 }
@@ -493,33 +515,34 @@ static void composer(struct workspace *w, struct surface *s)
 static void history(struct workspace *w, struct surface *s)
 {
 	char count[72];
+	int width = content_width(w);
 	const char *draft = workspace_canvas_reply(w);
 	size_t begin = w->chat.sending && w->message_count > 2 ? w->message_count - 2 : 0;
 	int stride = w->chat.enabled ? 96 : 122;
 
-	paint_box(s, LEFT, TOP, LEFT_W, CONTENT_H, 12, PANEL);
-	paint_label(s, LEFT + INSET, 207, 249, 24, 1, INK, "会话记录");
+	paint_box(s, LEFT, TOP, width, CONTENT_H, 12, PANEL);
+	paint_label(s, LEFT + INSET, 169, 249, 23, 1, INK, "会话记录");
 	if (draft)
-		button(w, s, 427, 199, 232, "预览最新草稿  G", WORK_CANVAS_REVIEW, 1);
+		button(w, s, 427, 159, 232, "预览最新草稿  G", WORK_CANVAS_REVIEW, 1);
 	snprintf(count, sizeof(count), "%s · %zu 条", w->earlier ? "更早" : "最近", w->message_count);
 	if (w->history_ready && !w->history_stale)
-		paint_label(s, 698, 214, 180, 17, 1, MUTED, count);
-	paint_box(s, LEFT + INSET, 251, LEFT_W - 2 * INSET, 1, 0, LINE);
+		paint_label(s, LEFT + width - 209, 174, 180, 17, 1, MUTED, count);
+	paint_box(s, LEFT + INSET, 213, width - 2 * INSET, 1, 0, LINE);
 	if (w->history_unavailable)
-		paint_label(s, LEFT + INSET, 279, 777, 18, 1, MUTED, "当前服务未启用历史分页。");
+		paint_label(s, LEFT + INSET, 238, 777, 18, 1, MUTED, "当前服务未启用历史分页。");
 	else if (w->history_stale)
-		paint_label(s, LEFT + INSET, 279, 777, 18, 1, MUTED, "历史已经变化，按 R 刷新。");
+		paint_label(s, LEFT + INSET, 238, 777, 18, 1, MUTED, "历史已经变化，按 R 刷新。");
 	else if (!w->history_ready || !w->message_count)
-		paint_label(s, LEFT + INSET, 279, 777, 18, 1, MUTED,
+		paint_label(s, LEFT + INSET, 238, 777, 18, 1, MUTED,
 		      w->history_ready ? "此会话暂无可见消息。" : "正在读取会话历史。");
 
 	for (size_t i = begin; i < w->message_count; ++i) {
 		const struct message_row *row = &w->messages[i];
-		int y = 267 + (int)(i - begin) * stride;
+		int y = 227 + (int)(i - begin) * stride;
 
-		paint_box(s, LEFT + INSET, y, LEFT_W - 2 * INSET, stride - 8, 8, row->assistant ? SOFT : FOCUS);
+		paint_box(s, LEFT + INSET, y, width - 2 * INSET, stride - 8, 8, row->assistant ? SOFT : FOCUS);
 		paint_label(s, LEFT + INSET + 12, y + 13, 46, 18, 1, TEAL, row->assistant ? "AI" : "你");
-		paint_label(s, LEFT + INSET + 62, y + 13, 758, 22, w->chat.enabled ? 2 : 3, INK,
+		paint_label(s, LEFT + INSET + 62, y + 13, width - 125, 21, w->chat.enabled ? 2 : 3, INK,
 			    row->body == draft ? "AI 生成了画布布局草稿" : row->body[0] ? row->body : "无正文");
 	}
 	if (w->chat.enabled)
@@ -537,8 +560,8 @@ static void notices(struct workspace *w, struct surface *s)
 	int bottom = ROW_Y + (w->activity_count ? (int)w->activity_count * ROW_H : 59);
 
 	paint_box(s, LEFT, TOP, LEFT_W, bottom + 77 - TOP, 12, PANEL);
-	paint_label(s, LEFT + INSET, 207, 180, 24, 1, INK, "通知");
-	paint_label(s, 183, 215, 470, 17, 1, MUTED, "近期任务状态变更 · 数字键定位");
+	paint_label(s, LEFT + INSET, 169, 180, 23, 1, INK, "通知");
+	paint_label(s, 183, 177, 470, 17, 1, MUTED, "近期任务状态变更 · 数字键定位");
 	if (w->canvases) {
 		char reminders[72];
 
@@ -548,7 +571,7 @@ static void notices(struct workspace *w, struct surface *s)
 			snprintf(reminders, sizeof(reminders), "定时提醒  M · %" PRId64, w->due_reminders);
 		else
 			strcpy(reminders, "定时提醒  M");
-		button(w, s, 660, 200, 224, reminders, WORK_REMINDERS, w->due_reminders != 0);
+		button(w, s, 660, 159, 224, reminders, WORK_REMINDERS, w->due_reminders != 0);
 	}
 	if (!w->activity_count)
 		paint_label(s, LEFT + INSET, ROW_Y + 17, 755, 20, 1, MUTED, "还没有收到任务变更。");
@@ -573,8 +596,8 @@ static void sessions(struct workspace *w, struct surface *s)
 	int bottom = ROW_Y + (int)w->session_count * SESSION_ROW;
 
 	paint_box(s, LEFT, TOP, LEFT_W, bottom + 77 - TOP, 12, PANEL);
-	paint_label(s, LEFT + INSET, 207, 270, 24, 1, INK, "会话总览");
-	paint_label(s, 485, 215, 380, 17, 1, MUTED,
+	paint_label(s, LEFT + INSET, 169, 270, 23, 1, INK, "会话总览");
+	paint_label(s, 485, 177, 380, 17, 1, MUTED,
 		    w->overview_truncated ? "最近 8 个会话 · 数字键打开" : "数字键 1–8 打开会话");
 	for (size_t i = 0; i < w->session_count; ++i) {
 		const struct workspace_session *row = &w->sessions[i];
@@ -678,7 +701,8 @@ static void settings(struct workspace *w, struct surface *s)
 	systems(w, s, x, 443, width);
 	paint_box(s, x, 633, width, 1, 0, LINE);
 	memory(s, x, 650, width);
-	button(w, s, x, 790, 190, "返回状态 S", WORK_SETTINGS, 0);
+	paint_label(s, x, 750, width, 16, 1, MUTED, "AIKernel · 图形桌面");
+	button(w, s, x, 790, 190, "关闭设置 S", WORK_SETTINGS, 0);
 }
 
 void workspace_draw(struct workspace *w, struct surface *s)
@@ -704,8 +728,8 @@ void workspace_draw(struct workspace *w, struct surface *s)
 		task_queue(w, s);
 	if (w->panel == WORKSPACE_SETTINGS)
 		settings(w, s);
-	else
-		rail(w, s);
+	else if (w->panel == WORKSPACE_STATUS)
+		status_panel(w, s);
 }
 
 static enum dsk_control switch_session(struct workspace *w, const char *sid,
@@ -781,6 +805,11 @@ static enum dsk_control apply(struct workspace *w, enum workspace_action action,
 	case WORK_STOP:
 		if (w->chat.sending)
 			return DSK_CONTROL_STOP;
+		break;
+	case WORK_STATUS:
+		w->panel = w->panel == WORKSPACE_STATUS ? WORKSPACE_MAIN : WORKSPACE_STATUS;
+		if (w->panel == WORKSPACE_STATUS)
+			workspace_sample(w);
 		break;
 	case WORK_SETTINGS:
 		w->panel = w->panel == WORKSPACE_SETTINGS ? WORKSPACE_MAIN : WORKSPACE_SETTINGS;
@@ -917,6 +946,7 @@ enum dsk_control workspace_key(struct workspace *w, int command)
 	case 'v': return apply(w, WORK_SESSIONS, 0);
 	case 'c': return apply(w, WORK_HISTORY, 0);
 	case 's': return apply(w, WORK_SETTINGS, 0);
+	case 'z': return apply(w, WORK_STATUS, 0);
 	case 'n': return apply(w, WORK_NOTICES, 0);
 	case 'm': return apply(w, WORK_REMINDERS, 0);
 	case 'p': return apply(w, WORK_OLDER, 0);
@@ -1045,6 +1075,8 @@ enum dsk_control workspace_input(struct workspace *w, unsigned char value)
 			chat->escape = 1;
 		return model_input(w, value);
 	}
+	if (value == 27 && w->panel == WORKSPACE_STATUS)
+		return apply(w, WORK_STATUS, 0);
 	if (value == 27 && w->panel == WORKSPACE_SETTINGS)
 		return apply(w, WORK_SETTINGS, 0);
 	if (value == 27) {
