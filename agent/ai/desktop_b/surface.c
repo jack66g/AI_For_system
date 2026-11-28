@@ -2,6 +2,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "surface.h"
 
+#include <inttypes.h>
 #include <limits.h>
 #include <png.h>
 #include <stdio.h>
@@ -288,6 +289,16 @@ void surface_bar_item(struct surface *s, int x, int width, const char *text, int
 	label(s, (x + 11) * s->width / DESKTOP_WIDTH, 13 * s->height / DESKTOP_HEIGHT,
 	      (width - 22) * s->width / DESKTOP_WIDTH, pixels > 0 ? pixels : 1, 1,
 	      state > 0 ? 0x202e2b : state < 0 ? 0x82908f : 0xe6eeeb, text);
+}
+
+void surface_notice_label(char text[48], int64_t count)
+{
+	if (count > 99)
+		snprintf(text, 48, "通知 · 99+");
+	else if (count)
+		snprintf(text, 48, "通知 · %" PRId64, count);
+	else
+		snprintf(text, 48, "通知");
 }
 
 void surface_bar_clock(struct surface *s)

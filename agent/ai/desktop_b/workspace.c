@@ -44,7 +44,7 @@ static void paint_label(struct surface *s, int x, int y, int width, int size,
 	      width * s->width / FRAME_WIDTH, pixels > 0 ? pixels : 1, lines, color, value);
 }
 
-static const char *state_text(const char *state)
+const char *workspace_state_text(const char *state)
 {
 	if (!strcmp(state, "active")) return "空闲";
 	if (!strcmp(state, "running")) return "运行中";
@@ -114,7 +114,7 @@ void workspace_record(struct workspace *w, const char *sid, const char *title,
 	memmove(w->activity + 1, w->activity, slot * sizeof(*w->activity));
 	memmove(w->unread + 1, w->unread, slot * sizeof(*w->unread));
 	w->activity[0] = incoming;
-	w->unread[0] = w->panel != WORKSPACE_NOTICES;
+	w->unread[0] = 1;
 }
 
 static int read_cpu(unsigned long long *ticks, unsigned long long *idle)
@@ -240,25 +240,17 @@ static void bar_action(struct workspace *w, struct surface *s, int x, int width,
 		target(w, x, DESKTOP_BAR_Y, width, DESKTOP_BAR_ITEM_HEIGHT, action, 0);
 }
 
-static void top_bar(struct workspace *w, struct surface *s)
+static void top_bar(struct workspace *w, struct surface *s, int64_t count, int notices_open)
 {
 	char notices[48];
-	int64_t unread = w->due_reminders;
 
-	for (size_t i = 0; i < w->activity_count; ++i)
-		unread += w->unread[i];
-	if (unread > 99)
-		strcpy(notices, "通知 N · 99+");
-	else if (unread)
-		snprintf(notices, sizeof(notices), "通知 N · %" PRId64, unread);
-	else
-		strcpy(notices, "通知 N");
+	surface_notice_label(notices, count);
 	surface_desktop_bar(s);
 	if (w->canvases)
 		bar_action(w, s, 28, 111, "桌面 D", WORK_DESKTOP, 0);
 	bar_action(w, s, w->canvases ? 156 : 28, 119, "会话 V", WORK_SESSIONS,
 		   w->session_count ? w->panel == WORKSPACE_SESSIONS : -1);
-	bar_action(w, s, 837, 143, notices, WORK_NOTICES, w->panel == WORKSPACE_NOTICES || unread > 0);
+	bar_action(w, s, 837, 143, notices, WORK_NOTICES, notices_open || count > 0);
 	bar_action(w, s, 986, 110, "状态 Z", WORK_STATUS, w->panel == WORKSPACE_STATUS);
 	bar_action(w, s, 1104, 107, "设置 S", WORK_SETTINGS, w->panel == WORKSPACE_SETTINGS);
 	bar_action(w, s, 1222, 101, "退出 Q", WORK_QUIT, 0);
@@ -347,7 +339,7 @@ static void status_panel(struct workspace *w, struct surface *s)
 	paint_label(s, x, 695, width, 23, 1, INK, "会话状态");
 	paint_label(s, x, 737, width, 18, 1, w->connected ? TEAL : MUTED,
 	      w->chat.sending ? "对话回复中" :
-	      w->connected ? state_text(w->status) : "连接已断开");
+	      w->connected ? workspace_state_text(w->status) : "连接已断开");
 	button(w, s, x, 792, 163, "关闭状态 Z", WORK_STATUS, 0);
 }
 
@@ -407,7 +399,7 @@ static void task_queue(struct workspace *w, struct surface *s)
 		paint_box(s, LEFT + INSET + 2, y + 25, 9, 9, 4, tone);
 		paint_label(s, LEFT + INSET + 27, y + 14, width - 239, 21, 1, INK,
 		      task->title[0] ? task->title : "未命名任务");
-		paint_label(s, edge - 148, y + 17, 148, 18, 1, tone, state_text(task->state));
+		paint_label(s, edge - 148, y + 17, 148, 18, 1, tone, workspace_state_text(task->state));
 		target(w, LEFT, y, width, ROW_H, WORK_TASK, i);
 	}
 	if (!w->task_count)
@@ -555,41 +547,6 @@ static void history(struct workspace *w, struct surface *s)
 		paint_label(s, 701, w->chat.enabled && w->canvases ? 870 : 800, 175, 16, 1, MUTED, "长消息显示预览");
 }
 
-static void notices(struct workspace *w, struct surface *s)
-{
-	int bottom = ROW_Y + (w->activity_count ? (int)w->activity_count * ROW_H : 59);
-
-	paint_box(s, LEFT, TOP, LEFT_W, bottom + 77 - TOP, 12, PANEL);
-	paint_label(s, LEFT + INSET, 169, 180, 23, 1, INK, "通知");
-	paint_label(s, 183, 177, 470, 17, 1, MUTED, "近期任务状态变更 · 数字键定位");
-	if (w->canvases) {
-		char reminders[72];
-
-		if (w->due_reminders > 99)
-			strcpy(reminders, "定时提醒  M · 99+");
-		else if (w->due_reminders)
-			snprintf(reminders, sizeof(reminders), "定时提醒  M · %" PRId64, w->due_reminders);
-		else
-			strcpy(reminders, "定时提醒  M");
-		button(w, s, 660, 159, 224, reminders, WORK_REMINDERS, w->due_reminders != 0);
-	}
-	if (!w->activity_count)
-		paint_label(s, LEFT + INSET, ROW_Y + 17, 755, 20, 1, MUTED, "还没有收到任务变更。");
-	for (size_t i = 0; i < w->activity_count; ++i) {
-		const struct workspace_activity *activity = &w->activity[i];
-		const struct task_row *row = &activity->task;
-		int y = ROW_Y + (int)i * ROW_H;
-
-		paint_box(s, LEFT + INSET, y, LEFT_W - 2 * INSET, 1, 0, LINE);
-		paint_label(s, LEFT + INSET, y + 8, 654, 21, 1, INK,
-			    row->title[0] ? row->title : "未命名任务");
-		paint_label(s, LEFT + INSET, y + 38, 654, 16, 1, MUTED, activity->session_title);
-		paint_label(s, 735, y + 19, 143, 18, 1, task_color(row->state), state_text(row->state));
-		target(w, LEFT, y, LEFT_W, ROW_H, WORK_ACTIVITY, i);
-	}
-	button(w, s, LEFT + INSET, bottom + 13, 153, "回到工作台 N", WORK_NOTICES, 0);
-}
-
 static void sessions(struct workspace *w, struct surface *s)
 {
 	enum { SESSION_ROW = 60 };
@@ -608,7 +565,7 @@ static void sessions(struct workspace *w, struct surface *s)
 
 		task_counts(row->tasks, row->task_count, &running, &waiting);
 		snprintf(state, sizeof(state), "%s  ·  %zu 派发  %zu 待审%s",
-			 current ? "当前" : state_text(row->status), running, waiting,
+			 current ? "当前" : workspace_state_text(row->status), running, waiting,
 			 row->truncated ? "  · 近期" : "");
 		if (current)
 			paint_box(s, LEFT + 1, y, LEFT_W - 2, SESSION_ROW, 0, FOCUS);
@@ -705,7 +662,7 @@ static void settings(struct workspace *w, struct surface *s)
 	button(w, s, x, 790, 190, "关闭设置 S", WORK_SETTINGS, 0);
 }
 
-void workspace_draw(struct workspace *w, struct surface *s)
+void workspace_draw(struct workspace *w, struct surface *s, int64_t notice_count, int notices_open)
 {
 	size_t selected;
 
@@ -716,11 +673,9 @@ void workspace_draw(struct workspace *w, struct surface *s)
 		w->task_start = selected / TASK_PAGE * TASK_PAGE;
 	w->target_count = 0;
 	paint_box(s, 0, 0, FRAME_WIDTH, FRAME_HEIGHT, 0, PAPER);
-	top_bar(w, s);
+	top_bar(w, s, notice_count, notices_open);
 	header(w, s);
-	if (w->panel == WORKSPACE_NOTICES)
-		notices(w, s);
-	else if (w->panel == WORKSPACE_SESSIONS)
+	if (w->panel == WORKSPACE_SESSIONS)
 		sessions(w, s);
 	else if (w->history_open)
 		history(w, s);
@@ -762,9 +717,16 @@ static enum dsk_control switch_session(struct workspace *w, const char *sid,
 	return DSK_CONTROL_SWITCH;
 }
 
+enum dsk_control workspace_open_activity(struct workspace *w, size_t index)
+{
+	w->chat.editing = 0;
+	return switch_session(w, w->activity[index].sid, w->activity[index].task.id);
+}
+
 static enum dsk_control apply(struct workspace *w, enum workspace_action action, size_t index)
 {
-	if (action != WORK_EDIT && action != WORK_SEND && action != WORK_IME && action != WORK_CANDIDATE)
+	if (action != WORK_EDIT && action != WORK_SEND && action != WORK_IME &&
+	    action != WORK_CANDIDATE && action != WORK_NOTICES)
 		w->chat.editing = 0;
 	switch (action) {
 	case WORK_EDIT:
@@ -862,14 +824,8 @@ static enum dsk_control apply(struct workspace *w, enum workspace_action action,
 		if (w->model.phase != MODEL_APPLYING)
 			return DSK_CONTROL_MODEL_CANCEL;
 		break;
-	case WORK_REMINDERS:
-		if (w->canvases && w->panel == WORKSPACE_NOTICES)
-			return DSK_CONTROL_REMINDERS;
-		break;
 	case WORK_NOTICES:
-		w->panel = w->panel == WORKSPACE_NOTICES ? WORKSPACE_MAIN : WORKSPACE_NOTICES;
-		memset(w->unread, 0, sizeof(w->unread));
-		break;
+		return DSK_CONTROL_NOTICES;
 	case WORK_QUIT:
 		return DSK_CONTROL_QUIT;
 	case WORK_HISTORY:
@@ -894,10 +850,6 @@ static enum dsk_control apply(struct workspace *w, enum workspace_action action,
 		break;
 	case WORK_PREV:
 		seek_task(w, w->task_start ? w->task_start - TASK_PAGE : 0);
-		break;
-	case WORK_ACTIVITY:
-		if (index < w->activity_count)
-			return switch_session(w, w->activity[index].sid, w->activity[index].task.id);
 		break;
 	case WORK_SESSIONS:
 		if (w->session_count)
@@ -931,8 +883,6 @@ enum dsk_control workspace_key(struct workspace *w, int command)
 	if (command >= '1' && command <= '8') {
 		size_t index = (size_t)(command - '1');
 
-		if (w->panel == WORKSPACE_NOTICES)
-			return apply(w, WORK_ACTIVITY, index);
 		if (w->panel == WORKSPACE_SESSIONS)
 			return apply(w, WORK_SESSION, index);
 	}
@@ -948,7 +898,6 @@ enum dsk_control workspace_key(struct workspace *w, int command)
 	case 's': return apply(w, WORK_SETTINGS, 0);
 	case 'z': return apply(w, WORK_STATUS, 0);
 	case 'n': return apply(w, WORK_NOTICES, 0);
-	case 'm': return apply(w, WORK_REMINDERS, 0);
 	case 'p': return apply(w, WORK_OLDER, 0);
 	case 'r': return apply(w, WORK_REFRESH, 0);
 	case 'q': return DSK_CONTROL_QUIT;

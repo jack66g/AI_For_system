@@ -251,7 +251,7 @@ static void start_history(struct canvas_ui *ui, int64_t offset)
 	ui->selected = 0;
 }
 
-void canvas_ui_refresh_reminders(struct canvas_ui *ui)
+void canvas_ui_refresh_reminders(struct canvas_ui *ui, int show_list)
 {
 	int64_t now = (int64_t)time(NULL);
 
@@ -263,7 +263,7 @@ void canvas_ui_refresh_reminders(struct canvas_ui *ui)
 		ui->reminders_total = 0;
 		return;
 	}
-	if (ui->mode != CANVAS_REMINDERS || !ui->reminders_total)
+	if (!show_list || !ui->reminders_total)
 		return;
 	if (ui->reminders_offset >= ui->reminders_total)
 		ui->reminders_offset = (ui->reminders_total - 1) / CANVAS_PAGE * CANVAS_PAGE;
@@ -273,14 +273,12 @@ void canvas_ui_refresh_reminders(struct canvas_ui *ui)
 		ui->reminders_count = 0;
 }
 
-void canvas_ui_reminders(struct canvas_ui *ui)
+void canvas_ui_hide(struct canvas_ui *ui)
 {
-	ui->reminders_back = ui->mode;
-	ui->mode = CANVAS_REMINDERS;
-	ui->reminders_offset = 0;
-	ui->app_notice[0] = 0;
-	ui->result = CANVAS_OK;
-	puts("Canvas reminder inbox opened.");
+	if (ui->mode == CANVAS_FILES)
+		file_browser_close(&ui->files);
+	ui->mode = CANVAS_HIDDEN;
+	wallpaper_clear(&ui->wallpaper);
 }
 
 static void adopt_canvas(struct canvas_ui *ui, const struct canvas_summary *row, const struct canvas_layout *layout)
@@ -653,42 +651,6 @@ static void draw_switcher(struct canvas_ui *ui, struct surface *s)
 	button(ui, s, 527, 756, 152, "上一页  P", ui->list_offset ? 'p' : 0, 0);
 	button(ui, s, 694, 756, 152, "下一页  ]", ui->more ? ']' : 0, 0);
 	button(ui, s, 861, 756, 201, "最近画布  R", 'r', 0);
-}
-
-static void draw_reminders(struct canvas_ui *ui, struct surface *s)
-{
-	char line[128];
-
-	writing(s, 54, 119, 720, 34, 1, WHITE, "定时提醒");
-	if (ui->reminders_result == CANVAS_OK) {
-		snprintf(line, sizeof(line), "%" PRId64 " 条待处理", ui->reminders_total);
-		writing(s, 1040, 131, 330, 22, 1, SUBTLE, line);
-	}
-	if (ui->reminders_result != CANVAS_OK || !ui->reminders_count) {
-		panel(s, 54, 200, 1332, 86, 10, PANEL);
-		writing(s, 79, 227, 1210, 22, 1, INK,
-			ui->reminders_result != CANVAS_OK ? "暂时无法读取定时提醒。" : "没有到期提醒。");
-	}
-	for (size_t i = 0; i < ui->reminders_count; ++i) {
-		const struct canvas_reminder *row = &ui->reminders[i];
-		int y = 195 + (int)i * 82;
-
-		panel(s, 54, y, 1332, 70, 10, PANEL);
-		panel(s, 72, y + 14, 42, 42, 7, WARN);
-		snprintf(line, sizeof(line), "%zu", i + 1);
-		writing(s, 87, y + 24, 20, 20, 1, INK, line);
-		writing(s, 133, y + 19, 819, 25, 1, INK, row->title);
-		format_time(line, sizeof(line), (time_t)row->deadline, "%m-%d %H:%M");
-		writing(s, 1005, y + 24, 173, 19, 1, MUTE, line);
-		writing(s, 1200, y + 24, 166, 19, 1, INK, "打开画布");
-		hot(ui, 54, y, 1332, 70, '1' + (int)i);
-	}
-	if (ui->reminders_count && ui->reminders_offset)
-		button(ui, s, 54, 756, 166, "上一页  P", 'p', 0);
-	if (ui->reminders_offset + (int64_t)ui->reminders_count < ui->reminders_total)
-		button(ui, s, 240, 756, 166, "下一页  ]", ']', 0);
-	button(ui, s, 1036, 756, 350,
-	       ui->reminders_back == CANVAS_HIDDEN ? "返回 AI 通知  Esc" : "返回当前画布  Esc", 27, 0);
 }
 
 static void draw_history(struct canvas_ui *ui, struct surface *s)
@@ -1106,7 +1068,8 @@ static void draw_timer_panel(struct canvas_ui *ui, struct surface *s)
 	writing(s, 420, 673, 595, 16, 1, MUTE, "当前画布打开时显示到期提示。");
 }
 
-void canvas_ui_draw(struct canvas_ui *ui, struct surface *s, const struct desktop_readings *readings)
+void canvas_ui_draw(struct canvas_ui *ui, struct surface *s, const struct desktop_readings *readings,
+		    int64_t notice_count, int notices_open)
 {
 	ui->hit_count = 0;
 	const struct canvas_layout *layout = &ui->layout;
@@ -1131,14 +1094,9 @@ void canvas_ui_draw(struct canvas_ui *ui, struct surface *s, const struct deskto
 		bar_action(ui, s, 700, 118, "AI 操作台", 'a', 0);
 		char notices[50];
 
-		if (ui->reminders_total > 99)
-			strcpy(notices, "通知 N · 99+");
-		else if (ui->reminders_total)
-			snprintf(notices, sizeof(notices), "通知 N · %" PRId64, ui->reminders_total);
-		else
-			strcpy(notices, "通知  N");
+		surface_notice_label(notices, notice_count);
 		bar_action(ui, s, 829, 113, "布置 E", 'e', ui->mode == CANVAS_MANAGE);
-		bar_action(ui, s, 948, 144, notices, 'n', ui->reminders_total != 0);
+		bar_action(ui, s, 948, 144, notices, 'n', notices_open || notice_count > 0);
 		bar_action(ui, s, 1100, 113, "状态 Z", 'z', ui->mode == CANVAS_STATUS);
 		bar_action(ui, s, 1222, 101, "退出 Q", 'q', 0);
 	} else if (ui->mode != CANVAS_APPS && ui->mode != CANVAS_RENAME && ui->mode != CANVAS_TIMER_PANEL) {
@@ -1153,7 +1111,6 @@ void canvas_ui_draw(struct canvas_ui *ui, struct surface *s, const struct deskto
 	switch (ui->mode) {
 	case CANVAS_DRAFT_TARGET: draw_switcher(ui, s); break;
 	case CANVAS_SWITCHER: draw_overview(ui, s); break;
-	case CANVAS_REMINDERS: draw_reminders(ui, s); break;
 	case CANVAS_HISTORY: draw_history(ui, s); break;
 	case CANVAS_MANAGE:
 		draw_cards(ui, s, readings->ram, readings->disk);
@@ -1365,24 +1322,25 @@ static void open_timer_panel(struct canvas_ui *ui)
 	puts("Canvas timer panel opened.");
 }
 
-static void visit_reminder(struct canvas_ui *ui, size_t index)
+enum canvas_result canvas_ui_visit_reminder(struct canvas_ui *ui, size_t index)
 {
 	struct canvas_summary row;
 	struct canvas_layout layout;
 
 	if (index >= ui->reminders_count)
-		return;
+		return CANVAS_MISSING;
 	enum canvas_result rc = canvas_reminder_open(ui->store, &ui->reminders[index], &row, &layout);
 
 	if (rc != CANVAS_OK) {
-		strcpy(ui->app_notice, rc == CANVAS_STALE || rc == CANVAS_MISSING ?
-		       "这个提醒已更新。请查看最新列表。" : "暂时打不开这张画布。");
 		puts("Canvas reminder changed before opening.");
-		return;
+		return rc;
 	}
+	if (ui->mode == CANVAS_FILES)
+		file_browser_close(&ui->files);
 	adopt_canvas(ui, &row, &layout);
 	open_timer_panel(ui);
 	puts("Canvas reminder destination opened.");
+	return CANVAS_OK;
 }
 
 static void preview_timer_card(struct canvas_ui *ui, int remove)
@@ -1762,10 +1720,12 @@ enum canvas_control canvas_ui_key(struct canvas_ui *ui, unsigned char key)
 		return CANVAS_STAY;
 	}
 	if (key == 'a' || (key == 27 && ui->mode == CANVAS_DRAFT_TARGET)) {
-		ui->mode = CANVAS_HIDDEN;
-		wallpaper_clear(&ui->wallpaper);
+		canvas_ui_hide(ui);
 		return CANVAS_BACK_AI;
 	}
+	if (key == 'n' && (ui->mode == CANVAS_DESKTOP ||
+			   ui->mode == CANVAS_MANAGE || ui->mode == CANVAS_STATUS))
+		return CANVAS_OPEN_NOTICES;
 	if (ui->mode == CANVAS_MANAGE || ui->mode == CANVAS_STATUS) {
 		enum canvas_mode previous = ui->mode;
 
@@ -1832,9 +1792,7 @@ enum canvas_control canvas_ui_key(struct canvas_ui *ui, unsigned char key)
 			navigation(ui, key);
 		break;
 	case CANVAS_DESKTOP:
-		if (key == 'n')
-			canvas_ui_reminders(ui);
-		else if (key == 'f')
+		if (key == 'f')
 			open_files(ui);
 		else if (key == 'm')
 			open_apps(ui);
@@ -1871,21 +1829,6 @@ enum canvas_control canvas_ui_key(struct canvas_ui *ui, unsigned char key)
 			ui->name_len = strlen(ui->name);
 			ui->name_overflow = 0;
 			ui->result = CANVAS_OK;
-		}
-		break;
-	case CANVAS_REMINDERS:
-		if (key == 27 || key == 'n') {
-			ui->mode = ui->reminders_back;
-			ui->app_notice[0] = 0;
-			puts("Canvas reminder inbox closed.");
-		} else if (key >= '1' && key < '1' + CANVAS_PAGE) {
-			visit_reminder(ui, (size_t)(key - '1'));
-		} else if (key == 'p' && ui->reminders_offset) {
-			ui->reminders_offset -= CANVAS_PAGE;
-			ui->app_notice[0] = 0;
-		} else if (key == ']' && ui->reminders_offset + (int64_t)ui->reminders_count < ui->reminders_total) {
-			ui->reminders_offset += CANVAS_PAGE;
-			ui->app_notice[0] = 0;
 		}
 		break;
 	case CANVAS_APPEARANCE:

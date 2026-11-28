@@ -36,16 +36,16 @@ struct workspace_activity {
 };
 
 enum workspace_panel {
-	WORKSPACE_MAIN, WORKSPACE_SETTINGS, WORKSPACE_NOTICES, WORKSPACE_SESSIONS, WORKSPACE_STATUS,
+	WORKSPACE_MAIN, WORKSPACE_SETTINGS, WORKSPACE_SESSIONS, WORKSPACE_STATUS,
 };
 enum workspace_feedback { WORK_FEEDBACK_NONE, WORK_SWITCH_FAILED, WORK_TASK_MISSING };
 
 enum workspace_action {
 	WORK_SETTINGS, WORK_NOTICES, WORK_QUIT, WORK_HISTORY, WORK_OLDER,
-	WORK_REFRESH, WORK_TASK, WORK_NEXT, WORK_PREV, WORK_ACTIVITY,
+	WORK_REFRESH, WORK_TASK, WORK_NEXT, WORK_PREV,
 	WORK_SESSIONS, WORK_SESSION, WORK_EDIT, WORK_SEND, WORK_STOP, WORK_IME, WORK_CANDIDATE,
 	WORK_MODEL_EDIT, WORK_MODEL_FIELD, WORK_MODEL_PROTOCOL, WORK_MODEL_TEST, WORK_MODEL_APPLY, WORK_MODEL_CANCEL, WORK_DESKTOP,
-	WORK_CANVAS_DESIGN, WORK_CANVAS_REVIEW, WORK_REMINDERS, WORK_STATUS,
+	WORK_CANVAS_DESIGN, WORK_CANVAS_REVIEW, WORK_STATUS,
 };
 
 struct workspace_target {
@@ -92,7 +92,6 @@ struct workspace {
 	int overview_truncated;
 	enum workspace_feedback feedback;
 	int canvases;
-	int64_t due_reminders;
 	int connected, tasks_ready, history_ready, history_stale, history_unavailable;
 	int earlier, more, excerpt, history_open;
 	int unread[ACTIVITY_WINDOW];
@@ -104,7 +103,9 @@ struct workspace {
 	size_t target_count;
 };
 
-void workspace_draw(struct workspace *w, struct surface *s);
+void workspace_draw(struct workspace *w, struct surface *s, int64_t notice_count, int notices_open);
+const char *workspace_state_text(const char *state);
+enum dsk_control workspace_open_activity(struct workspace *w, size_t index);
 const char *workspace_canvas_reply(const struct workspace *w);
 void workspace_sample(struct workspace *w);
 void workspace_record(struct workspace *w, const char *sid, const char *title,

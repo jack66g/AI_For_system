@@ -144,6 +144,9 @@ def run(root):
         mark = read_until(preview, output, "Agent task: dispatched", mark)
         mark = read_until(preview, output, "Graphical frame ready.", mark)
         frames["07-live.png"] = read_frame(screen)
+        mark = press(b"n", mark)
+        mark = press(b"1", mark)
+        mark = press(b"c", mark)
 
         fixture("user", session, "先验收这一版的会话和状态，再做画布。")
         output.extend("操作 > R + 回车\n".encode())
@@ -181,6 +184,8 @@ def run(root):
 
 def run_overview(root):
     database = root / "sessions.db"
+    canvas = root / "canvas"
+    canvas.mkdir(mode=0o700)
     env = {**os.environ, "HOME": str(root)}
 
     def fixture(command, *args):
@@ -217,12 +222,13 @@ def run_overview(root):
             listener.bind(str(endpoint))
             listener.listen(2)
             listener.settimeout(5)
-            preview = subprocess.Popen((PREVIEW, screen, FONT, FACE, endpoint, primary),
+            preview = subprocess.Popen((PREVIEW, screen, FONT, FACE, "--canvas", canvas, endpoint, primary),
                                        stdin=slave, stdout=subprocess.PIPE,
                                        stderr=subprocess.PIPE, env=env)
             accept_worker(listener)
-            mark = max(read_until(preview, output, "本地可见历史"),
+            mark = max(read_until(preview, output, "Recent messages (1)"),
                        read_until(preview, output, "Workspace overview updated."))
+            mark = read_until(preview, output, "Graphical frame ready.", mark)
             press(b"z")
             mark = read_until(preview, output, "Graphical frame ready.", mark)
             starting = read_frame(screen)
@@ -233,6 +239,9 @@ def run_overview(root):
             starting = read_frame(screen)
             press(b"v")
             mark = read_until(preview, output, "Graphical frame ready.", mark)
+            frame_deadline = time.monotonic() + 4
+            while read_frame(screen) == starting and time.monotonic() < frame_deadline:
+                time.sleep(0.05)
             assert read_frame(screen) != starting
 
             fixture("dispatch", source)
@@ -240,11 +249,25 @@ def run_overview(root):
             fixture("task", secondary, "较新的同会话任务")
             mark = read_until(preview, output, "Workspace overview updated.", mark)
             press(b"n")
+            mark = read_until(preview, output, "Notification drawer opened.", mark)
+            mark = read_until(preview, output, "Graphical frame ready.", mark)
+            drawer_frame = read_frame(screen)
+            os.write(master, b"\x1b")
+            mark = read_until(preview, output, "Notification drawer closed.", mark)
+            mark = read_until(preview, output, "Graphical frame ready.", mark)
+            assert read_frame(screen) != drawer_frame
+            if proof := os.environ.get("AIK_DESKTOP_PROOF"):
+                (Path(proof) / "task-notification.png").write_bytes(drawer_frame)
+            os.write(master, b"\x1b[19~")
+            mark = read_until(preview, output, "Canvas opened.", mark)
+            mark = read_until(preview, output, "Graphical frame ready.", mark)
+            press(b"n")
+            mark = read_until(preview, output, "Notification drawer opened.", mark)
             mark = read_until(preview, output, "Graphical frame ready.", mark)
             press(b"1")
             accept_worker(listener)
             mark = read_until(preview, output, "Session: 后台会话", mark)
-            mark = max(read_until(preview, output, "后台可见历史", mark),
+            mark = max(read_until(preview, output, "Recent messages (1)", mark),
                        read_until(preview, output, "Workspace overview updated.", mark))
             assert "从通知定位的任务".encode() in output
 
@@ -253,7 +276,7 @@ def run_overview(root):
             press(b"2")
             accept_worker(listener)
             mark = read_until(preview, output, "Session: 本地会话", mark)
-            mark = max(read_until(preview, output, "本地可见历史", mark),
+            mark = max(read_until(preview, output, "Recent messages (1)", mark),
                        read_until(preview, output, "Workspace overview updated.", mark))
 
             press(b"v")
@@ -268,7 +291,7 @@ def run_overview(root):
                                                 env=env))
             accept_worker(listener)
             mark = read_until(preview, output, "Session: 本地会话", mark)
-            read_until(preview, output, "本地可见历史", mark)
+            read_until(preview, output, "Recent messages (1)", mark)
             read_until(preview, output, "Workspace overview updated.", mark)
             press(b"q")
             _, errors = preview.communicate(timeout=5)

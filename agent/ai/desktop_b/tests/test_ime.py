@@ -95,6 +95,13 @@ def run(directory):
         assert candidate != next_page
         press(b"\x1b")
         evidence["03-composition.png"] = press(b"nihaox\x7f")
+        start = len(output)
+        evidence["03-notification-drawer.png"] = press(b"\x1b[20~")
+        assert b"Notification drawer opened." in output[start:]
+        press(b"\t")
+        press(b"\x1b")
+        assert b"Notification drawer closed." in output[start:]
+        assert not model.calls and len(history(database, sid)) == 2
         press(b"\x1b[19~")
         assert b"Canvas opened." in output
         press(b"\x1b[18~")

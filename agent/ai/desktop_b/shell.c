@@ -6,6 +6,7 @@
 #include "desktop/component_lease.h"
 #include "ime_process.h"
 #include "model_process.h"
+#include "notice_drawer.h"
 #include "observer.h"
 #include "workspace.h"
 
@@ -46,6 +47,7 @@ struct stage {
 	int terminal_saved, input_signal;
 	struct workspace workspace;
 	struct canvas_ui canvases;
+	struct notice_drawer notice;
 };
 
 static void model_cancel(struct stage *v);
@@ -55,6 +57,15 @@ static const char *field(const aik_json *object, const char *key)
 	const char *value = aik_json_str(aik_json_get(object, key));
 
 	return value ? value : "";
+}
+
+static int task_unread(const struct workspace *w)
+{
+	int count = 0;
+
+	for (size_t i = 0; i < w->activity_count; ++i)
+		count += w->unread[i];
+	return count;
 }
 
 static int redraw(struct stage *v, const char *announcement)
@@ -70,17 +81,24 @@ static int redraw(struct stage *v, const char *announcement)
 			return -1;
 		}
 	}
-	canvas_ui_refresh_reminders(&v->canvases);
-	v->workspace.due_reminders = v->canvases.reminders_total;
+	enum notice_tab tab = v->notice.tab;
+
+	canvas_ui_refresh_reminders(&v->canvases, tab == NOTICE_REMINDERS);
+	if (tab == NOTICE_TASKS)
+		memset(v->workspace.unread, 0, sizeof(v->workspace.unread));
+	int64_t count = v->canvases.reminders_total + task_unread(&v->workspace);
+
 	if (v->canvases.mode == CANVAS_HIDDEN)
-		workspace_draw(&v->workspace, s);
+		workspace_draw(&v->workspace, s, count, tab != NOTICE_CLOSED);
 	else {
 		const struct desktop_readings readings = {
 			v->workspace.cpu, v->workspace.ram, v->workspace.disk, v->workspace.load,
 		};
 
-		canvas_ui_draw(&v->canvases, s, &readings);
+		canvas_ui_draw(&v->canvases, s, &readings, count, tab != NOTICE_CLOSED);
 	}
+	if (tab != NOTICE_CLOSED)
+		notice_draw(&v->notice, &v->workspace, &v->canvases, s);
 	if (v->seat) {
 		if (fb_seat_present(v->seat, s)) {
 			perror("framebuffer draw");
@@ -432,6 +450,81 @@ static enum dsk_control model_update(struct stage *v)
 	return redraw(v, notice) ? DSK_CONTROL_ERROR : DSK_CONTROL_NONE;
 }
 
+static void notice_toggle(struct stage *v)
+{
+	if (v->notice.tab != NOTICE_CLOSED) {
+		v->notice = (struct notice_drawer){0};
+		puts("Notification drawer closed.");
+		return;
+	}
+	if (workspace_model_grabs(&v->workspace))
+		return;
+	switch (v->canvases.mode) {
+	case CANVAS_DRAFT_TARGET:
+	case CANVAS_DRAFT_REVIEW:
+	case CANVAS_APPEARANCE:
+	case CANVAS_PREVIEW:
+	case CANVAS_RENAME:
+	case CANVAS_TIMER_PANEL:
+		return;
+	default:
+		break;
+	}
+	int reminders = v->canvases.reminders_total &&
+		(v->canvases.mode != CANVAS_HIDDEN || !task_unread(&v->workspace));
+
+	v->canvases.reminders_offset = 0;
+	v->notice = (struct notice_drawer){ .tab = reminders ? NOTICE_REMINDERS : NOTICE_TASKS };
+	puts("Notification drawer opened.");
+}
+
+static enum dsk_control notice_key(struct stage *v, int key)
+{
+	struct notice_drawer *n = &v->notice;
+	struct canvas_ui *ui = &v->canvases;
+
+	if (key >= 'A' && key <= 'Z')
+		key += 'a' - 'A';
+	if (key == 27 || key == 'n') {
+		notice_toggle(v);
+	} else if (key == 't' || ((key == 'm' || key == '\t') && ui->store)) {
+		n->tab = key == 'm' || (key == '\t' && n->tab == NOTICE_TASKS) ?
+			NOTICE_REMINDERS : NOTICE_TASKS;
+		n->feedback = NULL;
+	} else if (key >= '1' && key < '1' + CANVAS_PAGE) {
+		size_t index = (size_t)(key - '1');
+
+		if (n->tab == NOTICE_TASKS && index < v->workspace.activity_count) {
+			if (!v->workspace.connected) {
+				n->feedback = "会话连接暂不可用";
+				return DSK_CONTROL_NONE;
+			}
+			notice_toggle(v);
+			canvas_ui_hide(ui);
+			return workspace_open_activity(&v->workspace, index);
+		}
+		if (n->tab == NOTICE_REMINDERS && index < ui->reminders_count) {
+			enum canvas_result result = canvas_ui_visit_reminder(ui, index);
+
+			if (result == CANVAS_OK)
+				notice_toggle(v);
+			else
+				n->feedback = result == CANVAS_STALE || result == CANVAS_MISSING ?
+					"提醒已更新，请查看最新列表" : "暂时打不开来源画布";
+		}
+	} else if (n->tab == NOTICE_REMINDERS && key == 'p' && ui->reminders_offset) {
+		ui->reminders_offset -= CANVAS_PAGE;
+		ui->reminders_count = 0;
+		n->feedback = NULL;
+	} else if (n->tab == NOTICE_REMINDERS && key == ']' &&
+		   ui->reminders_offset + (int64_t)ui->reminders_count < ui->reminders_total) {
+		ui->reminders_offset += CANVAS_PAGE;
+		ui->reminders_count = 0;
+		n->feedback = NULL;
+	}
+	return DSK_CONTROL_NONE;
+}
+
 static enum dsk_control repaint(struct stage *v, enum dsk_control command)
 {
 	struct composer *chat = &v->workspace.chat;
@@ -451,8 +544,8 @@ static enum dsk_control repaint(struct stage *v, enum dsk_control command)
 		command = DSK_CONTROL_NONE;
 		break;
 	}
-	case DSK_CONTROL_REMINDERS:
-		canvas_ui_reminders(&v->canvases);
+	case DSK_CONTROL_NOTICES:
+		notice_toggle(v);
 		command = DSK_CONTROL_NONE;
 		break;
 	case DSK_CONTROL_DESKTOP_SWITCHER:
@@ -661,6 +754,8 @@ static enum dsk_control keyboard(void *context, int command)
 {
 	struct stage *v = context;
 
+	if (v->notice.tab != NOTICE_CLOSED)
+		return repaint(v, notice_key(v, command));
 	if (!strchr("BCDGSNPRJKQVZbcdgsnprjkqvz12345678", command))
 		return DSK_CONTROL_NONE;
 	return repaint(v, workspace_key(&v->workspace, command));
@@ -668,6 +763,8 @@ static enum dsk_control keyboard(void *context, int command)
 
 static enum dsk_control canvas_control_result(enum canvas_control action)
 {
+	if (action == CANVAS_OPEN_NOTICES)
+		return DSK_CONTROL_NOTICES;
 	return action == CANVAS_EXIT ? DSK_CONTROL_QUIT : DSK_CONTROL_NONE;
 }
 
@@ -675,6 +772,8 @@ static enum dsk_control input_key(struct stage *v, unsigned char key, int *stop)
 {
 	struct composer *chat = &v->workspace.chat;
 
+	if (v->notice.tab != NOTICE_CLOSED)
+		return notice_key(v, key);
 	if (v->canvases.mode != CANVAS_HIDDEN) {
 		int review_visible = v->canvases.mode == CANVAS_DRAFT_REVIEW && !v->canvases.show_base;
 		int time_visible = v->canvases.mode == CANVAS_TIMER_PANEL && v->canvases.timer_proposed;
@@ -705,7 +804,11 @@ static void desktop_sequence(struct stage *v)
 	const unsigned char *key = v->sequence;
 	size_t len = v->key_length;
 
-	if (workspace_model_grabs(&v->workspace))
+	if (len == 5 && !memcmp(key, "\x1b[20~", 5)) {
+		notice_toggle(v);
+		return;
+	}
+	if (v->notice.tab != NOTICE_CLOSED || workspace_model_grabs(&v->workspace))
 		return;
 	if ((len == 5 && !memcmp(key, "\x1b[18~", 5)) ||
 	    (len == 6 && !memcmp(key, "\x1b[1;5D", 6)))
@@ -949,7 +1052,7 @@ static enum dsk_control control(void *context, size_t source)
 		canvas_ui_drag_clear(&v->canvases);
 		int mapped = pointer_location(v, v->seat->hit_x, v->seat->hit_y, &x, &y);
 
-		if (v->canvases.mode == CANVAS_DESKTOP && mapped) {
+		if (v->notice.tab == NOTICE_CLOSED && v->canvases.mode == CANVAS_DESKTOP && mapped) {
 			if (event == SEAT_CONTEXT) {
 				canvas_ui_context(&v->canvases, x, y);
 			} else if (pointer_location(v, v->seat->from_x, v->seat->from_y, &from_x, &from_y)) {
@@ -960,7 +1063,8 @@ static enum dsk_control control(void *context, size_t source)
 	}
 	if (event == SEAT_POINTER) {
 		int from_x, from_y;
-		int dragging = v->seat->pressed && v->seat->dragged && !v->seat->drag_cancelled &&
+		int dragging = v->notice.tab == NOTICE_CLOSED &&
+			v->seat->pressed && v->seat->dragged && !v->seat->drag_cancelled &&
 			pointer_location(v, v->seat->down_x, v->seat->down_y, &from_x, &from_y) &&
 			pointer_location(v, v->seat->x, v->seat->y, &x, &y);
 
@@ -970,6 +1074,8 @@ static enum dsk_control control(void *context, size_t source)
 			return redraw(v, NULL) ? DSK_CONTROL_ERROR : DSK_CONTROL_NONE;
 	}
 	if (event == SEAT_CLICK && pointer_location(v, v->seat->hit_x, v->seat->hit_y, &x, &y)) {
+		if (v->notice.tab != NOTICE_CLOSED)
+			return repaint(v, notice_key(v, notice_click(&v->notice, &v->workspace, &v->canvases, x, y)));
 		if (v->canvases.mode != CANVAS_HIDDEN)
 			return repaint(v, canvas_control_result(canvas_ui_click(&v->canvases, x, y)));
 		return repaint(v, workspace_click(&v->workspace, x, y));
