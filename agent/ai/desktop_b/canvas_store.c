@@ -37,7 +37,8 @@ static const char schema[] =
 
 static const char timer_schema[] =
 	"CREATE TABLE IF NOT EXISTS timer(canvas_id INTEGER PRIMARY KEY REFERENCES canvas(id),"
-	" generation INTEGER NOT NULL CHECK(generation>0), deadline INTEGER NOT NULL CHECK(deadline>=0));";
+	" generation INTEGER NOT NULL CHECK(generation>0), deadline INTEGER NOT NULL CHECK(deadline>=0));"
+	"CREATE INDEX IF NOT EXISTS timer_due ON timer(deadline,canvas_id) WHERE deadline>0;";
 
 static int execute(struct canvas_store *s, const char *sql)
 {
@@ -558,4 +559,72 @@ enum canvas_result canvas_timer_set(struct canvas_store *s, int64_t id, int64_t 
 	sqlite3_bind_int64(q, 2, generation + 1);
 	sqlite3_bind_int64(q, 3, deadline);
 	return finish(s, done(q) ? CANVAS_IO : CANVAS_OK);
+}
+
+enum canvas_result canvas_reminder_count(struct canvas_store *s, int64_t now, int64_t *total)
+{
+	sqlite3_stmt *q = statement(s, "SELECT count(*) FROM timer WHERE deadline>0 AND deadline<=?");
+	enum canvas_result result = CANVAS_IO;
+
+	if (!q)
+		return result;
+	sqlite3_bind_int64(q, 1, now);
+	if (sqlite3_step(q) == SQLITE_ROW) {
+		*total = sqlite3_column_int64(q, 0);
+		result = CANVAS_OK;
+	}
+	sqlite3_finalize(q);
+	return result;
+}
+
+enum canvas_result canvas_reminder_list(struct canvas_store *s, int64_t now, int64_t offset,
+				       struct canvas_reminder *rows, size_t limit, size_t *count)
+{
+	*count = 0;
+	if (offset < 0 || limit > INT64_MAX)
+		return CANVAS_INVALID;
+	sqlite3_stmt *q = statement(s, "SELECT t.canvas_id,t.generation,t.deadline,c.title"
+				    " FROM timer t JOIN canvas c ON c.id=t.canvas_id WHERE t.deadline>0"
+				    " AND t.deadline<=? ORDER BY t.deadline,t.canvas_id LIMIT ? OFFSET ?");
+	int rc;
+
+	if (!q)
+		return CANVAS_IO;
+	sqlite3_bind_int64(q, 1, now);
+	sqlite3_bind_int64(q, 2, (int64_t)limit);
+	sqlite3_bind_int64(q, 3, offset);
+	while ((rc = sqlite3_step(q)) == SQLITE_ROW) {
+		struct canvas_reminder *row = &rows[(*count)++];
+		const unsigned char *title = sqlite3_column_text(q, 3);
+
+		*row = (struct canvas_reminder){
+			.id = sqlite3_column_int64(q, 0), .generation = sqlite3_column_int64(q, 1),
+			.deadline = sqlite3_column_int64(q, 2),
+		};
+		snprintf(row->title, sizeof(row->title), "%s", title ? (const char *)title : "");
+	}
+	sqlite3_finalize(q);
+	return rc == SQLITE_DONE ? CANVAS_OK : CANVAS_IO;
+}
+
+enum canvas_result canvas_reminder_open(struct canvas_store *s, const struct canvas_reminder *notice,
+				       struct canvas_summary *row, struct canvas_layout *layout)
+{
+	struct canvas_timer current;
+	enum canvas_result result;
+
+	if (execute(s, "BEGIN IMMEDIATE"))
+		return CANVAS_IO;
+	result = canvas_timer_get(s, notice->id, &current);
+	if (result != CANVAS_OK)
+		return finish(s, result);
+	if (!current.deadline || current.deadline > (int64_t)time(NULL) ||
+	    current.generation != notice->generation || current.deadline != notice->deadline)
+		return finish(s, CANVAS_STALE);
+	result = canvas_find(s, notice->id, row);
+	if (result == CANVAS_OK)
+		result = canvas_load(s, row->id, row->revision, layout);
+	if (result == CANVAS_OK && settings_set(s, row->id))
+		result = CANVAS_IO;
+	return finish(s, result);
 }

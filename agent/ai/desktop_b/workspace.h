@@ -45,7 +45,7 @@ enum workspace_action {
 	WORK_REFRESH, WORK_TASK, WORK_NEXT, WORK_PREV, WORK_ACTIVITY,
 	WORK_SESSIONS, WORK_SESSION, WORK_EDIT, WORK_SEND, WORK_STOP, WORK_IME, WORK_CANDIDATE,
 	WORK_MODEL_EDIT, WORK_MODEL_FIELD, WORK_MODEL_PROTOCOL, WORK_MODEL_TEST, WORK_MODEL_APPLY, WORK_MODEL_CANCEL, WORK_DESKTOP,
-	WORK_CANVAS_DESIGN, WORK_CANVAS_REVIEW,
+	WORK_CANVAS_DESIGN, WORK_CANVAS_REVIEW, WORK_REMINDERS,
 };
 
 struct workspace_target {
@@ -92,6 +92,7 @@ struct workspace {
 	int overview_truncated;
 	enum workspace_feedback feedback;
 	int canvases;
+	int64_t due_reminders;
 	int connected, tasks_ready, history_ready, history_stale, history_unavailable;
 	int earlier, more, excerpt, history_open;
 	int unread[ACTIVITY_WINDOW];

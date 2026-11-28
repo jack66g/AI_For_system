@@ -20,6 +20,11 @@ struct canvas_revision {
 	enum canvas_origin origin;
 };
 
+struct canvas_reminder {
+	int64_t id, generation, deadline;
+	char title[CANVAS_NAME];
+};
+
 struct canvas_timer {
 	int64_t generation, deadline;
 };
@@ -27,6 +32,12 @@ struct canvas_timer {
 enum canvas_result canvas_timer_get(struct canvas_store *, int64_t id, struct canvas_timer *);
 enum canvas_result canvas_timer_set(struct canvas_store *, int64_t id, int64_t revision,
 				   int64_t generation, int64_t deadline);
+
+enum canvas_result canvas_reminder_count(struct canvas_store *, int64_t now, int64_t *total);
+enum canvas_result canvas_reminder_list(struct canvas_store *, int64_t now, int64_t offset,
+				       struct canvas_reminder *, size_t limit, size_t *count);
+enum canvas_result canvas_reminder_open(struct canvas_store *, const struct canvas_reminder *,
+				       struct canvas_summary *, struct canvas_layout *);
 
 struct canvas_store *canvas_open(const char *directory);
 void canvas_close(struct canvas_store *store);

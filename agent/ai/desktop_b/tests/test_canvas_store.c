@@ -121,7 +121,7 @@ static void pin_cases(void)
 				 clock, name, duplicate, &moved) == CANVAS_PIN_FULL);
 }
 
-static void timer_cases(struct canvas_store *s, struct canvas_store *other)
+static void timer_cases(struct canvas_store *s, struct canvas_store *other, const char *path)
 {
 	struct canvas_timer timer;
 	struct canvas_layout layout;
@@ -153,6 +153,45 @@ static void timer_cases(struct canvas_store *s, struct canvas_store *other)
 	assert(canvas_timer_get(s, 1, &timer) == CANVAS_OK && timer.generation == 2 && !timer.deadline);
 	assert(canvas_timer_set(s, 1, 4, 2, 0) == CANVAS_UNCHANGED);
 	puts("Canvas timer: typed card, stale layout and action, independent clone, removal and recovery passed.");
+
+	struct canvas_reminder reminders[2], observed;
+	struct canvas_summary row;
+	int64_t total, recent;
+	size_t listed;
+	sqlite3 *db;
+	const int64_t now = (int64_t)time(NULL);
+
+	assert(canvas_timer_set(s, 1, 4, 2, deadline) == CANVAS_OK);
+	assert(canvas_timer_set(s, clone, 1, 0, deadline) == CANVAS_OK);
+	assert(canvas_reminder_count(s, now, &total) == CANVAS_OK && total == 0);
+	assert(canvas_reminder_count(s, deadline, &total) == CANVAS_OK && total == 2);
+	assert(canvas_reminder_list(s, deadline, 0, reminders, 2, &listed) == CANVAS_OK && listed == 2);
+	assert(reminders[0].id == 1 && reminders[1].id == clone && reminders[1].deadline == deadline);
+	assert(!strcmp(reminders[0].title, "默认画布"));
+	assert(canvas_reminder_list(s, deadline, 1, reminders, 1, &listed) == CANVAS_OK && listed == 1);
+	assert(reminders[0].id == clone);
+	assert(canvas_reminder_open(s, &reminders[0], &row, &layout) == CANVAS_STALE);
+	assert(canvas_reminder_list(s, deadline, -1, reminders, 1, &listed) == CANVAS_INVALID);
+
+	/* Give both reminders past deadlines, then exercise actual-time navigation. */
+	assert(sqlite3_open(path, &db) == SQLITE_OK);
+	assert(sqlite3_exec(db, "UPDATE timer SET deadline=1 WHERE deadline>0", NULL, NULL, NULL) == SQLITE_OK);
+	assert(sqlite3_close(db) == SQLITE_OK);
+	assert(canvas_apply(s, 1, 4, removed) == CANVAS_OK);
+	assert(canvas_reminder_count(s, now, &total) == CANVAS_OK && total == 2);
+	assert(canvas_reminder_list(s, now, 0, reminders, 2, &listed) == CANVAS_OK && listed == 2);
+	observed = reminders[0];
+	assert(observed.id == 1 && observed.generation == 3);
+	assert(canvas_reminder_open(s, &observed, &row, &layout) == CANVAS_OK && row.id == 1);
+	assert(!canvas_layout_has_timer(&layout) && row.revision == 5);
+	assert(canvas_current(s, &recent) == CANVAS_OK && recent == 1);
+	assert(canvas_timer_set(other, 1, 5, observed.generation, 0) == CANVAS_OK);
+	assert(canvas_select(other, clone) == CANVAS_OK);
+	assert(canvas_reminder_open(s, &observed, &row, &layout) == CANVAS_STALE);
+	assert(canvas_current(s, &recent) == CANVAS_OK && recent == clone);
+	assert(canvas_reminder_count(s, now, &total) == CANVAS_OK && total == 1);
+	assert(canvas_reminder_list(s, now, 0, reminders, 2, &listed) == CANVAS_OK && listed == 1 && reminders[0].id == clone);
+	puts("Reminder inbox: due count, ties, paging, hidden card, navigation and stale selection passed.");
 }
 
 int main(int argc, char **argv)
@@ -301,7 +340,7 @@ int main(int argc, char **argv)
 	s = canvas_open(argv[1]);
 	other = canvas_open(argv[1]);
 	assert(s && other);
-	timer_cases(s, other);
+	timer_cases(s, other, path);
 	canvas_close(other);
 	canvas_close(s);
 	return 0;

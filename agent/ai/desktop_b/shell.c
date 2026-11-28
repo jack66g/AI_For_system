@@ -68,6 +68,8 @@ static int redraw(struct stage *v, const char *announcement)
 			return -1;
 		}
 	}
+	canvas_ui_refresh_reminders(&v->canvases);
+	v->workspace.due_reminders = v->canvases.reminders_total;
 	if (v->canvases.mode == CANVAS_HIDDEN)
 		workspace_draw(&v->workspace, s);
 	else
@@ -442,6 +444,10 @@ static enum dsk_control repaint(struct stage *v, enum dsk_control command)
 		command = DSK_CONTROL_NONE;
 		break;
 	}
+	case DSK_CONTROL_REMINDERS:
+		canvas_ui_reminders(&v->canvases);
+		command = DSK_CONTROL_NONE;
+		break;
 	case DSK_CONTROL_DESKTOP_SWITCHER:
 		model_cancel(v);
 		canvas_ui_switcher(&v->canvases);

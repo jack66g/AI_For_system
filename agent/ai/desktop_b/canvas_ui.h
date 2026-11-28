@@ -8,7 +8,7 @@
 #include "wallpaper.h"
 
 enum { CANVAS_PAGE = 6, CANVAS_HITS = 40 };
-enum canvas_mode { CANVAS_HIDDEN, CANVAS_SWITCHER, CANVAS_DRAFT_TARGET, CANVAS_DRAFT_REVIEW, CANVAS_DESKTOP, CANVAS_FILES, CANVAS_APPS, CANVAS_APPEARANCE, CANVAS_TIMER_PANEL, CANVAS_HISTORY, CANVAS_PREVIEW, CANVAS_RENAME };
+enum canvas_mode { CANVAS_HIDDEN, CANVAS_SWITCHER, CANVAS_DRAFT_TARGET, CANVAS_DRAFT_REVIEW, CANVAS_DESKTOP, CANVAS_FILES, CANVAS_APPS, CANVAS_APPEARANCE, CANVAS_TIMER_PANEL, CANVAS_REMINDERS, CANVAS_HISTORY, CANVAS_PREVIEW, CANVAS_RENAME };
 enum canvas_control { CANVAS_STAY, CANVAS_BACK_AI, CANVAS_EXIT };
 
 enum canvas_review { CANVAS_REVIEW_AI, CANVAS_REVIEW_PIN, CANVAS_REVIEW_TIMER };
@@ -43,7 +43,11 @@ struct canvas_ui {
 	int64_t timer_proposed;
 	char timer_digits[5];
 	size_t timer_length;
-	enum canvas_mode mode, preview_back;
+	enum canvas_mode mode, preview_back, reminders_back;
+	enum canvas_result reminders_result;
+	int64_t reminders_total, reminders_offset;
+	size_t reminders_count;
+	struct canvas_reminder reminders[CANVAS_PAGE];
 	enum canvas_origin preview_kind;
 	enum canvas_wallpaper wallpaper_choice;
 	struct wallpaper_canvas wallpaper;
@@ -65,6 +69,8 @@ struct canvas_ui {
 int canvas_ui_open(struct canvas_ui *, const char *directory);
 void canvas_ui_close(struct canvas_ui *);
 void canvas_ui_switcher(struct canvas_ui *);
+void canvas_ui_refresh_reminders(struct canvas_ui *);
+void canvas_ui_reminders(struct canvas_ui *);
 int canvas_ui_offer(struct canvas_ui *, const char *reply);
 void canvas_ui_draw(struct canvas_ui *, struct surface *, const char *ram, const char *disk);
 enum canvas_control canvas_ui_key(struct canvas_ui *, unsigned char key);

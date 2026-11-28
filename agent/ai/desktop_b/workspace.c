@@ -4,6 +4,7 @@
 #include "workspace.h"
 #include "canvas_layout.h"
 
+#include <inttypes.h>
 #include <limits.h>
 #include <stdio.h>
 #include <string.h>
@@ -234,12 +235,14 @@ static void button(struct workspace *w, struct surface *s, int x, int y, int wid
 static void top_bar(struct workspace *w, struct surface *s)
 {
 	char notices[48];
-	int unread = 0;
+	int64_t unread = w->due_reminders;
 
 	for (size_t i = 0; i < w->activity_count; ++i)
 		unread += w->unread[i];
-	if (unread)
-		snprintf(notices, sizeof(notices), "通知 N · %d", unread);
+	if (unread > 99)
+		strcpy(notices, "通知 N · 99+");
+	else if (unread)
+		snprintf(notices, sizeof(notices), "通知 N · %" PRId64, unread);
 	else
 		strcpy(notices, "通知 N");
 	paint_box(s, 0, 0, FRAME_WIDTH, 80, 0, HEADER);
@@ -252,7 +255,7 @@ static void top_bar(struct workspace *w, struct surface *s)
 		button(w, s, 700, 18, 142, "桌面  D", WORK_DESKTOP, 0);
 	button(w, s, 856, 18, 142, "会话 V", WORK_SESSIONS,
 	       w->session_count ? w->panel == WORKSPACE_SESSIONS : -1);
-	button(w, s, 1010, 18, 142, notices, WORK_NOTICES, w->panel == WORKSPACE_NOTICES);
+	button(w, s, 1010, 18, 142, notices, WORK_NOTICES, w->panel == WORKSPACE_NOTICES || w->due_reminders > 0);
 	button(w, s, 1164, 18, 120, "设置 S", WORK_SETTINGS, w->panel == WORKSPACE_SETTINGS);
 	button(w, s, 1296, 18, 116, "退出 Q", WORK_QUIT, 0);
 }
@@ -535,7 +538,18 @@ static void notices(struct workspace *w, struct surface *s)
 
 	paint_box(s, LEFT, TOP, LEFT_W, bottom + 77 - TOP, 12, PANEL);
 	paint_label(s, LEFT + INSET, 207, 180, 24, 1, INK, "通知");
-	paint_label(s, 470, 215, 400, 17, 1, MUTED, "近期任务状态变更 · 数字键定位");
+	paint_label(s, 183, 215, 470, 17, 1, MUTED, "近期任务状态变更 · 数字键定位");
+	if (w->canvases) {
+		char reminders[72];
+
+		if (w->due_reminders > 99)
+			strcpy(reminders, "定时提醒  M · 99+");
+		else if (w->due_reminders)
+			snprintf(reminders, sizeof(reminders), "定时提醒  M · %" PRId64, w->due_reminders);
+		else
+			strcpy(reminders, "定时提醒  M");
+		button(w, s, 660, 200, 224, reminders, WORK_REMINDERS, w->due_reminders != 0);
+	}
 	if (!w->activity_count)
 		paint_label(s, LEFT + INSET, ROW_Y + 17, 755, 20, 1, MUTED, "还没有收到任务变更。");
 	for (size_t i = 0; i < w->activity_count; ++i) {
@@ -819,6 +833,10 @@ static enum dsk_control apply(struct workspace *w, enum workspace_action action,
 		if (w->model.phase != MODEL_APPLYING)
 			return DSK_CONTROL_MODEL_CANCEL;
 		break;
+	case WORK_REMINDERS:
+		if (w->canvases && w->panel == WORKSPACE_NOTICES)
+			return DSK_CONTROL_REMINDERS;
+		break;
 	case WORK_NOTICES:
 		w->panel = w->panel == WORKSPACE_NOTICES ? WORKSPACE_MAIN : WORKSPACE_NOTICES;
 		memset(w->unread, 0, sizeof(w->unread));
@@ -900,6 +918,7 @@ enum dsk_control workspace_key(struct workspace *w, int command)
 	case 'c': return apply(w, WORK_HISTORY, 0);
 	case 's': return apply(w, WORK_SETTINGS, 0);
 	case 'n': return apply(w, WORK_NOTICES, 0);
+	case 'm': return apply(w, WORK_REMINDERS, 0);
 	case 'p': return apply(w, WORK_OLDER, 0);
 	case 'r': return apply(w, WORK_REFRESH, 0);
 	case 'q': return DSK_CONTROL_QUIT;
