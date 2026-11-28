@@ -92,7 +92,7 @@ int file_browser_open(struct file_browser *b, const char *root)
 
 static int open_selected(struct file_browser *b)
 {
-	const struct file_entry *row = &b->rows[b->selected];
+	struct file_entry *row = &b->rows[b->selected];
 	struct stat actual;
 	int parent = b->levels[b->depth - 1];
 
@@ -102,6 +102,7 @@ static int open_selected(struct file_browser *b)
 	    S_ISREG(actual.st_mode) != S_ISREG(row->info.st_mode))
 		return -1;
 	if (S_ISREG(actual.st_mode)) {
+		row->info = actual;
 		b->details = 1;
 		return 0;
 	}
@@ -116,6 +117,7 @@ static int open_selected(struct file_browser *b)
 		return -1;
 	}
 	strcpy(b->folder[b->depth], row->name);
+	b->offsets[b->depth - 1] = b->offset;
 	b->levels[b->depth++] = fd;
 	if (load_page(b, 0)) {
 		close(b->levels[--b->depth]);
@@ -124,27 +126,66 @@ static int open_selected(struct file_browser *b)
 	return 0;
 }
 
+static void select_name(struct file_browser *b, const char *name)
+{
+	for (size_t i = 0; i < b->count; ++i)
+		if (!strcmp(b->rows[i].name, name)) {
+			b->selected = i;
+			break;
+		}
+}
+
+void file_browser_level(struct file_browser *b, size_t level)
+{
+	size_t previous = b->depth;
+
+	if (!previous || level >= previous - 1)
+		return;
+	b->depth = level + 1;
+	b->error = load_page(b, b->offsets[level]) != 0;
+	if (b->error) {
+		b->depth = previous;
+		return;
+	}
+	select_name(b, b->folder[level + 1]);
+	while (previous > b->depth)
+		close(b->levels[--previous]);
+}
+
 void file_browser_key(struct file_browser *b, int key)
 {
+	if (!b->depth)
+		return;
 	b->error = 0;
-	if (key == 'u' && b->depth > 1) {
-		int previous = b->levels[b->depth - 1];
-
-		--b->depth;
-		if (load_page(b, 0)) {
-			++b->depth;
-			b->error = 1;
-		} else {
-			close(previous);
-		}
+	if ((key == 'u' || key == 8 || key == 127) && b->depth > 1) {
+		file_browser_level(b, b->depth - 2);
 	} else if ((key == 'p' && b->offset) || (key == ']' && b->more)) {
 		size_t offset = key == 'p' ? b->offset - FILE_PAGE : b->offset + FILE_PAGE;
 
 		b->error = load_page(b, offset) != 0;
 	} else if (key == 'r') {
-		b->error = load_page(b, 0) != 0;
-	} else if ((key == 'j' && b->selected + 1 < b->count) || (key == 'k' && b->selected)) {
-		b->selected = key == 'j' ? b->selected + 1 : b->selected - 1;
+		char selected[NAME_MAX + 1] = "";
+
+		if (b->selected < b->count)
+			strcpy(selected, b->rows[b->selected].name);
+		b->error = load_page(b, b->offset) != 0;
+		if (!b->error) {
+			if (!b->count && b->offset)
+				b->error = load_page(b, 0) != 0;
+			select_name(b, selected);
+		}
+	} else if (key == 'j' || key == 'k') {
+		if (key == 'j' && b->selected + 1 < b->count)
+			++b->selected;
+		else if (key == 'k' && b->selected)
+			--b->selected;
+		else if (key == 'j' && b->more)
+			b->error = load_page(b, b->offset + FILE_PAGE) != 0;
+		else if (key == 'k' && b->offset) {
+			b->error = load_page(b, b->offset - FILE_PAGE) != 0;
+			if (!b->error && b->count)
+				b->selected = b->count - 1;
+		}
 		b->details = 0;
 	} else {
 		int numbered = key >= '1' && key < '1' + FILE_PAGE;

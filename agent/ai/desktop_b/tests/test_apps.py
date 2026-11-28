@@ -179,6 +179,8 @@ def run(root):
         with seat("no-display") as key:
             assert key(b"\x0e", proof="no-display-02-next-page") != frames["no-display-01-picker.png"]
             assert key(b"\x10") != frames["no-display-02-next-page.png"]
+            first_tile = key(b"\x1b[D")
+            assert key(b"\x1b[C", proof="no-display-arrow-selection") != first_tile
             key(b"analog")
             key(b"\r", "Desktop app needs an X11 session.", proof="no-display-03-prerequisite")
             key(b"\x15console")
@@ -188,11 +190,12 @@ def run(root):
             assert not receipt.exists()
             key(b"\x15" + "文件".encode())
             key(b"\r", "File manager opened.")
+            key(b"\x1b", proof="no-display-returned-search")
+            key(b"\r", "File manager opened.")
             key(b"\x1b")
             head, original_layout = canvas_rows()
             assert head == 1 and "aik-clock.desktop" not in original_layout
-            key(b"m", "Application picker opened.")
-            key(b"analog")
+            key(b"\x15analog")
             key(b"\x07", "Canvas pin preview opened.", proof="pin-01-preview")
             assert canvas_rows() == (1, original_layout)
             key(b"\x1b")
@@ -221,6 +224,15 @@ def run(root):
             key(b"\r", "Canvas app pinned.")
             assert canvas_rows() == (2, saved)
             assert canvas_rows(2)[0] == 2 and "aik-clock.desktop" in canvas_rows(2)[1]
+        with seat("missing-file-root", app_picker=False) as key:
+            path = home.with_name("temporarily-unavailable")
+            home.rename(path)
+            try:
+                key(b"f", "File manager could not open the directory.", proof="file-unavailable")
+            finally:
+                path.rename(home)
+            key(b"f", "File manager opened.")
+            key(b"\x1b")
         if x_binary := os.environ.get("AIK_TEST_XVFB"):
             with x_server(root, x_binary) as display:
                 def clock_count():

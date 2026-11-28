@@ -9,7 +9,7 @@
 #include <time.h>
 
 enum {
-	WIDTH = DESKTOP_WIDTH, HEIGHT = DESKTOP_HEIGHT, APP_MOUSE = 256, APP_PIN_MOUSE = APP_MOUSE + APP_PAGE, CANVAS_PIN_MOUSE = 320, DESKTOP_COPY_MOUSE = 400,
+	WIDTH = DESKTOP_WIDTH, HEIGHT = DESKTOP_HEIGHT, APP_MOUSE = 256, APP_PIN_MOUSE = APP_MOUSE + APP_PAGE, CANVAS_PIN_MOUSE = 320, DESKTOP_COPY_MOUSE = 400, FILE_PATH_MOUSE = 512, APPS_COLUMNS = 4,
 	THUMB_WIDTH = 320, THUMB_HEIGHT = 192,
 	GRID_LEFT = 54, GRID_TOP = 170, GRID_WIDTH = 1332, GRID_STEP = 58,
 	NIGHT = 0x253138, DARK = 0x20292e, PANEL = 0xf6f7f2, INK = 0x24352f,
@@ -260,6 +260,8 @@ void canvas_ui_hide(struct canvas_ui *ui)
 {
 	if (ui->mode == CANVAS_FILES)
 		file_browser_close(&ui->files);
+	if (ui->mode == CANVAS_FILES || ui->mode == CANVAS_APPS)
+		clear_app_icons(ui);
 	ui->mode = CANVAS_HIDDEN;
 	wallpaper_clear(&ui->wallpaper);
 }
@@ -687,18 +689,21 @@ static struct canvas_app_pin *resolve_pin(struct canvas_ui *ui, size_t index, co
 	return cached;
 }
 
+static void centered_caption(struct surface *s, int x, int y, int width, int size, int lines,
+			     uint32_t ink, uint32_t background, const char *name)
+{
+	surface_caption(s, x * s->width / WIDTH, y * s->height / HEIGHT, width * s->width / WIDTH,
+			(size * s->width + WIDTH / 2) / WIDTH, lines, ink, background, name);
+}
+
 static void shortcut_caption(struct surface *s, int x, int y, int width, const char *name, int available)
 {
 	int caption_width = width > 180 ? 172 : width - 8;
-	int left = (x + (width - caption_width) / 2) * s->width / WIDTH;
-	int pixels = caption_width * s->width / WIDTH;
-	int size = (17 * s->width + WIDTH / 2) / WIDTH;
+	int left = x + (width - caption_width) / 2;
 
-	surface_caption(s, left, (y + 55) * s->height / HEIGHT, pixels,
-			size, available ? 2 : 1, WHITE, DARK, name);
+	centered_caption(s, left, y + 55, caption_width, 17, available ? 2 : 1, WHITE, DARK, name);
 	if (!available)
-		surface_caption(s, left, (y + 79) * s->height / HEIGHT,
-				pixels, (14 * s->width + WIDTH / 2) / WIDTH, 1, WARN, DARK, "暂不可用");
+		centered_caption(s, left, y + 79, caption_width, 14, 1, WARN, DARK, "暂不可用");
 }
 
 static void draw_pin(struct canvas_ui *ui, struct surface *s, const struct canvas_tile *tile,
@@ -870,64 +875,128 @@ static void draw_cards(struct canvas_ui *ui, struct surface *s, const char *ram,
 	}
 }
 
+static void file_chip(struct canvas_ui *ui, struct surface *s, int x, int y, int width,
+		      const char *text, int key)
+{
+	panel(s, x, y, width, 36, 6, key ? 0xe8eee9 : FOCUS);
+	writing(s, x + 12, y + 8, width - 24, 17, 1, INK, text);
+	if (key)
+		hot(ui, x, y, width, 36, key);
+}
+
+static void file_path(struct canvas_ui *ui, struct surface *s)
+{
+	const struct file_browser *b = &ui->files;
+	size_t first = b->depth > 4 ? b->depth - 3 : 1;
+	int x = 387;
+
+	file_chip(ui, s, 252, 163, 118, ui->files_root ? "工作目录" : "个人目录",
+		  b->depth > 1 ? FILE_PATH_MOUSE : 0);
+	if (first > 1) {
+		writing(s, x, 171, 31, 18, 1, MUTE, "…");
+		x += 34;
+	}
+	for (size_t level = first; level < b->depth; ++level) {
+		writing(s, x - 13, 170, 13, 18, 1, MUTE, "›");
+		file_chip(ui, s, x + 3, 163, 211, b->folder[level],
+			  level + 1 < b->depth ? FILE_PATH_MOUSE + (int)level : 0);
+		x += 228;
+	}
+}
+
+static void file_size(char *out, size_t size, uintmax_t bytes)
+{
+	static const char *const units[] = { "B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB" };
+	double value = (double)bytes;
+	size_t unit = 0;
+
+	while (value >= 1024 && unit + 1 < sizeof(units) / sizeof(units[0])) {
+		value /= 1024;
+		++unit;
+	}
+	if (unit)
+		snprintf(out, size, "%.1f %s", value, units[unit]);
+	else
+		snprintf(out, size, "%ju B", bytes);
+}
+
 static void draw_file_window(struct canvas_ui *ui, struct surface *s)
 {
 	const struct file_browser *b = &ui->files;
-	const char *folder = b->depth > 1 ? b->folder[b->depth - 1] :
-			     ui->files_root ? "工作目录" : "个人目录";
-	char line[64];
+	char line[128];
 
-	ui->hit_count = 0;
-	panel(s, 177, 107, 1100, 721, 18, 0x122d31);
-	panel(s, 165, 97, 1100, 714, 17, PANEL);
-	panel(s, 165, 97, 1100, 145, 17, DARK);
-	folder_icon(s, 192, 115, 51);
-	writing(s, 258, 122, 745, 30, 1, WHITE, "文件管理器");
-	writing(s, 195, 189, 823, 22, 1, SUBTLE, folder);
-	button(ui, s, 1062, 124, 177, "关闭  Esc", 27, 0);
-	writing(s, 207, 257, 680, 16, 1, MUTE, "名称");
-	writing(s, 940, 257, 138, 16, 1, MUTE, "类型");
-	writing(s, 1091, 257, 147, 16, 1, MUTE, "大小");
+	panel(s, 173, 105, 1100, 714, 15, 0x122d31);
+	panel(s, 165, 97, 1100, 714, 15, PANEL);
+	panel(s, 166, 98, 1098, 54, 13, DARK);
+	folder_icon(s, 187, 111, 27);
+	writing(s, 228, 110, 745, 24, 1, WHITE, "文件管理器");
+	panel(s, 1128, 107, 114, 35, 6, DOCK);
+	writing(s, 1140, 114, 95, 17, 1, WHITE, "关闭 Esc");
+	hot(ui, 1128, 107, 114, 35, 27);
+	if (b->depth > 1)
+		file_chip(ui, s, 189, 163, 55, "↑", 'u');
+	file_path(ui, s);
+	file_chip(ui, s, 1136, 163, 106, "刷新 R", 'r');
+	panel(s, 190, 211, 1050, 1, 0, FOCUS);
+	if (b->count) {
+		writing(s, 204, 225, 670, 16, 1, MUTE, "名称");
+		writing(s, 939, 225, 135, 16, 1, MUTE, "类型");
+		writing(s, 1090, 225, 146, 16, 1, MUTE, "大小");
+	}
 	for (size_t i = 0; i < b->count; ++i) {
 		const struct file_entry *row = &b->rows[i];
-		int folder_row = S_ISDIR(row->info.st_mode);
-		int y = 283 + (int)i * 48;
+		int folder = S_ISDIR(row->info.st_mode);
+		int y = 254 + (int)i * 47;
 
-		panel(s, 195, y, 1040, 41, 6, i == b->selected ? FOCUS : 0xecece4);
-		if (folder_row)
+		if (i == b->selected) {
+			panel(s, 189, y, 1053, 42, 6, FOCUS);
+			panel(s, 191, y + 8, 3, 26, 1, 0x356b5b);
+		} else {
+			panel(s, 200, y + 42, 1032, 1, 0, 0xe5eae4);
+		}
+		if (folder)
 			folder_icon(s, 205, y + 7, 27);
 		else {
 			panel(s, 211, y + 8, 16, 23, 2, 0x90aaa0);
 			panel(s, 214, y + 15, 10, 2, 1, WHITE);
 			panel(s, 214, y + 21, 10, 2, 1, WHITE);
 		}
-		writing(s, 249, y + 9, 650, 19, 1, INK, row->name);
-		writing(s, 940, y + 11, 137, 17, 1, MUTE, folder_row ? "文件夹" : "文件");
-		if (!folder_row) {
-			snprintf(line, sizeof(line), "%ju B", (uintmax_t)row->info.st_size);
-			writing(s, 1091, y + 11, 147, 17, 1, MUTE, line);
+		writing(s, 250, y + 9, 650, 19, 1, INK, row->name);
+		writing(s, 939, y + 11, 137, 17, 1, MUTE, folder ? "文件夹" : "文件");
+		if (!folder) {
+			file_size(line, sizeof(line), (uintmax_t)row->info.st_size);
+			writing(s, 1090, y + 11, 147, 17, 1, MUTE, line);
 		}
-		hot(ui, 195, y, 1040, 41, '1' + (int)i);
+		hot(ui, 189, y, 1053, 42, '1' + (int)i);
 	}
-	if (!b->count)
-		writing(s, 206, 312, 880, 24, 1, MUTE, "当前目录没有可显示的文件。");
-	if (b->error)
-		writing(s, 205, 683, 980, 17, 1, INK, "目录或条目已变化，按 R 刷新。");
-	else if (b->details && b->selected < b->count) {
+	if (!b->count) {
+		folder_icon(s, 682, 329, 56);
+		centered_caption(s, 442, 409, 540, 24, 1, INK, PANEL,
+				 b->offset ? "这一页已变化" : "这个文件夹没有可显示的项目");
+		centered_caption(s, 414, 451, 596, 17, 1, MUTE, PANEL,
+				 b->offset ? "可刷新目录或回上一页" : "隐藏项和符号链接已略过");
+	}
+	panel(s, 189, 637, 1053, 1, 0, FOCUS);
+	if (b->error) {
+		writing(s, 202, 659, 988, 18, 1, 0x924525, "目录或条目已变化，按 R 刷新。");
+	} else if (b->details && b->selected < b->count) {
 		const struct file_entry *row = &b->rows[b->selected];
 		char when[48];
 
+		writing(s, 202, 648, 1016, 18, 2, INK, row->name);
 		format_time(when, sizeof(when), row->info.st_mtime, "%Y-%m-%d %H:%M");
-		snprintf(line, sizeof(line), "修改时间 %s", when);
-		writing(s, 205, 683, 980, 17, 1, INK, line);
+		snprintf(line, sizeof(line), "%ju 字节   ·   修改于 %s", (uintmax_t)row->info.st_size, when);
+		writing(s, 202, 706, 1016, 17, 1, MUTE, line);
+	} else if (b->count) {
+		writing(s, 202, 662, 1016, 17, 1, MUTE,
+			"↑ ↓ 选择   Enter 进入文件夹或查看文件信息");
 	}
-	if (b->depth > 1)
-		button(ui, s, 195, 728, 183, "上一级  U", 'u', 0);
-	button(ui, s, 393, 728, 152, "刷新  R", 'r', 0);
+	snprintf(line, sizeof(line), "第 %zu 页   ·   本页 %zu 项", b->offset / FILE_PAGE + 1, b->count);
+	writing(s, 202, 756, 556, 17, 1, MUTE, line);
 	if (b->offset)
-		button(ui, s, 560, 728, 173, "上一页  P", 'p', 0);
+		file_chip(ui, s, 954, 746, 132, "上一页 P", 'p');
 	if (b->more)
-		button(ui, s, 748, 728, 169, "下一页  ]", ']', 0);
+		file_chip(ui, s, 1101, 746, 141, "下一页 ]", ']');
 }
 
 static void app_icon_draw(struct surface *s, int x, int y, const struct app_icon *icon)
@@ -954,50 +1023,60 @@ static void app_icon_draw(struct surface *s, int x, int y, const struct app_icon
 
 static void draw_apps(struct canvas_ui *ui, struct surface *s)
 {
-	char pages[72];
+	char pages[96];
 
-	writing(s, 71, 119, 814, 35, 1, WHITE, "应用列表");
-	button(ui, s, 1189, 120, 168, "返回  Esc", 27, 0);
-	panel(s, 71, 195, 1286, 58, 10, PANEL);
-	writing(s, 94, 209, 1168, 22, 1, ui->app_query[0] ? INK : MUTE,
+	writing(s, 71, 113, 814, 28, 1, WHITE, "应用");
+	button(ui, s, 1189, 108, 168, "返回 Esc", 27, 0);
+	panel(s, 71, 177, 1286, 58, 9, PANEL);
+	writing(s, 94, 191, 1074, 22, 1, ui->app_query[0] ? INK : MUTE,
 		ui->app_query[0] ? ui->app_query : "搜索应用名称");
 	if (ui->app_query[0])
-		button(ui, s, 1199, 201, 145, "清空", 21, 0);
+		button(ui, s, 1199, 183, 145, "清空", 21, 0);
 	for (size_t i = 0; i < ui->app_count; ++i) {
 		const struct app_item *item = ui->app_page[i];
-		int x = 71 + (int)(i % 4) * 326, y = 282 + (int)(i / 4) * 177;
+		int x = 71 + (int)(i % APPS_COLUMNS) * 326;
+		int y = 264 + (int)(i / APPS_COLUMNS) * 192;
 		int native = !strcmp(item->id, "files");
+		int selected = i == ui->app_selected;
+		uint32_t color = selected ? FOCUS : PANEL;
 		const char *description = native ? "内置应用" : item->terminal ? "终端应用" :
 			ui->apps.local_display ? "本机图形应用" : "需要图形会话";
 
-		panel(s, x, y, 308, 157, 12, i == ui->app_selected ? FOCUS : PANEL);
+		panel(s, x, y, 308, 173, 12, color);
+		if (selected)
+			panel(s, x + 2, y + 26, 3, 120, 1, 0x356b5b);
 		if (native)
-			folder_icon(s, x + 19, y + 15, 50);
+			folder_icon(s, x + 129, y + 16, 50);
 		else if (ui->app_icons[i].rgba)
-			app_icon_draw(s, x + 20, y + 15, &ui->app_icons[i]);
+			app_icon_draw(s, x + 129, y + 16, &ui->app_icons[i]);
 		else
-			app_icon_fallback(s, x + 20, y + 16);
+			app_icon_fallback(s, x + 130, y + 16);
 		if (!native)
-			button(ui, s, x + 208, y + 15, 84, "固定", APP_PIN_MOUSE + (int)i, 0);
-		writing(s, x + 19, y + 77, 270, 23, 1, INK, item->name);
-		writing(s, x + 19, y + 116, 270, 17, 1, MUTE, description);
-		hot(ui, x, y, 308, 157, APP_MOUSE + (int)i);
+			button(ui, s, x + 214, y + 12, 82, "固定", APP_PIN_MOUSE + (int)i, 0);
+		centered_caption(s, x + 16, y + 79, 276, 20, 2, INK, color, item->name);
+		centered_caption(s, x + 16, y + 139, 276, 16, 1, MUTE, color, description);
+		hot(ui, x, y, 308, 173, APP_MOUSE + (int)i);
 	}
-	if (!ui->app_count)
-		writing(s, 78, 292, 1069, 25, 1, WHITE, "没有匹配的应用");
-	if (ui->app_total > APP_PAGE) {
-		snprintf(pages, sizeof(pages), "%zu / %zu 页", ui->app_offset / APP_PAGE + 1,
-			 (ui->app_total + APP_PAGE - 1) / APP_PAGE);
-		writing(s, 78, 686, 303, 20, 1, SUBTLE, pages);
+	if (!ui->app_count) {
+		panel(s, 438, 305, 562, 221, 13, DARK);
+		centered_caption(s, 481, 349, 476, 26, 1, WHITE, DARK, "没有匹配的应用");
+		button(ui, s, 625, 416, 188, "清空搜索", 21, 1);
 	}
+	if (ui->app_total > APP_PAGE)
+		snprintf(pages, sizeof(pages), "%zu 项   ·   %zu / %zu 页", ui->app_total,
+			 ui->app_offset / APP_PAGE + 1, (ui->app_total + APP_PAGE - 1) / APP_PAGE);
+	else
+		snprintf(pages, sizeof(pages), "%zu 项", ui->app_total);
+	writing(s, 78, 681, 450, 18, 1, SUBTLE, pages);
 	if (ui->app_offset)
-		button(ui, s, 71, 740, 190, "上一页  Ctrl+P", 16, 0);
+		button(ui, s, 71, 731, 190, "上一页 Ctrl+P", 16, 0);
 	if (ui->app_offset + APP_PAGE < ui->app_total)
-		button(ui, s, 279, 740, 190, "下一页  Ctrl+N", 14, 0);
-	button(ui, s, 1148, 740, 210, "刷新  Ctrl+R", 18, 0);
-	writing(s, 75, 813, 1290, 19, 1, ui->app_notice[0] ? WARN : SUBTLE,
-		ui->app_notice[0] ? ui->app_notice : ui->apps.gio ?
-		"Tab 选择   Enter 打开   Ctrl+G 固定所选" : "此席位可以打开内置应用");
+		button(ui, s, 279, 731, 190, "下一页 Ctrl+N", 14, 0);
+	button(ui, s, 1148, 731, 210, "刷新 Ctrl+R", 18, 0);
+	if (ui->app_notice[0] || ui->app_count)
+		writing(s, 75, 806, 1290, 18, 1, ui->app_notice[0] ? WARN : SUBTLE,
+			ui->app_notice[0] ? ui->app_notice :
+			ui->apps.gio ? "方向键选择   Enter 打开   Ctrl+G 固定" : "此席位可以打开内置应用");
 }
 
 static void draw_timer_panel(struct canvas_ui *ui, struct surface *s)
@@ -1179,10 +1258,13 @@ static void navigation(struct canvas_ui *ui, unsigned char key)
 static void open_files(struct canvas_ui *ui)
 {
 	if (file_browser_open(&ui->files, ui->files_root)) {
-		ui->result = CANVAS_IO;
+		ui->result = CANVAS_OK;
+		strcpy(ui->app_notice, "打不开当前目录。请检查目录是否可读。");
 		puts("File manager could not open the directory.");
 	} else {
+		ui->file_back = ui->mode == CANVAS_APPS ? CANVAS_APPS : CANVAS_DESKTOP;
 		ui->mode = CANVAS_FILES;
+		ui->app_notice[0] = 0;
 		ui->result = CANVAS_OK;
 		puts("File manager opened.");
 	}
@@ -1224,10 +1306,8 @@ static enum app_launch run_app_item(struct canvas_ui *ui, const struct app_item 
 	switch (result) {
 	case APP_OPEN_FILES:
 		open_files(ui);
-		if (ui->mode == CANVAS_FILES) {
-			clear_app_icons(ui);
+		if (ui->mode == CANVAS_FILES)
 			return result;
-		}
 		notice = "文件管理器打不开当前目录。";
 		break;
 	case APP_LAUNCHED:
@@ -1315,6 +1395,8 @@ enum canvas_result canvas_ui_visit_reminder(struct canvas_ui *ui, size_t index)
 	}
 	if (ui->mode == CANVAS_FILES)
 		file_browser_close(&ui->files);
+	if (ui->mode == CANVAS_FILES || ui->mode == CANVAS_APPS)
+		clear_app_icons(ui);
 	adopt_canvas(ui, &row, &layout);
 	open_timer_panel(ui);
 	puts("Canvas reminder destination opened.");
@@ -1508,6 +1590,7 @@ static void app_input(struct canvas_ui *ui, unsigned char key)
 		run_app(ui, ui->app_selected);
 	} else if (key == '\t' && ui->app_count) {
 		ui->app_selected = (ui->app_selected + 1) % ui->app_count;
+		ui->app_notice[0] = 0;
 	} else if (key == 18) { /* Ctrl+R */
 		clear_app_icons(ui);
 		app_catalog_refresh(&ui->apps);
@@ -1529,6 +1612,43 @@ static void app_input(struct canvas_ui *ui, unsigned char key)
 		}
 		ui->app_query[ui->app_input] = ui->app_notice[0] = 0;
 		pick_app_page(ui, 0);
+	}
+}
+
+void canvas_ui_arrow(struct canvas_ui *ui, enum canvas_arrow arrow)
+{
+	if (ui->mode == CANVAS_FILES) {
+		if (arrow == CANVAS_UP || arrow == CANVAS_DOWN || arrow == CANVAS_LEFT)
+			file_browser_key(&ui->files, arrow == CANVAS_UP ? 'k' : arrow == CANVAS_DOWN ? 'j' : 'u');
+		return;
+	}
+	if (ui->mode != CANVAS_APPS || !ui->app_count)
+		return;
+
+	size_t selected = ui->app_selected;
+	size_t column = selected % APPS_COLUMNS;
+
+	switch (arrow) {
+	case CANVAS_UP:
+		if (selected >= APPS_COLUMNS)
+			selected -= APPS_COLUMNS;
+		break;
+	case CANVAS_DOWN:
+		if (selected / APPS_COLUMNS < (ui->app_count - 1) / APPS_COLUMNS)
+			selected = selected + APPS_COLUMNS < ui->app_count ? selected + APPS_COLUMNS : ui->app_count - 1;
+		break;
+	case CANVAS_LEFT:
+		if (column)
+			--selected;
+		break;
+	case CANVAS_RIGHT:
+		if (column + 1 < APPS_COLUMNS && selected + 1 < ui->app_count)
+			++selected;
+		break;
+	}
+	if (selected != ui->app_selected) {
+		ui->app_selected = selected;
+		ui->app_notice[0] = 0;
 	}
 }
 
@@ -1677,9 +1797,10 @@ enum canvas_control canvas_ui_key(struct canvas_ui *ui, unsigned char key)
 	if (ui->mode == CANVAS_FILES) {
 		if (key == 27 || key == 'a' || key == 'd' || key == 'q') {
 			file_browser_close(&ui->files);
-			ui->mode = CANVAS_DESKTOP;
+			ui->mode = key == 27 ? ui->file_back : CANVAS_DESKTOP;
 			if (key == 27)
 				return CANVAS_STAY;
+			clear_app_icons(ui);
 		} else {
 			size_t depth = ui->files.depth;
 
@@ -1853,6 +1974,10 @@ enum canvas_control canvas_ui_click(struct canvas_ui *ui, int x, int y)
 		const struct canvas_hotspot *hit = &ui->hits[i];
 
 		if (x >= hit->x && x < hit->x + hit->width && y >= hit->y && y < hit->y + hit->height) {
+			if (ui->mode == CANVAS_FILES && hit->key >= FILE_PATH_MOUSE) {
+				file_browser_level(&ui->files, (size_t)(hit->key - FILE_PATH_MOUSE));
+				return CANVAS_STAY;
+			}
 			if (ui->mode == CANVAS_APPS && hit->key >= APP_MOUSE) {
 				if (hit->key >= APP_PIN_MOUSE)
 					begin_pin(ui, (size_t)(hit->key - APP_PIN_MOUSE));

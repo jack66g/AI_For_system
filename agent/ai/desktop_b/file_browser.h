@@ -15,6 +15,7 @@ struct file_entry {
 
 struct file_browser {
 	int levels[FILE_DEPTH];
+	size_t offsets[FILE_DEPTH];
 	char folder[FILE_DEPTH][NAME_MAX + 1];
 	size_t depth, offset, count, selected;
 	int more, error, details;
@@ -23,5 +24,6 @@ struct file_browser {
 
 int file_browser_open(struct file_browser *, const char *root);
 void file_browser_close(struct file_browser *);
+void file_browser_level(struct file_browser *, size_t level);
 void file_browser_key(struct file_browser *, int key);
 #endif

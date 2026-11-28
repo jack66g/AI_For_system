@@ -830,6 +830,15 @@ static enum dsk_control desktop_sequence(struct stage *v)
 		return DSK_CONTROL_SETTINGS;
 	if (v->notice.tab != NOTICE_CLOSED || v->workspace.settings != SETTINGS_CLOSED)
 		return DSK_CONTROL_NONE;
+	if (len == 3 && (key[1] == '[' || key[1] == 'O')) {
+		switch (key[2]) {
+		case 'A': canvas_ui_arrow(&v->canvases, CANVAS_UP); break;
+		case 'B': canvas_ui_arrow(&v->canvases, CANVAS_DOWN); break;
+		case 'D': canvas_ui_arrow(&v->canvases, CANVAS_LEFT); break;
+		case 'C': canvas_ui_arrow(&v->canvases, CANVAS_RIGHT); break;
+		}
+		return DSK_CONTROL_NONE;
+	}
 	if ((len == 5 && !memcmp(key, "\x1b[18~", 5)) ||
 	    (len == 6 && !memcmp(key, "\x1b[1;5D", 6)))
 		canvas_ui_step(&v->canvases, -1);

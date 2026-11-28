@@ -29,7 +29,7 @@ static void create_file(int dir, const char *name)
 int main(int argc, char **argv)
 {
 	struct file_browser browser = {0};
-	int root, project;
+	int root, project, group;
 	char path[4096];
 
 	assert(argc == 2);
@@ -48,6 +48,10 @@ int main(int argc, char **argv)
 		snprintf(name, sizeof(name), "sample-%02d.txt", i);
 		create_file(project, name);
 	}
+	assert(!mkdirat(project, "分组", 0700));
+	group = openat(project, "分组", O_RDONLY | O_DIRECTORY);
+	assert(group >= 0 && !mkdirat(group, "空目录", 0700));
+	assert(!close(group));
 	assert(!file_browser_open(&browser, argv[1]));
 	assert(browser.depth == 1 && browser.count == 3 && !browser.more);
 	assert(!key_for(&browser, ".private") && !key_for(&browser, "outside"));
@@ -67,12 +71,28 @@ int main(int argc, char **argv)
 	file_browser_key(&browser, key_for(&browser, "项目"));
 	assert(!browser.error && browser.depth == 2);
 	assert(browser.count == FILE_PAGE && browser.more);
-	file_browser_key(&browser, ']');
-	assert(browser.offset == FILE_PAGE && browser.count == 4 && !browser.more);
-	file_browser_key(&browser, 'p');
-	assert(browser.offset == 0 && browser.count == FILE_PAGE && browser.more);
-	file_browser_key(&browser, 'u');
-	assert(browser.depth == 1 && key_for(&browser, "项目"));
+	for (size_t i = 0; i < FILE_PAGE; ++i)
+		file_browser_key(&browser, 'j');
+	assert(browser.offset == FILE_PAGE && browser.count == 5 && !browser.more);
+	file_browser_key(&browser, 'k');
+	assert(browser.offset == 0 && browser.selected == FILE_PAGE - 1 && browser.more);
+	if (!key_for(&browser, "分组"))
+		file_browser_key(&browser, ']');
+	size_t page = browser.offset;
+	int folder = key_for(&browser, "分组");
+
+	assert(folder);
+	file_browser_key(&browser, folder);
+	assert(browser.depth == 3);
+	file_browser_key(&browser, key_for(&browser, "空目录"));
+	assert(browser.depth == 4 && !browser.count);
+	file_browser_level(&browser, 1);
+	assert(browser.depth == 2 && browser.offset == page);
+	assert(!strcmp(browser.rows[browser.selected].name, "分组"));
+	file_browser_key(&browser, 'r');
+	assert(browser.offset == page && !strcmp(browser.rows[browser.selected].name, "分组"));
+	file_browser_key(&browser, 127);
+	assert(browser.depth == 1 && !strcmp(browser.rows[browser.selected].name, "项目"));
 	file_browser_key(&browser, 'u');
 	assert(browser.depth == 1);
 	file_browser_close(&browser);
@@ -81,6 +101,6 @@ int main(int argc, char **argv)
 	assert(file_browser_open(&browser, path) != 0);
 	assert(browser.depth == 0);
 	assert(!close(root) && !close(project));
-	puts("File browser: real tree, metadata, pagination, parent and symlink replacement passed.");
+	puts("File browser: metadata, keyboard paging, ancestor navigation, focus restoration and symlink replacement passed.");
 	return 0;
 }
