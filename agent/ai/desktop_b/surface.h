@@ -9,11 +9,11 @@
 
 enum {
 	DESKTOP_WIDTH = 1440, DESKTOP_HEIGHT = 900, DESKTOP_BAR_HEIGHT = 48,
-	DESKTOP_BAR_Y = 6, DESKTOP_BAR_ITEM_HEIGHT = 35,
+	DESKTOP_BAR_Y = 6, DESKTOP_BAR_ITEM_HEIGHT = 35, DESKTOP_SETTINGS_X = 1104, DESKTOP_SETTINGS_W = 107,
 };
 
 struct desktop_readings {
-	const char *cpu, *ram, *disk, *load;
+	const char *ram, *disk;
 };
 
 struct surface {

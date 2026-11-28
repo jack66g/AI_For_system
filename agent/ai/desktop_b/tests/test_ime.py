@@ -102,6 +102,10 @@ def run(directory):
         press(b"\x1b")
         assert b"Notification drawer closed." in output[start:]
         assert not model.calls and len(history(database, sid)) == 2
+        evidence["03-settings-over-composition.png"] = press(b"\x1b[21~")
+        press(b"\t")
+        press(b"\x1b")
+        assert not model.calls and len(history(database, sid)) == 2
         press(b"\x1b[19~")
         assert b"Canvas opened." in output
         press(b"\x1b[18~")

@@ -36,8 +36,9 @@ struct workspace_activity {
 };
 
 enum workspace_panel {
-	WORKSPACE_MAIN, WORKSPACE_SETTINGS, WORKSPACE_SESSIONS, WORKSPACE_STATUS,
+	WORKSPACE_MAIN, WORKSPACE_SESSIONS,
 };
+enum settings_page { SETTINGS_CLOSED, SETTINGS_MODEL, SETTINGS_STATUS };
 enum workspace_feedback { WORK_FEEDBACK_NONE, WORK_SWITCH_FAILED, WORK_TASK_MISSING };
 
 enum workspace_action {
@@ -46,6 +47,7 @@ enum workspace_action {
 	WORK_SESSIONS, WORK_SESSION, WORK_EDIT, WORK_SEND, WORK_STOP, WORK_IME, WORK_CANDIDATE,
 	WORK_MODEL_EDIT, WORK_MODEL_FIELD, WORK_MODEL_PROTOCOL, WORK_MODEL_TEST, WORK_MODEL_APPLY, WORK_MODEL_CANCEL, WORK_DESKTOP,
 	WORK_CANVAS_DESIGN, WORK_CANVAS_REVIEW, WORK_STATUS,
+	WORK_SETTINGS_MODEL, WORK_SETTINGS_STATUS, WORK_SETTINGS_CLOSE,
 };
 
 struct workspace_target {
@@ -96,6 +98,7 @@ struct workspace {
 	int earlier, more, excerpt, history_open;
 	int unread[ACTIVITY_WINDOW];
 	enum workspace_panel panel;
+	enum settings_page settings;
 	char ram[56], disk[56], load[24], cpu[24], sampled_at[16];
 	unsigned long long cpu_ticks, cpu_idle;
 	int cpu_seen, periodic_sample;
@@ -104,6 +107,9 @@ struct workspace {
 };
 
 void workspace_draw(struct workspace *w, struct surface *s, int64_t notice_count, int notices_open);
+void workspace_settings_draw(struct workspace *w, struct surface *s);
+enum dsk_control workspace_settings_toggle(struct workspace *w, int status);
+enum dsk_control workspace_settings_input(struct workspace *w, int key);
 const char *workspace_state_text(const char *state);
 enum dsk_control workspace_open_activity(struct workspace *w, size_t index);
 const char *workspace_canvas_reply(const struct workspace *w);

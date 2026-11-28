@@ -236,6 +236,8 @@ def run_overview(root):
             while read_frame(screen) == starting and time.monotonic() < sample_deadline:
                 time.sleep(0.05)
             assert read_frame(screen) != starting, "opened system panel should redraw without an OCC event"
+            os.write(master, b"\x1b")
+            mark = read_until(preview, output, "Graphical frame ready.", mark)
             starting = read_frame(screen)
             press(b"v")
             mark = read_until(preview, output, "Graphical frame ready.", mark)

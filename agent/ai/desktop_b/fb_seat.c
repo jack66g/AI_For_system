@@ -164,6 +164,11 @@ int fb_seat_open(struct fb_seat *s, const char *fb, const char *tty, const char 
 	s->top = ((int)s->mode.yres - s->height) / 2;
 	s->x = (int)s->mode.xres / 2;
 	s->y = (int)s->mode.yres / 2;
+	s->cursor_size = s->height / 42;
+	if (s->cursor_size < 24)
+		s->cursor_size = 24;
+	if (s->cursor_size > 48)
+		s->cursor_size = 48;
 
 	sigemptyset(&s->watch_mask);
 	for (size_t i = 0; i < sizeof(signals) / sizeof(signals[0]); ++i)
@@ -219,24 +224,117 @@ static uint32_t encode(const struct fb_var_screeninfo *m, unsigned char r,
 	return channel(r, m->red) | channel(g, m->green) | channel(b, m->blue) | alpha;
 }
 
-int fb_seat_present(const struct fb_seat *s, const struct surface *frame)
+static int visible(const struct fb_seat *s)
+{
+	struct vt_stat console;
+	struct stat tty;
+
+	if (!s->active)
+		return 0;
+	if (ioctl(s->tty_fd, VT_GETSTATE, &console) || fstat(s->tty_fd, &tty))
+		return -1;
+	return console.v_active == minor(tty.st_rdev);
+}
+
+enum { POINTER_WIDTH = 16, POINTER_HEIGHT = 24 };
+/* The first painted pixel is also the click hotspot. */
+static const char pointer_mask[POINTER_HEIGHT][POINTER_WIDTH + 1] = {
+	"#...............",
+	"#O#.............",
+	"#OO#............",
+	"#OOO#...........",
+	"#OOOO#..........",
+	"#OOOOO#.........",
+	"#OOOOOO#........",
+	"#OOOOOOO#.......",
+	"#OOOOOOOO#......",
+	"#OOOOOOOOO#.....",
+	"#OOOOOOOOOO#....",
+	"#OOOOOOOOOOO#...",
+	"#OOOOOOOOOOOO#..",
+	"#OOOOOOOOOOOOO#.",
+	"#OOOOOOOOOO#####",
+	"#OOOOOO#OO#.....",
+	"#OOOO##.#OO#....",
+	"#OOO#...#OO#....",
+	"#OO#.....#OO#...",
+	"#O#......#OO#...",
+	"##........#OO#..",
+	"#.........#OO#..",
+	"...........##...",
+	"............#...",
+};
+
+static void paint_pointer(struct fb_seat *s, const struct surface *frame, int left, int top, int restore)
+{
+	const struct fb_var_screeninfo *m = &s->mode;
+	unsigned bytes = m->bits_per_pixel / 8;
+	uint32_t dark = encode(m, 18, 24, 27);
+	uint32_t light = encode(m, 250, 252, 251);
+	uint32_t black = encode(m, 0, 0, 0);
+	int height = s->cursor_size;
+	int width = (POINTER_WIDTH * height + POINTER_HEIGHT - 1) / POINTER_HEIGHT;
+
+	for (int y = top; y < top + height && y < (int)m->yres; ++y) {
+		unsigned char *row = s->pixels + (size_t)(y + m->yoffset) * s->fixed.line_length +
+			(size_t)m->xoffset * bytes;
+		const char *mask = pointer_mask[(y - top) * POINTER_HEIGHT / height];
+
+		for (int x = left; x < left + width && x < (int)m->xres; ++x) {
+			char mark = mask[(x - left) * POINTER_WIDTH / width];
+			uint32_t pixel = black;
+
+			if (!restore) {
+				if (mark == '.')
+					continue;
+				pixel = mark == 'O' ? light : dark;
+			} else if (x >= s->left && x < s->left + s->width &&
+				   y >= s->top && y < s->top + s->height) {
+				size_t source_x = (x - s->left) * frame->width / s->width;
+				size_t source_y = (y - s->top) * frame->height / s->height;
+				const unsigned char *rgb = frame->rgb + (source_y * frame->width + source_x) * 3;
+
+				pixel = encode(m, rgb[0], rgb[1], rgb[2]);
+			}
+			memcpy(row + (size_t)x * bytes, &pixel, bytes);
+		}
+	}
+}
+
+static void present_pointer(struct fb_seat *s, const struct surface *frame)
+{
+	paint_pointer(s, frame, s->x, s->y, 0);
+	s->cursor_x = s->x;
+	s->cursor_y = s->y;
+	s->cursor_drawn = 1;
+}
+
+int fb_seat_pointer(struct fb_seat *s, const struct surface *frame)
+{
+	if (!s->cursor_drawn)
+		return fb_seat_present(s, frame);
+	int rc = visible(s);
+
+	if (rc <= 0)
+		return rc;
+	if (s->x == s->cursor_x && s->y == s->cursor_y)
+		return 0;
+	paint_pointer(s, frame, s->cursor_x, s->cursor_y, 1);
+	present_pointer(s, frame);
+	return 0;
+}
+
+int fb_seat_present(struct fb_seat *s, const struct surface *frame)
 {
 	const struct fb_var_screeninfo *m = &s->mode;
 	unsigned bytes = m->bits_per_pixel / 8;
 	uint32_t black = encode(m, 0, 0, 0);
-	uint32_t white = encode(m, 255, 255, 255);
-	struct vt_stat console;
+	int rc = visible(s);
 
-	if (!s->active)
-		return 0;
-	if (ioctl(s->tty_fd, VT_GETSTATE, &console))
-		return -1;
-	struct stat tty;
-
-	if (fstat(s->tty_fd, &tty))
-		return -1;
-	if (console.v_active != minor(tty.st_rdev))
-		return 0;
+	if (rc <= 0) {
+		s->cursor_drawn = 0;
+		return rc;
+	}
 
 	size_t columns[8192];
 	for (int x = 0; x < s->width; ++x)
@@ -250,18 +348,16 @@ int fb_seat_present(const struct fb_seat *s, const struct surface *frame)
 			NULL;
 
 		for (int x = 0; x < (int)m->xres; ++x) {
-			int px = x - s->x, py = y - s->y;
 			uint32_t pixel = black;
 
 			if (source && x >= s->left && x < s->left + s->width) {
 				const unsigned char *rgb = source + columns[x - s->left];
 				pixel = encode(m, rgb[0], rgb[1], rgb[2]);
 			}
-			if (py >= 0 && py <= 16 && px >= 0 && px <= py / 2)
-				pixel = (px == 0 || px == py / 2 || py == 16) ? white : black;
 			memcpy(row + (size_t)x * bytes, &pixel, bytes);
 		}
 	}
+	present_pointer(s, frame);
 	return 0;
 }
 
@@ -276,6 +372,7 @@ enum seat_event fb_seat_signal(struct fb_seat *s)
 		return SEAT_ERROR;
 	if (signal.ssi_signo == SIGUSR1) {
 		s->active = s->pressed = s->click = s->right_pressed = s->right_click = 0;
+		s->cursor_drawn = 0;
 		return ioctl(s->tty_fd, VT_RELDISP, 1) ? SEAT_ERROR : SEAT_IDLE;
 	}
 	if (signal.ssi_signo == SIGUSR2) {

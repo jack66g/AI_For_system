@@ -166,6 +166,8 @@ def verify_helper(home, environment, model):
 
 def verify_graphical(directory, env, model):
     database = directory / "sessions.db"
+    canvas = directory / "canvas"
+    canvas.mkdir(mode=0o700)
     config = Path(env["HOME"]) / ".aikernel/model.toml"
 
     def seed(command, *args):
@@ -184,7 +186,8 @@ def verify_graphical(directory, env, model):
     frames = {}
     try:
         spawn = subprocess.Popen(
-            (PREVIEW, screen, FONT, FACE, "--chat", OCC, database, "--model-setup", "--bridge", BRIDGE, sid),
+            (PREVIEW, screen, FONT, FACE, "--canvas", canvas, "--chat", OCC, database,
+             "--model-setup", "--bridge", BRIDGE, sid),
             stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
         )
         mark = read_until(spawn, output, "Recent messages (2)")
@@ -194,9 +197,14 @@ def verify_graphical(directory, env, model):
             nonlocal mark
             os.write(master, payload)
             mark = read_until(spawn, output, announcement, mark)
+            if announcement in ("Canvas opened.", "AI workspace opened."):
+                mark = read_until(spawn, output, "Graphical frame ready.", mark)
             return read_frame(screen)
 
-        frames["01-model-status.png"] = press(b"s", "Model settings loaded.")
+        press(b"\x1b[19~", "Canvas opened.")
+        frames["00-canvas-system-status.png"] = press(b"z")
+        frames["01-model-status.png"] = press(b"\t", "Model settings loaded.")
+        assert frames["00-canvas-system-status.png"] != frames["01-model-status.png"]
         press(b"e")
         frames["02-masked-key.png"] = press(model.url + b"\tfixture-new-model\t" + BAD.encode())
         frames["03-test-denied.png"] = press(b"\x14", "Model setup test failed.")
@@ -220,6 +228,7 @@ def verify_graphical(directory, env, model):
         assert set(p.name for p in config.parent.iterdir()) == {"model.toml", "model.toml.lock"}
         assert len(history(database, sid)) == 2
         press(b"s")
+        press(b"\x1b[18~", "AI workspace opened.")
         os.write(master, b"iTest next real OCC turn.\r")
         mark = read_until(spawn, output, "Chat turn saved.", mark)
         mark = read_until(spawn, output, "Recent messages (4)", mark)

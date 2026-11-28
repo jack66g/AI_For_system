@@ -19,7 +19,7 @@ enum {
 	TEAL = 0x145647, AMBER = 0x79501c, WARN = 0x944524, SOFT = 0xf7f4eb,
 };
 enum {
-	LEFT = 28, LEFT_W = 882, RIGHT = 928, RIGHT_W = 484, TOP = 151,
+	LEFT = 28, LEFT_W = 882, SETTINGS_X = 884, SETTINGS_Y = 62, SETTINGS_W = 528, TOP = 151,
 	CONTENT_H = 710, INSET = 22, ROW_Y = 218, ROW_H = 60,
 };
 
@@ -251,8 +251,7 @@ static void top_bar(struct workspace *w, struct surface *s, int64_t count, int n
 	bar_action(w, s, w->canvases ? 156 : 28, 119, "会话 V", WORK_SESSIONS,
 		   w->session_count ? w->panel == WORKSPACE_SESSIONS : -1);
 	bar_action(w, s, 837, 143, notices, WORK_NOTICES, notices_open || count > 0);
-	bar_action(w, s, 986, 110, "状态 Z", WORK_STATUS, w->panel == WORKSPACE_STATUS);
-	bar_action(w, s, 1104, 107, "设置 S", WORK_SETTINGS, w->panel == WORKSPACE_SETTINGS);
+	bar_action(w, s, DESKTOP_SETTINGS_X, DESKTOP_SETTINGS_W, "设置", WORK_SETTINGS, w->settings != SETTINGS_CLOSED);
 	bar_action(w, s, 1222, 101, "退出 Q", WORK_QUIT, 0);
 	surface_bar_clock(s);
 }
@@ -303,7 +302,7 @@ static void systems(const struct workspace *w, struct surface *s, int x, int y, 
 	const char *labels[] = { "CPU 使用率", "系统 RAM", "根分区", "1 分钟系统负载" };
 	const char *values[] = { w->cpu, w->ram, w->disk, w->load };
 
-	paint_label(s, x, y, width, 23, 1, INK, "系统状态");
+	paint_label(s, x, y, width, 23, 1, INK, "本机资源");
 	for (size_t i = 0; i < sizeof(labels) / sizeof(labels[0]); ++i) {
 		int row = y + 38 + 31 * (int)i;
 
@@ -319,33 +318,6 @@ static void memory(struct surface *s, int x, int y, int width)
 {
 	paint_label(s, x, y, width, 23, 1, INK, "AI 记忆");
 	paint_label(s, x, y + 41, width, 18, 1, MUTED, "本席位的授权读口待接入。");
-}
-
-static void status_panel(struct workspace *w, struct surface *s)
-{
-	const int x = RIGHT + INSET, width = RIGHT_W - 2 * INSET;
-
-	paint_box(s, RIGHT, TOP, RIGHT_W, CONTENT_H, 12, PANEL);
-	systems(w, s, x, 209, width);
-	paint_box(s, x, 410, width, 1, 0, LINE);
-	memory(s, x, 429, width);
-	paint_box(s, x, 512, width, 1, 0, LINE);
-	paint_label(s, x, 531, width, 23, 1, INK, "模型连接");
-	paint_label(s, x, 572, width, 18, 1, MUTED,
-		    w->model.current.model[0] ? w->model.current.model :
-		    w->chat.source ? "沿用文字控制台配置" : "配置状态待接入");
-	button(w, s, x, 610, 134, "打开设置", WORK_SETTINGS, 0);
-	paint_box(s, x, 675, width, 1, 0, LINE);
-	paint_label(s, x, 695, width, 23, 1, INK, "会话状态");
-	paint_label(s, x, 737, width, 18, 1, w->connected ? TEAL : MUTED,
-	      w->chat.sending ? "对话回复中" :
-	      w->connected ? workspace_state_text(w->status) : "连接已断开");
-	button(w, s, x, 792, 163, "关闭状态 Z", WORK_STATUS, 0);
-}
-
-static int content_width(const struct workspace *w)
-{
-	return w->panel == WORKSPACE_STATUS || w->panel == WORKSPACE_SETTINGS ? LEFT_W : FRAME_WIDTH - 2 * LEFT;
 }
 
 static void conversation_preview(struct workspace *w, struct surface *s, int y, int width)
@@ -374,7 +346,7 @@ static void conversation_preview(struct workspace *w, struct surface *s, int y, 
 static void task_queue(struct workspace *w, struct surface *s)
 {
 	size_t pick = selected_index(w), end = w->task_start + TASK_PAGE;
-	int detail_y, action_y, width = content_width(w);
+	int detail_y, action_y, width = FRAME_WIDTH - 2 * LEFT;
 	int edge = LEFT + width - INSET;
 	char info[128];
 
@@ -457,7 +429,7 @@ static void candidates(struct workspace *w, struct surface *s)
 static void composer(struct workspace *w, struct surface *s)
 {
 	struct composer *chat = &w->chat;
-	int enabled = can_edit(w), width = content_width(w) - 2 * INSET;
+	int enabled = can_edit(w), width = FRAME_WIDTH - 2 * (LEFT + INSET);
 	const char *placeholder = chat->composition.composing ? "选字后，按 Enter 发送" :
 		enabled ? (chat->canvas_design ? "描述你想要的画布，Enter 发送" : "输入消息，Enter 发送") :
 		"等待同一会话库的连接";
@@ -507,7 +479,7 @@ static void composer(struct workspace *w, struct surface *s)
 static void history(struct workspace *w, struct surface *s)
 {
 	char count[72];
-	int width = content_width(w);
+	int width = FRAME_WIDTH - 2 * LEFT;
 	const char *draft = workspace_canvas_reply(w);
 	size_t begin = w->chat.sending && w->message_count > 2 ? w->message_count - 2 : 0;
 	int stride = w->chat.enabled ? 96 : 122;
@@ -604,11 +576,11 @@ static void model_editor(struct workspace *w, struct surface *s, int x, int widt
 		m->phase != MODEL_EDIT ? "已提交验证" : m->form.key[0] ? "● ● ● ● ● ●" : "输入密钥",
 	};
 
-	paint_label(s, x, 270, width, 23, 1, INK, "模型与密钥");
-	button(w, s, x, 311, width, protocol_name(m->form.protocol), WORK_MODEL_PROTOCOL,
+	paint_label(s, x, 183, width, 22, 1, INK, "配置连接");
+	button(w, s, x, 225, width, protocol_name(m->form.protocol), WORK_MODEL_PROTOCOL,
 	       m->phase == MODEL_EDIT ? 0 : -1);
 	for (size_t i = 0; i < 3; ++i) {
-		int y = 380 + (int)i * 82;
+		int y = 294 + (int)i * 82;
 
 		paint_label(s, x, y, width, 16, 1, MUTED, names[i]);
 		paint_box(s, x, y + 24, width, 45, 6, m->field == i && m->phase == MODEL_EDIT ? FOCUS : SOFT);
@@ -621,26 +593,60 @@ static void model_editor(struct workspace *w, struct surface *s, int x, int widt
 		m->phase == MODEL_APPLYING ? "正在保存用户配置…" :
 		m->overflow ? "输入超过长度上限，请删减。" :
 		m->error ? setup_error(m->error) : "Tab 切换输入项。先测试，再应用。";
-	paint_label(s, x, 642, width, 18, 2, m->error ? WARN : TEAL, notice);
-	button(w, s, x, 724, 210, m->phase == MODEL_TESTED ? "应用  Ctrl+S" : "测试连接  Ctrl+T",
+	paint_label(s, x, 556, width, 18, 2, m->error ? WARN : TEAL, notice);
+	button(w, s, x, 638, 210, m->phase == MODEL_TESTED ? "应用  Ctrl+S" : "测试连接  Ctrl+T",
 	       m->phase == MODEL_TESTED ? WORK_MODEL_APPLY : WORK_MODEL_TEST,
 	       m->phase == MODEL_TESTED || (m->phase == MODEL_EDIT && !m->overflow) ? 1 : -1);
-	button(w, s, x + 229, 724, 170, "取消  Esc", WORK_MODEL_CANCEL,
+	button(w, s, x + 229, 638, 170, "取消  Esc", WORK_MODEL_CANCEL,
 	       m->phase == MODEL_APPLYING ? -1 : 0);
 }
 
-static void settings(struct workspace *w, struct surface *s)
+static int settings_bottom(const struct workspace *w)
 {
-	const int x = RIGHT + INSET, width = RIGHT_W - 2 * INSET;
+	if (workspace_model_grabs(w))
+		return 705;
+	return w->settings == SETTINGS_STATUS ? 565 : 385;
+}
 
-	paint_box(s, RIGHT, TOP, RIGHT_W, CONTENT_H, 12, PANEL);
-	paint_label(s, x, 204, width, 27, 1, INK, "设置");
-	paint_box(s, x, 253, width, 1, 0, LINE);
-	if (workspace_model_grabs(w)) {
+static void settings_status(const struct workspace *w, struct surface *s, int x, int width)
+{
+	systems(w, s, x, 180, width);
+	paint_box(s, x, 381, width, 1, 0, LINE);
+	memory(s, x, 396, width);
+	paint_box(s, x, 473, width, 1, 0, LINE);
+	paint_label(s, x, 488, 195, 21, 1, INK, "当前会话");
+	paint_label(s, x, 525, width, 17, 1, w->connected ? TEAL : MUTED,
+		    w->chat.sending ? "对话回复中" :
+		    w->connected ? workspace_state_text(w->status) : "连接已断开");
+}
+
+void workspace_settings_draw(struct workspace *w, struct surface *s)
+{
+	const int x = SETTINGS_X + INSET, width = SETTINGS_W - 2 * INSET;
+	const int bottom = settings_bottom(w);
+	const struct model_settings *m = &w->model;
+	int editing = workspace_model_grabs(w);
+
+	/* Hit targets below the panel stay inactive until it closes. */
+	w->target_count = 0;
+	paint_box(s, SETTINGS_X + 2, SETTINGS_Y + 5, SETTINGS_W, bottom - SETTINGS_Y, 13, HEADER);
+	paint_box(s, SETTINGS_X, SETTINGS_Y, SETTINGS_W, bottom - SETTINGS_Y, 13, LINE);
+	paint_box(s, SETTINGS_X + 1, SETTINGS_Y + 1, SETTINGS_W - 2, bottom - SETTINGS_Y - 2, 12, PANEL);
+	paint_label(s, x, 80, 224, 25, 1, INK, "设置");
+	if (!editing)
+		button(w, s, x + width - 113, 73, 113, "关闭 Esc", WORK_SETTINGS_CLOSE, 0);
+	button(w, s, x, 125, 129, "模型连接", WORK_SETTINGS_MODEL,
+	       editing ? -1 : w->settings == SETTINGS_MODEL);
+	button(w, s, x + 139, 125, 129, "系统状态", WORK_SETTINGS_STATUS,
+	       editing ? -1 : w->settings == SETTINGS_STATUS);
+	if (editing) {
 		model_editor(w, s, x, width);
 		return;
 	}
-	const struct model_settings *m = &w->model;
+	if (w->settings == SETTINGS_STATUS) {
+		settings_status(w, s, x, width);
+		return;
+	}
 	unsigned flags = m->current.flags;
 	const char *status = !m->enabled ? "沿用文字控制台配置" :
 		m->phase == MODEL_LOADING ? "正在读取模型状态…" :
@@ -648,18 +654,13 @@ static void settings(struct workspace *w, struct surface *s)
 		flags & AIK_SETUP_HAS_KEY ? "密钥已配置" : flags & AIK_SETUP_CONFIGURED ? "未配置密钥" :
 		flags & AIK_SETUP_WRITABLE ? "尚未配置模型" : "当前配置入口不可用";
 
-	paint_label(s, x, 271, width, 23, 1, INK, "模型与密钥");
-	paint_label(s, x, 306, width, 18, 1, INK, m->current.model[0] ? m->current.model : status);
+	paint_box(s, x, 191, width, 74, 8, SOFT);
+	paint_label(s, x + 13, 201, width - 26, 20, 1, INK, m->current.model[0] ? m->current.model : status);
 	if (m->current.model[0])
-		paint_label(s, x, 333, width, 16, 1, MUTED, status);
+		paint_label(s, x + 13, 234, width - 26, 16, 1, MUTED, status);
 	if (flags & AIK_SETUP_WRITABLE)
-		button(w, s, x, 367, 176, "配置连接 E", WORK_MODEL_EDIT, w->chat.sending ? -1 : 0);
-	paint_box(s, x, 426, width, 1, 0, LINE);
-	systems(w, s, x, 443, width);
-	paint_box(s, x, 633, width, 1, 0, LINE);
-	memory(s, x, 650, width);
-	paint_label(s, x, 750, width, 16, 1, MUTED, "AIKernel · 图形桌面");
-	button(w, s, x, 790, 190, "关闭设置 S", WORK_SETTINGS, 0);
+		button(w, s, x, 280, 180, "配置连接 E", WORK_MODEL_EDIT, w->chat.sending ? -1 : 1);
+	paint_label(s, x, 349, width, 16, 1, MUTED, "AIKernel · 图形桌面");
 }
 
 void workspace_draw(struct workspace *w, struct surface *s, int64_t notice_count, int notices_open)
@@ -681,10 +682,6 @@ void workspace_draw(struct workspace *w, struct surface *s, int64_t notice_count
 		history(w, s);
 	else
 		task_queue(w, s);
-	if (w->panel == WORKSPACE_SETTINGS)
-		settings(w, s);
-	else if (w->panel == WORKSPACE_STATUS)
-		status_panel(w, s);
 }
 
 static enum dsk_control switch_session(struct workspace *w, const char *sid,
@@ -723,10 +720,33 @@ enum dsk_control workspace_open_activity(struct workspace *w, size_t index)
 	return switch_session(w, w->activity[index].sid, w->activity[index].task.id);
 }
 
+static enum dsk_control select_settings(struct workspace *w, enum settings_page page)
+{
+	if (workspace_model_grabs(w) || w->settings == page)
+		return DSK_CONTROL_NONE;
+	w->settings = page;
+	if (page == SETTINGS_STATUS)
+		workspace_sample(w);
+	if (page == SETTINGS_MODEL && w->model.enabled && w->model.phase == MODEL_VIEW) {
+		w->model.saved = 0;
+		return DSK_CONTROL_MODEL_STATUS;
+	}
+	return DSK_CONTROL_NONE;
+}
+
+enum dsk_control workspace_settings_toggle(struct workspace *w, int status)
+{
+	enum settings_page page = status ? SETTINGS_STATUS : SETTINGS_MODEL;
+
+	return select_settings(w, (status ? w->settings == page : w->settings != SETTINGS_CLOSED) ?
+				SETTINGS_CLOSED : page);
+}
+
 static enum dsk_control apply(struct workspace *w, enum workspace_action action, size_t index)
 {
-	if (action != WORK_EDIT && action != WORK_SEND && action != WORK_IME &&
-	    action != WORK_CANDIDATE && action != WORK_NOTICES)
+	if (w->settings == SETTINGS_CLOSED && action != WORK_EDIT && action != WORK_SEND &&
+	    action != WORK_IME && action != WORK_CANDIDATE && action != WORK_NOTICES &&
+	    action != WORK_SETTINGS && action != WORK_STATUS)
 		w->chat.editing = 0;
 	switch (action) {
 	case WORK_EDIT:
@@ -769,27 +789,19 @@ static enum dsk_control apply(struct workspace *w, enum workspace_action action,
 			return DSK_CONTROL_STOP;
 		break;
 	case WORK_STATUS:
-		w->panel = w->panel == WORKSPACE_STATUS ? WORKSPACE_MAIN : WORKSPACE_STATUS;
-		if (w->panel == WORKSPACE_STATUS)
-			workspace_sample(w);
-		break;
 	case WORK_SETTINGS:
-		w->panel = w->panel == WORKSPACE_SETTINGS ? WORKSPACE_MAIN : WORKSPACE_SETTINGS;
-		if (w->panel == WORKSPACE_SETTINGS) {
-			workspace_sample(w);
-			if (w->model.enabled && w->model.phase == MODEL_VIEW) {
-				w->model.phase = MODEL_LOADING;
-				w->model.saved = 0;
-				return DSK_CONTROL_MODEL_STATUS;
-			}
-		}
-		break;
+		return workspace_settings_toggle(w, action == WORK_STATUS);
+	case WORK_SETTINGS_MODEL:
+	case WORK_SETTINGS_STATUS:
+		return select_settings(w, action == WORK_SETTINGS_MODEL ? SETTINGS_MODEL : SETTINGS_STATUS);
+	case WORK_SETTINGS_CLOSE:
+		return select_settings(w, SETTINGS_CLOSED);
 	case WORK_DESKTOP:
 		if (w->canvases)
 			return DSK_CONTROL_DESKTOP_SWITCHER;
 		break;
 	case WORK_MODEL_EDIT:
-		if (w->panel == WORKSPACE_SETTINGS && w->model.phase == MODEL_VIEW &&
+		if (w->settings == SETTINGS_MODEL && w->model.phase == MODEL_VIEW &&
 		    (w->model.current.flags & AIK_SETUP_WRITABLE) && !w->chat.sending &&
 		    !prctl(PR_SET_DUMPABLE, 0, 0, 0, 0)) {
 			w->model.phase = MODEL_EDIT;
@@ -871,6 +883,9 @@ enum dsk_control workspace_click(struct workspace *w, int x, int y)
 		if (x >= hit->x && x < hit->x + hit->width && y >= hit->y && y < hit->y + hit->height)
 			return apply(w, hit->action, hit->index);
 	}
+	if (w->settings != SETTINGS_CLOSED && (x < SETTINGS_X || x >= SETTINGS_X + SETTINGS_W ||
+	    y < SETTINGS_Y || y >= settings_bottom(w)))
+		return apply(w, WORK_SETTINGS_CLOSE, 0);
 	return DSK_CONTROL_NONE;
 }
 
@@ -968,7 +983,7 @@ void workspace_commit(struct composer *chat, const char *text)
 
 int workspace_model_grabs(const struct workspace *w)
 {
-	return w->panel == WORKSPACE_SETTINGS && w->model.phase >= MODEL_EDIT;
+	return w->settings == SETTINGS_MODEL && w->model.phase >= MODEL_EDIT;
 }
 
 static enum dsk_control model_input(struct workspace *w, unsigned char value)
@@ -1015,16 +1030,30 @@ static enum dsk_control model_input(struct workspace *w, unsigned char value)
 	return DSK_CONTROL_NONE;
 }
 
+enum dsk_control workspace_settings_input(struct workspace *w, int key)
+{
+	if (workspace_model_grabs(w))
+		return model_input(w, (unsigned char)key);
+	if (key >= 'A' && key <= 'Z')
+		key += 'a' - 'A';
+	switch (key) {
+	case 27:
+	case 's': return select_settings(w, SETTINGS_CLOSED);
+	case 'z': return workspace_settings_toggle(w, 1);
+	case '1': return select_settings(w, SETTINGS_MODEL);
+	case '2': return select_settings(w, SETTINGS_STATUS);
+	case '\t': return select_settings(w, w->settings == SETTINGS_MODEL ? SETTINGS_STATUS : SETTINGS_MODEL);
+	case 'e': return apply(w, WORK_MODEL_EDIT, 0);
+	default: return DSK_CONTROL_NONE;
+	}
+}
+
 enum dsk_control workspace_input(struct workspace *w, unsigned char value)
 {
 	struct composer *chat = &w->chat;
 
-	if (workspace_model_grabs(w))
-		return model_input(w, value);
-	if (value == 27 && w->panel == WORKSPACE_STATUS)
-		return apply(w, WORK_STATUS, 0);
-	if (value == 27 && w->panel == WORKSPACE_SETTINGS)
-		return apply(w, WORK_SETTINGS, 0);
+	if (w->settings != SETTINGS_CLOSED)
+		return workspace_settings_input(w, value);
 	if (value == 27) {
 		chat->editing = 0;
 		chat->pending = 0;

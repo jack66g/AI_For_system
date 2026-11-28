@@ -19,6 +19,7 @@ struct fb_seat {
 	struct fb_fix_screeninfo fixed;
 	unsigned char *pixels;
 	int x, y, left, top, width, height;
+	int cursor_drawn, cursor_x, cursor_y, cursor_size;
 	int pressed, click, dropped, hit_x, hit_y;
 	int down_x, down_y, from_x, from_y, dragged, drag_cancelled;
 	int right_pressed, right_click;
@@ -28,7 +29,8 @@ int fb_seat_open(struct fb_seat *seat, const char *fb, const char *tty, const ch
 		 int width, int height);
 int fb_seat_activate(struct fb_seat *seat);
 int fb_seat_close(struct fb_seat *seat);
-int fb_seat_present(const struct fb_seat *seat, const struct surface *frame);
+int fb_seat_present(struct fb_seat *seat, const struct surface *frame);
+int fb_seat_pointer(struct fb_seat *seat, const struct surface *frame);
 enum seat_event fb_seat_signal(struct fb_seat *seat);
 enum seat_event fb_seat_mouse(struct fb_seat *seat);
 int fb_seat_map(const struct fb_seat *s, const struct surface *frame, int px, int py,
