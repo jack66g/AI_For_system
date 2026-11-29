@@ -40,10 +40,10 @@ pass=0
 fail=0
 failed=()
 
-# ---- Gate 0: tree charter (docs/TREE-CHARTER.md section 4) ----------------
+# ---- Gate 0: tree charter (docs/architecture/engineering/tree-charter.md section 4) ----------------
 # Runs first: tracked build artifacts, non-whitelisted ELFs, new hardcoded
 # environment addresses, secrets and stray run reports must never reach a commit.
-echo "== tree charter gate (docs/TREE-CHARTER.md) =="
+echo "== tree charter gate (docs/architecture/engineering/tree-charter.md) =="
 if timeout 120 bash "$agent/tools/check_tree.sh" > /tmp/aik-tree-charter.log 2>&1; then
     echo "PASS tree-charter"
     pass=$((pass + 1))

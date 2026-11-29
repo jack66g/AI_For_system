@@ -10,7 +10,7 @@
 #   make clean   只清构建产物（复用各子目录 clean；不删仓内跟踪的同源锚二进制，
 #                不碰出厂树）
 #
-# 纪律（docs/TREE-CHARTER.md）：
+# 纪律（docs/architecture/engineering/tree-charter.md）：
 #   - 本文件不写死任何构建机绝对路径：一律 $(CURDIR) / $(HOME) / 可覆盖变量。
 #   - 组件清单与依赖顺序单点在本文件；子 Makefile 的规则语义零修改。
 #   - 构建全部串行（-j1）：smehttp 家族与仓内静态库不容并发写。

@@ -40,7 +40,7 @@ schema 常量 `aik-canvas/0`。新增实现能力以 `requires` 申报。解析�
 
 桌面一生成到工作区，用户审阅后交给本地安装入口。安装/升级先解析、验权、检验引用、预览能力变化，再在同一文件系统写新版本和编译后的清单索引，刷新到盘后原子提交目录。manifest 由安装器生成，字段是 `schema,id,revision,sha256,owner_uid,required_caps,authorized_bindings,authorized_actions,enabled,source,installed_at_ms`。授权项由用户和当前策略裁定，导入 JSON 没有写入 manifest 的资格。相同 ID 的较低修订受控回退，相同修订不同摘要返回冲突。更新切换前验证新版本，失败保留原版；能力增量需重新授予。
 
-启用时重新验 manifest 摘要、属主和当前策略，再挂载订阅与读面，默认启动本画布页面。停用时释放订阅、撤销未确认的请求、关闭小窗，保留已提交的个人数据；挂载的个人闹钟停止调度并保留时间。单画布卸载默认移除激活记录和运行时索引，保留个人原稿与数据；用户选择清除时仅删除归属核实的该画布目录内内容。组件卸载、模板复位与事务语义详见 [组件与卸载契约](DSK-COMPONENT-CONTRACT.md)。模板复位备份本画布状态，换回已安装组件的只读模板，默认停用；没有模板标 `C_NO_TEMPLATE`。保留的数据按来源与 owner/ID 查回，重新装载时需复核授权范围。
+启用时重新验 manifest 摘要、属主和当前策略，再挂载订阅与读面，默认启动本画布页面。停用时释放订阅、撤销未确认的请求、关闭小窗，保留已提交的个人数据；挂载的个人闹钟停止调度并保留时间。单画布卸载默认移除激活记录和运行时索引，保留个人原稿与数据；用户选择清除时仅删除归属核实的该画布目录内内容。组件卸载、模板复位与事务语义详见 [组件与卸载契约](component-contract.md)。模板复位备份本画布状态，换回已安装组件的只读模板，默认停用；没有模板标 `C_NO_TEMPLATE`。保留的数据按来源与 owner/ID 查回，重新装载时需复核授权范围。
 
 ### 2.1 图形桌面目录与历史作用域（11-26）
 
@@ -145,7 +145,7 @@ AI 草稿省略该字段时保留选定目标的当前壁纸，明确提出时�
 | `sense` | `{what,limit}`；what 先开放 status/latency/hitrate，limit 默认 256、最大 2048 字符；record={what,content,truncated} | 1000..60000 ms，默认 5000；本地核心代理对读者用严格脱敏，未知字段和失效脱敏返回不可用 | `agent/ai/apic/apiv2.c:596–612,666–718`。现有 telemetry 读消费者有状态，先排除自动轮询（`AIKernel/senses/ai_procfs.c:495–517`）；逐 UID 代理待做 |
 | `systemd` | `{scope,unit}`；scope=user/system；record={unit,active,substate,since_ms} | 优先状态变更订阅，最多每秒一次，断线重取快照；无推送时默认 5000 ms。系统 unit 只公开管理员明列的非敏感项，用户域只看当前 UID | 服务名可对照 `factory/etc/systemd/system/aikernel-streams.service:11`；绑定适配器待做 |
 | `aikctl` | `{view}`；v0 枚举 self-policy / compat-summary；record 为裁定后公开字段，self-policy={uid,tier}，compat-summary={cpu_arch,providers} | 默认 30000 ms，最短 5000；在读者 UID 下执行固定适配器，拒绝任意参数。自看档位，兼容摘要按公开字段出 | `agent/ai/aikctl/aikctl:2113,4610,5701`；C 实现与字段投影待做 |
-| `occ.events` | `{session_id,event,field}`；v0 允许 `turn.finished.state`、`turn.usage.usage` 与 `session.state.status`；结果按字段类型 | 订阅驱动，连接后先读快照；最多 2 Hz 更新，收口和断线保留状态。只看当前 UID 已授权 sid，确认预览、参数和思维文本不向渲染器广播 | 订阅与字段列表见 [occ 服务协议](DSK-OCC-PROTOCOL-v0.md)，DSK-03 |
+| `occ.events` | `{session_id,event,field}`；v0 允许 `turn.finished.state`、`turn.usage.usage` 与 `session.state.status`；结果按字段类型 | 订阅驱动，连接后先读快照；最多 2 Hz 更新，收口和断线保留状态。只看当前 UID 已授权 sid，确认预览、参数和思维文本不向渲染器广播 | 订阅与字段列表见 [occ 服务协议](../ai-runtime/occ-protocol-v0.md)，DSK-03 |
 | `memory` | `{query,limit}`；query 1..256 字节，limit 1..5，默认 3；record={count,items:[{excerpt,score}]} | 用户点击刷新，最短间隔 5000 ms；只查代理验证过的个人命名空间，脱敏和控制访问可用才启用 | 后端 `/memories/search` 对照 `agent/ai/smehttp/http.c:777–779`。鉴权与归属依赖 MEM-04，未实现时不可用 |
 | `file` | `{path,format}`；格式 text/json；结果按 format 和 as | 默认 5000 ms，最短 1000；只读当前画布 data 目录内普通文件，用目录句柄逐段解析，禁止绝对路径、上跳、链接、设备、套接字和跨挂载；按授权大小读取 | 画布文件代理待做 |
 | `app.view` | `{app,slot}`，app 注册名、slot 标准视图名；record 如 process-view | 由同 UID 已登记应用推送，最多 2 Hz；退出/销毁即离线。拒绝 PID、窗口输入转发、屏幕快照和其他 UID 的进程视图 | DSK-05 后续定义发布者；旧 Web demo 窗口记录见 `agent/ai/desktop/desktopd.c:566`，按 DEC-08 冻结 |

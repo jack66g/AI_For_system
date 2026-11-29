@@ -341,7 +341,7 @@ try:
 
     # ---- 7–9. 树内的入库基线 ----
     bj = os.path.join(REPO, "agent", "ai", "docs", "OCC-CAPABILITY-BASELINE.json")
-    bm = os.path.join(REPO, "agent", "ai", "docs", "OCC-CAPABILITY-BASELINE.md")
+    bm = os.path.join(REPO, "docs", "architecture", "ai-runtime", "occ-capability-baseline.md")
     with open(bj, encoding="utf-8") as f:
         base = json.load(f)
     check("7a 基线里有实测层", isinstance(base.get("reach"), dict))

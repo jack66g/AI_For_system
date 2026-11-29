@@ -1,4 +1,4 @@
-> 能力矩阵是 [`SYSTEM-ARCHITECTURE.md`](../../../SYSTEM-ARCHITECTURE.md) 的附录，入口与全景见该文；本文件只维护矩阵数据。
+> 能力矩阵是 [`SYSTEM-ARCHITECTURE.md`](../system/system-architecture.md) 的附录，入口与全景见该文；本文件只维护矩阵数据。
 
 # AIKernel 架构矩阵：能力 → 检索 → 执行 → 权限 → 追踪
 

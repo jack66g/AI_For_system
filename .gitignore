@@ -1,5 +1,5 @@
 # AIKernel 仓库忽略规则
-# 配套文件：树宪章 docs/TREE-CHARTER.md；门禁 agent/ai/tools/check_tree.sh（含忽略规则自检哨兵）。
+# 配套文件：树宪章 docs/architecture/engineering/tree-charter.md；门禁 agent/ai/tools/check_tree.sh（含忽略规则自检哨兵）。
 #
 # 写法约定（改规则前先读）：
 #   1. 同类产物只有一种待遇：按「类别」写规则，不逐个罗列产物路径。

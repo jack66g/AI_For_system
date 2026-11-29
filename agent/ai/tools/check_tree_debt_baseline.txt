@@ -14,10 +14,10 @@ SOURCE-MANIFEST.json	1	1	0
 agent/ai/build-rootfs.sh	8	8	0
 agent/ai/desktop/dtchat.c	2	0	2
 agent/ai/desktop/dtvm.c	2	0	2
-agent/ai/docs/OBSERVABILITY-MATRIX.md	1	0	1
-agent/ai/docs/ORCH-E10-REALCALL-LOG.md	3	0	3
-agent/ai/docs/W74-LEASE.md	1	1	0
-agent/ai/docs/W76-DESKTOP.md	1	0	1
+docs/misc/archive/w75-observability-matrix.md	1	0	1
+docs/ledger/history/orch-e10-model-call-log.md	3	0	3
+docs/misc/archive/w74-lease-design.md	1	1	0
+docs/misc/archive/w76-desktop-demo.md	1	0	1
 agent/ai/include/tools/net_range.h	1	0	1
 agent/ai/occ/occ_tui/tests/test_ac_pty.py	1	1	0
 agent/ai/sandbox/qemu/w42-build-initramfs.sh	1	1	0
@@ -81,7 +81,7 @@ build/w78_factory_refresh.py	7	7	0
 build/w78_make_qsmoke_alpha13.py	3	3	0
 desktop/server.py	9	0	9
 desktop/static/index.html	1	0	1
-docs/CLEANUP-AUDIT.md	1	1	0
+docs/misc/archive/source-cleanup-audit.md	1	1	0
 factory/etc/aikernel/tools.json	3	0	3
 factory/etc/nftables.conf	1	0	1
 factory/usr/local/share/aikernel/tools.json	3	0	3

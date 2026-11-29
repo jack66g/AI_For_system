@@ -1,5 +1,7 @@
 # AIKernel — AI 主体接管 Linux 的控制系统
 
+
+[项目文档](docs/README.md) · [文档规范](docs/documentation-standard.md)
 > 已出厂版本 **0.1.0-alpha.17.11.1**（2026-11-24）· 出厂内核 **Linux 6.18.39 #82**（GPL-2.0）
 > 仓库用于审计与构建，保存源码、配方及少量历史同源锚，ISO、完整 rootfs、现场证据与私有凭据在仓外管理。
 
@@ -7,7 +9,7 @@ AIKernel 把 Linux 内核当作被管理对象：AI 通过统一能力总线、�
 直接感知并改变内核与用户态状态。**AI 是系统的执政者，人是授权者；安全机制防的是
 "意图被篡改/注入/伪造"，不是给 AI 的能力设上限。**
 
-**先读这一份**：👉 [`SYSTEM-ARCHITECTURE.md`](SYSTEM-ARCHITECTURE.md) —— 全系统总介绍
+**先读这一份**：👉 [`SYSTEM-ARCHITECTURE.md`](docs/architecture/system/system-architecture.md) —— 全系统总介绍
 （三层架构、注册表与出厂控制台工具面、授权及回滚边界）。
 
 ## 已出厂基线与源码
@@ -19,7 +21,7 @@ AIKernel 把 Linux 内核当作被管理对象：AI 通过统一能力总线、�
   `softdog.ko`。仓根 `.config` 可供开发构建，#82 的可复现构建待补。
 - **出厂控制台**使用 occ TUI。旧 shell 的 `agent/ai/tools/tools.json` 登记 237 个工具、
   27 个通道。出厂 occ 的能力审计列出默认配置下的 10 个工具，含出厂置位的网络配置工具。
-  按身份、沙箱视图和运行态划分的实测边界见 [OCC 能力基线](agent/ai/docs/OCC-CAPABILITY-BASELINE.md)。
+  按身份、沙箱视图和运行态划分的实测边界见 [OCC 能力基线](docs/architecture/ai-runtime/occ-capability-baseline.md)。
 - **后续源码**加入了双席位按认证身份启动、空闲重绘修复、记忆服务更新和出厂清单审计。
   11-25 的源码快照 `76a922e` 已验 `make test` 8/0（其中 `run_all` 71/0）与
   `make check` 9/0 加 OCC 能力审计。17.11.1 的镜像制品仍按该版发布说明核对。
@@ -32,7 +34,7 @@ AIKernel 把 Linux 内核当作被管理对象：AI 通过统一能力总线、�
 - **contentcheck 的 LSM 断言测错对象**（B-106）：在 `chroot` 里读 `/sys`，读到的是 Live 环境。
 - **MCE 埋点在 noinstr 路径调 snprintf**（B-104）：objtool 报警，属既有债。
 - **W76 桌面是 Web Demo**：8091 是浏览器演示面，真实 GUI 控制面未做。
-- **出厂工具可达性**按 [OCC 能力基线](agent/ai/docs/OCC-CAPABILITY-BASELINE.md) 核验。
+- **出厂工具可达性**按 [OCC 能力基线](docs/architecture/ai-runtime/occ-capability-baseline.md) 核验。
   旧 B-036 百分比属于旧入口登记口径。
 - 尚无产物签名；CI 矩阵已立（G1：11 段 110s）；生产 VM 的 cloud key 需按 B-075 轮换。
 

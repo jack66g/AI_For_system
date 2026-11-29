@@ -5,7 +5,7 @@
 - 日期：2026-10-20
 - 范围：L1 Web demo（`~/fix-w48gui/img1`，127.0.0.1:8091）+ Agent `desktop` 通道
 - 状态：实现完成；10 桌面任务 + 工具层/租约/全量回归通过
-- 关联：`agent/ai/docs/W74-LEASE.md`、`reports/W76.md`、`fix-w76/`、`docs/W76-MATRIX-PATCH.md`
+- 关联：`docs/misc/archive/w74-lease-design.md`、`reports/W76.md`、`fix-w76/`、`docs/W76-MATRIX-PATCH.md`
 
 ## 1. 结论
 

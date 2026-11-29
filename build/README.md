@@ -51,7 +51,7 @@
   ```bash
   flock /home/jack66g/aik-build.lock make -j1    # 在 agent/ai/ 下；.NOTPARALLEL，串行最稳
   ```
-  （锁用法出处 `agent/ai/docs/W74-LEASE.md:285`；agent Makefile 头注：-j4 下 gold
+  （锁用法出处 `docs/misc/archive/w74-lease-design.md:285`；agent Makefile 头注：-j4 下 gold
   链接器偶发 internal error。）
 - **验证**：`grep -c "warning:" build3.log` 为 0；`file arch/x86/boot/bzImage`。
 
@@ -103,7 +103,7 @@
 - **防呆点**：`--root`、`--repo` 必填；`--tsv`、`--out` 不得落在出厂树或仓内；
   仅 root 可列的目录在 TSV 里是 `D` 行，不会悄悄漏掉；改了脚本先跑 `--selftest`。
 - **验证**：对未变的树跑两遍，两份输出逐字节相同。结论、口径与未决项见
-  `docs/FACTORY-TREE-COMPONENTS.md`。
+  `docs/architecture/factory/factory-tree-components.md`。
 - **第三方件的锁定**：`build/third_party.lock.json` 登记每个第三方件的来源、版本、SHA-256 与许可；
   校验（零写入，漂移即非零退出）：
   ```bash
@@ -115,7 +115,7 @@
   ```bash
   python3 build/build_repro_compare.py --a <检出A> --b <检出B> --extra agent/ai/aikime/aik-ime
   ```
-  差异的原因、最小标志集与放行口径的备选见 `docs/BUILD-REPRODUCIBILITY.md`。
+  差异的原因、最小标志集与放行口径的备选见 `docs/architecture/engineering/build-reproducibility.md`。
 
 ---
 

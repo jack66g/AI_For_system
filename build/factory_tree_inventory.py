@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """ENG-05: read-only component inventory of a factory rootfs tree.
 
-Tree charter 1.5 (docs/TREE-CHARTER.md): every byte shipped in the factory
+Tree charter 1.5 (docs/architecture/engineering/tree-charter.md): every byte shipped in the factory
 image has to be explained by a recipe, a lock list or a package list.  This
 tool walks a factory tree read-only, attributes every node to one of seven
 component classes, prints a summary and (with --tsv) writes one row per path.

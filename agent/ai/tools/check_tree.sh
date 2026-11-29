@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0
-# check_tree.sh —— 树宪章门禁（宪章：docs/TREE-CHARTER.md 第 4 节，检查项一一对应）
+# check_tree.sh —— 树宪章门禁（宪章：docs/architecture/engineering/tree-charter.md 第 4 节，检查项一一对应）
 #
 # 用法（仓库内任意位置均可运行，自己找仓根；只依赖 bash + git + coreutils）：
 #   bash agent/ai/tools/check_tree.sh                         全部检查，任一 FAIL 则退出码 1
@@ -93,7 +93,7 @@ MUST_TRACK=(       # 源码、夹具、白名单二进制、冻结基线：不�
     agent/ai/tools/tool_catalog.txt agent/ai/tools/tools.json factory/etc/aikernel/tools.json
     factory/etc/sysctl.d/50-aik-console-quiet.conf factory/etc/apt/apt.conf.d/51-aik-upgrade-policy
     factory/etc/ld.so.conf.d/aik-ime.conf factory/etc/aikernel/models.d/cloud.toml
-    agent/ai/tests/tls_test_certs.h docs/TREE-CHARTER.md agent/ai/tools/check_tree_debt_baseline.txt
+    agent/ai/tests/tls_test_certs.h docs/architecture/engineering/tree-charter.md agent/ai/tools/check_tree_debt_baseline.txt
 )
 
 # 硬编码环境地址的正则。家目录路径拆开写，本脚本自身才不会成为债务。
@@ -383,7 +383,7 @@ echo
 echo "SUMMARY: pass=$PASS fail=$FAIL"
 if [ "$FAIL" -ne 0 ]; then
     printf 'FAILED: %s\n' "${FAILED[*]}"
-    echo "see docs/TREE-CHARTER.md section 4 (pre-commit checklist)."
+    echo "see docs/architecture/engineering/tree-charter.md section 4 (pre-commit checklist)."
     exit 1
 fi
 echo "ALL PASS"

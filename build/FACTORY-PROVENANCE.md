@@ -191,7 +191,7 @@
 `--check-installed` 的显式白名单，理由写在清单模块的 `WHITELIST` 里。
 
 出厂树的整体成分（四类各多少、未归因件的七类落位、未决项）见
-`docs/FACTORY-TREE-COMPONENTS.md`，盘点工具是 `build/factory_tree_inventory.py`
+`docs/architecture/factory/factory-tree-components.md`，盘点工具是 `build/factory_tree_inventory.py`
 （只读，`--selftest`）。清单外的一方件共 132 件，明细在该文档 §5.4。
 
 第三方件的来源、版本、哈希与许可在 `build/third_party.lock.json`，说明见
@@ -206,7 +206,7 @@
    数字。差异只来自调试信息里的编译目录和随之变化的 build-id；编译标志加上
    `-ffile-prefix-map=<检出根>=.` 之后两个路径的产物逐字节相同（已实验，
    尚未落进 Makefile）。原因、实验与放行口径的备选见
-   `docs/BUILD-REPRODUCIBILITY.md`，对拍工具是 `build/build_repro_compare.py`。
+   `docs/architecture/engineering/build-reproducibility.md`，对拍工具是 `build/build_repro_compare.py`。
 2. **刷新不代跑构建**：刷新脚本只装已存在的仓内产物；缺失即停并打印
    `recipe`。打 ISO 前必须先完成 §4 第 1 步。
 3. **`aikd` 换装时机**：清单/刷新已具备从仓装能力，但记忆层五项须先过

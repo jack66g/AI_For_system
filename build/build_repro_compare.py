@@ -38,7 +38,7 @@ every differing debug section, a few strings that exist on one side only.
 Exit code: 0 when the chosen criterion holds for every artifact, 1 when it
 does not, 2 on a usage or input error.  --criterion identical is the default;
 alloc accepts IDENTICAL and ALLOC-IDENTICAL.  Nothing is written anywhere.
-Facts and the release options are in docs/BUILD-REPRODUCIBILITY.md.
+Facts and the release options are in docs/architecture/engineering/build-reproducibility.md.
 """
 import argparse
 import os

@@ -4,7 +4,7 @@
 > **对象**：17.12 候选出厂树（树内快照自述 `version=0.1.0-alpha.17.12-w82-20261125`）。
 > **工具**：`build/factory_tree_inventory.py`（只读；`--root`、`--repo` 必填；带 `--selftest`）。
 > **口径**：2026-11-25 实测。本文数字全部由该工具对出厂树跑出；逐路径明细、原始日志与核对脚本在 `<证据目录>`。
-> **上位文件**：树宪章 `docs/TREE-CHARTER.md` 1.5「每个字节都有出处」；一方件清单模型 `build/FACTORY-PROVENANCE.md`；
+> **上位文件**：树宪章 `docs/architecture/engineering/tree-charter.md` 1.5「每个字节都有出处」；一方件清单模型 `build/FACTORY-PROVENANCE.md`；
 > 第三方锁定清单 `build/THIRD-PARTY-LOCKS.md`。
 
 ## 0. 结论

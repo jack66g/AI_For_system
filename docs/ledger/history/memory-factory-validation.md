@@ -199,7 +199,7 @@ denied`，配置目录可写、CWD/数据目录不可写）。上游
 注册表 item 表（`config_items_data.h:32/38/41/47`）仍是 `""`/`""`/`""`/`0.6`。
 纯默认启动时 `GET /config` 把 `llm.base_url`、`llm.model`、
 `llm.temperature` 标成 `modified=true`，会误导运维；MEM-02d 行与
-`docs/MEM-UPSTREAM-BASELINE.md` §2「`llm.model` 空=不用 LLM」的说法也
+`docs/architecture/memory/upstream-baseline.md` §2「`llm.model` 空=不用 LLM」的说法也
 与本版默认 DOM 不符。建议二选一：把 item 表对齐 DOM，或把 DOM 回退到
 item 表并把 MEM-02d 重新登记。
 

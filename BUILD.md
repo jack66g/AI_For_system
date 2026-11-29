@@ -306,7 +306,7 @@ python3 agent/ai/tools/audit_occ_capabilities.py --check
 
 仓内注册表有 237 个工具、27 个通道和 20 个 desktop 工具。子智能体注册表
 `tools-sandbox.json` 有 7 个工具，factory 两份 seed 均为 248 行且字节一致。
-出厂 occ 使用自己的工具分发，验收依据为 [OCC 能力基线](agent/ai/docs/OCC-CAPABILITY-BASELINE.md)。
+出厂 occ 使用自己的工具分发，验收依据为 [OCC 能力基线](docs/architecture/ai-runtime/occ-capability-baseline.md)。
 
 2026-10-23 alpha.12.0 验证结果：`tests/run_all.sh` **40/40**（C 37 目标：clarify 188、lease 89、lease_gate 98、w77 57、desktop 56、trace 75、model_lifecycle 33、onboarding_cloud 3 等），API mock **33/33**，clarify gate **9 场景 31/31**，API clarify e2e **21/21**，`audit_capabilities.py --check` PASS（156/9/173）。
 
