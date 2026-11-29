@@ -228,7 +228,7 @@ static pid_t mock_start(int port, const char *reqdir)
 		/* 相对本测试二进制（occ_tui/ 下运行；test_rename_ai 同款） */
 		snprintf(path, sizeof(path), "%s/mock_w2_llm.py",
 			 getenv("BTUI_MOCK_DIR") ? getenv("BTUI_MOCK_DIR") :
-			 "tests");
+			 "../../../tests/console/tui");
 		execlp("python3", "python3", path, pbuf, reqdir,
 		       (char *)NULL);
 		_exit(127);
@@ -697,8 +697,8 @@ int main(void)
 
 	signal(SIGPIPE, SIG_IGN);
 
-	if (access("../occ", X_OK) != 0) {
-		printf("test_w2_confirm_pty: SKIP（../occ 未构建——occ 顶层"
+	if (access("../../../agent/ai/occ/occ", X_OK) != 0) {
+		printf("test_w2_confirm_pty: SKIP（../../../agent/ai/occ/occ 未构建——occ 顶层"
 		       " make all 后生效）\n");
 		return 0;
 	}
@@ -746,7 +746,7 @@ int main(void)
 		char cmd[512];
 
 		snprintf(occbin, sizeof(occbin), "%s/occ", root);
-		snprintf(cmd, sizeof(cmd), "cp ../occ %s", occbin);
+		snprintf(cmd, sizeof(cmd), "cp ../../../agent/ai/occ/occ %s", occbin);
 		if (system(cmd) != 0 || access(occbin, X_OK) != 0) {
 			printf("FAIL fixture occ copy\n");
 			return 1;

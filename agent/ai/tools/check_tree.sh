@@ -68,7 +68,7 @@ MUST_IGNORE=(     # 构建产物：必须被忽略
     agent/ai/aistreamd/obj/reuse/x.o agent/ai/tests/__pycache__/x.pyc agent/ai/tests/test_x.pyc
     agent/ai/build/x.o agent/ai/build-gcm/x.o agent/ai/build-compat/x.o
     agent/ai/tests/test_x agent/ai/aipd/tests/test_x agent/ai/occ/tests/test_x
-    agent/ai/occ/occ_tui/tests/test_x agent/ai/aistreamd/tests/test_x agent/ai/apic/tests/test_x
+    tests/console/tui/test_x agent/ai/aistreamd/tests/test_x agent/ai/apic/tests/test_x
     agent/ai/tests/netlink_probe agent/ai/tests/w10b_tls_probe agent/ai/tests/w10b_tls_probe_asan
     agent/ai/aistreamd/tests/ai_inject agent/ai/aistreamd/tests/pq_dump
     agent/ai/occ/tests/occ_smoke agent/ai/sandbox/tests/aik-sandbox

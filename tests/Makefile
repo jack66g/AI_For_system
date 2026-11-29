@@ -11,7 +11,7 @@ inventory:
 
 console:
 	$(MAKE) -C "$(AI)/occ" -j1 test
-	$(MAKE) -C "$(AI)/occ/occ_tui" -j1 test
+	$(MAKE) -C "$(ROOT)/user/console/tui" -j1 test
 
 desktop:
 	$(MAKE) -C "$(ROOT)/user/ai-runtime/observation" BUILD_DIR="$(BUILD_DIR)" -j1 test

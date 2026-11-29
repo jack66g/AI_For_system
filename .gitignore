@@ -25,6 +25,9 @@
 /user/**/tests/test_*
 !/user/**/tests/test_*/
 !/user/**/tests/test_*.*
+/tests/**/test_*
+!/tests/**/test_*/
+!/tests/**/test_*.*
 /agent/ai/**/tests/*_probe
 /agent/ai/tests/w10b_tls_probe_asan
 /agent/ai/tests/demo_sandbox_chain

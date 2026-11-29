@@ -89,7 +89,7 @@ B 原型可显式启用同用户纯文本对话。观察桥继续提供只读数
 
 ## 2. 身份、登录门与交互权限
 
-现役脚本在启动 occ 之前按 `console-gate.last` 选用户并降权，登录门成功后记录输入名，策略初始化读进程 UID。对照 `factory/usr/local/bin/aik-console:93,129–156`、`agent/ai/occ/occ_tui/tui_gate.c:1199–1205`、`agent/ai/occ/occ.c:4699–4707`；以任务书 CON-11 跟踪现役差异。
+现役脚本在启动 occ 之前按 `console-gate.last` 选用户并降权，登录门成功后记录输入名，策略初始化读进程 UID。对照 `user/console/session/aik-console:93,129–156`、`agent/ai/occ/occ_tui/tui_gate.c:1199–1205`、`agent/ai/occ/occ.c:4699–4707`；以任务书 CON-11 跟踪现役差异。
 
 **v0 的登录发生在创建连接之前。** TTY/席位监督器向既有或后续代验组件认证，取得账户 UID/GID，校验账户仍有效，以目标身份启动前端并连接同 UID 服务。上次账号只作本席位的提示值。任何用户名变化均回到监督器完成验证及凭据切换，释放旧驱动权、销毁旧连接与短期权限后才开启新会话。用户名、档位、`interactive` 和目标 UID 均不可由请求指定。服务状态、审计 actor 和会话存储与验证成功的实际 UID 一致。TTY 与串口各自维护选中账号及登录生命周期。底层登录凭据留在可信输入面，任何登录消息不得携带密码。
 

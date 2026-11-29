@@ -24,8 +24,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = "/tmp/p54ac"
-OCC = os.path.join(HERE, "..", "..", "..", "aikernel-repo-alpha11", "occ")  # 占位，下方修正
-OCC = "/home/jack66g/aikernel-repo-alpha11/agent/ai/occ/occ"
+OCC = os.path.abspath(os.path.join(HERE, "../../..", "agent/ai/occ/occ"))
 LLM_PORT = 8973
 AC_PORT = 8974
 

@@ -1,15 +1,24 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 /*
- * test_cmd_tailws.c - O-19 回归：slash 命令容行尾空白（真 occ pty 台架）。
+ * test_models_offline.c - P-35 回归：/models 浮层离线（无 catalog 快照）
+ * 不自退——真 occ 二进制 pty 台架。
  *
- * 实证根因（11-19 T14e）："/models "（尾空格）精确 strcmp 不命中 →
- * unknown command。修复合同（兜底重试式）：
- *   1. "/models " + 回车 → 浮层照常打开（footer「Esc=关闭」字节）；
- *   2. "/models  x"（带参形态，行尾无空白）→ 行为不变：unknown
- *      command 提示（view 层文案），不误开浮层。
- * 手法同 test_models_offline：fork pty 子进程 exec 真 occ（fixture
- * 目录隔离快照搜索链；model.toml 单直填槽位零网络零 key；登录门
- * AIK_CONSOLE_GATE_SKIP 旁路）。前置 ../occ 已构建；未构建诚实 skip。
+ * 手法（test_rename_ai / test_view_pty 同源）：fork pty 子进程 exec 真
+ * occ（拷入 fixture 目录——exe 目录搜索链无 models.dev.snapshot.json，
+ * OCC_CATALOG 亦指向不存在路径；cwd=fixture 无快照 → catalog 三路全空
+ * = 真机离线形态）。model.toml 单直填槽位（glm-p35）零网络零 key。
+ * 断言（P-35 修复合同）：
+ *   1. /models 后浮层打开（footer「Esc=关闭」字节）——不静默自退；
+ *   2. 配置条目直列可选（「glm-p35」进字节流）；
+ *   3. 浮层内 dim 提示行（「快照未配置」）——不是 chat notice 退出；
+ *   4. 浮层停留窗内进程存活（自退=1s 内退出/回主界面帧）；
+ *   5. Esc 关浮层回主界面 → /exit 干净收口（子 rc=0/71）；
+ *   6. 全流零「注册表为空」（旧空数据即关文案不复现）；
+ *   7. P-42：浮层打开即选中首个可选条目——首回车直接切换成功
+ *      （「model → cloud/glm-p35」notice），且全流零「该条目不可用」
+ *      （旧：初始光标停 dim 提示行，首回车必报）；选中行反色序列
+ *      （SGR 7 + accent 前景）进字节流（fbterm 高亮可见性的字节证据）。
+ * 前置：../../../agent/ai/occ/occ 已构建；未构建诚实 skip（exit 0）。
  */
 #define _XOPEN_SOURCE 700
 #define _DEFAULT_SOURCE 1
@@ -129,19 +138,20 @@ static int read_until_contains(int fd, char *buf, int cap, int *have,
 int main(void)
 {
 	static char out[OUT_CAP];
-	int have = 0;
-	char tmpl[] = "/tmp/btui-o19-XXXXXX";
+	int have = 0, out_len = 0;
+	char tmpl[] = "/tmp/btui-p35-XXXXXX";
 	char *tmp;
 	char toml[512], dbp[512], homep[512], occbin[512], catp[512];
 	struct pty pt;
 	struct winsize ws = { .ws_row = 24, .ws_col = 80 };
 	pid_t pid;
 	int st = 0, w;
+	time_t t0;
 
 	signal(SIGPIPE, SIG_IGN);
 
-	if (access("../occ", X_OK) != 0) {
-		printf("test_cmd_tailws: SKIP（../occ 未构建——occ 顶层 "
+	if (access("../../../agent/ai/occ/occ", X_OK) != 0) {
+		printf("test_models_offline: SKIP（../../../agent/ai/occ/occ 未构建——occ 顶层 "
 		       "make all 后生效）\n");
 		return 0;
 	}
@@ -163,7 +173,9 @@ int main(void)
 			printf("FAIL fixture toml\n");
 			return 1;
 		}
-		/* 直填式槽位；闭端口 base_url：零网络（/models 不触发传输） */
+		/* 直填式槽位（provider_type 必给——缺省判 malformed）；
+		 * base_url 指向闭端口：本测试零网络调用（/models 不触发
+		 * 传输；P-35 后空 catalog 也不阻塞） */
 		fputs("[models.cloud]\n"
 		      "provider_type = \"openai_compatible\"\n"
 		      "model_name = \"glm-p35\"\n"
@@ -171,10 +183,11 @@ int main(void)
 		      "api_key = \"mock-key-not-real\"\n", f);
 		fclose(f);
 	}
+	/* occ 拷入 fixture（exe 目录无快照——catalog 三级搜索全空） */
 	{
 		char cmd[1100];
 
-		snprintf(cmd, sizeof(cmd), "cp ../occ %s", occbin);
+		snprintf(cmd, sizeof(cmd), "cp ../../../agent/ai/occ/occ %s", occbin);
 		if (system(cmd) != 0 || access(occbin, X_OK) != 0) {
 			printf("FAIL fixture occ copy\n");
 			return 1;
@@ -203,13 +216,14 @@ int main(void)
 			_exit(14);
 		if (pt.slave > STDERR_FILENO)
 			close(pt.slave);
-		if (chdir(tmp) != 0)
+		if (chdir(tmp) != 0)		/* cwd 无快照 */
 			_exit(15);
 		setenv("OCC_MODEL_TOML", toml, 1);
 		setenv("OCC_DB", dbp, 1);
 		setenv("HOME", homep, 1);
 		setenv("TERM", "xterm", 1);
 		setenv("AIK_CONSOLE_GATE_SKIP", "1", 1);
+		/* P-35 场景旋钮：显式 catalog 指向不存在路径 */
 		setenv("OCC_CATALOG", catp, 1);
 		execl(occbin, "occ", (char *)NULL);
 		_exit(127);
@@ -221,31 +235,64 @@ int main(void)
 	OK(read_until_contains(pt.master, out, OUT_CAP, &have,
 			       "\x1b[?1049h", 8000) == 0, "enter-alt-screen");
 
-	/* 2. O-19 主案："/models "（尾随空格）→ 浮层照常打开 */
-	if (write(pt.master, "/models \r", 9) < 0)
-		printf("FAIL write /models-tailws (errno=%d)\n", errno);
+	/* 2. /models → 浮层打开（footer 字节；不自退） */
+	if (write(pt.master, "/models\r", 8) < 0)
+		printf("FAIL write /models (errno=%d)\n", errno);
 	OK(read_until_contains(pt.master, out, OUT_CAP, &have,
-			       "Esc=关闭", 15000) == 0, "tailws-overlay-opens");
+			       "Esc=关闭", 15000) == 0, "overlay-opens");
 
-	/* 3. Esc 关浮层（单字节孤立——25ms 结算窗） */
-	if (write(pt.master, "\x1b", 1) < 0)
-		printf("FAIL write esc (errno=%d)\n", errno);
-	usleep(300000);
-
-	/* 4. O-19 不变量："/models  x"（带参形态）→ 行为不变（unknown） */
-	if (write(pt.master, "/models  x\r", 11) < 0)
-		printf("FAIL write /models-args (errno=%d)\n", errno);
+	/* 3. 配置条目直列（model.toml 条目进浮层） */
 	OK(read_until_contains(pt.master, out, OUT_CAP, &have,
-			       "unknown command", 15000) == 0,
-	   "args-form-still-unknown");
+			       "glm-p35", 15000) == 0, "toml-entry-listed");
 
-	/* 5. /exit 干净收口 */
-	if (write(pt.master, "/exit\r", 6) >= 0)
-		OK(read_until_contains(pt.master, out, OUT_CAP, &have,
-				       "\x1b[?1049l", 8000) == 0,
-		   "exit-clean");
-	else
-		OK(0, "exit-clean");
+	/* 4. dim 提示行（catalog 缺失——浮层内提示而非 chat notice） */
+	OK(read_until_contains(pt.master, out, OUT_CAP, &have,
+			       "快照未配置", 15000) == 0, "catalog-note-line");
+
+	/* 5. 停留窗存活（自退=1s 内退出；P-35 前空数据即关在打开瞬间） */
+	t0 = time(NULL);
+	st = 0;
+	do {
+		pid_t r = waitpid(pid, &st, WNOHANG);
+
+		if (r == pid) {
+			printf("  dbg: child exited early (st=%d)\n", st);
+			break;
+		}
+		usleep(100000);
+	} while (time(NULL) - t0 < 1);
+	OK(waitpid(pid, &st, WNOHANG) == 0, "no-silent-exit");
+
+	/* 6. 零旧文案（「注册表为空」= 空数据即关的 chat notice） */
+	OK(find_bytes(out, have, "注册表为空") == NULL,
+	   "no-registry-empty-notice");
+
+	/* 7. P-42：打开即选中首个可选条目——首回车直接切换（成功 notice
+	 *    字节）；零「该条目不可用」（旧症状：光标停 dim 提示行）；
+	 *    选中行 SGR 7 反色 + accent 前景序列在流（fbterm 可见性证据） */
+	if (write(pt.master, "\r", 1) < 0)
+		printf("FAIL write enter (errno=%d)\n", errno);
+	OK(read_until_contains(pt.master, out, OUT_CAP, &have,
+			       "model → cloud/glm-p35", 15000) == 0,
+	   "p42-enter-switches-model");
+	OK(find_bytes(out, have, "该条目不可用") == NULL,
+	   "p42-no-unavailable-status");
+	OK(find_bytes(out, have, "7;38;5;81m") != NULL,
+	   "p42-inverse-sgr-bytes");
+
+	/* 8. Esc 关浮层（单字节孤立——25ms 结算窗）→ /exit 干净收口 */
+	if (write(pt.master, "\x1b", 1) >= 0) {
+		usleep(100000);
+		if (write(pt.master, "/exit\r", 6) >= 0)
+			OK(read_until_contains(pt.master, out, OUT_CAP,
+					       &have, "\x1b[?1049l", 8000)
+			   == 0, "esc-then-exit-clean");
+		else
+			OK(0, "esc-then-exit-clean");
+	} else {
+		OK(0, "esc-then-exit-clean");
+	}
+	out_len = have;
 
 	for (w = 0; w < 50; w++) {
 		pid_t r = waitpid(pid, &st, WNOHANG);
@@ -260,6 +307,7 @@ int main(void)
 		OK(0, "child-reaped");
 	} else {
 		OK(1, "child-reaped");
+		/* occ 主动退出=71（注销语义）；正常 /exit=0 */
 		OK(WIFEXITED(st) &&
 		   (WEXITSTATUS(st) == 0 || WEXITSTATUS(st) == 71),
 		   "child-exit-code");
@@ -272,7 +320,8 @@ int main(void)
 		snprintf(cmd, sizeof(cmd), "rm -rf %s", tmp);
 		if (system(cmd) != 0) { }	/* 清理尽力而为 */
 	}
-	printf("test_cmd_tailws: %s (%d ok, %d fail)\n",
+	(void)out_len;
+	printf("test_models_offline: %s (%d ok, %d fail)\n",
 	       n_fail ? "FAIL" : "ALL GREEN", n_ok, n_fail);
 	return n_fail ? 1 : 0;
 }

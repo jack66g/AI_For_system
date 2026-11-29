@@ -31,7 +31,8 @@ CC      ?= cc
 CFLAGS  := -Wall -Wextra -Werror -std=c11 -O2 -g -MMD -MP
 
 # CTOPO1 棒1: 撤 -Iocc_llm/-Iocc_tools/-Itests（子目录头统一 子目录/名.h 形态经 -I.；occ_norm.h 等同目录裸名）
-INCLUDES := -I. -I../include
+TUI_DIR := ../../../user/console/tui
+INCLUDES := -I. -I../include -I$(TUI_DIR)
 
 OBJ_DIR  := obj
 REUSE_DIR := $(OBJ_DIR)/reuse
@@ -113,16 +114,15 @@ EXITMARK_SRCS := occ_exit_marker.c
 EXITMARK_OBJS := $(EXITMARK_SRCS:%.c=$(OBJ_DIR)/%.o)
 
 # occ_tui（T9c1 原语 + T9c2 视图层 + T9c3 overlay/keymap/theme/usage）：
-# 交互入口链入；单测仍走 occ_tui/Makefile
+# 交互入口链入；单测走 user/console/tui/Makefile
 # c3：tui_data（/tools /trace /lease 读取器，链 aik_json——只入 occ 与
 #     test_tui_data，不进 occ_tui 库）
-TUI_SRCS := occ_tui/tui_utf8.c occ_tui/tui_core.c occ_tui/tui_input.c \
-	    occ_tui/tui_frame.c occ_tui/tui_chat.c occ_tui/tui_inputbox.c \
-	    occ_tui/tui_sidebar.c occ_tui/tui_view.c occ_tui/tui_theme.c \
-	    occ_tui/tui_usage.c occ_tui/tui_keymap.c occ_tui/tui_overlay.c \
-	    occ_tui/tui_data.c occ_tui/tui_gate.c \
-	    occ_zoomrc.c
-TUI_OBJS := $(TUI_SRCS:%.c=$(OBJ_DIR)/%.o)
+TUI_SRCS := tui_utf8.c tui_core.c tui_input.c \
+	    tui_frame.c tui_chat.c tui_inputbox.c \
+	    tui_sidebar.c tui_view.c tui_theme.c \
+	    tui_usage.c tui_keymap.c tui_overlay.c \
+	    tui_data.c tui_gate.c
+TUI_OBJS := $(TUI_SRCS:%.c=$(OBJ_DIR)/occ_tui/%.o) $(OBJ_DIR)/occ_zoomrc.o
 
 # 纯协议程序（不含传输）：单测 + 构造/回放驱动
 PURE_BINS := tests/test_provider tests/test_openai_build \
@@ -330,9 +330,9 @@ $(BIN_OCC): occ.c $(OBJ_DIR)/occ_model_setup.o $(CORE_OBJS) $(TOOLS_OBJS) $(TUI_
 		$(SME_REUSE_OBJS) $(PQ_REUSE_OBJS) $(POLICY_REUSE_OBJS) $(EXITMARK_OBJS) \
 		$(STORE_LIB) $(SQLITE_LIB) $(MBEDTLS_LIBS) $(LDLIBS)
 
-# occ_tui 对象：-D_DEFAULT_SOURCE（与各 .c 顶部同值定义共存，照 occ_tui/Makefile）
+# occ_tui 对象：-D_DEFAULT_SOURCE（与各 .c 顶部同值定义共存，照 user/console/tui/Makefile）
 # +$(INCLUDES)：tui_data.c 需 store/store_json.h（-I../include）
-$(OBJ_DIR)/occ_tui/%.o: occ_tui/%.c
+$(OBJ_DIR)/occ_tui/%.o: $(TUI_DIR)/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(INCLUDES) -D_DEFAULT_SOURCE -c -o $@ $<
 
@@ -578,7 +578,7 @@ tests/test_tui_data: tests/test_tui_data.c $(OBJ_DIR)/occ_tui/tui_data.o \
 		$(OBJ_DIR)/occ_tui/tui_data.o $(STORE_LIB) $(LANG_OBJ) $(LDLIBS)
 
 $(STORE_LIB) $(SQLITE_LIB):
-	@echo "缺 $@：请先在 agent/ai/store 构建（本 Makefile 不重建兄弟目录）"; exit 1
+	@echo "缺 $@：请先在 user/shared/storage 构建（本 Makefile 不重建兄弟目录）"; exit 1
 
 clean:
 	rm -rf $(OBJ_DIR) $(PURE_BINS) $(NET_BINS) $(CORE_BINS) $(BIN_OCC) tests/*.d

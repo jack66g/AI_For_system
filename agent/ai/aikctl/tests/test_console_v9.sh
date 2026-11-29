@@ -27,7 +27,7 @@
 #   · 真执行桩：AIK_CONSOLE_TEST=1 + AIK_CONSOLE_OCC=<桩>（生产不设）。
 # 需 root（写 /var/lib/aikernel 席位状态桩、建测试号、跑登录门夹具）。
 set -u
-CONSOLE="$(cd "$(dirname "$0")/../../../../factory/usr/local/bin" \
+CONSOLE="$(cd "$(dirname "$0")/../../../../user/console/session" \
            && pwd)/aik-console"
 
 [ "$(id -u)" = 0 ] || { echo "需要 root（sudo sh $0）"; exit 2; }

@@ -67,11 +67,11 @@
 #include "occ_exit_marker.h"		/* P-2a：退出 marker per-uid */
 #include "occ_llm/occ_catalog.h"
 #include "occ_llm/occ_registry.h"
-#include "occ_tui/tui_data.h"
-#include "occ_tui/tui_usage.h"
-#include "occ_tui/tui_utf8.h"
-#include "occ_tui/tui_view.h"
-#include "occ_tui/tui_gate.h"
+#include "tui_data.h"
+#include "tui_usage.h"
+#include "tui_utf8.h"
+#include "tui_view.h"
+#include "tui_gate.h"
 #include "occ_core/occ_lang.h"
 #include "policy/ai_user_policy.h"	/* O-10（UX-O §3）：uid→档位 */
 #include "occ_tools/occ_tools.h"	/* O-9（UX-O §2）：occ_w2_gate 面 */

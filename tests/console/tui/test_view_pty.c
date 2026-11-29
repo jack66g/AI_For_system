@@ -991,7 +991,7 @@ int main(void)
 		char kmppath[512];
 
 		snprintf(kmppath, sizeof(kmppath),
-			 "tests/.tmp_c3_keymap_%d", (int)getpid());
+			 "../../../tests/console/tui/.tmp_c3_keymap_%d", (int)getpid());
 		{
 			FILE *f = fopen(kmppath, "w");
 
@@ -1021,7 +1021,7 @@ int main(void)
 		char thpath[512];
 
 		snprintf(thpath, sizeof(thpath),
-			 "tests/.tmp_c3_theme_%d", (int)getpid());
+			 "../../../tests/console/tui/.tmp_c3_theme_%d", (int)getpid());
 		{
 			FILE *f = fopen(thpath, "w");
 

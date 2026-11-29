@@ -371,7 +371,7 @@ def exercise_package(root, occ, base, package):
     for path in (root, root / "usr", root / "usr/local", binaries):
         path.mkdir(mode=0o755)
     shutil.copy2(occ, binaries / "occ")
-    shutil.copy2(repo / "factory/usr/local/bin/aik-console", binaries / "aik-console")
+    shutil.copy2(repo / "user/console/session/aik-console", binaries / "aik-console")
     for name in ("occ", "aik-console"):
         (binaries / name).chmod(0o755)
     env = {**os.environ, "AIK_UPGRADE_ROOT": str(root)}

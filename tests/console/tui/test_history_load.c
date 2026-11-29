@@ -2,7 +2,7 @@
 /*
  * test_history_load.c - T2 长历史增量加载 end-to-end pty 台架
  *
- * 手法（test_rename_ai 同源）：fork pty 子进程 exec 真 ../occ（完整交互
+ * 手法（test_rename_ai 同源）：fork pty 子进程 exec 真 ../../../agent/ai/occ/occ（完整交互
  * TUI），本地临时 SQLite 会话库（python3 直插 120 条 user/assistant 消息，
  * 内容 "MSG-NNNN ..."），零网络/零真 key（model.toml 指向未监听 loopback，
  * 本用例从不提交消息——不触 LLM）。
@@ -16,7 +16,7 @@
  *   H4 Home（锚点上方的旧内容）→ 一路到真正顶部 → MSG-0000 进屏（加载到
  *      第一条，内容确实变多）。
  *   H5 再 Home（已在顶）→ 无可加载 →「── 已到最早 ──」进字节流。
- * 前置：../occ 已构建且 python3 可用；缺一则诚实 SKIP（exit 0）。
+ * 前置：../../../agent/ai/occ/occ 已构建且 python3 可用；缺一则诚实 SKIP（exit 0）。
  */
 #define _XOPEN_SOURCE 700
 #define _DEFAULT_SOURCE 1
@@ -265,8 +265,8 @@ int main(void)
 	int w;
 
 	signal(SIGPIPE, SIG_IGN);
-	if (access("../occ", X_OK) != 0) {
-		printf("test_history_load: SKIP（../occ 未构建）\n");
+	if (access("../../../agent/ai/occ/occ", X_OK) != 0) {
+		printf("test_history_load: SKIP（../../../agent/ai/occ/occ 未构建）\n");
 		return 0;
 	}
 	if (system("command -v python3 >/dev/null 2>&1") != 0) {
@@ -304,7 +304,7 @@ int main(void)
 	}
 	/* 建库/建表（occ sessions 走 occ_db_open 的 DDL），再直插夹具 */
 	snprintf(cmd, sizeof(cmd),
-		 "HOME='%s' OCC_DB='%s' ../occ sessions >/dev/null 2>&1",
+		 "HOME='%s' OCC_DB='%s' ../../../agent/ai/occ/occ sessions >/dev/null 2>&1",
 		 homep, dbp);
 	if (system(cmd) != 0) {
 		printf("FAIL create db (%s)\n", dbp);
@@ -344,7 +344,7 @@ int main(void)
 		 * 「⋯ 更早 N 条」；增量加载 +1000 一次覆盖全部 */
 		setenv("OCC_REPLAY_LINES", "10", 1);
 		setenv("AIK_CONSOLE_GATE_SKIP", "1", 1);
-		execl("../occ", "occ", (char *)NULL);
+		execl("../../../agent/ai/occ/occ", "occ", (char *)NULL);
 		_exit(127);
 	}
 	close(pt.slave);

@@ -18,7 +18,6 @@ docs/ledger/history/orch-e10-model-call-log.md	3	0	3
 docs/misc/archive/w74-lease-design.md	1	1	0
 docs/misc/archive/w76-desktop-demo.md	1	0	1
 agent/ai/include/tools/net_range.h	1	0	1
-agent/ai/occ/occ_tui/tests/test_ac_pty.py	1	1	0
 agent/ai/sandbox/qemu/w42-build-initramfs.sh	1	1	0
 agent/ai/sandbox/qemu/w42-qemu-drill.sh	2	2	0
 agent/ai/sandbox/tests/qemu/w64-qemu-drill.sh	2	2	0

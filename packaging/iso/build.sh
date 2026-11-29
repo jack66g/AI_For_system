@@ -103,7 +103,7 @@ tar -xOf "$TAR" ./etc/aikernel/models.d/cloud.toml | \
   "$(md5sum "$REPO/agent/ai/aistreamd/aik-pqdump" | cut -d" " -f1)" ] || {
     echo "aik-pqdump in tar != repo build"; exit 1; }
 [ "$(tmd5 ./usr/local/bin/aik-console)" = \
-  "$(md5sum "$REPO/factory/usr/local/bin/aik-console" | cut -d" " -f1)" ] || {
+  "$(md5sum "$REPO/user/console/session/aik-console" | cut -d" " -f1)" ] || {
     echo "aik-console in tar != factory tree"; exit 1; }
 [ "$(tmd5 ./usr/local/sbin/aik-upgrade)" = \
   "$(md5sum "$REPO/factory/usr/local/sbin/aik-upgrade" | cut -d" " -f1)" ] || {

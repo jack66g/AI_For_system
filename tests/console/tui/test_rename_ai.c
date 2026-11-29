@@ -2,7 +2,7 @@
 /*
  * test_rename_ai.c - B8 /rename 空题=AI 生成标题：真 occ 二进制 pty 台架
  *
- * 手法（test_view_pty 同源）：fork pty 子进程 exec 真 ../occ（交互 TUI 全
+ * 手法（test_view_pty 同源）：fork pty 子进程 exec 真 ../../../agent/ai/occ/occ（交互 TUI 全
  * 路径——输入覆盖层/on_overlay_input/异步 worker/occ_llm_call），本地
  * mock_title_llm.py 充当端点（127.0.0.1，绝无真网/真 key）。四路径：
  *   R1 成功：首条消息 turn → /rename 空回车 → 「renamed → <题>」进字节
@@ -12,7 +12,7 @@
  *      「renamed」零出现（空题旧语义=不改名）
  *   R4 取消+不阻塞：mock 挂 30s → busy spinner 半块帧常刷（主循环活着）
  *      → Esc 取消 → 「已取消」留步、零改名
- * 前置：../occ 已构建（occ 顶层 make all）；未构建则诚实 skip（exit 0）。
+ * 前置：../../../agent/ai/occ/occ 已构建（occ 顶层 make all）；未构建则诚实 skip（exit 0）。
  */
 #define _XOPEN_SOURCE 700
 #define _DEFAULT_SOURCE 1
@@ -151,7 +151,7 @@ static pid_t mock_start(int port, const char *reqdir)
 		/* 相对本测试二进制（occ_tui/ 下运行） */
 		snprintf(path, sizeof(path), "%s/mock_title_llm.py",
 			 getenv("BTUI_MOCK_DIR") ? getenv("BTUI_MOCK_DIR") :
-			 "tests");
+			 "../../../tests/console/tui");
 		execlp("python3", "python3", path, pbuf, reqdir,
 		       (char *)NULL);
 		_exit(127);
@@ -254,7 +254,7 @@ static int run_occ(const char *tmpdir, int port,
 		setenv("OCC_LLM_RETRY_TIMEOUT_MAX", "1", 1);
 		setenv("OCC_LLM_RETRY_BASE_MS", "50", 1);
 		setenv("OCC_LLM_RETRY_CAP_MS", "100", 1);
-		execl("../occ", "occ", (char *)NULL);
+		execl("../../../agent/ai/occ/occ", "occ", (char *)NULL);
 		_exit(127);
 	}
 	close(pt.slave);
@@ -409,8 +409,8 @@ int main(void)
 
 	signal(SIGPIPE, SIG_IGN);
 
-	if (access("../occ", X_OK) != 0) {
-		printf("test_rename_ai: SKIP（../occ 未构建——occ 顶层 "
+	if (access("../../../agent/ai/occ/occ", X_OK) != 0) {
+		printf("test_rename_ai: SKIP（../../../agent/ai/occ/occ 未构建——occ 顶层 "
 		       "make all 后生效）\n");
 		return 0;
 	}

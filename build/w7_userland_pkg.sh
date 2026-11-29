@@ -15,7 +15,7 @@
 #   factory/etc/fonts/fonts.conf          -> /etc/fonts/fonts.conf
 #   factory/etc/sysctl.d/50-aik-console-quiet.conf
 #                                         -> /etc/sysctl.d/50-aik-console-quiet.conf
-#   factory/usr/local/bin/aik-console     -> /usr/local/bin/aik-console
+#   user/console/session/aik-console     -> /usr/local/bin/aik-console
 #
 # 第七件 = model.toml 出厂模板一致性断言（非推送件）：出厂模板内嵌于
 # factory/usr/local/sbin/aik-reset 的 write_factory_model_toml()，代码单源在
@@ -50,7 +50,7 @@ die() {
 PIECES="
 /etc/fonts/fonts.conf|factory/etc/fonts/fonts.conf|0644|root:root|f
 /etc/sysctl.d/50-aik-console-quiet.conf|factory/etc/sysctl.d/50-aik-console-quiet.conf|0644|root:root|f
-/usr/local/bin/aik-console|factory/usr/local/bin/aik-console|0755|root:root|f
+/usr/local/bin/aik-console|user/console/session/aik-console|0755|root:root|f
 /usr/local/bin/occ|agent/ai/occ/occ|0755|root:root|f
 /lib/modules/6.18.39/kernel/drivers/watchdog/softdog.ko|SOFTDOG_SRC|0644|root:root|f
 /usr/local/sbin/aistreamd|agent/ai/aistreamd/aistreamd|0755|root:root|f

@@ -250,8 +250,8 @@ int main(void)
 
 	signal(SIGPIPE, SIG_IGN);
 
-	if (access("../occ", X_OK) != 0) {
-		printf("test_su_pty: SKIP（../occ 未构建——occ 顶层 "
+	if (access("../../../agent/ai/occ/occ", X_OK) != 0) {
+		printf("test_su_pty: SKIP（../../../agent/ai/occ/occ 未构建——occ 顶层 "
 		       "make all 后生效）\n");
 		return 0;
 	}
@@ -312,7 +312,7 @@ int main(void)
 	{
 		char cmd[1100];
 
-		snprintf(cmd, sizeof(cmd), "cp ../occ %s", occbin);
+		snprintf(cmd, sizeof(cmd), "cp ../../../agent/ai/occ/occ %s", occbin);
 		if (system(cmd) != 0 || access(occbin, X_OK) != 0) {
 			printf("FAIL fixture occ copy\n");
 			return 1;

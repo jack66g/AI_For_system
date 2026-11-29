@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0
 #
-# agent/ai/occ/occ_tui/Makefile - T9c1 自研 C 终端库（零第三方依赖）
+# user/console/tui/Makefile - T9c1 自研 C 终端库（零第三方依赖）
 #
 # 独立可构建，复用 occ_core 的纯 C 语言模块：
 #   make            # 库对象 + 测试二进制
@@ -15,7 +15,9 @@ CC      ?= cc
 # _DEFAULT_SOURCE：-std=c11 严格模式下暴露 POSIX（struct sigaction/termios/
 # sigaction 等）；与各 .c 顶部的 #define _DEFAULT_SOURCE 同值共存。
 CFLAGS  := -Wall -Wextra -Werror -std=c11 -O2 -g -MMD -MP -D_DEFAULT_SOURCE
-INCLUDES := -I. -I..
+OCC_DIR := ../../../agent/ai/occ
+TEST_DIR := ../../../tests/console/tui
+INCLUDES := -I. -I$(OCC_DIR)
 
 # c3：+theme（数据文件）+usage（token 公式）+keymap（键位表）+overlay
 #（全屏覆盖层）——全 libc。tui_data（aik_json）刻意不入本库（头注不变）。
@@ -28,18 +30,18 @@ LIB_OBJS := $(LIB_SRCS:%.c=obj/%.o) obj/occ_lang.o
 # （pty 级 wd 禁用回归门——缓冲化字节总序全等）
 # CON-01：test_wd_progress（看门狗判据分面——无进展=楔死 vs 慢消费；
 # 单元级慢读/停读/硬上限/日志行 + 视图与登录门进程级慢读不误杀）
-TEST_SRCS := tests/test_utf8.c tests/test_glyphwidth.c \
-	     tests/test_render.c tests/test_input.c \
-	     tests/test_frame.c tests/test_pty.c tests/test_chat.c \
-	     tests/test_inputbox.c tests/test_view_pty.c \
-	     tests/test_keymap.c tests/test_themefile.c \
-	     tests/test_overlay.c tests/test_usage.c \
-	     tests/test_gate.c tests/test_gate_pty.c \
-     tests/test_rename_ai.c tests/test_history_load.c \
-     tests/test_models_offline.c tests/test_su_pty.c \
-     tests/test_sinkbuf.c tests/test_wd.c tests/test_exitmarker.c \
-     tests/test_w2_confirm_pty.c tests/test_cmd_tailws.c \
-     tests/test_undo_cmd.c tests/test_shell_pty.c tests/test_wd_progress.c
+TEST_SRCS := $(TEST_DIR)/test_utf8.c $(TEST_DIR)/test_glyphwidth.c \
+	     $(TEST_DIR)/test_render.c $(TEST_DIR)/test_input.c \
+	     $(TEST_DIR)/test_frame.c $(TEST_DIR)/test_pty.c $(TEST_DIR)/test_chat.c \
+	     $(TEST_DIR)/test_inputbox.c $(TEST_DIR)/test_view_pty.c \
+	     $(TEST_DIR)/test_keymap.c $(TEST_DIR)/test_themefile.c \
+	     $(TEST_DIR)/test_overlay.c $(TEST_DIR)/test_usage.c \
+	     $(TEST_DIR)/test_gate.c $(TEST_DIR)/test_gate_pty.c \
+     $(TEST_DIR)/test_rename_ai.c $(TEST_DIR)/test_history_load.c \
+     $(TEST_DIR)/test_models_offline.c $(TEST_DIR)/test_su_pty.c \
+     $(TEST_DIR)/test_sinkbuf.c $(TEST_DIR)/test_wd.c $(TEST_DIR)/test_exitmarker.c \
+     $(TEST_DIR)/test_w2_confirm_pty.c $(TEST_DIR)/test_cmd_tailws.c \
+     $(TEST_DIR)/test_undo_cmd.c $(TEST_DIR)/test_shell_pty.c $(TEST_DIR)/test_wd_progress.c
 TEST_BINS := $(TEST_SRCS:.c=)
 
 .PHONY: all test clean
@@ -51,7 +53,7 @@ test: $(TEST_BINS)
 	@set -e; for t in $(TEST_BINS); do ./$$t; done; \
 	echo "occ_tui tests: ALL GREEN ($(TEST_BINS))"
 
-obj/occ_lang.o: ../occ_core/occ_lang.c ../occ_core/occ_lang.h ../occ_core/occ_lang_tab.h
+obj/occ_lang.o: $(OCC_DIR)/occ_core/occ_lang.c $(OCC_DIR)/occ_core/occ_lang.h $(OCC_DIR)/occ_core/occ_lang_tab.h
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(INCLUDES) -c -o $@ $<
 
@@ -61,27 +63,27 @@ obj/%.o: %.c
 
 # 测试直接链库对象（无外部依赖；test_pty 用 POSIX pty 三件套，无需 -lutil；
 # tui_view 事件环用 pthread——链 -lpthread，tui_view 的自唤醒 pipe 依赖它；
-# B8 test_rename_ai exec 真 ../occ 二进制 + 本地 python3 mock（tests/
-# mock_title_llm.py，127.0.0.1）——../occ 未构建时诚实 skip）
-# P-35 test_models_offline 同样 exec 真 ../occ（拷入 fixture 隔离快照
+# B8 test_rename_ai exec 真 $(OCC_DIR)/occ 二进制 + 本地 python3 mock（tests/
+# mock_title_llm.py，127.0.0.1）——$(OCC_DIR)/occ 未构建时诚实 skip）
+# P-35 test_models_offline 同样 exec 真 $(OCC_DIR)/occ（拷入 fixture 隔离快照
 # 搜索链）——离线 /models 浮层不自退回归；未构建时诚实 skip
-# P-47 test_exitmarker 同样 exec 真 ../occ（FBTERM 门控 marker 出带外
+# P-47 test_exitmarker 同样 exec 真 $(OCC_DIR)/occ（FBTERM 门控 marker 出带外
 # M1 写 71 / M2 无 FBTERM 零动作 / M3 /zoom=70 不写；未构建诚实 skip）
-# P-52 test_w2_confirm_pty 同样 exec 真 ../occ（拷入 fixture）+ 本地
+# P-52 test_w2_confirm_pty 同样 exec 真 $(OCC_DIR)/occ（拷入 fixture）+ 本地
 # python3 mock（tests/mock_w2_llm.py）——W2 面板 y/Enter/n/Esc/超时
 # 与写侧 w2_confirmed 豁免端到端；未构建时诚实 skip
-# O-25 test_undo_cmd 同样 exec 真 ../occ + tests/mock_w2_llm.py——
+# O-25 test_undo_cmd 同样 exec 真 $(OCC_DIR)/occ + tests/mock_w2_llm.py——
 # TUI /undo /redo 端到端（write 落盘→/undo 注记+文件回滚+回填面板→
 # Esc→/redo 文件恢复；S2 无会话 /undo 注记）；未构建时诚实 skip
-# O-2 test_shell_pty 同样 exec 真 ../occ（死端口 fixture）——/shell
+# O-2 test_shell_pty 同样 exec 真 $(OCC_DIR)/occ（死端口 fixture）——/shell
 # 往返端到端（退屏提示行→$SHELL 子壳→exit 7→回屏全量重绘锚+
 # 「退出码 N·cwd=…」注记；带参 /shell <cmd> 形态+提示行恰一次+
 # 收尾 rc=71）；未构建时诚实 skip
 # T4 登录门纯逻辑测试（tui_gate.o 需 -lcrypt）
-tests/test_gate: tests/test_gate.c $(LIB_OBJS)
-	$(CC) $(CFLAGS) $(INCLUDES) -o $@ tests/test_gate.c $(LIB_OBJS) -lpthread -lcrypt
+$(TEST_DIR)/test_gate: $(TEST_DIR)/test_gate.c $(LIB_OBJS)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $(TEST_DIR)/test_gate.c $(LIB_OBJS) -lpthread -lcrypt
 
-tests/%: tests/%.c $(LIB_OBJS)
+$(TEST_DIR)/%: $(TEST_DIR)/%.c $(LIB_OBJS)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LIB_OBJS) -lpthread -lcrypt
 
 clean:

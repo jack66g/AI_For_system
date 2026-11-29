@@ -4,7 +4,7 @@ ai-runtime	tests/ai-runtime/observation	4	module
 ai-runtime	agent/ai/sandbox/tests	6	module
 ai-runtime/console	agent/ai/occ/tests	50	module
 console	agent/ai/aikctl/tests	7	module
-console	agent/ai/occ/occ_tui/tests	31	module
+console	tests/console/tui	31	module
 desktop	agent/ai/desktop/tests	3	module
 desktop	tests/desktop/native	11	module
 engineering	agent/ai/tools/test_audit_occ_capabilities.py	1	standalone

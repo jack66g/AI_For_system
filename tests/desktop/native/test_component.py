@@ -46,7 +46,7 @@ def run(work):
     occ = bin_dir / "occ"
     console = bin_dir / "aik-console"
     shutil.copy2(OCC, occ)
-    shutil.copy2(REPO / "factory/usr/local/bin/aik-console", console)
+    shutil.copy2(REPO / "user/console/session/aik-console", console)
     occ.chmod(0o755)
     console.chmod(0o755)
     console_digest = digest(console)

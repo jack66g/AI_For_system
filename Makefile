@@ -215,7 +215,7 @@ clean:
 	echo "-- clean $(AGENT_AI)/occ 构建目录（保留入库同源锚 occ 二进制）"; \
 	$(MAKE) -C $(AGENT_AI)/occ clean BIN_OCC=; \
 	echo "-- clean $(AGENT_AI)/occ/occ_tui"; \
-	$(MAKE) -C $(AGENT_AI)/occ/occ_tui clean; \
+	$(MAKE) -C user/console/tui clean; \
 	echo "-- clean $(AGENT_AI)/aistreamd 构建目录（保留入库同源锚 aistreamd 二进制）"; \
 	$(MAKE) -C $(AGENT_AI)/aistreamd clean BIN=; \
 	rm -f $(AGENT_AI)/aistreamd/aik-pqdump; \
