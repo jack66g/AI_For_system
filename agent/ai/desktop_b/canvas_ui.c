@@ -1079,6 +1079,7 @@ static void draw_apps(struct canvas_ui *ui, struct surface *s)
 		int selected = i == ui->app_selected;
 		uint32_t color = selected ? FOCUS : PANEL;
 		const char *description = native ? "内置应用" : item->terminal ? "终端应用" :
+			item->dbus ? "需要桌面启动服务" : ui->x11_available ? "在画布内打开" :
 			ui->apps.local_display ? "本机图形应用" : "需要图形会话";
 
 		panel(s, x, y, 308, 173, 12, color);
@@ -1111,7 +1112,7 @@ static void draw_apps(struct canvas_ui *ui, struct surface *s)
 		button(ui, s, 71, 731, 190, "上一页 Ctrl+P", 16, 0);
 	if (ui->app_offset + APP_PAGE < ui->app_total)
 		button(ui, s, 279, 731, 190, "下一页 Ctrl+N", 14, 0);
-	if (ui->x11_available)
+	if (ui->x11_clock)
 		button(ui, s, 839, 731, 284, "X11 时钟 Ctrl+W", 23, 0);
 	button(ui, s, 1148, 731, 210, "刷新 Ctrl+R", 18, 0);
 	if (ui->app_notice[0] || ui->app_count)
@@ -1132,7 +1133,8 @@ int canvas_ui_x11_point(int x, int y, unsigned *app_x, unsigned *app_y)
 static void draw_x11(struct canvas_ui *ui, struct surface *s)
 {
 	panel(s, X11_LEFT - 18, 174, AIK_X11_WIDTH + 36, AIK_X11_HEIGHT + 82, 13, DARK);
-	writing(s, X11_LEFT, 192, 370, 23, 1, WHITE, "时钟");
+	writing(s, X11_LEFT, 192, 470, 23, 1, WHITE,
+		ui->x11_item.id[0] ? ui->x11_item.name : "时钟");
 	button(ui, s, X11_LEFT + AIK_X11_WIDTH - 148, 184, 148, "关闭 Esc", 27, 0);
 	panel(s, X11_LEFT, X11_TOP, AIK_X11_WIDTH, AIK_X11_HEIGHT, 0, 0x10191d);
 	if (!ui->x11_pixels) {
@@ -1395,7 +1397,7 @@ static void open_apps(struct canvas_ui *ui)
 static enum app_launch run_app_item(struct canvas_ui *ui, const struct app_item *item)
 {
 	const char *notice;
-	enum app_launch result = app_catalog_launch(&ui->apps, item);
+	enum app_launch result = app_catalog_launch(&ui->apps, item, ui->x11_available);
 
 	switch (result) {
 	case APP_OPEN_FILES:
@@ -1404,6 +1406,11 @@ static enum app_launch run_app_item(struct canvas_ui *ui, const struct app_item 
 			return result;
 		notice = "文件管理器打不开当前目录。";
 		break;
+	case APP_EMBED_X11:
+		ui->x11_item = *item;
+		ui->x11_back = ui->mode;
+		ui->app_notice[0] = 0;
+		return result;
 	case APP_LAUNCHED:
 		notice = "启动请求已交给当前图形会话。";
 		puts("Desktop app launch dispatched.");
@@ -1432,35 +1439,40 @@ static enum app_launch run_app_item(struct canvas_ui *ui, const struct app_item 
 	return result;
 }
 
-static void run_app(struct canvas_ui *ui, size_t row)
+static enum canvas_control run_app(struct canvas_ui *ui, size_t row)
 {
 	if (row >= ui->app_count)
-		return;
+		return CANVAS_STAY;
 	ui->app_selected = row;
-	run_app_item(ui, ui->app_page[row]);
+	return run_app_item(ui, ui->app_page[row]) == APP_EMBED_X11 ? CANVAS_OPEN_X11 : CANVAS_STAY;
 }
 
-static void run_pin(struct canvas_ui *ui, size_t index)
+static enum canvas_control run_pin(struct canvas_ui *ui, size_t index)
 {
 	if (index >= ui->layout.count)
-		return;
+		return CANVAS_STAY;
 	const struct canvas_tile *tile = &ui->layout.tiles[index];
 
 	if (tile->value == CANVAS_APP_FILES) {
 		open_files(ui);
-		return;
+		return CANVAS_STAY;
 	}
 	if (tile->value != CANVAS_APP_EXTERNAL)
-		return;
+		return CANVAS_STAY;
 	struct canvas_app_pin *cached = resolve_pin(ui, index, tile->app_id);
 
 	ui->pin_selected = index;
 	if (!cached->available) {
 		strcpy(ui->app_notice, "应用暂不可用。重新安装或按 R 刷新。");
 		puts("Pinned application unavailable.");
-	}
-	if (!cached->available || run_app_item(ui, &cached->item) == APP_CHANGED)
 		cached->id[0] = 0;
+		return CANVAS_STAY;
+	}
+	enum app_launch result = run_app_item(ui, &cached->item);
+
+	if (result == APP_CHANGED)
+		cached->id[0] = 0;
+	return result == APP_EMBED_X11 ? CANVAS_OPEN_X11 : CANVAS_STAY;
 }
 
 static void open_timer_panel(struct canvas_ui *ui)
@@ -1670,7 +1682,7 @@ static void begin_pin(struct canvas_ui *ui, size_t index)
 	}
 }
 
-static void app_input(struct canvas_ui *ui, unsigned char key)
+static enum canvas_control app_input(struct canvas_ui *ui, unsigned char key)
 {
 	if (key == 27) {
 		clear_app_icons(ui);
@@ -1679,7 +1691,7 @@ static void app_input(struct canvas_ui *ui, unsigned char key)
 	} else if (key == 7) { /* Ctrl+G */
 		begin_pin(ui, ui->app_selected);
 	} else if (key == '\r' || key == '\n') {
-		run_app(ui, ui->app_selected);
+		return run_app(ui, ui->app_selected);
 	} else if (key == '\t' && ui->app_count) {
 		ui->app_selected = (ui->app_selected + 1) % ui->app_count;
 		ui->app_notice[0] = 0;
@@ -1705,6 +1717,7 @@ static void app_input(struct canvas_ui *ui, unsigned char key)
 		ui->app_query[ui->app_input] = ui->app_notice[0] = 0;
 		pick_app_page(ui, 0);
 	}
+	return CANVAS_STAY;
 }
 
 void canvas_ui_arrow(struct canvas_ui *ui, enum canvas_arrow arrow)
@@ -1922,10 +1935,12 @@ void canvas_ui_drop(struct canvas_ui *ui, int from_x, int from_y, int x, int y)
 enum canvas_control canvas_ui_key(struct canvas_ui *ui, unsigned char key)
 {
 	if (ui->mode == CANVAS_APPS) {
-		if (key == 23 && ui->x11_available)
+		if (key == 23 && ui->x11_clock) {
+			ui->x11_item = (struct app_item){0};
+			ui->x11_back = CANVAS_APPS;
 			return CANVAS_OPEN_X11;
-		app_input(ui, key);
-		return CANVAS_STAY;
+		}
+		return app_input(ui, key);
 	}
 	if (ui->mode == CANVAS_X11)
 		return key == 27 ? CANVAS_CLOSE_X11 : CANVAS_STAY;
@@ -2055,7 +2070,7 @@ enum canvas_control canvas_ui_key(struct canvas_ui *ui, unsigned char key)
 		else if (key == '\t')
 			select_next_pin(ui);
 		else if (key == '\r' || key == '\n')
-			run_pin(ui, ui->pin_selected);
+			return run_pin(ui, ui->pin_selected);
 		else if (key == 'e') {
 			ui->mode = CANVAS_MANAGE;
 			puts("Canvas arrangement opened.");
@@ -2138,7 +2153,7 @@ enum canvas_control canvas_ui_click(struct canvas_ui *ui, int x, int y)
 				if (hit->key >= APP_PIN_MOUSE)
 					begin_pin(ui, (size_t)(hit->key - APP_PIN_MOUSE));
 				else
-					run_app(ui, (size_t)(hit->key - APP_MOUSE));
+					return run_app(ui, (size_t)(hit->key - APP_MOUSE));
 				return CANVAS_STAY;
 			}
 			if (ui->mode == CANVAS_SWITCHER && hit->key >= DESKTOP_COPY_MOUSE) {
@@ -2147,10 +2162,8 @@ enum canvas_control canvas_ui_click(struct canvas_ui *ui, int x, int y)
 				create(ui, row->id, row->revision);
 				return CANVAS_STAY;
 			}
-			if (ui->mode == CANVAS_DESKTOP && hit->key >= CANVAS_PIN_MOUSE) {
-				run_pin(ui, (size_t)(hit->key - CANVAS_PIN_MOUSE));
-				return CANVAS_STAY;
-			}
+			if (ui->mode == CANVAS_DESKTOP && hit->key >= CANVAS_PIN_MOUSE)
+				return run_pin(ui, (size_t)(hit->key - CANVAS_PIN_MOUSE));
 			return canvas_ui_key(ui, (unsigned char)hit->key);
 		}
 	}

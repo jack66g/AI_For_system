@@ -33,7 +33,9 @@ struct canvas_ui {
 	struct canvas_file_window *file_windows;
 	struct app_catalog apps;
 	const unsigned char *x11_pixels;
-	int x11_available;
+	int x11_available, x11_clock;
+	enum canvas_mode x11_back;
+	struct app_item x11_item;
 	const struct app_item *app_page[APP_PAGE];
 	struct app_icon app_icons[APP_PAGE];
 	size_t app_offset, app_total, app_count, app_selected, app_input;

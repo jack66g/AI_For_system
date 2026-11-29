@@ -541,7 +541,7 @@ static void close_x11(struct stage *v, const char *feedback)
 	v->observer->control_fds[v->x11_source] = -1;
 	x11_process_close(&v->x11);
 	v->canvases.x11_pixels = NULL;
-	v->canvases.mode = CANVAS_APPS;
+	v->canvases.mode = v->canvases.x11_back;
 	snprintf(v->canvases.app_notice, sizeof(v->canvases.app_notice), "%s", feedback);
 }
 
@@ -558,7 +558,8 @@ static enum dsk_control repaint(struct stage *v, enum dsk_control command)
 		model_cancel(v);
 	switch (command) {
 	case DSK_CONTROL_X11_OPEN:
-		if (x11_process_start(&v->x11, v->x11_worker, v->x11_server))
+		if (x11_process_start(&v->x11, v->x11_worker, v->x11_server,
+				      v->canvases.x11_item.id[0] ? &v->canvases.x11_item : NULL))
 			strcpy(v->canvases.app_notice, "无法启动 X11 兼容组件。");
 		else {
 			v->canvases.mode = CANVAS_X11;
@@ -822,8 +823,8 @@ static enum dsk_control input_key(struct stage *v, unsigned char key, int *stop)
 	if (v->workspace.settings != SETTINGS_CLOSED)
 		return workspace_settings_input(&v->workspace, key);
 	if (v->canvases.mode == CANVAS_X11 && v->x11.pixels) {
-		if (key == 9 || key == 13 || (key >= ' ' && key <= '~')) {
-			x11_process_input(&v->x11, AIK_X11_KEY, key, 0);
+		if (key == 9 || key == 13 || key == 10 || (key >= ' ' && key <= '~')) {
+			x11_process_input(&v->x11, AIK_X11_KEY, key == 10 ? 13 : key, 0);
 			return DSK_CONTROL_NONE;
 		}
 	}
@@ -1101,7 +1102,7 @@ static enum dsk_control control(void *context, size_t source)
 		if (frame < 0) {
 			int was_visible = v->x11.pixels != NULL;
 
-			close_x11(v, was_visible ? "X11 应用已退出。" : "X11 应用未能启动，请检查兼容组件和 Xvfb。");
+			close_x11(v, was_visible ? "X11 应用已退出。" : "未打开图形窗口。请刷新应用列表后重试。");
 			return redraw(v, "X11 application exited.") ? DSK_CONTROL_ERROR : DSK_CONTROL_NONE;
 		}
 		const char *announcement = v->canvases.x11_pixels ? NULL : "X11 application visible.";
@@ -1299,8 +1300,8 @@ int main(int argc, char **argv)
 			view.workspace.canvases = 1;
 			view.canvases.files_root = files_root;
 			view.canvases.x11_available = geteuid() != 0 && !access(view.x11_worker, X_OK) &&
-				!access(view.x11_server ? view.x11_server : "/usr/bin/Xvfb", X_OK) &&
-				!access("/usr/bin/xclock", X_OK);
+				!access(view.x11_server ? view.x11_server : "/usr/bin/Xvfb", X_OK);
+			view.canvases.x11_clock = view.canvases.x11_available && !access("/usr/bin/xclock", X_OK);
 			if (view.canvases.x11_available) {
 				view.x11_source = observer.control_count++;
 				observer.control_fds[view.x11_source] = -1;

@@ -93,12 +93,62 @@ def exercise_worker(home, probe, pointer=False):
         stop(child)
 
 
+def desktop(path, name, command, extra=""):
+    path.write_text(f"[Desktop Entry]\nType=Application\nName={name}\nExec={command}\n{extra}",
+                    encoding="utf-8")
+
+
+def reject_stale_registration(path, server, env):
+    info = path.stat()
+    seconds, nanos = divmod(info.st_ctime_ns, 10**9)
+    stamp = f"{info.st_dev}:{info.st_ino}:{info.st_size}:{seconds}:{nanos}"
+    with path.open("a", encoding="utf-8") as entry:
+        entry.write("Comment=Changed after selection\n")
+    native, endpoint = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    with native, endpoint:
+        native.settimeout(12)
+        process = subprocess.Popen((WORKER, "desktop", server, path.name, stamp),
+                                   stdin=endpoint, stdout=endpoint, stderr=subprocess.PIPE, env=env)
+        endpoint.close()
+        try:
+            assert native.recv(1) == b"", "changed registration must never publish a frame"
+            _, errors = process.communicate(timeout=5)
+            assert process.returncode == 1 and not errors, (process.returncode, errors)
+        finally:
+            stop(process)
+
+
 def exercise_desktop(directory, server, working):
     state, home = directory / "canvas", directory / "home"
     directory.mkdir()
     state.mkdir(mode=0o700)
     home.mkdir(mode=0o700)
-    env = {**os.environ, "HOME": str(home)}
+    apps = directory / "user-data" / "applications"
+    apps.mkdir(parents=True)
+    system_apps = directory / "system-data"
+    system_apps.mkdir()
+    marker_path = home / "x11-launch"
+    launcher = home / "clock-launch"
+    launcher.write_text(
+        '#!/bin/sh\n'
+        'test "$1" = "Canvas Clock" && test -z "$OCC_MODEL_TOML" || exit 1\n'
+        '/usr/bin/sleep 120 &\n'
+        'echo "$! $DISPLAY" > "$HOME/x11-launch"\n'
+        'exec /usr/bin/xclock -geometry 640x400+0+0 -update 1\n'
+    )
+    launcher.chmod(0o700)
+    clock = apps / "canvas-clock.desktop"
+    desktop(clock, "Canvas Clock", f"{launcher} %c %U")
+    desktop(apps / "canvas-dialog.desktop", "Canvas Dialog",
+            "/usr/bin/xmessage -geometry 330x148+158+112 -buttons OK:0 -default OK Integration")
+    desktop(apps / "canvas-terminal.desktop", "Canvas Terminal", str(launcher), "Terminal=true\n")
+    desktop(apps / "org.aikernel.CanvasBus.desktop", "Canvas Bus", str(launcher), "DBusActivatable=true\n")
+    desktop(apps / "canvas-nowindow.desktop", "Canvas NoWindow", "/usr/bin/sleep 60")
+    env = {**os.environ, "HOME": str(home), "XDG_DATA_HOME": str(apps.parent),
+           "XDG_DATA_DIRS": str(system_apps), "OCC_MODEL_TOML": "/fixture/never-forward"}
+    if working:
+        reject_stale_registration(clock, server, env)
+        assert not marker_path.exists()
     db, screen, endpoint = directory / "sessions.db", directory / "screen.png", directory / "watch.sock"
     sid = subprocess.check_output((FIXTURE, "create", db), env=env, text=True).strip()
     subprocess.run((FIXTURE, "user", db, sid, "X11 compatibility regression"), env=env,
@@ -145,6 +195,46 @@ def exercise_desktop(directory, server, working):
                 (proof / "native-xclock.png").write_bytes(after)
             press(b"\x1b", "X11 application closed.")
             assert not children(preview)
+
+            press(b"Canvas Terminal")
+            press(b"\r", "Desktop app needs a terminal.")
+            press(b"\x15")
+            press(b"Canvas Bus")
+            press(b"\r", "Desktop app needs D-Bus activation.")
+            assert not children(preview) and not marker_path.exists()
+            press(b"\x15")
+            press(b"Canvas NoWindow")
+            press(b"\r", "X11 application exited.")
+            assert not children(preview)
+            press(b"\x15")
+            press(b"Canvas Dialog")
+            press(b"\r", "X11 application visible.")
+            if proof:
+                (proof / "catalog-dialog.png").write_bytes(read_frame(screen))
+            # Enter goes to the real XMessage default button, which exits.
+            press(b"\r", "X11 application exited.")
+            assert not children(preview)
+            press(b"\x15")
+            press(b"Canvas Clock")
+            press(b"\r", "X11 application visible.")
+            if proof:
+                (proof / "catalog-clock.png").write_bytes(read_frame(screen))
+            sleeper, display = marker_path.read_text().split()
+            assert display.startswith(":") and Path(f"/proc/{sleeper}").exists()
+            press(b"\x1b", "X11 application closed.")
+            deadline = time.monotonic() + 3
+            while Path(f"/proc/{sleeper}/stat").exists() and time.monotonic() < deadline:
+                time.sleep(0.03)
+            assert not children(preview)
+            assert not Path(f"/proc/{sleeper}").exists()
+            # Selection and search survive close, and the same entry can be pinned.
+            press(b"\x07", "Canvas pin preview opened.")
+            press(b"\r", "Canvas app pinned.")
+            press(b"\t")  # Built-in files
+            press(b"\t")  # Registered clock
+            press(b"\r", "X11 application visible.")
+            press(b"\x1b", "X11 application closed.")
+            press(b"m", "Application picker opened.")
         else:
             press(b"\x17", "X11 application exited.")
             if proof:
@@ -224,4 +314,4 @@ if __name__ == "__main__":
         exercise_desktop(root / "failing", Path("/bin/false"), False)
         if len(sys.argv) == 11:
             exercise_package(root / "system", *map(Path, sys.argv[8:11]))
-    print("X11: isolated authenticated display, real xclock frames, xmessage keyboard and mouse input, native composition, cleanup and fallback passed")
+    print("X11: authenticated display, real frames and input, registered app lookup, launch, pin and fallback passed")

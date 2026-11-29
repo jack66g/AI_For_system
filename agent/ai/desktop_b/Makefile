@@ -33,9 +33,12 @@ X11_LIBS ?= -lX11 -lXtst
 .PHONY: x11
 x11: $(BUILD_DIR)/aik-x11-compat
 
-$(BUILD_DIR)/aik-x11-compat: x11_worker.c x11_wire.h ../include/desktop/component_lease.h
+X11_CATALOG := app_catalog.c canvas_layout.c ../store/store_json.c
+
+$(BUILD_DIR)/aik-x11-compat: x11_worker.c x11_wire.h $(X11_CATALOG) app_catalog.h canvas_layout.h ../occ/occ_utf8.h ../include/store/store_json.h ../include/desktop/component_lease.h
 	mkdir -p "$(BUILD_DIR)"
-	$(CC) $(CPPFLAGS) $(X11_CFLAGS) $(CFLAGS) $(LDFLAGS) x11_worker.c $(X11_LIBS) -o "$@"
+	$(CC) $(CPPFLAGS) $(DISPLAY_CFLAGS) $(X11_CFLAGS) $(CFLAGS) $(LDFLAGS) \
+		x11_worker.c $(X11_CATALOG) $(X11_LIBS) $(DISPLAY_LIBS) -ldl -o "$@"
 
 XVFB ?= /usr/bin/Xvfb
 .PHONY: test-x11

@@ -6,6 +6,8 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
@@ -14,25 +16,48 @@
 #include <time.h>
 #include <unistd.h>
 
-int x11_process_start(struct x11_process *p, const char *worker, const char *server)
+int x11_process_start(struct x11_process *p, const char *worker, const char *server,
+		      const struct app_item *item)
 {
-	char *const argv[] = { (char *)worker, "clock", (char *)server, NULL };
-	char *const environment[] = { "LANG=C.UTF-8", NULL };
-	int endpoints[2];
+	static const char *const keep[] = {
+		"HOME", "USER", "LOGNAME", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE",
+		"XDG_RUNTIME_DIR", "XDG_DATA_HOME", "XDG_DATA_DIRS", "XDG_CONFIG_HOME",
+		"XDG_CACHE_HOME", "XDG_CURRENT_DESKTOP",
+	};
+	char stamp[APP_STAMP_BYTES];
+	char *const argv[] = { (char *)worker, item ? "desktop" : "clock",
+		(char *)(server ? server : "/usr/bin/Xvfb"), item ? (char *)item->id : NULL, stamp, NULL };
+	char *environment[sizeof(keep) / sizeof(keep[0]) + 1] = {0};
+	size_t count = 0;
+	int endpoints[2], result = -1;
 	pid_t pid;
 
-	if (p->pid > 0 || socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, endpoints))
+	if (p->pid > 0 || (item && app_catalog_stamp(item, stamp)))
 		return -1;
-	if (endpoints[0] < 3 || endpoints[1] < 3 ||
-	    desktop_spawn_socket_env(endpoints[1], endpoints[0], &pid, argv, environment)) {
+	for (size_t i = 0; item && i < sizeof(keep) / sizeof(keep[0]); ++i) {
+		const char *value = getenv(keep[i]);
+
+		if (value) {
+			if (asprintf(&environment[count], "%s=%s", keep[i], value) < 0)
+				goto done;
+			++count;
+		}
+	}
+	if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, endpoints))
+		goto done;
+	if (endpoints[0] >= 3 && endpoints[1] >= 3 &&
+	    !desktop_spawn_socket_env(endpoints[1], endpoints[0], &pid, argv, environment)) {
+		p->fd = endpoints[0];
+		p->pid = pid;
+		result = 0;
+	} else {
 		close(endpoints[0]);
-		close(endpoints[1]);
-		return -1;
 	}
 	close(endpoints[1]);
-	p->fd = endpoints[0];
-	p->pid = pid;
-	return 0;
+done:
+	while (count)
+		free(environment[--count]);
+	return result;
 }
 
 static int frame_fd(struct msghdr *message)

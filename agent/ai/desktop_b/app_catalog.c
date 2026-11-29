@@ -6,11 +6,14 @@
 #include <ctype.h>
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <inttypes.h>
 #include <limits.h>
 #include <png.h>
 #include <stdio.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/prctl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -48,7 +51,7 @@ struct app_gio {
 };
 
 /* G_SPAWN_SEARCH_PATH_FROM_ENVP makes a bare Exec name use the child PATH. */
-enum { APP_CATALOG_MAX = 512, APP_CHILD_PATH = 128 };
+enum { APP_CATALOG_MAX = 512, APP_CHILD_PATH = 1 << 7, APP_DO_NOT_REAP_CHILD = 1 << 1 };
 static const struct app_item files = { .name = "文件管理器", .id = "files" };
 
 static struct app_gio *desktop_backend(void)
@@ -144,7 +147,8 @@ static int read_entry(const struct app_gio *g, AppInfo *app, struct app_item *it
 		return -1;
 	char *icon = g->string(desktop, "Icon");
 
-	*item = (struct app_item){ .entry = st, .terminal = g->boolean(desktop, "Terminal") };
+	*item = (struct app_item){ .entry = st, .terminal = g->boolean(desktop, "Terminal"),
+		.dbus = g->boolean(desktop, "DBusActivatable") };
 	strcpy(item->name, name);
 	strcpy(item->id, id);
 	if (canvas_text_valid(icon, sizeof(item->icon)))
@@ -232,7 +236,31 @@ size_t app_catalog_filter(const struct app_catalog *catalog, const char *search,
 	return total;
 }
 
-static int request_launch(const struct app_gio *g, DesktopAppInfo *entry)
+int app_catalog_stamp(const struct app_item *item, char stamp[APP_STAMP_BYTES])
+{
+	const struct stat *st = &item->entry;
+	int n = snprintf(stamp, APP_STAMP_BYTES, "%ju:%ju:%jd:%jd:%ld",
+			 (uintmax_t)st->st_dev, (uintmax_t)st->st_ino, (intmax_t)st->st_size,
+			 (intmax_t)st->st_ctim.tv_sec, st->st_ctim.tv_nsec);
+
+	return n < 0 || n >= APP_STAMP_BYTES ? -1 : 0;
+}
+
+static void private_child(void *data)
+{
+	const pid_t *parent = data;
+
+	if (prctl(PR_SET_PDEATHSIG, SIGKILL) || getppid() != *parent || setpgid(0, 0))
+		_exit(127);
+}
+
+static void launched_child(DesktopAppInfo *entry, int pid, void *data)
+{
+	(void)entry;
+	*(pid_t *)data = pid;
+}
+
+static int request_launch(const struct app_gio *g, DesktopAppInfo *entry, pid_t *managed)
 {
 	static const char *const keep[] = {
 		"HOME", "USER", "LOGNAME", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "DISPLAY",
@@ -271,7 +299,17 @@ static int request_launch(const struct app_gio *g, DesktopAppInfo *entry)
 			g->set(context, keep[i], value);
 	}
 	g->set(context, "PATH", "/usr/local/bin:/usr/bin:/bin");
-	int ok = g->launch(entry, NULL, context, APP_CHILD_PATH, NULL, NULL, NULL, NULL,
+	unsigned flags = APP_CHILD_PATH;
+	pid_t supervisor = getpid();
+
+	if (managed) {
+		flags |= APP_DO_NOT_REAP_CHILD;
+		g->set(context, "GDK_BACKEND", "x11");
+		g->set(context, "QT_QPA_PLATFORM", "xcb");
+	}
+	int ok = g->launch(entry, NULL, context, flags,
+			   managed ? private_child : NULL, &supervisor,
+			   managed ? launched_child : NULL, managed,
 			   tty_null, tty_null, tty_null, NULL);
 
 	close(tty_null);
@@ -279,7 +317,7 @@ static int request_launch(const struct app_gio *g, DesktopAppInfo *entry)
 	return ok;
 }
 
-enum app_launch app_catalog_launch(const struct app_catalog *catalog, const struct app_item *item)
+enum app_launch app_catalog_launch(const struct app_catalog *catalog, const struct app_item *item, int embed)
 {
 	struct app_gio *g = catalog->gio;
 	DesktopAppInfo *entry;
@@ -294,17 +332,43 @@ enum app_launch app_catalog_launch(const struct app_catalog *catalog, const stru
 	if (!entry)
 		return APP_CHANGED;
 	if (!read_entry(g, (AppInfo *)entry, &current) && app_catalog_registration_matches(item, &current)) {
-		if (g->boolean(entry, "Terminal"))
+		if (current.terminal)
 			result = APP_NEEDS_TERMINAL;
+		else if (current.dbus)
+			result = embed || active_display() ? APP_NEEDS_BUS : APP_NEEDS_DISPLAY;
+		else if (embed)
+			result = APP_EMBED_X11;
 		else if (!active_display())
 			result = APP_NEEDS_DISPLAY;
-		else if (g->boolean(entry, "DBusActivatable"))
-			result = APP_NEEDS_BUS;
 		else
-			result = request_launch(g, entry) ? APP_LAUNCHED : APP_FAILED;
+			result = request_launch(g, entry, NULL) ? APP_LAUNCHED : APP_FAILED;
 	}
 	g->unref(entry);
 	return result;
+}
+
+pid_t app_catalog_launch_private(const char *id, const char *stamp)
+{
+	struct app_catalog catalog = {0};
+	struct app_gio *g = get_backend(&catalog);
+	pid_t pid = -1;
+
+	if (g && canvas_external_app_id(id)) {
+		DesktopAppInfo *entry = g->by_id(id);
+
+		if (entry) {
+			struct app_item item;
+			char current[APP_STAMP_BYTES];
+
+			if (!read_entry(g, (AppInfo *)entry, &item) && !strcmp(item.id, id) &&
+			    !item.terminal && !item.dbus && !app_catalog_stamp(&item, current) &&
+			    !strcmp(stamp, current))
+				request_launch(g, entry, &pid);
+			g->unref(entry);
+		}
+	}
+	app_catalog_close(&catalog);
+	return pid;
 }
 
 static int bounded_png(const char *path, struct app_icon *icon)

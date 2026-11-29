@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 #define _GNU_SOURCE
+#include "app_catalog.h"
 #include "desktop/component_lease.h"
 #include "x11_wire.h"
 
@@ -21,6 +22,7 @@
 #include <time.h>
 
 static pid_t server, application;
+static int managed_app;
 static char temp[] = "/tmp/aik-x11-XXXXXX";
 static char authority[sizeof(temp) + sizeof("/authority")];
 static volatile sig_atomic_t stopping;
@@ -50,6 +52,16 @@ static void cleanup(void)
 {
 	unlink(authority);
 	rmdir(temp);
+	/* The foreground child remains waitable until its group has been stopped. */
+	if (managed_app && application > 0 && getpgid(application) == application) {
+		kill(-application, SIGTERM);
+		struct timespec remaining = { .tv_nsec = 150000000 };
+		while (nanosleep(&remaining, &remaining) && errno == EINTR)
+			;
+		kill(-application, SIGKILL);
+		while (waitpid(-application, NULL, 0) > 0 || errno == EINTR)
+			;
+	}
 	terminate(application);
 	terminate(server);
 }
@@ -95,7 +107,14 @@ static pid_t run_child(char *const args[], int report)
 		close(3);
 	if (close_range(4, ~0u, 0))
 		_exit(127);
-	execv(args[0], args);
+	if (report >= 0) {
+		char *const environment[] = { "LANG=C.UTF-8", "PATH=/usr/local/bin:/usr/bin:/bin",
+			"HOME=/dev/null", "XDG_CACHE_HOME=/dev/null", NULL };
+
+		execve(args[0], args, environment);
+	} else {
+		execv(args[0], args);
+	}
 	_exit(127);
 }
 
@@ -286,9 +305,16 @@ static int loop(Display *display)
 {
 	unsigned char *rgb = malloc(AIK_X11_BYTES), *previous = malloc(AIK_X11_BYTES);
 	int have_frame = 0, rc = -1;
+	int64_t start = monotonic_ms();
 
-	if (rgb && previous) {
-		while (!stopping && waitpid(application, NULL, WNOHANG) == 0) {
+	if (rgb && previous && start >= 0) {
+		while (!stopping) {
+			siginfo_t info = {0};
+
+			if (waitid(P_PID, (id_t)application, &info, WEXITED | WNOHANG | WNOWAIT) || info.si_pid)
+				break;
+			if (!have_frame && monotonic_ms() - start >= 6000)
+				break;
 			struct pollfd pipe = { STDIN_FILENO, POLLIN, 0 };
 			int polled = poll(&pipe, 1, 180);
 
@@ -332,10 +358,11 @@ int main(int argc, char **argv)
 	char *const clock[] = { "/usr/bin/xclock", "-geometry", "640x400+0+0", "-update", "1", NULL };
 	char *const message[] = { "/usr/bin/xmessage", "-geometry", "330x148+158+112", "-buttons", "OK:0",
 		"-default", "OK", "AIKernel compatible window input test", NULL };
-	const char *executable = argc == 3 ? argv[2] : "/usr/bin/Xvfb";
+	const char *executable = argc >= 3 ? argv[2] : "/usr/bin/Xvfb";
 
-	if (geteuid() == 0 || argc < 2 || argc > 3 || executable[0] != '/' ||
-	    (strcmp(argv[1], "clock") && strcmp(argv[1], "message")) ||
+	managed_app = argc == 5 && !strcmp(argv[1], "desktop");
+	if (geteuid() == 0 || argc < 2 || executable[0] != '/' ||
+	    (!managed_app && (argc > 3 || (strcmp(argv[1], "clock") && strcmp(argv[1], "message")))) ||
 	    desktop_named_lease("desktop-x11", "aik-x11-compat") ||
 	    !mkdtemp(temp))
 		return 1;
@@ -346,7 +373,11 @@ int main(int argc, char **argv)
 
 	sigemptyset(&action.sa_mask);
 	if (sigaction(SIGTERM, &action, NULL) || sigaction(SIGINT, &action, NULL) ||
-	    clearenv() || setenv("LANG", "C.UTF-8", 1) || setenv("HOME", "/dev/null", 1) || setenv("XDG_CACHE_HOME", "/dev/null", 1) ||
+	    (!managed_app && (clearenv() || setenv("LANG", "C.UTF-8", 1) ||
+			      setenv("HOME", "/dev/null", 1) || setenv("XDG_CACHE_HOME", "/dev/null", 1))) ||
+	    (managed_app && prctl(PR_SET_CHILD_SUBREAPER, 1)) ||
+	    setenv("PATH", "/usr/local/bin:/usr/bin:/bin", 1) ||
+	    setenv("DBUS_SESSION_BUS_ADDRESS", "disabled:", 1) ||
 	    setenv("XAUTHORITY", authority, 1) || make_authority())
 		return 1;
 	Display *display = start_server(executable);
@@ -361,16 +392,10 @@ int main(int argc, char **argv)
 		XCloseDisplay(display);
 		return 1;
 	}
-	application = run_child(!strcmp(argv[1], "clock") ? clock : message, -1);
+	application = managed_app ? app_catalog_launch_private(argv[3], argv[4]) :
+		run_child(!strcmp(argv[1], "clock") ? clock : message, -1);
 	int rc = application > 0 ? loop(display) : -1;
 
 	XCloseDisplay(display);
-	/* Already-reaped children must never be signaled by cleanup. */
-	if (application > 0) {
-		pid_t child = waitpid(application, NULL, WNOHANG);
-
-		if (child == application || (child < 0 && errno == ECHILD))
-			application = 0;
-	}
 	return rc ? 1 : 0;
 }
