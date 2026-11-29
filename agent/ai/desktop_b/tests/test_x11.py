@@ -144,6 +144,8 @@ def exercise_desktop(directory, server, working):
     desktop(apps / "canvas-terminal.desktop", "Canvas Terminal", str(launcher), "Terminal=true\n")
     desktop(apps / "org.aikernel.CanvasBus.desktop", "Canvas Bus", str(launcher), "DBusActivatable=true\n")
     desktop(apps / "canvas-nowindow.desktop", "Canvas NoWindow", "/usr/bin/sleep 60")
+    for number in range(1, 6):
+        desktop(apps / f"limit-{number}.desktop", f"Limit {number}", "/usr/bin/xclock")
     env = {**os.environ, "HOME": str(home), "XDG_DATA_HOME": str(apps.parent),
            "XDG_DATA_DIRS": str(system_apps), "OCC_MODEL_TOML": "/fixture/never-forward"}
     if working:
@@ -244,13 +246,61 @@ def exercise_desktop(directory, server, working):
             press(b"n", "Canvas created.")
             press(b"m", "Application picker opened.")
             press(b"Canvas Dialog")
-            press(b"\r", "Another X11 application is already running.")
+            press(b"\r", "X11 application visible.")
+            assert len(children(preview)) == 2
+            press(b"\r", "X11 application exited.")
             assert children(preview) == running
             press(b"\x1b")
             press(b"\x1b[18~", "Canvas opened.")
             press(b"\x1b[17~", "X11 application restored.")
             assert children(preview) == running
+            active_display = marker_path.read_text().split()[1]
+            press(b"\x1b[24~", "Application picker opened.")
+            press(b"Canvas Dialog")
+            press(b"\r", "X11 application visible.")
+            both = children(preview)
+            dialog_worker, = set(both) - set(running)
+            worker_dir = Path(f"/proc/{dialog_worker}")
+            dialog_pid, = [pid for pid in (worker_dir / f"task/{dialog_worker}/children").read_text().split()
+                           if Path(f"/proc/{pid}/comm").read_text().strip() == "xmessage"]
+            dialog_env = Path(f"/proc/{dialog_pid}/environ").read_bytes().split(b"\0")
+            dialog_display, = [value.decode().split("=", 1)[1] for value in dialog_env
+                               if value.startswith(b"DISPLAY=")]
+            assert dialog_display.startswith(":") and dialog_display != active_display
+            press(b"\x1b[17~", "X11 application minimized.")
+            press(b"\r")
+            assert children(preview) == both, "Enter must stay with the foreground clock"
+            press(b"\x1b[24~", "Application picker opened.")
+            press(b"Canvas Dialog")
+            press(b"\r", "X11 application restored.")
+            assert children(preview) == both
+            press(b"\r", "X11 application exited.")
+            assert children(preview) == running
+            press(b"\x1b[24~", "Application picker opened.")
+            press(b"\x1b")
             press(b"\x1b", "X11 application closed.")
+            assert not children(preview)
+
+            for number in range(1, 5):
+                press(b"m" if number == 1 else b"\x1b[24~", "Application picker opened.")
+                press(f"Limit {number}".encode())
+                press(b"\r", "X11 application visible.")
+                assert len(children(preview)) == number
+            four = children(preview)
+            press(b"\x1b[24~", "Application picker opened.")
+            press(b"Limit 5")
+            press(b"\r", "X11 window limit reached.")
+            assert children(preview) == four
+            press(b"\x1b")
+            press(b"\x1b", "X11 application closed.")
+            assert len(children(preview)) == 3
+            press(b"\x1b[24~", "Application picker opened.")
+            press(b"Limit 5")
+            press(b"\r", "X11 application visible.")
+            assert len(children(preview)) == 4
+            for _ in range(4):
+                press(b"\x1b", "X11 application closed.")
+            press(b"\x1b")
             assert not children(preview)
 
             # A suspended application can also exit while another screen is open.
@@ -348,4 +398,4 @@ if __name__ == "__main__":
         exercise_desktop(root / "failing", Path("/bin/false"), False)
         if len(sys.argv) == 11:
             exercise_package(root / "system", *map(Path, sys.argv[8:11]))
-    print("X11: authenticated display, real frames and input, registered app launch, pin, minimize, workspace isolation and fallback passed")
+    print("X11: authenticated display, real frames and input, stacked windows, independent displays, focus, canvas isolation, limit and slot reuse passed")

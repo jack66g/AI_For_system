@@ -16,7 +16,7 @@ enum {
 	FILE_WINDOW_WIDTH = 1100, FILE_WINDOW_HEIGHT = 714, FILE_TITLE_HEIGHT = 54,
 	FILE_MINIMIZE_X = 825,
 	X11_LEFT = 382, X11_TOP = 174, X11_BORDER = 18, X11_HEADER = 64,
-	X11_CONTROLS = 116, X11_GRIP = 26,
+	X11_CONTROLS = 116, X11_GRIP = 26, X11_DOCK_MOUSE = 640,
 	X11_MIN_WIDTH = 384, X11_MAX_WIDTH = 1024, X11_BOTTOM = 774,
 	GRID_LEFT = 54, GRID_TOP = 170, GRID_WIDTH = 1332, GRID_STEP = 58,
 	NIGHT = 0x253138, DARK = 0x20292e, PANEL = 0xf6f7f2, INK = 0x24352f,
@@ -98,9 +98,9 @@ static void folder_icon(struct surface *s, int x, int y, int size)
 	panel(s, x + size / 4, y + size * 3 / 5, size / 2, size / 10, 2, 0xe2a25d);
 }
 
-static int x11_on_canvas(const struct canvas_ui *ui)
+static int x11_on_canvas(const struct canvas_ui *ui, const struct canvas_x11_window *window)
 {
-	return ui->x11.owner && ui->x11.owner == ui->current.id;
+	return window->owner && window->owner == ui->current.id;
 }
 
 static const char *x11_title(const struct canvas_x11_window *window)
@@ -123,13 +123,31 @@ static void desktop_dock(struct canvas_ui *ui, struct surface *s)
 	if (*file_window_slot(ui))
 		panel(s, 794, 836, 37, 3, 1, FOCUS);
 	hot(ui, 727, 794, 169, 50, 'f');
-	if (x11_on_canvas(ui) && ui->mode == CANVAS_DESKTOP) {
-		panel(s, 907, 784, 218, 70, 15, DARK);
-		panel(s, 915, 794, 200, 50, 8, DOCK);
-		writing(s, 928, 808, 145, 18, 1, WHITE, x11_title(&ui->x11));
-		writing(s, 1081, 811, 28, 14, 1, SUBTLE, "F6");
-		panel(s, 931, 836, 33, 3, 1, FOCUS);
-		hot(ui, 915, 794, 200, 50, 6);
+	if (ui->mode != CANVAS_DESKTOP && ui->mode != CANVAS_X11)
+		return;
+	int count = 0;
+
+	for (size_t i = 0; i < CANVAS_X11_LIMIT; ++i)
+		count += x11_on_canvas(ui, &ui->x11[i]);
+	if (!count)
+		return;
+	int step = count <= 2 ? 208 : 124;
+	int left = 915;
+
+	panel(s, left - 8, 784, count * step + 10, 70, 15, DARK);
+	for (size_t i = 0; i < CANVAS_X11_LIMIT; ++i) {
+		const struct canvas_x11_window *window = &ui->x11[i];
+
+		if (!x11_on_canvas(ui, window))
+			continue;
+		int focused = ui->mode == CANVAS_X11 && i == ui->x11_active;
+
+		panel(s, left, 794, step - 8, 50, 8, focused ? FOCUS : DOCK);
+		writing(s, left + 12, 808, step - 32, 18, 1, focused ? INK : WHITE, x11_title(window));
+		if (!window->minimized)
+			panel(s, left + 14, 836, 33, 3, 1, focused ? INK : FOCUS);
+		hot(ui, left, 794, step - 8, 50, X11_DOCK_MOUSE + (int)i);
+		left += step;
 	}
 }
 
@@ -200,6 +218,7 @@ static void set_list(struct canvas_ui *ui, int64_t offset)
 
 int canvas_ui_open(struct canvas_ui *ui, const char *directory)
 {
+	ui->x11_active = CANVAS_X11_LIMIT;
 	ui->store = canvas_open(directory);
 	return ui->store ? 0 : -1;
 }
@@ -1152,40 +1171,130 @@ static int x11_outer_height(int width)
 	return X11_HEADER + x11_content_height(width) + X11_BORDER;
 }
 
-void canvas_ui_x11_opened(struct canvas_ui *ui)
+static size_t x11_top(const struct canvas_ui *ui, int include_minimized)
 {
-	ui->x11.owner = ui->current.id;
-	ui->x11.box = (struct canvas_window_box){ X11_LEFT, X11_TOP, AIK_X11_WIDTH };
+	size_t top = CANVAS_X11_LIMIT;
+
+	for (size_t i = 0; i < CANVAS_X11_LIMIT; ++i) {
+		const struct canvas_x11_window *window = &ui->x11[i];
+
+		if (x11_on_canvas(ui, window) && (include_minimized || !window->minimized) &&
+		    (top == CANVAS_X11_LIMIT || window->order > ui->x11[top].order))
+			top = i;
+	}
+	return top;
+}
+
+static void x11_raise(struct canvas_ui *ui, size_t slot)
+{
+	ui->x11[slot].order = ++ui->x11_order;
+	ui->x11_active = slot;
+}
+
+static void x11_restore(struct canvas_ui *ui, size_t slot)
+{
+	struct canvas_x11_window *window = &ui->x11[slot];
+
+	if (ui->mode != CANVAS_X11)
+		window->back = ui->mode;
+	window->minimized = 0;
+	x11_raise(ui, slot);
+	ui->mode = CANVAS_X11;
+	puts("X11 application restored.");
+}
+
+void canvas_ui_x11_opened(struct canvas_ui *ui, size_t slot)
+{
+	struct canvas_x11_window *window = &ui->x11[slot];
+	int count = 0;
+
+	for (size_t i = 0; i < CANVAS_X11_LIMIT; ++i)
+		count += x11_on_canvas(ui, &ui->x11[i]);
+	window->owner = ui->current.id;
+	window->box = (struct canvas_window_box){ X11_LEFT + count * 70, X11_TOP + count * 34, AIK_X11_WIDTH };
+	x11_raise(ui, slot);
 	ui->mode = CANVAS_X11;
 }
 
-void canvas_ui_x11_closed(struct canvas_ui *ui, const char *feedback)
+void canvas_ui_x11_closed(struct canvas_ui *ui, size_t slot, const char *feedback)
 {
-	if (ui->mode == CANVAS_X11)
-		ui->mode = ui->x11.back;
-	if (ui->mode == CANVAS_SWITCHER && ui->overview_back == CANVAS_X11)
-		ui->overview_back = CANVAS_DESKTOP;
-	if (x11_on_canvas(ui) && (ui->mode == CANVAS_DESKTOP || ui->mode == CANVAS_APPS))
+	struct canvas_x11_window *window = &ui->x11[slot];
+	int here = x11_on_canvas(ui, window);
+	enum canvas_mode back = window->back;
+
+	*window = (struct canvas_x11_window){0};
+	if (ui->x11_active == slot) {
+		ui->x11_active = x11_top(ui, 0);
+		if (ui->x11_active == CANVAS_X11_LIMIT) {
+			if (ui->mode == CANVAS_X11)
+				ui->mode = back;
+			if (ui->overview_back == CANVAS_X11)
+				ui->overview_back = CANVAS_DESKTOP;
+			if (ui->apps_back == CANVAS_X11)
+				ui->apps_back = CANVAS_DESKTOP;
+		}
+	}
+	if (here && (ui->mode == CANVAS_DESKTOP || ui->mode == CANVAS_APPS))
 		snprintf(ui->app_notice, sizeof(ui->app_notice), "%s", feedback);
-	ui->x11 = (struct canvas_x11_window){0};
 }
 
 void canvas_ui_x11_toggle(struct canvas_ui *ui)
 {
 	if (ui->mode == CANVAS_X11) {
-		ui->x11.dragging = 0;
-		ui->mode = CANVAS_DESKTOP;
+		struct canvas_x11_window *window = &ui->x11[ui->x11_active];
+
+		window->dragging = 0;
+		window->minimized = 1;
+		ui->x11_active = x11_top(ui, 0);
+		if (ui->x11_active == CANVAS_X11_LIMIT)
+			ui->mode = CANVAS_DESKTOP;
 		puts("X11 application minimized.");
-	} else if (x11_on_canvas(ui) && (ui->mode == CANVAS_DESKTOP || ui->mode == CANVAS_APPS)) {
-		ui->x11.back = ui->mode;
-		ui->mode = CANVAS_X11;
-		puts("X11 application restored.");
+	} else if (ui->mode == CANVAS_DESKTOP || ui->mode == CANVAS_APPS) {
+		size_t top = x11_top(ui, 1);
+
+		if (top < CANVAS_X11_LIMIT)
+			x11_restore(ui, top);
 	}
 }
 
-int canvas_ui_x11_point(const struct canvas_ui *ui, int x, int y, unsigned *app_x, unsigned *app_y)
+int canvas_ui_x11_visible(const struct canvas_ui *ui, size_t slot)
 {
-	const struct canvas_window_box *box = &ui->x11.box;
+	const struct canvas_x11_window *window = &ui->x11[slot];
+
+	return ui->mode == CANVAS_X11 && x11_on_canvas(ui, window) && !window->minimized;
+}
+
+static size_t x11_hit(const struct canvas_ui *ui, int x, int y)
+{
+	size_t hit = CANVAS_X11_LIMIT;
+
+	for (size_t i = 0; i < CANVAS_X11_LIMIT; ++i) {
+		const struct canvas_x11_window *window = &ui->x11[i];
+		const struct canvas_window_box *box = &window->box;
+
+		if (canvas_ui_x11_visible(ui, i) && x >= box->x && y >= box->y &&
+		    x < box->x + box->width + 2 * X11_BORDER && y < box->y + x11_outer_height(box->width) &&
+		    (hit == CANVAS_X11_LIMIT || window->order > ui->x11[hit].order))
+			hit = i;
+	}
+	return hit;
+}
+
+static void x11_focus(struct canvas_ui *ui, size_t slot)
+{
+	if (slot != ui->x11_active) {
+		x11_raise(ui, slot);
+		puts("X11 window focused.");
+	}
+}
+
+int canvas_ui_x11_point(struct canvas_ui *ui, int x, int y, unsigned *app_x, unsigned *app_y)
+{
+	size_t hit = x11_hit(ui, x, y);
+
+	if (hit == CANVAS_X11_LIMIT)
+		return 0;
+	const struct canvas_window_box *box = &ui->x11[hit].box;
 	int width = box->width, height = x11_content_height(width);
 
 	x -= box->x + X11_BORDER;
@@ -1194,20 +1303,25 @@ int canvas_ui_x11_point(const struct canvas_ui *ui, int x, int y, unsigned *app_
 		return 0;
 	*app_x = (unsigned)(x * AIK_X11_WIDTH / width);
 	*app_y = (unsigned)(y * AIK_X11_HEIGHT / height);
+	x11_focus(ui, hit);
 	return 1;
 }
 
-static void draw_x11(struct canvas_ui *ui, struct surface *s)
+static void draw_x11(struct canvas_ui *ui, struct surface *s, size_t slot)
 {
-	const struct canvas_x11_window *window = &ui->x11;
+	const struct canvas_x11_window *window = &ui->x11[slot];
 	const struct canvas_window_box *box = window->dragging ? &window->preview : &window->box;
 	int left = box->x + X11_BORDER, top = box->y + X11_HEADER;
 	int right = left + box->width, bottom = top + x11_content_height(box->width);
 
-	panel(s, box->x, box->y, box->width + 2 * X11_BORDER, x11_outer_height(box->width), 13, DARK);
-	writing(s, left, box->y + 20, box->width - X11_CONTROLS - 12, 23, 1, WHITE, x11_title(window));
-	button(ui, s, right - X11_CONTROLS, box->y + 9, 52, "−", 6, 0);
-	button(ui, s, right - 54, box->y + 9, 54, "×", 27, 0);
+	int active = slot == ui->x11_active;
+
+	panel(s, box->x, box->y, box->width + 2 * X11_BORDER, x11_outer_height(box->width), 13,
+	      active ? DARK : NIGHT);
+	writing(s, left, box->y + 20, box->width - X11_CONTROLS - 12, 23, 1, active ? WHITE : SUBTLE,
+		x11_title(window));
+	button(ui, s, right - X11_CONTROLS, box->y + 9, 52, "−", 0, 0);
+	button(ui, s, right - 54, box->y + 9, 54, "×", 0, 0);
 	for (int i = 0; i < 3; ++i)
 		panel(s, right + 1 - i * 4, bottom + 5 + i * 3, 3, 2, 1, SUBTLE);
 
@@ -1229,6 +1343,25 @@ static void draw_x11(struct canvas_ui *ui, struct surface *s)
 
 			memcpy(s->rgb + destination, window->pixels + source, 3);
 		}
+}
+
+static void draw_x11_stack(struct canvas_ui *ui, struct surface *s)
+{
+	size_t sorted[CANVAS_X11_LIMIT], count = 0;
+
+	for (size_t slot = 0; slot < CANVAS_X11_LIMIT; ++slot) {
+		if (!canvas_ui_x11_visible(ui, slot))
+			continue;
+		size_t position = count++;
+
+		while (position && ui->x11[sorted[position - 1]].order > ui->x11[slot].order) {
+			sorted[position] = sorted[position - 1];
+			--position;
+		}
+		sorted[position] = slot;
+	}
+	for (size_t i = 0; i < count; ++i)
+		draw_x11(ui, s, sorted[i]);
 }
 
 static void draw_timer_panel(struct canvas_ui *ui, struct surface *s)
@@ -1326,8 +1459,10 @@ void canvas_ui_draw(struct canvas_ui *ui, struct surface *s, const struct deskto
 			draw_cards(ui, s, readings->ram, readings->disk);
 			bar_action(ui, s, 28, 115, "桌面 D", 'd', 0);
 			surface_bar_item(s, 157, 547, ui->current.title, 0);
+			bar_action(ui, s, 948, 144, "应用 F12", 'm', 0);
 			bar_action(ui, s, 1100, 113, "AI 操作台", 'a', 0);
-			draw_x11(ui, s);
+			draw_x11_stack(ui, s);
+			desktop_dock(ui, s);
 		}
 		return;
 	}
@@ -1467,6 +1602,7 @@ static void open_apps(struct canvas_ui *ui)
 	ui->app_input = 0;
 	ui->app_notice[0] = ui->app_query[0] = 0;
 	pick_app_page(ui, 0);
+	ui->apps_back = ui->mode;
 	ui->mode = CANVAS_APPS;
 	puts("Application picker opened.");
 }
@@ -1517,19 +1653,30 @@ static enum canvas_control request_x11(struct canvas_ui *ui, const struct app_it
 {
 	const char *id = item ? item->id : "";
 
-	if (ui->x11.owner) {
-		if (x11_on_canvas(ui) && !strcmp(ui->x11.item.id, id)) {
-			canvas_ui_x11_toggle(ui);
-		} else {
-			strcpy(ui->app_notice, x11_on_canvas(ui) ? "已有 X11 应用运行。关闭后可打开其他应用。" :
-			       "已有 X11 应用在另一张画布运行。请切回所属画布。");
-			puts("Another X11 application is already running.");
+	size_t free_slot = CANVAS_X11_LIMIT;
+
+	for (size_t i = 0; i < CANVAS_X11_LIMIT; ++i) {
+		struct canvas_x11_window *window = &ui->x11[i];
+
+		if (x11_on_canvas(ui, window) && !strcmp(window->item.id, id)) {
+			x11_restore(ui, i);
+			return CANVAS_STAY;
 		}
+		if (!window->owner && free_slot == CANVAS_X11_LIMIT)
+			free_slot = i;
+	}
+	if (free_slot == CANVAS_X11_LIMIT) {
+		snprintf(ui->app_notice, sizeof(ui->app_notice), "已打开 %d 个 X11 应用。关闭一个后可继续。", CANVAS_X11_LIMIT);
+		puts("X11 window limit reached.");
 		return CANVAS_STAY;
 	}
 	ui->app_notice[0] = 0;
-	ui->x11.item = item ? *item : (struct app_item){0};
-	ui->x11.back = ui->mode;
+	ui->x11_requested = free_slot;
+	ui->x11[free_slot] = (struct canvas_x11_window){
+		.back = ui->mode,
+	};
+	if (item)
+		ui->x11[free_slot].item = *item;
 	return CANVAS_OPEN_X11;
 }
 
@@ -1783,7 +1930,7 @@ static enum canvas_control app_input(struct canvas_ui *ui, unsigned char key)
 	if (key == 27) {
 		clear_app_icons(ui);
 		ui->app_notice[0] = 0;
-		ui->mode = CANVAS_DESKTOP;
+		ui->mode = ui->apps_back;
 	} else if (key == 7) { /* Ctrl+G */
 		begin_pin(ui, ui->app_selected);
 	} else if (key == '\r' || key == '\n') {
@@ -1930,10 +2077,13 @@ static int x11_window_position(const struct canvas_window_box *box, int from_x, 
 
 int canvas_ui_drag_clear(struct canvas_ui *ui)
 {
-	int visible = ui->drag_visible || ui->x11.dragging;
+	int visible = ui->drag_visible;
 
 	ui->drag_visible = 0;
-	ui->x11.dragging = 0;
+	if (ui->x11_active < CANVAS_X11_LIMIT) {
+		visible |= ui->x11[ui->x11_active].dragging;
+		ui->x11[ui->x11_active].dragging = 0;
+	}
 	if (ui->mode == CANVAS_FILES) {
 		struct canvas_file_window *window = *file_window_slot(ui);
 
@@ -1946,14 +2096,19 @@ int canvas_ui_drag_clear(struct canvas_ui *ui)
 int canvas_ui_drag_hint(struct canvas_ui *ui, int from_x, int from_y, int x, int y)
 {
 	if (ui->mode == CANVAS_X11) {
-		struct canvas_window_box target, *preview = &ui->x11.preview;
+		size_t slot = x11_hit(ui, from_x, from_y);
+		struct canvas_window_box target;
 
-		if (!x11_window_position(&ui->x11.box, from_x, from_y, x, y, &target))
+		if (slot == CANVAS_X11_LIMIT || !x11_window_position(&ui->x11[slot].box, from_x, from_y, x, y, &target))
 			return canvas_ui_drag_clear(ui);
-		if (ui->x11.dragging && target.x == preview->x && target.y == preview->y &&
+		struct canvas_x11_window *window = &ui->x11[slot];
+		struct canvas_window_box *preview = &window->preview;
+
+		if (window->dragging && target.x == preview->x && target.y == preview->y &&
 		    target.width == preview->width)
 			return 0;
-		ui->x11.dragging = 1;
+		x11_focus(ui, slot);
+		window->dragging = 1;
 		*preview = target;
 		return 1;
 	}
@@ -2044,9 +2199,14 @@ void canvas_ui_context(struct canvas_ui *ui, int x, int y)
 void canvas_ui_drop(struct canvas_ui *ui, int from_x, int from_y, int x, int y)
 {
 	if (ui->mode == CANVAS_X11) {
-		struct canvas_window_box target, *box = &ui->x11.box;
+		size_t slot = x11_hit(ui, from_x, from_y);
+
+		if (slot == CANVAS_X11_LIMIT)
+			return;
+		struct canvas_window_box target, *box = &ui->x11[slot].box;
 
 		if (x11_window_position(box, from_x, from_y, x, y, &target)) {
+			x11_focus(ui, slot);
 			if (target.width != box->width)
 				puts("X11 window resized.");
 			else if (target.x != box->x || target.y != box->y)
@@ -2095,6 +2255,10 @@ enum canvas_control canvas_ui_key(struct canvas_ui *ui, unsigned char key)
 			canvas_ui_x11_toggle(ui);
 		else if (key == 'd')
 			canvas_ui_switcher(ui);
+		else if (key == 'm')
+			open_apps(ui);
+		else if (key == 'f')
+			open_files(ui);
 		else if (key == 'a') {
 			canvas_ui_hide(ui);
 			return CANVAS_BACK_AI;
@@ -2299,10 +2463,33 @@ enum canvas_control canvas_ui_key(struct canvas_ui *ui, unsigned char key)
 
 enum canvas_control canvas_ui_click(struct canvas_ui *ui, int x, int y)
 {
+	size_t slot = x11_hit(ui, x, y);
+
+	if (slot < CANVAS_X11_LIMIT) {
+		x11_focus(ui, slot);
+		const struct canvas_window_box *box = &ui->x11[slot].box;
+		int right = box->x + X11_BORDER + box->width;
+
+		if (y >= box->y + 9 && y < box->y + 55) {
+			if (x >= right - 54 && x < right)
+				return CANVAS_CLOSE_X11;
+			if (x >= right - X11_CONTROLS && x < right - X11_CONTROLS + 52)
+				canvas_ui_x11_toggle(ui);
+		}
+		return CANVAS_STAY;
+	}
 	for (size_t i = 0; i < ui->hit_count; ++i) {
 		const struct canvas_hotspot *hit = &ui->hits[i];
 
 		if (x >= hit->x && x < hit->x + hit->width && y >= hit->y && y < hit->y + hit->height) {
+			if ((ui->mode == CANVAS_DESKTOP || ui->mode == CANVAS_X11) &&
+			    hit->key >= X11_DOCK_MOUSE && hit->key < X11_DOCK_MOUSE + CANVAS_X11_LIMIT) {
+				size_t dock = (size_t)(hit->key - X11_DOCK_MOUSE);
+
+				if (x11_on_canvas(ui, &ui->x11[dock]))
+					x11_restore(ui, dock);
+				return CANVAS_STAY;
+			}
 			if (ui->mode == CANVAS_FILES && hit->key >= FILE_PATH_MOUSE) {
 				file_browser_level(&(*file_window_slot(ui))->browser,
 						   (size_t)(hit->key - FILE_PATH_MOUSE));

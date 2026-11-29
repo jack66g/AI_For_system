@@ -40,7 +40,7 @@ enum dsk_control {
 	DSK_CONTROL_X11_CLOSE,
 };
 
-#define DSK_CONTROL_LIMIT 8
+#define DSK_CONTROL_LIMIT 11
 
 /* A borrowed, validated snapshot or change, valid until update returns. */
 struct dsk_observer {

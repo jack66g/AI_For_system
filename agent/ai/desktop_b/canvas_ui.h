@@ -6,7 +6,7 @@
 #include "surface.h"
 #include "wallpaper.h"
 
-enum { CANVAS_PAGE = 6, CANVAS_HITS = 40 };
+enum { CANVAS_PAGE = 6, CANVAS_HITS = 40, CANVAS_X11_LIMIT = 4 };
 enum canvas_mode { CANVAS_HIDDEN, CANVAS_SWITCHER, CANVAS_DRAFT_TARGET, CANVAS_DRAFT_REVIEW, CANVAS_DESKTOP, CANVAS_FILES, CANVAS_APPS, CANVAS_X11, CANVAS_APPEARANCE, CANVAS_MANAGE, CANVAS_TIMER_PANEL, CANVAS_HISTORY, CANVAS_PREVIEW, CANVAS_RENAME };
 enum canvas_control { CANVAS_STAY, CANVAS_BACK_AI, CANVAS_EXIT, CANVAS_OPEN_NOTICES, CANVAS_OPEN_SETTINGS, CANVAS_OPEN_STATUS, CANVAS_OPEN_X11, CANVAS_CLOSE_X11 };
 
@@ -33,11 +33,12 @@ struct canvas_window_box {
 
 struct canvas_x11_window {
 	int64_t owner;
+	uint64_t order;
 	enum canvas_mode back;
 	struct app_item item;
 	const unsigned char *pixels;
 	struct canvas_window_box box, preview;
-	int dragging;
+	int dragging, minimized;
 };
 
 struct canvas_ui {
@@ -45,8 +46,11 @@ struct canvas_ui {
 	const char *files_root;
 	struct canvas_file_window *file_windows;
 	struct app_catalog apps;
-	struct canvas_x11_window x11;
+	struct canvas_x11_window x11[CANVAS_X11_LIMIT];
+	uint64_t x11_order;
+	size_t x11_active, x11_requested;
 	int x11_available, x11_clock;
+	enum canvas_mode apps_back;
 	const struct app_item *app_page[APP_PAGE];
 	struct app_icon app_icons[APP_PAGE];
 	size_t app_offset, app_total, app_count, app_selected, app_input;
@@ -97,10 +101,11 @@ void canvas_ui_refresh_reminders(struct canvas_ui *, int show_list);
 enum canvas_result canvas_ui_visit_reminder(struct canvas_ui *, size_t index);
 int canvas_ui_offer(struct canvas_ui *, const char *reply);
 void canvas_ui_draw(struct canvas_ui *, struct surface *, const struct desktop_readings *, int64_t notice_count, int notices_open, int settings_open);
-void canvas_ui_x11_opened(struct canvas_ui *);
-void canvas_ui_x11_closed(struct canvas_ui *, const char *feedback);
+void canvas_ui_x11_opened(struct canvas_ui *, size_t slot);
+void canvas_ui_x11_closed(struct canvas_ui *, size_t slot, const char *feedback);
 void canvas_ui_x11_toggle(struct canvas_ui *);
-int canvas_ui_x11_point(const struct canvas_ui *, int x, int y, unsigned *app_x, unsigned *app_y);
+int canvas_ui_x11_visible(const struct canvas_ui *, size_t slot);
+int canvas_ui_x11_point(struct canvas_ui *, int x, int y, unsigned *app_x, unsigned *app_y);
 void canvas_ui_arrow(struct canvas_ui *, enum canvas_arrow);
 enum canvas_control canvas_ui_key(struct canvas_ui *, unsigned char key);
 void canvas_ui_context(struct canvas_ui *, int x, int y);
