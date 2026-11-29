@@ -40,17 +40,20 @@ import time
 L1 = os.path.expanduser("~")         # 打版机上的家目录（脚本以打版机用户跑，
 WRK = L1 + "/k2/k3"                  # sudo 只用于其中的 qemu-nbd 等步骤）
 sys.path.insert(0, WRK)
-from k3_run import Serial, wait_after, cleanup_qemu  # noqa: E402
+from k3_run import Serial, wait_after  # noqa: E402
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
 VERSION = open(os.environ.get("AIK_VERSION_FILE") or os.path.join(REPO, "build/VERSION"),
                encoding="utf-8").read().strip()
 ISO = os.environ.get("AIK_ISO_INPUT") or L1 + "/AIKernel-%s-x86_64.iso" % VERSION
-EVD = L1 + "/k10-evidence"
-DISK = "/tmp/w17o-target.qcow2"
-MON = WRK + "/w17o-mon.sock"
+EVD = os.environ.get("AIK_BOOT_EVIDENCE") or L1 + "/k10-evidence"
+STATE = os.environ.get("AIK_BOOT_STATE")
+SOCKET_DIR = STATE or WRK
+PAYLOAD_DIR = STATE or "/tmp"
+DISK = (STATE or "/tmp") + "/w17o-target.qcow2"
+MON = SOCKET_DIR + "/w17o-mon.sock"
 NBD = "/dev/nbd1"
-MNT = "/mnt/w17o"
+MNT = STATE + "/mnt" if STATE else "/mnt/w17o"
 PW = "aik12345"                       # 台架自设测试钥（非真机 gate 密码）
 ANSI = re.compile(rb"\x1b\[[0-9;?]*[A-Za-z]")
 WIZ_RE = "首次使用|First use: set admin password".encode("utf-8")
@@ -102,8 +105,16 @@ def stop_reader(ser):
     time.sleep(0.15)
 
 
-def bench_kill():
-    subprocess.run('pkill -f "[q]emu-system.*w17o"', shell=True)
+def stop_qemu(process):
+    try:
+        process.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
 
 
 B7GEN = (
@@ -245,25 +256,24 @@ def with_disk(fn, need_lib=False):
     need_lib：首启之后才用的桥要往 /var/lib/aikernel 写 .last——全新装机上
     这个目录可能还没有（旧台架种载荷时也是先建的）；首启之前不建，保持
     装机后的原样。"""
-    subprocess.run("sudo qemu-nbd -d %s 2>/dev/null" % NBD, shell=True,
-                   capture_output=True)
-    for s in ("sudo qemu-nbd -c %s %s" % (NBD, DISK),
-              "sleep 2 && sudo partx -u %s 2>/dev/null || true" % NBD,
-              "sudo mkdir -p %s" % MNT,
-              "sudo mount /dev/nbd1p2 %s" % MNT):
-        run(s)
-    if need_lib:
-        run("sudo mkdir -p %s/var/lib/aikernel" % MNT)
+    run("sudo -n qemu-nbd -c %s %s" % (NBD, DISK))
     try:
-        fn()
+        run("sleep 2 && sudo -n partx -u %s 2>/dev/null || true" % NBD)
+        run("sudo -n mkdir -p %s" % MNT)
+        run("sudo -n mount %sp2 %s" % (NBD, MNT))
+        try:
+            if need_lib:
+                run("sudo -n mkdir -p %s/var/lib/aikernel" % MNT)
+            fn()
+        finally:
+            run("sudo -n umount %s" % MNT)
     finally:
-        for s in ("sudo sync && sudo umount %s" % MNT,
-                  "sudo qemu-nbd -d %s" % NBD):
-            run(s)
+        run("sudo -n qemu-nbd -d %s" % NBD)
+
 
 
 def bridge(name, body):
-    p = "/tmp/w17o-%s.sh" % name
+    p = os.path.join(PAYLOAD_DIR, "w17o-%s.sh" % name)
     with open(p, "w", newline="\n") as fh:
         fh.write(body)
     with_disk(lambda: run("sudo sh %s %s" % (p, MNT)), need_lib=True)
@@ -277,7 +287,7 @@ def seed_payloads():
              "fb": FB, "mu2a": MU2A, "mu2b": MU2B,
              "b7gen": B7GEN, "b7conf": B7CONF}
     for name, body in files.items():
-        with open("/tmp/w17o-%s.%s" % (name, ext.get(name, "sh")), "w",
+        with open(os.path.join(PAYLOAD_DIR, "w17o-%s.%s" % (name, ext.get(name, "sh"))), "w",
                   newline="\n") as fh:
             fh.write(body)
 
@@ -285,13 +295,13 @@ def seed_payloads():
         # 真实首启：凭据文件与 .last 必须不存在（装机后的原样）
         run("sudo test ! -e %s/etc/aikernel/console-gate" % MNT)
         run("sudo test ! -e %s/var/lib/aikernel/console-gate.last" % MNT)
-        run("sudo cp /tmp/w17o-bat.sh %s/root/bat.sh" % MNT)
-        run("sudo cp /tmp/w17o-fb.sh %s/root/fb.sh" % MNT)
-        run("sudo cp /tmp/w17o-mu2a.sh %s/var/tmp/mu2a.sh" % MNT)
+        run("sudo cp %s/w17o-bat.sh %s/root/bat.sh" % (PAYLOAD_DIR, MNT))
+        run("sudo cp %s/w17o-fb.sh %s/root/fb.sh" % (PAYLOAD_DIR, MNT))
+        run("sudo cp %s/w17o-mu2a.sh %s/var/tmp/mu2a.sh" % (PAYLOAD_DIR, MNT))
         run("sudo chmod 755 %s/var/tmp/mu2a.sh" % MNT)
-        run("sudo cp /tmp/w17o-mu2b.sh %s/root/mu2b.sh" % MNT)
-        run("sudo cp /tmp/w17o-b7gen.py %s/root/b7gen.py" % MNT)
-        run("sudo cp /tmp/w17o-b7conf.conf %s/root/b7.conf" % MNT)
+        run("sudo cp %s/w17o-mu2b.sh %s/root/mu2b.sh" % (PAYLOAD_DIR, MNT))
+        run("sudo cp %s/w17o-b7gen.py %s/root/b7gen.py" % (PAYLOAD_DIR, MNT))
+        run("sudo cp %s/w17o-b7conf.conf %s/root/b7.conf" % (PAYLOAD_DIR, MNT))
         run("sudo sed -i 's|exec /usr/local/bin/aik-console|export "
             "OCC_TUI_WD_MS=0; exec /usr/local/bin/aik-console|' "
             "%s/root/.profile" % MNT)
@@ -310,13 +320,9 @@ def flip_last(user):
 
 
 def install_round():
-    sock = WRK + "/w17o-install.sock"
-    cleanup_qemu()
-    bench_kill()
-    time.sleep(1)
-    for p in (sock, DISK):
-        if os.path.exists(p):
-            os.unlink(p)
+    sock = SOCKET_DIR + "/w17o-install.sock"
+    if os.path.lexists(DISK) or os.path.lexists(sock):
+        raise FileExistsError("use a new AIK_BOOT_STATE for a fresh install")
     run("qemu-img create -f qcow2 %s 20G" % DISK)
     cmd = ("qemu-system-x86_64 -name w17oinst -accel tcg -m 2048 -smp 2 "
            "-display none -nic none -no-reboot "
@@ -345,12 +351,7 @@ def install_round():
         time.sleep(3)
     finally:
         ser.drain_close()
-        cleanup_qemu()
-        bench_kill()
-        try:
-            q.wait(15)
-        except Exception:
-            q.kill()
+        stop_qemu(q)
 
 
 def boot_round(tag, drive_line, marker, wait_cmd, pre_sleep=25,
@@ -358,10 +359,7 @@ def boot_round(tag, drive_line, marker, wait_cmd, pre_sleep=25,
     """起盘→（首启向导：密码×2 / 常规：gate 预填 .last 用户，密码即登录）
     →TUI→/shell→命令→串口 marker。驱动面=VGA sendkey。
     返回 (out, 向导文案出现, 到达主界面)."""
-    sock = WRK + "/w17o-boot.sock"
-    cleanup_qemu()
-    bench_kill()
-    time.sleep(1.5)
+    sock = SOCKET_DIR + "/w17o-boot.sock"
     for p in (sock, MON):
         if os.path.exists(p):
             os.unlink(p)
@@ -479,12 +477,7 @@ def boot_round(tag, drive_line, marker, wait_cmd, pre_sleep=25,
     finally:
         stop_reader(ser)
         ser.drain_close()
-        cleanup_qemu()
-        bench_kill()
-        try:
-            q.wait(15)
-        except Exception:
-            q.kill()
+        stop_qemu(q)
     return out, wizzed, main_tui
 
 
@@ -544,6 +537,9 @@ def admin_checks(out2, pfx=""):
 
 
 def main():
+    if STATE:
+        assert os.path.isabs(STATE), "AIK_BOOT_STATE must be an absolute path"
+        os.makedirs(STATE, mode=0o700, exist_ok=True)
     os.makedirs(EVD, exist_ok=True)
     assert os.path.isfile(ISO), "ISO missing: %s" % ISO
     if "--boot-only" not in sys.argv:

@@ -13,6 +13,11 @@ VERSION=$(cat "$VERSION_FILE")
     echo "invalid version in $VERSION_FILE" >&2; exit 1;
 }
 FROOT=${AIK_FACTORY_ROOT:-$BUILD_HOME/w7i-rootfs}
+EDITION=${AIK_ISO_EDITION:-legacy}
+case "$EDITION" in
+    legacy|console|desktop) ;;
+    *) echo "unknown ISO edition: $EDITION" >&2; exit 2 ;;
+esac
 CFG=${AIK_GRUB_CONFIG:-$REPO/packaging/iso/grub.cfg}
 INITRD=${AIK_INITRD:-$BUILD_HOME/w6i-initrd.img}
 ISO=${AIK_ISO_OUTPUT:-$BUILD_HOME/AIKernel-${VERSION}-x86_64.iso}
@@ -164,12 +169,29 @@ echo "p55+o8+p56 anchors ok"
 TAR_DENY=(
     '^\./opt/w7s(/|$)'
     '^\./opt/aikdesktop/aik-desktop\.service$'
-    '^\./usr/local/libexec/aikernel/(desktop|\.desktop\.(installing|removing))(/|$)'
-    '^\./var/lib/aikernel/components/desktop\.lock$'
+    '^\./usr/local/libexec/aikernel/\.desktop(-x11)?\.(installing|removing)(/|$)'
+    '^\./usr/local/libexec/aikernel/desktop-x11(/|$)'
     '^\./usr/local/bin/[^/]*\.pre-[^/]*$'
     '\.(bak|old|orig|rej|dpkg-old|dpkg-dist|ucf-old|swp|tmp)$'
     '/[^/]*~$'
 )
+if [ "$EDITION" = desktop ]; then
+    AIK_UPGRADE_ROOT="$FROOT" "$FROOT/usr/local/sbin/aik-upgrade" status components aik-desktop |
+        python3 -c 'import json, sys; state = json.load(sys.stdin); sys.exit(not(state["installed"] and not state["pending_cleanup"]))'
+else
+    TAR_DENY+=(
+        '^\./usr/local/libexec/aikernel/desktop(/|$)'
+        '^\./var/lib/aikernel/components/desktop\.lock$'
+    )
+fi
+if [ "$EDITION" != legacy ]; then
+    TAR_DENY+=(
+        '^\./opt/aikdesktop(/|$)'
+        '^\./etc/systemd/system/(multi-user\.target\.wants/)?aik-desktop\.service$'
+        '^\./root/\.ssh/authorized_keys$'
+        '^\./var/lib/ollama/\.ollama/id_ed25519'
+    )
+fi
 # /home 下允许出现的用户：用允许集，不写死打版机用户名
 TAR_HOME_ALLOW=aiuser
 tar -tf "$TAR" > "$TAR.lst" || { echo "cannot list factory tar"; exit 1; }
