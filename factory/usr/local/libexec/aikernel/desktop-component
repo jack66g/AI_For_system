@@ -24,6 +24,7 @@ REGISTRY = "var/lib/aikernel/components"
 RECEIPT = ".install.json"
 STAGING = ".desktop.installing"
 REMOVING = ".desktop.removing"
+LOCK = "desktop.lock"
 CORE = "usr/local/bin/occ"
 CONSOLE = "usr/local/bin/aik-console"
 LIMIT = 24 * 1024 * 1024
@@ -32,6 +33,19 @@ LIMIT = 24 * 1024 * 1024
 def require(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def select_component(name):
+    global COMPONENT, FORMAT, NAMES, DESTINATION, STAGING, REMOVING, LOCK
+    require(name in ("aik-desktop", "aik-desktop-x11"), "usage: select aik-desktop or aik-desktop-x11")
+    COMPONENT = name
+    x11 = name == "aik-desktop-x11"
+    leaf = "desktop-x11" if x11 else "desktop"
+    FORMAT = "aikernel.desktop-x11.v1" if x11 else "aikernel.desktop-preview.v1"
+    NAMES = ("aik-x11-compat",) if x11 else ("aik-desktop-graphics", "aik-occ-watch", "aik-ime")
+    DESTINATION = f"{PARENT}/{leaf}"
+    STAGING, REMOVING, LOCK = f".{leaf}.installing", f".{leaf}.removing", f"{leaf}.lock"
+    return NAMES, DESTINATION
 
 
 def sha(data):
@@ -133,7 +147,7 @@ def write_file(path, contents, mode):
 
 
 def launch_lock(registry, owner):
-    path = registry / "desktop.lock"
+    path = registry / LOCK
     try:
         fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_RDONLY | os.O_NOFOLLOW, 0o644)
     except FileExistsError:
@@ -226,7 +240,7 @@ def change(root, owner, args):
     registry = directory_chain(root, REGISTRY, owner, create=True)
     with os.fdopen(launch_lock(registry, owner), "rb"):
         parent = directory_chain(root, PARENT, owner, create=install)
-        ready, stage, removed = (parent / name for name in ("desktop", STAGING, REMOVING))
+        ready, stage, removed = root / DESTINATION, parent / STAGING, parent / REMOVING
         clean_pending(stage, owner)
         clean_pending(removed, owner)
         if install:
@@ -264,11 +278,15 @@ def main(args):
     owner = root.stat().st_uid
     directory(root, owner)
     require(root != Path("/") or owner == 0, "invalid system component root owner")
-    if args == ["status"]:
+    if args and args[0] == "status":
+        require(len(args) <= 2, "usage: aik-upgrade status components [COMPONENT]")
+        if len(args) == 2:
+            select_component(args[1])
         component_status(root, owner)
     else:
-        require(args and args[0] in ("install", "uninstall"), "unsupported component command")
+        require(len(args) >= 2 and args[0] in ("install", "uninstall"), "unsupported component command")
         require(os.geteuid() == owner, "component changes require the system administrator")
+        select_component(args[1])
         change(root, owner, args)
 
 
@@ -276,5 +294,5 @@ if __name__ == "__main__":
     try:
         main(sys.argv[1:])
     except (OSError, ValueError, RuntimeError, tarfile.TarError, EOFError) as error:
-        print(f"aik-desktop: {error}", file=sys.stderr)
+        print(f"{COMPONENT}: {error}", file=sys.stderr)
         sys.exit(1)

@@ -22,10 +22,31 @@ HEADERS := ../desktop_g/observer.h ../desktop_g/wire.h ../include/store/store_js
 .PHONY: all
 all: $(BINARY)
 
-$(BINARY): shell.c chat_process.c chat_process.h ime_process.c ime_process.h model_process.c model_process.h ../include/desktop/occ_setup.h ../include/desktop/ime_protocol.h ../include/desktop/component_lease.h ../include/desktop/occ_chat.h workspace.c workspace.h notice_drawer.c notice_drawer.h surface.c surface.h fb_seat.c fb_seat.h $(CLIENT) $(HEADERS) $(CANVAS) $(CANVAS_HEADERS) $(WALLPAPERS) $(SQLITE)
+$(BINARY): shell.c chat_process.c chat_process.h ime_process.c ime_process.h model_process.c model_process.h x11_process.c x11_process.h x11_wire.h ../include/desktop/occ_setup.h ../include/desktop/ime_protocol.h ../include/desktop/component_lease.h ../include/desktop/occ_chat.h workspace.c workspace.h notice_drawer.c notice_drawer.h surface.c surface.h fb_seat.c fb_seat.h $(CLIENT) $(HEADERS) $(CANVAS) $(CANVAS_HEADERS) $(WALLPAPERS) $(SQLITE)
 	mkdir -p "$(BUILD_DIR)"
 	$(CC) $(CPPFLAGS) $(DISPLAY_CFLAGS) $(CFLAGS) -DAIK_DESKTOP_GRAPHICS \
-		$(LDFLAGS) shell.c chat_process.c ime_process.c model_process.c workspace.c notice_drawer.c surface.c fb_seat.c $(CANVAS) wallpaper_assets.S $(CLIENT) $(SQLITE) $(DISPLAY_LIBS) $(LDLIBS) -lpthread -ldl -lm -o "$@"
+		$(LDFLAGS) shell.c chat_process.c ime_process.c model_process.c x11_process.c workspace.c notice_drawer.c surface.c fb_seat.c $(CANVAS) wallpaper_assets.S $(CLIENT) $(SQLITE) $(DISPLAY_LIBS) $(LDLIBS) -lpthread -ldl -lm -o "$@"
+
+X11_CFLAGS ?=
+X11_LIBS ?= -lX11 -lXtst
+
+.PHONY: x11
+x11: $(BUILD_DIR)/aik-x11-compat
+
+$(BUILD_DIR)/aik-x11-compat: x11_worker.c x11_wire.h ../include/desktop/component_lease.h
+	mkdir -p "$(BUILD_DIR)"
+	$(CC) $(CPPFLAGS) $(X11_CFLAGS) $(CFLAGS) $(LDFLAGS) x11_worker.c $(X11_LIBS) -o "$@"
+
+XVFB ?= /usr/bin/Xvfb
+.PHONY: test-x11
+test-x11: $(BINARY) x11
+	$(MAKE) -C ../desktop_g BUILD_DIR="$(abspath $(BUILD_DIR))" all "$(abspath $(BUILD_DIR))/test_occ_database"
+	@set -eu; stage=$$(mktemp -d); trap 'rm -rf "$$stage"' EXIT; \
+		python3 ../../../build/desktop_component_pkg.py "$$stage/base.tar.gz" --build-dir "$(BUILD_DIR)" --occ "$(OCC)" --ime "$(IME)"; \
+		python3 ../../../build/desktop_component_pkg.py "$$stage/x11.tar.gz" --x11 --build-dir "$(BUILD_DIR)" --occ "$(OCC)"; \
+		python3 tests/test_x11.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
+			"$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)" "$(BUILD_DIR)/aik-x11-compat" "$(XVFB)" \
+			"$(OCC)" "$$stage/base.tar.gz" "$$stage/x11.tar.gz"
 
 $(SQLITE): ../third_party/sqlite3/sqlite3.c ../third_party/sqlite3/sqlite3.h
 	$(MAKE) -C ../store libsqlite3.a

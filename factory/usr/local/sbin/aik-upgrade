@@ -986,8 +986,9 @@ main() {
     local cmd="${1:-}"; shift || true
     case "$cmd" in
         status)		if [ "${1:-}" = components ]; then
-                            [ "$#" = 1 ] || usage
-                            component_action status
+                            [ "$#" -le 2 ] || usage
+                            shift
+                            component_action status "$@"
                         else
                             cmd_status
                         fi ;;

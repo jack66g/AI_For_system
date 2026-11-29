@@ -2,6 +2,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "canvas_ui.h"
 #include "file_browser.h"
+#include "x11_wire.h"
 
 #include <inttypes.h>
 #include <stdio.h>
@@ -14,6 +15,7 @@ enum {
 	THUMB_WIDTH = 320, THUMB_HEIGHT = 192,
 	FILE_WINDOW_WIDTH = 1100, FILE_WINDOW_HEIGHT = 714, FILE_TITLE_HEIGHT = 54,
 	FILE_MINIMIZE_X = 825,
+	X11_LEFT = 400, X11_TOP = 238,
 	GRID_LEFT = 54, GRID_TOP = 170, GRID_WIDTH = 1332, GRID_STEP = 58,
 	NIGHT = 0x253138, DARK = 0x20292e, PANEL = 0xf6f7f2, INK = 0x24352f,
 	WHITE = 0xf2f4ef, SUBTLE = 0xc7d6d2, FOCUS = 0xdcebe6, MUTE = 0x485c54,
@@ -1109,11 +1111,47 @@ static void draw_apps(struct canvas_ui *ui, struct surface *s)
 		button(ui, s, 71, 731, 190, "上一页 Ctrl+P", 16, 0);
 	if (ui->app_offset + APP_PAGE < ui->app_total)
 		button(ui, s, 279, 731, 190, "下一页 Ctrl+N", 14, 0);
+	if (ui->x11_available)
+		button(ui, s, 839, 731, 284, "X11 时钟 Ctrl+W", 23, 0);
 	button(ui, s, 1148, 731, 210, "刷新 Ctrl+R", 18, 0);
 	if (ui->app_notice[0] || ui->app_count)
 		writing(s, 75, 806, 1290, 18, 1, ui->app_notice[0] ? WARN : SUBTLE,
 			ui->app_notice[0] ? ui->app_notice :
 			ui->apps.gio ? "方向键选择   Enter 打开   Ctrl+G 固定" : "此席位可以打开内置应用");
+}
+
+int canvas_ui_x11_point(int x, int y, unsigned *app_x, unsigned *app_y)
+{
+	if (x < X11_LEFT || x >= X11_LEFT + AIK_X11_WIDTH || y < X11_TOP || y >= X11_TOP + AIK_X11_HEIGHT)
+		return 0;
+	*app_x = (unsigned)(x - X11_LEFT);
+	*app_y = (unsigned)(y - X11_TOP);
+	return 1;
+}
+
+static void draw_x11(struct canvas_ui *ui, struct surface *s)
+{
+	panel(s, X11_LEFT - 18, 174, AIK_X11_WIDTH + 36, AIK_X11_HEIGHT + 82, 13, DARK);
+	writing(s, X11_LEFT, 192, 370, 23, 1, WHITE, "时钟");
+	button(ui, s, X11_LEFT + AIK_X11_WIDTH - 148, 184, 148, "关闭 Esc", 27, 0);
+	panel(s, X11_LEFT, X11_TOP, AIK_X11_WIDTH, AIK_X11_HEIGHT, 0, 0x10191d);
+	if (!ui->x11_pixels) {
+		writing(s, X11_LEFT + 23, X11_TOP + 22, 500, 19, 1, SUBTLE, "正在启动 X11 应用…");
+		return;
+	}
+	int left = X11_LEFT * s->width / WIDTH;
+	int top = X11_TOP * s->height / HEIGHT;
+	int w = (X11_LEFT + AIK_X11_WIDTH) * s->width / WIDTH - left;
+	int h = (X11_TOP + AIK_X11_HEIGHT) * s->height / HEIGHT - top;
+
+	for (int y = 0; y < h; ++y)
+		for (int x = 0; x < w; ++x) {
+			size_t source = ((size_t)(y * AIK_X11_HEIGHT / h) * AIK_X11_WIDTH +
+					 x * AIK_X11_WIDTH / w) * 3;
+			size_t destination = ((size_t)(top + y) * s->width + left + x) * 3;
+
+			memcpy(s->rgb + destination, ui->x11_pixels + source, 3);
+		}
 }
 
 static void draw_timer_panel(struct canvas_ui *ui, struct surface *s)
@@ -1172,7 +1210,7 @@ void canvas_ui_draw(struct canvas_ui *ui, struct surface *s, const struct deskto
 {
 	ui->hit_count = 0;
 	const struct canvas_layout *layout = &ui->layout;
-	int show_wallpaper = ui->mode == CANVAS_DESKTOP || ui->mode == CANVAS_FILES ||
+	int show_wallpaper = ui->mode == CANVAS_DESKTOP || ui->mode == CANVAS_FILES || ui->mode == CANVAS_X11 ||
 			     ui->mode == CANVAS_DRAFT_REVIEW || ui->mode == CANVAS_PREVIEW ||
 			     ui->mode == CANVAS_RENAME || ui->mode == CANVAS_APPEARANCE || ui->mode == CANVAS_TIMER_PANEL ||
 			     ui->mode == CANVAS_MANAGE;
@@ -1198,13 +1236,20 @@ void canvas_ui_draw(struct canvas_ui *ui, struct surface *s, const struct deskto
 		bar_action(ui, s, 948, 144, notices, 'n', notices_open || notice_count > 0);
 		bar_action(ui, s, DESKTOP_SETTINGS_X, DESKTOP_SETTINGS_W, "设置", 's', settings_open);
 		bar_action(ui, s, 1222, 101, "退出 Q", 'q', 0);
-	} else if (ui->mode != CANVAS_APPS && ui->mode != CANVAS_RENAME && ui->mode != CANVAS_TIMER_PANEL) {
+	} else if (ui->mode != CANVAS_APPS && ui->mode != CANVAS_RENAME &&
+		   ui->mode != CANVAS_TIMER_PANEL && ui->mode != CANVAS_X11) {
 		bar_action(ui, s, 28, 115, "桌面 D", 'd', 0);
 		bar_action(ui, s, 1100, 113, "AI 操作台", 'a', 0);
 		bar_action(ui, s, 1222, 101, "退出 Q", 'q', 0);
 	}
-	if (ui->mode == CANVAS_APPS) {
-		draw_apps(ui, s);
+	if (ui->mode == CANVAS_APPS || ui->mode == CANVAS_X11) {
+		if (ui->mode == CANVAS_APPS)
+			draw_apps(ui, s);
+		else {
+			ui->hit_count = 0;
+			draw_cards(ui, s, readings->ram, readings->disk);
+			draw_x11(ui, s);
+		}
 		return;
 	}
 	switch (ui->mode) {
@@ -1877,9 +1922,13 @@ void canvas_ui_drop(struct canvas_ui *ui, int from_x, int from_y, int x, int y)
 enum canvas_control canvas_ui_key(struct canvas_ui *ui, unsigned char key)
 {
 	if (ui->mode == CANVAS_APPS) {
+		if (key == 23 && ui->x11_available)
+			return CANVAS_OPEN_X11;
 		app_input(ui, key);
 		return CANVAS_STAY;
 	}
+	if (ui->mode == CANVAS_X11)
+		return key == 27 ? CANVAS_CLOSE_X11 : CANVAS_STAY;
 	if (ui->mode == CANVAS_RENAME) {
 		rename_input(ui, key);
 		return CANVAS_STAY;

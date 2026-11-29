@@ -9,6 +9,7 @@
 #include "notice_drawer.h"
 #include "observer.h"
 #include "workspace.h"
+#include "x11_process.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -32,7 +33,9 @@ struct stage {
 	struct fb_seat *seat;
 	int timer_fd, key_fd;
 	size_t timer_source, chat_source, signal_source, ime_source, model_source, key_source;
-	size_t key_length;
+	size_t key_length, x11_source;
+	const char *x11_worker, *x11_server;
+	struct x11_process x11;
 	unsigned char sequence[16];
 	struct dsk_observer *observer;
 	const char *occ, *database, *ime_binary, *bridge_binary;
@@ -462,6 +465,7 @@ static int canvas_allows_panel(enum canvas_mode mode)
 	case CANVAS_PREVIEW:
 	case CANVAS_RENAME:
 	case CANVAS_TIMER_PANEL:
+	case CANVAS_X11:
 		return 0;
 	default:
 		return 1;
@@ -532,6 +536,15 @@ static enum dsk_control notice_key(struct stage *v, int key)
 	return DSK_CONTROL_NONE;
 }
 
+static void close_x11(struct stage *v, const char *feedback)
+{
+	v->observer->control_fds[v->x11_source] = -1;
+	x11_process_close(&v->x11);
+	v->canvases.x11_pixels = NULL;
+	v->canvases.mode = CANVAS_APPS;
+	snprintf(v->canvases.app_notice, sizeof(v->canvases.app_notice), "%s", feedback);
+}
+
 static enum dsk_control repaint(struct stage *v, enum dsk_control command)
 {
 	struct composer *chat = &v->workspace.chat;
@@ -544,6 +557,20 @@ static enum dsk_control repaint(struct stage *v, enum dsk_control command)
 	if (v->workspace.settings != SETTINGS_MODEL && v->workspace.model.phase != MODEL_VIEW)
 		model_cancel(v);
 	switch (command) {
+	case DSK_CONTROL_X11_OPEN:
+		if (x11_process_start(&v->x11, v->x11_worker, v->x11_server))
+			strcpy(v->canvases.app_notice, "无法启动 X11 兼容组件。");
+		else {
+			v->canvases.mode = CANVAS_X11;
+			v->observer->control_fds[v->x11_source] = v->x11.fd;
+		}
+		command = DSK_CONTROL_NONE;
+		break;
+	case DSK_CONTROL_X11_CLOSE:
+		close_x11(v, "");
+		puts("X11 application closed.");
+		command = DSK_CONTROL_NONE;
+		break;
 	case DSK_CONTROL_CANVAS_REVIEW: {
 		const char *reply = workspace_canvas_reply(&v->workspace);
 
@@ -779,6 +806,8 @@ static enum dsk_control canvas_control_result(enum canvas_control action)
 	case CANVAS_OPEN_NOTICES: return DSK_CONTROL_NOTICES;
 	case CANVAS_OPEN_SETTINGS: return DSK_CONTROL_SETTINGS;
 	case CANVAS_OPEN_STATUS: return DSK_CONTROL_STATUS;
+	case CANVAS_OPEN_X11: return DSK_CONTROL_X11_OPEN;
+	case CANVAS_CLOSE_X11: return DSK_CONTROL_X11_CLOSE;
 	case CANVAS_EXIT: return DSK_CONTROL_QUIT;
 	default: return DSK_CONTROL_NONE;
 	}
@@ -792,6 +821,12 @@ static enum dsk_control input_key(struct stage *v, unsigned char key, int *stop)
 		return notice_key(v, key);
 	if (v->workspace.settings != SETTINGS_CLOSED)
 		return workspace_settings_input(&v->workspace, key);
+	if (v->canvases.mode == CANVAS_X11 && v->x11.pixels) {
+		if (key == 9 || key == 13 || (key >= ' ' && key <= '~')) {
+			x11_process_input(&v->x11, AIK_X11_KEY, key, 0);
+			return DSK_CONTROL_NONE;
+		}
+	}
 	if (v->canvases.mode != CANVAS_HIDDEN) {
 		int review_visible = v->canvases.mode == CANVAS_DRAFT_REVIEW && !v->canvases.show_base;
 		int time_visible = v->canvases.mode == CANVAS_TIMER_PANEL && v->canvases.timer_proposed;
@@ -828,7 +863,8 @@ static enum dsk_control desktop_sequence(struct stage *v)
 	}
 	if (len == 5 && !memcmp(key, "\x1b[21~", 5))
 		return DSK_CONTROL_SETTINGS;
-	if (v->notice.tab != NOTICE_CLOSED || v->workspace.settings != SETTINGS_CLOSED)
+	if (v->notice.tab != NOTICE_CLOSED || v->workspace.settings != SETTINGS_CLOSED ||
+	    v->canvases.mode == CANVAS_X11)
 		return DSK_CONTROL_NONE;
 	if (len == 3 && (key[1] == '[' || key[1] == 'O')) {
 		switch (key[2]) {
@@ -1057,6 +1093,22 @@ static enum dsk_control control(void *context, size_t source)
 	if (v->workspace.model.enabled && source == v->model_source)
 		return model_update(v);
 
+	if (v->canvases.x11_available && source == v->x11_source) {
+		int frame = x11_process_frame(&v->x11);
+
+		if (!frame)
+			return DSK_CONTROL_NONE;
+		if (frame < 0) {
+			int was_visible = v->x11.pixels != NULL;
+
+			close_x11(v, was_visible ? "X11 应用已退出。" : "X11 应用未能启动，请检查兼容组件和 Xvfb。");
+			return redraw(v, "X11 application exited.") ? DSK_CONTROL_ERROR : DSK_CONTROL_NONE;
+		}
+		const char *announcement = v->canvases.x11_pixels ? NULL : "X11 application visible.";
+
+		v->canvases.x11_pixels = v->x11.pixels;
+		return redraw(v, announcement) ? DSK_CONTROL_ERROR : DSK_CONTROL_NONE;
+	}
 	int was_active = v->seat->active;
 	enum seat_event event = source == 0 ? fb_seat_signal(v->seat) : fb_seat_mouse(v->seat);
 
@@ -1110,6 +1162,14 @@ static enum dsk_control control(void *context, size_t source)
 			return repaint(v, notice_key(v, notice_click(&v->notice, &v->workspace, &v->canvases, x, y)));
 		if (v->workspace.settings != SETTINGS_CLOSED)
 			return repaint(v, workspace_click(&v->workspace, x, y));
+		if (v->canvases.mode == CANVAS_X11 && v->x11.pixels) {
+			unsigned app_x, app_y;
+
+			if (canvas_ui_x11_point(x, y, &app_x, &app_y)) {
+				x11_process_input(&v->x11, AIK_X11_CLICK, app_x, app_y);
+				return DSK_CONTROL_NONE;
+			}
+		}
 		if (v->canvases.mode != CANVAS_HIDDEN)
 			return repaint(v, canvas_control_result(canvas_ui_click(&v->canvases, x, y)));
 		return repaint(v, workspace_click(&v->workspace, x, y));
@@ -1122,7 +1182,8 @@ int main(int argc, char **argv)
 	struct stage view = {
 		.timer_fd = -1, .key_fd = -1, .input_signal = -1, .bridge_pid = -1,
 		.child = { .fd = -1, .pid = -1 }, .ime = { .fd = -1, .pid = -1 },
-		.model = { .fd = -1, .pid = -1 },
+		.model = { .fd = -1, .pid = -1 }, .x11 = { .fd = -1, .pid = -1 },
+		.x11_worker = "/usr/local/libexec/aikernel/desktop-x11/aik-x11-compat",
 	};
 	struct fb_seat seat;
 	struct dsk_observer observer = {
@@ -1154,6 +1215,13 @@ int main(int argc, char **argv)
 			first += 2;
 		}
 	}
+	if (argc > first && !strcmp(argv[first], "--x11-host")) {
+		if (!canvas_directory || argc <= first + 3 || argv[first + 1][0] != '/' || argv[first + 2][0] != '/')
+			return 2;
+		view.x11_worker = argv[first + 1];
+		view.x11_server = argv[first + 2];
+		first += 3;
+	}
 	if (argc > first && !strcmp(argv[first], "--chat")) {
 		if (argc <= first + 3 || argv[first + 1][0] != '/' || argv[first + 2][0] != '/')
 			return 2;
@@ -1180,8 +1248,8 @@ int main(int argc, char **argv)
 		}
 	}
 	if (argc <= first || (hardware && !strcmp(argv[first], "--follow"))) {
-		fprintf(stderr, "Usage: %s frame.png font face-index [--canvas STATE [--files-root DIRECTORY]] [--chat OCC DB [--model-setup] [--ime AIK-IME] [--bridge WATCH]] [--follow] [socket] session-id\n"
-				"       %s --fb /dev/fbN /dev/ttyN /dev/input/eventN font face-index [--canvas STATE [--files-root DIRECTORY]] [--chat OCC DB [--model-setup] [--ime AIK-IME] [--bridge WATCH]] [socket] session-id\n",
+		fprintf(stderr, "Usage: %s frame.png font face-index [--canvas STATE [--files-root DIRECTORY]] [--x11-host WORKER XVFB] [--chat OCC DB [--model-setup] [--ime AIK-IME] [--bridge WATCH]] [--follow] [socket] session-id\n"
+				"       %s --fb /dev/fbN /dev/ttyN /dev/input/eventN font face-index [--canvas STATE [--files-root DIRECTORY]] [--x11-host WORKER XVFB] [--chat OCC DB [--model-setup] [--ime AIK-IME] [--bridge WATCH]] [socket] session-id\n",
 			argv[0], argv[0]);
 		return 2;
 	}
@@ -1230,6 +1298,13 @@ int main(int argc, char **argv)
 		else {
 			view.workspace.canvases = 1;
 			view.canvases.files_root = files_root;
+			view.canvases.x11_available = geteuid() != 0 && !access(view.x11_worker, X_OK) &&
+				!access(view.x11_server ? view.x11_server : "/usr/bin/Xvfb", X_OK) &&
+				!access("/usr/bin/xclock", X_OK);
+			if (view.canvases.x11_available) {
+				view.x11_source = observer.control_count++;
+				observer.control_fds[view.x11_source] = -1;
+			}
 		}
 	}
 	if ((view.workspace.chat.enabled || view.workspace.canvases) &&
@@ -1255,6 +1330,7 @@ restore:
 		fputs("Could not fully restore the text console.\n", stderr);
 		rc = 1;
 	}
+	x11_process_close(&view.x11);
 	chat_process_close(&view.child);
 	ime_process_close(&view.ime);
 	model_process_close(&view.model);

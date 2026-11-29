@@ -1,0 +1,227 @@
+#!/usr/bin/env python3
+"""Exercise the optional worker with actual X11 clients and the graphical stage."""
+import array
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import select
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+
+from test_preview import BRIDGE, FACE, FIXTURE, FONT, PREVIEW, read_frame, read_until, stop
+
+WORKER, SERVER = map(Path, sys.argv[6:8])
+PACKET = struct.Struct("=IIII")
+CAPTURE_SIZE = 640 * 400 * 3
+
+
+def children(process):
+    text = Path(f"/proc/{process.pid}/task/{process.pid}/children").read_text()
+    return [int(pid) for pid in text.split()]
+
+
+def frame(peer):
+    data, rights, flags, _ = peer.recvmsg(PACKET.size, socket.CMSG_SPACE(4))
+    assert not flags & (socket.MSG_TRUNC | socket.MSG_CTRUNC)
+    assert PACKET.unpack(data) == (1, 1, 640, 400)
+    assert len(rights) == 1 and rights[0][:2] == (socket.SOL_SOCKET, socket.SCM_RIGHTS)
+    fd, = array.array("i", rights[0][2])
+    try:
+        assert os.fstat(fd).st_size == CAPTURE_SIZE
+        assert fcntl.fcntl(fd, fcntl.F_GET_SEALS) & 15 == 15
+        return os.pread(fd, CAPTURE_SIZE, 0)
+    finally:
+        os.close(fd)
+
+
+def exercise_worker(home, probe, pointer=False):
+    native, endpoint = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    native.settimeout(12)
+    child = subprocess.Popen((WORKER, probe, SERVER), stdin=endpoint, stdout=endpoint,
+                             stderr=subprocess.PIPE, env={**os.environ, "AIK_X11_FIXTURE": "omit-me"})
+    endpoint.close()
+    try:
+        pixels = frame(native)
+        assert len(pixels) == CAPTURE_SIZE and max(pixels) > min(pixels)
+        pids = children(child)
+        assert len(pids) == 2
+        xclient = next(pid for pid in pids if probe in Path(f"/proc/{pid}/comm").read_text())
+        raw = Path(f"/proc/{xclient}/environ").read_bytes().split(b"\0")
+        env = dict(item.decode().split("=", 1) for item in raw if item)
+        assert "AIK_X11_FIXTURE" not in env and "OCC_MODEL_TOML" not in env
+        assert env["HOME"] == "/dev/null" and env["XDG_CACHE_HOME"] == "/dev/null"
+        directory = Path(env["XAUTHORITY"]).parent
+        authority = Path(env["XAUTHORITY"])
+        assert authority.parent == directory and directory.stat().st_mode & 0o777 == 0o700
+        assert authority.stat().st_mode & 0o777 == 0o600
+        no_cookie = {"DISPLAY": env["DISPLAY"], "HOME": str(home)}
+        uninvited = subprocess.run(("/usr/bin/xwininfo", "-root"), env=no_cookie,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=4)
+        assert uninvited.returncode != 0
+        if probe == "clock":
+            after = pixels
+            deadline = time.monotonic() + 4
+            while after == pixels and time.monotonic() < deadline:
+                after = frame(native)
+            assert after != pixels, "xclock must publish a changed frame"
+            native.close()
+        else:
+            if pointer:
+                tree = subprocess.check_output(("/usr/bin/xwininfo", "-root", "-tree"),
+                                               env=env, text=True, timeout=5)
+                button = re.findall(r"(\d+)x(\d+)[+-]\d+[+-]\d+\s+\+(\d+)\+(\d+)$", tree, re.MULTILINE)[-1]
+                width, height, x, y = map(int, button)
+                native.sendall(PACKET.pack(1, 2, x + width // 2, y + height // 2))
+            else:
+                native.sendall(PACKET.pack(1, 3, 13, 0))
+            while native.recv(1, socket.MSG_PEEK):
+                frame(native)
+        _, errors = child.communicate(timeout=6)
+        assert child.returncode == 0 and not errors, (child.returncode, errors)
+        assert all(not Path(f"/proc/{pid}").exists() for pid in pids)
+        assert not directory.exists()
+    finally:
+        native.close()
+        stop(child)
+
+
+def exercise_desktop(directory, server, working):
+    state, home = directory / "canvas", directory / "home"
+    directory.mkdir()
+    state.mkdir(mode=0o700)
+    home.mkdir(mode=0o700)
+    env = {**os.environ, "HOME": str(home)}
+    db, screen, endpoint = directory / "sessions.db", directory / "screen.png", directory / "watch.sock"
+    sid = subprocess.check_output((FIXTURE, "create", db), env=env, text=True).strip()
+    subprocess.run((FIXTURE, "user", db, sid, "X11 compatibility regression"), env=env,
+                   check=True, stdout=subprocess.DEVNULL)
+    master, slave = os.openpty()
+    preview = bridge = None
+    output = bytearray()
+    proof = Path(target) if (target := os.environ.get("AIK_X11_PROOF")) else None
+    try:
+        with socket.socket(socket.AF_UNIX) as listener:
+            listener.bind(str(endpoint))
+            listener.listen(1)
+            listener.settimeout(8)
+            preview = subprocess.Popen((PREVIEW, screen, FONT, FACE, "--canvas", state,
+                                        "--files-root", home, "--x11-host", WORKER, server, endpoint, sid),
+                                       stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+            peer, _ = listener.accept()
+            with peer:
+                bridge = subprocess.Popen((BRIDGE, db), stdin=peer, stdout=subprocess.PIPE,
+                                          stderr=subprocess.PIPE, env=env)
+        marker = read_until(preview, output, "Recent messages (1)")
+        read_until(preview, output, "Graphical frame ready.", marker)
+
+        def press(payload, marker="Graphical frame ready."):
+            while select.select([preview.stdout], [], [], 0)[0]:
+                chunk = os.read(preview.stdout.fileno(), 8192)
+                assert chunk
+                output.extend(chunk)
+            os.write(master, payload)
+            return read_until(preview, output, marker, len(output))
+
+        press(b"\x1b[19~", "Canvas opened.")
+        press(b"m", "Application picker opened.")
+        if working:
+            press(b"\x17", "X11 application visible.")
+            before = read_frame(screen)
+            assert len(children(preview)) == 1
+            deadline = time.monotonic() + 4
+            while read_frame(screen) == before and time.monotonic() < deadline:
+                time.sleep(0.05)
+            after = read_frame(screen)
+            assert before != after
+            if proof:
+                (proof / "native-xclock.png").write_bytes(after)
+            press(b"\x1b", "X11 application closed.")
+            assert not children(preview)
+        else:
+            press(b"\x17", "X11 application exited.")
+            if proof:
+                (proof / "worker-failure-return.png").write_bytes(read_frame(screen))
+            assert not children(preview)
+        press(b"\x1b")
+        press(b"f", "File manager opened.")
+        press(b"\x1b", "File manager closed.")
+        os.write(master, b"q")
+        _, errors = preview.communicate(timeout=5)
+        assert preview.returncode == 0 and not errors, (preview.returncode, errors)
+    finally:
+        os.close(master)
+        os.close(slave)
+        stop(preview)
+        stop(bridge)
+
+
+def exercise_package(root, occ, base, package):
+    repo = Path(__file__).resolve().parents[4]
+    upgrade = repo / "factory/usr/local/sbin/aik-upgrade"
+    binaries = root / "usr/local/bin"
+    for path in (root, root / "usr", root / "usr/local", binaries):
+        path.mkdir(mode=0o755)
+    shutil.copy2(occ, binaries / "occ")
+    shutil.copy2(repo / "factory/usr/local/bin/aik-console", binaries / "aik-console")
+    for name in ("occ", "aik-console"):
+        (binaries / name).chmod(0o755)
+    env = {**os.environ, "AIK_UPGRADE_ROOT": str(root)}
+
+    def call(*args, code=0):
+        done = subprocess.run((upgrade, *args), env=env, capture_output=True, timeout=10)
+        assert done.returncode == code, done.stderr.decode("utf-8", "replace")
+        return json.loads(done.stdout) if code == 0 else done.stderr
+
+    def install(component, archive):
+        return call("install", "userland", "--component", component, archive,
+                    hashlib.sha256(archive.read_bytes()).hexdigest())
+
+    assert not call("status", "components", "aik-desktop-x11")["installed"]
+    original = install("aik-desktop", base)
+    receipt = install("aik-desktop-x11", package)
+    assert receipt["installed"] and set(receipt["files"]) == {"aik-x11-compat"}
+    worker = root / "usr/local/libexec/aikernel/desktop-x11/aik-x11-compat"
+    native, endpoint = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    native.settimeout(12)
+    with endpoint:
+        process = subprocess.Popen((worker, "clock", SERVER), stdin=endpoint, stdout=endpoint,
+                                   stderr=subprocess.PIPE)
+    try:
+        frame(native)
+        assert b"active" in call("uninstall", "component", "aik-desktop-x11", code=1)
+        assert call("status", "components", "aik-desktop-x11") == receipt
+        native.close()
+        _, errors = process.communicate(timeout=6)
+        assert process.returncode == 0 and not errors
+    finally:
+        native.close()
+        stop(process)
+    assert not call("uninstall", "component", "aik-desktop-x11")["installed"]
+    assert call("status", "components") == original and not worker.exists()
+    assert (binaries / "aik-console").exists()
+    install("aik-desktop-x11", package)
+    assert not call("uninstall", "component", "aik-desktop")["installed"]
+    assert call("status", "components", "aik-desktop-x11") == receipt
+    print("X11 W-7: independent install, live lease refusal, removal, reinstall and retained text console passed")
+
+
+if __name__ == "__main__":
+    assert os.getuid() != 0, "X11 worker runs as a regular account"
+    with tempfile.TemporaryDirectory(prefix="aik-x11-test-") as name:
+        root = Path(name)
+        exercise_worker(root, "clock")
+        exercise_worker(root, "message")
+        exercise_worker(root, "message", pointer=True)
+        exercise_desktop(root / "working", SERVER, True)
+        exercise_desktop(root / "failing", Path("/bin/false"), False)
+        if len(sys.argv) == 11:
+            exercise_package(root / "system", *map(Path, sys.argv[8:11]))
+    print("X11: isolated authenticated display, real xclock frames, xmessage keyboard and mouse input, native composition, cleanup and fallback passed")

@@ -21,16 +21,19 @@ def main():
     parser.add_argument("--build-dir", type=Path, required=True)
     parser.add_argument("--occ", type=Path, default=ROOT / "agent/ai/occ/occ")
     parser.add_argument("--ime", type=Path, default=ROOT / "agent/ai/aikime/aik-ime")
+    parser.add_argument("--x11", action="store_true", help="package the independent X11 compatibility worker")
     args = parser.parse_args()
+    names, destination = SPEC["select_component"]("aik-desktop-x11" if args.x11 else "aik-desktop")
     source = {"aik-desktop-graphics": args.build_dir / "aik-desktop-graphics",
-              "aik-occ-watch": args.build_dir / "aik-occ-watch", "aik-ime": args.ime}
-    files = {name: source[name].read_bytes() for name in SPEC["NAMES"]}
+              "aik-occ-watch": args.build_dir / "aik-occ-watch", "aik-ime": args.ime,
+              "aik-x11-compat": args.build_dir / "aik-x11-compat"}
+    files = {name: source[name].read_bytes() for name in names}
     digest = SPEC["sha"](args.occ.read_bytes())
     meta = json.dumps(SPEC["describe"](digest), sort_keys=True).encode() + b"\n"
     package = {
         "manifest.tsv": SPEC["manifest"](files),
         "component.json": meta,
-        **{f"files/{SPEC['DESTINATION']}/{name}": data for name, data in files.items()},
+        **{f"files/{destination}/{name}": data for name, data in files.items()},
     }
     with tempfile.TemporaryDirectory(dir=args.output.parent) as directory:
         staged = Path(directory) / "desktop.tar.gz"

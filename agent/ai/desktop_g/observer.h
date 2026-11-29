@@ -36,9 +36,11 @@ enum dsk_control {
 	DSK_CONTROL_NOTICES,
 	DSK_CONTROL_SETTINGS,
 	DSK_CONTROL_STATUS,
+	DSK_CONTROL_X11_OPEN,
+	DSK_CONTROL_X11_CLOSE,
 };
 
-#define DSK_CONTROL_LIMIT 7
+#define DSK_CONTROL_LIMIT 8
 
 /* A borrowed, validated snapshot or change, valid until update returns. */
 struct dsk_observer {

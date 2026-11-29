@@ -12,12 +12,12 @@
 
 /* Installed processes hold a shared lease until exit. CAS on the executable
  * identity closes the gap between exec and opening the lease during removal. */
-static inline int desktop_component_lease(const char *binary)
+static inline int desktop_named_lease(const char *component, const char *binary)
 {
-	const char *directories[] = {
-		"/usr/local/libexec/aikernel/desktop/",
-		"/usr/local/libexec/aikernel/.desktop.installing/",
-		"/usr/local/libexec/aikernel/.desktop.removing/",
+	const char *formats[] = {
+		"/usr/local/libexec/aikernel/%s/%s",
+		"/usr/local/libexec/aikernel/.%s.installing/%s",
+		"/usr/local/libexec/aikernel/.%s.removing/%s",
 	};
 	const char deleted[] = " (deleted)";
 	char self[PATH_MAX], path[PATH_MAX], suffix[160];
@@ -34,8 +34,8 @@ static inline int desktop_component_lease(const char *binary)
 		length -= (ssize_t)tail;
 		self[length] = 0;
 	}
-	for (size_t i = 0; i < sizeof(directories) / sizeof(directories[0]); ++i) {
-		int count = snprintf(suffix, sizeof(suffix), "%s%s", directories[i], binary);
+	for (size_t i = 0; i < sizeof(formats) / sizeof(formats[0]); ++i) {
+		int count = snprintf(suffix, sizeof(suffix), formats[i], component, binary);
 		if (count <= 0 || (size_t)count >= sizeof(suffix))
 			return -1;
 		if (length < count || strcmp(self + length - count, suffix))
@@ -43,8 +43,8 @@ static inline int desktop_component_lease(const char *binary)
 		if (i != 0)
 			return -1;
 		prefix = (size_t)(length - count);
-		count = snprintf(path, sizeof(path), "%.*s/var/lib/aikernel/components/desktop.lock",
-				 (int)prefix, self);
+		count = snprintf(path, sizeof(path), "%.*s/var/lib/aikernel/components/%s.lock",
+				 (int)prefix, self, component);
 		if (count <= 0 || (size_t)count >= sizeof(path))
 			return -1;
 		fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
@@ -59,6 +59,11 @@ static inline int desktop_component_lease(const char *binary)
 		return 0; /* closed by the kernel when this process exits */
 	}
 	return 0;
+}
+
+static inline int desktop_component_lease(const char *binary)
+{
+	return desktop_named_lease("desktop", binary);
 }
 
 #endif
