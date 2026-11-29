@@ -325,7 +325,9 @@ factory/usr/...      -> guest /usr/...
 
 `desktop/` 是 Web 桌面 demo 源码；安装到 `/opt/aikdesktop`，unit 在 `factory/etc/systemd/system/aik-desktop.service`。
 
-ISO 打包线在 `w6i-tools/`（`init` 安装器、`grub-iso.cfg`、`build-iso.sh`、`export-rootfs.sh`）。`build/w73-build-iso.sh`、`build/w73_factory_refresh.py` 是 alpha.12.0 的发布脚本，含构建机绝对路径（`/home/jack66g/...`）和 root 操作，移植时按环境改路径，不要直接在生产 VM 上运行。
+现役 ISO 打包和 GRUB 配置在 `packaging/iso/`，安装器与 initramfs 构建在
+`packaging/initramfs/`，出厂清单在 `packaging/factory/`。`w6i-tools/` 与
+`build/w73*` 保留早期版本的打版证据和历史入口。
 
 ### 打版入口
 
@@ -387,7 +389,7 @@ sudo env AIK_BUILD_HOME="$HOME" bash packaging/iso/build-editions.sh \
 
 `desktop_build_dir` 为仓外绝对路径，`desktop_package` 为尚未创建的包路径，
 `image_output_dir` 为已存在的输出目录。脚本将刷新隔离的出厂副本，
-生成 `-console.iso`、`-desktop.iso` 和 `SHA256SUMS`。桌面版通过 W-7 装入原生和 X11 两个可卸载组件，随版保留回环 Web 桌面。`xvfb_deb` 指 L1 已核验的 amd64 Ubuntu Xvfb 包。X11 所需的加载库、键盘与字体数据自动对账，在镜像内的 `/etc/aikernel/X11-RUNTIME.json` 留痕。
+生成 `-console.iso`、`-desktop.iso` 和 `SHA256SUMS`。桌面版通过 W-7 装入原生和 X11 两个可卸载组件，随版保留回环 Web 桌面。`xvfb_deb` 指 L1 已核验的 amd64 Ubuntu Xvfb 包。X11 加载库、应用列表动态加载的 GIO、键盘与字体数据自动对账，在镜像内的 `/etc/aikernel/X11-RUNTIME.json` 留痕。
 原生图形席位和可选 X11 组件见 [组件契约](docs/architecture/desktop/component-contract.md)。
 
 分别指定 `AIK_ISO_INPUT`、`AIK_BOOT_EVIDENCE` 和全新的 `AIK_BOOT_STATE`，

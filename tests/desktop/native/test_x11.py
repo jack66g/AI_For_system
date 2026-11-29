@@ -19,13 +19,32 @@ import time
 from test_preview import BRIDGE, FACE, FIXTURE, FONT, PREVIEW, read_frame, read_until, stop
 
 WORKER, SERVER = map(Path, sys.argv[6:8])
+XWININFO = os.environ.get("AIK_TEST_XWININFO", "/usr/bin/xwininfo")
 PACKET = struct.Struct("=IIII")
 CAPTURE_SIZE = 640 * 400 * 3
 
 
+def child_ids(pid):
+    try:
+        text = Path(f"/proc/{pid}/task/{pid}/children").read_text()
+        return [int(pid) for pid in text.split()]
+    except FileNotFoundError:
+        # /proc task/children is optional in the shipping kernel.
+        matches = []
+        for entry in Path("/proc").iterdir():
+            if not entry.name.isdecimal():
+                continue
+            try:
+                fields = (entry / "stat").read_text().rsplit(")", 1)[1].split()
+            except (OSError, IndexError):
+                continue
+            if len(fields) >= 2 and fields[1] == str(pid):
+                matches.append(int(entry.name))
+        return matches
+
+
 def children(process):
-    text = Path(f"/proc/{process.pid}/task/{process.pid}/children").read_text()
-    return [int(pid) for pid in text.split()]
+    return child_ids(process.pid)
 
 
 def frame(peer):
@@ -62,8 +81,10 @@ def exercise_worker(home, probe, pointer=False):
         authority = Path(env["XAUTHORITY"])
         assert authority.parent == directory and directory.stat().st_mode & 0o777 == 0o700
         assert authority.stat().st_mode & 0o777 == 0o600
+        subprocess.run((XWININFO, "-root"), env=env, check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=5)
         no_cookie = {"DISPLAY": env["DISPLAY"], "HOME": str(home)}
-        uninvited = subprocess.run(("/usr/bin/xwininfo", "-root"), env=no_cookie,
+        uninvited = subprocess.run((XWININFO, "-root"), env=no_cookie,
                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=4)
         assert uninvited.returncode != 0
         if probe == "clock":
@@ -75,7 +96,7 @@ def exercise_worker(home, probe, pointer=False):
             native.close()
         else:
             if pointer:
-                tree = subprocess.check_output(("/usr/bin/xwininfo", "-root", "-tree"),
+                tree = subprocess.check_output((XWININFO, "-root", "-tree"),
                                                env=env, text=True, timeout=5)
                 button = re.findall(r"(\d+)x(\d+)[+-]\d+[+-]\d+\s+\+(\d+)\+(\d+)$", tree, re.MULTILINE)[-1]
                 width, height, x, y = map(int, button)
@@ -287,8 +308,7 @@ def exercise_desktop(directory, server, working):
             press(b"\r", "X11 application visible.")
             both = children(preview)
             dialog_worker, = set(both) - set(running)
-            worker_dir = Path(f"/proc/{dialog_worker}")
-            dialog_pid, = [pid for pid in (worker_dir / f"task/{dialog_worker}/children").read_text().split()
+            dialog_pid, = [pid for pid in child_ids(dialog_worker)
                            if Path(f"/proc/{pid}/comm").read_text().strip() == "xmessage"]
             dialog_env = Path(f"/proc/{dialog_pid}/environ").read_bytes().split(b"\0")
             dialog_display, = [value.decode().split("=", 1)[1] for value in dialog_env

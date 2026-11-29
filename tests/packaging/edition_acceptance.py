@@ -66,9 +66,22 @@ def seed_desktop_probe(build_dir, package, x11_package):
         (tests / "test_canvas.py", "test_canvas.py", "0644"),
         (build_dir / "test_occ_database", "test_occ_database", "0755"),
         (package, "desktop.tar.gz", "0644"),
+        # The fixture uses the guest Python sqlite3 module; product OCC and
+        # the graphical clients link their SQLite implementation statically.
+        (Path("/usr/lib/x86_64-linux-gnu/libsqlite3.so.0"), "libsqlite3.so.0", "0644"),
     ]
     if x11_package:
+        xwininfo = Path(bench.STATE) / "fixture-xwininfo"
+        xwininfo.write_text(
+            '#!/bin/sh\n'
+            'base=$(dirname -- "$0")\n'
+            'LD_LIBRARY_PATH="$base/xwininfo-lib" exec "$base/xwininfo.real" "$@"\n'
+        )
         files.extend((
+            (xwininfo, "xwininfo", "0755"),
+            (Path("/usr/bin/xwininfo"), "xwininfo.real", "0755"),
+            (Path("/usr/lib/x86_64-linux-gnu/libxcb-shape.so.0"),
+             "xwininfo-lib/libxcb-shape.so.0", "0644"),
             (tests / "test_x11.py", "test_x11.py", "0644"),
             (x11_package, "desktop-x11.tar.gz", "0644"),
         ))
@@ -81,7 +94,7 @@ def seed_desktop_probe(build_dir, package, x11_package):
         bench.run(f"sudo -n install -d -m 0755 {stage}")
         for source, name, mode in files:
             target = mounted_path(f"var/tmp/edition-desktop/{name}")
-            bench.run(f"sudo -n install -m {mode} {shlex.quote(str(source))} {target}")
+            bench.run(f"sudo -n install -D -m {mode} {shlex.quote(str(source))} {target}")
 
     bench.with_disk(install)
     extra = """echo ==DESKTOP==
@@ -91,9 +104,9 @@ bridge=/usr/local/libexec/aikernel/desktop/aik-occ-watch
 font=/usr/share/fonts/truetype/wqy/wqy-microhei.ttc
 aid=$(id -u admin)
 gid=$(id -g admin)
-if setpriv --reuid="$aid" --regid="$gid" --init-groups python3 "$fixture/test_preview.py" \\
+if setpriv --reuid="$aid" --regid="$gid" --init-groups env LD_LIBRARY_PATH="$fixture" python3 "$fixture/test_preview.py" \\
    "$graphics" "$bridge" "$fixture/test_occ_database" "$font" 0 &&
-   setpriv --reuid="$aid" --regid="$gid" --init-groups python3 "$fixture/test_canvas.py" \\
+   setpriv --reuid="$aid" --regid="$gid" --init-groups env LD_LIBRARY_PATH="$fixture" python3 "$fixture/test_canvas.py" \\
    "$graphics" "$bridge" "$fixture/test_occ_database" "$font" 0; then
     echo DESKTOP_RENDER=PASS
 else
@@ -111,7 +124,7 @@ fi
 """
     if x11_package:
         extra += """worker=/usr/local/libexec/aikernel/desktop-x11/aik-x11-compat
-if setpriv --reuid="$aid" --regid="$gid" --init-groups python3 "$fixture/test_x11.py" \\
+if setpriv --reuid="$aid" --regid="$gid" --init-groups env LD_LIBRARY_PATH="$fixture" AIK_TEST_XWININFO="$fixture/xwininfo" python3 "$fixture/test_x11.py" \\
    "$graphics" "$bridge" "$fixture/test_occ_database" "$font" 0 "$worker" /usr/bin/Xvfb; then
     echo DESKTOP_X11=PASS
 else
@@ -135,8 +148,7 @@ fi
 """
     bench.BAT = bench.BAT.replace("echo W17IDONE", extra + "echo W17IDONE", 1)
 
-def battery(expect_desktop=False, expect_x11=False):
-    bench.bridge("root-entry-v13", bench.ROOT_ENTRY_SH + seat_user("root"))
+def add_service_checks():
     services = """if systemctl is-active --quiet aikernel-memory.service; then
     echo C_MEMORY_SERVICE=PASS
 else
@@ -149,6 +161,24 @@ else
 fi
 """
     bench.BAT = bench.BAT.replace("echo W17IDONE", services + "echo W17IDONE", 1)
+
+
+def install_battery_payload():
+    source = Path(bench.STATE) / "w17o-bat.sh"
+    source.write_text("systemctl stop serial-getty@ttyS0 2>/dev/null\n"
+                      "exec > /dev/ttyS0 2>&1\n" + bench.BAT)
+    destination = mounted_path("root/bat.sh")
+
+    def install():
+        bench.run(f"sudo -n install -m 0700 {shlex.quote(str(source))} {destination}")
+
+    bench.with_disk(install)
+
+
+def battery(expect_desktop=False, expect_x11=False):
+    bench.bridge("root-entry-v13", bench.ROOT_ENTRY_SH + seat_user("root"))
+    add_service_checks()
+    install_battery_payload()
     out, _, reached = bench.boot_round("root", bench.ROOT_DRIVE, b"==B1==", 90,
                                        pre_sleep=15, line_sleep=7, attempts=2)
     (Path(bench.EVD) / "w17o-battery.txt").write_text(out)
@@ -194,13 +224,22 @@ fi
         "M3 gate accounts": all(user in m3 for user in ("admin", "root", "alice")),
     }
     if expect_desktop:
-        checks["Desktop installed binaries rendered working spaces"] = "DESKTOP_RENDER=PASS" in out
-        checks["Desktop uninstall, text fallback and reinstall"] = "DESKTOP_UNINSTALL_REINSTALL=PASS" in out
-    if expect_x11:
-        checks["X11 applications rendered and accepted input"] = "DESKTOP_X11=PASS" in out
-        checks["X11 compatibility can be removed and restored"] = "DESKTOP_X11_UNINSTALL_REINSTALL=PASS" in out
-        checks["Existing Web desktop active on loopback"] = "DESKTOP_WEB=PASS" in out
+        checks.update(desktop_checks(out, expect_x11))
     return bench.report(checks)
+
+
+def desktop_checks(out, expect_x11):
+    checks = {
+        "Desktop installed binaries rendered working spaces": "DESKTOP_RENDER=PASS" in out,
+        "Desktop uninstall, text fallback and reinstall": "DESKTOP_UNINSTALL_REINSTALL=PASS" in out,
+    }
+    if expect_x11:
+        checks.update({
+            "X11 applications rendered and accepted input": "DESKTOP_X11=PASS" in out,
+            "X11 compatibility can be removed and restored": "DESKTOP_X11_UNINSTALL_REINSTALL=PASS" in out,
+            "Existing Web desktop active on loopback": "DESKTOP_WEB=PASS" in out,
+        })
+    return checks
 
 
 def existing_user(legacy):

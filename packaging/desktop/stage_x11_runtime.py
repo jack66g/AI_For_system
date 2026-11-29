@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0
-"""Stage the tested X11 runtime in a disposable desktop factory root."""
+"""Stage the X11 and application catalog runtime in a desktop factory root."""
 
 import argparse
 import hashlib
@@ -16,6 +16,7 @@ HOST_PROGRAMS = ("xauth", "xkbcomp", "xclock", "xmessage", "xev")
 DATA = ("/usr/share/X11/xkb", "/usr/share/X11/locale",
         "/usr/share/fonts/X11/misc")
 LOADER = "/lib64/ld-linux-x86-64.so.2"
+CATALOG_LIBRARY = "/usr/lib/x86_64-linux-gnu/libgio-2.0.so.0"
 WORKER = "/usr/local/libexec/aikernel/desktop-x11/aik-x11-compat"
 
 
@@ -78,6 +79,9 @@ def stage(root, xvfb_deb):
         install(Path(path), path, run("dpkg-query", "-S", path))
         dependencies(path)
     dependencies(root / WORKER.lstrip("/"))
+    # The app catalog opens GIO with dlopen, so ldd on the worker omits it.
+    install(Path(CATALOG_LIBRARY), CATALOG_LIBRARY, run("dpkg-query", "-S", CATALOG_LIBRARY))
+    dependencies(CATALOG_LIBRARY)
     for directory in DATA:
         path = Path(directory)
         origin = run("dpkg-query", "-S", path)
@@ -85,7 +89,7 @@ def stage(root, xvfb_deb):
             if source.is_file():
                 install(source, str(source), origin)
 
-    for path in ("/usr/bin/Xvfb", WORKER, *("/usr/bin/" + p for p in HOST_PROGRAMS)):
+    for path in ("/usr/bin/Xvfb", WORKER, CATALOG_LIBRARY, *("/usr/bin/" + p for p in HOST_PROGRAMS)):
         report = run("chroot", root, LOADER, "--list", path)
         if "not found" in report:
             raise ValueError(f"{path}: unmet image dependency\n{report}")
