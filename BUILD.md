@@ -342,7 +342,7 @@ sudo make iso
 - `packaging/factory/factory_manifest.py` 维护一方件出厂清单。刷新按清单装 26 项并核 MD5，
   2 项保留为 `NO_RECIPE`。打包前 `--audit` 拒绝漂移和缺件，`--check-installed`
   报告非白名单的清单外一方件。[出厂对账说明](build/FACTORY-PROVENANCE.md)
-- `tests/packaging/boot_acceptance.py` 验证真实首启、root 电池、管理员二次开机和存量机。台架结论随
+- `tests/packaging/edition_acceptance.py` 验证真实首启、root 电池、管理员二次开机和存量机。台架结论随
   具体镜像登记，17.11.1 的台架通过记录与 142 的部分通过记录分别见 [README.md](README.md)。
 - `build/w7_userland_pkg.sh` 是用户态散件升级包入口。升级器校验 SHA-256、备份现值并支持回滚。
 
@@ -366,3 +366,32 @@ sudo make iso
 - `bzImage`/`vmlinux` 的字节级 md5 依赖构建路径、时间戳、工具链；源码树用 overlay SHA 校验。
 - factory tar / ISO 含时间戳与构建机路径；发布记录中的 md5 仅用于该次产物。
 - 本地模型评测依赖按需安装的 Ollama 模型（`aik model install`，出厂不预装）与 cloud key，不在本仓库。
+
+## 现役双版本 ISO
+
+同一源码提交构建两个版本。原生桌面包使用本次构建的 `occ`、`aik-ime`
+以及同一图形构建目录的 `aik-desktop-graphics` 和 `aik-occ-watch`。
+在 L1 执行以下命令，图形编译缺依赖时使用已配置的 `DISPLAY_CFLAGS` 与 `DISPLAY_LIBS`。
+
+```sh
+make world
+make -C user/desktop/native BUILD_DIR="$desktop_build_dir" all
+make -C user/ai-runtime/observation BUILD_DIR="$desktop_build_dir" all
+python3 build/desktop_component_pkg.py "$desktop_package" --build-dir "$desktop_build_dir"
+make -C user/desktop/native BUILD_DIR="$desktop_build_dir" x11
+python3 build/desktop_component_pkg.py "$x11_package" --x11 --build-dir "$desktop_build_dir"
+sudo env AIK_BUILD_HOME="$HOME" bash packaging/iso/build-editions.sh \
+    "$image_output_dir" "$desktop_package" "$x11_package" "$xvfb_deb"
+```
+
+`desktop_build_dir` 为仓外绝对路径，`desktop_package` 为尚未创建的包路径，
+`image_output_dir` 为已存在的输出目录。脚本将刷新隔离的出厂副本，
+生成 `-console.iso`、`-desktop.iso` 和 `SHA256SUMS`。桌面版通过 W-7 装入原生和 X11 两个可卸载组件，随版保留回环 Web 桌面。`xvfb_deb` 指 L1 已核验的 amd64 Ubuntu Xvfb 包。X11 所需的加载库、键盘与字体数据自动对账，在镜像内的 `/etc/aikernel/X11-RUNTIME.json` 留痕。
+原生图形席位和可选 X11 组件见 [组件契约](docs/architecture/desktop/component-contract.md)。
+
+分别指定 `AIK_ISO_INPUT`、`AIK_BOOT_EVIDENCE` 和全新的 `AIK_BOOT_STATE`，
+在 L1 串行运行 `python3 tests/packaging/edition_acceptance.py`。
+桌面版追加 `--desktop-fixture-build "$desktop_build_dir" --desktop-package "$desktop_package" --desktop-x11-package "$x11_package"`。
+先在观察模块的构建目录生成 `test_occ_database`，作为装机后的隔离测试夹具。
+测试目录保留独立装机盘、串口和结果。工程规则见
+[工程文件树手册](docs/architecture/engineering/source-tree-handbook.md)。

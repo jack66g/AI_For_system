@@ -18,7 +18,8 @@ memory	user/sme/service/tests	5	module
 memory	user/sme/space/tests	2	module
 packaging	build/factory_tree_inventory.py	1	selftest
 packaging	packaging/factory/factory_manifest.py	1	selftest
-packaging	tests/packaging/boot_acceptance.py	1	standalone
+packaging	tests/packaging/boot_acceptance.py	1	legacy
+packaging	tests/packaging/edition_acceptance.py	1	standalone
 services	agent/ai/aipd/tests	11	module
 services	agent/ai/aistreamd/tests	20	module
 services	agent/ai/apic/tests	3	module

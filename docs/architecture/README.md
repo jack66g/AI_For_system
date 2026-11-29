@@ -10,3 +10,5 @@
 | 工程与出厂 | [树宪章](engineering/tree-charter.md)、[复现构建](engineering/build-reproducibility.md)、[出厂清点](factory/factory-tree-components.md)、[出厂配方](../../build/FACTORY-PROVENANCE.md)、[第三方锁](../../build/THIRD-PARTY-LOCKS.md) |
 
 [安全入口](../../SECURITY.md) 和 [构建步骤](../../BUILD.md) 位于仓根。代码旁的说明和第三方原文跟随模块。
+
+- [工程文件树手册](engineering/source-tree-handbook.md)

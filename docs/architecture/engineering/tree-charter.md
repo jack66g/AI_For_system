@@ -69,6 +69,8 @@
 
 ## 2. 目标布局（提案；物理搬迁是 ENG-03）
 
+2026-11-29 的执行后目录、路径变化验收和双 ISO 入口见 [工程文件树手册](source-tree-handbook.md)。以下目标和旧盘点保留立项时的口径。
+
 | 目标目录 | 现路径 | 说明 |
 |---|---|---|
 | `kernel/` | `AIKernel/` + `kernel-overlays/` + `patches/` + 单一 `.config` | 内核态全部；现在 `.config` 与 `configs/` 三件并存 |

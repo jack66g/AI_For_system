@@ -381,7 +381,8 @@ def boot_round(tag, drive_line, marker, wait_cmd, pre_sleep=25,
     main_tui = False
     b1_mark = 0
     try:
-        assert ser.wait(b"automatic login", 600), "no serial autologin"
+        assert wait_after(ser, 0, rb"automatic login|Kernel panic - not syncing", 600), "no serial autologin"
+        assert b"Kernel panic - not syncing" not in ser.buf, "guest kernel panicked before login"
         phase("autologin-seen")
         mark = len(ser.buf)           # 自动登录之后画的才是 gate/向导
         frame = wait_after(ser, mark, rb"\+--", 240)
@@ -416,6 +417,9 @@ def boot_round(tag, drive_line, marker, wait_cmd, pre_sleep=25,
         if marker is None:
             # 无串口 marker 面（admin 章载荷写文件）：单程驱动+定眠
             type_line(PW)
+            if wizard:
+                time.sleep(6)
+                type_line(PW)
             time.sleep(pre_sleep)
             for line in drive_line:
                 type_line(line)
@@ -470,8 +474,11 @@ def boot_round(tag, drive_line, marker, wait_cmd, pre_sleep=25,
         out = ANSI.sub(b"", ser.buf[b1_mark:]).replace(
             b"\r", b"").decode("utf-8", "replace")
         try:
-            ser.sendline("poweroff -f")     # root 载荷自己 poweroff；此行兜底
-            ser.wait(b"Power down", 240 if marker is not None else 5)
+            if marker is None:
+                mon.sendall(b"system_powerdown\n")
+            else:
+                ser.sendline("poweroff -f")
+            ser.wait(b"Power down", 240 if marker is not None else 30)
         except Exception:
             pass
     finally:

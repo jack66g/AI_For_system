@@ -3,8 +3,8 @@
 # Build both image editions from one freshly refreshed factory tree.
 set -euo pipefail
 
-if (( $# != 2 )); then
-    echo "usage: $0 OUTPUT_DIRECTORY DESKTOP_COMPONENT_PACKAGE" >&2
+if (( $# != 4 )); then
+    echo "usage: $0 OUTPUT_DIRECTORY DESKTOP_PACKAGE X11_PACKAGE XVFB_DEB" >&2
     exit 2
 fi
 if (( EUID != 0 )); then
@@ -16,10 +16,12 @@ build_home=${AIK_BUILD_HOME:?set AIK_BUILD_HOME to the builder home directory}
 seed=$(realpath -- "${AIK_FACTORY_SEED:-$build_home/w7i-rootfs}")
 out=$(realpath -- "$1")
 package=$(realpath -- "$2")
+x11_package=$(realpath -- "$3")
+xvfb_deb=$(realpath -- "$4")
 version_file=${AIK_VERSION_FILE:-$repo/build/VERSION}
 version=$(cat "$version_file")
 [[ "$version" =~ ^0\.1\.0-alpha\.[0-9]+(\.[0-9]+)*$ ]]
-[[ -d "$out" && -f "$package" && -d "$seed/etc" && -d "$seed/usr/local" ]]
+[[ -d "$out" && -f "$package" && -f "$x11_package" && -f "$xvfb_deb" && -d "$seed/etc" && -d "$seed/usr/local" ]]
 
 console="AIKernel-$version-x86_64-console.iso"
 desktop="AIKernel-$version-x86_64-desktop.iso"
@@ -35,8 +37,8 @@ chmod 0755 "$work"
 root="$work/root"
 mkdir "$root"
 
-# Keep the seed read-only. Leave legacy Web demo state and machine-specific
-# provisioning data outside both new editions.
+# Keep the seed read-only. Stage the console first and leave runtime state
+# and machine-specific provisioning data outside both new editions.
 tar -C "$seed" \
     --exclude='./opt/aikdesktop' \
     --exclude='./var/lib/aikdesktop' \
@@ -72,9 +74,23 @@ PY
 }
 pack console "$console"
 
-digest=$(sha256sum "$package" | cut -d ' ' -f 1)
-AIK_UPGRADE_ROOT="$root" "$root/usr/local/sbin/aik-upgrade" \
-    install userland --component aik-desktop "$package" "$digest"
+# Keep the existing loopback-only Web desktop and let systemd make fresh state.
+for relative in opt/aikdesktop etc/systemd/system/aik-desktop.service \
+    etc/systemd/system/multi-user.target.wants/aik-desktop.service; do
+    cp -a -- "$seed/$relative" "$root/$relative"
+done
+install -m 0755 "$repo/agent/ai/desktop/desktopd" "$root/opt/aikdesktop/desktopd"
+cmp -- "$repo/agent/ai/desktop/desktopd" "$root/opt/aikdesktop/desktopd"
+
+install_component() {
+    local component=$1 archive=$2 digest
+    digest=$(sha256sum "$archive" | cut -d ' ' -f 1)
+    AIK_UPGRADE_ROOT="$root" "$root/usr/local/sbin/aik-upgrade" \
+        install userland --component "$component" "$archive" "$digest"
+}
+install_component aik-desktop "$package"
+install_component aik-desktop-x11 "$x11_package"
+python3 "$repo/packaging/desktop/stage_x11_runtime.py" "$root" "$xvfb_deb"
 pack desktop "$desktop"
 
 (cd "$work" && sha256sum "$console" "$desktop" > SHA256SUMS)

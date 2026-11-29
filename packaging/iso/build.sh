@@ -170,24 +170,33 @@ TAR_DENY=(
     '^\./opt/w7s(/|$)'
     '^\./opt/aikdesktop/aik-desktop\.service$'
     '^\./usr/local/libexec/aikernel/\.desktop(-x11)?\.(installing|removing)(/|$)'
-    '^\./usr/local/libexec/aikernel/desktop-x11(/|$)'
     '^\./usr/local/bin/[^/]*\.pre-[^/]*$'
     '\.(bak|old|orig|rej|dpkg-old|dpkg-dist|ucf-old|swp|tmp)$'
     '/[^/]*~$'
 )
 if [ "$EDITION" = desktop ]; then
-    AIK_UPGRADE_ROOT="$FROOT" "$FROOT/usr/local/sbin/aik-upgrade" status components aik-desktop |
-        python3 -c 'import json, sys; state = json.load(sys.stdin); sys.exit(not(state["installed"] and not state["pending_cleanup"]))'
+    for component in aik-desktop aik-desktop-x11; do
+        AIK_UPGRADE_ROOT="$FROOT" "$FROOT/usr/local/sbin/aik-upgrade" status components "$component" |
+            python3 -c 'import json, sys; state = json.load(sys.stdin); sys.exit(not(state["installed"] and not state["pending_cleanup"]))'
+    done
+    [ -x "$FROOT/usr/bin/Xvfb" ] && [ -x "$FROOT/opt/aikdesktop/desktopd" ] || exit 1
+    [ -f "$FROOT/etc/aikernel/X11-RUNTIME.json" ] || exit 1
+    [ -L "$FROOT/etc/systemd/system/multi-user.target.wants/aik-desktop.service" ] || exit 1
 else
     TAR_DENY+=(
-        '^\./usr/local/libexec/aikernel/desktop(/|$)'
-        '^\./var/lib/aikernel/components/desktop\.lock$'
+        '^\./usr/local/libexec/aikernel/desktop(-x11)?(/|$)'
+        '^\./var/lib/aikernel/components/desktop(-x11)?\.lock$'
+    )
+fi
+if [ "$EDITION" = console ]; then
+    TAR_DENY+=(
+        '^\./opt/aikdesktop(/|$)'
+        '^\./etc/systemd/system/(multi-user\.target\.wants/)?aik-desktop\.service$'
+        '^\./usr/bin/Xvfb$'
     )
 fi
 if [ "$EDITION" != legacy ]; then
     TAR_DENY+=(
-        '^\./opt/aikdesktop(/|$)'
-        '^\./etc/systemd/system/(multi-user\.target\.wants/)?aik-desktop\.service$'
         '^\./root/\.ssh/authorized_keys$'
         '^\./var/lib/ollama/\.ollama/id_ed25519'
     )
