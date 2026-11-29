@@ -70,7 +70,7 @@
    - `make -C agent/ai occ`
    - `make -C agent/ai aik-sandbox`
    - `make -C agent/ai aik-compat` / `aik-gcm`
-   - `make -C agent/ai/smehttp -j1 all`（出 `aikd`）
+   - `make -C user/sme/service -j1 all`（出 `aikd`）
    - `make -C agent/ai/aistreamd`、`make -C agent/ai/aistreamd aik-pqdump`
    - `make -C agent/ai/aipd`
    - `make -C agent/ai/tlsgw -j1 all`
@@ -105,7 +105,7 @@
 - 出厂 `/usr/local/sbin/aikd`：456,936B，md5
   `0dfa53cd255d6a57067a9e6dde650d8f`，mtime 11-04 00:25，属主
   `jack66g:jack66g`（唯一一件非 root 属主的出厂一方件，属旧链拷贝痕迹）。
-- 仓内按 `agent/ai/smehttp/Makefile` 的 `aikd` 目标重编（fc2482f）：
+- 仓内按 `user/sme/service/Makefile` 的 `aikd` 目标重编（fc2482f）：
   未 strip 1,662,856B；按出厂口径 strip 后 **465,128B**，与出厂件仍差
   8,192B（两页），`.text/.rodata` 等代码节不同 → 真漂移。
 - 记忆层五项（MEM-01a/01b/01c/02a/02b）的字符串证据：
@@ -168,7 +168,7 @@
   `--static-dir` 页面资产。出厂件与仓根**工作区**逐件 md5 相同
   （`a492757b...` / `878759d0...` / `40aeac33...`）；注意仓内 blob 是 LF、
   仓根工作区与出厂件是 CRLF（`git diff` 干净，属工作区行尾形态）。
-  自 ENG-14 起三件由刷新脚本从 `agent/ai/smehttp/static/` 安装（0644），
+  自 ENG-14 起三件由刷新脚本从 `user/sme/service/static/` 安装（0644），
   仓内 static 以后更新会随刷新进厂，不再静默落后。
 
 ## 6. NO_RECIPE 欠账清单（留给 ENG-05 / ENG-07）

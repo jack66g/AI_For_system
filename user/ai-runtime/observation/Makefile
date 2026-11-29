@@ -10,14 +10,14 @@ endif
 preview := $(BUILD_DIR)/aik-desktop-preview
 bridge := $(BUILD_DIR)/aik-occ-watch
 fixture := $(BUILD_DIR)/test_occ_database
-json := ../../../agent/ai/store/store_json.c
+json := ../../shared/storage/store_json.c
 json_header := ../../../agent/ai/include/store/store_json.h
 wire := wire.c $(json)
 core := ../../../agent/ai/occ/occ_core/session.c ../../../agent/ai/occ/occ_core/task.c ../../../agent/ai/occ/occ_core/occ_lang.c
 core_headers := ../../../agent/ai/occ/occ_core/occ_session.h ../../../agent/ai/occ/occ_core/task.h \
 	../../../agent/ai/occ/occ_core/occ_lang.h ../../../agent/ai/occ/occ_core/occ_lang_tab.h ../../../agent/ai/occ/occ_llm/occ_llm.h
 core_flags := -I../../../agent/ai/occ -I../../../agent/ai/third_party/sqlite3
-sqlite := ../../../agent/ai/store/libsqlite3.a
+sqlite := ../../shared/storage/libsqlite3.a
 
 .PHONY: all test test-systemd
 all: $(preview) $(bridge)
@@ -27,7 +27,7 @@ $(preview): watch.c $(wire) wire.h observer.h $(json_header)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) watch.c $(wire) $(LDLIBS) -lm -o "$@"
 
 $(sqlite): ../../../agent/ai/third_party/sqlite3/sqlite3.c ../../../agent/ai/third_party/sqlite3/sqlite3.h
-	$(MAKE) -C ../../../agent/ai/store libsqlite3.a
+	$(MAKE) -C ../../shared/storage libsqlite3.a
 
 $(bridge): bridge.c $(wire) wire.h ../../../agent/ai/include/desktop/component_lease.h $(json_header) $(core) $(core_headers) $(sqlite)
 	mkdir -p "$(BUILD_DIR)"

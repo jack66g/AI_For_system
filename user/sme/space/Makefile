@@ -1,15 +1,15 @@
 # SPDX-License-Identifier: GPL-2.0
 #
-# agent/ai/space/Makefile - T3b Region 几何 + Space 生命周期静态库 + 自测
+# user/sme/space/Makefile - T3b Region 几何 + Space 生命周期静态库 + 自测
 #
 # 本目录自成一体（T4 再接入仓库既有构建；store/、retrieval/、memory/ 均
 # 不改）。读向量需要 T2 的 libaikstore.a 与 zlib；库不存在时先
-# `make -C ../store -j1 all`。构建串行：本目录显式 .NOTPARALLEL。
+# `make -C ../../shared/storage -j1 all`。构建串行：本目录显式 .NOTPARALLEL。
 #
-#   make -C agent/ai/space -j1 all      # 产出 libaikspace.a
-#   make -C agent/ai/space -j1 test     # 构建并运行 tests/test_space、
+#   make -C user/sme/space -j1 all      # 产出 libaikspace.a
+#   make -C user/sme/space -j1 test     # 构建并运行 tests/test_space、
 #                                       # tests/test_space_load
-#   make -C agent/ai/space -j1 clean all test
+#   make -C user/sme/space -j1 clean all test
 
 .NOTPARALLEL:
 
@@ -17,10 +17,10 @@
 
 CC ?= cc
 AR ?= ar
-CFLAGS := -Wall -Wextra -Werror -std=c11 -O2 -g -I../include
+CFLAGS := -Wall -Wextra -Werror -std=c11 -O2 -g -I../../../agent/ai/include
 LDLIBS := -lz -lm
 
-STORE_LIB := ../store/libaikstore.a
+STORE_LIB := ../../shared/storage/libaikstore.a
 LIB := libaikspace.a
 OBJS := region.o space.o space_load.o
 TESTS := tests/test_space tests/test_space_load
@@ -30,19 +30,19 @@ all: $(LIB)
 $(LIB): $(OBJS)
 	$(AR) rcs $@ $(OBJS)
 
-region.o: region.c ../include/space/region.h
+region.o: region.c ../../../agent/ai/include/space/region.h
 	$(CC) $(CFLAGS) -c -o $@ region.c
 
-space.o: space.c ../include/space/space.h ../include/space/region.h \
+space.o: space.c ../../../agent/ai/include/space/space.h ../../../agent/ai/include/space/region.h \
 	 space_internal.h
 	$(CC) $(CFLAGS) -c -o $@ space.c
 
-space_load.o: space_load.c space_internal.h ../include/space/space.h \
-	 ../include/space/region.h ../include/store/store_json.h
+space_load.o: space_load.c space_internal.h ../../../agent/ai/include/space/space.h \
+	 ../../../agent/ai/include/space/region.h ../../../agent/ai/include/store/store_json.h
 	$(CC) $(CFLAGS) -c -o $@ space_load.c
 
 $(STORE_LIB):
-	$(MAKE) -C ../store -j1 all
+	$(MAKE) -C ../../shared/storage -j1 all
 
 tests/test_space: tests/test_space.c $(LIB) $(STORE_LIB)
 	$(CC) $(CFLAGS) -o $@ tests/test_space.c $(LIB) $(STORE_LIB) $(LDLIBS)

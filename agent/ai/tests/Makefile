@@ -200,10 +200,10 @@ test_w77_route: test_w77_route.c $(W77_ROUTE_CORE) ../local/local_http.c
 
 # W77：离线意图层（临时根 /proc/文件/沙箱/租约；SME 不可用降级）
 test_w77_offline: test_w77_offline.c ../local/offline_intent.c \
-		../memory/sme_client.c $(W77_ROUTE_CORE) ../local/local_http.c
+		../../../user/sme/client/sme_client.c $(W77_ROUTE_CORE) ../local/local_http.c
 	$(CC) $(CFLAGS) -I.. -I../runtime -I../local -o $@ \
 		test_w77_offline.c ../local/offline_intent.c \
-		../memory/sme_client.c $(W77_ROUTE_CORE) \
+		../../../user/sme/client/sme_client.c $(W77_ROUTE_CORE) \
 		../local/local_http.c -lpthread
 
 # W77：离线/本地路由不绕过 W74 租约（真 policy）
@@ -262,7 +262,7 @@ test_plan_mode: test_plan_mode.c test_sandbox_stubs.c $(SB_EXEC_SRCS) \
 		../policy/ai_user_policy.c -lpthread
 
 # W43: SME 失忆降级（真 sme_client；无服务环境快速失败语义+原因码）
-SME_SRCS := ../memory/sme_client.c ../local/local_http.c \
+SME_SRCS := ../../../user/sme/client/sme_client.c ../local/local_http.c \
 	    ../runtime/ai_json_util.c ../runtime/ai_types.c
 test_sme_degraded: test_sme_degraded.c $(SME_SRCS)
 	$(CC) $(CFLAGS) -I.. -I../local -o $@ test_sme_degraded.c \
@@ -288,7 +288,7 @@ MEM_ALL_SRCS := ../tools/executor.c ../tools/telemetry_rate.c ../tools/macro_too
 		../policy/ai_lease.c \
 		../i18n/lang.c ../runtime/ai_json_util.c \
 		../runtime/ai_types.c ../cloud/toolname_map.c \
-		../trace/ai_trace.c ../memory/sme_client.c \
+		../trace/ai_trace.c ../../../user/sme/client/sme_client.c \
 		../local/local_http.c
 test_memory_degraded_all: test_memory_degraded_all.c test_memory_stubs.c \
 		$(MEM_ALL_SRCS)

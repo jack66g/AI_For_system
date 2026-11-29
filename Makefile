@@ -42,8 +42,8 @@ WORLD_ARTIFACTS := \
 	$(AGENT_AI)/aik-sandbox \
 	$(AGENT_AI)/aik-compat \
 	$(AGENT_AI)/aik-gcm \
-	$(AGENT_AI)/smehttp/smehttp \
-	$(AGENT_AI)/smehttp/aikd \
+	user/sme/service/smehttp \
+	user/sme/service/aikd \
 	$(AGENT_AI)/tlsgw/aik-tls-gateway \
 	user/ai-runtime/context/autocondensed \
 	user/ai-runtime/context/autocondense-mcp \
@@ -51,7 +51,9 @@ WORLD_ARTIFACTS := \
 	$(AGENT_AI)/aikctl/aikctl
 
 # 六套记忆层门禁（各自 make test；engine 依赖其余四库，store 最底层）
-MEM_GATES := engine retrieval smeconfig space smehttp store
+MEM_GATES := engine:user/sme/engine retrieval:user/sme/retrieval \
+	smeconfig:user/sme/config space:user/sme/space smehttp:user/sme/service \
+	store:user/shared/storage
 
 .PHONY: help world test check iso iso-precheck clean
 
@@ -82,11 +84,11 @@ world:
 	@echo "== [world] 1/7 mbedTLS 静态库 =="
 	$(MAKE) -C $(AGENT_AI) mbedtls
 	@echo "== [world] 2/7 记忆层静态库（store -> space -> retrieval -> smeconfig -> engine）=="
-	$(MAKE) -C $(AGENT_AI)/store -j1 all
-	$(MAKE) -C $(AGENT_AI)/space -j1 all
-	$(MAKE) -C $(AGENT_AI)/retrieval -j1 all
-	$(MAKE) -C $(AGENT_AI)/smeconfig -j1 all
-	$(MAKE) -C $(AGENT_AI)/engine -j1 all
+	$(MAKE) -C user/shared/storage -j1 all
+	$(MAKE) -C user/sme/space -j1 all
+	$(MAKE) -C user/sme/retrieval -j1 all
+	$(MAKE) -C user/sme/config -j1 all
+	$(MAKE) -C user/sme/engine -j1 all
 	@echo "== [world] 3/7 agent/ai 主件（aikernel-shell / aik-sandbox / aik-compat / aik-gcm）=="
 	$(MAKE) -C $(AGENT_AI) -j1 aikernel-shell aik-sandbox aik-compat aik-gcm
 	$(MAKE) -C $(AGENT_AI) -j1 build-ai-link
@@ -96,7 +98,7 @@ world:
 	$(MAKE) -C $(AGENT_AI)/occ -j1 all
 	@echo "== [world] 6/7 aipd / smehttp(出 aikd) / tlsgw / autocondense 三件 =="
 	$(MAKE) -C $(AGENT_AI)/aipd -j1 all
-	$(MAKE) -C $(AGENT_AI)/smehttp -j1 all
+	$(MAKE) -C user/sme/service -j1 all
 	$(MAKE) -C $(AGENT_AI)/tlsgw -j1 all
 	$(MAKE) -C user/ai-runtime/context -j1 all
 	@echo "== [world] 7/7 aik-ime（条件件）=="
@@ -139,7 +141,7 @@ test:
 	}; \
 	run run_all bash $(AGENT_AI)/tests/run_all.sh; \
 	for d in $(MEM_GATES); do \
-		run "mem-$$d" $(MAKE) -C $(AGENT_AI)/$$d -j1 test; \
+		run "mem-$${d%%:*}" $(MAKE) -C "$${d#*:}" -j1 test; \
 	done; \
 	run audit-occ-capabilities python3 $(AGENT_AI)/tools/audit_occ_capabilities.py --check; \
 	printf '\nSUMMARY: pass=%d fail=%d\n' "$$pass" "$$fail"; \
@@ -201,10 +203,12 @@ iso-precheck:
 clean:
 	@echo "== [clean] 只清构建产物（不删仓内跟踪二进制/资产，不碰出厂树）=="
 	@set -e; \
-	for d in store space retrieval smeconfig engine smehttp tlsgw aikime; do \
-		echo "-- clean $(AGENT_AI)/$$d"; \
-		$(MAKE) -C $(AGENT_AI)/$$d clean; \
+	for d in $(MEM_GATES); do \
+		echo "-- clean $${d#*:}"; \
+		$(MAKE) -C "$${d#*:}" clean; \
 	done; \
+	$(MAKE) -C $(AGENT_AI)/tlsgw clean; \
+	$(MAKE) -C $(AGENT_AI)/aikime clean; \
 	$(MAKE) -C user/ai-runtime/context clean; \
 	echo "-- clean $(AGENT_AI)（ai / aikernel-shell / aik-sandbox / aik-compat / aik-gcm）"; \
 	$(MAKE) -C $(AGENT_AI) clean; \

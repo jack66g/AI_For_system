@@ -219,6 +219,10 @@ $(TARGET_SHELL): $(SHELL_OBJS) $(MBEDTLS_LIBS)
 	@echo "$(GREEN)[LINK]$(NC) $@"
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -lpthread
 
+$(BUILD_DIR)/$(MEMORY_DIR)/sme_client.o: ../../user/sme/client/sme_client.c $(wildcard include/*.h)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(DEPFLAGS) $(INCLUDES) -c -o $@ $<
+
 $(BUILD_DIR)/%.o: %.c $(wildcard include/*.h)
 	@mkdir -p $(dir $@)
 	@echo "$(YELLOW)[CC]$(NC) $<"

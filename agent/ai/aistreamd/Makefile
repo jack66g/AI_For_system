@@ -18,7 +18,7 @@
 #   make clean
 #
 # 只读链接兄弟目录源码（不改它们，各自编译进本目录 obj/reuse/）：
-#   ../memory/sme_client.c        SME REST 客户端（POST /memories）
+#   ../../../user/sme/client/sme_client.c        SME REST 客户端（POST /memories）
 #   ../local/local_http.c         本地 HTTP 传输
 #   ../runtime/ai_json_util.c     JSON 转义
 #   ../runtime/ai_types.c         AI_OK/AI_ERR_*
@@ -71,7 +71,7 @@ $(OBJ_DIR)/%.o: %.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(INCLUDES) -c -o $@ $<
 
-$(REUSE_DIR)/sme_client.o: ../memory/sme_client.c
+$(REUSE_DIR)/sme_client.o: ../../../user/sme/client/sme_client.c
 	@mkdir -p $(REUSE_DIR)
 	$(CC) $(CFLAGS) $(INCLUDES) -c -o $@ $<
 

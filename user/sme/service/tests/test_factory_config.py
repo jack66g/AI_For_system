@@ -40,11 +40,11 @@ root 运行，则目录 root 属主 + setpriv --reuid=nobody 降权运行（任�
 
 用法
 ----
-  python3 agent/ai/smehttp/tests/test_factory_config.py \\
-      --aikd agent/ai/smehttp/aikd \\
+  python3 user/sme/service/tests/test_factory_config.py \\
+      --aikd user/sme/service/aikd \\
       --config /tmp/sme-factory/sme.config.json \\
       --seed ~/w7i-rootfs/usr/local/share/aikernel/sme-seed.jsonl \\
-      --static agent/ai/smehttp/static \\
+      --static user/sme/service/static \\
       --evidence /tmp/memfact-evidence
 
 退出码：0 全部 PASS；1 有 FAIL 或异常；2 参数/环境错误。

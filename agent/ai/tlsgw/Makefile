@@ -29,7 +29,7 @@ MBEDTLS_LIBS := \
 
 REUSE_SRC := ../desktop/dtcore.c
 REUSE_OBJ := dtcore.o
-STORE_LIB := ../store/libaikstore.a	# dtcore 的 aik_json 符号(T7b 同源)
+STORE_LIB := ../../../user/shared/storage/libaikstore.a	# dtcore 的 aik_json 符号(T7b 同源)
 
 LIB_SRCS := tlsgwcore.c tlsgwserv.c
 OBJS := $(LIB_SRCS:.c=.o)
@@ -48,7 +48,7 @@ $(REUSE_OBJ): %.o: ../desktop/%.c
 	$(CC) $(CFLAGS) -c -o $@ $<
 
 $(STORE_LIB): FORCE
-	$(MAKE) -C ../store -j1 all
+	$(MAKE) -C ../../../user/shared/storage -j1 all
 
 $(BIN): $(MAIN_OBJ) $(OBJS) $(REUSE_OBJ) $(STORE_LIB) $(MBEDTLS_LIBS)
 	$(CC) $(CFLAGS) -o $@ $(MAIN_OBJ) $(OBJS) $(REUSE_OBJ) $(STORE_LIB) \

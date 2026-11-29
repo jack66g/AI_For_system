@@ -19,7 +19,7 @@ CFLAGS := -Wall -Wextra -Werror -std=c11 -O2 -g -I../../../agent/ai/include
 
 LDLIBS := -lz -lm -lpthread
 
-STORE_LIB := ../../../agent/ai/store/libaikstore.a
+STORE_LIB := ../../shared/storage/libaikstore.a
 LIB := libaikautocondense.a
 BINS := autocondensed autocondense-mcp autocondense-hook
 
@@ -47,7 +47,7 @@ autocondense-hook: hook_main.c $(LIB) $(STORE_LIB)
 	$(CC) $(CFLAGS) -o $@ hook_main.c $(LIB) $(STORE_LIB) $(LDLIBS)
 
 $(STORE_LIB): FORCE
-	$(MAKE) -C ../../../agent/ai/store -j1 all
+	$(MAKE) -C ../../shared/storage -j1 all
 
 $(TESTS): obj/%: $(TEST_SOURCE)/%.c $(LIB) $(STORE_LIB)
 	mkdir -p obj

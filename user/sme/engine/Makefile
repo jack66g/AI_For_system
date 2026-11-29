@@ -1,14 +1,14 @@
 # SPDX-License-Identifier: GPL-2.0
 #
-# agent/ai/engine/Makefile - T4a SME Engine 核心静态库 + 自测
+# user/sme/engine/Makefile - T4a SME Engine 核心静态库 + 自测
 #
 # 依赖 L1 既有静态库（本目录不改它们）：smeconfig / retrieval / space /
 # store，以及 zlib + libm。库不存在时按依赖顺序递归构建；构建串行：本
 # 目录显式 .NOTPARALLEL，子 make 也带 -j1。
 #
-#   make -C agent/ai/engine -j1 all      # 产出 libaikengine.a
-#   make -C agent/ai/engine -j1 test     # 构建并运行 test_engine + test_dynamics
-#   make -C agent/ai/engine -j1 clean all test
+#   make -C user/sme/engine -j1 all      # 产出 libaikengine.a
+#   make -C user/sme/engine -j1 test     # 构建并运行 test_engine + test_dynamics
+#   make -C user/sme/engine -j1 clean all test
 #
 # T4e-E1-B：新增 tests/test_dynamics（consolidation/compression 差分测试，
 # 数据走 $AIK_PARITY_VECTORS，默认 $HOME/aikernel-longterm/parity/vectors）。
@@ -19,13 +19,13 @@
 
 CC ?= cc
 AR ?= ar
-CFLAGS := -Wall -Wextra -Werror -std=c11 -O2 -g -I../include
+CFLAGS := -Wall -Wextra -Werror -std=c11 -O2 -g -I../../../agent/ai/include
 LDLIBS := -lz -lm
 
-STORE_LIB := ../store/libaikstore.a
+STORE_LIB := ../../shared/storage/libaikstore.a
 SPACE_LIB := ../space/libaikspace.a
 RETR_LIB := ../retrieval/libaikretrieval.a
-SME_LIB := ../smeconfig/libaiksmeconfig.a
+SME_LIB := ../config/libaiksmeconfig.a
 LIB := libaikengine.a
 OBJS := engine.o memory.o
 TESTS := tests/test_engine tests/test_dynamics tests/test_rebuild \
@@ -36,20 +36,20 @@ all: $(LIB)
 $(LIB): $(OBJS)
 	$(AR) rcs $@ $(OBJS)
 
-engine.o: engine.c ../include/engine/engine.h \
-	../include/memory/embed_hash.h ../include/retrieval/ranker.h \
-	../include/retrieval/retriever.h ../include/retrieval/text.h \
-	../include/space/space.h \
-	../include/store/store_json.h ../include/store/store_npz.h \
-	../include/store/store_snapshot.h ../include/store/store_wal.h
+engine.o: engine.c ../../../agent/ai/include/engine/engine.h \
+	../../../agent/ai/include/memory/embed_hash.h ../../../agent/ai/include/retrieval/ranker.h \
+	../../../agent/ai/include/retrieval/retriever.h ../../../agent/ai/include/retrieval/text.h \
+	../../../agent/ai/include/space/space.h \
+	../../../agent/ai/include/store/store_json.h ../../../agent/ai/include/store/store_npz.h \
+	../../../agent/ai/include/store/store_snapshot.h ../../../agent/ai/include/store/store_wal.h
 	$(CC) $(CFLAGS) -c -o $@ engine.c
 
-memory.o: memory.c ../include/engine/engine.h ../include/store/store_json.h
+memory.o: memory.c ../../../agent/ai/include/engine/engine.h ../../../agent/ai/include/store/store_json.h
 	$(CC) $(CFLAGS) -c -o $@ memory.c
 
 # 依赖库：总是交给子 make 判定是否重建（避免手写的过期判断）
 $(STORE_LIB): FORCE
-	$(MAKE) -C ../store -j1 all
+	$(MAKE) -C ../../shared/storage -j1 all
 
 $(SPACE_LIB): $(STORE_LIB) FORCE
 	$(MAKE) -C ../space -j1 all
@@ -58,7 +58,7 @@ $(RETR_LIB): $(SPACE_LIB) $(STORE_LIB) FORCE
 	$(MAKE) -C ../retrieval -j1 all
 
 $(SME_LIB): $(STORE_LIB) FORCE
-	$(MAKE) -C ../smeconfig -j1 all
+	$(MAKE) -C ../config -j1 all
 
 tests/test_engine: tests/test_engine.c $(LIB) $(SME_LIB) $(RETR_LIB) \
 	$(SPACE_LIB) $(STORE_LIB)

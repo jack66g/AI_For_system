@@ -6,7 +6,7 @@
 # 复用 T6 基建(源码只读引用编译进本目录对象,不写 desktop/):
 #   ../desktop/dtcore.c  冻结时钟/sbuf/UTF-8 码点工具/strip/文件
 #   ../desktop/dtjson.c  python 默认分隔符 JSON dump + DOM 构造
-#   ../store/libaikstore.a  aik_json DOM/解析
+#   ../../../user/shared/storage/libaikstore.a  aik_json DOM/解析
 # dthttp 因响应形制不同(无 Cache-Control、AIKernelAPI/3.0、HEAD 501 无体、
 # 414/bad-syntax 模板、超长体 desync 语义)拷贝改编为 apihttp.c(报告声明)。
 #
@@ -21,7 +21,7 @@ CC ?= cc
 CFLAGS := -Wall -Wextra -Werror -std=c11 -O2 -g -I../include -MMD -MP
 LDLIBS := -lpthread
 
-STORE_LIB := ../store/libaikstore.a
+STORE_LIB := ../../../user/shared/storage/libaikstore.a
 REUSE_SRC := ../desktop/dtcore.c ../desktop/dtjson.c
 REUSE_OBJ := dtcore.o dtjson.o
 
@@ -49,7 +49,7 @@ aikerneld-api: $(MAIN_OBJ) $(LIB) $(STORE_LIB)
 	$(CC) $(CFLAGS) -o $@ $(MAIN_OBJ) $(LIB) $(STORE_LIB) $(LDLIBS)
 
 $(STORE_LIB): FORCE
-	$(MAKE) -C ../store -j1 all
+	$(MAKE) -C ../../../user/shared/storage -j1 all
 
 $(TESTS): %: %.c $(LIB) $(STORE_LIB)
 	$(CC) $(CFLAGS) -o $@ $< $(LIB) $(STORE_LIB) $(LDLIBS)

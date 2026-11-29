@@ -1,15 +1,15 @@
 # SPDX-License-Identifier: GPL-2.0
 #
-# agent/ai/store/Makefile - T2a/T2b 存储层静态库 + 自测
+# user/shared/storage/Makefile - T2a/T2b 存储层静态库 + 自测
 #
 # 本目录自成一体（T4 再接入仓库既有构建，agent/ai/Makefile、
 # agent/ai/tests/Makefile 不动）；zlib 是唯一外部依赖，T2b-2 起内联
-# sqlite3 amalgamation（../third_party/sqlite3，第三方代码不加 -Werror）。
+# sqlite3 amalgamation（../../../agent/ai/third_party/sqlite3，第三方代码不加 -Werror）。
 # 构建串行：本目录显式 .NOTPARALLEL。
 #
-#   make -C agent/ai/store -j1 all      # 产出 libaikstore.a + libsqlite3.a
-#   make -C agent/ai/store -j1 test     # 构建并依次跑七个自测
-#   make -C agent/ai/store -j1 clean all test
+#   make -C user/shared/storage -j1 all      # 产出 libaikstore.a + libsqlite3.a
+#   make -C user/shared/storage -j1 test     # 构建并依次跑七个自测
+#   make -C user/shared/storage -j1 clean all test
 
 .NOTPARALLEL:
 
@@ -17,10 +17,10 @@
 
 CC ?= cc
 AR ?= ar
-CFLAGS := -Wall -Wextra -Werror -std=c11 -O2 -g -I../include
+CFLAGS := -Wall -Wextra -Werror -std=c11 -O2 -g -I../../../agent/ai/include
 LDLIBS := -lz
 
-SQLITE_DIR := ../third_party/sqlite3
+SQLITE_DIR := ../../../agent/ai/third_party/sqlite3
 # 第三方 amalgamation：不继承 -Werror / -Wall，只开 T2b 需要的开关
 SQLITE_CFLAGS := -O2 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_THREADSAFE=1
 
@@ -43,29 +43,29 @@ sqlite3.o: $(SQLITE_DIR)/sqlite3.c $(SQLITE_DIR)/sqlite3.h
 $(SQLITE_LIB): sqlite3.o
 	$(AR) rcs $@ sqlite3.o
 
-store_json.o: store_json.c ../include/store/store_json.h
+store_json.o: store_json.c ../../../agent/ai/include/store/store_json.h
 	$(CC) $(CFLAGS) -c -o $@ store_json.c
 
-store_gzip.o: store_gzip.c ../include/store/store_gzip.h
+store_gzip.o: store_gzip.c ../../../agent/ai/include/store/store_gzip.h
 	$(CC) $(CFLAGS) -c -o $@ store_gzip.c
 
-store_npz.o: store_npz.c ../include/store/store_npz.h
+store_npz.o: store_npz.c ../../../agent/ai/include/store/store_npz.h
 	$(CC) $(CFLAGS) -c -o $@ store_npz.c
 
-store_npz_write.o: store_npz_write.c ../include/store/store_npz_write.h \
-	../include/store/store_npz.h
+store_npz_write.o: store_npz_write.c ../../../agent/ai/include/store/store_npz_write.h \
+	../../../agent/ai/include/store/store_npz.h
 	$(CC) $(CFLAGS) -c -o $@ store_npz_write.c
 
-store_snapshot.o: store_snapshot.c ../include/store/store_snapshot.h \
-	../include/store/store_json.h ../include/store/store_gzip.h
+store_snapshot.o: store_snapshot.c ../../../agent/ai/include/store/store_snapshot.h \
+	../../../agent/ai/include/store/store_json.h ../../../agent/ai/include/store/store_gzip.h
 	$(CC) $(CFLAGS) -c -o $@ store_snapshot.c
 
-store_wal.o: store_wal.c ../include/store/store_wal.h \
-	../include/store/store_json.h
+store_wal.o: store_wal.c ../../../agent/ai/include/store/store_wal.h \
+	../../../agent/ai/include/store/store_json.h
 	$(CC) $(CFLAGS) -c -o $@ store_wal.c
 
-store_sqlite.o: store_sqlite.c ../include/store/store_sqlite.h \
-	../include/store/store_wal.h ../include/store/store_json.h \
+store_sqlite.o: store_sqlite.c ../../../agent/ai/include/store/store_sqlite.h \
+	../../../agent/ai/include/store/store_wal.h ../../../agent/ai/include/store/store_json.h \
 	$(SQLITE_DIR)/sqlite3.h
 	$(CC) $(CFLAGS) -I$(SQLITE_DIR) -c -o $@ store_sqlite.c
 

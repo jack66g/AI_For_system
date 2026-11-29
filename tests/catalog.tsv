@@ -11,11 +11,11 @@ engineering	agent/ai/tools/test_audit_occ_capabilities.py	1	standalone
 input	agent/ai/aikime/tests	8	module
 integration	agent/ai/tests	105	module
 kernel	AIKernel/test	18	module
-memory	agent/ai/engine/tests	5	module
-memory	agent/ai/retrieval/tests	6	module
-memory	agent/ai/smeconfig/tests	2	module
-memory	agent/ai/smehttp/tests	5	module
-memory	agent/ai/space/tests	2	module
+memory	user/sme/engine/tests	5	module
+memory	user/sme/retrieval/tests	6	module
+memory	user/sme/config/tests	2	module
+memory	user/sme/service/tests	5	module
+memory	user/sme/space/tests	2	module
 packaging	build/factory_tree_inventory.py	1	selftest
 packaging	packaging/factory/factory_manifest.py	1	selftest
 packaging	tests/packaging/boot_acceptance.py	1	standalone
@@ -23,4 +23,4 @@ services	agent/ai/aipd/tests	11	module
 services	agent/ai/aistreamd/tests	20	module
 services	agent/ai/apic/tests	3	module
 services	agent/ai/tlsgw/tests	3	module
-shared	agent/ai/store/tests	7	module
+shared	user/shared/storage/tests	7	module

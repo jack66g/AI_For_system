@@ -32,8 +32,8 @@ agent/ai/aikernel-shell          agent/ai/ai（-> aikernel-shell 符号链接）
 agent/ai/occ/occ                 agent/ai/aistreamd/aistreamd
 agent/ai/aistreamd/aik-pqdump    agent/ai/aipd/aipd
 agent/ai/aik-sandbox             agent/ai/aik-compat
-agent/ai/aik-gcm                 agent/ai/smehttp/smehttp
-agent/ai/smehttp/aikd            agent/ai/tlsgw/aik-tls-gateway
+agent/ai/aik-gcm                 user/sme/service/smehttp
+user/sme/service/aikd            agent/ai/tlsgw/aik-tls-gateway
 user/ai-runtime/context/autocondensed
 user/ai-runtime/context/autocondense-mcp
 user/ai-runtime/context/autocondense-hook
@@ -291,12 +291,12 @@ make check     # 树宪章 + 出厂能力审计（不构建）
 ```bash
 make -C agent/ai/tests -j1              # 构建测试 Makefile 中的默认目标
 bash agent/ai/tests/run_all.sh          # C、Python 与审计门，报告实际 SUMMARY
-make -C agent/ai/engine -j1 test        # 记忆层六套：engine / retrieval /
-make -C agent/ai/retrieval -j1 test     #   smeconfig / space / smehttp / store
-make -C agent/ai/smeconfig -j1 test     # 各自带库构建，可单独跑
-make -C agent/ai/space -j1 test
-make -C agent/ai/smehttp -j1 test
-make -C agent/ai/store -j1 test
+make -C user/sme/engine -j1 test        # 记忆层六套：engine / retrieval /
+make -C user/sme/retrieval -j1 test     #   smeconfig / space / smehttp / store
+make -C user/sme/config -j1 test     # 各自带库构建，可单独跑
+make -C user/sme/space -j1 test
+make -C user/sme/service -j1 test
+make -C user/shared/storage -j1 test
 
 # 仓根单项入口
 python3 agent/ai/tests/test_api_clarify.py

@@ -10,7 +10,7 @@
 
 ## 1. 载体与校验
 
-一个 UTF-8 JSON 对象，一个文件。程序使用仓内 `aik_json_parse` 与基于长度的读取接口（`agent/ai/include/store/store_json.h:35–41`、`agent/ai/store/store_json.c:799–919`）。仓内另有轻量扫描器（`agent/ai/include/ai_json_util.h:20–42`），画布选完整树便于路径与跨引用校验。入口在 parse 前检查重复键、UTF-8/编码、深度与字节限额，之后逐字段做语义校验。标准 JSON，无注释、尾逗号和特殊浮点值。限制 256 KiB、深度 24、每页 64 个组件、全画布 128 个组件、最多 16 页、64 个数据源及 64 个动作。页面与动作参数内容按字节限额计，所有 id 同一类型命名域内唯一。
+一个 UTF-8 JSON 对象，一个文件。程序使用仓内 `aik_json_parse` 与基于长度的读取接口（`agent/ai/include/store/store_json.h:35–41`、`user/shared/storage/store_json.c:799–919`）。仓内另有轻量扫描器（`agent/ai/include/ai_json_util.h:20–42`），画布选完整树便于路径与跨引用校验。入口在 parse 前检查重复键、UTF-8/编码、深度与字节限额，之后逐字段做语义校验。标准 JSON，无注释、尾逗号和特殊浮点值。限制 256 KiB、深度 24、每页 64 个组件、全画布 128 个组件、最多 16 页、64 个数据源及 64 个动作。页面与动作参数内容按字节限额计，所有 id 同一类型命名域内唯一。
 
 schema 常量 `aik-canvas/0`。新增实现能力以 `requires` 申报。解析器遇未知 schema、能力、字段或枚举拒绝启用并报告 JSON Pointer。保留唯一扩展容器 `meta.extensions`，键必须有反向域名前缀，该容器仅作展示注释、没有语义。缺字段按表报错或取缺省。整数须精确处于阈值内，浮点值须有限。自由文案 UTF-8，最多 2 KiB；不可渲染控制序列、HTML、终端转义、URI、远程图像、字体或执行字符串。示例用本地时间显示，UTC 时间戳是整数毫秒。
 
@@ -146,7 +146,7 @@ AI 草稿省略该字段时保留选定目标的当前壁纸，明确提出时�
 | `systemd` | `{scope,unit}`；scope=user/system；record={unit,active,substate,since_ms} | 优先状态变更订阅，最多每秒一次，断线重取快照；无推送时默认 5000 ms。系统 unit 只公开管理员明列的非敏感项，用户域只看当前 UID | 服务名可对照 `factory/etc/systemd/system/aikernel-streams.service:11`；绑定适配器待做 |
 | `aikctl` | `{view}`；v0 枚举 self-policy / compat-summary；record 为裁定后公开字段，self-policy={uid,tier}，compat-summary={cpu_arch,providers} | 默认 30000 ms，最短 5000；在读者 UID 下执行固定适配器，拒绝任意参数。自看档位，兼容摘要按公开字段出 | `agent/ai/aikctl/aikctl:2113,4610,5701`；C 实现与字段投影待做 |
 | `occ.events` | `{session_id,event,field}`；v0 允许 `turn.finished.state`、`turn.usage.usage` 与 `session.state.status`；结果按字段类型 | 订阅驱动，连接后先读快照；最多 2 Hz 更新，收口和断线保留状态。只看当前 UID 已授权 sid，确认预览、参数和思维文本不向渲染器广播 | 订阅与字段列表见 [occ 服务协议](../ai-runtime/occ-protocol-v0.md)，DSK-03 |
-| `memory` | `{query,limit}`；query 1..256 字节，limit 1..5，默认 3；record={count,items:[{excerpt,score}]} | 用户点击刷新，最短间隔 5000 ms；只查代理验证过的个人命名空间，脱敏和控制访问可用才启用 | 后端 `/memories/search` 对照 `agent/ai/smehttp/http.c:777–779`。鉴权与归属依赖 MEM-04，未实现时不可用 |
+| `memory` | `{query,limit}`；query 1..256 字节，limit 1..5，默认 3；record={count,items:[{excerpt,score}]} | 用户点击刷新，最短间隔 5000 ms；只查代理验证过的个人命名空间，脱敏和控制访问可用才启用 | 后端 `/memories/search` 对照 `user/sme/service/http.c:777–779`。鉴权与归属依赖 MEM-04，未实现时不可用 |
 | `file` | `{path,format}`；格式 text/json；结果按 format 和 as | 默认 5000 ms，最短 1000；只读当前画布 data 目录内普通文件，用目录句柄逐段解析，禁止绝对路径、上跳、链接、设备、套接字和跨挂载；按授权大小读取 | 画布文件代理待做 |
 | `app.view` | `{app,slot}`，app 注册名、slot 标准视图名；record 如 process-view | 由同 UID 已登记应用推送，最多 2 Hz；退出/销毁即离线。拒绝 PID、窗口输入转发、屏幕快照和其他 UID 的进程视图 | DSK-05 后续定义发布者；旧 Web demo 窗口记录见 `agent/ai/desktop/desktopd.c:566`，按 DEC-08 冻结 |
 | `user.timer` / `user.setting` | 分别 `{key}`，timer 输出 {time,armed}，setting 输出已登记值 | 读本画布的已提交值或系统登记的公开设置投影；提交后推送。时钟只在显示需要时更新 | 受限动作适配器待做 |

@@ -22,6 +22,9 @@
 !/agent/ai/**/tests/test_*/
 # 带扩展名 = 源码或夹具；其中的产物扩展名（.d/.o/.pyc）由第二、四节接管
 !/agent/ai/**/tests/test_*.*
+/user/**/tests/test_*
+!/user/**/tests/test_*/
+!/user/**/tests/test_*.*
 /agent/ai/**/tests/*_probe
 /agent/ai/tests/w10b_tls_probe_asan
 /agent/ai/tests/demo_sandbox_chain
@@ -32,7 +35,7 @@
 /agent/ai/occ/tests/occ_ssereplay
 /agent/ai/sandbox/tests/aik-sandbox
 # 测试运行落盘的差异文件（带扩展名，需点名）
-/agent/ai/engine/tests/engine.actual.json
+/user/sme/engine/tests/engine.actual.json
 /agent/ai/tests/engine.actual.json
 
 # ---------------------------------------------------------------------------
@@ -82,7 +85,7 @@ __pycache__/
 /agent/ai/aik-compat
 /agent/ai/aik-gcm
 /agent/ai/apic/aikerneld-api
-/agent/ai/smehttp/smehttp
+/user/sme/service/smehttp
 /agent/ai/aistreamd/aik-pqdump
 /user/ai-runtime/context/autocondensed
 /user/ai-runtime/context/autocondense-mcp

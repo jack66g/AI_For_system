@@ -13,10 +13,10 @@
 # 只读复用（不改它们，各自编译进本目录对象）：
 #   ../cloud/http/http_client.c   HTTPS+SSE 传输（mbedTLS；编译参数照
 #                                 desktop/Makefile:24-33 mbedtls-trim 先例）
-#   ../store/libaikstore.a        aik_json DOM（链既有 .a，不重建 store/）
-#   ../store/libsqlite3.a         SQLite 引擎（T2 amalgamation 编译产物，
+#   ../../../user/shared/storage/libaikstore.a        aik_json DOM（链既有 .a，不重建 store/）
+#   ../../../user/shared/storage/libsqlite3.a         SQLite 引擎（T2 amalgamation 编译产物，
 #                                 T9a3 occ_core 会话库只读复用）
-#   ../memory/sme_client.c        SME REST 客户端（T9d §8——36 路由正典
+#   ../../../user/sme/client/sme_client.c        SME REST 客户端（T9d §8——36 路由正典
 #                                 C 客户端，复用不重写；配方照 aistreamd/
 #                                 tests 的 SME_SRCS 先例）
 #   ../local/local_http.c         纯 HTTP/1.1（sme_client 与 ac 绑定同底座）
@@ -49,8 +49,8 @@ MBEDTLS_LIBS := \
 	$(MBEDTLS_DIR)/library/libmbedx509.a \
 	$(MBEDTLS_DIR)/library/libmbedcrypto.a
 
-STORE_LIB := ../store/libaikstore.a
-SQLITE_LIB := ../store/libsqlite3.a
+STORE_LIB := ../../../user/shared/storage/libaikstore.a
+SQLITE_LIB := ../../../user/shared/storage/libsqlite3.a
 SQLITE_INC := -I../third_party/sqlite3
 
 LDLIBS := -lm -lpthread -lcrypt
@@ -81,7 +81,7 @@ CORE_SRCS := occ_core/session.c occ_core/loop.c occ_core/tokens.c \
 CORE_OBJS := $(CORE_SRCS:%.c=$(OBJ_DIR)/%.o)
 
 # T9d 绑定复用对象（只读源码 → 本目录对象；显式规则防模式规则歧义）
-SME_REUSE_SRCS := ../memory/sme_client.c ../local/local_http.c \
+SME_REUSE_SRCS := ../../../user/sme/client/sme_client.c ../local/local_http.c \
 		  ../runtime/ai_json_util.c ../runtime/ai_types.c
 SME_REUSE_OBJS := $(REUSE_DIR)/sme_client.o $(REUSE_DIR)/local_http.o \
 		  $(REUSE_DIR)/ai_json_util.o $(REUSE_DIR)/ai_types.o
@@ -242,7 +242,7 @@ $(HTTP_CLIENT_OBJ): $(CLOUD_HTTP_SRC)
 	$(CC) $(CFLAGS_HTTP) -c $< -o $@
 
 # ---- T9d 绑定复用对象（sme_client/local_http/ai_json_util/ai_types）----
-$(REUSE_DIR)/sme_client.o: ../memory/sme_client.c
+$(REUSE_DIR)/sme_client.o: ../../../user/sme/client/sme_client.c
 	@mkdir -p $(REUSE_DIR)
 	$(CC) $(CFLAGS) $(INCLUDES) -c -o $@ $<
 

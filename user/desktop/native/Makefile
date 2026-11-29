@@ -12,11 +12,11 @@ $(error Specify BUILD_DIR outside the source tree)
 endif
 
 BINARY := $(BUILD_DIR)/aik-desktop-graphics
-CLIENT := ../../ai-runtime/observation/watch.c ../../ai-runtime/observation/wire.c ../../../agent/ai/store/store_json.c
+CLIENT := ../../ai-runtime/observation/watch.c ../../ai-runtime/observation/wire.c ../../shared/storage/store_json.c
 CANVAS := canvas_layout.c canvas_store.c canvas_ui.c file_browser.c app_catalog.c wallpaper.c ../../../agent/ai/occ/occ_tools/sha256.c
 WALLPAPERS := wallpaper_assets.S wallpapers/fjord.png wallpapers/basalt.png
 CANVAS_HEADERS := canvas_layout.h canvas_store.h canvas_ui.h file_browser.h app_catalog.h wallpaper.h ../../../agent/ai/occ/occ_tools/sha256.h ../../../agent/ai/occ/occ_utf8.h
-SQLITE := ../../../agent/ai/store/libsqlite3.a
+SQLITE := ../../shared/storage/libsqlite3.a
 HEADERS := ../../ai-runtime/observation/observer.h ../../ai-runtime/observation/wire.h ../../../agent/ai/include/store/store_json.h
 
 .PHONY: all
@@ -33,7 +33,7 @@ X11_LIBS ?= -lX11 -lXtst
 .PHONY: x11
 x11: $(BUILD_DIR)/aik-x11-compat
 
-X11_CATALOG := app_catalog.c canvas_layout.c ../../../agent/ai/store/store_json.c
+X11_CATALOG := app_catalog.c canvas_layout.c ../../shared/storage/store_json.c
 
 $(BUILD_DIR)/aik-x11-compat: x11_worker.c x11_wire.h $(X11_CATALOG) app_catalog.h canvas_layout.h ../../../agent/ai/occ/occ_utf8.h ../../../agent/ai/include/store/store_json.h ../../../agent/ai/include/desktop/component_lease.h
 	mkdir -p "$(BUILD_DIR)"
@@ -52,7 +52,7 @@ test-x11: $(BINARY) x11
 			"$(OCC)" "$$stage/base.tar.gz" "$$stage/x11.tar.gz"
 
 $(SQLITE): ../../../agent/ai/third_party/sqlite3/sqlite3.c ../../../agent/ai/third_party/sqlite3/sqlite3.h
-	$(MAKE) -C ../../../agent/ai/store libsqlite3.a
+	$(MAKE) -C ../../shared/storage libsqlite3.a
 
 FONT ?= /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc
 FONT_FACE ?= 2
@@ -106,15 +106,15 @@ test-model-setup: $(BINARY)
 CANVAS_TEST := $(BUILD_DIR)/test_canvas_store
 FILE_BROWSER_TEST := $(BUILD_DIR)/test_file_browser
 
-$(FILE_BROWSER_TEST): ../../../tests/desktop/native/test_file_browser.c file_browser.c canvas_layout.c $(CANVAS_HEADERS) ../../../agent/ai/store/store_json.c $(HEADERS)
+$(FILE_BROWSER_TEST): ../../../tests/desktop/native/test_file_browser.c file_browser.c canvas_layout.c $(CANVAS_HEADERS) ../../shared/storage/store_json.c $(HEADERS)
 	mkdir -p "$(BUILD_DIR)"
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) ../../../tests/desktop/native/test_file_browser.c file_browser.c canvas_layout.c \
-		../../../agent/ai/store/store_json.c $(LDLIBS) -lm -o "$@"
+		../../shared/storage/store_json.c $(LDLIBS) -lm -o "$@"
 
-$(CANVAS_TEST): ../../../tests/desktop/native/test_canvas_store.c canvas_layout.c canvas_store.c $(CANVAS_HEADERS) ../../../agent/ai/occ/occ_tools/sha256.c ../../../agent/ai/store/store_json.c $(HEADERS) $(SQLITE)
+$(CANVAS_TEST): ../../../tests/desktop/native/test_canvas_store.c canvas_layout.c canvas_store.c $(CANVAS_HEADERS) ../../../agent/ai/occ/occ_tools/sha256.c ../../shared/storage/store_json.c $(HEADERS) $(SQLITE)
 	mkdir -p "$(BUILD_DIR)"
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) ../../../tests/desktop/native/test_canvas_store.c canvas_layout.c canvas_store.c \
-		../../../agent/ai/occ/occ_tools/sha256.c ../../../agent/ai/store/store_json.c $(SQLITE) $(LDLIBS) -lpthread -ldl -lm -o "$@"
+		../../../agent/ai/occ/occ_tools/sha256.c ../../shared/storage/store_json.c $(SQLITE) $(LDLIBS) -lpthread -ldl -lm -o "$@"
 
 .PHONY: test-canvas
 test-canvas: $(BINARY) $(CANVAS_TEST) $(FILE_BROWSER_TEST)

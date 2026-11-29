@@ -52,7 +52,7 @@ SECRET_ALLOW=(
 # 允许存在的嵌套 .gitignore（mbedtls 七件为上游原样；smehttp 一件待并回仓根）。
 # 其余忽略规则一律写在仓根 .gitignore 一份里。
 NESTED_GITIGNORE_OK=(
-    agent/ai/smehttp/.gitignore
+    user/sme/service/.gitignore
     agent/ai/third_party/mbedtls/.gitignore
     agent/ai/third_party/mbedtls/3rdparty/.gitignore
     agent/ai/third_party/mbedtls/3rdparty/everest/.gitignore
@@ -73,7 +73,7 @@ MUST_IGNORE=(     # 构建产物：必须被忽略
     agent/ai/aistreamd/tests/ai_inject agent/ai/aistreamd/tests/pq_dump
     agent/ai/occ/tests/occ_smoke agent/ai/sandbox/tests/aik-sandbox
     agent/ai/aik-compat agent/ai/aik-gcm agent/ai/aistreamd/aik-pqdump agent/ai/apic/aikerneld-api
-    agent/ai/smehttp/smehttp user/ai-runtime/context/autocondensed agent/ai/aikernel-shell
+    user/sme/service/smehttp user/ai-runtime/context/autocondensed agent/ai/aikernel-shell
     agent/ai/ai agent/ai/aik-sandbox agent/ai/sandbox/aik-sandbox
     agent/ai/tools/tools_report.txt agent/ai/tools_report.txt agent/ai/occ/tests/orch_b2_report.txt
     agent/ai/tests/engine.actual.json

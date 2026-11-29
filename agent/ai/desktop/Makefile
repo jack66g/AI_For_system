@@ -36,7 +36,7 @@ MBEDTLS_LIBS := \
 
 LDLIBS := -lm -lpthread
 
-STORE_LIB := ../store/libaikstore.a
+STORE_LIB := ../../../user/shared/storage/libaikstore.a
 LIB := libaikdesktop.a
 BINS := desktopd
 
@@ -60,7 +60,7 @@ desktopd: desktopd.c $(LIB) $(STORE_LIB) $(MBEDTLS_LIBS)
 	$(CC) $(CFLAGS) -o $@ desktopd.c $(LIB) $(STORE_LIB) $(MBEDTLS_LIBS) $(LDLIBS)
 
 $(STORE_LIB): FORCE
-	$(MAKE) -C ../store -j1 all
+	$(MAKE) -C ../../../user/shared/storage -j1 all
 
 $(TESTS): %: %.c $(LIB) $(STORE_LIB) $(MBEDTLS_LIBS)
 	$(CC) $(CFLAGS) -o $@ $< $(LIB) $(STORE_LIB) $(MBEDTLS_LIBS) $(LDLIBS)

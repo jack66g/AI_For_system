@@ -1734,7 +1734,7 @@ REACH_NOTE_17111 = {
         (0, 28), "partial", why="读到时钟和 UTC 视图；结合同批本地时区路径缺失，NTP 状态未证", ev=EV_ETCHK),
     ("ok", "curl -s -m 5 http://127.0.0.1:8000/stats"): _note(
         (0, 606), "ok", why="片段含记忆计数结构，与 SME stats 响应吻合；未采其他数据接口",
-        ev="agent/ai/smehttp/routes.c:1065"),
+        ev="user/sme/service/routes.c:1065"),
     ("ok", "curl -s -m 5 http://127.0.0.1:8091/api/health"): _note(
         (0, 334), "ok", why="片段含成功、服务和版本字段，与桌面健康路由吻合",
         ev="agent/ai/desktop/desktopd.c:247"),

@@ -8,7 +8,7 @@ bench_coldstart.py - AIF-06 记忆服务（aikd）冷启规模基线
 量什么
 ------
 「冷启」= 进程启动（Popen）到 `GET /health` 首次成功。aikd 的启动序
-（agent/ai/smehttp/main.c）：读配置 → aik_engine_new → 快照存在则**同步**
+（user/sme/service/main.c）：读配置 → aik_engine_new → 快照存在则**同步**
 aik_engine_load（main.c:412-438）→ 绑定监听（:464）→ --import-seed 种子
 差量导入（:501-508）→ 打印 LISTENING（:521）→ serve 循环。加载/导入全部
 完成后才有第一个响应，所以「冷启耗时」= 加载（或种子导入）+ exec/动态
@@ -44,16 +44,16 @@ max 6076 字节），内容为运维词表的随机拼接。文本长度只影�
 
 用法
 ----
-  python3 agent/ai/smehttp/tests/bench_coldstart.py                 # 全量
-  python3 agent/ai/smehttp/tests/bench_coldstart.py --sizes 500,1000 --reps 1   # 冒烟
-  python3 agent/ai/smehttp/tests/bench_coldstart.py --modes a,b --json /tmp/x.json
+  python3 user/sme/service/tests/bench_coldstart.py                 # 全量
+  python3 user/sme/service/tests/bench_coldstart.py --sizes 500,1000 --reps 1   # 冒烟
+  python3 user/sme/service/tests/bench_coldstart.py --modes a,b --json /tmp/x.json
 
 退出码：0 全部成功；1 有任一档失败或超时（结果仍会输出）；2 参数错误。
 临时数据在 /tmp 下自建自清（--keep 保留），临时起的 aikd 进程用完即杀
 （只杀本脚本 Popen 出来的 pid）。
 
 实测记录（2026-11-24，打版机 L1：i9-13900HX 宿主上的 8 vCPU / 7.9GB 虚机，
-同期另有 3 路智能体在构建，loadavg 1–2；aikd 由 agent/ai/smehttp -j1 构建，
+同期另有 3 路智能体在构建，loadavg 1–2；aikd 由 user/sme/service -j1 构建，
 sha256 713b508b…）。冷启秒数为中位数，括号内是次数；RSS 是 VmHWM。
 
   口径 a（持久化开 + 快照加载）

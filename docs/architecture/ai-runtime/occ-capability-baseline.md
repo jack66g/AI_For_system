@@ -673,7 +673,7 @@
 | 172 | `cat /sys/kernel/ai/stats/runtime_state` | ok（命令表 partial、按路径 ok） | W1 | 0 | 0.015 | 1 | 读到宿主数据 | 读到全局运行状态枚举数值 AIKernel/senses/ai_sysfs_stats.c:118 |
 | 174 | `cat /sys/kernel/ai/decision/stats` | ok（命令表 partial、按路径 ok） | W1 | 0 | 0.017 | 705 | 读到一部分 | 首行和统计入口一致，读到策略计数，未验证回滚记录或行为 AIKernel/senses/ai_sysfs.c:959 |
 | 175 | `date` | partial | W1 | 0 | 0.016 | 28 | 读到一部分 | 读到时钟和 UTC 视图；结合同批本地时区路径缺失，NTP 状态未证 aik-sandbox.c:2166-2187,2196-2216（/etc 白名单 + /etc/aikernel 整目录 + awk/which 链修复） |
-| 176 | `curl -s -m 5 http://127.0.0.1:8000/stats` | ok | W1 | 0 | 0.021 | 606 | 读到宿主数据 | 片段含记忆计数结构，与 SME stats 响应吻合；未采其他数据接口 agent/ai/smehttp/routes.c:1065 |
+| 176 | `curl -s -m 5 http://127.0.0.1:8000/stats` | ok | W1 | 0 | 0.021 | 606 | 读到宿主数据 | 片段含记忆计数结构，与 SME stats 响应吻合；未采其他数据接口 user/sme/service/routes.c:1065 |
 | 177 | `curl -s -m 5 http://127.0.0.1:8091/api/health` | ok | W1 | 0 | 0.018 | 334 | 读到宿主数据 | 片段含成功、服务和版本字段，与桌面健康路由吻合 agent/ai/desktop/desktopd.c:247 |
 | 178 | `curl -s -m 5 http://127.0.0.1:8091/api/stats` | ok | W1 | 0 | 0.02 | 181 | 读到宿主数据 | 返回含资源统计和历史字段的对象；路由读资源面同时更新内存历史 agent/ai/desktop/desktopd.c:361 |
 | 179 | `curl -s -m 5 http://127.0.0.1:8091/api/apps` | ok | W1 | 0 | 0.02 | 24 | 接口返回空清单，未观察到对象 | 返回有效的 0 项应用清单；缓存缺席也会产生空数组，不能据此判定宿主没有应用 agent/ai/desktop/desktopd.c:341；agent/ai/desktop/dtapps.c:588 |
