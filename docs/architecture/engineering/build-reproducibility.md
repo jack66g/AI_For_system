@@ -27,8 +27,8 @@
 | 源 | 提交 `adecab3`，从工作树克隆出两个独立检出；本工树相对基点新增的只有 `build/` 与 `docs/` 下的文档和工具，不参与构建 |
 | 两个路径 | 同一父目录下，一个 28 个字符的目录名，一个 1 个字符。每个编译目录串因此相差 27 字节 |
 | 工具链 | gcc 11.4.0（Ubuntu 11.4.0-1ubuntu1~22.04.3），binutils 2.38，gold 1.16 |
-| 产物 | `WORLD_ARTIFACTS` 的 16 项（`Makefile:35-51`）加条件件 `agent/ai/aikime/aik-ime`，共 17 项：15 个 ELF、1 个 Python 脚本、1 个符号链接 |
-| 链接器 | 4 个静态可执行件走 gold（`agent/ai/Makefile:34`）：`aikernel-shell`、`aik-sandbox`、`aik-compat`、`aik-gcm`；其余 11 个走默认的 bfd |
+| 产物 | `WORLD_ARTIFACTS` 的 16 项（`Makefile:35-51`）加条件件 `user/input-method/aikime/aik-ime`，共 17 项：15 个 ELF、1 个 Python 脚本、1 个符号链接 |
+| 链接器 | 4 个静态可执行件走 gold（`user/ai-runtime/Makefile:34`）：`aikernel-shell`、`aik-sandbox`、`aik-compat`、`aik-gcm`；其余 11 个走默认的 bfd |
 | 注入方式 | 用 `CC`、`CXX` 的包装脚本把候选标志追加在各 Makefile 自带标志**之后**；不改任何 Makefile。对照证明包装本身不改变产物 |
 | 构建方式 | 每次都 `make clean && make world`，单次 63 到 80 秒；两个检出并行时各约 74 秒。mbedTLS 那一步的并发用一个只输出 4 的 `nproc` 垫片压到 4 |
 
@@ -141,7 +141,7 @@ build-id 里仍然留着编译目录的痕迹。要让 build-id 确定，得让�
 - **环境变量与随机种子都不需要**。只归一化环境变量的构建与基线逐字节相同；映射之上再加它们也没有增量。
 - **`-fdebug-prefix-map` 与 `-ffile-prefix-map` 的产物逐字节相同**。后者是前者再加 `__FILE__` 的映射；
   现在的源码里没有绝对路径的 `__FILE__`，所以两者一致。这个版本的 GCC 不把映射标志记进 `DW_AT_producer`，
-  路径不会从那里漏出去。加上映射之后 `DW_AT_comp_dir` 变成 `./agent/ai/occ` 这样的相对形式。
+  路径不会从那里漏出去。加上映射之后 `DW_AT_comp_dir` 变成 `./user/ai-runtime/occ` 这样的相对形式。
 - **build-id 不必去掉**。调试信息一致之后它自然一致，映射之后两个路径的 build-id 相同。
 - **`--build-id=none` 反而改变了装载内容**（这是它相对基线的变化，两个路径之间它仍然收敛）：
   抽查的动态件是 `.dynamic` 与 `.dynsym`，抽查的静态件是 `.data`、`.got`、`.eh_frame` 等多个节。
@@ -168,13 +168,13 @@ build-id 里仍然留着编译目录的痕迹。要让 build-id 确定，得让�
 
 1. 要覆盖全部 14 个带 `-g` 的 Makefile，包括只出静态库的那几个，因为库的目标文件的调试信息会链进最终件。
 2. 映射的根必须是检出根，不能是各子目录：两个检出要映射到同一个值。
-3. 直接 `make -C agent/ai/occ` 这类绕开顶层的构建不会带上标志，它的产物与 `make world` 的产物不会逐字节相同。
+3. 直接 `make -C user/ai-runtime/occ` 这类绕开顶层的构建不会带上标志，它的产物与 `make world` 的产物不会逐字节相同。
    出厂件只能从 `make world` 取，这一点 ENG-06 已经是现状。
 4. **采用它是一次性的哈希变更。** 加了映射之后，14 件带调试信息的产物的字节都会变：16 个文件里与同路径基线
    逐字节相同的只有 2 个（本来就不带调试信息的 `aik-sandbox` 与脚本 `aikctl`）。入库的三个同源锚、出厂树里的
    在役件都要随下一版刷新一次；在刷新之前，出厂清单的审计会对这些件报漂移。
 5. `make world` 会改写入库的同源锚。实验的克隆检出里每跑完一次，`git status` 都显示 3 个被跟踪文件被改动。
-   【推断】这三个就是 `agent/ai/occ/occ`、`agent/ai/aistreamd/aistreamd`、`agent/ai/aipd/aipd`：它们既被跟踪，
+   【推断】这三个就是 `user/ai-runtime/occ/occ`、`user/services/event-stream/aistreamd`、`user/services/aipd/aipd`：它们既被跟踪，
    又在 `WORLD_ARTIFACTS` 里。在检出里直接跑 `make world` 之后不要顺手把它们提交进去。
 
 ## 7. 放行口径的备选方案
@@ -214,10 +214,10 @@ C 等 ENG-05 把出厂树变成可重建之后再做，做之前先量清楚 ISO
 
 ```bash
 # 两个检出各编一遍之后
-python3 build/build_repro_compare.py --a <检出A> --b <检出B> --extra agent/ai/aikime/aik-ime
+python3 build/build_repro_compare.py --a <检出A> --b <检出B> --extra user/input-method/aikime/aik-ime
 
 # 只要求装载内容相同
-python3 build/build_repro_compare.py --a <检出A> --b <检出B> --extra agent/ai/aikime/aik-ime --criterion alloc
+python3 build/build_repro_compare.py --a <检出A> --b <检出B> --extra user/input-method/aikime/aik-ime --criterion alloc
 
 # 比较的是产物的副本时，用 --origin-a、--origin-b 指明它们是在哪里编出来的
 python3 build/build_repro_compare.py --a <副本A> --b <副本B> --paths <清单> --origin-a <检出A> --origin-b <检出B> --verbose
@@ -243,5 +243,5 @@ python3 build/build_repro_compare.py --a <副本A> --b <副本B> --paths <清单
 
 readelf --debug-dump=info <产物> | grep -m3 -E 'DW_AT_(comp_dir|name|producer)'
 readelf -p .debug_line_str <产物> | grep <检出根>
-# 期望：不加标志时能搜到带检出根的编译目录串；加了映射之后是 ./agent/ai/... 这样的相对形式
+# 期望：不加标志时能搜到带检出根的编译目录串；加了映射之后是 ./user/ai-runtime/... 这样的相对形式
 ```

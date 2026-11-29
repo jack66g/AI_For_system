@@ -79,8 +79,8 @@ for relative in opt/aikdesktop etc/systemd/system/aik-desktop.service \
     etc/systemd/system/multi-user.target.wants/aik-desktop.service; do
     cp -a -- "$seed/$relative" "$root/$relative"
 done
-install -m 0755 "$repo/agent/ai/desktop/desktopd" "$root/opt/aikdesktop/desktopd"
-cmp -- "$repo/agent/ai/desktop/desktopd" "$root/opt/aikdesktop/desktopd"
+install -m 0755 "$repo/user/desktop/web-demo/desktopd" "$root/opt/aikdesktop/desktopd"
+cmp -- "$repo/user/desktop/web-demo/desktopd" "$root/opt/aikdesktop/desktopd"
 
 install_component() {
     local component=$1 archive=$2 digest

@@ -24,7 +24,7 @@
 
 ```
 ┌──────────────────────────────────────────────────────────────────────┐
-│ 第 3 层  用户态 agent/ai —— 智能与授权                                │
+│ 第 3 层  用户态 user/ —— 智能与授权                                │
 │   occ TUI（出厂默认入口）· aikernel-shell（REPL/clarify 2.0）        │
 │   旧 shell 注册表 237 工具 / 27 通道 · 出厂 occ 10 个工具          │
 │   旧 shell 租约 D0–D4 · occ W2 写域确认 · 审计与 trace JSONL       │
@@ -82,7 +82,7 @@
   - qemu 实测：`lsm=selinux,ai,bpf` → `capability,selinux,ai,bpf` 四个同时注册。
 - **文件入口**：`AIKernel/ARCHITECTURE.md`（内核侧滚动架构）、`AIKernel/boundary/ai_lsm.c`。
 
-### 3.3 第 3 层：用户态 `agent/ai/`
+### 3.3 第 3 层：用户态 `user/ai-runtime/`
 
 出厂默认入口是 `occ/occ.c` 及其 TUI。旧 shell 的入口在 `shell/aikernel_main.c`，
 其请求和工具执行分别从 `shell/commands/cmd_ask.c` 与 `tools/executor.c` 接入。
@@ -90,7 +90,7 @@
 
 | 工具面 | 口径 |
 |---|---|
-| 旧 shell 注册表 | `agent/ai/tools/tools.json` 有 237 个工具、27 个通道。各通道计数见该文件 `channel_counts` |
+| 旧 shell 注册表 | `user/ai-runtime/executor/tools.json` 有 237 个工具、27 个通道。各通道计数见该文件 `channel_counts` |
 | 出厂 occ | 默认出厂配置的能力审计列 10 个工具，含出厂置位的网络配置工具。注册表中与之重合的 6 个工具属于 `occ` 通道 |
 
 工具是否可用还取决于会话身份、配置和沙箱实际视图。对象级覆盖及 17.10、17.11.1
@@ -108,8 +108,8 @@
 17.11.1 发布之后，源码加入两阶段登录，按认证结果启动对应席位的用户会话，并修正空闲重绘。
 
 **文件入口**：`docs/architecture/ai-runtime/capability-matrix.md`（能力→检索→执行→权限→追踪矩阵）、
-`agent/ai/tools/tools.json`（旧 shell 注册表）、`agent/ai/occ/occ_tools/`（occ 工具）、`policy/ai_lease.c`。
-注：`agent/ai/core/ai_core.c` 是挂在 agent 目录下的**内核侧**模块，不是用户态代码。
+`user/ai-runtime/executor/tools.json`（旧 shell 注册表）、`user/ai-runtime/occ/occ_tools/`（occ 工具）、`policy/ai_lease.c`。
+注：`user/ai-runtime/core/ai_core.c` 是挂在 agent 目录下的**内核侧**模块，不是用户态代码。
 
 ### 3.4 服务面（出厂 rootfs）
 
@@ -138,9 +138,9 @@ aikernel-upgrade-commit+timer 等运维单元，见 `factory/etc/systemd/system/
 执行链。涉及系统控制动作时，经受控 sysfs 或 NETLINK_AI ACT 进入内核策略与参数表。
 D4 在符合身份条件时仍要求精确确认短语。
 
-实现入口见 [occ 工具](../../../agent/ai/occ/occ_tools)、
-[API](../../../agent/ai/apic)、[旧 shell 执行器](../../../agent/ai/tools/executor.c)
-与 [授权租约](../../../agent/ai/policy/ai_lease.c)。
+实现入口见 [occ 工具](../../../user/ai-runtime/occ/occ_tools)、
+[API](../../../user/services/api)、[旧 shell 执行器](../../../user/ai-runtime/executor/executor.c)
+与 [授权租约](../../../user/ai-runtime/policy/ai_lease.c)。
 
 ## §5 当前边界（诚实清单）
 
@@ -164,7 +164,7 @@ D4 在符合身份条件时仍要求精确确认短语。
 | 安全模型与红线 | `SECURITY.md` |
 | 内核子系统细节 | `AIKernel/ARCHITECTURE.md` |
 | 能力/通道/风险矩阵 | `docs/architecture/ai-runtime/capability-matrix.md` |
-| 旧 shell 注册表与出厂 occ 工具 | `agent/ai/tools/tools.json`、`agent/ai/occ/occ_tools/` |
+| 旧 shell 注册表与出厂 occ 工具 | `user/ai-runtime/executor/tools.json`、`user/ai-runtime/occ/occ_tools/` |
 | 内核改动清单 | `kernel/overlays/MANIFEST.sha256` + `README.md` |
 | 前端入口 | `README.md` |
 

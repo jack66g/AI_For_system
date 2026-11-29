@@ -63,7 +63,7 @@ d 排在 e 之前是有意的：发行版的 conffile 被项目改写后在 `fac
 
 | 仅 root 可列的目录 | 权限 / 属主 | 预计内容所属 |
 |---|---|---|
-| `/root` | 0700 root | 一方配置（`agent/ai/build-rootfs.sh:72-74`、`:120-141`、`:334-375`，`packaging/factory/refresh.py:190-212`）与 `factory/root/.fbtermrc`，4 与 7 |
+| `/root` | 0700 root | 一方配置（`（已退役入宿主档案）:72-74`、`:120-141`、`:334-375`，`packaging/factory/refresh.py:190-212`）与 `factory/root/.fbtermrc`，4 与 7 |
 | `/etc/ssl/private` | 0700 root | 证书包的私有目录，2 |
 | `/var/cache/ldconfig` | 0700 root | ldconfig 辅助缓存，2 |
 | `/lost+found` | 0700 root | 文件系统自建，5 |
@@ -158,12 +158,12 @@ d 排在 e 之前是有意的：发行版的 conffile 被项目改写后在 `fac
   树里「没有主机密钥、日志为空、machine-id 为空、却留着开机状态」的组合与此吻合。
   `w6i-tools/build-iso.sh:10-17` 把这棵树定为唯一权威树。
 - 此后各波次往树里增量添件，例如 G 波带入模块树（`w6i-tools/build-iso.sh:80-85`），`auto-fbterm.sh`
-  被改名退役（`agent/ai/build-rootfs.sh:164-169`）。各件的进厂日期本棒没有逐一取证。
+  被改名退役（`（已退役入宿主档案）:164-169`）。各件的进厂日期本棒没有逐一取证。
 - 之后每一版都用当版的刷新脚本在树上就地重装。现役的是 `packaging/factory/refresh.py`，
   它的卫生前置门（`:108-116`）只断言几处残留不在，不做清理；打 ISO 脚本同样只断言不清理。
 
 所以「从干净环境按树内配方可重建出厂树」目前不成立：基座的真实生成步骤不在仓内
-（`agent/ai/build-rootfs.sh` 描述的是早期形态，比如它用 apt 装 python3，而今天的树里 python3 不在 dpkg 库里；
+（`（已退役入宿主档案）` 描述的是早期形态，比如它用 apt 装 python3，而今天的树里 python3 不在 dpkg 库里；
 `/etc/apt/sources.list`、`/etc/environment`、`aiuser` 账号都不出自它），后续各版增量又分别来自
 各世代的刷新脚本。那些不在仓内的步骤是哪些脚本做的，本棒没有查证。
 
@@ -229,9 +229,9 @@ dpkg 状态库里有 154 个包，154 份 `.list`，154 份 `.md5sums`（4,891 �
 | update-rc.d | 0 | 0 | 12 | `/etc/rc[0-6S].d/` |
 | fd-links、merged-usr-link、base-link、dpkg-config | 0 | 0 | 11 | `/dev/fd` 等、`/lib32`、`/libx32`、`/etc/localtime`、`/etc/mtab`、`/usr/local/man`、`/var/spool/mail`、`/etc/dpkg/` |
 
-- 配方：**没有逐件配方，也不需要**。它们是 `agent/ai/build-rootfs.sh:38`（debootstrap）与 `:54-56`（apt 安装）
+- 配方：**没有逐件配方，也不需要**。它们是 `（已退役入宿主档案）:38`（debootstrap）与 `:54-56`（apt 安装）
   触发的维护脚本的副产物，从零建基座时会自动重新出现。
-- 账号库里混着项目加的账号：`aiuser`（uid 1000）、`ollama`（999，`agent/ai/build-rootfs.sh:325`）、
+- 账号库里混着项目加的账号：`aiuser`（uid 1000）、`ollama`（999，`（已退役入宿主档案）:325`）、
   `aikdesk`（998，`build/w76b_install_desktop.py:76-98`）、组 `aik-gate`（gid 942，`packaging/factory/refresh.py:165-171`）。
   `aiuser` 的创建步骤不在仓内，去留仍待用户一句话（ENG-01）。
 - 16 个读不了内容的文件里有 10 个属于这一类（`shadow` 系 4 件、`opasswd`、`.pwd.lock`、debconf 的 passwords.dat、
@@ -241,7 +241,7 @@ dpkg 状态库里有 154 个包，154 份 `.list`，154 份 `.md5sums`（4,891 �
 
 | 组件 | 件 | 字节 | 链接 | 版本与证据 | 来源 | 树内取用步骤 | 随附许可文本 |
 |---|---:|---:|---:|---|---|---|---|
-| ollama | 36 | 59,878,690 | 11 | **未知**：二进制里取不到（`build/THIRD-PARTY-LOCKS.md` §4） | 构建宿主的二进制与库目录 | `agent/ai/build-rootfs.sh:303`（拷宿主件） | 库目录带 11 份依赖的许可与声明文本；ollama 本体的未见 |
+| ollama | 36 | 59,878,690 | 11 | **未知**：二进制里取不到（`build/THIRD-PARTY-LOCKS.md` §4） | 构建宿主的二进制与库目录 | `（已退役入宿主档案）:303`（拷宿主件） | 库目录带 11 份依赖的许可与声明文本；ollama 本体的未见 |
 | aik-ime 运行库 | 9 | 36,816,488 | 8 | ICU 70、boost regex 1.74、leveldb、marisa、opencc、snappy、yaml-cpp | 构建宿主的系统库 | `build/p55_factory_stage.sh:38-43` | 未见 |
 | Python 运行时 | 1,104 | 26,207,278 | 3 | 二进制串 `3.10.12`、`[GCC 11.4.0]` | Ubuntu 22.04 的 python3.10 包，**不在 dpkg 库** | 无。仓内只有性能台架的注入命令 `AIKernel/test/perf/k9_perf.py:51-53`，注释写明「不动 factory 装机面」 | 有：`/usr/lib/python3.10/LICENSE.txt` 随标准库出厂 |
 | rime 数据 | 18 | 20,165,260 | 0 | luna-pinyin、essay 与预编译字典 | 仓外目录 | `build/p55_factory_stage.sh:46-48` | 只有来源说明 `SOURCE-NOTES.txt` |
@@ -257,7 +257,7 @@ dpkg 状态库里有 154 个包，154 份 `.list`，154 份 `.md5sums`（4,891 �
 | fbterm | 6 | 131,677 | 0 | 二进制串 `FbTerm version 1.7`，changelog `fbterm 1.7-5` | 同上 | 同上 | 有 |
 
 - 配方：**没有一个是构建配方**。4 个组件有树内的取用步骤，都是从别处拷贝（`build/w17e_factory_refresh.py:70-79`、
-  `build/p55_factory_stage.sh:38-48`、`agent/ai/build-rootfs.sh:303`）；6 个只有旧脚本里的一行注释
+  `build/p55_factory_stage.sh:38-48`、`（已退役入宿主档案）:303`）；6 个只有旧脚本里的一行注释
   （`w6i-tools/build-iso.sh:47-49`）；Python 运行时、Noto 字体、busybox、smartmontools 4 个什么都没有。
 - 锁定：14 个组件由 `build/third_party.lock.json` 锁定，共 1,203 个文件与 135 个链接；对出厂树
   `build/third_party_lock.py --check` 的结果是 CLEAN（`build/THIRD-PARTY-LOCKS.md`）。
@@ -277,15 +277,15 @@ dpkg 状态库里有 154 个包，154 份 `.list`，154 份 `.md5sums`（4,891 �
 |---|---:|---:|---|---|
 | manifest（清单内） | 28 | 16,117,686 | `packaging/factory/factory_manifest.py` | 清单模块，26 件从仓装、2 件 NO_RECIPE |
 | repo-content：桌面包 | 67 | 17,657,526 | 与仓内 `desktop/` 下同路径文件逐字节相同 | `build/w76b_install_desktop.py:163`（copytree） |
-| repo-content：`t9d_factory_gate.sh` | 1 | 4,927 | 与 `agent/ai/occ/tests/t9d_factory_gate.sh` 逐字节相同 | 无在树安装器；不在清单内 |
+| repo-content：`t9d_factory_gate.sh` | 1 | 4,927 | 与 `user/ai-runtime/occ/tests/t9d_factory_gate.sh` 逐字节相同 | 无在树安装器；不在清单内 |
 | repo-overlay（`factory/` 覆盖） | 44 | 1,564,851 | 36 件与仓内 blob 同字节、8 件漂移 | 各刷新步骤的 `install_file`；无逐件声明 |
-| desktopd | 1 | 695,120 | 清单外 | `agent/ai/desktop/Makefile:59-60`，`build/w76b_install_desktop.py:163`；不在 `make world` 的 17 件里 |
+| desktopd | 1 | 695,120 | 清单外 | `user/desktop/web-demo/Makefile:59-60`，`build/w76b_install_desktop.py:163`；不在 `make world` 的 17 件里 |
 | refresh-metadata | 3 | 22,576 | `FACTORY-MANIFEST.txt`、`ISO-SNAPSHOT-W82.txt`、`ISO-SNAPSHOT-K17.txt` | `packaging/factory/refresh.py:469-505` |
-| sme-config | 1 | 12,059 | `/opt/sme/data/sme.config.json`，内容读不了 | `agent/ai/build-rootfs.sh:219-223`（源在仓外） |
-| base-recipe-output | 5 | 348 | `/etc/hostname`、`hosts`、`fstab`、两个 autologin drop-in | `agent/ai/build-rootfs.sh:88`、`:89-93`、`:96`、`:101-110`；`fstab` 比配方多一行 swap |
+| sme-config | 1 | 12,059 | `/opt/sme/data/sme.config.json`，内容读不了 | `（已退役入宿主档案）:219-223`（源在仓外） |
+| base-recipe-output | 5 | 348 | `/etc/hostname`、`hosts`、`fstab`、两个 autologin drop-in | `（已退役入宿主档案）:88`、`:89-93`、`:96`、`:101-110`；`fstab` 比配方多一行 swap |
 | model-blob | 3 | 1,816 | `/etc/ai/*.bin`，`AIKWMDL1` 容器格式 | 无。内核默认模型目录是 `/etc/ai/`（`AIKernel/core/ai_startup.c:45`），生成器不在仓内 |
 | config-no-source | 3 | 222 | `/etc/environment`（带 `AIKERNEL_*` 两行）、`/etc/sysctl.d/99-aikernel.conf`、`/etc/modules-load.d/aik-softdog.conf` | 无 |
-| user-config、user-dotfile | 3 | 930 | `/home/aiuser/.aikernel/provider.toml`（无凭据，只有供应方元数据）、`.profile`、`.bashrc` | 模板见 `agent/ai/build-rootfs.sh:360-374`；`.profile`、`.bashrc` 与发行版骨架不同，源不在仓内 |
+| user-config、user-dotfile | 3 | 930 | `/home/aiuser/.aikernel/provider.toml`（无凭据，只有供应方元数据）、`.profile`、`.bashrc` | 模板见 `（已退役入宿主档案）:360-374`；`.profile`、`.bashrc` 与发行版骨架不同，源不在仓内 |
 | doc-no-source | 1 | 4,367 | `/usr/local/share/doc/aik-tls-gateway/README.md` | 无。unit 文件指向它，内容与仓内任何文件都不同 |
 | systemd-enabled | 0 | 0 | 12 个一方单元的启用链接 | 桌面的见 `build/w76b_install_desktop.py:177-184`，其余不在仓内 |
 
@@ -315,8 +315,8 @@ dpkg 状态库里有 154 个包，154 份 `.list`，154 份 `.md5sums`（4,891 �
 
 | 路径 | 字节 | 证据 |
 |---|---:|---|
-| `/etc/profile.d/auto-fbterm.sh.superseded17` | 776 | 配方自己把它改名退役（`agent/ai/build-rootfs.sh:164-169`）；同目录下没有在用的 `auto-fbterm.sh` |
-| `/etc/resolv.conf` | 930 | 文件头写着由 systemd-resolved 管理，唯一的名字服务器是 `127.0.0.53`，而 dpkg 库里没有 systemd-resolved 这个包。它是某次 apt 操作时从构建宿主拷进来的（配方里的拷贝在 `agent/ai/build-rootfs.sh:46`，而配方自己的最终内容是 `:84` 的另一行）。带着一条构建环境的搜索域 |
+| `/etc/profile.d/auto-fbterm.sh.superseded17` | 776 | 配方自己把它改名退役（`（已退役入宿主档案）:164-169`）；同目录下没有在用的 `auto-fbterm.sh` |
+| `/etc/resolv.conf` | 930 | 文件头写着由 systemd-resolved 管理，唯一的名字服务器是 `127.0.0.53`，而 dpkg 库里没有 systemd-resolved 这个包。它是某次 apt 操作时从构建宿主拷进来的（配方里的拷贝在 `（已退役入宿主档案）:46`，而配方自己的最终内容是 `:84` 的另一行）。带着一条构建环境的搜索域 |
 | `/home/aiuser/.aikernel/history` | 226 | 演示账号的命令历史，构建期试用所留。ENG-01 已按同一标准清掉 `root/.aikernel/history` |
 | `/var/lib/ollama/.ollama/id_ed25519` | 387 | ollama 首次启动生成的身份密钥，属主 `ollama`，0600。二进制里有同名的生成串。镜像里带着它，所有装机就共用同一把密钥。内容未读 |
 | `/var/lib/ollama/.ollama/id_ed25519.pub` | 81 | 同一把密钥的公钥半边 |
@@ -330,7 +330,7 @@ dpkg 状态库里有 154 个包，154 份 `.list`，154 份 `.md5sums`（4,891 �
 | 未知项 | 缺什么证据 |
 |---|---|
 | 10 个仅 root 可列目录里的全部节点；其中未归因的 33 个普通文件共 75,376,552 字节 | 以 root 跑一遍 `build/factory_tree_inventory.py` |
-| `/root` 下有哪些一方配置、`authorized_keys` 是否随 ISO 出厂（`agent/ai/build-rootfs.sh:72-74` 会写入构建公钥） | 同上 |
+| `/root` 下有哪些一方配置、`authorized_keys` 是否随 ISO 出厂（`（已退役入宿主档案）:72-74` 会写入构建公钥） | 同上 |
 | 16 个读不了内容的文件是什么（其中 SME 配置 1 件归一方件，其余 15 件按路径与配方归类） | 同上 |
 | `/etc/ai/*.bin` 由谁生成、现在还用不用 | 内核侧确认 |
 | `xt_mark.ko` 与仓内 `.config` 哪个对 | 内核 #82 的实配（ENG-09） |
@@ -348,7 +348,7 @@ dpkg 状态库里有 154 个包，154 份 `.list`，154 份 `.md5sums`（4,891 �
 
 4. 8 件覆盖漂移以哪边为准：`tools.json` 一族 5 件（含 `tool_catalog.txt`）、`sme-seed.jsonl` 2 件、
    `/etc/motd` 1 件（版本串，属正常刷新）。归 ENG-04 的单源化。
-5. `factory/etc/aikernel/models.allow`（`agent/ai/build-rootfs.sh:179` 会安装）与
+5. `factory/etc/aikernel/models.allow`（`（已退役入宿主档案）:179` 会安装）与
    `factory/etc/apt/apt.conf.d/20auto-upgrades` 被跟踪却不在树里：有意退役还是漏装。
 6. 15 个 `.ko` 没有哈希锁定；`xt_mark.ko` 与 `.config` 矛盾。
 

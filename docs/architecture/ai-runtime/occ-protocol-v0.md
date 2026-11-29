@@ -89,7 +89,7 @@ B 原型可显式启用同用户纯文本对话。观察桥继续提供只读数
 
 ## 2. 身份、登录门与交互权限
 
-现役脚本在启动 occ 之前按 `console-gate.last` 选用户并降权，登录门成功后记录输入名，策略初始化读进程 UID。对照 `user/console/session/aik-console:93,129–156`、`agent/ai/occ/occ_tui/tui_gate.c:1199–1205`、`agent/ai/occ/occ.c:4699–4707`；以任务书 CON-11 跟踪现役差异。
+现役脚本在启动 occ 之前按 `console-gate.last` 选用户并降权，登录门成功后记录输入名，策略初始化读进程 UID。对照 `user/console/session/aik-console:93,129–156`、`user/ai-runtime/occ/occ_tui/tui_gate.c:1199–1205`、`user/ai-runtime/occ/occ.c:4699–4707`；以任务书 CON-11 跟踪现役差异。
 
 **v0 的登录发生在创建连接之前。** TTY/席位监督器向既有或后续代验组件认证，取得账户 UID/GID，校验账户仍有效，以目标身份启动前端并连接同 UID 服务。上次账号只作本席位的提示值。任何用户名变化均回到监督器完成验证及凭据切换，释放旧驱动权、销毁旧连接与短期权限后才开启新会话。用户名、档位、`interactive` 和目标 UID 均不可由请求指定。服务状态、审计 actor 和会话存储与验证成功的实际 UID 一致。TTY 与串口各自维护选中账号及登录生命周期。底层登录凭据留在可信输入面，任何登录消息不得携带密码。
 
@@ -101,17 +101,17 @@ B 原型可显式启用同用户纯文本对话。观察桥继续提供只读数
 | 无头调用方 | OS UID 仍来自对端，只在该 UID 范围内读写或发轮；无交互准许权。来自 HTTP 的会话按已验证主体分区；无法绑定 OS 主体时使用独立受限服务账户 |
 | 桌面二 | 用户级画布连接仅拥有其组件的显式授权范围，允许请求提案及读取已授权事件；展示面与可信确认连接由监督器分开 |
 
-基础策略使用 `ai_policy_mode_for_uid`（`agent/ai/policy/ai_user_policy.c:462–487`）；裁决审计参照 `agent/ai/occ/occ_tools/tools.c:3851–3909`。`/su` 只从可信本地交互端开启，当前门的验密交由监督器，成功后签发绑定 UID、连接、席位、有效期的短期策略授予，由服务记录并消耗；不改变会话属主、OS 身份或已有文件权限。注销、断线、超时、`/su 0` 立即收回。启用跨进程授予之前须验证 CON-02/03 的代验边界，否则返回 `E_UNSUPPORTED`。
+基础策略使用 `ai_policy_mode_for_uid`（`user/ai-runtime/policy/ai_user_policy.c:462–487`）；裁决审计参照 `user/ai-runtime/occ/occ_tools/tools.c:3851–3909`。`/su` 只从可信本地交互端开启，当前门的验密交由监督器，成功后签发绑定 UID、连接、席位、有效期的短期策略授予，由服务记录并消耗；不改变会话属主、OS 身份或已有文件权限。注销、断线、超时、`/su 0` 立即收回。启用跨进程授予之前须验证 CON-02/03 的代验边界，否则返回 `E_UNSUPPORTED`。
 
 交互端由可信席位监督器在启动已核定客户端时登记，登记凭据绑定连接与内核确认的进程身份，失效时间随席位。常规套接字上的 `hello`、UID 0 或声明有界面都无法获得交互权。服务端另核对验证过的交互端与待确认操作的会话、来源、席位及确认代次，不支持从 HTTP 或画布注册席位。DSK-03 验证登记交接边界前，跨进程确认入口保持关闭。
 
 ## 3. 数据与消息全表
 
-下表每项的“已有”表示有对应语义，报文编码由 DSK-03 统一补。引用简称 `occ.c` = `agent/ai/occ/occ.c`，`session.h` = `agent/ai/occ/occ_core/occ_session.h`，`loop.h` = `agent/ai/occ/occ_core/occ_loop.h`，`tui_view.c` = `agent/ai/occ/occ_tui/tui_view.c`。各结构只通过已认证连接在许可范围内可见。
+下表每项的“已有”表示有对应语义，报文编码由 DSK-03 统一补。引用简称 `occ.c` = `user/ai-runtime/occ/occ.c`，`session.h` = `user/ai-runtime/occ/occ_core/occ_session.h`，`loop.h` = `user/ai-runtime/occ/occ_core/occ_loop.h`，`tui_view.c` = `user/ai-runtime/occ/occ_tui/tui_view.c`。各结构只通过已认证连接在许可范围内可见。
 
 - `Session` = `{sid,kind,status,title,model_id,created_ms,updated_ms,cwd,tokens_total,tokens_est,rev}`；kind 为 main/child，status 为 active/running/error/interrupted/archived。旧会话 ID 保留，rev 供并发比较，按提交单调递增。
 - `Message` = `{mid,sid,role,parts,created_ms,reverted,finish?,usage?,content_ref?}`。角色 user/assistant/tool/system；parts 类型 text/reasoning/toolCall/toolResult，分别用 `text`、`text`、`{call_id,tool,args}`、`{call_id,text,rc}`。限制后可返回观测数据引用。应答引用按 UID/会话/用途校验，从左到右累积序号读取；前端遇未知 part 保留位置。会话和消息域的既有持久字段见 `session.h:74–135`，稳定外部游标和修订号由 DSK-03 补。
-- `Usage` = `{input,output,cache_read,cache_write,total,estimated}`，total=input+output，整数计数用十进制字符串，未报值为 null。计量保持 provider 原口径，context 指标单列，避免重复加缓存。对应 `agent/ai/occ/occ_core/occ_tokens.h:18–36`。
+- `Usage` = `{input,output,cache_read,cache_write,total,estimated}`，total=input+output，整数计数用十进制字符串，未报值为 null。计量保持 provider 原口径，context 指标单列，避免重复加缓存。对应 `user/ai-runtime/occ/occ_core/occ_tokens.h:18–36`。
 - `Model` = `{id,label,provider,kind,available,context_limit}`，provider/kind 只标识可展示元数据，密钥不出线路。上下文、任务、工具、诊断对象中遇独立长文本使用 `content_ref`，每次分片请求仍校验同一授权。
 - 带 rev 的变更必须给 `if_rev`；驱动方法除另列外须持有本连接的会话驱动权。列表统一 `{items,next}`，next 是不透明游标，可为 null。ID 由服务器分配，`op_id` 是每 UID、每动作域的客户端幂等标识，重发同一参数返回原结果，参数变更返回 `E_OP_CONFLICT`。
 
@@ -204,7 +204,7 @@ B 原型可显式启用同用户纯文本对话。观察桥继续提供只读数
 
 DSK-03 的首个客户端须用现有 pty 和字节差分验证：① 新会话空态与旧轮不归错 sid；② 通告、重试清屏、工具调用配对和退出原因；③ 模型向导探测完成或失败可由 setup.changed 重建，输入与秘密留席位；④ 阻塞屏、确认关闭、取消、重连和两席位不同 UID；⑤ 侧栏分页、任务面板、上下文用量和回放，处理服务重启；⑥ 中文档的候选/提交、Home/End、滚动与缩放仍归呈现端；⑦ 审计失败按原策略可见，管理员不能凭客户端显示获得工具可执行权。
 
-当前 `/ask` 由 `aikernel-api` 受理，读取 question 与 api-* session，走进程级会话锁，成功回 session/answer（`agent/ai/apic/apiask.c:1144–1228,1303–1313`）。迁移在服务侧把它接为无头客户端，保留已有 HTTP 字段和错误映射。未绑定可验证主体的 HTTP 请求不能借用宿主 root 会话。当前 Web demo 有自有聊天与存储（`agent/ai/desktop/dtchat.c:2170–2304`、`agent/ai/desktop/dtstate.c:636–705`），按 DEC-08 冻结。
+当前 `/ask` 由 `aikernel-api` 受理，读取 question 与 api-* session，走进程级会话锁，成功回 session/answer（`user/services/api/apiask.c:1144–1228,1303–1313`）。迁移在服务侧把它接为无头客户端，保留已有 HTTP 字段和错误映射。未绑定可验证主体的 HTTP 请求不能借用宿主 root 会话。当前 Web demo 有自有聊天与存储（`user/desktop/web-demo/dtchat.c:2170–2304`、`user/desktop/web-demo/dtstate.c:636–705`），按 DEC-08 冻结。
 
 ## 7. 错误码全表
 
@@ -247,7 +247,7 @@ DSK-03 的首个客户端须用现有 pty 和字节差分验证：① 新会话�
 
 `--model-setup` 调用配套 occ 的 `--desktop-model`。这是本地同 UID、继承式
 SOCK_SEQPACKET 连接，与观察和聊天通道独立。固定请求和回执见
-`agent/ai/include/desktop/occ_setup.h`。状态只包含模型标识、协议和配置存在性。
+`user/ai-runtime/include/desktop/occ_setup.h`。状态只包含模型标识、协议和配置存在性。
 配置草稿经 `TEST` 发送，密钥只留在填写期间和专用进程中。测试通过后载有测试状态
 的同一进程才接受 `APPLY`。外部编辑文件后会使旧测试结果失效，直接断开则放弃此次测试。
 

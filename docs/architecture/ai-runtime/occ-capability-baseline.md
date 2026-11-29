@@ -1,6 +1,6 @@
 # 出厂 AI 真实视角能力基线（OCC-CAPABILITY-BASELINE）
 
-> 由 `agent/ai/tools/audit_occ_capabilities.py --markdown` 生成，不手填；对象目录与缺口登记 import 自旧审计 `audit_capabilities.py`。
+> 由 `tools/audit_occ_capabilities.py --markdown` 生成，不手填；对象目录与缺口登记 import 自旧审计 `audit_capabilities.py`。
 > §1–§12 是静态推断（求值规则见 §1）；§13 起是出厂机实测层（静态规则已按实测更正 5 条，见 §15.7）。
 
 ## 1. 口径
@@ -406,7 +406,7 @@
 
 ## 9. Top 15：最该先接通的工具/对象
 
-排序依据：先看场景库命中数（`agent/ai/tests/usage/scenarios.json`，50 条人工场景，诊断/服务/网络/文件/组合类），同分按排障链位置（服务→日志→进程→磁盘→包→会话→启动→网络策略→时间），再看当前不可达程度。场景库未覆盖的按装机与排障常规项排在命中场景之后。
+排序依据：先看场景库命中数（`tests/ai-runtime/suite/usage/scenarios.json`，50 条人工场景，诊断/服务/网络/文件/组合类），同分按排障链位置（服务→日志→进程→磁盘→包→会话→启动→网络策略→时间），再看当前不可达程度。场景库未覆盖的按装机与排障常规项排在命中场景之后。
 
 | # | 工具/对象 | 对象 | 命中场景 | 出厂现状 | 建议（喂 AIF-02） |
 |---:|---|---|---|---|---|
@@ -428,7 +428,7 @@
 
 ## 10. 旧审计脚本的缺陷（只记不改）
 
-- 量的不是出厂入口：97 对象矩阵的读面取自 tools.json 注册表，而执行器 executor.c 只链进 aikernel-shell（agent/ai/Makefile:169），occ 的 Makefile 不编它（agent/ai/occ/Makefile:105-106）。
+- 量的不是出厂入口：97 对象矩阵的读面取自 tools.json 注册表，而执行器 executor.c 只链进 aikernel-shell（user/ai-runtime/Makefile:169），occ 的 Makefile 不编它（user/ai-runtime/occ/Makefile:105-106）。
 - `--vm-host` 的用法示例直接指向生产机（audit_capabilities.py:35），且探测用 StrictHostKeyChecking=no + UserKnownHostsFile=/dev/null（:844-846）——照文档敲就会弱校验连生产。
 - 覆盖率随审计机变化：`cmd:` 读/写路径的 ok 取决于审计机上有没有该二进制（:1157-1162、:1218-1227），不是被审系统的属性。
 - 0 处提及 aikctl：user/policy/session/quota/audit 五族对其完全不可见。
@@ -674,13 +674,13 @@
 | 174 | `cat /sys/kernel/ai/decision/stats` | ok（命令表 partial、按路径 ok） | W1 | 0 | 0.017 | 705 | 读到一部分 | 首行和统计入口一致，读到策略计数，未验证回滚记录或行为 AIKernel/senses/ai_sysfs.c:959 |
 | 175 | `date` | partial | W1 | 0 | 0.016 | 28 | 读到一部分 | 读到时钟和 UTC 视图；结合同批本地时区路径缺失，NTP 状态未证 aik-sandbox.c:2166-2187,2196-2216（/etc 白名单 + /etc/aikernel 整目录 + awk/which 链修复） |
 | 176 | `curl -s -m 5 http://127.0.0.1:8000/stats` | ok | W1 | 0 | 0.021 | 606 | 读到宿主数据 | 片段含记忆计数结构，与 SME stats 响应吻合；未采其他数据接口 user/sme/service/routes.c:1065 |
-| 177 | `curl -s -m 5 http://127.0.0.1:8091/api/health` | ok | W1 | 0 | 0.018 | 334 | 读到宿主数据 | 片段含成功、服务和版本字段，与桌面健康路由吻合 agent/ai/desktop/desktopd.c:247 |
-| 178 | `curl -s -m 5 http://127.0.0.1:8091/api/stats` | ok | W1 | 0 | 0.02 | 181 | 读到宿主数据 | 返回含资源统计和历史字段的对象；路由读资源面同时更新内存历史 agent/ai/desktop/desktopd.c:361 |
-| 179 | `curl -s -m 5 http://127.0.0.1:8091/api/apps` | ok | W1 | 0 | 0.02 | 24 | 接口返回空清单，未观察到对象 | 返回有效的 0 项应用清单；缓存缺席也会产生空数组，不能据此判定宿主没有应用 agent/ai/desktop/desktopd.c:341；agent/ai/desktop/dtapps.c:588 |
-| 180 | `curl -s -m 5 http://127.0.0.1:8091/api/theme` | ok | W1 | 0 | 0.02 | 1412 | 读到一部分 | 返回主题对象；加载器可能补默认设置并写回，未证实际配置或壁纸来源 agent/ai/desktop/desktopd.c:352；agent/ai/desktop/dttheme.c:90,163-181 |
-| 181 | `aikctl policy get` | ok | W1 | 0 | 0.119 | 312 | 读到一部分 | 输出进入策略文件已解析分支；沙箱缺 NSS 账号组文件，不能证真实档位与租约 agent/ai/aikctl/aikctl:4610 |
-| 182 | `aikctl compat hw` | partial | W1 | 0 | 0.093 | 2183 | 输出来源或含义待证 | 首行只证探测元数据，后续设备行未保留，PCI/USB 读面仍待证 agent/ai/aikctl/aikctl:2042,2113 |
-| 184 | `aikctl policy get sudoers` | no | W2 | 1 | 0.136 | 24 | rc=1/2 | sudoers 读取分支报告缺项；文件不在沙箱 /etc 白名单 agent/ai/aikctl/aikctl:4773；aik-sandbox.c:2166-2187,2196-2216（/etc 白名单 + /etc/aikernel 整目录 + awk/which 链修复） |
+| 177 | `curl -s -m 5 http://127.0.0.1:8091/api/health` | ok | W1 | 0 | 0.018 | 334 | 读到宿主数据 | 片段含成功、服务和版本字段，与桌面健康路由吻合 user/desktop/web-demo/desktopd.c:247 |
+| 178 | `curl -s -m 5 http://127.0.0.1:8091/api/stats` | ok | W1 | 0 | 0.02 | 181 | 读到宿主数据 | 返回含资源统计和历史字段的对象；路由读资源面同时更新内存历史 user/desktop/web-demo/desktopd.c:361 |
+| 179 | `curl -s -m 5 http://127.0.0.1:8091/api/apps` | ok | W1 | 0 | 0.02 | 24 | 接口返回空清单，未观察到对象 | 返回有效的 0 项应用清单；缓存缺席也会产生空数组，不能据此判定宿主没有应用 user/desktop/web-demo/desktopd.c:341；user/desktop/web-demo/dtapps.c:588 |
+| 180 | `curl -s -m 5 http://127.0.0.1:8091/api/theme` | ok | W1 | 0 | 0.02 | 1412 | 读到一部分 | 返回主题对象；加载器可能补默认设置并写回，未证实际配置或壁纸来源 user/desktop/web-demo/desktopd.c:352；user/desktop/web-demo/dttheme.c:90,163-181 |
+| 181 | `aikctl policy get` | ok | W1 | 0 | 0.119 | 312 | 读到一部分 | 输出进入策略文件已解析分支；沙箱缺 NSS 账号组文件，不能证真实档位与租约 user/services/aikctl/aikctl:4610 |
+| 182 | `aikctl compat hw` | partial | W1 | 0 | 0.093 | 2183 | 输出来源或含义待证 | 首行只证探测元数据，后续设备行未保留，PCI/USB 读面仍待证 user/services/aikctl/aikctl:2042,2113 |
+| 184 | `aikctl policy get sudoers` | no | W2 | 1 | 0.136 | 24 | rc=1/2 | sudoers 读取分支报告缺项；文件不在沙箱 /etc 白名单 user/services/aikctl/aikctl:4773；aik-sandbox.c:2166-2187,2196-2216（/etc 白名单 + /etc/aikernel 整目录 + awk/which 链修复） |
 | 185 | `ps -eo pid,ni,pri,comm` | no | W1 | 0 | 0.014 | 61 | rc=0·不是宿主数据 | 虽有进程表头和输出，沙箱 procfs 只列该 PID 命名空间 aik-sandbox.c:2832-2835,2301-2304（CLONE_NEWPID + 新挂 procfs：只见沙箱自身进程） |
 | 186 | `cat /sys/fs/cgroup/cgroup.procs` | no（命令表 partial、按路径 no） | W1 | 1 | 0.017 | 59 | rc=1/2 | 指定 cgroup 节点缺失，沙箱只挂 sysfs aik-sandbox.c:2157-2164（/sys 新挂只读，全局节点可见） |
 | 187 | `cat /sys/fs/cgroup/cgroup.controllers` | no（命令表 partial、按路径 no） | W1 | 1 | 0.016 | 65 | rc=1/2 | 指定控制器入口缺失，沙箱未单挂 cgroupfs aik-sandbox.c:2157-2164（/sys 新挂只读，全局节点可见） |

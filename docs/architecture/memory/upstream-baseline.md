@@ -177,7 +177,7 @@ MEM-02d 对照边界（2026-11-25，施工侧；共享件**未**改，待主会�
    先证明录制器对**旧**基线能逐字节复现现役向量（管线可信），再录新基线；
    备份旧件；更新 §5。
 4. 代码头注写明「自 <旧基线> 起在此处有意偏离，依据上游 <新基线>」。
-5. 亲跑五套：`make -C agent/ai/<模块> test`，模块 = `engine` `retrieval`
+5. 亲跑五套：`make -C user/ai-runtime/<模块> test`，模块 = `engine` `retrieval`
    `smeconfig` `space` `smehttp`。**总测试脚本 `tests/run_all.sh` 不含这五套**，
    「run_all 全绿」不代表记忆层没坏。
 6. 更新本文件与任务书对应行。

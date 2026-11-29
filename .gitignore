@@ -17,11 +17,8 @@
 #    测试可执行文件、探针、辅助工具就地构建落在 tests/ 下；
 #    源码、夹具、数据一律带扩展名（.c/.h/.py/.sh/.json/.tsv/…）。
 # ---------------------------------------------------------------------------
-/agent/ai/**/tests/test_*
 # 目录永不忽略：防止 test_xxx/ 夹具目录被上一条整目录吞掉
-!/agent/ai/**/tests/test_*/
 # 带扩展名 = 源码或夹具；其中的产物扩展名（.d/.o/.pyc）由第二、四节接管
-!/agent/ai/**/tests/test_*.*
 /user/**/tests/test_*
 !/user/**/tests/test_*/
 !/user/**/tests/test_*.*
@@ -74,9 +71,7 @@ Module.symvers
 # 四、构建目录与 Python 缓存
 # ---------------------------------------------------------------------------
 /user/ai-runtime/build/
-/agent/ai/build/
 /user/ai-runtime/build-*/
-/agent/ai/build-*/
 __pycache__/
 *.pyc
 
@@ -90,7 +85,7 @@ __pycache__/
 /user/ai-runtime/aik-compat
 /user/ai-runtime/aik-gcm
 /user/services/api/aikerneld-api
-/agent/ai/desktop/desktopd
+/user/desktop/web-demo/desktopd
 /user/sme/service/smehttp
 /user/services/event-stream/aik-pqdump
 /user/ai-runtime/context/autocondensed
@@ -106,7 +101,6 @@ __pycache__/
 #    冻结基线类生成物（tools.json、tool_catalog.txt 等）不在此列，照常入库。
 # ---------------------------------------------------------------------------
 /user/ai-runtime/executor/tools_report.txt
-/agent/ai/tools_report.txt
 /user/ai-runtime/occ/tests/orch_b2_report.txt
 
 # ---------------------------------------------------------------------------

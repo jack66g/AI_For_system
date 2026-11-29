@@ -111,7 +111,7 @@ make world     # 全部一方用户态件，见第 0 节
 只重建控制台单件时（传统口径，产物与 `make world` 同位置）：
 
 ```bash
-cd agent/ai
+cd user/ai-runtime
 make -j1          # Makefile 已设置 .NOTPARALLEL，禁止并发构建
 ```
 
@@ -128,7 +128,7 @@ make -j1          # Makefile 已设置 .NOTPARALLEL，禁止并发构建
 sudo make install
 ```
 
-`tools.json`、`tools.openai.json`、`tools-sandbox.json`、`tool_catalog.txt` 在 `agent/ai/` 下以符号链接指向 `tools/` 的生成物。常规检出请保留这些链接。Windows 检出请使用 WSL/Linux 或开启符号链接支持。
+`tools.json`、`tools.openai.json`、`tools-sandbox.json`、`tool_catalog.txt` 在 `user/ai-runtime/` 下以符号链接指向 `tools/` 的生成物。常规检出请保留这些链接。Windows 检出请使用 WSL/Linux 或开启符号链接支持。
 
 ### 可选 AI 操作台图形预览
 
@@ -300,8 +300,8 @@ make -C user/shared/storage -j1 test
 
 # 仓根单项入口
 python3 tests/ai-runtime/suite/test_api_clarify.py
-python3 user/ai-runtime/executor/audit_capabilities.py --check
-python3 user/ai-runtime/executor/audit_occ_capabilities.py --check
+python3 tools/audit_capabilities.py --check
+python3 tools/audit_occ_capabilities.py --check
 ```
 
 仓内注册表有 237 个工具、27 个通道和 20 个 desktop 工具。子智能体注册表
@@ -379,7 +379,7 @@ sudo make iso
 make world
 make -C user/desktop/native BUILD_DIR="$desktop_build_dir" all
 make -C user/ai-runtime/observation BUILD_DIR="$desktop_build_dir" all
-make -C agent/ai/desktop -j1 all test
+make -C user/desktop/web-demo -j1 all test
 python3 build/desktop_component_pkg.py "$desktop_package" --build-dir "$desktop_build_dir"
 make -C user/desktop/native BUILD_DIR="$desktop_build_dir" x11
 python3 build/desktop_component_pkg.py "$x11_package" --x11 --build-dir "$desktop_build_dir"

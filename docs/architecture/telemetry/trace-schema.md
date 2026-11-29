@@ -1,9 +1,9 @@
 # AIKernel AI 全轨迹日志（W48B）
 
 状态：W48B 交付（2026-10-12 起实施，2026-10-19 验收）
-模块：`agent/ai/trace/ai_trace.c`、`agent/ai/include/ai_trace.h`
+模块：`user/ai-runtime/trace/ai_trace.c`、`user/ai-runtime/include/ai_trace.h`
 命令：`trace stats|dump|export`（`ai` / `aikernel-shell` 内置）
-单测：`agent/ai/tests/test_trace.c`
+单测：`tests/ai-runtime/suite/test_trace.c`
 
 ## 1. 目标与边界
 

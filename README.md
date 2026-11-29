@@ -45,7 +45,7 @@ SYSTEM-ARCHITECTURE.md  系统导览（三层架构、能力面与边界）
 BUILD.md                从零构建（含 -j3 内核 / -j1 用户态的约束与原因）
 SECURITY.md             安全模型与红线
 kernel/                 内核框架、Kbuild 组件、配置、overlay 与补丁
-agent/ai/               OCC 核心、文字控制台和仍在原路径的公共运行时
+user/ai-runtime/               OCC 核心、文字控制台和仍在原路径的公共运行时
 user/ai-runtime/        上下文压缩与 OCC 观察
 user/desktop/native/    原生桌面和超级画布
 user/sme/               C 记忆服务、配置、检索、空间和客户端
@@ -76,7 +76,7 @@ make test
 ## 许可证与来源
 
 - 基础内核：[Linux 6.18.39](https://www.kernel.org/)，GPL-2.0。
-- `kernel/`、`agent/ai/`、`user/`、`factory/`、`packaging/` 和 `tests/`
+- `kernel/`、`user/ai-runtime/`、`user/`、`factory/`、`packaging/` 和 `tests/`
   为项目原创代码，延续 GPL-2.0，文件头保留 SPDX 标识。
 - 第三方 `third_party/mbedtls` 保留上游许可证与目录结构。
 

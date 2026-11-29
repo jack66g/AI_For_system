@@ -13,13 +13,29 @@ AI 运行时是会话、任务、模型和工具控制的入口。内核、系�
 | 目录 | 放置内容 |
 | --- | --- |
 | `kernel/framework/`、`kernel/linux-agent/` | Linux Kbuild 编入内核的框架和 Agent。开发配置在 `kernel/configs/`，叠加和补丁在 `kernel/overlays/` 与 `kernel/patches/`。 |
-| `user/console/` | VGA/串口会话启动、身份交互、文字 TUI。当前 `occ` 仍链接 TUI，并提供既有命令入口。 |
-| `agent/ai/occ/` | OCC 入口、会话与任务核心、模型、工具和盘上二进制锚。其他暂留在 `agent/ai/` 的共享用户态服务沿自身构建入口维护。 |
-| `user/ai-runtime/` | 上下文压缩服务与观察桥。压缩适配仍由 OCC 调用。 |
+| `user/console/` | `session/` 的 VGA/串口启动与身份脚本，`tui/` 的文字界面和 PTY 夹具。`occ` 仍链接 TUI，文字入口保持原命令与席位路径。 |
+| `user/ai-runtime/occ/` | OCC 入口、会话与任务核心、`occ_llm` 模型层、`occ_tools` 工具层、TUI 对象和单测。 |
+| `user/ai-runtime/{runtime,provider,local,cloud,config,trace,policy,shell,i18n}/` | OCC 与旧文字入口共用的运行时、模型提供方、传输、配置、追踪、策略、命令层和语言表。`shell/` 是仍随 `make world` 构建的旧执行器。 |
+| `user/ai-runtime/executor/` | 工具执行器、注册表、按域工具族、`aik-compat`/`aik-gcm` 入口和注册表 JSON。`tools.json` 的正典在 `executor/`，仓内符号链接指向它。 |
+| `user/ai-runtime/sandbox/` | 沙箱程序、QEMU 演练夹具与 guest initramfs 构建脚本。 |
+| `user/ai-runtime/context/`、`user/ai-runtime/observation/` | 自动压缩服务、钩子与协议；OCC 观察桥。压缩适配仍由 OCC 调用。 |
 | `user/desktop/native/` | 原生 AI 操作台、超级画布、图形输入和可选 X11 兼容件的构建。 |
-| `user/sme/`、`user/shared/storage/` | C 长期记忆服务及配置、引擎、检索、空间与客户端。JSON、SQLite 与其共用存储库在 `shared/storage`。 |
-| `factory/`、`packaging/` | 出厂模板和受控静态件。现役装配、ISO 与安装器归 `packaging/`。发布版本读 `build/VERSION`。 |
-| `tests/` | 按域的执行入口、测试目录清单、控制台、原生 GUI、观察、压缩与装机台架。KUnit 和若干现有编译夹具保留与模块的耦合位置，统一登记到 `tests/catalog.tsv`。 |
+| `user/desktop/web-demo/` | 旧回环 Web 桌面的前端资源、`server.py` 与 C 后端 `desktopd`。冻结状态见 DEC-08。 |
+| `user/services/event-stream/` | `aistreamd` 事件流、parquet 写入与 `aik-pqdump`。OCC 与 `aipd` 只读复用其 parquet 源码。 |
+| `user/services/aipd/` | 影子/金丝雀进程及其测试。 |
+| `user/services/api/` | `apic` C API 服务与旧 `aikernel-api` 脚本。 |
+| `user/services/tls-gateway/` | TLS 网关与复用自 Web 后端的 `dtcore`。 |
+| `user/services/aikctl/` | 用户、策略、会话、配额与审计 CLI（Python，出厂运行时件）。 |
+| `user/input-method/aikime/` | 输入法与调用契约，按条件件构建。 |
+| `user/sme/` | C 长期记忆服务及 `client/`、`config/`、`engine/`、`retrieval/`、`service/`、`space/`。 |
+| `user/shared/include/` | 用户态共享头文件，按模块分子目录。 |
+| `user/shared/storage/` | JSON、SQLite 与快照/WAL 共用存储库。 |
+| `factory/` | 出厂模板、systemd unit、静态资源和按目标路径编排的锚。不放源码。 |
+| `packaging/` | `factory/` 刷新与清单、`iso/` 双版构建、`initramfs/`、`desktop/` 组件配方。发布版本读 `build/VERSION`。 |
+| `build/` | 版本号、发布说明、第三方锁定清单、出厂溯源和现役工程工具（重编对拍、库存、组件打包、SBOM）。历史打版代次已归档。 |
+| `third_party/` | `mbedtls/`、`sqlite3/`、`linenoise/` 等上游原样源码、许可证和生成文件。 |
+| `tools/` | 树宪章门、能力审计、注册表生成器、可达性探针、mock 模型等开发工具。 |
+| `tests/` | `catalog.tsv` 域清单；`ai-runtime/suite/` 跨模块回归；`console/`、`desktop/`、`packaging/` 等域入口；`kernel/` 侧测试随 KUnit 与模块耦合位置登记。 |
 | `docs/` | 架构、台账、计划和历史索引，按文档规范维护。 |
 
 新路径使用英文小写短横线。工具链要求的 `Makefile`、`Kbuild`、`Kconfig` 和外部固定接口沿原名。组件目录按职责命名，波次、日期和试验标签写进提交、分支和证据。新依赖列出使用方、来源版本、许可证和哈希。供应商源码、测试和许可证随上游留存。
@@ -60,3 +76,23 @@ ISO、QEMU 和 NBD 由主会话在打版机串行操作。每个版本使用独�
 ## 6. L1 与宿主镜像同步
 
 源码在 L1 主仓提交。宿主 `AI_For_system/` 接收已核的 Git 历史，使用已有提交做快进锚点。同步前检查宿主已跟踪文件和分支关系，完成后逐一核对 HEAD、Git 树和工作区已跟踪文件。宿主工作区的每日台账、工程计划和制品各保留在惯例目录。ISO 传输后按本次 `SHA256SUMS` 复算。
+
+## 7. 2026-11-30 归位对照
+
+| 旧路径 | 新路径或去向 |
+| --- | --- |
+| `agent/ai/occ/` | `user/ai-runtime/occ/` |
+| `agent/ai/{runtime,provider,local,cloud,config,trace,policy,shell,sandbox,i18n}/` | `user/ai-runtime/` 同名目录 |
+| `agent/ai/tools/`（执行器与注册表） | `user/ai-runtime/executor/` |
+| `agent/ai/tools/`（门禁与审计） | `tools/` |
+| `agent/ai/include/` | `user/shared/include/` |
+| `agent/ai/third_party/`、`agent/ai/third_party_ui/linenoise/` | `third_party/` |
+| `agent/ai/aistreamd/` | `user/services/event-stream/` |
+| `agent/ai/{aipd,apic,tlsgw,aikctl}/` | `user/services/{aipd,api,tls-gateway,aikctl}/` |
+| `agent/ai/aikime/` | `user/input-method/aikime/` |
+| `agent/ai/tests/` | `tests/ai-runtime/suite/` |
+| `desktop/`、`agent/ai/desktop/` | `user/desktop/web-demo/` |
+| `agent/ai/aikd/`（退役 Python 遥测）、`agent/ai/build-rootfs.sh`、W48 说明与旧 runner | 宿主 `~/archive/repo-retired-2026-11-30/`（含 SHA256SUMS） |
+| `w6i-tools/`、`build/w17*/`、`build/w73*`、`build/w76*`、`build/w77*`、`build/w78*`、`build/deploy/`、`build/monitor/` | 宿主 `~/archive/repo-retired-2026-11-30/`（含 SHA256SUMS） |
+
+旧路径的活文档引用已在本轮改正；历史台账、历史原卷和 `docs/misc/archive/` 保留当时口径。
