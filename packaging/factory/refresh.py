@@ -22,7 +22,7 @@
         /var/log/aik-console（0750）+/var/ai/work（0755）
   P-27: aik-pqdump 新入厂（/usr/local/bin）
   ENG-14（11-25）: 二进制/脚本重装面改为清单驱动——单一清单在
-        build/factory_manifest.py；本脚本只装 installer=="refresh" 的件，
+        packaging/factory/factory_manifest.py；本脚本只装 installer=="refresh" 的件，
         每件装后断言 md5 == 后处理后的仓内件（strip 只在临时副本上做，
         不改仓内产物）。--check 为零写入核对模式；无安装器的件在
         ISO-SNAPSHOT 里逐件记 NO_RECIPE + 出厂 md5。
@@ -34,11 +34,12 @@ import shutil
 import subprocess
 import sys
 
-ROOT = os.environ.get("AIK_FACTORY_ROOT") or "/home/jack66g/w7i-rootfs"
-REPO = os.environ.get("AIK_REPO") or "/home/jack66g/aikernel-repo-alpha11"
+BUILD_HOME = os.environ.get("AIK_BUILD_HOME") or os.path.expanduser("~")
+ROOT = os.environ.get("AIK_FACTORY_ROOT") or os.path.join(BUILD_HOME, "w7i-rootfs")
 
 # ENG-14：清单/审计模块与刷新脚本同目录（build/）。
 _BUILD_DIR = os.path.dirname(os.path.abspath(__file__))
+REPO = os.environ.get("AIK_REPO") or os.path.abspath(os.path.join(_BUILD_DIR, "../.."))
 if _BUILD_DIR not in sys.path:
     sys.path.insert(0, _BUILD_DIR)
 import factory_manifest as FM  # noqa: E402
@@ -50,13 +51,14 @@ _unknown = [a for a in sys.argv[1:] if a != "--check"]
 if _unknown:
     sys.stderr.write("usage: %s [--check]\n" % os.path.basename(__file__))
     sys.exit(2)
-CFG = "/home/jack66g/aikernel-repo-alpha11/build/w17j-grub-iso.cfg"
-K2 = "/home/jack66g/linux-k2"
+CFG = os.environ.get("AIK_GRUB_CONFIG") or os.path.join(REPO, "packaging/iso/grub.cfg")
+K2 = os.environ.get("AIK_KERNEL_BUILD") or os.path.join(BUILD_HOME, "linux-k2")
 KREL = "6.18.39"
 SOFTDOG_REL = "/lib/modules/%s/kernel/drivers/watchdog/softdog.ko" % KREL
 BZ_MD5 = "7b35b41fb86f2c1c20e1fd57053e3d5e"
 SOFTDOG_MD5 = "9e50cb73434ab8ba363127682646fa63"
-NEW = open(REPO + "/build/VERSION", encoding="utf-8").read().strip()
+VERSION_FILE = os.environ.get("AIK_VERSION_FILE") or os.path.join(REPO, "build/VERSION")
+NEW = open(VERSION_FILE, encoding="utf-8").read().strip()
 RELEASE_NOTES = open(REPO + "/build/RELEASE-NOTES.txt",
                      encoding="utf-8").read().strip()
 _motd = open(ROOT + "/etc/motd", encoding="utf-8").read()
@@ -65,7 +67,7 @@ assert _m, "factory tree /etc/motd carries no version string"
 OLD = _m.group(0)
 assert re.fullmatch(r"0\.1\.0-alpha\.[0-9]+(?:\.[0-9]+)*", NEW), NEW
 print("release: %s -> %s" % (OLD, NEW))
-PROV_PUBKEY = "/home/jack66g/prov.pubkey"
+PROV_PUBKEY = os.environ.get("AIK_PROVISION_PUBKEY") or ""
 
 
 def md5(p):
@@ -123,7 +125,7 @@ assert md5(ko) == SOFTDOG_MD5, "k2 softdog.ko drifted (expect 9e50cb73)"
 print("P33 gate: bzImage+softdog same-tree #82 verified")
 
 # 1) ENG-14：清单驱动的二进制/脚本重装面（P-32：conf 键与二进制同刷）
-#    单一清单=build/factory_manifest.py；这里只装 installer=="refresh" 的件。
+#    单一清单=packaging/factory/factory_manifest.py；这里只装 installer=="refresh" 的件。
 #    每件装后立刻断言 md5 == 后处理后的仓内件；strip 只在临时副本上做，
 #    绝不改仓内产物（旧 build-rootfs.sh 的就地 strip 不再沿用）。
 ensure_dir("/usr/local/libexec/aikernel", 0o755)
@@ -426,8 +428,10 @@ for rel in ("/etc/motd", "/root/README.md"):
         open(p, "w", encoding="utf-8").write(s.replace(OLD, NEW))
         print("bump", rel)
 s = open(CFG, encoding="utf-8").read()
-if OLD in s:
-    open(CFG, "w", encoding="utf-8").write(s.replace(OLD, NEW))
+if NEW not in s:
+    updated = re.sub(r"0\.1\.0-alpha\.[0-9]+(?:\.[0-9]+)*", NEW, s)
+    assert NEW in updated, "GRUB config has no version placeholder"
+    open(CFG, "w", encoding="utf-8").write(updated)
     print("grub-iso.cfg bumped")
 
 # 11) ISO-SNAPSHOT-W82.txt 重写
@@ -474,7 +478,7 @@ with open(snap, "w", encoding="utf-8") as fh:
         "kernel=6.18.39 #82 %s (%d bytes)\n"
         "softdog.ko=%s (same-tree linux-k2 #82; vermagic \"%s\")\n"
         "refresh_commit=main@%s\n"
-        "manifest=build/factory_manifest.py entries=%d refresh=%d "
+        "manifest=packaging/factory/factory_manifest.py entries=%d refresh=%d "
         "norecipe=%d\n"
         "manifest_ledger=/etc/aikernel/FACTORY-MANIFEST.txt\n"
         "tools=%s channels=%s seed=%s\n"

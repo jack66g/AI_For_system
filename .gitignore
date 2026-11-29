@@ -114,6 +114,7 @@ __pycache__/
 *.tar.xz
 *.zip
 initramfs/
+!/packaging/initramfs/
 initrd*
 rootfs/
 

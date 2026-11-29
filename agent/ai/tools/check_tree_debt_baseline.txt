@@ -68,8 +68,6 @@ build/w17j_boot.py	3	3	0
 build/w17j_build_iso.sh	9	9	0
 build/w17j_factory_refresh.py	5	5	0
 build/w17n_boot.py	3	3	0
-build/w17n_build_iso.sh	9	9	0
-build/w17n_factory_refresh.py	5	5	0
 build/w73-build-iso.sh	7	7	0
 build/w73_clean_factory_junk.py	2	2	0
 build/w73_factory_refresh.py	7	7	0
@@ -87,7 +85,6 @@ factory/etc/nftables.conf	1	0	1
 factory/usr/local/share/aikernel/tools.json	3	0	3
 factory/usr/local/share/aikernel/tools.openai.json	3	0	3
 patches/SERIES.md	1	1	0
-w6i-tools/build-initramfs.sh	3	3	0
 w6i-tools/build-iso.sh	24	24	0
 w6i-tools/export-rootfs.sh	3	3	0
 w6i-tools/w6i-final-driver.sh	3	3	0

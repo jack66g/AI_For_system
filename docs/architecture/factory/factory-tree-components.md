@@ -28,7 +28,7 @@
 |---|---|---|
 | a | 路径在 `/var/lib/dpkg/` 下 | 2 / dpkg 数据库 |
 | b | 命中规则表（`RULES`，每条带类别、生成者、配方 `文件:行号`、证据备注） | 规则的类别 |
-| c | 路径在 `build/factory_manifest.py` 的清单里 | 4 / manifest |
+| c | 路径在 `packaging/factory/factory_manifest.py` 的清单里 | 4 / manifest |
 | d | 路径在仓内被 `factory/` 跟踪 | 4 / repo-overlay（逐件标 SAME 或 DRIFT） |
 | e | 路径被 dpkg 的 `.list` 或 `.conffiles` 登记 | 2 / dpkg-registered（逐件标 PRISTINE 或 MODIFIED） |
 | f | 内容与仓内某个被跟踪 blob 相同 | 4 / repo-content |
@@ -63,7 +63,7 @@ d 排在 e 之前是有意的：发行版的 conffile 被项目改写后在 `fac
 
 | 仅 root 可列的目录 | 权限 / 属主 | 预计内容所属 |
 |---|---|---|
-| `/root` | 0700 root | 一方配置（`agent/ai/build-rootfs.sh:72-74`、`:120-141`、`:334-375`，`build/w17n_factory_refresh.py:190-212`）与 `factory/root/.fbtermrc`，4 与 7 |
+| `/root` | 0700 root | 一方配置（`agent/ai/build-rootfs.sh:72-74`、`:120-141`、`:334-375`，`packaging/factory/refresh.py:190-212`）与 `factory/root/.fbtermrc`，4 与 7 |
 | `/etc/ssl/private` | 0700 root | 证书包的私有目录，2 |
 | `/var/cache/ldconfig` | 0700 root | ldconfig 辅助缓存，2 |
 | `/lost+found` | 0700 root | 文件系统自建，5 |
@@ -71,7 +71,7 @@ d 排在 e 之前是有意的：发行版的 conffile 被项目改写后在 `fac
 | `/var/cache/private`、`/var/lib/private` | 0700 root | systemd 运行时私有目录，5 |
 | `/var/lib/aikdesktop` | 0700 aikdesk | desktopd 的状态目录（`build/w76b_install_desktop.py:172-175`），5 |
 | `/var/lib/apt/lists/partial` | 0700 systemd-network | apt 状态，5 |
-| `/var/log/aik-console` | 0750 root | aik-console 日志目录（`build/w17n_factory_refresh.py:157`），5 |
+| `/var/log/aik-console` | 0750 root | aik-console 日志目录（`packaging/factory/refresh.py:157`），5 |
 
 与上一棒记录的对账（上一棒的表在 `<上一棒证据目录>/component-inventory.tsv`）：
 
@@ -159,7 +159,7 @@ d 排在 e 之前是有意的：发行版的 conffile 被项目改写后在 `fac
   `w6i-tools/build-iso.sh:10-17` 把这棵树定为唯一权威树。
 - 此后各波次往树里增量添件，例如 G 波带入模块树（`w6i-tools/build-iso.sh:80-85`），`auto-fbterm.sh`
   被改名退役（`agent/ai/build-rootfs.sh:164-169`）。各件的进厂日期本棒没有逐一取证。
-- 之后每一版都用当版的刷新脚本在树上就地重装。现役的是 `build/w17n_factory_refresh.py`，
+- 之后每一版都用当版的刷新脚本在树上就地重装。现役的是 `packaging/factory/refresh.py`，
   它的卫生前置门（`:108-116`）只断言几处残留不在，不做清理；打 ISO 脚本同样只断言不清理。
 
 所以「从干净环境按树内配方可重建出厂树」目前不成立：基座的真实生成步骤不在仓内
@@ -177,7 +177,7 @@ d 排在 e 之前是有意的：发行版的 conffile 被项目改写后在 `fac
 | `factory/` 跟踪的 97 个路径 | 可见 93：同字节 36（含 3 个覆盖到 conffile 的件）、漂移 8、清单收走 10、按规则归第三方的 39；树里缺失 4 |
 | 漂移的 8 件 | `etc/aikernel/sme-seed.jsonl`、`etc/aikernel/tools.json`、`etc/motd`、`usr/local/share/aikernel/` 下 5 件（合计 1,534,621 字节）。与任务书「已漂移 8 个」一致 |
 | 树里缺失的 4 件 | `factory/README.md`（仓内文档，本就不装）、`factory/etc/aikernel/models.allow`、`factory/etc/apt/apt.conf.d/20auto-upgrades`、`factory/root/.fbtermrc`（在 `/root` 下，是否在位未知） |
-| dpkg 登记路径 6,476 个 | 树内缺失 1,984：man 页 1,961（`build/w17n_factory_refresh.py:396-397` 明确断言 man 页已删）、libstdc++ 的 Python 辅助文件等 22、`/var/log/apt` 1 |
+| dpkg 登记路径 6,476 个 | 树内缺失 1,984：man 页 1,961（`packaging/factory/refresh.py:396-397` 明确断言 man 页已删）、libstdc++ 的 Python 辅助文件等 22、`/var/log/apt` 1 |
 | 悬垂链接 | 79。指向已删除文件的 73：coreutils 各语言 `LC_TIME` 的 43、`/etc/alternatives/` 下的 26、`/usr/share/doc/openssl/changelog.gz`、`/etc/localtime`、`/etc/modules-load.d/modules.conf`、`sitecustomize.py` 各 1。指向 procfs 或 `/run` 的 6（未运行的树里属正常） |
 | 规则与 dpkg 登记件重叠 | 0 |
 | SSH 主机密钥 | 树内没有（`/etc/ssh` 只有配置文件）。`w6i-tools/export-rootfs.sh:36` 导出时会删 |
@@ -192,10 +192,10 @@ d 排在 e 之前是有意的：发行版的 conffile 被项目改写后在 `fac
   3 个 AI sample）加 13 个索引与清单文件。`/boot` 是空目录，没有 `/usr/lib/firmware`。
 - 证据：16 个 `.ko` 的 vermagic 都是 `6.18.39 SMP preempt mod_unload`；树内快照记着内核
   `6.18.39 #82` 与 `softdog.ko` 的 md5。`.ko` 没有 srcversion，仅凭树内证据无法证明它们与 #82 的 bzImage 同树。
-- 配方：**只有 `softdog.ko` 有**（`build/w17n_factory_refresh.py:241-278`，源在仓外的内核树）。其余 15 个 `.ko`
+- 配方：**只有 `softdog.ko` 有**（`packaging/factory/refresh.py:241-278`，源在仓外的内核树）。其余 15 个 `.ko`
   既没有配方也没有哈希锁定。仓内 `.config` 把其中 15 个配成 `=m`，但 `xt_mark.ko` 与 `.config:1323`
   （`CONFIG_NETFILTER_XT_TARGET_MARK` not set）矛盾。
-- 结论：只能靠锁定制品，而现有锁定只覆盖 `softdog.ko` 一件的 md5（`build/w17n_build_iso.sh:110`）。重建内核属 ENG-09。
+- 结论：只能靠锁定制品，而现有锁定只覆盖 `softdog.ko` 一件的 md5（`packaging/iso/build.sh:110`）。重建内核属 ENG-09。
 
 ### 5.2 第 2 类：发行版基座
 
@@ -218,7 +218,7 @@ dpkg 状态库里有 154 个包，154 份 `.list`，154 份 `.md5sums`（4,891 �
 | postinst-skeleton | 4 | 4,195 | 0 | `/etc/nsswitch.conf`（`libc-bin.postinst:43`）、`/etc/networks` 与 `/etc/profile`（`base-files.postinst:53`、`:52`）、`/etc/adduser.conf`（`adduser.postinst:5`）。4 件都与包内骨架同字节 |
 | postinst-template | 2 | 1,122 | 0 | `/etc/hosts.allow`、`hosts.deny`：`libwrap0.postinst:3` 起用内嵌文本写出 |
 | ucf | 3 | 3,469 | 0 | `sbin/ucf:169` |
-| ldconfig | 1 | 8,861 | 0 | `/etc/ld.so.cache`：`libc-bin.postinst:53`；每次刷新由 `build/w17n_factory_refresh.py:233` 重生成 |
+| ldconfig | 1 | 8,861 | 0 | `/etc/ld.so.cache`：`libc-bin.postinst:53`；每次刷新由 `packaging/factory/refresh.py:233` 重生成 |
 | deb-systemd-helper | 22 | 738 | 0 | `usr/bin/deb-systemd-helper:94` |
 | apt-sources | 1 | 303 | 0 | `/etc/apt/sources.list`：基座搭建步骤写的，指向一个公网镜像站 |
 | install-info | 1 | 771 | 0 | `/usr/share/info/dir`：`base-files.postinst:94` |
@@ -232,7 +232,7 @@ dpkg 状态库里有 154 个包，154 份 `.list`，154 份 `.md5sums`（4,891 �
 - 配方：**没有逐件配方，也不需要**。它们是 `agent/ai/build-rootfs.sh:38`（debootstrap）与 `:54-56`（apt 安装）
   触发的维护脚本的副产物，从零建基座时会自动重新出现。
 - 账号库里混着项目加的账号：`aiuser`（uid 1000）、`ollama`（999，`agent/ai/build-rootfs.sh:325`）、
-  `aikdesk`（998，`build/w76b_install_desktop.py:76-98`）、组 `aik-gate`（gid 942，`build/w17n_factory_refresh.py:165-171`）。
+  `aikdesk`（998，`build/w76b_install_desktop.py:76-98`）、组 `aik-gate`（gid 942，`packaging/factory/refresh.py:165-171`）。
   `aiuser` 的创建步骤不在仓内，去留仍待用户一句话（ENG-01）。
 - 16 个读不了内容的文件里有 10 个属于这一类（`shadow` 系 4 件、`opasswd`、`.pwd.lock`、debconf 的 passwords.dat、
   dpkg 的 3 个锁文件）。**root 密码是否锁定无法核实**。
@@ -246,7 +246,7 @@ dpkg 状态库里有 154 个包，154 份 `.list`，154 份 `.md5sums`（4,891 �
 | Python 运行时 | 1,104 | 26,207,278 | 3 | 二进制串 `3.10.12`、`[GCC 11.4.0]` | Ubuntu 22.04 的 python3.10 包，**不在 dpkg 库** | 无。仓内只有性能台架的注入命令 `AIKernel/test/perf/k9_perf.py:51-53`，注释写明「不动 factory 装机面」 | 有：`/usr/lib/python3.10/LICENSE.txt` 随标准库出厂 |
 | rime 数据 | 18 | 20,165,260 | 0 | luna-pinyin、essay 与预编译字典 | 仓外目录 | `build/p55_factory_stage.sh:46-48` | 只有来源说明 `SOURCE-NOTES.txt` |
 | Noto Sans Mono CJK SC | 1 | 16,393,784 | 0 | 字体名表：Version 2.004，许可字段写明 SIL OFL 1.1 | 手工拷入 | 无。只被 `factory/etc/fonts/fonts.conf:6`、`:9` 引用 | 未见 |
-| qemu-user-static | 2 | 10,020,416 | 0 | 二进制串 `6.2.0 (Debian 1:6.2+dfsg-2ubuntu6.31)`；与构建宿主同名包的文件逐字节相同 | 构建宿主的 `/usr/bin/` | `build/w17e_factory_refresh.py:70-79`；`build/w17n_build_iso.sh:55` 断言在位 | 未见 |
+| qemu-user-static | 2 | 10,020,416 | 0 | 二进制串 `6.2.0 (Debian 1:6.2+dfsg-2ubuntu6.31)`；与构建宿主同名包的文件逐字节相同 | 构建宿主的 `/usr/bin/` | `build/w17e_factory_refresh.py:70-79`；`packaging/iso/build.sh:55` 断言在位 | 未见 |
 | 文泉驿微米黑 | 6 | 5,237,421 | 1 | changelog `fonts-wqy-microhei 0.2.0-beta-3.1` | 发行版包解包 | 只有注释 `w6i-tools/build-iso.sh:47-49` | 有 |
 | busybox | 1 | 2,193,272 | 109 | 二进制串 `BusyBox v1.30.1 (Ubuntu 1:1.30.1-7ubuntu3.1)` | 仓内跟踪的二进制 `factory/usr/local/bin/busybox` | 无 | 未见 |
 | smartmontools | 2 | 1,073,738 | 0 | 二进制串 `7.2 2020-12-30 r5155`，构建标志是 Ubuntu 包的 | 发行版包的二进制 | 无 | 未见 |
@@ -275,12 +275,12 @@ dpkg 状态库里有 154 个包，154 份 `.list`，154 份 `.md5sums`（4,891 �
 
 | 子类 | 件 | 字节 | 来源证据 | 配方 |
 |---|---:|---:|---|---|
-| manifest（清单内） | 28 | 16,117,686 | `build/factory_manifest.py` | 清单模块，26 件从仓装、2 件 NO_RECIPE |
+| manifest（清单内） | 28 | 16,117,686 | `packaging/factory/factory_manifest.py` | 清单模块，26 件从仓装、2 件 NO_RECIPE |
 | repo-content：桌面包 | 67 | 17,657,526 | 与仓内 `desktop/` 下同路径文件逐字节相同 | `build/w76b_install_desktop.py:163`（copytree） |
 | repo-content：`t9d_factory_gate.sh` | 1 | 4,927 | 与 `agent/ai/occ/tests/t9d_factory_gate.sh` 逐字节相同 | 无在树安装器；不在清单内 |
 | repo-overlay（`factory/` 覆盖） | 44 | 1,564,851 | 36 件与仓内 blob 同字节、8 件漂移 | 各刷新步骤的 `install_file`；无逐件声明 |
 | desktopd | 1 | 695,120 | 清单外 | `agent/ai/desktop/Makefile:59-60`，`build/w76b_install_desktop.py:163`；不在 `make world` 的 17 件里 |
-| refresh-metadata | 3 | 22,576 | `FACTORY-MANIFEST.txt`、`ISO-SNAPSHOT-W82.txt`、`ISO-SNAPSHOT-K17.txt` | `build/w17n_factory_refresh.py:469-505` |
+| refresh-metadata | 3 | 22,576 | `FACTORY-MANIFEST.txt`、`ISO-SNAPSHOT-W82.txt`、`ISO-SNAPSHOT-K17.txt` | `packaging/factory/refresh.py:469-505` |
 | sme-config | 1 | 12,059 | `/opt/sme/data/sme.config.json`，内容读不了 | `agent/ai/build-rootfs.sh:219-223`（源在仓外） |
 | base-recipe-output | 5 | 348 | `/etc/hostname`、`hosts`、`fstab`、两个 autologin drop-in | `agent/ai/build-rootfs.sh:88`、`:89-93`、`:96`、`:101-110`；`fstab` 比配方多一行 swap |
 | model-blob | 3 | 1,816 | `/etc/ai/*.bin`，`AIKWMDL1` 容器格式 | 无。内核默认模型目录是 `/etc/ai/`（`AIKernel/core/ai_startup.c:45`），生成器不在仓内 |

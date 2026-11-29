@@ -1,9 +1,9 @@
 # 出厂「即所编」对账（ENG-14）
 
 本文件说明出厂树的**一方件清单模型**、**比较口径**与**复现步骤**，并登记
-已知欠账。程序的单一清单在 `build/factory_manifest.py`（下称"清单模块"），
-刷新脚本 `build/w17n_factory_refresh.py` 与打 ISO 脚本
-`build/w17n_build_iso.sh` 都只读它，不再各自维护文件列表。
+已知欠账。程序的单一清单在 `packaging/factory/factory_manifest.py`（下称"清单模块"），
+刷新脚本 `packaging/factory/refresh.py` 与打 ISO 脚本
+`packaging/iso/build.sh` 都只读它，不再各自维护文件列表。
 
 ## 1. 清单模型
 
@@ -49,7 +49,7 @@
 
 ## 3. 安装器与刷新流程
 
-`build/w17n_factory_refresh.py` 的二进制/脚本重装面已改为清单驱动：
+`packaging/factory/refresh.py` 的二进制/脚本重装面已改为清单驱动：
 
 1. 只装 `installer=="refresh"` 的件；
 2. 装前要求仓内产物存在，缺失即停并打印对应 `recipe`（不在刷新脚本里
@@ -61,7 +61,7 @@
    改为 `refresh_commit=` + 清单计数 + `norecipe=` 逐件行。
 
 `--check` 是零写入模式：只按清单核对出厂树与仓内件，DRIFT/MISSING 退出
-非零。打 ISO 时 `build/w17n_build_iso.sh` 在打包前调用
+非零。打 ISO 时 `packaging/iso/build.sh` 在打包前调用
 `factory_manifest.py --audit`，有漂移/缺件即中止。
 
 ## 4. 复现步骤（主会话在打 ISO 时执行）
@@ -76,11 +76,11 @@
    - `make -C agent/ai/tlsgw -j1 all`
    - `make -C agent/ai/autocondense -j1 all`
    - `make -C agent/ai/aikime`（依赖 `~/p55-poc` 的 librime）
-2. 只读核对：`python3 build/factory_manifest.py --audit`
+2. 只读核对：`python3 packaging/factory/factory_manifest.py --audit`
    （默认 `<出厂树>` = `$AIK_FACTORY_ROOT` 或 `~/w7i-rootfs`）。
-3. 装：`sudo python3 build/w17n_factory_refresh.py`（写完再跑一次
+3. 装：`sudo python3 packaging/factory/refresh.py`（写完再跑一次
    `--audit` 应全 MATCH；NO_RECIPE 件不计红）。
-4. `python3 build/factory_manifest.py --check-installed`：受管目录里出现
+4. `python3 packaging/factory/factory_manifest.py --check-installed`：受管目录里出现
    清单外的一方件必须报红；第三方/基座件只走显式白名单（理由在代码里）。
 
 ## 5. 实测事实（2026-11-25，L1；数字均为实跑）

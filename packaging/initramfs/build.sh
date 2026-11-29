@@ -7,10 +7,12 @@
 #     + efibootmgr(grub-install x86_64-efi 内部依赖), 支持安装器双跑
 #     i386-pc/x86_64-efi
 set -e
-W=/home/jack66g/w6i-initramfs
-IMG=/home/jack66g/w6i-initrd.img
+SOURCE_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+BUILD_HOME=${AIK_BUILD_HOME:-$HOME}
+IMG=${AIK_INITRD:-$BUILD_HOME/w6i-initrd.img}
+W=$(mktemp -d)
+trap 'rm -rf -- "$W"' EXIT
 
-rm -rf "$W"
 mkdir -p "$W/bin" "$W/sbin" "$W/lib" "$W/usr/lib/grub" "$W/proc" "$W/sys" "$W/dev" "$W/media" "$W/mnt" "$W/tmp" "$W/etc" "$W/run"
 
 # busybox + 全 applet 软链(跳过 busybox 自身, 防 ln 自引用报错)
@@ -56,7 +58,7 @@ cp -a /usr/lib/grub/i386-pc "$W/usr/lib/grub/"
 cp -a /usr/lib/grub/x86_64-efi "$W/usr/lib/grub/"
 
 # init 脚本
-cp /home/jack66g/w6i-tools/init "$W/init"
+cp "$SOURCE_DIR/init" "$W/init"
 chmod +x "$W/init"
 
 # 预置设备节点(devtmpfs 兜底)

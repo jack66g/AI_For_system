@@ -13,7 +13,7 @@
 | `make world` | 构建全部一方用户态件（依赖序串行，任一步失败即停） | 见下方「前置条件」 |
 | `make test` | 聚合以下门禁并给统一汇总：`agent/ai/tests/run_all.sh` + 六套记忆门禁（engine / retrieval / smeconfig / space / smehttp / store）+ 出厂能力审计 `audit_occ_capabilities.py --check`；任一项红即退出非零并逐项列名 | 先跑过 `make world`（部分门要用仓内构建件） |
 | `make check` | 轻量门（不构建）：树宪章 `check_tree.sh` + 出厂能力审计 | 无 |
-| `make iso` | 打版出 ISO：先做 root / `build/VERSION` / 出厂树可写 前置检查，通过后依次跑 `build/w17n_factory_refresh.py`、`build/w17n_build_iso.sh` | **只在打版机以 root 跑**，且先跑过 `make world` |
+| `make iso` | 打版出 ISO：先做 root / `build/VERSION` / 出厂树可写 前置检查，通过后依次跑 `packaging/factory/refresh.py`、`packaging/iso/build.sh` | **只在打版机以 root 跑**，且先跑过 `make world` |
 | `make clean` | 只清构建产物（复用各子目录 clean；不删仓内跟踪的同源锚二进制，不碰出厂树） | 无 |
 
 ```bash
@@ -335,14 +335,14 @@ make check
 sudo make iso
 ```
 
-由主会话在打版机串行打包。顶层入口依次调用 `build/w17n_factory_refresh.py`
-和 `build/w17n_build_iso.sh`，需要该机已有的出厂树、冻结内核与 initrd。
+由主会话在打版机串行打包。顶层入口依次调用 `packaging/factory/refresh.py`
+和 `packaging/iso/build.sh`，需要该机已有的出厂树、冻结内核与 initrd。
 版本号从 `build/VERSION` 读取，版本说明在 `build/RELEASE-NOTES.txt`。
 
-- `build/factory_manifest.py` 维护一方件出厂清单。刷新按清单装 26 项并核 MD5，
+- `packaging/factory/factory_manifest.py` 维护一方件出厂清单。刷新按清单装 26 项并核 MD5，
   2 项保留为 `NO_RECIPE`。打包前 `--audit` 拒绝漂移和缺件，`--check-installed`
   报告非白名单的清单外一方件。[出厂对账说明](build/FACTORY-PROVENANCE.md)
-- `build/w17o_boot.py` 验证真实首启、root 电池、管理员二次开机和存量机。台架结论随
+- `tests/packaging/boot_acceptance.py` 验证真实首启、root 电池、管理员二次开机和存量机。台架结论随
   具体镜像登记，17.11.1 的台架通过记录与 142 的部分通过记录分别见 [README.md](README.md)。
 - `build/w7_userland_pkg.sh` 是用户态散件升级包入口。升级器校验 SHA-256、备份现值并支持回滚。
 

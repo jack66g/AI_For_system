@@ -85,7 +85,7 @@
   - ISO 名固定 `AIKernel-0.1.0-alpha-x86_64.iso`（不含波次号），**出 ISO 后先记
     md5 再挪动**（发布记录以 md5 为准）；
   - factory tar 与 grub 模板必须同波配套（lsm=ai、ai.enabled=1 在
-    w6i-tools/init:270,274 的装机模板里，不要手工只改一边）；
+    packaging/initramfs/init:270,274 的装机模板里，不要手工只改一边）；
   - `w7i-build-iso.sh` 会先 `rm -rf` ISO 临时目录，不要把别的东西放进
     `/home/jack66g/w6i-isodir`。
 - **验证**：脚本打印 `ISO_BUILT` + md5；装机冒烟（qemu install/diskboot）见仓库

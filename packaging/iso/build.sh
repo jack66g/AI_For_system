@@ -2,16 +2,28 @@
 # W17N: build ISO（sudo 于 L1）——版本号单点=build/VERSION
 # soft 出厂。内核沿用 #82（bzImage 7b35b41f…；softdog.ko 同树 9e50cb73…）
 set -e
-BZ=/home/jack66g/linux-k2/arch/x86/boot/bzImage
-KO=/home/jack66g/linux-k2/drivers/watchdog/softdog.ko
-REPO=/home/jack66g/aikernel-repo-alpha11
-VERSION=$(cat "$REPO/build/VERSION")
-[ -n "$VERSION" ] || { echo "build/VERSION empty"; exit 1; }
-ISODIR=/home/jack66g/w17-isodir
-ISO=/home/jack66g/AIKernel-${VERSION}-x86_64.iso
-TAR=/home/jack66g/w17-rootfs-factory.tar
-CFG=/home/jack66g/aikernel-repo-alpha11/build/w17j-grub-iso.cfg
-INITRD=/home/jack66g/w6i-initrd.img
+REPO=${AIK_REPO:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)}
+BUILD_HOME=${AIK_BUILD_HOME:-$HOME}
+KERNEL_BUILD=${AIK_KERNEL_BUILD:-$BUILD_HOME/linux-k2}
+BZ="$KERNEL_BUILD/arch/x86/boot/bzImage"
+KO="$KERNEL_BUILD/drivers/watchdog/softdog.ko"
+VERSION_FILE=${AIK_VERSION_FILE:-$REPO/build/VERSION}
+VERSION=$(cat "$VERSION_FILE")
+[[ "$VERSION" =~ ^0\.1\.0-alpha\.[0-9]+(\.[0-9]+)*$ ]] || {
+    echo "invalid version in $VERSION_FILE" >&2; exit 1;
+}
+FROOT=${AIK_FACTORY_ROOT:-$BUILD_HOME/w7i-rootfs}
+CFG=${AIK_GRUB_CONFIG:-$REPO/packaging/iso/grub.cfg}
+INITRD=${AIK_INITRD:-$BUILD_HOME/w6i-initrd.img}
+ISO=${AIK_ISO_OUTPUT:-$BUILD_HOME/AIKernel-${VERSION}-x86_64.iso}
+if [ -e "$ISO" ] || [ -L "$ISO" ]; then
+    echo "ISO already exists: $ISO" >&2
+    exit 1
+fi
+work=$(mktemp -d "$(dirname -- "$ISO")/.aikernel-iso.XXXXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+ISODIR="$work/image"
+TAR="$ISODIR/rootfs-factory.tar"
 
 tmd5() { tar -xOf "$TAR" "$1" | md5sum | cut -d" " -f1; }
 
@@ -27,14 +39,13 @@ grep -q "$VERSION" "$CFG" || { echo "grub cfg not at $VERSION"; exit 1; }
 echo "== ENG-14 factory manifest audit =="
 # 出厂树每一件（清单内）必须等于仓内构建件（strip 后处理一致）；
 # 漂移/缺件即停。NO_RECIPE 件只记账不判红（见 build/FACTORY-PROVENANCE.md）。
-FROOT=~jack66g/w7i-rootfs
-python3 "$REPO/build/factory_manifest.py" --audit --repo "$REPO" \
+python3 "$REPO/packaging/factory/factory_manifest.py" --audit --repo "$REPO" \
     --root "$FROOT" || {
     echo "ENG-14: factory tree != repo build (see table above)"; exit 1; }
 
 echo "== factory tar =="
-rm -f "$TAR"
-tar -C /home/jack66g/w7i-rootfs -cf "$TAR" .
+mkdir -p "$ISODIR"
+tar -C "$FROOT" -cf "$TAR" .
 chmod 644 "$TAR"; sync
 tar -xOf "$TAR" ./etc/motd | grep -q "$VERSION" || { echo "motd not $VERSION"; exit 1; }
 # ENG-14: aik-sandbox 现由 Makefile 产物 agent/ai/aik-sandbox 供给；旧
@@ -284,16 +295,19 @@ fi
 echo "conf-keyset-ok"
 
 echo "== ISO tree =="
-rm -rf "$ISODIR"
 mkdir -p "$ISODIR/boot/grub"
 cp "$BZ" "$ISODIR/boot/bzImage"
 cp "$INITRD" "$ISODIR/boot/initrd.img"
-cp "$TAR" "$ISODIR/rootfs-factory.tar"
 cp "$CFG" "$ISODIR/boot/grub/grub.cfg"
 md5sum "$ISODIR/boot/bzImage" "$ISODIR/boot/initrd.img" \
        "$ISODIR/rootfs-factory.tar" "$ISODIR/boot/grub/grub.cfg"
 
 echo "== grub-mkrescue =="
-grub-mkrescue -o "$ISO" "$ISODIR" 2>&1 | tail -3
+if ! grub-mkrescue -o "$work/result.iso" "$ISODIR" > "$work/grub.log" 2>&1; then
+    cat "$work/grub.log" >&2
+    exit 1
+fi
+tail -3 "$work/grub.log"
+ln -- "$work/result.iso" "$ISO"
 ls -la "$ISO"; md5sum "$ISO"; stat -c%s "$ISO"
 echo "ISO_BUILT $VERSION"

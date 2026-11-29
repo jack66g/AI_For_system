@@ -6,7 +6,7 @@
 #                给统一汇总；任一项红即退出非零并逐项列出失败名
 #   make check   轻量门（不构建）：树宪章 check_tree + 出厂能力审计
 #   make iso     打版出 ISO：root + build/VERSION + 出厂树可写 前置检查通过后，
-#                依次跑 build/w17n_factory_refresh.py、build/w17n_build_iso.sh
+#                依次跑 packaging/factory/refresh.py、packaging/iso/build.sh
 #   make clean   只清构建产物（复用各子目录 clean；不删仓内跟踪的同源锚二进制，
 #                不碰出厂树）
 #
@@ -25,8 +25,8 @@ AGENT_AI := agent/ai
 # ---- make iso 的输入（全部可用环境变量/命令行覆盖）----------------------
 VERSION_FILE   ?= build/VERSION
 FACTORY_ROOT   ?= $(HOME)/w7i-rootfs
-REFRESH_SCRIPT ?= build/w17n_factory_refresh.py
-ISO_SCRIPT     ?= build/w17n_build_iso.sh
+REFRESH_SCRIPT ?= packaging/factory/refresh.py
+ISO_SCRIPT     ?= packaging/iso/build.sh
 
 # ---- aik-ime 的条件依赖：librime 静态库在位才建（不在位明示 SKIP）------
 AIK_IME_RIME_LIB ?= $(HOME)/p55-poc/librime/build/lib/librime.a
@@ -161,8 +161,8 @@ check:
 #   前置检查全部通过才会往下走；任一不满足即打印指引并非零退出，不做半途写入。
 # ===========================================================================
 iso: iso-precheck
-	python3 $(REFRESH_SCRIPT)
-	bash $(ISO_SCRIPT)
+	AIK_REPO="$(CURDIR)" AIK_VERSION_FILE="$(abspath $(VERSION_FILE))" AIK_FACTORY_ROOT="$(abspath $(FACTORY_ROOT))" python3 "$(REFRESH_SCRIPT)"
+	AIK_REPO="$(CURDIR)" AIK_VERSION_FILE="$(abspath $(VERSION_FILE))" AIK_FACTORY_ROOT="$(abspath $(FACTORY_ROOT))" bash "$(ISO_SCRIPT)"
 
 iso-precheck:
 	@set -e; \

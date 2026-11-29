@@ -42,9 +42,10 @@ WRK = L1 + "/k2/k3"                  # sudo 只用于其中的 qemu-nbd 等步�
 sys.path.insert(0, WRK)
 from k3_run import Serial, wait_after, cleanup_qemu  # noqa: E402
 
-VERSION = open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                            "VERSION"), encoding="utf-8").read().strip()
-ISO = L1 + "/AIKernel-%s-x86_64.iso" % VERSION
+REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
+VERSION = open(os.environ.get("AIK_VERSION_FILE") or os.path.join(REPO, "build/VERSION"),
+               encoding="utf-8").read().strip()
+ISO = os.environ.get("AIK_ISO_INPUT") or L1 + "/AIKernel-%s-x86_64.iso" % VERSION
 EVD = L1 + "/k10-evidence"
 DISK = "/tmp/w17o-target.qcow2"
 MON = WRK + "/w17o-mon.sock"
