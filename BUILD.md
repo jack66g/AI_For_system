@@ -377,6 +377,7 @@ sudo make iso
 make world
 make -C user/desktop/native BUILD_DIR="$desktop_build_dir" all
 make -C user/ai-runtime/observation BUILD_DIR="$desktop_build_dir" all
+make -C agent/ai/desktop -j1 all test
 python3 build/desktop_component_pkg.py "$desktop_package" --build-dir "$desktop_build_dir"
 make -C user/desktop/native BUILD_DIR="$desktop_build_dir" x11
 python3 build/desktop_component_pkg.py "$x11_package" --x11 --build-dir "$desktop_build_dir"
