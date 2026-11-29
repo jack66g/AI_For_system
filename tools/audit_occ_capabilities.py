@@ -82,7 +82,7 @@ if HERE not in sys.path:
 import audit_capabilities as OLD      # noqa: E402  97 对象/36 缺口目录只此一份
 
 SCHEMA = "aik-occ-audit/1"
-BASELINE_REL = os.path.join("docs", "OCC-CAPABILITY-BASELINE.json")
+BASELINE_REL = os.path.join("docs", "architecture", "ai-runtime", "occ-capability-baseline.json")
 
 SB = "aik-sandbox.c"
 TC = "tools.c"
@@ -768,7 +768,7 @@ WRITE_MAP = {
 
 # ---------------------------------------------------------------------------
 # Top 15：最该先接通的工具/对象。排序依据 = 场景库命中数优先
-# （agent/ai/tests/usage/scenarios.json，50 条人工场景），其下按排障链位置
+# （tests/ai-runtime/suite/usage/scenarios.json，50 条人工场景），其下按排障链位置
 # （服务→日志→进程→磁盘→包→会话→启动→网络策略→时间）与当前不可达程度。
 # ---------------------------------------------------------------------------
 TOP15 = [
@@ -866,12 +866,12 @@ P_TC = "user/ai-runtime/occ/occ_tools/tools.c"
 P_TH = "user/ai-runtime/occ/occ_tools/occ_tools.h"
 P_OS = "user/ai-runtime/occ/occ_tools/sandbox.c"
 P_OC = "user/ai-runtime/occ/occ.c"
-P_API = "agent/ai/apic/apiask.c"
+P_API = "user/services/api/apiask.c"
 P_CONSOLE = "user/console/session/aik-console"
 P_UNIT = "factory/etc/systemd/system/aikernel-api.service"
 P_POLICY = "factory/etc/aikernel/policy.conf"
 P_TOOLS = "user/ai-runtime/executor/tools.json"
-P_SCEN = "agent/ai/tests/usage/scenarios.json"
+P_SCEN = "tests/ai-runtime/suite/usage/scenarios.json"
 
 OBJ = {o["id"]: o for o in OLD.OBJECTS}
 _MISSING = [i for i in OBJ if i not in READ_MAP]
@@ -1750,13 +1750,13 @@ REACH_NOTE_17111 = {
         ev="agent/ai/desktop/desktopd.c:352；agent/ai/desktop/dttheme.c:90,163-181"),
     ("ok", "aikctl policy get"): _note(
         (0, 312), "partial", why="输出进入策略文件已解析分支；沙箱缺 NSS 账号组文件，不能证真实档位与租约",
-        ev="agent/ai/aikctl/aikctl:4610"),
+        ev="user/services/aikctl/aikctl:4610"),
     ("partial", "aikctl compat hw"): _note(
         (0, 2183), "unreviewed", why="首行只证探测元数据，后续设备行未保留，PCI/USB 读面仍待证",
-        ev="agent/ai/aikctl/aikctl:2042,2113"),
+        ev="user/services/aikctl/aikctl:2042,2113"),
     ("no", "aikctl policy get sudoers"): _note(
         (1, 24), "fail", why="sudoers 读取分支报告缺项；文件不在沙箱 /etc 白名单",
-        ev="agent/ai/aikctl/aikctl:4773；" + EV_ETCHK),
+        ev="user/services/aikctl/aikctl:4773；" + EV_ETCHK),
     ("no", "ps -eo pid,ni,pri,comm"): _note(
         (0, 61), "notdata", why="虽有进程表头和输出，沙箱 procfs 只列该 PID 命名空间", ev=EV_PIDNS),
     ("no", "cat /sys/fs/cgroup/cgroup.procs"): _note(
@@ -2593,7 +2593,7 @@ def render_markdown(rep):
     L.append("")
     L.append("## 9. Top 15：最该先接通的工具/对象")
     L.append("")
-    L.append("排序依据：先看场景库命中数（`agent/ai/tests/usage/scenarios.json`，50 条人工场景，"
+    L.append("排序依据：先看场景库命中数（`tests/ai-runtime/suite/usage/scenarios.json`，50 条人工场景，"
              "诊断/服务/网络/文件/组合类），同分按排障链位置（服务→日志→进程→磁盘→包→会话→启动→"
              "网络策略→时间），再看当前不可达程度。场景库未覆盖的按装机与排障常规项排在命中场景之后。")
     L.append("")
@@ -2666,7 +2666,7 @@ def main(argv=None):
     if not os.path.isfile(os.path.join(repo, P_TOOLS)):
         sys.stderr.write("audit_occ_capabilities: %s 下找不到 %s\n" % (repo, P_TOOLS))
         return 2
-    bpath = os.path.join(repo, "agent", "ai", BASELINE_REL)
+    bpath = os.path.join(repo, BASELINE_REL)
     base = None
     if os.path.isfile(bpath):
         try:

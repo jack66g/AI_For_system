@@ -3,7 +3,7 @@
 # user/shared/storage/Makefile - T2a/T2b 存储层静态库 + 自测
 #
 # 本目录自成一体（T4 再接入仓库既有构建，user/ai-runtime/Makefile、
-# agent/ai/tests/Makefile 不动）；zlib 是唯一外部依赖，T2b-2 起内联
+# tests/ai-runtime/suite/Makefile 不动）；zlib 是唯一外部依赖，T2b-2 起内联
 # sqlite3 amalgamation（../../../third_party/sqlite3，第三方代码不加 -Werror）。
 # 构建串行：本目录显式 .NOTPARALLEL。
 #

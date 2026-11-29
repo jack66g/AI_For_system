@@ -18,7 +18,7 @@ SYSL=/lib/x86_64-linux-gnu
 F="$REPO/factory"
 
 echo "== aik-ime =="
-install -D -m 0755 "$REPO/agent/ai/aikime/aik-ime" \
+install -D -m 0755 "$REPO/user/input-method/aikime/aik-ime" \
 	"$F/usr/local/bin/aik-ime"
 md5sum "$F/usr/local/bin/aik-ime"
 

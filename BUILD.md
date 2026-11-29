@@ -11,7 +11,7 @@
 | 命令 | 做什么 | 前置 |
 |---|---|---|
 | `make world` | 构建全部一方用户态件（依赖序串行，任一步失败即停） | 见下方「前置条件」 |
-| `make test` | 聚合以下门禁并给统一汇总：`agent/ai/tests/run_all.sh` + 六套记忆门禁（engine / retrieval / smeconfig / space / smehttp / store）+ 出厂能力审计 `audit_occ_capabilities.py --check`；任一项红即退出非零并逐项列名 | 先跑过 `make world`（部分门要用仓内构建件） |
+| `make test` | 聚合以下门禁并给统一汇总：`tests/ai-runtime/suite/run_all.sh` + 六套记忆门禁（engine / retrieval / smeconfig / space / smehttp / store）+ 出厂能力审计 `audit_occ_capabilities.py --check`；任一项红即退出非零并逐项列名 | 先跑过 `make world`（部分门要用仓内构建件） |
 | `make check` | 轻量门（不构建）：树宪章 `check_tree.sh` + 出厂能力审计 | 无 |
 | `make iso` | 打版出 ISO：先做 root / `build/VERSION` / 出厂树可写 前置检查，通过后依次跑 `packaging/factory/refresh.py`、`packaging/iso/build.sh` | **只在打版机以 root 跑**，且先跑过 `make world` |
 | `make clean` | 只清构建产物（复用各子目录 clean；不删仓内跟踪的同源锚二进制，不碰出厂树） | 无 |
@@ -30,15 +30,15 @@ make test      # run_all + 六套记忆门禁 + 能力审计 → SUMMARY
 ```text
 user/ai-runtime/aikernel-shell          user/ai-runtime/ai（-> aikernel-shell 符号链接）
 user/ai-runtime/occ/occ                 user/services/event-stream/aistreamd
-user/services/event-stream/aik-pqdump    agent/ai/aipd/aipd
+user/services/event-stream/aik-pqdump    user/services/aipd/aipd
 user/ai-runtime/aik-sandbox             user/ai-runtime/aik-compat
 user/ai-runtime/aik-gcm                 user/sme/service/smehttp
-user/sme/service/aikd            agent/ai/tlsgw/aik-tls-gateway
+user/sme/service/aikd            user/services/tls-gateway/aik-tls-gateway
 user/ai-runtime/context/autocondensed
 user/ai-runtime/context/autocondense-mcp
 user/ai-runtime/context/autocondense-hook
-agent/ai/aikctl/aikctl（Python，无构建步，只核对在位）
-agent/ai/aikime/aik-ime（条件件，见下）
+user/services/aikctl/aikctl（Python，无构建步，只核对在位）
+user/input-method/aikime/aik-ime（条件件，见下）
 ```
 
 ### 前置条件
@@ -161,7 +161,7 @@ aik-desktop-graphics --fb /dev/fb0 /dev/tty1 /dev/input/eventN FONT FACE_INDEX S
 流式回复可按 X 或点「停止」，收口后按原会话重读历史。此入口使用现有模型配置。工具审批和正式席位仍需后续验收。
 `make -C user/desktop/native BUILD_DIR=/tmp/aik-graphics-build test-chat` 使用本地模拟模型和临时会话库。
 
-要在聊天区用拼音，先运行 `make -C agent/ai/aikime`，再在会话库路径后接
+要在聊天区用拼音，先运行 `make -C user/input-method/aikime`，再在会话库路径后接
 `--ime /absolute/aik-ime`，指向本次编出的帮助进程。与文字控制台共用 librime 和词典，
 默认从 `/usr/share/rime-data` 读取，L1 可通过 `AIK_IME_DATA` 指向现有的共享数据目录。
 桌面用户词典默认在 `$XDG_DATA_HOME/aikernel/desktop-ime`，未设置时在
@@ -254,7 +254,7 @@ GIO 由图形预览按需发现，已装预览包的 ELF 无 GIO 直接依赖。
 builddir=/tmp/aik-graphics-build
 make -C user/desktop/native BUILD_DIR="$builddir" all
 make -C user/ai-runtime/observation BUILD_DIR="$builddir" all
-make -C agent/ai/aikime
+make -C user/input-method/aikime
 python3 build/desktop_component_pkg.py /tmp/aik-desktop.tar.gz --build-dir "$builddir"
 sudo aik-upgrade install userland --component aik-desktop /tmp/aik-desktop.tar.gz "$expected_sha256"
 aik-upgrade status components
@@ -289,8 +289,8 @@ make check     # 树宪章 + 出厂能力审计（不构建）
 单套手工口径（排查时用）：
 
 ```bash
-make -C agent/ai/tests -j1              # 构建测试 Makefile 中的默认目标
-bash agent/ai/tests/run_all.sh          # C、Python 与审计门，报告实际 SUMMARY
+make -C tests/ai-runtime/suite -j1              # 构建测试 Makefile 中的默认目标
+bash tests/ai-runtime/suite/run_all.sh          # C、Python 与审计门，报告实际 SUMMARY
 make -C user/sme/engine -j1 test        # 记忆层六套：engine / retrieval /
 make -C user/sme/retrieval -j1 test     #   smeconfig / space / smehttp / store
 make -C user/sme/config -j1 test     # 各自带库构建，可单独跑
@@ -299,7 +299,7 @@ make -C user/sme/service -j1 test
 make -C user/shared/storage -j1 test
 
 # 仓根单项入口
-python3 agent/ai/tests/test_api_clarify.py
+python3 tests/ai-runtime/suite/test_api_clarify.py
 python3 user/ai-runtime/executor/audit_capabilities.py --check
 python3 user/ai-runtime/executor/audit_occ_capabilities.py --check
 ```
@@ -310,9 +310,9 @@ python3 user/ai-runtime/executor/audit_occ_capabilities.py --check
 
 2026-10-23 alpha.12.0 验证结果：`tests/run_all.sh` **40/40**（C 37 目标：clarify 188、lease 89、lease_gate 98、w77 57、desktop 56、trace 75、model_lifecycle 33、onboarding_cloud 3 等），API mock **33/33**，clarify gate **9 场景 31/31**，API clarify e2e **21/21**，`audit_capabilities.py --check` PASS（156/9/173）。
 
-注意：`run-w48-tests.sh` 是 W48 时代的历史 runner，其 `CORE` 源列表没有包含后来新增的 `local/` 依赖，会在 `test_ask_autocompact`/`test_compact_loop` 上出现 BUILD-FAIL；当前全量构建/运行以 `agent/ai/tests/Makefile` + `agent/ai/tests/run_all.sh` 为准。`test_sysctl_tools` 需要 root，非 root 环境会跳过。
+注意：`run-w48-tests.sh` 是 W48 时代的历史 runner，其 `CORE` 源列表没有包含后来新增的 `local/` 依赖，会在 `test_ask_autocompact`/`test_compact_loop` 上出现 BUILD-FAIL；当前全量构建/运行以 `tests/ai-runtime/suite/Makefile` + `tests/ai-runtime/suite/run_all.sh` 为准。`test_sysctl_tools` 需要 root，非 root 环境会跳过。
 
-50 场景 / workday 运行器依赖生产 VM 的 cloud key 与模型，不在仓库内提供。场景文件在 `agent/ai/tests/usage/scenarios.json`；运行方法见该目录 `README.md`。
+50 场景 / workday 运行器依赖生产 VM 的 cloud key 与模型，不在仓库内提供。场景文件在 `tests/ai-runtime/suite/usage/scenarios.json`；运行方法见该目录 `README.md`。
 
 ## 5. 出厂资产与 ISO
 

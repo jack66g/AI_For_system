@@ -3,16 +3,8 @@
 # Columns: path<TAB>total hits<TAB>home-path hits<TAB>lab-net hits
 # Scope: tracked text files (binaries skipped), counted per occurrence, index view.
 # Ratchet only: counts may go down, never up; new debt is never written here.
-# Total: 81 files, 312 hits (home-path 247, lab-net 65)
+# Total: 76 files, 290 hits (home-path 239, lab-net 51)
 SOURCE-MANIFEST.json	1	1	0
-agent/ai/build-rootfs.sh	8	8	0
-agent/ai/desktop/dtchat.c	2	0	2
-agent/ai/desktop/dtvm.c	2	0	2
-agent/ai/tests/test_desktop_tools.c	1	0	1
-agent/ai/tests/test_range.c	11	0	11
-agent/ai/tests/usage/README.md	2	1	1
-agent/ai/tests/usage/run_usage.py	1	0	1
-agent/ai/tests/usage/workday_session.py	1	0	1
 build/README.md	10	10	0
 build/alpha10_preflight_factory.py	7	7	0
 build/deploy/deploy_alpha11_vm.sh	4	2	2
@@ -57,8 +49,6 @@ build/w76b_install_desktop.py	3	3	0
 build/w77f_make_qsmoke_alpha12.py	3	3	0
 build/w78_factory_refresh.py	7	7	0
 build/w78_make_qsmoke_alpha13.py	3	3	0
-desktop/server.py	9	0	9
-desktop/static/index.html	1	0	1
 docs/ledger/history/orch-e10-model-call-log.md	3	0	3
 docs/misc/archive/source-cleanup-audit.md	1	1	0
 docs/misc/archive/w74-lease-design.md	1	1	0
@@ -72,6 +62,11 @@ kernel/framework/ARCHITECTURE.md	1	0	1
 kernel/framework/test/perf/k10_matrix.py	4	4	0
 kernel/framework/test/perf/k11_golden.py	4	4	0
 kernel/framework/test/perf/k9_perf.py	3	3	0
+tests/ai-runtime/suite/test_desktop_tools.c	1	0	1
+tests/ai-runtime/suite/test_range.c	11	0	11
+tests/ai-runtime/suite/usage/README.md	2	1	1
+tests/ai-runtime/suite/usage/run_usage.py	1	0	1
+tests/ai-runtime/suite/usage/workday_session.py	1	0	1
 user/ai-runtime/executor/net_range.c	3	0	3
 user/ai-runtime/executor/tools.json	3	0	3
 user/ai-runtime/executor/tools.openai.json	3	0	3

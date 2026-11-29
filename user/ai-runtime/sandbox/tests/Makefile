@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0
 #
-# W64 沙箱回归（自带运行脚本；不改 agent/ai/tests/Makefile）
+# W64 沙箱回归（自带运行脚本；不改 tests/ai-runtime/suite/Makefile）
 # 用法:
 #   make -C user/ai-runtime/sandbox/tests            # 构建 tests/aik-sandbox
 #   sudo make -C user/ai-runtime/sandbox/tests check  # 全量（root：namespace/cgroup）

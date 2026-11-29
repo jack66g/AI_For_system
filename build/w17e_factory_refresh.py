@@ -61,11 +61,11 @@ def install_plain(rel, src):
 # 1) 五件（W4A strip 铁律仅适用 ELF：未 strip 布局在 AIKernel 内核上
 #    SIGSEGV；aikctl=python 脚本走 install_plain）
 install_stripped("/usr/local/bin/occ", REPO + "/user/ai-runtime/occ/occ")
-install_plain("/usr/local/bin/aikctl", REPO + "/agent/ai/aikctl/aikctl")
+install_plain("/usr/local/bin/aikctl", REPO + "/user/services/aikctl/aikctl")
 install_stripped("/usr/local/bin/aik-compat",
                  REPO + "/user/ai-runtime/aik-compat")
 install_stripped("/usr/local/bin/aik-gcm", REPO + "/user/ai-runtime/aik-gcm")
-install_stripped("/usr/local/sbin/aipd", REPO + "/agent/ai/aipd/aipd")
+install_stripped("/usr/local/sbin/aipd", REPO + "/user/services/aipd/aipd")
 
 # 2) C3 L3 双态在场景：qemu-user 静态翻译器（发行版预构建件原样拷入，
 #    不 strip——非本仓构建产物；wrapper 形态不需 binfmt_misc 注册）

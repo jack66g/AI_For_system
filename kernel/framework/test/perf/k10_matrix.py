@@ -199,7 +199,7 @@ def main():
     phase("P0 integrity",
           re.search(r"\d+/\d+ 一致", r.stdout) is not None
           and "漂移" not in r.stdout)
-    r = sh("python3 %s/agent/ai/aikctl/aikctl selftest" % REPO)
+    r = sh("python3 %s/user/services/aikctl/aikctl selftest" % REPO)
     phase("P0 aikctl selftest",
           re.search(r"ok=58( |$)", r.stdout) is not None)
 

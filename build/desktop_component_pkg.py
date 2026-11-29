@@ -20,7 +20,7 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--build-dir", type=Path, required=True)
     parser.add_argument("--occ", type=Path, default=ROOT / "user/ai-runtime/occ/occ")
-    parser.add_argument("--ime", type=Path, default=ROOT / "agent/ai/aikime/aik-ime")
+    parser.add_argument("--ime", type=Path, default=ROOT / "user/input-method/aikime/aik-ime")
     parser.add_argument("--x11", action="store_true", help="package the independent X11 compatibility worker")
     args = parser.parse_args()
     names, destination = SPEC["select_component"]("aik-desktop-x11" if args.x11 else "aik-desktop")

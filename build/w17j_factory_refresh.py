@@ -93,7 +93,7 @@ install_file("/etc/sysctl.d/50-aik-console-quiet.conf",
              F + "/etc/sysctl.d/50-aik-console-quiet.conf", 0o644)
 
 # 3b) 17.9 收编面刷件（P-55 全套+O-8 沙箱+P-56 aipd）
-install_file("/usr/local/sbin/aipd", REPO + "/agent/ai/aipd/aipd", 0o755)
+install_file("/usr/local/sbin/aipd", REPO + "/user/services/aipd/aipd", 0o755)
 install_file("/usr/local/bin/aik-sandbox",
              REPO + "/user/ai-runtime/sandbox/aik-sandbox", 0o755)
 install_file("/usr/local/bin/aik-ime", F + "/usr/local/bin/aik-ime", 0o755)

@@ -22,7 +22,7 @@ export LC_ALL=C
 ELF_ALLOW=(
     user/ai-runtime/occ/occ
     user/services/event-stream/aistreamd
-    agent/ai/aipd/aipd
+    user/services/aipd/aipd
     factory/usr/local/bin/aik-ime
     factory/usr/local/bin/busybox
     factory/usr/local/lib/aik-ime/libboost_regex.so.1.74.0
@@ -45,8 +45,8 @@ RUN_REPORTS=(
 #   第三列留空 = 该文件在该模式下整体豁免；能钉到字面量的一律钉死（哈希取命中
 #   字面量本身）。只许精确到文件，不许按目录或通配放行。
 SECRET_ALLOW=(
-    "agent/ai/tests/test_trace.c|sk|c4a3ff51a72f4cf5d50dc20f67558690a23b9ea7cf586cbb30bb43801b47427b|redaction unit test's fake key literal (source says 'my fake key'); only this exact literal"
-    "agent/ai/tests/tls_test_certs.h|privkey||self-signed TLS test certificate chain fixture, regenerable via tests/tls_certs_regen.sh, not a production credential"
+    "tests/ai-runtime/suite/test_trace.c|sk|c4a3ff51a72f4cf5d50dc20f67558690a23b9ea7cf586cbb30bb43801b47427b|redaction unit test's fake key literal (source says 'my fake key'); only this exact literal"
+    "tests/ai-runtime/suite/tls_test_certs.h|privkey||self-signed TLS test certificate chain fixture, regenerable via tests/tls_certs_regen.sh, not a production credential"
     "third_party/mbedtls/library/pk_internal.h|privkey||upstream source: macro definitions of the PEM BEGIN marker strings, not keys"
 )
 # 允许存在的嵌套 .gitignore（mbedtls 七件为上游原样；smehttp 一件待并回仓根）。
@@ -63,37 +63,37 @@ NESTED_GITIGNORE_OK=(
 )
 # 忽略规则自检哨兵：把 .gitignore 的语义钉死（规则与实际产物脱节是旧版的病根）
 MUST_IGNORE=(     # 构建产物：必须被忽略
-    agent/ai/aipd/obj/aip_canary.d agent/ai/aipd/tests/test_util.d agent/ai/apic/apiask.d
+    user/services/aipd/obj/aip_canary.d user/services/aipd/tests/test_util.d user/services/api/apiask.d
     user/ai-runtime/occ/occ.d user/ai-runtime/occ/obj/x.o
-    user/services/event-stream/obj/reuse/x.o agent/ai/tests/__pycache__/x.pyc agent/ai/tests/test_x.pyc
+    user/services/event-stream/obj/reuse/x.o tests/ai-runtime/suite/__pycache__/x.pyc tests/ai-runtime/suite/test_x.pyc
     agent/ai/build/x.o agent/ai/build-gcm/x.o agent/ai/build-compat/x.o
-    agent/ai/tests/test_x agent/ai/aipd/tests/test_x user/ai-runtime/occ/tests/test_x
-    tests/console/tui/test_x user/services/event-stream/tests/test_x agent/ai/apic/tests/test_x
-    agent/ai/tests/netlink_probe agent/ai/tests/w10b_tls_probe agent/ai/tests/w10b_tls_probe_asan
+    tests/ai-runtime/suite/test_x user/services/aipd/tests/test_x user/ai-runtime/occ/tests/test_x
+    tests/console/tui/test_x user/services/event-stream/tests/test_x user/services/api/tests/test_x
+    tests/ai-runtime/suite/netlink_probe tests/ai-runtime/suite/w10b_tls_probe tests/ai-runtime/suite/w10b_tls_probe_asan
     user/services/event-stream/tests/ai_inject user/services/event-stream/tests/pq_dump
     user/ai-runtime/occ/tests/occ_smoke user/ai-runtime/sandbox/tests/aik-sandbox
-    user/ai-runtime/aik-compat user/ai-runtime/aik-gcm user/services/event-stream/aik-pqdump agent/ai/apic/aikerneld-api
+    user/ai-runtime/aik-compat user/ai-runtime/aik-gcm user/services/event-stream/aik-pqdump user/services/api/aikerneld-api
     user/sme/service/smehttp user/ai-runtime/context/autocondensed user/ai-runtime/aikernel-shell
     user/ai-runtime/ai user/ai-runtime/aik-sandbox user/ai-runtime/sandbox/aik-sandbox
     user/ai-runtime/executor/tools_report.txt agent/ai/tools_report.txt user/ai-runtime/occ/tests/orch_b2_report.txt
-    agent/ai/tests/engine.actual.json
+    tests/ai-runtime/suite/engine.actual.json
     kernel/overlays/kernel/x.o kernel/overlays/kernel/x.ko kernel/overlays/kernel/x.mod
     kernel/overlays/kernel/x.mod.c kernel/overlays/kernel/.x.cmd kernel/overlays/Module.symvers
     kernel/overlays/modules.order kernel/overlays/.tmp_versions/x
     build/x.log build/x.tmp x.orig x.rej x.swp model.toml api-token x.pem x.key x.iso x.tar.gz
 )
 MUST_TRACK=(       # 源码、夹具、白名单二进制、冻结基线：不得被忽略
-    agent/ai/aipd/tests/test_x.c agent/ai/aipd/tests/test_x.h agent/ai/aipd/tests/test_x.py
-    agent/ai/aipd/tests/test_x.sh agent/ai/tests/test_x.json agent/ai/tests/test_x.tsv
-    agent/ai/tests/test_x.golden agent/ai/tests/test_x/fixture.bin agent/ai/tests/Makefile
-    agent/ai/tests/redteam/redteam_drill.py agent/ai/tests/fixtures/x.vec
-    user/ai-runtime/occ/occ user/services/event-stream/aistreamd agent/ai/aipd/aipd
+    user/services/aipd/tests/test_x.c user/services/aipd/tests/test_x.h user/services/aipd/tests/test_x.py
+    user/services/aipd/tests/test_x.sh tests/ai-runtime/suite/test_x.json tests/ai-runtime/suite/test_x.tsv
+    tests/ai-runtime/suite/test_x.golden tests/ai-runtime/suite/test_x/fixture.bin tests/ai-runtime/suite/Makefile
+    tests/ai-runtime/suite/redteam/redteam_drill.py tests/ai-runtime/suite/fixtures/x.vec
+    user/ai-runtime/occ/occ user/services/event-stream/aistreamd user/services/aipd/aipd
     factory/usr/local/bin/aik-ime factory/usr/local/bin/busybox
     factory/usr/local/lib/aik-ime/libsnappy.so.1.1.8
     user/ai-runtime/executor/tool_catalog.txt user/ai-runtime/executor/tools.json factory/etc/aikernel/tools.json
     factory/etc/sysctl.d/50-aik-console-quiet.conf factory/etc/apt/apt.conf.d/51-aik-upgrade-policy
     factory/etc/ld.so.conf.d/aik-ime.conf factory/etc/aikernel/models.d/cloud.toml
-    agent/ai/tests/tls_test_certs.h docs/architecture/engineering/tree-charter.md tools/check_tree_debt_baseline.txt
+    tests/ai-runtime/suite/tls_test_certs.h docs/architecture/engineering/tree-charter.md tools/check_tree_debt_baseline.txt
 )
 
 # 硬编码环境地址的正则。家目录路径拆开写，本脚本自身才不会成为债务。

@@ -20,8 +20,8 @@
 
 SHELL := /bin/bash
 
-AGENT_AI := agent/ai
 AI_RUNTIME := user/ai-runtime
+INPUT_METHOD := user/input-method
 SERVICES := user/services
 
 # ---- make iso 的输入（全部可用环境变量/命令行覆盖）----------------------
@@ -40,17 +40,17 @@ WORLD_ARTIFACTS := \
 	$(AI_RUNTIME)/occ/occ \
 	$(SERVICES)/event-stream/aistreamd \
 	$(SERVICES)/event-stream/aik-pqdump \
-	$(AGENT_AI)/aipd/aipd \
+	$(SERVICES)/aipd/aipd \
 	$(AI_RUNTIME)/aik-sandbox \
 	$(AI_RUNTIME)/aik-compat \
 	$(AI_RUNTIME)/aik-gcm \
 	user/sme/service/smehttp \
 	user/sme/service/aikd \
-	$(AGENT_AI)/tlsgw/aik-tls-gateway \
+	$(SERVICES)/tls-gateway/aik-tls-gateway \
 	user/ai-runtime/context/autocondensed \
 	user/ai-runtime/context/autocondense-mcp \
 	user/ai-runtime/context/autocondense-hook \
-	$(AGENT_AI)/aikctl/aikctl
+	$(SERVICES)/aikctl/aikctl
 
 # 六套记忆层门禁（各自 make test；engine 依赖其余四库，store 最底层）
 MEM_GATES := engine:user/sme/engine retrieval:user/sme/retrieval \
@@ -99,14 +99,14 @@ world:
 	@echo "== [world] 5/7 occ（occ_tui 对象编入同一二进制）=="
 	$(MAKE) -C $(AI_RUNTIME)/occ -j1 all
 	@echo "== [world] 6/7 aipd / smehttp(出 aikd) / tlsgw / autocondense 三件 =="
-	$(MAKE) -C $(AGENT_AI)/aipd -j1 all
+	$(MAKE) -C $(SERVICES)/aipd -j1 all
 	$(MAKE) -C user/sme/service -j1 all
-	$(MAKE) -C $(AGENT_AI)/tlsgw -j1 all
+	$(MAKE) -C $(SERVICES)/tls-gateway -j1 all
 	$(MAKE) -C user/ai-runtime/context -j1 all
 	@echo "== [world] 7/7 aik-ime（条件件）=="
 	@if [ -f "$(AIK_IME_RIME_LIB)" ]; then \
 		echo "aik-ime: librime 在位（$(AIK_IME_RIME_LIB)），构建"; \
-		$(MAKE) -C $(AGENT_AI)/aikime -j1 all RIME_LIB=$(AIK_IME_RIME_LIB); \
+		$(MAKE) -C $(INPUT_METHOD)/aikime -j1 all RIME_LIB=$(AIK_IME_RIME_LIB); \
 	else \
 		echo "SKIP  aik-ime：未找到 librime 静态库 $(AIK_IME_RIME_LIB)"; \
 		echo "SKIP  aik-ime：装好勘探基座（或 make world AIK_IME_RIME_LIB=<路径>）后重跑 world"; \
@@ -118,10 +118,10 @@ world:
 		else printf 'MISS  %s\n' "$$f"; miss=$$((miss+1)); fi; \
 	done; \
 	if [ -f "$(AIK_IME_RIME_LIB)" ]; then \
-		if [ -x "$(AGENT_AI)/aikime/aik-ime" ]; then printf 'OK    %s\n' "$(AGENT_AI)/aikime/aik-ime"; \
-		else printf 'MISS  %s\n' "$(AGENT_AI)/aikime/aik-ime"; miss=$$((miss+1)); fi; \
+		if [ -x "$(INPUT_METHOD)/aikime/aik-ime" ]; then printf 'OK    %s\n' "$(INPUT_METHOD)/aikime/aik-ime"; \
+		else printf 'MISS  %s\n' "$(INPUT_METHOD)/aikime/aik-ime"; miss=$$((miss+1)); fi; \
 	else \
-		echo "SKIP  $(AGENT_AI)/aikime/aik-ime（librime 不在位，按约定跳过）"; \
+		echo "SKIP  $(INPUT_METHOD)/aikime/aik-ime（librime 不在位，按约定跳过）"; \
 	fi; \
 	if [ "$$miss" -ne 0 ]; then echo "world: $$miss 件产物缺失，见上方 MISS 行"; exit 1; fi; \
 	echo "world: 全部一方用户态件在位"
@@ -141,7 +141,7 @@ test:
 		if "$$@"; then printf 'PASS  %s\n' "$$n"; pass=$$((pass+1)); \
 		else printf 'FAIL  %s\n' "$$n"; fail=$$((fail+1)); failed="$$failed $$n"; fi; \
 	}; \
-	run run_all bash $(AGENT_AI)/tests/run_all.sh; \
+	run run_all bash tests/ai-runtime/suite/run_all.sh; \
 	for d in $(MEM_GATES); do \
 		run "mem-$${d%%:*}" $(MAKE) -C "$${d#*:}" -j1 test; \
 	done; \
@@ -209,8 +209,8 @@ clean:
 		echo "-- clean $${d#*:}"; \
 		$(MAKE) -C "$${d#*:}" clean; \
 	done; \
-	$(MAKE) -C $(AGENT_AI)/tlsgw clean; \
-	$(MAKE) -C $(AGENT_AI)/aikime clean; \
+	$(MAKE) -C $(SERVICES)/tls-gateway clean; \
+	$(MAKE) -C $(INPUT_METHOD)/aikime clean; \
 	$(MAKE) -C user/ai-runtime/context clean; \
 	echo "-- clean $(AGENT_AI)（ai / aikernel-shell / aik-sandbox / aik-compat / aik-gcm）"; \
 	$(MAKE) -C $(AI_RUNTIME) clean; \
@@ -221,6 +221,6 @@ clean:
 	echo "-- clean $(SERVICES)/event-stream 构建目录（保留入库同源锚 aistreamd 二进制）"; \
 	$(MAKE) -C $(SERVICES)/event-stream clean BIN=; \
 	rm -f $(SERVICES)/event-stream/aik-pqdump; \
-	echo "-- clean $(AGENT_AI)/aipd 构建目录（保留入库同源锚 aipd 二进制）"; \
-	$(MAKE) -C $(AGENT_AI)/aipd clean BIN=; \
+	echo "-- clean $(SERVICES)/aipd 构建目录（保留入库同源锚 aipd 二进制）"; \
+	$(MAKE) -C $(SERVICES)/aipd clean BIN=; \
 	echo "clean: 完成（mbedtls 第三方库与出厂树未动）"

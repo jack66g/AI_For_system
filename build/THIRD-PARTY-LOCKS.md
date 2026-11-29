@@ -152,7 +152,7 @@ DEC-03 的拍板是「新增二进制不进树、改制品库；不重写历史�
 
 | 类别 | 件 | 现在为什么在库里 |
 |---|---|---|
-| 一方件的同源锚 | `user/ai-runtime/occ/occ`、`user/services/event-stream/aistreamd`、`agent/ai/aipd/aipd` | 树宪章 1.2 的例外：出厂在役件必须等于库内件 |
+| 一方件的同源锚 | `user/ai-runtime/occ/occ`、`user/services/event-stream/aistreamd`、`user/services/aipd/aipd` | 树宪章 1.2 的例外：出厂在役件必须等于库内件 |
 | 一方件，兼作出厂件 | `factory/usr/local/bin/aik-ime` | 刷新脚本从它装进出厂树 |
 | 第三方件 | `factory/usr/local/bin/busybox`、`factory/usr/local/lib/aik-ime/` 下 9 个 `.so` | 刷新脚本整目录拷进出厂树 |
 

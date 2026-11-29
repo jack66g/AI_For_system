@@ -283,7 +283,7 @@ KEY_EVENT/SECCOMP_ANOMALY/AUDIT_ANOMALY/ANCHOR），审计链 append 永不
 阻断业务路径。出入口：**/proc/ai/audit**（首行 head/nodes/evicted/
 anchors/seeded 计数 + 每节点一行 hex 凭据）与 **/sys/kernel/ai/chain/**
 （`seed` 仅空链收、`anchor_now` 即发锚、`period` 周期锚、`enable`
-kill-switch）。用户面 **aikctl**（`agent/ai/aikctl/aikctl`，python3 纯
+kill-switch）。用户面 **aikctl**（`user/services/aikctl/aikctl`，python3 纯
 stdlib 单文件，施工 B 交付；aikd 不动）：`selftest`（纯 python xxh64
 向量+合成链篡改检出）、`audit export/verify/anchor/seed/status`——
 export 逐节点重算自检落 jsonl、verify 定位 TAMPER index/seq/field、

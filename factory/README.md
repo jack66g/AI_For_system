@@ -46,7 +46,7 @@
   `WEBHOOK_URL=http://host/path` 即开（缺省=仅 journal+wall）；
   FAIL-ALERT 升级/RECOVERED 各发一次 JSON POST；本地标志
   `/run/aikernel-health/alert-<item>.flag`
-- `aikernel-api` **不在本目录重复**：源在 `agent/ai/api/aikernel-api`，由发布脚本安装到 `/usr/local/sbin/`。
+- `aikernel-api` **不在本目录重复**：源在 `user/services/api/aikernel-api`，由发布脚本安装到 `/usr/local/sbin/`。
 - `autocondensed` / `autocondense-mcp` / `autocondense-hook` 同上：源在 `agent/ai/autocondense/`，发布脚本安装。
 
 ## /usr/local/share/aikernel

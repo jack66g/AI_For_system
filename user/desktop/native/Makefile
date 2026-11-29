@@ -74,11 +74,11 @@ test-chat: $(BINARY)
 		"$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)" "$(OCC)"
 
 # Same isolated OCC fixture, with the in-tree Rime helper on a separate channel.
-IME ?= $(abspath ../../../agent/ai/aikime/aik-ime)
+IME ?= $(abspath ../../../user/input-method/aikime/aik-ime)
 RIME_DATA ?= $(HOME)/p55-poc/rime-data
 .PHONY: test-ime
 test-ime: $(BINARY)
-	$(MAKE) -C ../../../agent/ai/aikime all
+	$(MAKE) -C ../../../user/input-method/aikime all
 	$(MAKE) -C ../../ai-runtime/observation BUILD_DIR="$(abspath $(BUILD_DIR))" all \
 		"$(abspath $(BUILD_DIR))/test_occ_database"
 	AIK_IME_DATA="$(RIME_DATA)" python3 ../../../tests/desktop/native/test_ime.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
@@ -87,7 +87,7 @@ test-ime: $(BINARY)
 # Run the W-7 preview transaction and installed workspace in an isolated root.
 .PHONY: test-component
 test-component: $(BINARY)
-	$(MAKE) -C ../../../agent/ai/aikime all
+	$(MAKE) -C ../../../user/input-method/aikime all
 	$(MAKE) -C ../../ai-runtime/observation BUILD_DIR="$(abspath $(BUILD_DIR))" all \
 		"$(abspath $(BUILD_DIR))/test_occ_database"
 	@set -eu; stage=$$(mktemp -d); trap 'rm -rf "$$stage"' EXIT; \

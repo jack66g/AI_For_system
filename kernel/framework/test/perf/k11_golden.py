@@ -75,7 +75,7 @@ def inject():
         "sudo mount %s %s" % (NBD_PART, MNT),
         # 目录必须 mount 之后建（mount 前建=被挂载盖住，run1 实抓）
         "sudo mkdir -p %s/root/k11 %s/usr/local/bin" % (MNT, MNT),
-        "sudo cp %s/agent/ai/aikctl/aikctl %s/root/k11/aikctl && "
+        "sudo cp %s/user/services/aikctl/aikctl %s/root/k11/aikctl && "
         "sudo chmod 0755 %s/root/k11/aikctl" % (REPO, MNT, MNT),
         "sudo cp /usr/bin/python3.10 %s/usr/bin/python3.10" % MNT,
         "sudo ln -sf python3.10 %s/usr/bin/python3" % MNT,

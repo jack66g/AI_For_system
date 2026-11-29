@@ -102,7 +102,7 @@ tar -xOf "$TAR" ./etc/aikernel/models.d/cloud.toml | \
   "$(md5sum "$REPO/user/ai-runtime/occ/occ" | cut -d" " -f1)" ] || {
     echo "occ in tar != repo build"; exit 1; }
 [ "$(tmd5 ./usr/local/bin/aikctl)" = \
-  "$(md5sum "$REPO/agent/ai/aikctl/aikctl" | cut -d" " -f1)" ] || {
+  "$(md5sum "$REPO/user/services/aikctl/aikctl" | cut -d" " -f1)" ] || {
     echo "aikctl in tar != repo build"; exit 1; }
 [ "$(tmd5 ./usr/local/bin/aik-pqdump)" = \
   "$(md5sum "$REPO/user/services/event-stream/aik-pqdump" | cut -d" " -f1)" ] || {
@@ -159,7 +159,7 @@ tar -xOf "$TAR" ./usr/local/bin/aik-ime | strings 2>/dev/null | \
   "$(md5sum "$REPO/user/ai-runtime/aik-sandbox" | cut -d' ' -f1)" ] || {
     echo "aik-sandbox in tar != repo build"; exit 1; }
 [ "$(tmd5 ./usr/local/sbin/aipd)" = \
-  "$(md5sum "$REPO/agent/ai/aipd/aipd" | cut -d' ' -f1)" ] || {
+  "$(md5sum "$REPO/user/services/aipd/aipd" | cut -d' ' -f1)" ] || {
     echo "aipd in tar != repo build"; exit 1; }
 echo "p55+o8+p56 anchors ok"
 

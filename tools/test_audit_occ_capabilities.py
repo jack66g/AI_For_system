@@ -340,7 +340,7 @@ try:
     check("6f 判读结果过 JSON 往返不变", d == [], "; ".join(d[:3]))
 
     # ---- 7–9. 树内的入库基线 ----
-    bj = os.path.join(REPO, "agent", "ai", "docs", "OCC-CAPABILITY-BASELINE.json")
+    bj = os.path.join(REPO, "docs", "architecture", "ai-runtime", "occ-capability-baseline.json")
     bm = os.path.join(REPO, "docs", "architecture", "ai-runtime", "occ-capability-baseline.md")
     with open(bj, encoding="utf-8") as f:
         base = json.load(f)

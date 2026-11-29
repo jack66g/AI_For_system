@@ -113,7 +113,7 @@
 - **可复现构建的对拍**（OPS-04）：两个检出各编一遍后逐件比较，判定是逐字节相同、只有非装载节不同，
   还是装载内容不同（只读）：
   ```bash
-  python3 build/build_repro_compare.py --a <检出A> --b <检出B> --extra agent/ai/aikime/aik-ime
+  python3 build/build_repro_compare.py --a <检出A> --b <检出B> --extra user/input-method/aikime/aik-ime
   ```
   差异的原因、最小标志集与放行口径的备选见 `docs/architecture/engineering/build-reproducibility.md`。
 

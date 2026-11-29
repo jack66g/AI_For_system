@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 /*
- * api.h - T7b aikernel-api(参考 agent/ai/api/aikernel-api,1,148 行 Python)
+ * api.h - T7b aikernel-api(参考 user/services/api/aikernel-api,1,148 行 Python)
  * 全量 C 化共享声明。
  *
  * 差分口径:冻结 epoch 1775000000 / TZ Asia/Shanghai(录制 shim 等价旗标

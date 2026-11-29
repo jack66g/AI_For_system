@@ -72,10 +72,10 @@
    - `make -C agent/ai aik-compat` / `aik-gcm`
    - `make -C user/sme/service -j1 all`（出 `aikd`）
    - `make -C user/services/event-stream`、`make -C user/services/event-stream aik-pqdump`
-   - `make -C agent/ai/aipd`
-   - `make -C agent/ai/tlsgw -j1 all`
+   - `make -C user/services/aipd`
+   - `make -C user/services/tls-gateway -j1 all`
    - `make -C user/ai-runtime/context -j1 all`
-   - `make -C agent/ai/aikime`（依赖 `~/p55-poc` 的 librime）
+   - `make -C user/input-method/aikime`（依赖 `~/p55-poc` 的 librime）
 2. 只读核对：`python3 packaging/factory/factory_manifest.py --audit`
    （默认 `<出厂树>` = `$AIK_FACTORY_ROOT` 或 `~/w7i-rootfs`）。
 3. 装：`sudo python3 packaging/factory/refresh.py`（写完再跑一次
@@ -138,7 +138,7 @@
 
 ### 5.4 `aikctl`：两个来源不是同一物
 
-- `agent/ai/aikctl/aikctl`：Python 脚本，249,877B，md5
+- `user/services/aikctl/aikctl`：Python 脚本，249,877B，md5
   `9655b40052ba2b0c6e1b452bc65586ec`，跟踪入库；出厂
   `/usr/local/bin/aikctl` 与它同一件。**这是 P-2 的现役 CLI（正源）**。
 - 出厂 `/usr/bin/aikctl`：ELF 995,952B（9-29），是**另一个程序**——C 版
@@ -146,7 +146,7 @@
   `tools/` 目录已不存在，`git log -- tools/ai/aikctl` 为空。
 - `agent/ai/build-rootfs.sh:152-154` 仍引用 `$SRC/tools/ai/aikctl`
   （`$SRC` 指向内核构建树），属旧链残留；与刷新脚本的
-  `agent/ai/aikctl/aikctl` 不是同一内容、不同用途。
+  `user/services/aikctl/aikctl` 不是同一内容、不同用途。
 - 结论：刷新用 Python 版（已在清单）；`/usr/bin/aikctl` 记 NO_RECIPE，
   待 ENG-05/07 决定清理或补配方。
 
@@ -159,7 +159,7 @@
 - `autocondensed` / `autocondense-mcp` / `autocondense-hook` /
   `aik-tls-gateway`：出厂件是旧链 strip 的结果；在仓根路径重编并 strip 后
   与出厂件逐字节相同（前三者）；`aik-tls-gateway` 在仓内**尚未构建**
-  （对账报 MISSING，刷新前须 `make -C agent/ai/tlsgw -j1 all`）。
+  （对账报 MISSING，刷新前须 `make -C user/services/tls-gateway -j1 all`）。
 - `aikernel-api`：仓内配方产 `aikerneld-api`，无安装步；出厂件是 11-12
   构建（早于 `c79638a` 把 K3 agent 自报 0→`AI_AGENT_APIC(4)`），对 HEAD
   反汇编可看到这一常量差异。受 #82 内核冻结约束，**不随刷新换装**，
@@ -182,7 +182,7 @@
 `agent/ai/build-rootfs.sh:152,154` 仍引用 `$SRC/tools/ai/aikctl`，而本仓
 没有 `tools/` 目录（`git ls-files tools/ai` 为空），`$SRC` 指向的是仓外
 内核构建树。从零跑一遍基座链会在 strip/install 这两行失败；现役刷新链
-不读该路径（清单取 `agent/ai/aikctl/aikctl`，md5
+不读该路径（清单取 `user/services/aikctl/aikctl`，md5
 `9655b40052ba2b0c6e1b452bc65586ec`，与出厂 `/usr/local/bin/aikctl` 同值）。
 本任务边界只到 `build/`，`build-rootfs.sh` 的这条死引用留给 ENG-05/07。
 

@@ -22,7 +22,7 @@
 - 两钩体接线仍在 `CONFIG_AIKERNEL_EXPERIMENTAL` 门内（默认 n，门不翻）；
   链发射器本身未门控（D6 口径，可 KUnit 代位证明）。
 
-**agent/ai/aikctl/aikctl**（新建，python3 纯 stdlib 单文件，可执行）：
+**user/services/aikctl/aikctl**（新建，python3 纯 stdlib 单文件，可执行）：
 `selftest`（纯 python XXH64 官方算法向量自检含 `xxh64(b"")==0xef46db3751d8e999`
 + 合成 5 节点链篡改检出）、`audit export [-o]`（读 /proc/ai/audit 逐节点
 重算自检落 jsonl，首行 meta 含 genesis boot_cookie/node_count/head）、

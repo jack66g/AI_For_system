@@ -105,7 +105,7 @@ tar -xOf "$TAR" ./usr/local/bin/aik-ime | strings 2>/dev/null | \
   "$(md5sum "$REPO/user/ai-runtime/sandbox/aik-sandbox" | cut -d' ' -f1)" ] || {
     echo "aik-sandbox in tar != repo build"; exit 1; }
 [ "$(tmd5 ./usr/local/sbin/aipd)" = \
-  "$(md5sum "$REPO/agent/ai/aipd/aipd" | cut -d' ' -f1)" ] || {
+  "$(md5sum "$REPO/user/services/aipd/aipd" | cut -d' ' -f1)" ] || {
     echo "aipd in tar != repo build"; exit 1; }
 echo "p55+o8+p56 anchors ok"
 

@@ -8,7 +8,7 @@
 #   2. 顺序敏感：后写的规则覆盖先写的。放行规则（! 开头）必须写在同类
 #      产物扩展名规则（*.d / *.o / *.pyc …）之前，否则会把产物重新放行。
 #   3. 现役入库二进制不写忽略规则，白名单在 check_tree.sh 的 ELF_ALLOW：
-#      user/ai-runtime/occ/occ、user/services/event-stream/aistreamd、agent/ai/aipd/aipd、
+#      user/ai-runtime/occ/occ、user/services/event-stream/aistreamd、user/services/aipd/aipd、
 #      factory/usr/local/bin/{aik-ime,busybox}、factory/usr/local/lib/aik-ime/*.so。
 #   4. 改完必须跑：bash tools/check_tree.sh
 
@@ -28,9 +28,9 @@
 /tests/**/test_*
 !/tests/**/test_*/
 !/tests/**/test_*.*
-/agent/ai/**/tests/*_probe
-/agent/ai/tests/w10b_tls_probe_asan
-/agent/ai/tests/demo_sandbox_chain
+/tests/**/*_probe
+/tests/ai-runtime/suite/w10b_tls_probe_asan
+/tests/ai-runtime/suite/demo_sandbox_chain
 /user/services/event-stream/tests/ai_inject
 /user/services/event-stream/tests/pq_dump
 /user/ai-runtime/occ/tests/occ_reqbuild
@@ -39,7 +39,7 @@
 /user/ai-runtime/sandbox/tests/aik-sandbox
 # 测试运行落盘的差异文件（带扩展名，需点名）
 /user/sme/engine/tests/engine.actual.json
-/agent/ai/tests/engine.actual.json
+/tests/ai-runtime/suite/engine.actual.json
 
 # ---------------------------------------------------------------------------
 # 二、编译中间件（全树通用类别）
@@ -89,7 +89,7 @@ __pycache__/
 /user/ai-runtime/sandbox/aik-sandbox
 /user/ai-runtime/aik-compat
 /user/ai-runtime/aik-gcm
-/agent/ai/apic/aikerneld-api
+/user/services/api/aikerneld-api
 /agent/ai/desktop/desktopd
 /user/sme/service/smehttp
 /user/services/event-stream/aik-pqdump
@@ -98,8 +98,8 @@ __pycache__/
 /user/ai-runtime/context/autocondense-hook
 # make world 就地产物（ENG-06）：构建在组件目录内，文件名不是 tests/test_* 形态，
 # 按第六节先例逐件点名（非入库件）。
-/agent/ai/tlsgw/aik-tls-gateway
-/agent/ai/aikime/aik-ime
+/user/services/tls-gateway/aik-tls-gateway
+/user/input-method/aikime/aik-ime
 
 # ---------------------------------------------------------------------------
 # 六、生成器与测试的运行报告（每次生成/测试都会重写）
