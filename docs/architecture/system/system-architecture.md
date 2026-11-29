@@ -4,7 +4,7 @@
 > 架构按 2026-11-25 的源码快照 `76a922e` 核对。已出厂制品与验收状态见 [README.md](../../../README.md)。
 >
 > 阅读顺序为 [构建与验证](../../../BUILD.md)、[安全模型](../../../SECURITY.md)、
-> [内核架构](../../../AIKernel/ARCHITECTURE.md) 和 [OCC 能力基线](../ai-runtime/occ-capability-baseline.md)。
+> [内核架构](../../../kernel/framework/ARCHITECTURE.md) 和 [OCC 能力基线](../ai-runtime/occ-capability-baseline.md)。
 
 ---
 

@@ -6,5 +6,5 @@
 
 - [记忆出厂配置验证](history/memory-factory-validation.md)
 - [ORCH-E10 模型调用记录](history/orch-e10-model-call-log.md)
-- [内核变更记录](../../AIKernel/CHANGELOG.md)
+- [内核变更记录](../../kernel/framework/CHANGELOG.md)
 - [台账撰写规范](../documentation-standard.md#写台账)
