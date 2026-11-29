@@ -44,18 +44,21 @@ AIKernel 把 Linux 内核当作被管理对象：AI 通过统一能力总线、�
 SYSTEM-ARCHITECTURE.md  系统导览（三层架构、能力面与边界）
 BUILD.md                从零构建（含 -j3 内核 / -j1 用户态的约束与原因）
 SECURITY.md             安全模型与红线
-AIKernel/               内核侧 AI 子系统（感知/决策/执行/遥测/KUnit）
-agent/ai/               用户态 AI 控制台（occ TUI 主入口/工具/租约/API/沙箱/测试）
-kernel-overlays/        Linux 6.18.39 overlay（172 个清单项，逐文件 SHA-256）
-.config                 仓内开发内核配置
-factory/                出厂 rootfs 自有资产（systemd 单元、sbin、seed、配置）
-desktop/                Web 桌面 demo 源码（不含运行时 data/）
-build/                  发布/部署/监控脚本（含 apply-overlays.sh）
-w6i-tools/              ISO 安装/打包线（init、grub、导出脚本）
+kernel/                 内核框架、Kbuild 组件、配置、overlay 与补丁
+agent/ai/               OCC 核心、文字控制台和仍在原路径的公共运行时
+user/ai-runtime/        上下文压缩与 OCC 观察
+user/desktop/native/    原生桌面和超级画布
+user/sme/               C 记忆服务、配置、检索、空间和客户端
+user/shared/            共享存储和序列化
+factory/                出厂 rootfs 资产
+packaging/              出厂刷新、安装器和 ISO
+tests/                  测试入口、桌面与压缩测试、台架
+desktop/                历史 Web 桌面
+build/                  开发配方、部署、监控与历史脚本
 docs/                   能力矩阵、清理审计、轨迹 schema、文档冻结说明
 ```
 
-`build/apply-overlays.sh` 从 [overlay 清单](kernel-overlays/MANIFEST.sha256) 逐项复制与校验，
+`kernel/apply-overlays.sh` 从 [overlay 清单](kernel/overlays/MANIFEST.sha256) 逐项复制与校验，
 并接入仓内内核子系统。顶层 `MANIFEST.sha256` 有历史失配，待逐项校对。
 
 ## 构建
@@ -73,7 +76,7 @@ make test
 ## 许可证与来源
 
 - 基础内核：[Linux 6.18.39](https://www.kernel.org/)，GPL-2.0。
-- `AIKernel/`、`agent/ai/`、`kernel-overlays/`、`factory/`、`desktop/`、`build/`、`w6i-tools/`
+- `kernel/`、`agent/ai/`、`user/`、`factory/`、`packaging/` 和 `tests/`
   为项目原创代码，延续 GPL-2.0，文件头保留 SPDX 标识。
 - 第三方 `agent/ai/third_party/mbedtls` 保留上游许可证与目录结构。
 

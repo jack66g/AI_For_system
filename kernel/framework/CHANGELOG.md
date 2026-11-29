@@ -62,7 +62,7 @@ build-rootfs.sh 陈旧 aikctl 引用与 /usr/bin/aikctl 旧装机件不碰（登
 | 12 | ai_io_throttle_hook | ai_block.c（原 :63）/ block/blk-throttle.c tg_within_iops_limit + tg_within_bps_limit | 原生 blk-cgroup throttling 完整承载 | KERNEL-K5-DESIGN §3#12 |
 | 13 | ai_io_sched_hook | ai_block.c（原 :70）/ AIKernel 内部 io/ai_bfq.c ai_sched_pick（`ai` 电梯本体保留，空咨询点撤除） | 空咨询点无消费者 | KERNEL-K5-DESIGN §3#13 |
 | 14 | ai_sec_cap_hook | ai_lsm.c（原 :947）/ security/commoncap.c cap_capable | 体=恒等 return ret；能力面已由 ai LSM 6×-EPERM 承载 | KERNEL-K5-DESIGN §3#14；K8 审计链若需再立 |
-| 15 | ai_sec_crypto_hook | ai_lsm.c（原 :968）/ 调用点 crypto/api.c:652（**勘误**：K0 真相表「crypto/api.c 未埋点」判词错误——repo 无 crypto overlay 故历次仓库侧 grep 零命中，K5 构建门禁实抓 implicit-declaration；新增 kernel-overlays/crypto/api.c overlay 摘除该行，遥测 ai_telemetry_crypto_request 保留） | 空桩喂点零价值死重 | KERNEL-K5-DESIGN §3#15（含勘误） |
+| 15 | ai_sec_crypto_hook | ai_lsm.c（原 :968）/ 调用点 crypto/api.c:652（**勘误**：K0 真相表「crypto/api.c 未埋点」判词错误——repo 无 crypto overlay 故历次仓库侧 grep 零命中，K5 构建门禁实抓 implicit-declaration；新增 kernel/overlays/crypto/api.c overlay 摘除该行，遥测 ai_telemetry_crypto_request 保留） | 空桩喂点零价值死重 | KERNEL-K5-DESIGN §3#15（含勘误） |
 
 连带清理：
 
@@ -78,7 +78,7 @@ build-rootfs.sh 陈旧 aikctl 引用与 /usr/bin/aikctl 旧装机件不碰（登
   ai_io_scheduler_sample.c 整文件连带删除；目录内其余两个 sample 保留。
 - Kconfig：AIKERNEL_EXPERIMENTAL 门控保留（sec 两钩仍在门下），help 文案
   改写为 sec seccomp/key 两钩现状（17→2）。
-- kernel-overlays/MANIFEST.sha256：按现有格式重算被改文件并移除已删
+- kernel/overlays/MANIFEST.sha256：按现有格式重算被改文件并移除已删
   sample 条目。
 
 ## K9 性能预算与基准（2026-11-14）
@@ -88,7 +88,7 @@ build-rootfs.sh 陈旧 aikctl 引用与 /usr/bin/aikctl 旧装机件不碰（登
 ## K10a 工程化首切片（2026-11-14）
 - /proc/ai/status 尾部追加版本三件套 kernel_ver/abi_ver/config_hash（27 符号运行时 xxh64 指纹，只增不改）；
 - uapi 追加 AI_ABI_VERSION=1（属性只增不改/文本只追加/系列升号三纪律入注）；
-- configs/aikernel_factory.config 出厂 profile 单文件 +
+- kernel/configs/aikernel_factory.config 出厂 profile 单文件 +
   AIKernel/scripts/k10_config_check.sh 三方校验器（profile↔树↔
   代码行为证据；=y 零行为证据=开着没用 FAIL）。
 

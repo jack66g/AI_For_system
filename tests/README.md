@@ -13,7 +13,7 @@ requires that layout. The catalog records where the active test runs.
 | Optional X11 worker | `make -C tests x11 BUILD_DIR=/absolute/dir XVFB=/path/to/Xvfb` | Same as GUI, plus X11/Xtst and the Xvfb fixture |
 | Factory manifests | `make -C tests packaging` | Linux builder, synthetic factory trees |
 | Installer and first boot | `AIK_ISO_INPUT=/absolute/system.iso python3 tests/packaging/boot_acceptance.py` | L1 serial QEMU rig and disposable disk, exclusive |
-| Kernel KUnit | `AIKernel/test/Makefile` and `CONFIG_AIKERNEL_KUNIT_TEST` | Kernel build and guest with the project Kconfig |
+| Kernel KUnit | `kernel/framework/test/Makefile` and `CONFIG_AIKERNEL_KUNIT_TEST` | Kernel build and guest with the project Kconfig |
 | Tree and factory OCC capabilities | `make check` | Git checkout, no build |
 
 Use the GUI and X11 targets in sequence when they share a build directory.

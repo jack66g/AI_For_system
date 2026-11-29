@@ -16,15 +16,15 @@
 
 - **命令**（在仓库根 `aikernel-repo-alpha11/`）：
   ```bash
-  bash build/apply-overlays.sh /path/to/linux-6.18.39
+  bash kernel/apply-overlays.sh /path/to/linux-6.18.39
   cp .config /path/to/linux-6.18.39/.config
   ```
-- **输入**：`kernel-overlays/`（168 文件，152 个 .c 埋点）+ `MANIFEST.sha256`
+- **输入**：`kernel/overlays/`（168 文件，152 个 .c 埋点）+ `MANIFEST.sha256`
   （逐文件 sha256 清单）；输出：目标内核树被逐文件覆盖并校验。
-- **脚本行为**（build/apply-overlays.sh）：按 MANIFEST 逐行 `cp -p` 复制，然后
+- **脚本行为**（kernel/apply-overlays.sh）：按 MANIFEST 逐行 `cp -p` 复制，然后
   第二遍 `sha256sum` 校验目标文件哈希，任一不匹配即报 `SHA256 MISMATCH` 退出。
 - **防呆点**：
-  - **不要** `rsync -a kernel-overlays/ linux-6.18.39/` 整目录覆盖——`README.md`
+  - **不要** `rsync -a kernel/overlays/ linux-6.18.39/` 整目录覆盖——`README.md`
     与 `MANIFEST.sha256` 是仓库元数据，不是内核文件；
   - 用完后可独立复核：`cd kernel-overlays && sha256sum -c MANIFEST.sha256`；
   - 基础版本固定 Linux 6.18.39；升内核不能直接套用，需按钩子逐个移植。
@@ -123,7 +123,7 @@
 
 | 级 | 脚本 | 输入 | 输出 | 最大坑 |
 |---|---|---|---|---|
-| ① | build/apply-overlays.sh | kernel-overlays + MANIFEST | 已埋点内核树 | 别 rsync 整目录 |
+| ① | kernel/apply-overlays.sh | kernel-overlays + MANIFEST | 已埋点内核树 | 别 rsync 整目录 |
 | ② | make -j3 bzImage（内核）/ flock aik-build.lock make -j1（agent） | .config | bzImage / aikernel-shell | -j8 OOM 静默死 |
 | ③ | agent/ai/build-rootfs.sh → w7i-build-iso.sh | jammy 源 + bzImage + factory tar | aikernel-root.raw → AIKernel-0.1.0-alpha-x86_64.iso | root 运行；-m 4096；记 md5 |
 

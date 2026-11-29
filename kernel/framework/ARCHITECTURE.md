@@ -1,4 +1,4 @@
-> 状态更新（2026-10-26，W78）：出厂 .config 已启用 DEBUG_INFO_BTF/PSI/FANOTIFY/INET_DIAG 家族/SCHED_CLASS_EXT；出厂 grub 命令行追加 lsm=ai（AI LSM 默认放行+决策表接管，dmesg 注册行可见）；psi.c 与 kernel/sched/ext.c overlay 由休眠转活跃（active/dormant 标注见 kernel-overlays/README.md）；修复 ai_psi_read 原型缺失（PSI 长期未编期间潜伏，ai_types.h 补原型+双条件卫）。内核 #60。
+> 状态更新（2026-10-26，W78）：出厂 .config 已启用 DEBUG_INFO_BTF/PSI/FANOTIFY/INET_DIAG 家族/SCHED_CLASS_EXT；出厂 grub 命令行追加 lsm=ai（AI LSM 默认放行+决策表接管，dmesg 注册行可见）；psi.c 与 kernel/sched/ext.c overlay 由休眠转活跃（active/dormant 标注见 kernel/overlays/README.md）；修复 ai_psi_read 原型缺失（PSI 长期未编期间潜伏，ai_types.h 补原型+双条件卫）。内核 #60。
 
 # AIKernel 架构文档
 

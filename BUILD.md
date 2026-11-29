@@ -77,14 +77,14 @@ Linux 内核 6.18.39 从 <https://cdn.kernel.org/pub/linux/kernel/v6.x/> 获取�
 
 ```bash
 tar -xf linux-6.18.39.tar.xz
-bash build/apply-overlays.sh "$PWD/linux-6.18.39"
-cp .config linux-6.18.39/.config
+bash kernel/apply-overlays.sh "$PWD/linux-6.18.39"
+cp kernel/configs/development.config linux-6.18.39/.config
 
 cd linux-6.18.39
 make -j3
 ```
 
-`build/apply-overlays.sh` 会按 `kernel-overlays/MANIFEST.sha256` 逐文件复制并校验。**不要**用 `rsync -a kernel-overlays/` 整目录覆盖：`kernel-overlays/README.md` 与 `MANIFEST.sha256` 是仓库元数据，不属于内核树。
+`kernel/apply-overlays.sh` 会按 `kernel/overlays/MANIFEST.sha256` 逐文件复制并校验，将框架与内核 Agent 装入 Linux 所需的 `AIKernel/` 与 `agent/`。**不要**用 `rsync -a kernel/overlays/` 整目录覆盖：`kernel/overlays/README.md` 与 `MANIFEST.sha256` 是仓库元数据，不属于内核树。
 
 上述命令构建开发内核。仓根 `.config` 与 #82 出厂实配存在差异，#82 实配归档与跨环境
 复现尚待完成。当前 ISO 打包核对的是打版机存档的 #82 `bzImage`（MD5 前缀 `7b35b41f`）

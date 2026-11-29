@@ -54,13 +54,13 @@
 
 ## §3 每层详解
 
-### 3.1 第 1 层：kernel-overlays（仓库 `kernel-overlays/`）
+### 3.1 第 1 层：kernel-overlays（仓库 `kernel/overlays/`）
 
 - **做什么**：在干净 Linux 6.18.39 主线文件体内插 1–3 行 `ai_*` 调用（遥测发射为主），
   另有少量门控行为修改与 `include/linux/ai_accessors.h` 门控访问器。
   默认"计数 + 放行"；决策注入总闸关闭时**不改变原生行为**。
-- **可复现性**：`build/apply-overlays.sh <clean-tree>` 会把 overlay 复制进干净源码并逐文件校验
-  `kernel-overlays/MANIFEST.sha256`。`76a922e` 的 172 条 overlay 校验全部通过。
+- **可复现性**：`kernel/apply-overlays.sh <clean-tree>` 会把 overlay 复制进干净源码并逐文件校验
+  `kernel/overlays/MANIFEST.sha256`。`76a922e` 的 172 条 overlay 校验全部通过。
   alpha.14.0 当时的 169 条校验和干净重建对账属于历史记录。
 - **验证**：`cd kernel-overlays && sha256sum -c MANIFEST.sha256`。
 
@@ -165,7 +165,7 @@ D4 在符合身份条件时仍要求精确确认短语。
 | 内核子系统细节 | `AIKernel/ARCHITECTURE.md` |
 | 能力/通道/风险矩阵 | `docs/architecture/ai-runtime/capability-matrix.md` |
 | 旧 shell 注册表与出厂 occ 工具 | `agent/ai/tools/tools.json`、`agent/ai/occ/occ_tools/` |
-| 内核改动清单 | `kernel-overlays/MANIFEST.sha256` + `README.md` |
+| 内核改动清单 | `kernel/overlays/MANIFEST.sha256` + `README.md` |
 | 前端入口 | `README.md` |
 
 ---

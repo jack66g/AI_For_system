@@ -77,9 +77,9 @@ MUST_IGNORE=(     # 构建产物：必须被忽略
     agent/ai/ai agent/ai/aik-sandbox agent/ai/sandbox/aik-sandbox
     agent/ai/tools/tools_report.txt agent/ai/tools_report.txt agent/ai/occ/tests/orch_b2_report.txt
     agent/ai/tests/engine.actual.json
-    kernel-overlays/kernel/x.o kernel-overlays/kernel/x.ko kernel-overlays/kernel/x.mod
-    kernel-overlays/kernel/x.mod.c kernel-overlays/kernel/.x.cmd kernel-overlays/Module.symvers
-    kernel-overlays/modules.order kernel-overlays/.tmp_versions/x
+    kernel/overlays/kernel/x.o kernel/overlays/kernel/x.ko kernel/overlays/kernel/x.mod
+    kernel/overlays/kernel/x.mod.c kernel/overlays/kernel/.x.cmd kernel/overlays/Module.symvers
+    kernel/overlays/modules.order kernel/overlays/.tmp_versions/x
     build/x.log build/x.tmp x.orig x.rej x.swp model.toml api-token x.pem x.key x.iso x.tar.gz
 )
 MUST_TRACK=(       # 源码、夹具、白名单二进制、冻结基线：不得被忽略

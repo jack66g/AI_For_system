@@ -42,7 +42,7 @@ TREE = "/home/jack66g/linux-k2"
 WRK = "/home/jack66g/k2/k3"
 EVD = os.path.expanduser("~/k10-evidence/matrix")
 DISK = os.path.expanduser("~/k17q/disk.qcow2")
-FACT = REPO + "/configs/aikernel_factory.config"
+FACT = REPO + "/kernel/configs/aikernel_factory.config"
 STRONG_HASH = "6a36fe4a68743a2f"
 ANSI = re.compile(rb"\x1b\[[0-9;?]*[A-Za-z]")
 
@@ -223,7 +223,7 @@ def main():
           and "abi_ver: 1" in out
           and "config_hash: %s" % STRONG_HASH in out,
           "（实测 %s）" % (m.group(1) if m else "无"))
-    ok, dt, note = build("base", REPO + "/configs/k104_base.frag", "base")
+    ok, dt, note = build("base", REPO + "/kernel/configs/k104_base.frag", "base")
     phase("P2 build base", ok, "(%.0fs)%s" % (dt, note))
     out = boot_probe("base") if ok else None
     m = re.search(r"config_hash: ([0-9a-f]{16})", out or "")
@@ -233,7 +233,7 @@ def main():
           and ("没有那个文件" in out or "No such file" in out)
           and ("config_hash: %s" % STRONG_HASH) not in out,
           "（实测 %s）" % (m.group(1) if m else "无"))
-    ok, dt, note = build("off", REPO + "/configs/k104_off.frag", "off")
+    ok, dt, note = build("off", REPO + "/kernel/configs/k104_off.frag", "off")
     phase("P2 build off", ok, "(%.0fs)%s" % (dt, note))
     out = boot_probe("off", wait_banner=False) if ok else None
     phase("P2 off=/proc/ai 整体无", out is not None

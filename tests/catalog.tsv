@@ -10,7 +10,7 @@ desktop	tests/desktop/native	11	module
 engineering	agent/ai/tools/test_audit_occ_capabilities.py	1	standalone
 input	agent/ai/aikime/tests	8	module
 integration	agent/ai/tests	105	module
-kernel	AIKernel/test	18	module
+kernel	kernel/framework/test	18	module
 memory	user/sme/engine/tests	5	module
 memory	user/sme/retrieval/tests	6	module
 memory	user/sme/config/tests	2	module

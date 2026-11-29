@@ -5,7 +5,7 @@
 用法: k10_patch_series.py [--base DIR] [--check-only]
   --base   对照基线（默认 ~/linux-6.18.39 = alpha-11 出厂基线，非
            vanilla；vanilla 上游系列=登记尾账，tarball 到位后 --base 换指）
-  产物: 仓库根 patches/<系列>/NNNN-<名>.patch + 每系列 cover-letter +
+  产物: 仓库根 kernel/patches/<系列>/NNNN-<名>.patch + 每系列 cover-letter +
         SERIES.md 总目 + integrity 报告（overlay↔树逐字节一致核对）。
   --check-only: 只跑 integrity（不写 patches/，门禁用）。
 """
@@ -14,10 +14,10 @@ import os
 import subprocess
 import sys
 
-REPO = "/home/jack66g/aikernel-repo-alpha11"
-OV = REPO + "/kernel-overlays"
-TREE = "/home/jack66g/linux-k2"
-OUT = REPO + "/patches"
+REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../.."))
+OV = REPO + "/kernel/overlays"
+TREE = os.environ.get("AIK_KERNEL_BUILD") or os.path.expanduser("~/linux-k2")
+OUT = REPO + "/kernel/patches"
 
 SERIES = [
     ("0000-init", "init/"),
@@ -116,10 +116,10 @@ def main():
         top.write("# AIKernel K 轨补丁系列（K10.3 生成物）\n\n"
                   "- 基线：`%s`（alpha-11 出厂基线，**非 vanilla**；\n"
                   "  vanilla 上游系列=登记尾账，tarball 到位后 --base 换指再生）\n"
-                  "- 源：kernel-overlays/（%d 文件；与基线同内容 %d 不入系）\n"
-                  "- 再生：`python3 AIKernel/scripts/k10_patch_series.py`\n"
+                  "- 源：kernel/overlays/（%d 文件；与基线同内容 %d 不入系）\n"
+                  "- 再生：`python3 kernel/framework/scripts/k10_patch_series.py`\n"
                   "- integrity：overlay↔构建树逐字节一致（--check-only 门禁位）\n\n"
-                  % (base, len(files), n_same))
+                  % (os.path.basename(os.path.normpath(base)), len(files), n_same))
         for s, _p in SERIES:
             d = os.path.join(OUT, s)
             if not os.path.isdir(d):
@@ -132,7 +132,7 @@ def main():
                 c.write("AIKernel %s 系列（%d 补丁）\n"
                         "================================\n"
                         "问题：AIKernel %s 面的内核侧挂钩/插桩（KTB §WP 各波）。\n"
-                        "方案：kernel-overlays/ 覆盖式文件（本目录为对基线的\n"
+                        "方案：kernel/overlays/ 覆盖式文件（本目录为对基线的\n"
                         "  导出 diff；逐文件=逐补丁，可独立回退=恢复基线文件）。\n"
                         "测试：KUnit 真机 not-ok=0/k0_truth/checkpatch/\n"
                         "  config_check + 各波 rig（见 T9-LOG 对应波次）。\n"
