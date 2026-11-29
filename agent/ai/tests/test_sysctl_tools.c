@@ -99,7 +99,7 @@ int main(void)
 	CHECK(tool_channel_from_str("sysfs") == TOOL_CH_SYSFS_DYN,
 	      "sysfs 通道映射");
 
-	setenv("AIKERNEL_TOOLS_JSON", "../tools/tools.json", 1);
+	setenv("AIKERNEL_TOOLS_JSON", "../../../user/ai-runtime/executor/tools.json", 1);
 	memset(&reg, 0, sizeof(reg));
 	CHECK(tool_registry_load(&reg, &err) == AI_OK,
 	      "主注册表加载（tools.json）");

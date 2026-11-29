@@ -896,6 +896,9 @@ def preflight(aikctl, aik_gcm, aistreamd, ai_inject):
 def main(argv=None):
     here = os.path.dirname(os.path.abspath(__file__))
     agent = os.path.dirname(here)
+    repo = os.path.dirname(os.path.dirname(agent))
+    runtime = os.path.join(repo, "user", "ai-runtime")
+    services = os.path.join(repo, "user", "services")
     ap = argparse.ArgumentParser(
         prog='l1_data_bench',
         description='L1 数据三层台架（DATA-L1-DESIGN §4；评分/promotion+'
@@ -906,10 +909,10 @@ def main(argv=None):
                     help='aik-gcm（默认 $AIK_GCM 或仓内 ../aik-gcm）')
     ap.add_argument('--aistreamd', default=None,
                     help='aistreamd（默认 $AISTREAMD 或仓内 '
-                         '../aistreamd/aistreamd）')
+                         '../../../user/services/event-stream/aistreamd）')
     ap.add_argument('--ai-inject', dest='ai_inject', default=None,
                     help='ai_inject（默认 $AI_INJECT 或仓内 '
-                         '../aistreamd/tests/ai_inject）')
+                         '../../../user/services/event-stream/tests/ai_inject）')
     ap.add_argument('--keep', action='store_true',
                     help='保留临时目录（排障用）')
     args = ap.parse_args(argv)

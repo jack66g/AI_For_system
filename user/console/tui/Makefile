@@ -15,7 +15,7 @@ CC      ?= cc
 # _DEFAULT_SOURCE：-std=c11 严格模式下暴露 POSIX（struct sigaction/termios/
 # sigaction 等）；与各 .c 顶部的 #define _DEFAULT_SOURCE 同值共存。
 CFLAGS  := -Wall -Wextra -Werror -std=c11 -O2 -g -MMD -MP -D_DEFAULT_SOURCE
-OCC_DIR := ../../../agent/ai/occ
+OCC_DIR := ../../../user/ai-runtime/occ
 TEST_DIR := ../../../tests/console/tui
 INCLUDES := -I. -I$(OCC_DIR)
 

@@ -3,7 +3,7 @@
  * tlsgwcore.c - T7c aik-tls-gateway 纯逻辑 + 后端明文 TCP 客户端
  *
  * 规格来源(全部亲读,冻结于 T7C-PROGRESS.md §A):
- *   - 参考 agent/ai/cloud/tls_gateway/aik_tls_gateway.py(257 行)
+ *   - 参考 user/ai-runtime/cloud/tls_gateway/aik_tls_gateway.py(257 行)
  *   - /usr/lib/python3.10/http/server.py(BaseHTTPRequestHandler 3.10.12)
  *   - /usr/lib/python3.10/http/client.py(putrequest/_send_request/
  *     _read_headers/_read_status;reason=strip() 亲测)

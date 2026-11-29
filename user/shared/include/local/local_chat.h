@@ -3,7 +3,7 @@
  * local_chat.h - 本地 AI 聊天客户端接口（OpenAI Chat Completions 兼容）
  *
  * 供两层共用（与 cloud 侧 provider/backend 的分工对齐）：
- *   - agent/ai/local/provider_local.c     （Provider 注册中心层 ops.chat）
+ *   - user/ai-runtime/local/provider_local.c     （Provider 注册中心层 ops.chat）
  *   - runtime/communication/backend/local_backend.c（Communication 层数据路径）
  *
  * 端点协议：POST {base_url}/chat/completions

@@ -551,7 +551,7 @@ static int run_live(void)
 	if (!getenv("AIKERNEL_SANDBOX_BIN"))
 		setenv("AIKERNEL_SANDBOX_BIN", "../aik-sandbox", 1);
 	setenv("AIKERNEL_POLICY", "/dev/null", 1);
-	setenv("AIKERNEL_TOOLS_JSON", "../tools/tools.json", 1);
+	setenv("AIKERNEL_TOOLS_JSON", "../../../user/ai-runtime/executor/tools.json", 1);
 	{
 		char lerr[AI_LEASE_ERR_MAX] = "";
 

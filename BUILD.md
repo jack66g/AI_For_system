@@ -28,11 +28,11 @@ make test      # run_all + 六套记忆门禁 + 能力审计 → SUMMARY
 `make world` 的产物清单（逐件在位核对，缺任一件即非零退出）：
 
 ```text
-agent/ai/aikernel-shell          agent/ai/ai（-> aikernel-shell 符号链接）
-agent/ai/occ/occ                 agent/ai/aistreamd/aistreamd
-agent/ai/aistreamd/aik-pqdump    agent/ai/aipd/aipd
-agent/ai/aik-sandbox             agent/ai/aik-compat
-agent/ai/aik-gcm                 user/sme/service/smehttp
+user/ai-runtime/aikernel-shell          user/ai-runtime/ai（-> aikernel-shell 符号链接）
+user/ai-runtime/occ/occ                 user/services/event-stream/aistreamd
+user/services/event-stream/aik-pqdump    agent/ai/aipd/aipd
+user/ai-runtime/aik-sandbox             user/ai-runtime/aik-compat
+user/ai-runtime/aik-gcm                 user/sme/service/smehttp
 user/sme/service/aikd            agent/ai/tlsgw/aik-tls-gateway
 user/ai-runtime/context/autocondensed
 user/ai-runtime/context/autocondense-mcp
@@ -300,8 +300,8 @@ make -C user/shared/storage -j1 test
 
 # 仓根单项入口
 python3 agent/ai/tests/test_api_clarify.py
-python3 agent/ai/tools/audit_capabilities.py --check
-python3 agent/ai/tools/audit_occ_capabilities.py --check
+python3 user/ai-runtime/executor/audit_capabilities.py --check
+python3 user/ai-runtime/executor/audit_occ_capabilities.py --check
 ```
 
 仓内注册表有 237 个工具、27 个通道和 20 个 desktop 工具。子智能体注册表

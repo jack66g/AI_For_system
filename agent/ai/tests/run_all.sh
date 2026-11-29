@@ -5,7 +5,8 @@
 set -u
 
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-agent=$(CDPATH= cd -- "$here/.." && pwd)
+repo=$(CDPATH= cd -- "$here/../../.." && pwd)
+agent="$repo/user/ai-runtime"
 cd "$here" || exit 1
 
 echo "== build tests =="
@@ -44,7 +45,7 @@ failed=()
 # Runs first: tracked build artifacts, non-whitelisted ELFs, new hardcoded
 # environment addresses, secrets and stray run reports must never reach a commit.
 echo "== tree charter gate (docs/architecture/engineering/tree-charter.md) =="
-if timeout 120 bash "$agent/tools/check_tree.sh" > /tmp/aik-tree-charter.log 2>&1; then
+if timeout 120 bash "$repo/tools/check_tree.sh" > /tmp/aik-tree-charter.log 2>&1; then
     echo "PASS tree-charter"
     pass=$((pass + 1))
 else
@@ -102,7 +103,7 @@ echo "== API / clarify contract tests =="
 #   测试对象为已退役产品面。退役非因失败：repo 仍构建 shell 时两测技术上
 #   仍可过——按任务书裁定随移除退役，分母如实记账（59 −2 + 新增）。
 #   保留：test_api_clarify.py（AIKERNEL_AI_BIN=mock，不依赖真 shell）。
-cd "$agent" || exit 1
+cd "$here" || exit 1
 for spec in \
     "tests/test_api_clarify.py" \
     "tests/test_registry_manifest.py" \
@@ -111,7 +112,7 @@ for spec in \
     'tests/test_t9e_entry.py'
 do
     # shellcheck disable=SC2086
-    if timeout 300 python3 $spec > "/tmp/aik-$(basename "$spec" .py).log" 2>&1; then
+    if timeout 300 python3 "$(basename "$spec")" > "/tmp/aik-$(basename "$spec" .py).log" 2>&1; then
         echo "PASS $spec"
         pass=$((pass + 1))
     else
@@ -135,7 +136,7 @@ else
     failed+=("t9d_factory_gate")
 fi
 
-if timeout 60 python3 tools/audit_capabilities.py --check > /tmp/aik-audit.log 2>&1; then
+if timeout 60 python3 "$repo/tools/audit_capabilities.py" --check > /tmp/aik-audit.log 2>&1; then
     echo "PASS audit_capabilities --check"
     pass=$((pass + 1))
 else
@@ -146,7 +147,7 @@ fi
 
 # Check the factory occ baseline independently of the legacy registry audit.
 # The checked-in baseline supplies the evidence needed on a clean host.
-if timeout 60 python3 tools/audit_occ_capabilities.py --check > /tmp/aik-audit-occ.log 2>&1; then
+if timeout 60 python3 "$repo/tools/audit_occ_capabilities.py" --check > /tmp/aik-audit-occ.log 2>&1; then
     echo "PASS audit_occ_capabilities --check"
     pass=$((pass + 1))
 else
@@ -192,7 +193,7 @@ echo "== C2 compat dual-account bench (COMPAT-C2-DESIGN §1 棒3) =="
 # 六条+promote 三轮）由主会话 sudo -n 亲跑，不进 run_all。仓内件缺失
 # （未 make）/缺 gcc/缺 aikctl = 如实 FAIL 非跳过。
 if AIK_COMPAT_PROBE="$agent/aik-compat" \
-   timeout 420 python3 "$here/c2_compat_samples.py" > /tmp/aik-c2_compat_samples.log 2>&1; then
+   AIKCTL="$repo/agent/ai/aikctl/aikctl" timeout 420 python3 "$here/c2_compat_samples.py" > /tmp/aik-c2_compat_samples.log 2>&1; then
     echo "PASS c2_compat_samples"
     pass=$((pass + 1))
 else
@@ -214,7 +215,7 @@ echo "== C3 L3/L4/L5 bench (COMPAT-C3-DESIGN §4) =="
 # aarch64 全链+hw 真机+L5 真目录）由主会话 sudo -n 亲跑，不进 run_all。
 # 仓内件缺失（未 make）/缺 aikctl = 如实 FAIL 非跳过。
 if AIK_COMPAT_PROBE="$agent/aik-compat" \
-   timeout 420 python3 "$here/c3_compat_samples.py" > /tmp/aik-c3_compat_samples.log 2>&1; then
+   AIKCTL="$repo/agent/ai/aikctl/aikctl" timeout 420 python3 "$here/c3_compat_samples.py" > /tmp/aik-c3_compat_samples.log 2>&1; then
     echo "PASS c3_compat_samples"
     pass=$((pass + 1))
 else
@@ -236,9 +237,9 @@ echo "== L1 data three-layer bench (DATA-L1-DESIGN §4) =="
 # 命名 vs aikctl dataset 读契约）——未修读契约的树上如实红（期望冻结
 # 不调低，c3 台「如实红」同款纪律）。仓内件缺失（未 make）/缺
 # pyarrow = 如实 FAIL 非跳过。
-if AIKCTL="$agent/aikctl/aikctl" AIK_GCM="$agent/aik-gcm" \
-   AISTREAMD="$agent/aistreamd/aistreamd" \
-   AI_INJECT="$agent/aistreamd/tests/ai_inject" \
+if AIKCTL="$repo/agent/ai/aikctl/aikctl" AIK_GCM="$agent/aik-gcm" \
+   AISTREAMD="$repo/user/services/event-stream/aistreamd" \
+   AI_INJECT="$repo/user/services/event-stream/tests/ai_inject" \
    timeout 600 python3 "$here/l1_data_bench.py" > /tmp/aik-l1_data_bench.log 2>&1; then
     echo "PASS l1_data_bench"
     pass=$((pass + 1))
@@ -260,7 +261,7 @@ echo "== M1 AI fast-path bench (AIPD-M1-DESIGN §2.3) =="
 # 则该项如实 SKIP 标注）。前置自检缺件（aipd 未 make——Lane-A 未
 # 合入的树上）=如实 FAIL 非跳过（c3 台「如实红」同款纪律，期望冻结
 # 不因工树态调低）。conf 全 mktemp 临时根零全局副作用。
-if AIK_AIPD_BIN="$agent/aipd/aipd" \
+if AIK_AIPD_BIN="$repo/agent/ai/aipd/aipd" \
    timeout 600 python3 "$here/m1_bench.py" > /tmp/aik-m1_bench.log 2>&1; then
     echo "PASS m1_bench"
     pass=$((pass + 1))
@@ -284,7 +285,7 @@ echo "== M2 canary/A-B/signed-table release pipeline bench (AIPD-M2-DESIGN §7) 
 # 会话集成期亲跑，默认模式 M2_DEFERRED 行如实列清单（不冒充跳过绿）。
 # 前置自检缺件（aipd/aikctl 未 make、缺 pyarrow、table_spec 不可解析）
 # =如实 FAIL 非跳过。AIK_AIPD_BIN/AIKCTL 沿第 65/66 门指仓内构建件。
-if AIK_AIPD_BIN="$agent/aipd/aipd" AIKCTL="$agent/aikctl/aikctl" \
+if AIK_AIPD_BIN="$repo/agent/ai/aipd/aipd" AIKCTL="$repo/agent/ai/aikctl/aikctl" \
    timeout 600 python3 "$here/m2_bench.py" > /tmp/aik-m2_bench.log 2>&1; then
     echo "PASS m2_bench"
     pass=$((pass + 1))

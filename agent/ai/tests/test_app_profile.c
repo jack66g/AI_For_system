@@ -598,7 +598,7 @@ static void test_registry(void)
 	char *err = NULL;
 	const struct ai_tool *t;
 
-	setenv("AIKERNEL_TOOLS_JSON", "../tools/tools.json", 1);
+	setenv("AIKERNEL_TOOLS_JSON", "../../../user/ai-runtime/executor/tools.json", 1);
 	if (tool_registry_load(&reg, &err) != 0) {
 		printf("FAIL registry-load: %s\n", err ? err : "?");
 		fails++;

@@ -13,10 +13,10 @@ fixture := $(BUILD_DIR)/test_occ_database
 json := ../../shared/storage/store_json.c
 json_header := ../../../user/shared/include/store/store_json.h
 wire := wire.c $(json)
-core := ../../../agent/ai/occ/occ_core/session.c ../../../agent/ai/occ/occ_core/task.c ../../../agent/ai/occ/occ_core/occ_lang.c
-core_headers := ../../../agent/ai/occ/occ_core/occ_session.h ../../../agent/ai/occ/occ_core/task.h \
-	../../../agent/ai/occ/occ_core/occ_lang.h ../../../agent/ai/occ/occ_core/occ_lang_tab.h ../../../agent/ai/occ/occ_llm/occ_llm.h
-core_flags := -I../../../agent/ai/occ -I../../../third_party/sqlite3
+core := ../../../user/ai-runtime/occ/occ_core/session.c ../../../user/ai-runtime/occ/occ_core/task.c ../../../user/ai-runtime/occ/occ_core/occ_lang.c
+core_headers := ../../../user/ai-runtime/occ/occ_core/occ_session.h ../../../user/ai-runtime/occ/occ_core/task.h \
+	../../../user/ai-runtime/occ/occ_core/occ_lang.h ../../../user/ai-runtime/occ/occ_core/occ_lang_tab.h ../../../user/ai-runtime/occ/occ_llm/occ_llm.h
+core_flags := -I../../../user/ai-runtime/occ -I../../../third_party/sqlite3
 sqlite := ../../shared/storage/libsqlite3.a
 
 .PHONY: all test test-systemd

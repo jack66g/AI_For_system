@@ -1131,7 +1131,7 @@ int main(void)
 	setenv("AIKERNEL_CONFIRM_DIR", confirm, 1);
 	setenv("AIKERNEL_TRACE_DIR", trace, 1);
 	setenv("AIKERNEL_TRACE_ENABLED", "1", 1);
-	setenv("AIKERNEL_TOOLS_JSON", "../tools/tools.json", 1);
+	setenv("AIKERNEL_TOOLS_JSON", "../../../user/ai-runtime/executor/tools.json", 1);
 	unsetenv("AIKERNEL_CONFIRM_NONCE");
 	unsetenv("AIKERNEL_SANDBOX");
 

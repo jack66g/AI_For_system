@@ -99,7 +99,7 @@ static void test_registry(void)
 		"W1", "R", "R", "W2", "W1", "W1", "W2", "R",
 	};
 
-	setenv("AIKERNEL_TOOLS_JSON", "../tools/tools.json", 1);
+	setenv("AIKERNEL_TOOLS_JSON", "../../../user/ai-runtime/executor/tools.json", 1);
 	memset(&reg, 0, sizeof(reg));
 	CHECK(tool_registry_load(&reg, &err) == AI_OK,
 	      "tools.json 加载（197 件口径）");
@@ -323,7 +323,7 @@ static int live(void)
 		return 0;
 	}
 	setenv("AIKERNEL_POLICY", "/dev/null", 1);
-	setenv("AIKERNEL_TOOLS_JSON", "../tools/tools.json", 1);
+	setenv("AIKERNEL_TOOLS_JSON", "../../../user/ai-runtime/executor/tools.json", 1);
 	ai_lease_ctx_init(NULL, 1, getuid(), lerr, sizeof(lerr));
 
 	memset(&reg, 0, sizeof(reg));
@@ -482,7 +482,7 @@ int main(int argc, char **argv)
 		int ok = 0;
 
 		setenv("AIKERNEL_POLICY", "/dev/null", 1);
-		setenv("AIKERNEL_TOOLS_JSON", "../tools/tools.json", 1);
+		setenv("AIKERNEL_TOOLS_JSON", "../../../user/ai-runtime/executor/tools.json", 1);
 		ai_lease_ctx_init(NULL, 1, getuid(), lerr, sizeof(lerr));
 		memset(&reg, 0, sizeof(reg));
 		if (tool_registry_load(&reg, &err) != AI_OK) {

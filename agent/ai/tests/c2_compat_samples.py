@@ -47,7 +47,7 @@ trace_id，类型逐条（risk 只允许 low/medium；trace_id null 或串）。
 
 probe 次序沿 c1：--probe > $AIK_COMPAT_PROBE > PATH；aikctl 次序：
 --aikctl > $AIKCTL > <probe 目录>/aikctl/aikctl > PATH（run_all 门里
-probe=agent/ai/aik-compat → 兄弟路径命中仓内构建件）。
+probe=user/ai-runtime/aik-compat → 兄弟路径命中仓内构建件）。
 
 前置自检（缺=如实 FAIL 输出缺什么，不跳过）：default=gcc+aik-compat+
 aikctl；--live 另加 euid=0（附 sudo -n 状态与重跑命令）、strace 在场。

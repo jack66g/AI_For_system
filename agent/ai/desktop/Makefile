@@ -21,7 +21,7 @@ AR ?= ar
 CFLAGS := -Wall -Wextra -Werror -std=c11 -O2 -g -I../../../user/shared/include \
 	  -MMD -MP
 
-# cloud/http http_client 编译参数(照 agent/ai/Makefile:mbedtls-trim 配置;
+# cloud/http http_client 编译参数(照 user/ai-runtime/Makefile:mbedtls-trim 配置;
 # CONFIG_AI_STREAM_MODE 打开 https_post_stream SSE 段)
 CLOUD_HTTP_SRC := ../cloud/http/http_client.c
 HTTP_CLIENT_OBJ := http_client.o

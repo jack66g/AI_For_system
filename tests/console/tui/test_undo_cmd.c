@@ -500,8 +500,8 @@ int main(void)
 
 	signal(SIGPIPE, SIG_IGN);
 
-	if (access("../../../agent/ai/occ/occ", X_OK) != 0) {
-		printf("test_undo_cmd: SKIP（../../../agent/ai/occ/occ 未构建——occ 顶层"
+	if (access("../../../user/ai-runtime/occ/occ", X_OK) != 0) {
+		printf("test_undo_cmd: SKIP（../../../user/ai-runtime/occ/occ 未构建——occ 顶层"
 		       " make all 后生效）\n");
 		return 0;
 	}
@@ -538,7 +538,7 @@ int main(void)
 		char cmd[512];
 
 		snprintf(occbin, sizeof(occbin), "%s/occ", root);
-		snprintf(cmd, sizeof(cmd), "cp ../../../agent/ai/occ/occ %s", occbin);
+		snprintf(cmd, sizeof(cmd), "cp ../../../user/ai-runtime/occ/occ %s", occbin);
 		if (system(cmd) != 0 || access(occbin, X_OK) != 0) {
 			printf("FAIL fixture occ copy\n");
 			return 1;

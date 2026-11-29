@@ -105,7 +105,7 @@ int main(int argc, char **argv)
 		ai_lease_ctx_init(NULL, 1, getuid(), lerr, sizeof(lerr));
 	}
 	setenv("AIKERNEL_POLICY", "/dev/null", 1);
-	setenv("AIKERNEL_TOOLS_JSON", "../tools/tools.json", 1);
+	setenv("AIKERNEL_TOOLS_JSON", "../../../user/ai-runtime/executor/tools.json", 1);
 	unsetenv("AIKERNEL_SANDBOX");
 	memset(&reg, 0, sizeof(reg));
 	if (tool_registry_load(&reg, &err) != AI_OK) {

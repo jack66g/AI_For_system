@@ -24,7 +24,7 @@ mock SME：线程内 http.server——GET /export 返回三条记忆（curated:v
   E pyarrow 缺席 mock：import 失败=人话+指路 pip install pyarrow，rc=1
 
 前置：pyarrow（缺席=SKIP 退出 0——可选依赖不阻断无箭头宿主）+
-agent/ai/aik-gcm 已构建。退出码 0=全过，1=有 FAIL。
+user/ai-runtime/aik-gcm 已构建。退出码 0=全过，1=有 FAIL。
 """
 import hashlib
 import importlib.util

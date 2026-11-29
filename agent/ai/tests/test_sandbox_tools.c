@@ -168,7 +168,7 @@ int main(void)
 	}
 
 	/* ================= 1. tools.json 四件注册 ================= */
-	setenv("AIKERNEL_TOOLS_JSON", "../tools/tools.json", 1);
+	setenv("AIKERNEL_TOOLS_JSON", "../../../user/ai-runtime/executor/tools.json", 1);
 	memset(&reg, 0, sizeof(reg));
 	CHECK(tool_registry_load(&reg, &err) == AI_OK,
 	      "主注册表加载（tools.json）");
@@ -209,7 +209,7 @@ int main(void)
 	      "tool_channel_from_str(\"sandbox\") 映射");
 
 	/* ================= 2. 受限表 tools-sandbox.json ================= */
-	setenv("AIKERNEL_TOOLS_JSON", "../tools/tools-sandbox.json", 1);
+	setenv("AIKERNEL_TOOLS_JSON", "../../../user/ai-runtime/executor/tools-sandbox.json", 1);
 	memset(&sreg, 0, sizeof(sreg));
 	CHECK(tool_registry_load(&sreg, &err) == AI_OK,
 	      "受限表加载（tools-sandbox.json）");
@@ -334,7 +334,7 @@ int main(void)
 
 		/* 工具名清单篡改（长度不变），头部 hash 必须抓住 */
 		{
-			char *txt = read_all("../tools/tools.json");
+			char *txt = read_all("../../../user/ai-runtime/executor/tools.json");
 			char *pos = txt ? strstr(txt, "\"exec_run\"") : NULL;
 
 			snprintf(badpath, sizeof(badpath),
@@ -358,7 +358,7 @@ int main(void)
 
 		/* 沙箱子进程加载主表（含 W2）→ 拒绝启动 */
 		setenv("AIKERNEL_SANDBOX", "zoneA", 1);
-		setenv("AIKERNEL_TOOLS_JSON", "../tools/tools.json", 1);
+		setenv("AIKERNEL_TOOLS_JSON", "../../../user/ai-runtime/executor/tools.json", 1);
 		memset(&bad, 0, sizeof(bad));
 		e2 = NULL;
 		CHECK(tool_registry_load(&bad, &e2) != AI_OK,
@@ -436,7 +436,7 @@ int main(void)
 		   "exit 0\n", 1);
 	setenv("AIKERNEL_SANDBOX_BIN", mockbin, 1);
 	setenv("AIKERNEL_SANDBOX_AI_BIN", mockai, 1);
-	setenv("AIKERNEL_SANDBOX_TOOLS_JSON", "../tools/tools-sandbox.json", 1);
+	setenv("AIKERNEL_SANDBOX_TOOLS_JSON", "../../../user/ai-runtime/executor/tools-sandbox.json", 1);
 	setenv("AIKERNEL_POLICY", "/dev/null", 1);
 
 	/* 取主注册表里的 spawn 工具句柄（与通道实现解耦的契约面） */
@@ -462,7 +462,7 @@ int main(void)
 		      strstr(out, "sb-sbt1") && strstr(out, "-N"),
 		      "spawn 参数链完整（-p task -s sb-<name> -N）");
 		CHECK(out && strstr(out,
-		      "TOOLS_JSON=../tools/tools-sandbox.json"),
+		      "TOOLS_JSON=../../../user/ai-runtime/executor/tools-sandbox.json"),
 		      "AIKERNEL_TOOLS_JSON 注入受限表路径");
 		CHECK(out && (strstr(out, "沙盒任务结束") ||
 		      strstr(out, "sandbox task finished")),

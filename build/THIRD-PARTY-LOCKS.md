@@ -152,7 +152,7 @@ DEC-03 的拍板是「新增二进制不进树、改制品库；不重写历史�
 
 | 类别 | 件 | 现在为什么在库里 |
 |---|---|---|
-| 一方件的同源锚 | `agent/ai/occ/occ`、`agent/ai/aistreamd/aistreamd`、`agent/ai/aipd/aipd` | 树宪章 1.2 的例外：出厂在役件必须等于库内件 |
+| 一方件的同源锚 | `user/ai-runtime/occ/occ`、`user/services/event-stream/aistreamd`、`agent/ai/aipd/aipd` | 树宪章 1.2 的例外：出厂在役件必须等于库内件 |
 | 一方件，兼作出厂件 | `factory/usr/local/bin/aik-ime` | 刷新脚本从它装进出厂树 |
 | 第三方件 | `factory/usr/local/bin/busybox`、`factory/usr/local/lib/aik-ime/` 下 9 个 `.so` | 刷新脚本整目录拷进出厂树 |
 
@@ -163,7 +163,7 @@ DEC-03 的拍板是「新增二进制不进树、改制品库；不重写历史�
 | 出厂清单 | `build/factory_manifest.py` 的 `ENTRIES` | `occ`、`aistreamd`、`aipd`、`aik-ime` 的 `src` 就是入库的锚 |
 | 刷新脚本 | `build/w17n_factory_refresh.py:130-146`、`:225-226` | 按清单从仓装；rime 数据与 aik-ime 运行库整目录拷 |
 | 打 ISO 脚本 | `build/w17n_build_iso.sh:31`、`:48-69` | 先跑清单审计，再断言一批必备件在位 |
-| 树宪章门 | `agent/ai/tools/check_tree.sh` 的 `ELF_ALLOW`（14 项）与 `MUST_TRACK` 哨兵 | 被跟踪的 ELF 只许在这 14 项内 |
+| 树宪章门 | `user/ai-runtime/executor/check_tree.sh` 的 `ELF_ALLOW`（14 项）与 `MUST_TRACK` 哨兵 | 被跟踪的 ELF 只许在这 14 项内 |
 | 树宪章 | `docs/architecture/engineering/tree-charter.md` 1.2 | 写着同源锚例外 |
 | 本清单 | `build/third_party.lock.json` | 9 个 `tracked-in-repo` 组件的 `repo_paths` 与 `repo_map` |
 
@@ -190,7 +190,7 @@ DEC-03 的拍板是「新增二进制不进树、改制品库；不重写历史�
 | `build/factory_manifest.py` | 第三方件的 `src` 改成按哈希引用；一方件加一个锚哈希字段供「先编后比」 |
 | `build/w17n_factory_refresh.py` | 「仓内件不存在即停」扩成「制品目录缺件或哈希不符即停」；整目录拷改为按锁定清单取件 |
 | `build/w17n_build_iso.sh` | 必备件断言之前加 `third_party_lock.py --check` |
-| `agent/ai/tools/check_tree.sh` | `ELF_ALLOW` 分两步减到 0；`MUST_TRACK` 哨兵里的入库二进制改成必须被忽略；最终门是「被跟踪的 ELF 为 0」 |
+| `user/ai-runtime/executor/check_tree.sh` | `ELF_ALLOW` 分两步减到 0；`MUST_TRACK` 哨兵里的入库二进制改成必须被忽略；最终门是「被跟踪的 ELF 为 0」 |
 | `docs/architecture/engineering/tree-charter.md` | 删 1.2 的同源锚例外；1.5 的出处在「锁定清单」之外加上「制品库」 |
 | `build/third_party.lock.json` | 9 个 `tracked-in-repo` 组件的仓内路径改成制品引用；校验器的仓内检查换成制品目录检查 |
 
@@ -228,7 +228,7 @@ DEC-03 的拍板是「新增二进制不进树、改制品库；不重写历史�
 ## 7. 本棒没有动的
 
 - 没有移走、改名或删除任何入库二进制。
-- 没有改 `Makefile`、`build/w17n_*`、`build/factory_manifest.py`、`agent/ai/tools/check_tree.sh`、`docs/architecture/engineering/tree-charter.md`。
+- 没有改 `Makefile`、`build/w17n_*`、`build/factory_manifest.py`、`user/ai-runtime/executor/check_tree.sh`、`docs/architecture/engineering/tree-charter.md`。
   §5 第 3 点与 §6 里涉及它们的改法都只是方案。
 - 没有补任何缺失的许可文本，也没有去核 rime 数据与 ollama 的版本。
 

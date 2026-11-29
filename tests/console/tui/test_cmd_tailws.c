@@ -9,7 +9,7 @@
  *      command 提示（view 层文案），不误开浮层。
  * 手法同 test_models_offline：fork pty 子进程 exec 真 occ（fixture
  * 目录隔离快照搜索链；model.toml 单直填槽位零网络零 key；登录门
- * AIK_CONSOLE_GATE_SKIP 旁路）。前置 ../../../agent/ai/occ/occ 已构建；未构建诚实 skip。
+ * AIK_CONSOLE_GATE_SKIP 旁路）。前置 ../../../user/ai-runtime/occ/occ 已构建；未构建诚实 skip。
  */
 #define _XOPEN_SOURCE 700
 #define _DEFAULT_SOURCE 1
@@ -140,8 +140,8 @@ int main(void)
 
 	signal(SIGPIPE, SIG_IGN);
 
-	if (access("../../../agent/ai/occ/occ", X_OK) != 0) {
-		printf("test_cmd_tailws: SKIP（../../../agent/ai/occ/occ 未构建——occ 顶层 "
+	if (access("../../../user/ai-runtime/occ/occ", X_OK) != 0) {
+		printf("test_cmd_tailws: SKIP（../../../user/ai-runtime/occ/occ 未构建——occ 顶层 "
 		       "make all 后生效）\n");
 		return 0;
 	}
@@ -174,7 +174,7 @@ int main(void)
 	{
 		char cmd[1100];
 
-		snprintf(cmd, sizeof(cmd), "cp ../../../agent/ai/occ/occ %s", occbin);
+		snprintf(cmd, sizeof(cmd), "cp ../../../user/ai-runtime/occ/occ %s", occbin);
 		if (system(cmd) != 0 || access(occbin, X_OK) != 0) {
 			printf("FAIL fixture occ copy\n");
 			return 1;

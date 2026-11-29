@@ -30,7 +30,7 @@ int main(int argc, char **argv)
 	struct tool_registry reg;
 	char *err = NULL;
 	const struct ai_tool *t_create, *t_spawn, *t_destroy;
-	const char *tools_json = argc > 1 ? argv[1] : "../tools/tools.json";
+	const char *tools_json = argc > 1 ? argv[1] : "../../../user/ai-runtime/executor/tools.json";
 	const char *zone = argc > 2 ? argv[2] : "demo1";
 	char task[512];
 	char args[1024];

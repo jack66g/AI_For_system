@@ -15,7 +15,7 @@
 #   3. 子目录头（tools/tool_registry.h）同样进入 .d。
 
 set -u
-cd .. || exit 2
+cd ../../../user/ai-runtime || exit 2
 
 fail=0
 
@@ -52,8 +52,8 @@ check_dep() {
 	esac
 }
 
-check_dep build/tools/executor.o ../../user/shared/include/ai_lang.h
-check_dep build/tools/tool_registry.o ../../user/shared/include/tools/tool_registry.h
+check_dep build/executor/executor.o ../../user/shared/include/ai_lang.h
+check_dep build/executor/tool_registry.o ../../user/shared/include/tools/tool_registry.h
 
 # A checkout can give the generator a newer timestamp than its checked-in output.
 # Verify the default and opt-in Makefile dependency plans without running the generator.

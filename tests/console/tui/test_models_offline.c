@@ -18,7 +18,7 @@
  *      （「model → cloud/glm-p35」notice），且全流零「该条目不可用」
  *      （旧：初始光标停 dim 提示行，首回车必报）；选中行反色序列
  *      （SGR 7 + accent 前景）进字节流（fbterm 高亮可见性的字节证据）。
- * 前置：../../../agent/ai/occ/occ 已构建；未构建诚实 skip（exit 0）。
+ * 前置：../../../user/ai-runtime/occ/occ 已构建；未构建诚实 skip（exit 0）。
  */
 #define _XOPEN_SOURCE 700
 #define _DEFAULT_SOURCE 1
@@ -150,8 +150,8 @@ int main(void)
 
 	signal(SIGPIPE, SIG_IGN);
 
-	if (access("../../../agent/ai/occ/occ", X_OK) != 0) {
-		printf("test_models_offline: SKIP（../../../agent/ai/occ/occ 未构建——occ 顶层 "
+	if (access("../../../user/ai-runtime/occ/occ", X_OK) != 0) {
+		printf("test_models_offline: SKIP（../../../user/ai-runtime/occ/occ 未构建——occ 顶层 "
 		       "make all 后生效）\n");
 		return 0;
 	}
@@ -187,7 +187,7 @@ int main(void)
 	{
 		char cmd[1100];
 
-		snprintf(cmd, sizeof(cmd), "cp ../../../agent/ai/occ/occ %s", occbin);
+		snprintf(cmd, sizeof(cmd), "cp ../../../user/ai-runtime/occ/occ %s", occbin);
 		if (system(cmd) != 0 || access(occbin, X_OK) != 0) {
 			printf("FAIL fixture occ copy\n");
 			return 1;

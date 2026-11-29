@@ -57,11 +57,11 @@ def install_plain(rel, src):
 # 1) 六件（aikctl/aik-console/occ 走 plain——occ strip 后 TUI 输入路径
 #    在 GRUB 真路径下死〔w17f 验尸实锤：同盘同内核，strip=INPUT-DEAD/
 #    未 strip=INPUT-OK〕；W4A 铁律=逐件实证，occ 不 strip）
-install_plain("/usr/local/bin/occ", REPO + "/agent/ai/occ/occ")
+install_plain("/usr/local/bin/occ", REPO + "/user/ai-runtime/occ/occ")
 install_plain("/usr/local/bin/aikctl", REPO + "/agent/ai/aikctl/aikctl")
 install_stripped("/usr/local/bin/aik-compat",
-                 REPO + "/agent/ai/aik-compat")
-install_stripped("/usr/local/bin/aik-gcm", REPO + "/agent/ai/aik-gcm")
+                 REPO + "/user/ai-runtime/aik-compat")
+install_stripped("/usr/local/bin/aik-gcm", REPO + "/user/ai-runtime/aik-gcm")
 install_stripped("/usr/local/sbin/aipd", REPO + "/agent/ai/aipd/aipd")
 # P2 修：aik-console v5（串口 stty 24x80+循环兜底+取证；occ resize 0
 # 兜底已编进上面 occ 二进制）

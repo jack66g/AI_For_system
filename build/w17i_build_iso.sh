@@ -56,10 +56,10 @@ for f in usr/local/bin/occ usr/local/bin/aikctl usr/local/bin/aik-compat \
 done
 # P-32 断言：repo 同源（tar 内件 = 仓裸件，出厂即所编）
 [ "$(tmd5 ./usr/local/sbin/aistreamd)" = \
-  "$(md5sum "$REPO/agent/ai/aistreamd/aistreamd" | cut -d" " -f1)" ] || {
+  "$(md5sum "$REPO/user/services/event-stream/aistreamd" | cut -d" " -f1)" ] || {
     echo "P-32: aistreamd in tar != repo build"; exit 1; }
 [ "$(tmd5 ./usr/local/bin/occ)" = \
-  "$(md5sum "$REPO/agent/ai/occ/occ" | cut -d" " -f1)" ] || {
+  "$(md5sum "$REPO/user/ai-runtime/occ/occ" | cut -d" " -f1)" ] || {
     echo "occ in tar != repo build"; exit 1; }
 [ "$(tmd5 ./usr/local/bin/aik-console)" = \
   "$(md5sum "$REPO/factory/usr/local/bin/aik-console" | cut -d" " -f1)" ] || {

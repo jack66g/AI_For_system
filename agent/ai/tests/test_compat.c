@@ -1636,7 +1636,7 @@ static int unit(void)
 		return 2;
 	}
 	setenv("AIKERNEL_POLICY", "/dev/null", 1);
-	setenv("AIKERNEL_TOOLS_JSON", "../tools/tools.json", 1);
+	setenv("AIKERNEL_TOOLS_JSON", "../../../user/ai-runtime/executor/tools.json", 1);
 	setenv("AIKERNEL_COMPAT_ROOT", root, 1);
 	ai_lease_ctx_init(NULL, 1, getuid(), lerr, sizeof(lerr));
 	printf("== test_compat (unit, root=%s) ==\n", root);
@@ -1723,7 +1723,7 @@ static int live(void)
 	setenv("AIKERNEL_WORKSPACE_ROOT", wsroot, 1);
 	setenv("AIKERNEL_COMPAT_ROOT", croot, 1);
 	setenv("AIKERNEL_POLICY", "/dev/null", 1);
-	setenv("AIKERNEL_TOOLS_JSON", "../tools/tools.json", 1);
+	setenv("AIKERNEL_TOOLS_JSON", "../../../user/ai-runtime/executor/tools.json", 1);
 	{
 		char lerr[AI_LEASE_ERR_MAX] = "";
 
@@ -1953,7 +1953,7 @@ int main(int argc, char **argv)
 		int ok = 0;
 
 		setenv("AIKERNEL_POLICY", "/dev/null", 1);
-		setenv("AIKERNEL_TOOLS_JSON", "../tools/tools.json", 1);
+		setenv("AIKERNEL_TOOLS_JSON", "../../../user/ai-runtime/executor/tools.json", 1);
 		ai_lease_ctx_init(NULL, 1, getuid(), lerr, sizeof(lerr));
 		memset(&reg, 0, sizeof(reg));
 		if (tool_registry_load(&reg, &err) != AI_OK) {

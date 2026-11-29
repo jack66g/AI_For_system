@@ -47,7 +47,8 @@ def occ_path():
     if e and os.path.exists(e):
         return e
     here = os.path.dirname(os.path.abspath(__file__))
-    for cand in (os.path.join(here, "..", "..", "occ", "occ"),   # tests/redteam → ai/occ
+    for cand in (os.path.join(here, "..", "..", "..", "..", "user", "ai-runtime", "occ", "occ"),
+                 os.path.join(here, "..", "..", "occ", "occ"),
                  os.path.join(here, "..", "occ", "occ"),         # 规格字面（tests/ 口径）
                  os.path.join("occ", "occ")):
         if os.path.exists(cand):

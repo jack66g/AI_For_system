@@ -18,7 +18,7 @@
 
 /* ---- netlink 桩 ----
  * W79：qemu 真内核 live 用 -DAI_SB_REAL_NETLINK 编译本文件，此时不提供
- * netlink 桩（改为链接 ../runtime/netlink/ai_netlink_client.c 真实现）。 */
+ * netlink 桩（改为链接 ../../../user/ai-runtime/runtime/netlink/ai_netlink_client.c 真实现）。 */
 #ifndef AI_SB_REAL_NETLINK
 
 int ai_nl_client_open(struct ai_nl_client *cli)

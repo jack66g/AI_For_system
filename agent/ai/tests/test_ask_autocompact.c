@@ -184,7 +184,7 @@ int main(void)
 	memset(&shell, 0, sizeof(shell));
 	shell.config = &cfg;
 
-	setenv("AIKERNEL_TOOLS_JSON", "../tools/tools.json", 1);
+	setenv("AIKERNEL_TOOLS_JSON", "../../../user/ai-runtime/executor/tools.json", 1);
 
 	rc = cmd_ask(&shell, 2, argv);
 	CHECK(rc == AI_OK, "cmd_ask 返回 AI_OK");

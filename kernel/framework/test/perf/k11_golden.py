@@ -85,13 +85,13 @@ def inject():
         "/usr/lib/x86_64-linux-gnu/$l %s/usr/lib/x86_64-linux-gnu/; done"
         % (MNT, MNT),
         # K11 D2：aistreamd（L1 新编）+ 测试 conf
-        "sudo cp %s/agent/ai/aistreamd/aistreamd %s/root/k11/aistreamd"
+        "sudo cp %s/user/services/event-stream/aistreamd %s/root/k11/aistreamd"
         % (REPO, MNT),
         "sudo cp /tmp/k11.conf %s/root/k11/k11.conf" % MNT,
         # K11 D1：新 occ（盘上工厂 occ 无内核行）→ /usr/local/bin 与
         # /root 双落（PATH 序防御；一次性 overlay，基盘不动）
-        "sudo cp %s/agent/ai/occ/occ %s/usr/local/bin/occ" % (REPO, MNT),
-        "sudo cp %s/agent/ai/occ/occ %s/root/occ" % (REPO, MNT),
+        "sudo cp %s/user/ai-runtime/occ/occ %s/usr/local/bin/occ" % (REPO, MNT),
+        "sudo cp %s/user/ai-runtime/occ/occ %s/root/occ" % (REPO, MNT),
         "sudo sync && sudo umount %s" % MNT,
         "sudo qemu-nbd -d %s" % NBD,
     ]

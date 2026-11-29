@@ -19,7 +19,7 @@ AIKernel 把 Linux 内核当作被管理对象：AI 通过统一能力总线、�
   四章分别通过 8/8、28/28、11/11、13/13。142 的整盘验收为部分通过。
 - **出厂内核 #82** 沿用 Linux 6.18.39。打版脚本按已知 MD5 核对 `bzImage` 与同树的
   `softdog.ko`。仓根 `.config` 可供开发构建，#82 的可复现构建待补。
-- **出厂控制台**使用 occ TUI。旧 shell 的 `agent/ai/tools/tools.json` 登记 237 个工具、
+- **出厂控制台**使用 occ TUI。旧 shell 的 `user/ai-runtime/executor/tools.json` 登记 237 个工具、
   27 个通道。出厂 occ 的能力审计列出默认配置下的 10 个工具，含出厂置位的网络配置工具。
   按身份、沙箱视图和运行态划分的实测边界见 [OCC 能力基线](docs/architecture/ai-runtime/occ-capability-baseline.md)。
 - **后续源码**加入了双席位按认证身份启动、空闲重绘修复、记忆服务更新和出厂清单审计。

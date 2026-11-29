@@ -1,5 +1,5 @@
 # AIKernel 仓库忽略规则
-# 配套文件：树宪章 docs/architecture/engineering/tree-charter.md；门禁 agent/ai/tools/check_tree.sh（含忽略规则自检哨兵）。
+# 配套文件：树宪章 docs/architecture/engineering/tree-charter.md；门禁 tools/check_tree.sh（含忽略规则自检哨兵）。
 #
 # 写法约定（改规则前先读）：
 #   1. 同类产物只有一种待遇：按「类别」写规则，不逐个罗列产物路径。
@@ -8,9 +8,9 @@
 #   2. 顺序敏感：后写的规则覆盖先写的。放行规则（! 开头）必须写在同类
 #      产物扩展名规则（*.d / *.o / *.pyc …）之前，否则会把产物重新放行。
 #   3. 现役入库二进制不写忽略规则，白名单在 check_tree.sh 的 ELF_ALLOW：
-#      agent/ai/occ/occ、agent/ai/aistreamd/aistreamd、agent/ai/aipd/aipd、
+#      user/ai-runtime/occ/occ、user/services/event-stream/aistreamd、agent/ai/aipd/aipd、
 #      factory/usr/local/bin/{aik-ime,busybox}、factory/usr/local/lib/aik-ime/*.so。
-#   4. 改完必须跑：bash agent/ai/tools/check_tree.sh
+#   4. 改完必须跑：bash tools/check_tree.sh
 
 # ---------------------------------------------------------------------------
 # 一、测试目录（tests/）：无扩展名文件 = make 产物
@@ -31,12 +31,12 @@
 /agent/ai/**/tests/*_probe
 /agent/ai/tests/w10b_tls_probe_asan
 /agent/ai/tests/demo_sandbox_chain
-/agent/ai/aistreamd/tests/ai_inject
-/agent/ai/aistreamd/tests/pq_dump
-/agent/ai/occ/tests/occ_reqbuild
-/agent/ai/occ/tests/occ_smoke
-/agent/ai/occ/tests/occ_ssereplay
-/agent/ai/sandbox/tests/aik-sandbox
+/user/services/event-stream/tests/ai_inject
+/user/services/event-stream/tests/pq_dump
+/user/ai-runtime/occ/tests/occ_reqbuild
+/user/ai-runtime/occ/tests/occ_smoke
+/user/ai-runtime/occ/tests/occ_ssereplay
+/user/ai-runtime/sandbox/tests/aik-sandbox
 # 测试运行落盘的差异文件（带扩展名，需点名）
 /user/sme/engine/tests/engine.actual.json
 /agent/ai/tests/engine.actual.json
@@ -73,7 +73,9 @@ Module.symvers
 # ---------------------------------------------------------------------------
 # 四、构建目录与 Python 缓存
 # ---------------------------------------------------------------------------
+/user/ai-runtime/build/
 /agent/ai/build/
+/user/ai-runtime/build-*/
 /agent/ai/build-*/
 __pycache__/
 *.pyc
@@ -81,16 +83,16 @@ __pycache__/
 # ---------------------------------------------------------------------------
 # 五、自有二进制（守护与工具就地构建落在各自目录；白名单件见文件头第 3 条）
 # ---------------------------------------------------------------------------
-/agent/ai/aikernel-shell
-/agent/ai/ai
-/agent/ai/aik-sandbox
-/agent/ai/sandbox/aik-sandbox
-/agent/ai/aik-compat
-/agent/ai/aik-gcm
+/user/ai-runtime/aikernel-shell
+/user/ai-runtime/ai
+/user/ai-runtime/aik-sandbox
+/user/ai-runtime/sandbox/aik-sandbox
+/user/ai-runtime/aik-compat
+/user/ai-runtime/aik-gcm
 /agent/ai/apic/aikerneld-api
 /agent/ai/desktop/desktopd
 /user/sme/service/smehttp
-/agent/ai/aistreamd/aik-pqdump
+/user/services/event-stream/aik-pqdump
 /user/ai-runtime/context/autocondensed
 /user/ai-runtime/context/autocondense-mcp
 /user/ai-runtime/context/autocondense-hook
@@ -103,9 +105,9 @@ __pycache__/
 # 六、生成器与测试的运行报告（每次生成/测试都会重写）
 #    冻结基线类生成物（tools.json、tool_catalog.txt 等）不在此列，照常入库。
 # ---------------------------------------------------------------------------
-/agent/ai/tools/tools_report.txt
+/user/ai-runtime/executor/tools_report.txt
 /agent/ai/tools_report.txt
-/agent/ai/occ/tests/orch_b2_report.txt
+/user/ai-runtime/occ/tests/orch_b2_report.txt
 
 # ---------------------------------------------------------------------------
 # 七、镜像与打包产物

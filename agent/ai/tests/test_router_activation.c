@@ -193,7 +193,7 @@ int main(void)
 	memset(&shell, 0, sizeof(shell));
 	shell.config = &cfg;
 
-	setenv("AIKERNEL_TOOLS_JSON", "../tools/tools.json", 1);
+	setenv("AIKERNEL_TOOLS_JSON", "../../../user/ai-runtime/executor/tools.json", 1);
 	g_ask_mock_chat = mock_chat;
 	/* W56 T1：模拟 ai -y（AIKERNEL_ASSUME_YES）下的预授权状态 */
 	g_ask_policy_assume_yes = 1;

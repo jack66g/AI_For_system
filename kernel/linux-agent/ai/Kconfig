@@ -53,7 +53,7 @@ config AIKERNEL_CLOUD_PROVIDER
 	  DeepSeek, OpenAI, Qwen, Moonshot, OpenRouter, SiliconFlow, etc.
 	  Includes true incremental streaming (SSE over chunked HTTP/HTTPS)
 	  when AIKERNEL_STREAM_MODE is also enabled.
-	  This switch gates the build: agent/ai/Makefile compiles
+	  This switch gates the build: user/ai-runtime/Makefile compiles
 	  cloud/provider_openai_compatible.c, cloud/http/http_client.c,
 	  cloud/tls/tls_manager.c and the cloud backend only when set.
 
@@ -66,7 +66,7 @@ config AIKERNEL_LOCAL_PROVIDER
 	  an OpenAI-compatible local server (Ollama, llama.cpp server,
 	  LM Studio). Covers both protocols: OpenAI /v1 and Ollama native
 	  /api/chat (the only channel supporting options.num_ctx).
-	  This switch gates the build: agent/ai/Makefile compiles
+	  This switch gates the build: user/ai-runtime/Makefile compiles
 	  local/provider_local.c, local_chat.c, local_http.c,
 	  ollama_native.c and the local backend only when set.
 	  The provider registry, status and model management reflect the
@@ -84,7 +84,7 @@ config AIKERNEL_STREAM_MODE
 	  non-streaming requests when the switch is off, and
 	  `config set stream on` then reports that streaming is not
 	  compiled in instead of silently pretending.
-	  This switch gates the build: agent/ai/Makefile compiles
+	  This switch gates the build: user/ai-runtime/Makefile compiles
 	  local/local_stream.c and runtime/communication/stream_parse.c
 	  (and the streaming branches of both backends) only when set.
 

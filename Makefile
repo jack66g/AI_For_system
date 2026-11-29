@@ -21,6 +21,8 @@
 SHELL := /bin/bash
 
 AGENT_AI := agent/ai
+AI_RUNTIME := user/ai-runtime
+SERVICES := user/services
 
 # ---- make iso 的输入（全部可用环境变量/命令行覆盖）----------------------
 VERSION_FILE   ?= build/VERSION
@@ -33,15 +35,15 @@ AIK_IME_RIME_LIB ?= $(HOME)/p55-poc/librime/build/lib/librime.a
 
 # ---- world 产物清单（逐件在位核对用；aikctl 是 Python，无构建步）--------
 WORLD_ARTIFACTS := \
-	$(AGENT_AI)/aikernel-shell \
-	$(AGENT_AI)/ai \
-	$(AGENT_AI)/occ/occ \
-	$(AGENT_AI)/aistreamd/aistreamd \
-	$(AGENT_AI)/aistreamd/aik-pqdump \
+	$(AI_RUNTIME)/aikernel-shell \
+	$(AI_RUNTIME)/ai \
+	$(AI_RUNTIME)/occ/occ \
+	$(SERVICES)/event-stream/aistreamd \
+	$(SERVICES)/event-stream/aik-pqdump \
 	$(AGENT_AI)/aipd/aipd \
-	$(AGENT_AI)/aik-sandbox \
-	$(AGENT_AI)/aik-compat \
-	$(AGENT_AI)/aik-gcm \
+	$(AI_RUNTIME)/aik-sandbox \
+	$(AI_RUNTIME)/aik-compat \
+	$(AI_RUNTIME)/aik-gcm \
 	user/sme/service/smehttp \
 	user/sme/service/aikd \
 	$(AGENT_AI)/tlsgw/aik-tls-gateway \
@@ -71,7 +73,7 @@ help:
 
 # ===========================================================================
 # make world —— 全部一方用户态件，依赖序串行
-#   1) mbedTLS 静态库（agent/ai/Makefile 的 mbedtls 目标，存在即短路）
+#   1) mbedTLS 静态库（user/ai-runtime/Makefile 的 mbedtls 目标，存在即短路）
 #   2) 记忆层静态库：store → space → retrieval → smeconfig → engine
 #   3) agent/ai 主件：aikernel-shell（+ ai 符号链接）、aik-sandbox、
 #      aik-compat、aik-gcm（occ/occ_tui 的 TUI 对象编入 occ 本体）
@@ -82,7 +84,7 @@ help:
 # ===========================================================================
 world:
 	@echo "== [world] 1/7 mbedTLS 静态库 =="
-	$(MAKE) -C $(AGENT_AI) mbedtls
+	$(MAKE) -C $(AI_RUNTIME) mbedtls
 	@echo "== [world] 2/7 记忆层静态库（store -> space -> retrieval -> smeconfig -> engine）=="
 	$(MAKE) -C user/shared/storage -j1 all
 	$(MAKE) -C user/sme/space -j1 all
@@ -90,12 +92,12 @@ world:
 	$(MAKE) -C user/sme/config -j1 all
 	$(MAKE) -C user/sme/engine -j1 all
 	@echo "== [world] 3/7 agent/ai 主件（aikernel-shell / aik-sandbox / aik-compat / aik-gcm）=="
-	$(MAKE) -C $(AGENT_AI) -j1 aikernel-shell aik-sandbox aik-compat aik-gcm
-	$(MAKE) -C $(AGENT_AI) -j1 build-ai-link
+	$(MAKE) -C $(AI_RUNTIME) -j1 aikernel-shell aik-sandbox aik-compat aik-gcm
+	$(MAKE) -C $(AI_RUNTIME) -j1 build-ai-link
 	@echo "== [world] 4/7 aistreamd（含 ai_inject / pq_dump 测试驱动与 aik-pqdump）=="
-	$(MAKE) -C $(AGENT_AI)/aistreamd -j1 all
+	$(MAKE) -C $(SERVICES)/event-stream -j1 all
 	@echo "== [world] 5/7 occ（occ_tui 对象编入同一二进制）=="
-	$(MAKE) -C $(AGENT_AI)/occ -j1 all
+	$(MAKE) -C $(AI_RUNTIME)/occ -j1 all
 	@echo "== [world] 6/7 aipd / smehttp(出 aikd) / tlsgw / autocondense 三件 =="
 	$(MAKE) -C $(AGENT_AI)/aipd -j1 all
 	$(MAKE) -C user/sme/service -j1 all
@@ -143,7 +145,7 @@ test:
 	for d in $(MEM_GATES); do \
 		run "mem-$${d%%:*}" $(MAKE) -C "$${d#*:}" -j1 test; \
 	done; \
-	run audit-occ-capabilities python3 $(AGENT_AI)/tools/audit_occ_capabilities.py --check; \
+	run audit-occ-capabilities python3 tools/audit_occ_capabilities.py --check; \
 	printf '\nSUMMARY: pass=%d fail=%d\n' "$$pass" "$$fail"; \
 	if [ "$$fail" -ne 0 ]; then printf 'FAILED:%s\n' "$$failed"; exit 1; fi; \
 	echo "ALL PASS"
@@ -152,10 +154,10 @@ test:
 # make check —— 轻量门，不构建
 # ===========================================================================
 check:
-	@echo "== [check] 树宪章（agent/ai/tools/check_tree.sh）=="
-	bash $(AGENT_AI)/tools/check_tree.sh
+	@echo "== [check] 树宪章（user/ai-runtime/executor/check_tree.sh）=="
+	bash tools/check_tree.sh
 	@echo "== [check] 出厂能力审计（audit_occ_capabilities --check）=="
-	python3 $(AGENT_AI)/tools/audit_occ_capabilities.py --check
+	python3 tools/audit_occ_capabilities.py --check
 	@echo "check: 两道门全过"
 
 # ===========================================================================
@@ -211,14 +213,14 @@ clean:
 	$(MAKE) -C $(AGENT_AI)/aikime clean; \
 	$(MAKE) -C user/ai-runtime/context clean; \
 	echo "-- clean $(AGENT_AI)（ai / aikernel-shell / aik-sandbox / aik-compat / aik-gcm）"; \
-	$(MAKE) -C $(AGENT_AI) clean; \
-	echo "-- clean $(AGENT_AI)/occ 构建目录（保留入库同源锚 occ 二进制）"; \
-	$(MAKE) -C $(AGENT_AI)/occ clean BIN_OCC=; \
-	echo "-- clean $(AGENT_AI)/occ/occ_tui"; \
+	$(MAKE) -C $(AI_RUNTIME) clean; \
+	echo "-- clean $(AI_RUNTIME)/occ 构建目录（保留入库同源锚 occ 二进制）"; \
+	$(MAKE) -C $(AI_RUNTIME)/occ clean BIN_OCC=; \
+	echo "-- clean $(AI_RUNTIME)/occ/occ_tui"; \
 	$(MAKE) -C user/console/tui clean; \
-	echo "-- clean $(AGENT_AI)/aistreamd 构建目录（保留入库同源锚 aistreamd 二进制）"; \
-	$(MAKE) -C $(AGENT_AI)/aistreamd clean BIN=; \
-	rm -f $(AGENT_AI)/aistreamd/aik-pqdump; \
+	echo "-- clean $(SERVICES)/event-stream 构建目录（保留入库同源锚 aistreamd 二进制）"; \
+	$(MAKE) -C $(SERVICES)/event-stream clean BIN=; \
+	rm -f $(SERVICES)/event-stream/aik-pqdump; \
 	echo "-- clean $(AGENT_AI)/aipd 构建目录（保留入库同源锚 aipd 二进制）"; \
 	$(MAKE) -C $(AGENT_AI)/aipd clean BIN=; \
 	echo "clean: 完成（mbedtls 第三方库与出厂树未动）"

@@ -287,7 +287,7 @@ static void test_registry(void)
 	};
 	static const char *const wrisk[] = { "R", "W1", "W2", "W1", "W2" };
 
-	setenv("AIKERNEL_TOOLS_JSON", "../tools/tools.json", 1);
+	setenv("AIKERNEL_TOOLS_JSON", "../../../user/ai-runtime/executor/tools.json", 1);
 	memset(&reg, 0, sizeof(reg));
 	CHECK(tool_registry_load(&reg, &err) == AI_OK,
 	      "tools.json 加载（197 件口径）");
@@ -1006,7 +1006,7 @@ static int live(void)
 		return 0;
 	}
 	setenv("AIKERNEL_POLICY", "/dev/null", 1);
-	setenv("AIKERNEL_TOOLS_JSON", "../tools/tools.json", 1);
+	setenv("AIKERNEL_TOOLS_JSON", "../../../user/ai-runtime/executor/tools.json", 1);
 	if (ai_lease_ctx_init(NULL, 1, getuid(), lerr, sizeof(lerr)) != 0) {
 		printf("FATAL: 租约上下文初始化失败：%s\n", lerr);
 		return 1;

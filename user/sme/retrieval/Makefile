@@ -2,7 +2,7 @@
 #
 # user/sme/retrieval/Makefile - T3a 检索层静态库 + 自测
 #
-# 本目录自成一体（T4 再接入仓库既有构建；agent/ai/Makefile、tests/、
+# 本目录自成一体（T4 再接入仓库既有构建；user/ai-runtime/Makefile、tests/、
 # store/ 均不改）。读向量需要 T2 的 libaikstore.a 与 zlib；库不存在时
 # 先 `make -C ../../shared/storage -j1 all`。构建串行：本目录显式 .NOTPARALLEL。
 #

@@ -87,7 +87,7 @@ int main(void)
 	CHECK(tool_channel_from_str("sysfs") == TOOL_CH_SYSFS_DYN,
 	      "tool_channel_from_str(\"sysfs\") 映射");
 
-	setenv("AIKERNEL_TOOLS_JSON", "../tools/tools.json", 1);
+	setenv("AIKERNEL_TOOLS_JSON", "../../../user/ai-runtime/executor/tools.json", 1);
 	memset(&reg, 0, sizeof(reg));
 	CHECK(tool_registry_load(&reg, &err) == AI_OK,
 	      "主注册表加载（tools.json）");
@@ -259,7 +259,7 @@ int main(void)
 	}
 
 	/* ---- 3. 沙盒受限表：动态风险命令不得入表 ---- */
-	setenv("AIKERNEL_TOOLS_JSON", "../tools/tools-sandbox.json", 1);
+	setenv("AIKERNEL_TOOLS_JSON", "../../../user/ai-runtime/executor/tools-sandbox.json", 1);
 	memset(&sreg, 0, sizeof(sreg));
 	CHECK(tool_registry_load(&sreg, &err) == AI_OK,
 	      "受限表加载（tools-sandbox.json）");

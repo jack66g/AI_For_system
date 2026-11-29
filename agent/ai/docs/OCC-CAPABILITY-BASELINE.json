@@ -546,7 +546,7 @@
    "id": "F01",
    "desc": "沙箱 clone 标志含 NEWNS|NEWPID|NEWUTS",
    "ok": true,
-   "detail": "agent/ai/sandbox/aik-sandbox.c"
+   "detail": "user/ai-runtime/sandbox/aik-sandbox.c"
   },
   {
    "id": "F02",

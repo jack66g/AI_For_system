@@ -277,7 +277,7 @@ int main(void)
 	setenv("SME_URL", url, 1);
 
 	/* ============ 1. 注册表：30 件 memory 工具 ============ */
-	setenv("AIKERNEL_TOOLS_JSON", "../tools/tools.json", 1);
+	setenv("AIKERNEL_TOOLS_JSON", "../../../user/ai-runtime/executor/tools.json", 1);
 	memset(&reg, 0, sizeof(reg));
 	CHECK(tool_registry_load(&reg, &err) == AI_OK,
 	      "tools.json 加载（197 件口径）");

@@ -55,7 +55,7 @@ def main():
         check("exec /usr/local/bin/ai " not in s and
               'exec /usr/local/bin/ai\n' not in s,
               "rootfs-template-no-ai-exec")
-        check('install -D -m755 "$SRC/agent/ai/occ/occ"' in s,
+        check('install -D -m755 "$SRC/user/ai-runtime/occ/occ"' in s,
               "rootfs-install-occ")
         check('"$MNT/usr/local/bin/aikernel-shell"' not in s,
               "rootfs-no-shell-install")

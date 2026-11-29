@@ -135,7 +135,7 @@ int main(void)
 	snprintf(setbuf, sizeof(setbuf), "AIKERNEL_SANDBOX_BIN=%s/mock-aik-sandbox",
 		 tmpdir);
 	putenv(setbuf);
-	setenv("AIKERNEL_TOOLS_JSON", "../tools/tools.json", 1);
+	setenv("AIKERNEL_TOOLS_JSON", "../../../user/ai-runtime/executor/tools.json", 1);
 	{
 		char lerr[AI_LEASE_ERR_MAX] = "";
 
@@ -163,7 +163,7 @@ int main(void)
 	}
 
 	CHECK(tool_registry_load(&reg, &err) == AI_OK,
-	      "主注册表加载（AIKERNEL_TOOLS_JSON=../tools/tools.json）");
+	      "主注册表加载（AIKERNEL_TOOLS_JSON=../../../user/ai-runtime/executor/tools.json）");
 	CHECK(reg.tool_count == 156, "注册表 156 件（W77d：151+5 model_*）");
 
 	/* W69 P2-2：plan 拒绝必须写 policy_decision 事件 */

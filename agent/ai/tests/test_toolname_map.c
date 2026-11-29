@@ -85,7 +85,7 @@ static char *read_all(const char *path)
 /* 1. 真实 tools.json 全量校验 + 播种零冲突 */
 static void test_real_tools_json(void)
 {
-	char *text = read_all("../tools.json");
+	char *text = read_all("../../../user/ai-runtime/tools.json");
 	const char *root, *arr, *etok, *fv;
 	size_t root_len, arr_len, elen, fvl;
 	int rtype, etype, ftype;
@@ -94,7 +94,7 @@ static void test_real_tools_json(void)
 	int n = 0;
 	int i;
 
-	check(text != NULL, "读取 ../tools.json");
+	check(text != NULL, "读取 ../../../user/ai-runtime/tools.json");
 	if (!text)
 		return;
 

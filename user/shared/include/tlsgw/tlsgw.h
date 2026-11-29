@@ -2,7 +2,7 @@
 /*
  * include/tlsgw/tlsgw.h - T7c aik-tls-gateway C 移植共享声明
  *
- * 参考 = agent/ai/cloud/tls_gateway/aik_tls_gateway.py(257 行,md5 0af1029d..,
+ * 参考 = user/ai-runtime/cloud/tls_gateway/aik_tls_gateway.py(257 行,md5 0af1029d..,
  * 工厂真身 = 仓库版,L1 亲验)。行为规格表见 work/refactor/T7C-PROGRESS.md §A。
  *
  * 分层:

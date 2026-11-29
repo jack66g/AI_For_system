@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0
 #
 # agent/ai/tlsgw/Makefile - T7c aik-tls-gateway C 移植(参考
-# agent/ai/cloud/tls_gateway/aik_tls_gateway.py 257 行)
+# user/ai-runtime/cloud/tls_gateway/aik_tls_gateway.py 257 行)
 #
 # 链接方式照 desktop(T6)/apic(T7b) 先例:third_party/mbedtls 三静态库
 # + -DMBEDTLS_CONFIG_FILE(mbedtls/mbedtls-trim.h,SSL_SRV_C 已回开;W-C 棒 3 迁自 config/)。

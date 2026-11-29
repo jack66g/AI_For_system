@@ -215,7 +215,7 @@ int main(void)
 	memset(&shell, 0, sizeof(shell));
 	shell.config = &cfg;
 
-	setenv("AIKERNEL_TOOLS_JSON", "../tools/tools.json", 1);
+	setenv("AIKERNEL_TOOLS_JSON", "../../../user/ai-runtime/executor/tools.json", 1);
 	g_ask_mock_chat = mock_chat;
 	g_ask_mock_tool = mock_tool;
 

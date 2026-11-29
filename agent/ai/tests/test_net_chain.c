@@ -445,9 +445,9 @@ static void test_tools(void)
 	/* 注册表：两个工具 + netchain 通道（cwd 可能在 tests/ 或其他） */
 	{
 		const char *cands[] = {
-			"../tools/tools.json",
+			"../../../user/ai-runtime/executor/tools.json",
 			"tools/tools.json",
-			"agent/ai/tools/tools.json",
+			"user/ai-runtime/executor/tools.json",
 			NULL,
 		};
 		const char *path = NULL;

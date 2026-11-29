@@ -14,7 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "../shell/repl_paste.h"
+#include "../../../user/ai-runtime/shell/repl_paste.h"
 
 static int g_fail;
 

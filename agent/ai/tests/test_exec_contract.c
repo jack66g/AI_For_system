@@ -130,7 +130,7 @@ int main(void)
 		}
 	}
 	setenv("AIKERNEL_POLICY", "/dev/null", 1);
-	setenv("AIKERNEL_TOOLS_JSON", "../tools/tools.json", 1);
+	setenv("AIKERNEL_TOOLS_JSON", "../../../user/ai-runtime/executor/tools.json", 1);
 	memset(&reg, 0, sizeof(reg));
 	if (tool_registry_load(&reg, &err) != AI_OK) {
 		printf("FATAL: tools.json load: %s\n", err ? err : "?");
@@ -610,7 +610,7 @@ int main(void)
 	}
 
 	/* 真实 tools.json：L1 有 /proc/pressure，三件 PSI 可用 */
-	setenv("AIKERNEL_TOOLS_JSON", "../tools/tools.json", 1);
+	setenv("AIKERNEL_TOOLS_JSON", "../../../user/ai-runtime/executor/tools.json", 1);
 	{
 		struct tool_registry r2;
 		const struct ai_tool *ps;

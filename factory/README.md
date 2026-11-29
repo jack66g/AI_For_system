@@ -29,7 +29,7 @@
 | `autocondense-mcp` | 由发布脚本装到 `/usr/local/sbin/`（stdio，无单元） | MCP 7 工具 `condense_*`，宿主按需拉起 |
 
 三件二进制源在 `agent/ai/autocondense/`（`make -C autocondense all`），与 `aikernel-api` 同样**不在本目录重复**，由发布脚本安装。
-出厂部署门：`agent/ai/occ/tests/t9d_factory_gate.sh`（独立断言，可迁移进 qsmoke contentcheck：`bash t9d_factory_gate.sh --root "$CHROOT"`）。
+出厂部署门：`user/ai-runtime/occ/tests/t9d_factory_gate.sh`（独立断言，可迁移进 qsmoke contentcheck：`bash t9d_factory_gate.sh --root "$CHROOT"`）。
 
 ## /usr/local/sbin
 

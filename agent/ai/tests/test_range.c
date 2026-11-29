@@ -465,9 +465,9 @@ static void test_boundary(const char *tag)
 static const char *find_registry(void)
 {
 	static const char *cands[] = {
-		"../tools/tools.json",
+		"../../../user/ai-runtime/executor/tools.json",
 		"tools/tools.json",
-		"agent/ai/tools/tools.json",
+		"user/ai-runtime/executor/tools.json",
 	};
 	size_t i;
 

@@ -262,7 +262,7 @@ int main(void)
 	printf("==== test_compact_loop: W59 auto-compact loop ====\n");
 	lang_set("zh");
 	build_history();
-	setenv("AIKERNEL_TOOLS_JSON", "../tools/tools.json", 1);
+	setenv("AIKERNEL_TOOLS_JSON", "../../../user/ai-runtime/executor/tools.json", 1);
 
 	budget = ask_ctx_hist_budget(8192, 8192);
 	target = budget * ASK_COMPACT_TARGET_PCT / 100;

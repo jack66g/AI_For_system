@@ -386,7 +386,7 @@ static void test_registry(void)
 	};
 	static const char *const wrisk[] = { "W2", "R", "W1", "W2" };
 
-	setenv("AIKERNEL_TOOLS_JSON", "../tools/tools.json", 1);
+	setenv("AIKERNEL_TOOLS_JSON", "../../../user/ai-runtime/executor/tools.json", 1);
 	memset(&reg, 0, sizeof(reg));
 	CHECK(tool_registry_load(&reg, &err) == AI_OK,
 	      "tools.json 加载（197 件口径）");
@@ -544,8 +544,8 @@ static void live_executor_list(void)
 	int ok = 0, rc;
 
 	setenv("AIKERNEL_TOOLS_JSON",
-	       access("../tools/tools.json", R_OK) == 0 ?
-	       "../tools/tools.json" : "tools/tools.json", 1);
+	       access("../../../user/ai-runtime/executor/tools.json", R_OK) == 0 ?
+	       "../../../user/ai-runtime/executor/tools.json" : "tools/tools.json", 1);
 	memset(&reg, 0, sizeof(reg));
 	if (tool_registry_load(&reg, &err) != AI_OK) {
 		printf("\n== live: executor bpf_prog_list ==\nLOAD FAIL: %s\n",

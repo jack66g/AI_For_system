@@ -72,9 +72,9 @@ assert md5(ko) == SOFTDOG_MD5, "k2 softdog.ko drifted (expect 9e50cb73)"
 print("P33 gate: bzImage+softdog same-tree #82 verified")
 
 # 1) 二进制重装面（P-32 核心：conf 刷新键、二进制必须同刷）
-install_file("/usr/local/bin/occ", REPO + "/agent/ai/occ/occ", 0o755)
+install_file("/usr/local/bin/occ", REPO + "/user/ai-runtime/occ/occ", 0o755)
 install_file("/usr/local/sbin/aistreamd",
-             REPO + "/agent/ai/aistreamd/aistreamd", 0o755)
+             REPO + "/user/services/event-stream/aistreamd", 0o755)
 install_file("/usr/local/bin/aik-console",
              F + "/usr/local/bin/aik-console", 0o755)
 
@@ -95,7 +95,7 @@ install_file("/etc/sysctl.d/50-aik-console-quiet.conf",
 # 3b) 17.9 收编面刷件（P-55 全套+O-8 沙箱+P-56 aipd）
 install_file("/usr/local/sbin/aipd", REPO + "/agent/ai/aipd/aipd", 0o755)
 install_file("/usr/local/bin/aik-sandbox",
-             REPO + "/agent/ai/sandbox/aik-sandbox", 0o755)
+             REPO + "/user/ai-runtime/sandbox/aik-sandbox", 0o755)
 install_file("/usr/local/bin/aik-ime", F + "/usr/local/bin/aik-ime", 0o755)
 install_file("/root/.fbtermrc", F + "/root/.fbtermrc", 0o644)
 

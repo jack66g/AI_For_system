@@ -56,7 +56,7 @@ def install_link(rel, target):
 F = REPO + "/factory"
 
 # 1) occ 二进制（plain——W4A 铁律：occ 不 strip；17.8 唯一重装二进制）
-install_file("/usr/local/bin/occ", REPO + "/agent/ai/occ/occ", 0o755)
+install_file("/usr/local/bin/occ", REPO + "/user/ai-runtime/occ/occ", 0o755)
 
 # 2) 17.7 既有六件在位断言（本波不动）
 for rel in ("/usr/local/bin/aikctl", "/usr/local/bin/aik-compat",

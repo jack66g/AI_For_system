@@ -70,7 +70,7 @@ int main(void)
 	}
 	setenv("AIKERNEL_POLICY", "/dev/null", 1);
 	setenv("AIKERNEL_SANDBOX", "w72-smoke", 1);
-	setenv("AIKERNEL_TOOLS_JSON", "../tools/tools-sandbox.json", 1);
+	setenv("AIKERNEL_TOOLS_JSON", "../../../user/ai-runtime/executor/tools-sandbox.json", 1);
 
 	if (tool_registry_load(&reg, &err) != AI_OK) {
 		printf("FATAL: tools-sandbox.json load: %s\n",

@@ -678,7 +678,7 @@ int main(int argc, char **argv)
 
 	setenv("AIKERNEL_SANDBOX_CGROUP_ROOT", "/nonexistent-w81d-cgroup", 1);
 	setenv("AIKERNEL_SANDBOX_BIN", "/nonexistent-w81d-sandbox", 1);
-	setenv("AIKERNEL_TOOLS_JSON", "../tools/tools.json", 1);
+	setenv("AIKERNEL_TOOLS_JSON", "../../../user/ai-runtime/executor/tools.json", 1);
 	ai_lease_ctx_init(NULL, 1, getuid(), lerr, sizeof(lerr));
 
 	printf("== test_workspace_net (unit, root=%s) ==\n", root);

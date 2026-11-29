@@ -10,7 +10,7 @@
  *
  * 构建：make -C tests 或
  *   gcc -Wall -Wextra -std=c11 -O2 -I../include -o test_utf8_body \
- *       test_utf8_body.c ../runtime/ai_json_util.c ../runtime/ai_chat_proto.c
+ *       test_utf8_body.c ../../../user/ai-runtime/runtime/ai_json_util.c ../../../user/ai-runtime/runtime/ai_chat_proto.c
  * 运行：./test_utf8_body   （全部 PASS 且退出码 0）
  */
 #include <stdio.h>

@@ -211,7 +211,7 @@ install_file("/etc/sysctl.d/50-aik-console-quiet.conf",
              F + "/etc/sysctl.d/50-aik-console-quiet.conf", 0o644)
 
 # 3b) 17.9 收编面（aipd / aik-sandbox / aik-ime 已由 §1 清单驱动重装；
-#     aik-sandbox 取 Makefile 产物 agent/ai/aik-sandbox，不再取未跟踪锚）
+#     aik-sandbox 取 Makefile 产物 user/ai-runtime/aik-sandbox，不再取未跟踪锚）
 install_file("/root/.fbtermrc", F + "/root/.fbtermrc", 0o644)
 
 

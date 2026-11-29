@@ -537,14 +537,14 @@ def selftest():
         verify("criterion identical still fails on debug-only differences",
                run(["--paths", keep_file])[0] == 1)
 
-        sample = ("VERSION = 1\nAGENT_AI := agent/ai\nWORLD_ARTIFACTS := \\\n\tagent/ai/aikernel-shell \\\n"
-                  "\tagent/ai/occ/occ \\\n\t$(AGENT_AI)/aipd/aipd\n\nworld:\n\t@echo hi\n")
-        expanded = ["agent/ai/aikernel-shell", "agent/ai/occ/occ", "agent/ai/aipd/aipd"]
+        sample = ("VERSION = 1\nAGENT_AI := agent/ai\nWORLD_ARTIFACTS := \\\n\tuser/ai-runtime/aikernel-shell \\\n"
+                  "\tuser/ai-runtime/occ/occ \\\n\t$(AGENT_AI)/aipd/aipd\n\nworld:\n\t@echo hi\n")
+        expanded = ["user/ai-runtime/aikernel-shell", "user/ai-runtime/occ/occ", "agent/ai/aipd/aipd"]
         verify("WORLD_ARTIFACTS is read from a Makefile and its $(NAME) is expanded",
                paths_from_makefile(sample) == expanded, paths_from_makefile(sample))
         verify("a reference the Makefile does not define is left visible",
                paths_from_makefile(sample.replace("AGENT_AI := agent/ai\n", ""))
-               == ["agent/ai/aikernel-shell", "agent/ai/occ/occ", "$(AGENT_AI)/aipd/aipd"])
+               == ["user/ai-runtime/aikernel-shell", "user/ai-runtime/occ/occ", "$(AGENT_AI)/aipd/aipd"])
         verify("a Makefile without the list yields no paths", paths_from_makefile("all:\n") == [])
         verify("--paths files understand comments and blank lines",
                paths_from_file(listing_text(everything)) == everything)
@@ -554,8 +554,8 @@ def selftest():
         verify("no artifact list is an input error", main(["--a", b, "--b", b, "--repo", tmp]) == 2)
         verify("--extra is not combined with --paths",
                main(["--a", a, "--b", b, "--paths", list_file, "--extra", "x"]) == 2)
-        put(a, "agent/ai/aikernel-shell", variant())
-        put(b, "agent/ai/aikernel-shell", variant())
+        put(a, "user/ai-runtime/aikernel-shell", variant())
+        put(b, "user/ai-runtime/aikernel-shell", variant())
 
         def captured(args):
             buffer = io.StringIO()
@@ -567,13 +567,13 @@ def selftest():
             fh.write(sample)
         rc_mk, text_mk = captured(["--a", a, "--b", b, "--repo", a])
         verify("the default list comes from --repo's Makefile",
-               rc_mk == 1 and "artifacts=3" in text_mk and "agent/ai/occ/occ" in text_mk
+               rc_mk == 1 and "artifacts=3" in text_mk and "user/ai-runtime/occ/occ" in text_mk
                and "IDENTICAL=1" in text_mk and "MISSING=2" in text_mk, text_mk[:300])
         rc_def, text_def = captured(["--a", a, "--b", b])
         verify("without --repo the Makefile of --a is used",
                rc_def == 1 and "artifacts=3" in text_def and text_def == text_mk)
         rc_x, text_x = captured(["--a", a, "--b", b, "--extra", "agent/ai/aikime/aik-ime",
-                                 "--extra", "agent/ai/occ/occ"])
+                                 "--extra", "user/ai-runtime/occ/occ"])
         verify("--extra adds artifacts to the default list",
                rc_x == 1 and "artifacts=5" in text_x and "MISSING=4" in text_x, text_x[:300])
         verify("sections of a well-formed ELF are found, the name table included",

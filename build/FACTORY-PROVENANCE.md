@@ -71,7 +71,7 @@
    - `make -C agent/ai aik-sandbox`
    - `make -C agent/ai aik-compat` / `aik-gcm`
    - `make -C user/sme/service -j1 all`（出 `aikd`）
-   - `make -C agent/ai/aistreamd`、`make -C agent/ai/aistreamd aik-pqdump`
+   - `make -C user/services/event-stream`、`make -C user/services/event-stream aik-pqdump`
    - `make -C agent/ai/aipd`
    - `make -C agent/ai/tlsgw -j1 all`
    - `make -C user/ai-runtime/context -j1 all`
@@ -87,14 +87,14 @@
 
 ### 5.1 `aik-sandbox`：两份件的定谳
 
-- 现行 Makefile（`agent/ai/Makefile` 的 `$(SB_BIN)`）产物在
-  **`agent/ai/aik-sandbox`**；`agent/ai/sandbox/aik-sandbox` 只是旧链的
+- 现行 Makefile（`user/ai-runtime/Makefile` 的 `$(SB_BIN)`）产物在
+  **`user/ai-runtime/aik-sandbox`**；`user/ai-runtime/sandbox/aik-sandbox` 只是旧链的
   未跟踪"出厂同源锚"。
 - 当前源码（fc2482f）重编 `make -C agent/ai aik-sandbox` 得到
   **1,111,080B / md5 6ad156b18be24435bbb7b8c8cb07c9e7 / BuildID
   9354c6d6873cbe518c68a6e104576dd9a514f3ac**，与出厂件、与旧锚
   **三者同一件**。
-- 旧件 `agent/ai/aik-sandbox`（1,111,040B / 11-15）是 O-8 沙箱链修复前
+- 旧件 `user/ai-runtime/aik-sandbox`（1,111,040B / 11-15）是 O-8 沙箱链修复前
   （源最后改于 7b3ee64，11-20）的陈旧构建。
 - 结论：出厂件由现行配方从工作区编出；两份不一致是"旧构建 vs 新构建"，
   不是两条配方。清单改为取 Makefile 产物路径，打 ISO 脚本同步改掉旧锚

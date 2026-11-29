@@ -9,11 +9,11 @@
 #   make clean
 #
 # 只读复用兄弟目录源码（occ Makefile PQ_REUSE 先例；不改 aistreamd）：
-#   ../aistreamd/as_snappy.c    影子 parquet 页压缩（aip_shadow writer）
-#   ../aistreamd/as_parquet.c   单测 footer 统计读回（as_pq_file_stats
+#   ../../../user/services/event-stream/as_snappy.c    影子 parquet 页压缩（aip_shadow writer）
+#   ../../../user/services/event-stream/as_parquet.c   单测 footer 统计读回（as_pq_file_stats
 #                               ——影子行计数断言的独立读路径）
-#   ../aistreamd/as_value.c     as_parquet 的链接依赖（curated 面，纯叶子）
-#   ../runtime/netlink/ai_netlink_client.c  NETLINK_AI 客户端（M2 金丝雀
+#   ../../../user/services/event-stream/as_value.c     as_parquet 的链接依赖（curated 面，纯叶子）
+#   ../../../user/ai-runtime/runtime/netlink/ai_netlink_client.c  NETLINK_AI 客户端（M2 金丝雀
 #                               REG/ACT_BATCH；aistreamd Makefile 同先例）
 #
 # 零外部库铁律：LDLIBS 恒空（netlink=裸 syscall，snappy=同仓源码）。
@@ -57,19 +57,19 @@ $(OBJ_DIR)/%.o: %.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(INCLUDES) -c -o $@ $<
 
-$(REUSE_DIR)/as_snappy.o: ../aistreamd/as_snappy.c
+$(REUSE_DIR)/as_snappy.o: ../../../user/services/event-stream/as_snappy.c
 	@mkdir -p $(REUSE_DIR)
 	$(CC) $(CFLAGS) $(INCLUDES) -c -o $@ $<
 
-$(REUSE_DIR)/as_parquet.o: ../aistreamd/as_parquet.c
+$(REUSE_DIR)/as_parquet.o: ../../../user/services/event-stream/as_parquet.c
 	@mkdir -p $(REUSE_DIR)
 	$(CC) $(CFLAGS) $(INCLUDES) -c -o $@ $<
 
-$(REUSE_DIR)/as_value.o: ../aistreamd/as_value.c
+$(REUSE_DIR)/as_value.o: ../../../user/services/event-stream/as_value.c
 	@mkdir -p $(REUSE_DIR)
 	$(CC) $(CFLAGS) $(INCLUDES) -c -o $@ $<
 
-$(REUSE_DIR)/ai_netlink_client.o: ../runtime/netlink/ai_netlink_client.c
+$(REUSE_DIR)/ai_netlink_client.o: ../../../user/ai-runtime/runtime/netlink/ai_netlink_client.c
 	@mkdir -p $(REUSE_DIR)
 	$(CC) $(CFLAGS) $(INCLUDES) -c -o $@ $<
 

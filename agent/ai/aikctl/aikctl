@@ -2957,7 +2957,7 @@ def _write_parquet(rows, out):
 
 def _find_gcm_bin():
     """aik-gcm 解析：env AIK_GCM > PATH > 工树构建产物（aikctl 同仓
-    agent/ai/aik-gcm）。找不到=人话指路 make aik-gcm。"""
+    user/ai-runtime/aik-gcm）。找不到=人话指路 make aik-gcm。"""
     env = os.environ.get('AIK_GCM')
     if env:
         return env

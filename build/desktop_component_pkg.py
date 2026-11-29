@@ -19,7 +19,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("--build-dir", type=Path, required=True)
-    parser.add_argument("--occ", type=Path, default=ROOT / "agent/ai/occ/occ")
+    parser.add_argument("--occ", type=Path, default=ROOT / "user/ai-runtime/occ/occ")
     parser.add_argument("--ime", type=Path, default=ROOT / "agent/ai/aikime/aik-ime")
     parser.add_argument("--x11", action="store_true", help="package the independent X11 compatibility worker")
     args = parser.parse_args()

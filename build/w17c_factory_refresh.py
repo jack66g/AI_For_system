@@ -20,7 +20,7 @@ import subprocess
 
 ROOT = "/home/jack66g/w7i-rootfs"
 REPO = "/home/jack66g/aikernel-repo-alpha11"
-OCC = REPO + "/agent/ai/occ/occ"
+OCC = REPO + "/user/ai-runtime/occ/occ"
 AIKCONSOLE = REPO + "/factory/usr/local/bin/aik-console"
 CFG = "/home/jack66g/w6i-tools/grub-iso.cfg"
 OLD, NEW = "0.1.0-alpha.17.2", "0.1.0-alpha.17.3"

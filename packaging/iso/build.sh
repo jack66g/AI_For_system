@@ -53,9 +53,9 @@ mkdir -p "$ISODIR"
 tar -C "$FROOT" -cf "$TAR" .
 chmod 644 "$TAR"; sync
 tar -xOf "$TAR" ./etc/motd | grep -q "$VERSION" || { echo "motd not $VERSION"; exit 1; }
-# ENG-14: aik-sandbox 现由 Makefile 产物 agent/ai/aik-sandbox 供给；旧
+# ENG-14: aik-sandbox 现由 Makefile 产物 user/ai-runtime/aik-sandbox 供给；旧
 # 未跟踪锚路径退役（两处在当前源码上实测同一件，见 FACTORY-PROVENANCE.md）。
-[ -f "$REPO/agent/ai/aik-sandbox" ] || { echo "aik-sandbox build product missing"; exit 1; }
+[ -f "$REPO/user/ai-runtime/aik-sandbox" ] || { echo "aik-sandbox build product missing"; exit 1; }
 tar -xOf "$TAR" ./etc/aikernel/ISO-SNAPSHOT-K17.txt | tail -2
 tar -xOf "$TAR" ./etc/aikernel/ISO-SNAPSHOT-W82.txt | head -4
 if tar -tf "$TAR" | grep -q 'var/lib/ollama/models/.*blob'; then
@@ -96,16 +96,16 @@ tar -xOf "$TAR" ./etc/aikernel/models.d/cloud.toml | \
     echo "models.d cloud.toml lacks slot"; exit 1; }
 # P-32 断言：repo 同源（tar 内件 = 仓裸件，出厂即所编）
 [ "$(tmd5 ./usr/local/sbin/aistreamd)" = \
-  "$(md5sum "$REPO/agent/ai/aistreamd/aistreamd" | cut -d" " -f1)" ] || {
+  "$(md5sum "$REPO/user/services/event-stream/aistreamd" | cut -d" " -f1)" ] || {
     echo "P-32: aistreamd in tar != repo build"; exit 1; }
 [ "$(tmd5 ./usr/local/bin/occ)" = \
-  "$(md5sum "$REPO/agent/ai/occ/occ" | cut -d" " -f1)" ] || {
+  "$(md5sum "$REPO/user/ai-runtime/occ/occ" | cut -d" " -f1)" ] || {
     echo "occ in tar != repo build"; exit 1; }
 [ "$(tmd5 ./usr/local/bin/aikctl)" = \
   "$(md5sum "$REPO/agent/ai/aikctl/aikctl" | cut -d" " -f1)" ] || {
     echo "aikctl in tar != repo build"; exit 1; }
 [ "$(tmd5 ./usr/local/bin/aik-pqdump)" = \
-  "$(md5sum "$REPO/agent/ai/aistreamd/aik-pqdump" | cut -d" " -f1)" ] || {
+  "$(md5sum "$REPO/user/services/event-stream/aik-pqdump" | cut -d" " -f1)" ] || {
     echo "aik-pqdump in tar != repo build"; exit 1; }
 [ "$(tmd5 ./usr/local/bin/aik-console)" = \
   "$(md5sum "$REPO/user/console/session/aik-console" | cut -d" " -f1)" ] || {
@@ -156,7 +156,7 @@ tar -xOf "$TAR" ./usr/local/bin/aik-ime | strings 2>/dev/null | \
   "$(md5sum "$REPO/factory/usr/local/bin/aik-ime" | cut -d' ' -f1)" ] || {
     echo "aik-ime in tar != factory tree"; exit 1; }
 [ "$(tmd5 ./usr/local/bin/aik-sandbox)" = \
-  "$(md5sum "$REPO/agent/ai/aik-sandbox" | cut -d' ' -f1)" ] || {
+  "$(md5sum "$REPO/user/ai-runtime/aik-sandbox" | cut -d' ' -f1)" ] || {
     echo "aik-sandbox in tar != repo build"; exit 1; }
 [ "$(tmd5 ./usr/local/sbin/aipd)" = \
   "$(md5sum "$REPO/agent/ai/aipd/aipd" | cut -d' ' -f1)" ] || {

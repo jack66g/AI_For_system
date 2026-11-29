@@ -5,7 +5,7 @@
  * 谜底（DEV-LOG（十九）④）：fbterm 转手吞掉子进程退出码——occ TUI 退
  * 71（/exit=注销语义），aik-console 只见 fbterm 的 0，O-1 退出即注销
  * 在 fb 链永不触发。修法=marker 出带外（读后即焚）。本套 exec 真
- * ../../../agent/ai/occ/occ 全屏 TUI 验证（手法 test_rename_ai 同源；不发消息、无 mock
+ * ../../../user/ai-runtime/occ/occ 全屏 TUI 验证（手法 test_rename_ai 同源；不发消息、无 mock
  * 端点——模型配置指死端口即可，进屏/退屏不过网）：
  *   M1 FBTERM=1（aik-console fb 分支同款 env）+ OCC_EXIT_MARKER 指
  *      /tmp 文件：/exit → 子进程退出码 71 且 marker 内容恰 "71\n"。
@@ -20,7 +20,7 @@
  * 隔离：marker 路径用 OCC_EXIT_MARKER 覆盖指 /tmp（生产不设 env、用
  * 缺省 /run/aik-occ-exit——测试绝不碰 /run）；每场景前清目标文件、
  * 全套结束清场防污染其它用例。
- * 前置：../../../agent/ai/occ/occ 已构建（occ 顶层 make all）；未构建诚实 skip（exit 0）。
+ * 前置：../../../user/ai-runtime/occ/occ 已构建（occ 顶层 make all）；未构建诚实 skip（exit 0）。
  */
 #define _XOPEN_SOURCE 700
 #define _DEFAULT_SOURCE 1
@@ -215,7 +215,7 @@ static int run_occ(const char *tmpdir, int fbterm, const char *slash,
 			setenv("FBTERM", "1", 1);
 		else
 			unsetenv("FBTERM");
-		execl("../../../agent/ai/occ/occ", "occ", (char *)NULL);
+		execl("../../../user/ai-runtime/occ/occ", "occ", (char *)NULL);
 		_exit(127);
 	}
 	close(pt.slave);
@@ -293,8 +293,8 @@ int main(void)
 
 	signal(SIGPIPE, SIG_IGN);
 
-	if (access("../../../agent/ai/occ/occ", X_OK) != 0) {
-		printf("test_exitmarker: SKIP（../../../agent/ai/occ/occ 未构建——occ 顶层 "
+	if (access("../../../user/ai-runtime/occ/occ", X_OK) != 0) {
+		printf("test_exitmarker: SKIP（../../../user/ai-runtime/occ/occ 未构建——occ 顶层 "
 		       "make all 后生效）\n");
 		return 0;
 	}

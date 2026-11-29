@@ -11,7 +11,7 @@
   T6 /healthz 网关本地健康检查
 
 测试证书运行时用 openssl 一次性生成于临时目录（不落库）；
-网关脚本取 agent/ai/cloud/tls_gateway/aik_tls_gateway.py。
+网关脚本取 user/ai-runtime/cloud/tls_gateway/aik_tls_gateway.py。
 """
 import http.client
 import http.server
@@ -26,7 +26,7 @@ import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-GATEWAY = os.path.join(HERE, "..", "cloud", "tls_gateway",
+GATEWAY = os.path.join(HERE, "..", "..", "..", "user", "ai-runtime", "cloud", "tls_gateway",
                        "aik_tls_gateway.py")
 
 FAILURES = []

@@ -3,8 +3,8 @@
 # w7_userland_pkg.sh - W-7 用户态散件打包器（aik-upgrade install userland 的包源）
 #
 # 七件实体从本仓实际源收集（occ/aistreamd 为仓内构建产物，需先构建在位）：
-#   agent/ai/occ/occ                      -> /usr/local/bin/occ
-#   agent/ai/aistreamd/aistreamd          -> /usr/local/sbin/aistreamd
+#   user/ai-runtime/occ/occ                      -> /usr/local/bin/occ
+#   user/services/event-stream/aistreamd          -> /usr/local/sbin/aistreamd
 #   agent/ai/aipd/aipd                     -> /usr/local/sbin/aipd
 #   ~/linux-k2/drivers/watchdog/softdog.ko
 #                                        -> /lib/modules/6.18.39/kernel/drivers/watchdog/softdog.ko
@@ -51,11 +51,11 @@ PIECES="
 /etc/fonts/fonts.conf|factory/etc/fonts/fonts.conf|0644|root:root|f
 /etc/sysctl.d/50-aik-console-quiet.conf|factory/etc/sysctl.d/50-aik-console-quiet.conf|0644|root:root|f
 /usr/local/bin/aik-console|user/console/session/aik-console|0755|root:root|f
-/usr/local/bin/occ|agent/ai/occ/occ|0755|root:root|f
+/usr/local/bin/occ|user/ai-runtime/occ/occ|0755|root:root|f
 /lib/modules/6.18.39/kernel/drivers/watchdog/softdog.ko|SOFTDOG_SRC|0644|root:root|f
-/usr/local/sbin/aistreamd|agent/ai/aistreamd/aistreamd|0755|root:root|f
+/usr/local/sbin/aistreamd|user/services/event-stream/aistreamd|0755|root:root|f
 /usr/local/sbin/aipd|agent/ai/aipd/aipd|0755|root:root|f
-/usr/local/bin/aik-pqdump|agent/ai/aistreamd/aik-pqdump|0755|root:root|f
+/usr/local/bin/aik-pqdump|user/services/event-stream/aik-pqdump|0755|root:root|f
 /usr/local/bin/aikctl|agent/ai/aikctl/aikctl|0755|root:root|f
 "
 

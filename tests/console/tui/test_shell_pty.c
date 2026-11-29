@@ -4,7 +4,7 @@
  *
  * 修向（UX-O：一键切换更顺滑）：/shell 无反馈回屏——收口后无退出码/
  * 无 cwd 注记、无退屏提示行、$SHELL 不认（写死 /bin/bash）、
- * /shell <cmd> 单条形态缺失。本套在真 pty 上 fork+exec ../../../agent/ai/occ/occ（fixture
+ * /shell <cmd> 单条形态缺失。本套在真 pty 上 fork+exec ../../../user/ai-runtime/occ/occ（fixture
  * 隔离、死端口模型——往返不过网）验证全链字节流：
  *   S1 交互往返：/shell → 退屏（alt-screen leave）→ 提示行
  *      「occ: 已退至 shell——exit 返回 occ」→ 子壳=强制 SHELL=/bin/sh
@@ -20,7 +20,7 @@
  * 字节（leave 与提示行/首帧常并入同一读块——have 快照会漏帧，位置界
  * 抗合块）；子壳侧输入用 \n 收尾并留呼吸（退屏 TCSAFLUSH 与子壳
  * 首读的竞态）。
- * 前置：../../../agent/ai/occ/occ 已构建（occ 顶层 make all）；未构建诚实 skip（exit 0）。
+ * 前置：../../../user/ai-runtime/occ/occ 已构建（occ 顶层 make all）；未构建诚实 skip（exit 0）。
  */
 #define _XOPEN_SOURCE 700
 #define _DEFAULT_SOURCE 1
@@ -196,8 +196,8 @@ int main(void)
 
 	signal(SIGPIPE, SIG_IGN);
 
-	if (access("../../../agent/ai/occ/occ", X_OK) != 0) {
-		printf("test_shell_pty: SKIP（../../../agent/ai/occ/occ 未构建——occ 顶层 "
+	if (access("../../../user/ai-runtime/occ/occ", X_OK) != 0) {
+		printf("test_shell_pty: SKIP（../../../user/ai-runtime/occ/occ 未构建——occ 顶层 "
 		       "make all 后生效）\n");
 		return 0;
 	}
@@ -226,12 +226,12 @@ int main(void)
 		}
 		fclose(f);
 	}
-	/* occ 拷入 fixture（子进程 chdir(tmp) 后 ../../../agent/ai/occ/occ 不可达——
+	/* occ 拷入 fixture（子进程 chdir(tmp) 后 ../../../user/ai-runtime/occ/occ 不可达——
 	 * 手法 test_su_pty 同源） */
 	{
 		char cmd[1100];
 
-		snprintf(cmd, sizeof(cmd), "cp ../../../agent/ai/occ/occ %s", occbin);
+		snprintf(cmd, sizeof(cmd), "cp ../../../user/ai-runtime/occ/occ %s", occbin);
 		if (system(cmd) != 0 || access(occbin, X_OK) != 0) {
 			printf("FAIL fixture occ copy\n");
 			return 1;

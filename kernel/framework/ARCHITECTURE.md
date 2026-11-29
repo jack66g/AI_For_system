@@ -19,7 +19,7 @@
 > - 可控参数 23 个，**7 个真实生效**（+io.priority/mm.thp/net.rto，均有系统调用级回读证据）；
 >   12 项 config 解锁（MEMCG/TUN/VETH/BRIDGE/USER_NS/FUSE/FQ/CODEL/HTB/NF_TABLES/BFQ/THP）；
 > - **AI 工具闭环**：agent/ai 新增 ask 命令（tools 注册表 v2 **69 工具** = procfs-read 19 +
->   sysfs-write 12 + netlink-act 23 + netlink-sense 1 + exec 1 + memory 13，agent/ai/tools/tools.json，
+>   sysfs-write 12 + netlink-act 23 + netlink-sense 1 + exec 1 + memory 13，user/ai-runtime/executor/tools.json，
 >   risk 分级 R27/W15/W26）+ tool_calls/文本降级双解析 + 五通道自动执行器；E2E 实证：真实 qwen2.5:1.5b 经
 >   NETLINK_AI 下发 sched.nice=5 → 内核 executed=4 真实执行；SME 记忆读写全通；
 > - **P0 正确性修复**：exec 通道 30s 超时+stdin 重定向（原可无限卡死）、参数元字符整条拒绝
@@ -92,10 +92,10 @@
 
 ```
 [AI 主体]
-  agent/ai/shell/{main.c,shell.c,aikernel_main.c}
+  user/ai-runtime/shell/{main.c,shell.c,aikernel_main.c}
     └─ commands: cmd_chat/cmd_model/cmd_network/cmd_status/cmd_config/
          cmd_netlink（NETLINK_AI 直连：sense/act/reg）                     【已实现（8 命令，待编译验证）】
-  agent/ai/runtime/runtime.c + runtime/communication/{communication.c,backend/}
+  user/ai-runtime/runtime/runtime.c + runtime/communication/{communication.c,backend/}
     └─ Backend 抽象（cloud/local/lan/enterprise 路由）                   【已实现（抽象层）】
         ├─ cloud_backend.c → cloud/provider_openai_compatible.c
         │    + cloud/http/http_client.c（HTTPS，config/certs）            【已实现】
@@ -122,7 +122,7 @@
         AI_CMD_SENSE（拉取 ring 感知数据）/ AI_CMD_ACT（CAP_SYS_ADMIN 校验后
         下发决策）/ AI_CMD_REG（回调注册骨架）                            【已实现（内核侧）】
         ——用户态客户端共两处：aikd_lib.py:437（Python，仅 SENSE）；
-        agent/ai/runtime/netlink/ai_netlink_client.c（C，SENSE/ACT/REG 全量，
+        user/ai-runtime/runtime/netlink/ai_netlink_client.c（C，SENSE/ACT/REG 全量，
         18 组 _Static_assert 钉扎 uapi 布局，shell 命令 netlink，待编译验证）
                                                                       【已实现（2026-09-27 接线）】
   (4) agent/ai/interface/（/dev/ai、netlink interface 预留）              【仅 Makefile，未实现】
@@ -329,9 +329,9 @@ sched/ai_sched.c（569）、io/ai_block.c（562）接近但未过 900 必拆线�
 | 可控参数表 | 部分实现 | 4 参数真实生效：mm.swappiness（ai_mm.c:47 经 vmscan 访问器）、sched.nice/affinity、proc.oom_score（ai_control.c:262-338）；注册参数共 17 个，其余 apply=NULL 接口预留 |
 | /sys/kernel/ai/ 控制面（think/outcome/policy/stats） | 内核已实现；agent 侧未接线 | core/ai_sysfs.c；agent/ai 无 /sys 调用 |
 | /proc/ai/ 状态面 | 已实现（aikd 消费） | core/ai_procfs.c:499-509；aikd_lib.py:123 |
-| NETLINK_AI（SENSE/ACT/REG） | 内核已实现；用户态客户端三处：tools/ai/aikctl（CLI）、agent/ai/runtime/netlink/ai_netlink_client.c（2026-09-27 接线，待编译验证）、aikd_lib.py（仅 SENSE） | net/ai_netlink.c；tools/ai/aikctl_netlink.c；agent/ai/shell/commands/cmd_netlink.c |
-| 云端 provider（OpenAI 兼容 HTTPS） | 已实现 | agent/ai/cloud/provider_openai_compatible.c + http/http_client.c |
-| 本地 provider（OpenAI 兼容本地端点） | 已实现（2026-09-27，待编译验证） | agent/ai/local/provider_local.c + local_chat.c + local_http.c；local_backend.c 重写 |
+| NETLINK_AI（SENSE/ACT/REG） | 内核已实现；用户态客户端三处：tools/ai/aikctl（CLI）、user/ai-runtime/runtime/netlink/ai_netlink_client.c（2026-09-27 接线，待编译验证）、aikd_lib.py（仅 SENSE） | net/ai_netlink.c；tools/ai/aikctl_netlink.c；user/ai-runtime/shell/commands/cmd_netlink.c |
+| 云端 provider（OpenAI 兼容 HTTPS） | 已实现 | user/ai-runtime/cloud/provider_openai_compatible.c + http/http_client.c |
+| 本地 provider（OpenAI 兼容本地端点） | 已实现（2026-09-27，待编译验证） | user/ai-runtime/local/provider_local.c + local_chat.c + local_http.c；local_backend.c 重写 |
 | RAG（接口文档→faiss→检索） | 已实现并验证（2026-09-27 已构建索引，哈希 TF-IDF 嵌入） | rag/build_index.py（ai_rag_query:860）、rag/embeddings/、内核树 AIKernel_Docs/ |
 | aikctl CLI | 已实现 | tools/ai/aikctl{,_kernel,_netlink}.c（编译产物 tools/ai/aikctl） |
 | KUnit 测试 | 已实现（10 套件；K5 新增 ai_hooks 保留钩套件） | test/ai_{runtime,telemetry,policy,control,decision,effect,causal,netlink,agent,hooks}_test.c |
@@ -501,7 +501,7 @@ ACT 按 domain 广播：agent 设 `mm.swappiness=40` 一次下发 `executed=4`�
   （env > cwd > exe 目录），覆盖注册表需三处同步：`/etc/aikernel/tools.json`、`/root/tools.json`、
   `/usr/local/share/aikernel/`。
 - `agent/ai/tools.json`（agent 根下旧格式 48 工具遗留文件）已于 2026-09-29 删除（cwd 搜索会静默误载，
-  发布前审计 A3 blocker）；现行注册表是 `agent/ai/tools/tools.json`（69 工具新格式）。
+  发布前审计 A3 blocker）；现行注册表是 `user/ai-runtime/executor/tools.json`（69 工具新格式）。
 
 ---
 
@@ -852,7 +852,7 @@ oom_kill.c/fair.c/vmscan.c 三处最小侵入（readahead 零 host 改动）。
 - 改名动机（B 波）：点号工具名（`memory.*` 等 13 个）违反主流 API 工具名规范
   `^[a-zA-Z0-9_-]+$`，python-ssl 指纹客户端直连 DeepSeek ingress 触发 400
   （受控复现：点号名 400 / 下划线 200）。
-- **单源**：`agent/ai/tools/gen_registry.py` 一份同时生成 `tools.json` 与
+- **单源**：`user/ai-runtime/executor/gen_registry.py` 一份同时生成 `tools.json` 与
   `tool_catalog.txt`（目录页 3614B，75 行，与 C 侧 tool_registry_build_catalog
   逐字一致，diff 为零）；部署 tools.json md5 `88b1dbf7...` × 6 处一致。
 

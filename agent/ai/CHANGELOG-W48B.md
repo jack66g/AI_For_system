@@ -140,7 +140,7 @@ root 默认目录 `/var/log/aikernel/trace/`；非 root `~/.aikernel/trace/`。
 - L1 `/tmp/w48b-*`、mock server、临时 HOME 已删除；mock 进程已终止
   （19443 端口确认关闭）。
 - 测试临时目录（`/tmp/aik-trace-test-*`）由测试自清理；
-  `agent/ai/tools/__pycache__` 已删除。
+  `user/ai-runtime/executor/__pycache__` 已删除。
 - 证据留存：`~/mbedtls-trim-evidence/logs/fix-w48/B-*.{jsonl,txt,log}`。
 - 进度：`~/mbedtls-trim-evidence/logs/fix-w48/B-progress.txt`。
 - 未引入任何临时脚本/未提交文件。

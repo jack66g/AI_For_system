@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "generator": "agent/ai/tools/gen_registry.py",
+  "generator": "user/ai-runtime/executor/gen_registry.py",
   "generated_at": "2026-11-09T15:20:22",
   "source": "AIKernel 内核源码静态梳理",
   "tool_count": 237,

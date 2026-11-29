@@ -14,7 +14,7 @@ import os
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SEED = os.path.join(ROOT, "tools", "sme-seed-w51.jsonl")
+SEED = os.path.join(ROOT, "..", "..", "user", "ai-runtime", "executor", "sme-seed-w51.jsonl")
 
 MUST = ["记忆库统计", "记忆数量", "记忆条数", "统计信息", "数据库统计"]
 
