@@ -98,7 +98,7 @@
 | `.config` | 1 | 内核配置，与 `configs/` 并存 | 不合规：多源，ENG-04 |
 | `README.md` `SYSTEM-ARCHITECTURE.md` `SECURITY.md` `BUILD.md` | 4 | 总览 / 全系统架构 / 安全说明 / 构建说明 | 合规（内含环境地址，记在债务基线，ENG-08） |
 | `LICENSE` | 1 | GPL-2.0 | 合规 |
-| `MANIFEST.sha256` | 1 | 顶层哈希清单：1448 条中 350 条失效（main@ccfc5f8 实测） | 不合规，ENG-10 |
+| `MANIFEST.sha256` | 1 | 顶层哈希清单：2026-11-30 由 `git ls-files` 重新生成，1,894 条逐件校验通过 | 合规（ENG-10 收口） |
 | `SOURCE-MANIFEST.json` | 1 | 发版流水账（notes 型，无文件哈希面） | 不合规，ENG-10 |
 | `AIKernel/` | 134 | 内核态 AI 框架源码：subsys 53、senses 18、core 17、test 18、actuators 9、boundary 8、reflex 4、scripts 2、tools 1、Kconfig / Kbuild / Makefile / 文档 5 | 合规；目标并入 `kernel/`，ENG-03 |
 | `agent/` | 1141 | `Kconfig` + `Makefile` 2 件，`user/ai-runtime/` 1139 件（见 3.2） | 合规；目标 `user/`，ENG-03 |
@@ -180,7 +180,7 @@
 | 5.5 | `tools.json` 族多份且互不一致 | 五个产物族各有 2–3 份实体、内容互不一致：`tools.json`、`tools.openai.json`、`tools-sandbox.json`、`tool_catalog.txt`、`sme-seed*.jsonl`。出厂镜像实装的 `/etc/aikernel/tools.json` 与仓内任何一份都不同 | ENG-04 |
 | 5.6 | 语言表生成器不在仓内 | `user/ai-runtime/occ/occ_core/occ_lang_tab.h` 头注声明由 `gen_lang_tab.py` / `mk_tab_delta.py` / `mk_tab_p2a.py` 生成，三者均未被跟踪 | ENG-04 |
 | 5.7 | 打版机家目录散脚本 | 家目录顶层 `*.sh` / `*.py` 共 103 个 | ENG-13 |
-| 5.8 | 顶层 `MANIFEST.sha256` 失效 | 以 main@ccfc5f8 计：1448 条中 350 条 FAILED（83 条文件不存在、267 条哈希不符）；91 条指向已不再跟踪的路径；544 个被跟踪文件不在清单内。对照：`kernel-overlays/MANIFEST.sha256` 172 条全绿 | ENG-10 |
+| 5.8 | 顶层 `MANIFEST.sha256` 失效 | **已收口（2026-11-30）**：按最终树重新生成 1,894 条并逐件通过；`SOURCE-MANIFEST.json` 保留为历史发布流水账，无文件哈希面。对照：`kernel-overlays/MANIFEST.sha256` 172 条全绿 | 已毕 |
 | 5.9 | 打版链依赖未入库的构建产物 | `build/w17n_factory_refresh.py:91-92` 与 `build/w17n_build_iso.sh:79-81` 取用 `user/services/event-stream/aik-pqdump`，该件未跟踪；`aik-sandbox` 同类且更糟——make 目标把产物输出到 `user/ai-runtime/aik-sandbox`（`user/ai-runtime/Makefile:337-341`），打版链却取 `user/ai-runtime/sandbox/aik-sandbox`（refresh:161-162、build_iso:127-129），两处文件大小不同（1,111,040 对 1,111,080）。**11-25 ENG-14 定谳：这是「旧构建 vs 新构建」而非两条配方**——当前源码重编 = 1,111,080B / md5 6ad156b1，与出厂件、旧锚三者同一件；1,111,040B 是 O-8 修复前的陈旧构建。刷新脚本与打 ISO 已改取 Makefile 产物 `user/ai-runtime/aik-sandbox`，旧 `sandbox/` 锚退役 | ENG-07、ENG-14 |
 | 5.10 | 版本号多处定义、`VERSION` 不存在 | 见 1.4 | ENG-04 |
 
