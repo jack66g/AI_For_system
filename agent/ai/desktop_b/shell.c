@@ -540,9 +540,7 @@ static void close_x11(struct stage *v, const char *feedback)
 {
 	v->observer->control_fds[v->x11_source] = -1;
 	x11_process_close(&v->x11);
-	v->canvases.x11_pixels = NULL;
-	v->canvases.mode = v->canvases.x11_back;
-	snprintf(v->canvases.app_notice, sizeof(v->canvases.app_notice), "%s", feedback);
+	canvas_ui_x11_closed(&v->canvases, feedback);
 }
 
 static enum dsk_control repaint(struct stage *v, enum dsk_control command)
@@ -559,10 +557,10 @@ static enum dsk_control repaint(struct stage *v, enum dsk_control command)
 	switch (command) {
 	case DSK_CONTROL_X11_OPEN:
 		if (x11_process_start(&v->x11, v->x11_worker, v->x11_server,
-				      v->canvases.x11_item.id[0] ? &v->canvases.x11_item : NULL))
+				      v->canvases.x11.item.id[0] ? &v->canvases.x11.item : NULL))
 			strcpy(v->canvases.app_notice, "无法启动 X11 兼容组件。");
 		else {
-			v->canvases.mode = CANVAS_X11;
+			canvas_ui_x11_opened(&v->canvases);
 			v->observer->control_fds[v->x11_source] = v->x11.fd;
 		}
 		command = DSK_CONTROL_NONE;
@@ -822,11 +820,10 @@ static enum dsk_control input_key(struct stage *v, unsigned char key, int *stop)
 		return notice_key(v, key);
 	if (v->workspace.settings != SETTINGS_CLOSED)
 		return workspace_settings_input(&v->workspace, key);
-	if (v->canvases.mode == CANVAS_X11 && v->x11.pixels) {
-		if (key == 9 || key == 13 || key == 10 || (key >= ' ' && key <= '~')) {
+	if (v->canvases.mode == CANVAS_X11) {
+		if (v->x11.pixels && (key == 9 || key == 13 || key == 10 || (key >= ' ' && key <= '~')))
 			x11_process_input(&v->x11, AIK_X11_KEY, key == 10 ? 13 : key, 0);
-			return DSK_CONTROL_NONE;
-		}
+		return key == 27 ? DSK_CONTROL_X11_CLOSE : DSK_CONTROL_NONE;
 	}
 	if (v->canvases.mode != CANVAS_HIDDEN) {
 		int review_visible = v->canvases.mode == CANVAS_DRAFT_REVIEW && !v->canvases.show_base;
@@ -864,9 +861,12 @@ static enum dsk_control desktop_sequence(struct stage *v)
 	}
 	if (len == 5 && !memcmp(key, "\x1b[21~", 5))
 		return DSK_CONTROL_SETTINGS;
-	if (v->notice.tab != NOTICE_CLOSED || v->workspace.settings != SETTINGS_CLOSED ||
-	    v->canvases.mode == CANVAS_X11)
+	if (v->notice.tab != NOTICE_CLOSED || v->workspace.settings != SETTINGS_CLOSED)
 		return DSK_CONTROL_NONE;
+	if (len == 5 && !memcmp(key, "\x1b[17~", 5)) {
+		canvas_ui_x11_toggle(&v->canvases);
+		return DSK_CONTROL_NONE;
+	}
 	if (len == 3 && (key[1] == '[' || key[1] == 'O')) {
 		switch (key[2]) {
 		case 'A': canvas_ui_arrow(&v->canvases, CANVAS_UP); break;
@@ -1105,9 +1105,11 @@ static enum dsk_control control(void *context, size_t source)
 			close_x11(v, was_visible ? "X11 应用已退出。" : "未打开图形窗口。请刷新应用列表后重试。");
 			return redraw(v, "X11 application exited.") ? DSK_CONTROL_ERROR : DSK_CONTROL_NONE;
 		}
-		const char *announcement = v->canvases.x11_pixels ? NULL : "X11 application visible.";
+		const char *announcement = v->canvases.x11.pixels ? NULL : "X11 application visible.";
 
-		v->canvases.x11_pixels = v->x11.pixels;
+		v->canvases.x11.pixels = v->x11.pixels;
+		if (v->canvases.mode != CANVAS_X11)
+			return DSK_CONTROL_NONE;
 		return redraw(v, announcement) ? DSK_CONTROL_ERROR : DSK_CONTROL_NONE;
 	}
 	int was_active = v->seat->active;
@@ -1166,7 +1168,7 @@ static enum dsk_control control(void *context, size_t source)
 		if (v->canvases.mode == CANVAS_X11 && v->x11.pixels) {
 			unsigned app_x, app_y;
 
-			if (canvas_ui_x11_point(x, y, &app_x, &app_y)) {
+			if (canvas_ui_x11_point(&v->canvases, x, y, &app_x, &app_y)) {
 				x11_process_input(&v->x11, AIK_X11_CLICK, app_x, app_y);
 				return DSK_CONTROL_NONE;
 			}

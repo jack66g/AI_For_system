@@ -233,7 +233,41 @@ def exercise_desktop(directory, server, working):
             press(b"\t")  # Built-in files
             press(b"\t")  # Registered clock
             press(b"\r", "X11 application visible.")
+            running = children(preview)
+            assert len(running) == 1
+            press(b"\x1b[17~", "X11 application minimized.")
+            assert children(preview) == running
+            press(b"\x1b[17~", "X11 application restored.")
+            press(b"\x1b[18~", "AI workspace opened.")
+            press(b"\x1b[19~", "Canvas opened.")
+            press(b"d", "Desktop switcher opened.")
+            press(b"n", "Canvas created.")
+            press(b"m", "Application picker opened.")
+            press(b"Canvas Dialog")
+            press(b"\r", "Another X11 application is already running.")
+            assert children(preview) == running
+            press(b"\x1b")
+            press(b"\x1b[18~", "Canvas opened.")
+            press(b"\x1b[17~", "X11 application restored.")
+            assert children(preview) == running
             press(b"\x1b", "X11 application closed.")
+            assert not children(preview)
+
+            # A suspended application can also exit while another screen is open.
+            press(b"m", "Application picker opened.")
+            press(b"Canvas Dialog")
+            press(b"\r", "X11 application visible.")
+            worker, = children(preview)
+            press(b"\x1b[19~", "Canvas opened.")
+            press(b"f", "File manager opened.")
+            begin = len(output)
+            os.kill(worker, 15)
+            read_until(preview, output, "X11 application exited.", begin)
+            assert not children(preview)
+            press(b"\x1b", "File manager closed.")
+            press(b"\x1b[18~", "Canvas opened.")
+            press(b"\x1b[17~")  # The exited app has no restore target.
+            assert not children(preview)
             press(b"m", "Application picker opened.")
         else:
             press(b"\x17", "X11 application exited.")
@@ -314,4 +348,4 @@ if __name__ == "__main__":
         exercise_desktop(root / "failing", Path("/bin/false"), False)
         if len(sys.argv) == 11:
             exercise_package(root / "system", *map(Path, sys.argv[8:11]))
-    print("X11: authenticated display, real frames and input, registered app lookup, launch, pin and fallback passed")
+    print("X11: authenticated display, real frames and input, registered app launch, pin, minimize, workspace isolation and fallback passed")

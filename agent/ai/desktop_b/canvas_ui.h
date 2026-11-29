@@ -27,15 +27,26 @@ struct canvas_app_pin {
 
 struct canvas_file_window;
 
+struct canvas_window_box {
+	int x, y, width;
+};
+
+struct canvas_x11_window {
+	int64_t owner;
+	enum canvas_mode back;
+	struct app_item item;
+	const unsigned char *pixels;
+	struct canvas_window_box box, preview;
+	int dragging;
+};
+
 struct canvas_ui {
 	struct canvas_store *store;
 	const char *files_root;
 	struct canvas_file_window *file_windows;
 	struct app_catalog apps;
-	const unsigned char *x11_pixels;
+	struct canvas_x11_window x11;
 	int x11_available, x11_clock;
-	enum canvas_mode x11_back;
-	struct app_item x11_item;
 	const struct app_item *app_page[APP_PAGE];
 	struct app_icon app_icons[APP_PAGE];
 	size_t app_offset, app_total, app_count, app_selected, app_input;
@@ -86,7 +97,10 @@ void canvas_ui_refresh_reminders(struct canvas_ui *, int show_list);
 enum canvas_result canvas_ui_visit_reminder(struct canvas_ui *, size_t index);
 int canvas_ui_offer(struct canvas_ui *, const char *reply);
 void canvas_ui_draw(struct canvas_ui *, struct surface *, const struct desktop_readings *, int64_t notice_count, int notices_open, int settings_open);
-int canvas_ui_x11_point(int x, int y, unsigned *app_x, unsigned *app_y);
+void canvas_ui_x11_opened(struct canvas_ui *);
+void canvas_ui_x11_closed(struct canvas_ui *, const char *feedback);
+void canvas_ui_x11_toggle(struct canvas_ui *);
+int canvas_ui_x11_point(const struct canvas_ui *, int x, int y, unsigned *app_x, unsigned *app_y);
 void canvas_ui_arrow(struct canvas_ui *, enum canvas_arrow);
 enum canvas_control canvas_ui_key(struct canvas_ui *, unsigned char key);
 void canvas_ui_context(struct canvas_ui *, int x, int y);
