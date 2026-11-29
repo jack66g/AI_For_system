@@ -47,19 +47,19 @@ RUN_REPORTS=(
 SECRET_ALLOW=(
     "agent/ai/tests/test_trace.c|sk|c4a3ff51a72f4cf5d50dc20f67558690a23b9ea7cf586cbb30bb43801b47427b|redaction unit test's fake key literal (source says 'my fake key'); only this exact literal"
     "agent/ai/tests/tls_test_certs.h|privkey||self-signed TLS test certificate chain fixture, regenerable via tests/tls_certs_regen.sh, not a production credential"
-    "agent/ai/third_party/mbedtls/library/pk_internal.h|privkey||upstream source: macro definitions of the PEM BEGIN marker strings, not keys"
+    "third_party/mbedtls/library/pk_internal.h|privkey||upstream source: macro definitions of the PEM BEGIN marker strings, not keys"
 )
 # 允许存在的嵌套 .gitignore（mbedtls 七件为上游原样；smehttp 一件待并回仓根）。
 # 其余忽略规则一律写在仓根 .gitignore 一份里。
 NESTED_GITIGNORE_OK=(
     user/sme/service/.gitignore
-    agent/ai/third_party/mbedtls/.gitignore
-    agent/ai/third_party/mbedtls/3rdparty/.gitignore
-    agent/ai/third_party/mbedtls/3rdparty/everest/.gitignore
-    agent/ai/third_party/mbedtls/3rdparty/p256-m/.gitignore
-    agent/ai/third_party/mbedtls/include/.gitignore
-    agent/ai/third_party/mbedtls/library/.gitignore
-    agent/ai/third_party/mbedtls/pkgconfig/.gitignore
+    third_party/mbedtls/.gitignore
+    third_party/mbedtls/3rdparty/.gitignore
+    third_party/mbedtls/3rdparty/everest/.gitignore
+    third_party/mbedtls/3rdparty/p256-m/.gitignore
+    third_party/mbedtls/include/.gitignore
+    third_party/mbedtls/library/.gitignore
+    third_party/mbedtls/pkgconfig/.gitignore
 )
 # 忽略规则自检哨兵：把 .gitignore 的语义钉死（规则与实际产物脱节是旧版的病根）
 MUST_IGNORE=(     # 构建产物：必须被忽略

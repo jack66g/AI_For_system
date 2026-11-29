@@ -17,7 +17,7 @@
 
 CC ?= cc
 AR ?= ar
-CFLAGS := -Wall -Wextra -Werror -std=c11 -O2 -g -I../../../agent/ai/include
+CFLAGS := -Wall -Wextra -Werror -std=c11 -O2 -g -I../../../user/shared/include
 LDLIBS := -lz -lm
 
 STORE_LIB := ../../shared/storage/libaikstore.a
@@ -30,15 +30,15 @@ all: $(LIB)
 $(LIB): $(OBJS)
 	$(AR) rcs $@ $(OBJS)
 
-region.o: region.c ../../../agent/ai/include/space/region.h
+region.o: region.c ../../../user/shared/include/space/region.h
 	$(CC) $(CFLAGS) -c -o $@ region.c
 
-space.o: space.c ../../../agent/ai/include/space/space.h ../../../agent/ai/include/space/region.h \
+space.o: space.c ../../../user/shared/include/space/space.h ../../../user/shared/include/space/region.h \
 	 space_internal.h
 	$(CC) $(CFLAGS) -c -o $@ space.c
 
-space_load.o: space_load.c space_internal.h ../../../agent/ai/include/space/space.h \
-	 ../../../agent/ai/include/space/region.h ../../../agent/ai/include/store/store_json.h
+space_load.o: space_load.c space_internal.h ../../../user/shared/include/space/space.h \
+	 ../../../user/shared/include/space/region.h ../../../user/shared/include/store/store_json.h
 	$(CC) $(CFLAGS) -c -o $@ space_load.c
 
 $(STORE_LIB):

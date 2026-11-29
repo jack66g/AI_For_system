@@ -23,7 +23,7 @@
 CC      ?= gcc
 CFLAGS  := -Wall -Wextra -Werror -std=c11 -O2 -g -MMD -MP
 
-INCLUDES := -I. -I../include
+INCLUDES := -I. -I../../../user/shared/include
 
 OBJ_DIR := obj
 REUSE_DIR := $(OBJ_DIR)/reuse

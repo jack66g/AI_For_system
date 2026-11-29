@@ -1,7 +1,7 @@
 # Opt-in B-route framebuffer canvas preview. The regular desktop and
 # the release build do not use this target.
 CC ?= cc
-CPPFLAGS += -I. -I../../../agent/ai/include -I../../ai-runtime/observation -I../../../agent/ai/occ -I../../../agent/ai/third_party/sqlite3
+CPPFLAGS += -I. -I../../../user/shared/include -I../../ai-runtime/observation -I../../../agent/ai/occ -I../../../third_party/sqlite3
 CFLAGS ?= -O2 -g
 CFLAGS += -std=c11 -Wall -Wextra -Werror
 DISPLAY_CFLAGS ?= $(shell pkg-config --cflags freetype2 libpng)
@@ -17,12 +17,12 @@ CANVAS := canvas_layout.c canvas_store.c canvas_ui.c file_browser.c app_catalog.
 WALLPAPERS := wallpaper_assets.S wallpapers/fjord.png wallpapers/basalt.png
 CANVAS_HEADERS := canvas_layout.h canvas_store.h canvas_ui.h file_browser.h app_catalog.h wallpaper.h ../../../agent/ai/occ/occ_tools/sha256.h ../../../agent/ai/occ/occ_utf8.h
 SQLITE := ../../shared/storage/libsqlite3.a
-HEADERS := ../../ai-runtime/observation/observer.h ../../ai-runtime/observation/wire.h ../../../agent/ai/include/store/store_json.h
+HEADERS := ../../ai-runtime/observation/observer.h ../../ai-runtime/observation/wire.h ../../../user/shared/include/store/store_json.h
 
 .PHONY: all
 all: $(BINARY)
 
-$(BINARY): shell.c chat_process.c chat_process.h ime_process.c ime_process.h model_process.c model_process.h x11_process.c x11_process.h x11_wire.h ../../../agent/ai/include/desktop/occ_setup.h ../../../agent/ai/include/desktop/ime_protocol.h ../../../agent/ai/include/desktop/component_lease.h ../../../agent/ai/include/desktop/occ_chat.h workspace.c workspace.h notice_drawer.c notice_drawer.h surface.c surface.h fb_seat.c fb_seat.h $(CLIENT) $(HEADERS) $(CANVAS) $(CANVAS_HEADERS) $(WALLPAPERS) $(SQLITE)
+$(BINARY): shell.c chat_process.c chat_process.h ime_process.c ime_process.h model_process.c model_process.h x11_process.c x11_process.h x11_wire.h ../../../user/shared/include/desktop/occ_setup.h ../../../user/shared/include/desktop/ime_protocol.h ../../../user/shared/include/desktop/component_lease.h ../../../user/shared/include/desktop/occ_chat.h workspace.c workspace.h notice_drawer.c notice_drawer.h surface.c surface.h fb_seat.c fb_seat.h $(CLIENT) $(HEADERS) $(CANVAS) $(CANVAS_HEADERS) $(WALLPAPERS) $(SQLITE)
 	mkdir -p "$(BUILD_DIR)"
 	$(CC) $(CPPFLAGS) $(DISPLAY_CFLAGS) $(CFLAGS) -DAIK_DESKTOP_GRAPHICS \
 		$(LDFLAGS) shell.c chat_process.c ime_process.c model_process.c x11_process.c workspace.c notice_drawer.c surface.c fb_seat.c $(CANVAS) wallpaper_assets.S $(CLIENT) $(SQLITE) $(DISPLAY_LIBS) $(LDLIBS) -lpthread -ldl -lm -o "$@"
@@ -35,7 +35,7 @@ x11: $(BUILD_DIR)/aik-x11-compat
 
 X11_CATALOG := app_catalog.c canvas_layout.c ../../shared/storage/store_json.c
 
-$(BUILD_DIR)/aik-x11-compat: x11_worker.c x11_wire.h $(X11_CATALOG) app_catalog.h canvas_layout.h ../../../agent/ai/occ/occ_utf8.h ../../../agent/ai/include/store/store_json.h ../../../agent/ai/include/desktop/component_lease.h
+$(BUILD_DIR)/aik-x11-compat: x11_worker.c x11_wire.h $(X11_CATALOG) app_catalog.h canvas_layout.h ../../../agent/ai/occ/occ_utf8.h ../../../user/shared/include/store/store_json.h ../../../user/shared/include/desktop/component_lease.h
 	mkdir -p "$(BUILD_DIR)"
 	$(CC) $(CPPFLAGS) $(DISPLAY_CFLAGS) $(X11_CFLAGS) $(CFLAGS) $(LDFLAGS) \
 		x11_worker.c $(X11_CATALOG) $(X11_LIBS) $(DISPLAY_LIBS) -ldl -o "$@"
@@ -51,7 +51,7 @@ test-x11: $(BINARY) x11
 			"$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)" "$(BUILD_DIR)/aik-x11-compat" "$(XVFB)" \
 			"$(OCC)" "$$stage/base.tar.gz" "$$stage/x11.tar.gz"
 
-$(SQLITE): ../../../agent/ai/third_party/sqlite3/sqlite3.c ../../../agent/ai/third_party/sqlite3/sqlite3.h
+$(SQLITE): ../../../third_party/sqlite3/sqlite3.c ../../../third_party/sqlite3/sqlite3.h
 	$(MAKE) -C ../../shared/storage libsqlite3.a
 
 FONT ?= /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc

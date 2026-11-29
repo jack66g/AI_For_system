@@ -20,7 +20,7 @@
 
 CC ?= cc
 AR ?= ar
-CFLAGS := -Wall -Wextra -Werror -std=c11 -O2 -g -I../../../agent/ai/include
+CFLAGS := -Wall -Wextra -Werror -std=c11 -O2 -g -I../../../user/shared/include
 LDLIBS := -lz -lm -lpthread
 
 STORE_LIB := ../../shared/storage/libaikstore.a
@@ -39,22 +39,22 @@ all: $(LIB) $(BINS)
 $(LIB): $(OBJS)
 	$(AR) rcs $@ $(OBJS)
 
-http.o: http.c ../../../agent/ai/include/smehttp/http.h ../../../agent/ai/include/engine/engine.h \
-	../../../agent/ai/include/smeconfig/config.h ../../../agent/ai/include/store/store_json.h
+http.o: http.c ../../../user/shared/include/smehttp/http.h ../../../user/shared/include/engine/engine.h \
+	../../../user/shared/include/smeconfig/config.h ../../../user/shared/include/store/store_json.h
 	$(CC) $(CFLAGS) -c -o $@ http.c
 
-routes.o: routes.c ../../../agent/ai/include/smehttp/http.h ../../../agent/ai/include/engine/engine.h \
-	../../../agent/ai/include/retrieval/retriever.h ../../../agent/ai/include/smeconfig/config.h \
-	../../../agent/ai/include/store/store_json.h
+routes.o: routes.c ../../../user/shared/include/smehttp/http.h ../../../user/shared/include/engine/engine.h \
+	../../../user/shared/include/retrieval/retriever.h ../../../user/shared/include/smeconfig/config.h \
+	../../../user/shared/include/store/store_json.h
 	$(CC) $(CFLAGS) -c -o $@ routes.c
 
-routes_config.o: routes_config.c ../../../agent/ai/include/smehttp/http.h \
-	../../../agent/ai/include/engine/engine.h ../../../agent/ai/include/smeconfig/config.h \
-	../../../agent/ai/include/smeconfig/config_items.h ../../../agent/ai/include/store/store_json.h
+routes_config.o: routes_config.c ../../../user/shared/include/smehttp/http.h \
+	../../../user/shared/include/engine/engine.h ../../../user/shared/include/smeconfig/config.h \
+	../../../user/shared/include/smeconfig/config_items.h ../../../user/shared/include/store/store_json.h
 	$(CC) $(CFLAGS) -c -o $@ routes_config.c
 
-seed.o: seed.c ../../../agent/ai/include/smehttp/seed.h ../../../agent/ai/include/smehttp/http.h \
-	../../../agent/ai/include/store/store_json.h
+seed.o: seed.c ../../../user/shared/include/smehttp/seed.h ../../../user/shared/include/smehttp/http.h \
+	../../../user/shared/include/store/store_json.h
 	$(CC) $(CFLAGS) -c -o $@ seed.c
 
 smehttp aikd: main.c seed.o $(LIB) $(ENG_LIB) $(SME_LIB) $(RETR_LIB) \

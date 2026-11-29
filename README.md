@@ -78,7 +78,7 @@ make test
 - 基础内核：[Linux 6.18.39](https://www.kernel.org/)，GPL-2.0。
 - `kernel/`、`agent/ai/`、`user/`、`factory/`、`packaging/` 和 `tests/`
   为项目原创代码，延续 GPL-2.0，文件头保留 SPDX 标识。
-- 第三方 `agent/ai/third_party/mbedtls` 保留上游许可证与目录结构。
+- 第三方 `third_party/mbedtls` 保留上游许可证与目录结构。
 
 ## 安全
 

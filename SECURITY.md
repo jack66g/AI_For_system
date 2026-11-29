@@ -40,7 +40,7 @@ find . -name 'model.toml' -o -name '*.pem' -o -name '*.key' -o -name 'api-token'
 ## 供应链
 
 - 基础内核来自 kernel.org 6.18.39；overlay 清单逐文件 SHA-256 校验（`build/apply-overlays.sh`）。
-- `agent/ai/third_party/mbedtls` 保留上游目录与许可证；裁剪/升级时保持 `include/`、`library/`、许可证完整。
+- `third_party/mbedtls` 保留上游目录与许可证；裁剪/升级时保持 `include/`、`library/`、许可证完整。
 - 发布脚本（`build/`、`w6i-tools/`）含构建机路径和 root 操作，使用前按环境改路径；生产 VM 重启只走 A/B，破坏性演练只在 qemu。
 
 ## 报告问题

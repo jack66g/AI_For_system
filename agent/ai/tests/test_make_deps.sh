@@ -52,12 +52,12 @@ check_dep() {
 	esac
 }
 
-check_dep build/tools/executor.o include/ai_lang.h
-check_dep build/tools/tool_registry.o include/tools/tool_registry.h
+check_dep build/tools/executor.o ../../user/shared/include/ai_lang.h
+check_dep build/tools/tool_registry.o ../../user/shared/include/tools/tool_registry.h
 
 # A checkout can give the generator a newer timestamp than its checked-in output.
 # Verify the default and opt-in Makefile dependency plans without running the generator.
-tls_library=third_party/mbedtls/library
+tls_library=../../third_party/mbedtls/library
 tls_generator=../scripts/generate_driver_wrappers.py
 for wrapper in psa_crypto_driver_wrappers.h psa_crypto_driver_wrappers_no_static.c; do
     if ! plan=$(make -C "$tls_library" -n -W "$tls_generator" GEN_FILES= "$wrapper") ||

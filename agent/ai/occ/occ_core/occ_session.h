@@ -4,7 +4,7 @@
  *
  * OPENCODE-PLAN §6 durable / §11 数据格式：一切状态先落 SQLite 再前进。
  * SQLite 引擎只读复用 T2 store 产出的 libsqlite3.a（sqlite3 amalgamation，
- * agent/ai/third_party/sqlite3，编译开关同 store/Makefile SQLITE_CFLAGS）；
+ * third_party/sqlite3，编译开关同 store/Makefile SQLITE_CFLAGS）；
  * occ 自有 schema 经原生 sqlite3 C API 管理（T2 store_sqlite 的
  * snapshots/vectors 语义与 occ 会话表不匹配，不套用）。
  *

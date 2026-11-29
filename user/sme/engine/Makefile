@@ -19,7 +19,7 @@
 
 CC ?= cc
 AR ?= ar
-CFLAGS := -Wall -Wextra -Werror -std=c11 -O2 -g -I../../../agent/ai/include
+CFLAGS := -Wall -Wextra -Werror -std=c11 -O2 -g -I../../../user/shared/include
 LDLIBS := -lz -lm
 
 STORE_LIB := ../../shared/storage/libaikstore.a
@@ -36,15 +36,15 @@ all: $(LIB)
 $(LIB): $(OBJS)
 	$(AR) rcs $@ $(OBJS)
 
-engine.o: engine.c ../../../agent/ai/include/engine/engine.h \
-	../../../agent/ai/include/memory/embed_hash.h ../../../agent/ai/include/retrieval/ranker.h \
-	../../../agent/ai/include/retrieval/retriever.h ../../../agent/ai/include/retrieval/text.h \
-	../../../agent/ai/include/space/space.h \
-	../../../agent/ai/include/store/store_json.h ../../../agent/ai/include/store/store_npz.h \
-	../../../agent/ai/include/store/store_snapshot.h ../../../agent/ai/include/store/store_wal.h
+engine.o: engine.c ../../../user/shared/include/engine/engine.h \
+	../../../user/shared/include/memory/embed_hash.h ../../../user/shared/include/retrieval/ranker.h \
+	../../../user/shared/include/retrieval/retriever.h ../../../user/shared/include/retrieval/text.h \
+	../../../user/shared/include/space/space.h \
+	../../../user/shared/include/store/store_json.h ../../../user/shared/include/store/store_npz.h \
+	../../../user/shared/include/store/store_snapshot.h ../../../user/shared/include/store/store_wal.h
 	$(CC) $(CFLAGS) -c -o $@ engine.c
 
-memory.o: memory.c ../../../agent/ai/include/engine/engine.h ../../../agent/ai/include/store/store_json.h
+memory.o: memory.c ../../../user/shared/include/engine/engine.h ../../../user/shared/include/store/store_json.h
 	$(CC) $(CFLAGS) -c -o $@ memory.c
 
 # 依赖库：总是交给子 make 判定是否重建（避免手写的过期判断）

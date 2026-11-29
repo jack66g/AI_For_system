@@ -19,7 +19,7 @@
 #
 # 第七件 = model.toml 出厂模板一致性断言（非推送件）：出厂模板内嵌于
 # factory/usr/local/sbin/aik-reset 的 write_factory_model_toml()，代码单源在
-# agent/ai/include/ai_config.h 的 UI_DEFAULT_*。打包前逐槽比对 [ui] 显式值
+# user/shared/include/ai_config.h 的 UI_DEFAULT_*。打包前逐槽比对 [ui] 显式值
 # vs 宏值，任何漂移 die 拒绝出包——防止「出厂模板」与「代码默认」双源漂移
 # （P-49 fail-closed 同款纪律：先校验后动手）。
 #
@@ -64,7 +64,7 @@ PIECES="
 # ---------------------------------------------------------------------------
 assert_model_ui_consistent() {
     local tmpl="$REPO/factory/usr/local/sbin/aik-reset"
-    local hdr="$REPO/agent/ai/include/ai_config.h"
+    local hdr="$REPO/user/shared/include/ai_config.h"
     [ -f "$tmpl" ] || die "factory template source missing: $tmpl"
     [ -f "$hdr" ] || die "code default source missing: $hdr"
 

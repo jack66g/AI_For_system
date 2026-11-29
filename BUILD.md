@@ -45,7 +45,7 @@ agent/ai/aikime/aik-ime（条件件，见下）
 
 - **机器**：已验证的发布构建环境为 L1（Ubuntu 22.04）。ISO 打包脚本依赖该机基础资产。
 - **工具链**：GCC 11、GNU ld 2.38（链接器锁 `gold`）、GNU make、Python 3.10、`ar`/`zlib` 开发包。
-- **mbedTLS**：源码及生成文件随仓保存（`agent/ai/third_party/mbedtls`），`make world`
+- **mbedTLS**：源码及生成文件随仓保存（`third_party/mbedtls`），`make world`
   按需构建三份静态库。正常构建复用已入库的 PSA 生成文件，显式 `GEN_FILES=1` 才按
   时间戳决定是否再生成。`76a922e` 曾在全新检出时因缺少 `mbedtls_framework` 失败，
   修复后已从无预建 mbedTLS 的检出完成 17 件用户态构建。
@@ -59,7 +59,7 @@ agent/ai/aikime/aik-ime（条件件，见下）
 
 - `make world`：任一步失败即停在该步（`set -e` 语义），看最后一行 `make: *** [Makefile:NN: world] Error`；修正后重跑同一条命令（各子目录增量构建）。
 - `make test`：末尾 `SUMMARY: pass=N fail=M` 与 `FAILED: <逐项名>`；单套日志由 run_all 落在 `/tmp/aik-*.log`。
-- 干净重建：`make clean && make world`（`make clean` 不动 mbedtls 第三方库与出厂树，需要连第三方一起清时手工清 `agent/ai/third_party/mbedtls/library`）。
+- 干净重建：`make clean && make world`（`make clean` 不动 mbedtls 第三方库与出厂树，需要连第三方一起清时手工清 `third_party/mbedtls/library`）。
 
 ## 1. 环境
 

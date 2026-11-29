@@ -18,7 +18,7 @@
 .DEFAULT_GOAL := all
 
 CC ?= cc
-CFLAGS := -Wall -Wextra -Werror -std=c11 -O2 -g -I../include -MMD -MP
+CFLAGS := -Wall -Wextra -Werror -std=c11 -O2 -g -I../../../user/shared/include -MMD -MP
 LDLIBS := -lpthread
 
 STORE_LIB := ../../../user/shared/storage/libaikstore.a

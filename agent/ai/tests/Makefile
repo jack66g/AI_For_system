@@ -5,11 +5,11 @@
 # 用法: make -C agent/ai/tests test
 
 CC      ?= gcc
-CFLAGS  := -Wall -Wextra -std=c11 -O2 -I../include
+CFLAGS  := -Wall -Wextra -std=c11 -O2 -I../../../user/shared/include
 RUNTIME := ../runtime/ai_json_util.c ../runtime/ai_chat_proto.c \
 	   ../cloud/toolname_map.c
 LOCAL   := ../local/local_http.c
-MBEDTLS_DIR := ../third_party/mbedtls
+MBEDTLS_DIR := ../../../third_party/mbedtls
 MBEDTLS_LIBS := $(MBEDTLS_DIR)/library/libmbedtls.a \
 	        $(MBEDTLS_DIR)/library/libmbedx509.a \
 	        $(MBEDTLS_DIR)/library/libmbedcrypto.a

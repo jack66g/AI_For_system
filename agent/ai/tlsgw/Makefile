@@ -16,10 +16,10 @@
 .DEFAULT_GOAL := all
 
 CC ?= cc
-CFLAGS := -Wall -Wextra -Werror -std=c11 -O2 -g -I../include -MMD -MP
+CFLAGS := -Wall -Wextra -Werror -std=c11 -O2 -g -I../../../user/shared/include -MMD -MP
 LDLIBS := -lpthread
 
-MBEDTLS_DIR := ../third_party/mbedtls
+MBEDTLS_DIR := ../../../third_party/mbedtls
 MBEDTLS_INC := -I$(MBEDTLS_DIR)/include \
 	       -DMBEDTLS_CONFIG_FILE='"mbedtls/mbedtls-trim.h"'
 MBEDTLS_LIBS := \

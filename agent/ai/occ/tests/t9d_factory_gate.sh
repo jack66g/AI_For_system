@@ -114,7 +114,7 @@ done
 # ---- 4) ac 侧运行期缺省端口 = 8762（只看代码缺省，不看注释/测试向量适配）----
 if [ -z "$ROOT" ]; then
 	AC_C="$repo/user/ai-runtime/context"
-	AC_H="$repo/agent/ai/include/autocondense"
+	AC_H="$repo/user/shared/include/autocondense"
 	if grep -q 'c->port = 8762' "$AC_C/acconfig.c"; then
 		ok "acconfig-default-8762"
 	else

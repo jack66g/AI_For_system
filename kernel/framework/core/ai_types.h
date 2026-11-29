@@ -3,7 +3,7 @@
  * ai_types.h - AIKernel 内核侧公共类型定义
  *
  * AIKernel 核心模块共享的基础类型、错误码和常量。
- * 错误码与 agent/ai/include/ai_types.h（用户态）对齐复用，
+ * 错误码与 user/shared/include/ai_types.h（用户态）对齐复用，
  * 并新增内核侧专用错误码（AI_ERR_BUSY / AI_ERR_RING_FULL / AI_ERR_DISABLED）。
  *
  * 所有新增 AIKernel 头文件必须先包含本文件。

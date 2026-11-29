@@ -545,7 +545,7 @@
    "license": [
     "Apache-2.0 OR GPL-2.0-or-later"
    ],
-   "license_evidence": "agent/ai/third_party/mbedtls/LICENSE",
+   "license_evidence": "third_party/mbedtls/LICENSE",
    "name": "mbedtls",
    "notes": "按二进制里的标记串判断，链进了 occ、aik-tls-gateway、desktopd；这是启发式判断，没有读链接映射。",
    "recipe": "make -C agent/ai mbedtls（顶层 Makefile 的 world 第 1 步）",
@@ -557,9 +557,9 @@
     "/opt/aikdesktop/desktopd"
    ],
    "version": "3.6.2",
-   "version_evidence": "agent/ai/third_party/mbedtls/include/mbedtls/build_info.h 的 MBEDTLS_VERSION_STRING；--check 每次都核",
+   "version_evidence": "third_party/mbedtls/include/mbedtls/build_info.h 的 MBEDTLS_VERSION_STRING；--check 每次都核",
    "version_probe": {
-    "path": "agent/ai/third_party/mbedtls/include/mbedtls/build_info.h",
+    "path": "third_party/mbedtls/include/mbedtls/build_info.h",
     "pattern": "MBEDTLS_VERSION_STRING\\s+\"([^\"]+)\""
    }
   },
@@ -1876,7 +1876,7 @@
    "license": [
     "Public-Domain"
    ],
-   "license_evidence": "agent/ai/third_party/sqlite3/sqlite3.h 里的声明 The author disclaims copyright to this source code",
+   "license_evidence": "third_party/sqlite3/sqlite3.h 里的声明 The author disclaims copyright to this source code",
    "name": "sqlite3",
    "notes": "同目录已有 PROVENANCE.md 与 SHA256SUMS。按二进制里的标记串判断，链进了 occ；这是启发式判断。",
    "recipe": "由使用它的组件的 Makefile 编入",
@@ -1886,9 +1886,9 @@
     "/usr/local/bin/occ"
    ],
    "version": "3.37.2",
-   "version_evidence": "agent/ai/third_party/sqlite3/sqlite3.h 的 SQLITE_VERSION；--check 每次都核",
+   "version_evidence": "third_party/sqlite3/sqlite3.h 的 SQLITE_VERSION；--check 每次都核",
    "version_probe": {
-    "path": "agent/ai/third_party/sqlite3/sqlite3.h",
+    "path": "third_party/sqlite3/sqlite3.h",
     "pattern": "#define SQLITE_VERSION\\s+\"([^\"]+)\""
    }
   }

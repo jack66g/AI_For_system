@@ -89,8 +89,8 @@ python3 build/third_party_lock.py --selftest
 | 成分 | 版本 | 许可 | 证据 | 用在 |
 |---|---|---|---|---|
 | librime | 1.11.2 | BSD-3-Clause | 构建机上那份检出的 LICENSE（一次性核对） | 静态链进 `/usr/local/bin/aik-ime`；静态库不在本仓，路径取环境变量 `AIK_IME_RIME_LIB` |
-| mbedTLS | 3.6.2 | Apache-2.0 OR GPL-2.0-or-later | `agent/ai/third_party/mbedtls/LICENSE`；`--check` 每次核 `build_info.h` 里的版本串 | occ、aik-tls-gateway、desktopd |
-| sqlite3 | 3.37.2 | Public-Domain | `agent/ai/third_party/sqlite3/`（同目录已有 `PROVENANCE.md` 与 `SHA256SUMS`）；`--check` 每次核头文件版本 | occ |
+| mbedTLS | 3.6.2 | Apache-2.0 OR GPL-2.0-or-later | `third_party/mbedtls/LICENSE`；`--check` 每次核 `build_info.h` 里的版本串 | occ、aik-tls-gateway、desktopd |
+| sqlite3 | 3.37.2 | Public-Domain | `third_party/sqlite3/`（同目录已有 `PROVENANCE.md` 与 `SHA256SUMS`）；`--check` 每次核头文件版本 | occ |
 
 「用在」一栏是按二进制里的标记串判断的，属于启发式，没有读链接映射。
 

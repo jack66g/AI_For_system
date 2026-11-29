@@ -17,7 +17,7 @@
 CC ?= cc
 AR ?= ar
 # CTOPO2 棒2: unicode.h/blake2b.h 已提升 include/memory/（撤棒1例外 -I../client）
-CFLAGS := -Wall -Wextra -Werror -std=c11 -O2 -g -I../../../agent/ai/include
+CFLAGS := -Wall -Wextra -Werror -std=c11 -O2 -g -I../../../user/shared/include
 LDLIBS := -lz -lm
 
 STORE_LIB := ../../shared/storage/libaikstore.a
@@ -30,34 +30,34 @@ all: $(LIB)
 $(LIB): $(OBJS)
 	$(AR) rcs $@ $(OBJS)
 
-text.o: text.c ../../../agent/ai/include/retrieval/text.h ../../../agent/ai/include/memory/unicode.h
+text.o: text.c ../../../user/shared/include/retrieval/text.h ../../../user/shared/include/memory/unicode.h
 	$(CC) $(CFLAGS) -c -o $@ text.c
 
-bm25.o: bm25.c ../../../agent/ai/include/retrieval/bm25.h ../../../agent/ai/include/retrieval/text.h
+bm25.o: bm25.c ../../../user/shared/include/retrieval/bm25.h ../../../user/shared/include/retrieval/text.h
 	$(CC) $(CFLAGS) -c -o $@ bm25.c
 
-embed_hash.o: ../client/embed_hash.c ../../../agent/ai/include/memory/embed_hash.h \
-	../../../agent/ai/include/memory/blake2b.h ../../../agent/ai/include/memory/unicode.h
+embed_hash.o: ../client/embed_hash.c ../../../user/shared/include/memory/embed_hash.h \
+	../../../user/shared/include/memory/blake2b.h ../../../user/shared/include/memory/unicode.h
 	$(CC) $(CFLAGS) -c -o $@ ../client/embed_hash.c
 
-blake2b.o: ../client/blake2b.c ../../../agent/ai/include/memory/blake2b.h \
-	../../../agent/ai/include/memory/embed_hash.h
+blake2b.o: ../client/blake2b.c ../../../user/shared/include/memory/blake2b.h \
+	../../../user/shared/include/memory/embed_hash.h
 	$(CC) $(CFLAGS) -c -o $@ ../client/blake2b.c
 
-unicode.o: ../client/unicode.c ../../../agent/ai/include/memory/unicode.h \
+unicode.o: ../client/unicode.c ../../../user/shared/include/memory/unicode.h \
 	../client/unicode_lower_table.h
 	$(CC) $(CFLAGS) -c -o $@ ../client/unicode.c
 
-ranker.o: ranker.c ../../../agent/ai/include/retrieval/ranker.h ../../../agent/ai/include/store/store_json.h
+ranker.o: ranker.c ../../../user/shared/include/retrieval/ranker.h ../../../user/shared/include/store/store_json.h
 	$(CC) $(CFLAGS) -c -o $@ ranker.c
 
-ppr.o: ppr.c ../../../agent/ai/include/retrieval/ppr.h
+ppr.o: ppr.c ../../../user/shared/include/retrieval/ppr.h
 	$(CC) $(CFLAGS) -c -o $@ ppr.c
 
-retriever.o: retriever.c ../../../agent/ai/include/retrieval/retriever.h \
-	../../../agent/ai/include/retrieval/ranker.h ../../../agent/ai/include/retrieval/bm25.h \
-	../../../agent/ai/include/retrieval/text.h ../../../agent/ai/include/retrieval/ppr.h \
-	../../../agent/ai/include/space/space.h ../../../agent/ai/include/store/store_json.h
+retriever.o: retriever.c ../../../user/shared/include/retrieval/retriever.h \
+	../../../user/shared/include/retrieval/ranker.h ../../../user/shared/include/retrieval/bm25.h \
+	../../../user/shared/include/retrieval/text.h ../../../user/shared/include/retrieval/ppr.h \
+	../../../user/shared/include/space/space.h ../../../user/shared/include/store/store_json.h
 	$(CC) $(CFLAGS) -c -o $@ retriever.c
 
 $(STORE_LIB):

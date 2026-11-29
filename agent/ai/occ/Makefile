@@ -32,7 +32,7 @@ CFLAGS  := -Wall -Wextra -Werror -std=c11 -O2 -g -MMD -MP
 
 # CTOPO1 棒1: 撤 -Iocc_llm/-Iocc_tools/-Itests（子目录头统一 子目录/名.h 形态经 -I.；occ_norm.h 等同目录裸名）
 TUI_DIR := ../../../user/console/tui
-INCLUDES := -I. -I../include -I$(TUI_DIR)
+INCLUDES := -I. -I../../../user/shared/include -I$(TUI_DIR)
 
 OBJ_DIR  := obj
 REUSE_DIR := $(OBJ_DIR)/reuse
@@ -41,8 +41,8 @@ LANG_OBJ := $(OBJ_DIR)/occ_core/occ_lang.o
 # cloud/http http_client（只读源码 → 本目录对象）
 CLOUD_HTTP_SRC := ../cloud/http/http_client.c
 HTTP_CLIENT_OBJ := $(REUSE_DIR)/http_client.o
-MBEDTLS_DIR := ../third_party/mbedtls
-CFLAGS_HTTP := $(CFLAGS) -I../include -I$(MBEDTLS_DIR)/include \
+MBEDTLS_DIR := ../../../third_party/mbedtls
+CFLAGS_HTTP := $(CFLAGS) -I../../../user/shared/include -I$(MBEDTLS_DIR)/include \
 	       -DCONFIG_AI_STREAM_MODE \
 	       -DMBEDTLS_CONFIG_FILE='"mbedtls/mbedtls-trim.h"'
 MBEDTLS_LIBS := \
@@ -52,7 +52,7 @@ MBEDTLS_LIBS := \
 
 STORE_LIB := ../../../user/shared/storage/libaikstore.a
 SQLITE_LIB := ../../../user/shared/storage/libsqlite3.a
-SQLITE_INC := -I../third_party/sqlite3
+SQLITE_INC := -I../../../third_party/sqlite3
 
 LDLIBS := -lm -lpthread -lcrypt
 
@@ -226,7 +226,7 @@ retry-drill: $(BIN_OCC)
 
 b2-drills: recover-drill interrupt-drill retry-drill
 
-$(OBJ_DIR)/occ_model_setup.o: ../include/desktop/occ_setup.h occ_llm/occ_provider.h
+$(OBJ_DIR)/occ_model_setup.o: ../../../user/shared/include/desktop/occ_setup.h occ_llm/occ_provider.h
 
 $(OBJ_DIR)/%.o: %.c
 	@mkdir -p $(dir $@)
@@ -331,7 +331,7 @@ $(BIN_OCC): occ.c $(OBJ_DIR)/occ_model_setup.o $(CORE_OBJS) $(TOOLS_OBJS) $(TUI_
 		$(STORE_LIB) $(SQLITE_LIB) $(MBEDTLS_LIBS) $(LDLIBS)
 
 # occ_tui 对象：-D_DEFAULT_SOURCE（与各 .c 顶部同值定义共存，照 user/console/tui/Makefile）
-# +$(INCLUDES)：tui_data.c 需 store/store_json.h（-I../include）
+# +$(INCLUDES)：tui_data.c 需 store/store_json.h（-I../../../user/shared/include）
 $(OBJ_DIR)/occ_tui/%.o: $(TUI_DIR)/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(INCLUDES) -D_DEFAULT_SOURCE -c -o $@ $<

@@ -47,9 +47,9 @@ LOCAL_DIR      := local
 MEMORY_DIR     := memory
 TOOLS_DIR      := tools
 CONFIG_DIR     := config
-INCLUDE_DIR    := include
+INCLUDE_DIR    := ../../user/shared/include
 BUILD_DIR      := build
-MBEDTLS_DIR    := third_party/mbedtls
+MBEDTLS_DIR    := ../../third_party/mbedtls
 
 # ============================================================================
 # Kconfig 三开关接线（A4：配置面与构建事实一致化）
@@ -219,11 +219,11 @@ $(TARGET_SHELL): $(SHELL_OBJS) $(MBEDTLS_LIBS)
 	@echo "$(GREEN)[LINK]$(NC) $@"
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -lpthread
 
-$(BUILD_DIR)/$(MEMORY_DIR)/sme_client.o: ../../user/sme/client/sme_client.c $(wildcard include/*.h)
+$(BUILD_DIR)/$(MEMORY_DIR)/sme_client.o: ../../user/sme/client/sme_client.c $(wildcard $(INCLUDE_DIR)/*.h)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(DEPFLAGS) $(INCLUDES) -c -o $@ $<
 
-$(BUILD_DIR)/%.o: %.c $(wildcard include/*.h)
+$(BUILD_DIR)/%.o: %.c $(wildcard $(INCLUDE_DIR)/*.h)
 	@mkdir -p $(dir $@)
 	@echo "$(YELLOW)[CC]$(NC) $<"
 	$(CC) $(CFLAGS) $(DEPFLAGS) $(INCLUDES) -c -o $@ $<
@@ -256,7 +256,7 @@ help:
 #  - runtime/communication/stream_parse.c（SSE/NDJSON 流式帧解析，Phase C）
 # ============================================================================
 
-LINENOISE_DIR  := third_party_ui/linenoise
+LINENOISE_DIR  := ../../third_party/linenoise
 UI_COMM_DIR    := runtime/communication
 
 # ollama_native.c / local_stream.c / stream_parse.c 已由上方 Kconfig 开关
@@ -342,7 +342,7 @@ SB_DIR   := sandbox
 SB_BIN   := aik-sandbox
 SB_CFLAGS := -Wall -Wextra -std=c11 -O2 -static
 
-$(SB_BIN): $(SB_DIR)/aik-sandbox.c $(wildcard include/*.h)
+$(SB_BIN): $(SB_DIR)/aik-sandbox.c $(wildcard $(INCLUDE_DIR)/*.h)
 	@echo "$(GREEN)[LINK]$(NC) $@"
 	$(CC) $(SB_CFLAGS) $(LDFLAGS) -o $@ $<
 

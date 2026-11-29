@@ -3,13 +3,11 @@
 # Columns: path<TAB>total hits<TAB>home-path hits<TAB>lab-net hits
 # Scope: tracked text files (binaries skipped), counted per occurrence, index view.
 # Ratchet only: counts may go down, never up; new debt is never written here.
-# Total: 83 files, 315 hits (home-path 248, lab-net 67)
-BUILD.md	1	1	0
+# Total: 82 files, 314 hits (home-path 247, lab-net 67)
 SOURCE-MANIFEST.json	1	1	0
 agent/ai/build-rootfs.sh	8	8	0
 agent/ai/desktop/dtchat.c	2	0	2
 agent/ai/desktop/dtvm.c	2	0	2
-agent/ai/include/tools/net_range.h	1	0	1
 agent/ai/sandbox/qemu/w42-build-initramfs.sh	1	1	0
 agent/ai/sandbox/qemu/w42-qemu-drill.sh	2	2	0
 agent/ai/sandbox/tests/qemu/w64-qemu-drill.sh	2	2	0
@@ -82,6 +80,7 @@ kernel/framework/ARCHITECTURE.md	1	0	1
 kernel/framework/test/perf/k10_matrix.py	4	4	0
 kernel/framework/test/perf/k11_golden.py	4	4	0
 kernel/framework/test/perf/k9_perf.py	3	3	0
+user/shared/include/tools/net_range.h	1	0	1
 w6i-tools/build-iso.sh	24	24	0
 w6i-tools/export-rootfs.sh	3	3	0
 w6i-tools/w6i-final-driver.sh	3	3	0

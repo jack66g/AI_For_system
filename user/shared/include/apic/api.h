@@ -70,7 +70,7 @@ static inline ssize_t api_write_discard(int fd, const void *buf, size_t n)
 #define NLMSG_ERROR_AI 0x2
 #define AI_NL_ACT_PARAM_LEN 24
 
-/* K2 批量事务（KERNEL-K2-DESIGN §3；号与 agent/ai/include/netlink/
+/* K2 批量事务（KERNEL-K2-DESIGN §3；号与 user/shared/include/netlink/
  * ai_netlink_client.h 的 _Static_assert 同源——漂移即差分破） */
 #define AI_CMD_ACT_BATCH		21
 #define AI_BATCH_MAX_OPS		27

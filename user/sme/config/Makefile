@@ -19,7 +19,7 @@
 CC ?= cc
 AR ?= ar
 # CTOPO1 棒1: -I. 进白名单（tests/test_config.c 引模块根生成头 config_default.h 裸名形态）
-CFLAGS := -Wall -Wextra -Werror -std=c11 -O2 -g -I. -I../../../agent/ai/include
+CFLAGS := -Wall -Wextra -Werror -std=c11 -O2 -g -I. -I../../../user/shared/include
 LDLIBS := -lz -lm
 
 STORE_LIB := ../../shared/storage/libaikstore.a
@@ -32,12 +32,12 @@ all: $(LIB)
 $(LIB): $(OBJS)
 	$(AR) rcs $@ $(OBJS)
 
-config.o: config.c config_default.h ../../../agent/ai/include/smeconfig/config.h \
-	../../../agent/ai/include/store/store_json.h
+config.o: config.c config_default.h ../../../user/shared/include/smeconfig/config.h \
+	../../../user/shared/include/store/store_json.h
 	$(CC) $(CFLAGS) -c -o $@ config.c
 
 config_items.o: config_items.c config_items_data.h \
-	../../../agent/ai/include/smeconfig/config_items.h ../../../agent/ai/include/store/store_json.h
+	../../../user/shared/include/smeconfig/config_items.h ../../../user/shared/include/store/store_json.h
 	$(CC) $(CFLAGS) -c -o $@ config_items.c
 
 $(STORE_LIB):
@@ -47,8 +47,8 @@ tests/test_config: tests/test_config.c $(LIB) $(STORE_LIB) config_default.h
 	$(CC) $(CFLAGS) -o $@ tests/test_config.c $(LIB) $(STORE_LIB) $(LDLIBS)
 
 tests/test_config_items: tests/test_config_items.c $(LIB) $(STORE_LIB) \
-	config_default.h config_items_data.h ../../../agent/ai/include/smeconfig/config.h \
-	../../../agent/ai/include/smeconfig/config_items.h
+	config_default.h config_items_data.h ../../../user/shared/include/smeconfig/config.h \
+	../../../user/shared/include/smeconfig/config_items.h
 	$(CC) $(CFLAGS) -o $@ tests/test_config_items.c $(LIB) $(STORE_LIB) \
 		$(LDLIBS)
 

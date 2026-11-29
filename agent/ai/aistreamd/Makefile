@@ -29,7 +29,7 @@
 CC      ?= gcc
 CFLAGS  := -Wall -Wextra -Werror -std=c11 -O2 -g -MMD -MP
 
-INCLUDES := -I. -I../include
+INCLUDES := -I. -I../../../user/shared/include
 
 OBJ_DIR := obj
 REUSE_DIR := $(OBJ_DIR)/reuse
@@ -59,8 +59,8 @@ all: $(BIN) tests/$(INJECT) tests/$(PQ_DUMP) $(PQDUMP)
 # P-27e：--write 模式链写入器（as_parquet+as_value——pq_dump 驱动同款
 # 零 aistreamd 依赖组合；读面不因加写面变——仅二进制体积）
 $(PQDUMP): aik_pqdump.c as_snappy.c as_parquet.c as_value.c \
-		../include/aistreamd/as_snappy.h \
-		../include/aistreamd/as_parquet.h as_value.h
+		../../../user/shared/include/aistreamd/as_snappy.h \
+		../../../user/shared/include/aistreamd/as_parquet.h as_value.h
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ aik_pqdump.c as_snappy.c \
 		as_parquet.c as_value.c
 
