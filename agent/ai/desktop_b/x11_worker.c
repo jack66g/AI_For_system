@@ -185,9 +185,10 @@ static Display *start_server(const char *executable)
 	return XOpenDisplay(display);
 }
 
-static int send_frame(const unsigned char *rgb)
+static int send_frame(const unsigned char *rgb, int extended)
 {
-	struct aik_x11_message update = { AIK_X11_VERSION, AIK_X11_FRAME, AIK_X11_WIDTH, AIK_X11_HEIGHT };
+	struct aik_x11_message update = { AIK_X11_VERSION,
+		extended ? AIK_X11_FRAME_INPUT : AIK_X11_FRAME, AIK_X11_WIDTH, AIK_X11_HEIGHT };
 	struct iovec iov = { &update, sizeof(update) };
 	union {
 		struct cmsghdr align;
@@ -245,40 +246,96 @@ static int render(Display *display, unsigned char *rgb)
 	return 0;
 }
 
-static int input(Display *display)
+static KeySym key_symbol(unsigned key, int extended)
+{
+	static const KeySym special[] = {
+		XK_BackSpace, XK_Delete, XK_Up, XK_Down, XK_Left, XK_Right,
+		XK_Home, XK_End, XK_Page_Up, XK_Page_Down, XK_Insert,
+	};
+
+	if (key == 9 || key == 13)
+		return key == 9 ? XK_Tab : XK_Return;
+	if (key >= ' ' && key <= '~')
+		return key;
+	if (extended && key >= AIK_X11_BACKSPACE && key <= AIK_X11_INSERT)
+		return special[key - AIK_X11_BACKSPACE];
+	return NoSymbol;
+}
+
+static void tap_key(Display *display, KeySym symbol)
+{
+	KeyCode key = XKeysymToKeycode(display, symbol);
+	XKeyEvent lookup = { .display = display, .keycode = key };
+	KeyCode shift = 0;
+
+	if (!key)
+		return;
+	if (XLookupKeysym(&lookup, 0) != symbol) {
+		if (XLookupKeysym(&lookup, 1) != symbol || !(shift = XKeysymToKeycode(display, XK_Shift_L)))
+			return;
+		XTestFakeKeyEvent(display, shift, True, CurrentTime);
+	}
+	XTestFakeKeyEvent(display, key, True, CurrentTime);
+	XTestFakeKeyEvent(display, key, False, CurrentTime);
+	if (shift)
+		XTestFakeKeyEvent(display, shift, False, CurrentTime);
+}
+
+static void pointer_buttons(Display *display, unsigned *held, unsigned next)
+{
+	unsigned changed = *held ^ next;
+
+	if (changed & AIK_X11_LEFT)
+		XTestFakeButtonEvent(display, 1, !!(next & AIK_X11_LEFT), CurrentTime);
+	if (changed & AIK_X11_RIGHT)
+		XTestFakeButtonEvent(display, 3, !!(next & AIK_X11_RIGHT), CurrentTime);
+	*held = next;
+}
+
+static int input(Display *display, int extended, unsigned *held)
 {
 	struct aik_x11_message event;
+	ssize_t bytes = recv(STDIN_FILENO, &event, sizeof(event), MSG_TRUNC | MSG_DONTWAIT);
 
-	if (recv(STDIN_FILENO, &event, sizeof(event), MSG_TRUNC | MSG_DONTWAIT) != sizeof(event) ||
-	    event.version != AIK_X11_VERSION)
+	if (bytes < 0 && (errno == EAGAIN || errno == EINTR))
+		return 0;
+	if (bytes != sizeof(event) || event.version != AIK_X11_VERSION)
 		return -1;
-	if (event.event == AIK_X11_CLICK && event.x < AIK_X11_WIDTH && event.y < AIK_X11_HEIGHT) {
-		XTestFakeMotionEvent(display, 0, (int)event.x, (int)event.y, CurrentTime);
-		XTestFakeButtonEvent(display, 1, True, CurrentTime);
-		XTestFakeButtonEvent(display, 1, False, CurrentTime);
-	} else if (event.event == AIK_X11_KEY && !event.y &&
-		   (event.x == 9 || event.x == 13 || (event.x >= ' ' && event.x <= '~'))) {
-		KeySym symbol = event.x == 9 ? XK_Tab : event.x == 13 ? XK_Return : event.x;
-		KeyCode key = XKeysymToKeycode(display, symbol);
+	if (event.event == AIK_X11_KEY) {
+		KeySym symbol = key_symbol(event.x, extended);
 
-		if (key && XLookupKeysym(&(XKeyEvent){ .display = display, .keycode = key }, 0) == symbol) {
-			XTestFakeKeyEvent(display, key, True, CurrentTime);
-			XTestFakeKeyEvent(display, key, False, CurrentTime);
-		} else if (key && XLookupKeysym(&(XKeyEvent){ .display = display, .keycode = key }, 1) == symbol) {
-			KeyCode shift = XKeysymToKeycode(display, XK_Shift_L);
-
-			if (shift) {
-				XTestFakeKeyEvent(display, shift, True, CurrentTime);
-				XTestFakeKeyEvent(display, key, True, CurrentTime);
-				XTestFakeKeyEvent(display, key, False, CurrentTime);
-				XTestFakeKeyEvent(display, shift, False, CurrentTime);
-			}
-		}
-	} else {
-		return -1;
+		if (event.y || symbol == NoSymbol)
+			return -1;
+		tap_key(display, symbol);
+		return 1;
 	}
-	XFlush(display);
-	return 0;
+	if (extended && event.event == AIK_X11_RELEASE && !event.x && !event.y) {
+		pointer_buttons(display, held, 0);
+		return 1;
+	}
+
+	unsigned x = event.x, buttons = 0;
+
+	if (extended && event.event == AIK_X11_POINTER) {
+		buttons = x >> AIK_X11_BUTTON_SHIFT;
+		x &= AIK_X11_COORD_MASK;
+	}
+	if (x >= AIK_X11_WIDTH || event.y >= AIK_X11_HEIGHT || buttons & ~(AIK_X11_LEFT | AIK_X11_RIGHT))
+		return -1;
+	if (extended && event.event == AIK_X11_POINTER) {
+		XTestFakeMotionEvent(display, 0, (int)x, (int)event.y, CurrentTime);
+		pointer_buttons(display, held, buttons);
+		return 1;
+	}
+	if (event.event != AIK_X11_CLICK &&
+	    (!extended || (event.event != AIK_X11_SCROLL_UP && event.event != AIK_X11_SCROLL_DOWN)))
+		return -1;
+	unsigned button = event.event == AIK_X11_CLICK ? 1 : event.event == AIK_X11_SCROLL_UP ? 4 : 5;
+
+	XTestFakeMotionEvent(display, 0, (int)x, (int)event.y, CurrentTime);
+	XTestFakeButtonEvent(display, button, True, CurrentTime);
+	XTestFakeButtonEvent(display, button, False, CurrentTime);
+	return 1;
 }
 
 static int focus_window(Display *display)
@@ -301,11 +358,12 @@ static int focus_window(Display *display)
 	return focused;
 }
 
-static int loop(Display *display)
+static int loop(Display *display, int extended)
 {
 	unsigned char *rgb = malloc(AIK_X11_BYTES), *previous = malloc(AIK_X11_BYTES);
 	int have_frame = 0, rc = -1;
-	int64_t start = monotonic_ms();
+	int64_t start = monotonic_ms(), paint_at = start, last_paint = start;
+	unsigned held = 0;
 
 	if (rgb && previous && start >= 0) {
 		while (!stopping) {
@@ -313,23 +371,41 @@ static int loop(Display *display)
 
 			if (waitid(P_PID, (id_t)application, &info, WEXITED | WNOHANG | WNOWAIT) || info.si_pid)
 				break;
-			if (!have_frame && monotonic_ms() - start >= 6000)
+			int64_t now = monotonic_ms();
+
+			if (now < 0 || (!have_frame && now - start >= 6000))
 				break;
 			struct pollfd pipe = { STDIN_FILENO, POLLIN, 0 };
-			int polled = poll(&pipe, 1, 180);
+			int polled = poll(&pipe, 1, paint_at > now ? (int)(paint_at - now) : 0);
 
 			if (polled < 0 && errno == EINTR)
 				continue;
 			if (polled < 0 || pipe.revents & (POLLHUP | POLLERR | POLLNVAL))
 				break;
-			if (pipe.revents & POLLIN && input(display))
+			if (pipe.revents & POLLIN) {
+				int received = 1;
+
+				for (int i = 0; i < 64 && received > 0; ++i)
+					received = input(display, extended, &held);
+				if (received < 0)
+					break;
+				XFlush(display);
+				if (paint_at > last_paint + 35)
+					paint_at = last_paint + 35;
+			}
+			now = monotonic_ms();
+			if (now < 0)
 				break;
+			if (now < paint_at)
+				continue;
+			last_paint = now;
+			paint_at = now + 180;
 			if (!have_frame && !focus_window(display))
 				continue;
 			if (render(display, rgb))
 				break;
 			if (!have_frame || memcmp(rgb, previous, AIK_X11_BYTES)) {
-				int sent = send_frame(rgb);
+				int sent = send_frame(rgb, extended);
 
 				if (sent < 0)
 					break;
@@ -359,6 +435,9 @@ int main(int argc, char **argv)
 	char *const message[] = { "/usr/bin/xmessage", "-geometry", "330x148+158+112", "-buttons", "OK:0",
 		"-default", "OK", "AIKernel compatible window input test", NULL };
 	const char *executable = argc >= 3 ? argv[2] : "/usr/bin/Xvfb";
+
+	const char *request = getenv(AIK_X11_INPUT_ENV);
+	int extended = request && !strcmp(request, "1");
 
 	managed_app = argc == 5 && !strcmp(argv[1], "desktop");
 	if (geteuid() == 0 || argc < 2 || executable[0] != '/' ||
@@ -394,7 +473,7 @@ int main(int argc, char **argv)
 	}
 	application = managed_app ? app_catalog_launch_private(argv[3], argv[4]) :
 		run_child(!strcmp(argv[1], "clock") ? clock : message, -1);
-	int rc = application > 0 ? loop(display) : -1;
+	int rc = application > 0 ? loop(display, extended) : -1;
 
 	XCloseDisplay(display);
 	return rc ? 1 : 0;

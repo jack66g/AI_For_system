@@ -27,8 +27,8 @@ int x11_process_start(struct x11_process *p, const char *worker, const char *ser
 	char stamp[APP_STAMP_BYTES];
 	char *const argv[] = { (char *)worker, item ? "desktop" : "clock",
 		(char *)(server ? server : "/usr/bin/Xvfb"), item ? (char *)item->id : NULL, stamp, NULL };
-	char *environment[sizeof(keep) / sizeof(keep[0]) + 1] = {0};
-	size_t count = 0;
+	char *environment[sizeof(keep) / sizeof(keep[0]) + 2] = { AIK_X11_INPUT_ENV "=1" };
+	size_t count = 1;
 	int endpoints[2], result = -1;
 	pid_t pid;
 
@@ -55,7 +55,7 @@ int x11_process_start(struct x11_process *p, const char *worker, const char *ser
 	}
 	close(endpoints[1]);
 done:
-	while (count)
+	while (count > 1)
 		free(environment[--count]);
 	return result;
 }
@@ -111,7 +111,8 @@ int x11_process_frame(struct x11_process *p)
 	void *mapped = MAP_FAILED;
 
 	if (n == sizeof(update) && !(message.msg_flags & (MSG_TRUNC | MSG_CTRUNC)) &&
-	    update.version == AIK_X11_VERSION && update.event == AIK_X11_FRAME &&
+	    update.version == AIK_X11_VERSION &&
+	    (update.event == AIK_X11_FRAME || update.event == AIK_X11_FRAME_INPUT) &&
 	    update.x == AIK_X11_WIDTH && update.y == AIK_X11_HEIGHT &&
 	    seals >= 0 && (seals & required) == required && !fstat(fd, &info) &&
 	    S_ISREG(info.st_mode) && info.st_size == AIK_X11_BYTES)
@@ -122,14 +123,36 @@ int x11_process_frame(struct x11_process *p)
 	if (p->pixels)
 		munmap((void *)p->pixels, AIK_X11_BYTES);
 	p->pixels = mapped;
+	p->extended_input = update.event == AIK_X11_FRAME_INPUT;
 	return 1;
 }
 
-int x11_process_input(const struct x11_process *p, enum aik_x11_event event, unsigned x, unsigned y)
+static int send_input(const struct x11_process *p, enum aik_x11_event event, unsigned x, unsigned y)
 {
 	const struct aik_x11_message message = { AIK_X11_VERSION, event, x, y };
 
 	return p->fd >= 0 && send(p->fd, &message, sizeof(message), MSG_DONTWAIT | MSG_NOSIGNAL) == sizeof(message) ? 0 : -1;
+}
+
+void x11_process_release(struct x11_process *p)
+{
+	if (p->extended_input)
+		p->release_pending = send_input(p, AIK_X11_RELEASE, 0, 0) != 0;
+}
+
+int x11_process_input(struct x11_process *p, enum aik_x11_event event, unsigned x, unsigned y)
+{
+	if (p->release_pending) {
+		x11_process_release(p);
+		if (p->release_pending)
+			return -1;
+	}
+	return send_input(p, event, x, y);
+}
+
+int x11_process_pointer(struct x11_process *p, unsigned x, unsigned y, unsigned buttons)
+{
+	return x11_process_input(p, AIK_X11_POINTER, x | (buttons << AIK_X11_BUTTON_SHIFT), y);
 }
 
 void x11_process_close(struct x11_process *p)

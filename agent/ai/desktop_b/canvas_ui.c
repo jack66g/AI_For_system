@@ -1264,7 +1264,7 @@ int canvas_ui_x11_visible(const struct canvas_ui *ui, size_t slot)
 	return ui->mode == CANVAS_X11 && x11_on_canvas(ui, window) && !window->minimized;
 }
 
-static size_t x11_hit(const struct canvas_ui *ui, int x, int y)
+size_t canvas_ui_x11_hit(const struct canvas_ui *ui, int x, int y)
 {
 	size_t hit = CANVAS_X11_LIMIT;
 
@@ -1288,11 +1288,11 @@ static void x11_focus(struct canvas_ui *ui, size_t slot)
 	}
 }
 
-int canvas_ui_x11_point(struct canvas_ui *ui, int x, int y, unsigned *app_x, unsigned *app_y)
+int canvas_ui_x11_point(struct canvas_ui *ui, int x, int y, int focus, unsigned *app_x, unsigned *app_y)
 {
-	size_t hit = x11_hit(ui, x, y);
+	size_t hit = canvas_ui_x11_hit(ui, x, y);
 
-	if (hit == CANVAS_X11_LIMIT)
+	if (hit == CANVAS_X11_LIMIT || (!focus && hit != ui->x11_active))
 		return 0;
 	const struct canvas_window_box *box = &ui->x11[hit].box;
 	int width = box->width, height = x11_content_height(width);
@@ -1303,8 +1303,21 @@ int canvas_ui_x11_point(struct canvas_ui *ui, int x, int y, unsigned *app_x, uns
 		return 0;
 	*app_x = (unsigned)(x * AIK_X11_WIDTH / width);
 	*app_y = (unsigned)(y * AIK_X11_HEIGHT / height);
-	x11_focus(ui, hit);
+	if (focus)
+		x11_focus(ui, hit);
 	return 1;
+}
+
+void canvas_ui_x11_grab_point(const struct canvas_ui *ui, size_t slot, int x, int y, unsigned *app_x, unsigned *app_y)
+{
+	const struct canvas_window_box *box = &ui->x11[slot].box;
+	int width = box->width, height = x11_content_height(width);
+	int local_x = x - box->x - X11_BORDER, local_y = y - box->y - X11_HEADER;
+
+	local_x = local_x < 0 ? 0 : local_x >= width ? width - 1 : local_x;
+	local_y = local_y < 0 ? 0 : local_y >= height ? height - 1 : local_y;
+	*app_x = (unsigned)(local_x * AIK_X11_WIDTH / width);
+	*app_y = (unsigned)(local_y * AIK_X11_HEIGHT / height);
 }
 
 static void draw_x11(struct canvas_ui *ui, struct surface *s, size_t slot)
@@ -2096,7 +2109,7 @@ int canvas_ui_drag_clear(struct canvas_ui *ui)
 int canvas_ui_drag_hint(struct canvas_ui *ui, int from_x, int from_y, int x, int y)
 {
 	if (ui->mode == CANVAS_X11) {
-		size_t slot = x11_hit(ui, from_x, from_y);
+		size_t slot = canvas_ui_x11_hit(ui, from_x, from_y);
 		struct canvas_window_box target;
 
 		if (slot == CANVAS_X11_LIMIT || !x11_window_position(&ui->x11[slot].box, from_x, from_y, x, y, &target))
@@ -2199,7 +2212,7 @@ void canvas_ui_context(struct canvas_ui *ui, int x, int y)
 void canvas_ui_drop(struct canvas_ui *ui, int from_x, int from_y, int x, int y)
 {
 	if (ui->mode == CANVAS_X11) {
-		size_t slot = x11_hit(ui, from_x, from_y);
+		size_t slot = canvas_ui_x11_hit(ui, from_x, from_y);
 
 		if (slot == CANVAS_X11_LIMIT)
 			return;
@@ -2463,7 +2476,7 @@ enum canvas_control canvas_ui_key(struct canvas_ui *ui, unsigned char key)
 
 enum canvas_control canvas_ui_click(struct canvas_ui *ui, int x, int y)
 {
-	size_t slot = x11_hit(ui, x, y);
+	size_t slot = canvas_ui_x11_hit(ui, x, y);
 
 	if (slot < CANVAS_X11_LIMIT) {
 		x11_focus(ui, slot);

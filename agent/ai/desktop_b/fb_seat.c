@@ -372,6 +372,7 @@ enum seat_event fb_seat_signal(struct fb_seat *s)
 		return SEAT_ERROR;
 	if (signal.ssi_signo == SIGUSR1) {
 		s->active = s->pressed = s->click = s->right_pressed = s->right_click = 0;
+		s->mouse_report = (struct seat_mouse_report){0};
 		s->cursor_drawn = 0;
 		return ioctl(s->tty_fd, VT_RELDISP, 1) ? SEAT_ERROR : SEAT_IDLE;
 	}
@@ -395,27 +396,37 @@ static int move_axis(int value, int delta, unsigned limit)
 	return (int)next;
 }
 
-enum seat_event fb_seat_mouse(struct fb_seat *s)
+int fb_seat_mouse_pending(const struct fb_seat *s)
 {
-	struct input_event events[32];
-	ssize_t n = read(s->mouse_fd, events, sizeof(events));
-	enum seat_event result = SEAT_IDLE;
-	int old_x = s->x, old_y = s->y;
+	return s->mouse_at < s->mouse_count;
+}
 
-	if (n < 0 && (errno == EINTR || errno == EAGAIN))
-		return SEAT_IDLE;
-	if (n <= 0 || (size_t)n % sizeof(events[0]))
-		return SEAT_ERROR;
-	for (size_t i = 0; i < (size_t)n / sizeof(events[0]); ++i) {
-		const struct input_event *ev = &events[i];
+enum seat_event fb_seat_mouse(struct fb_seat *s, struct seat_mouse_report *report)
+{
+	*report = (struct seat_mouse_report){0};
+	if (!fb_seat_mouse_pending(s)) {
+		ssize_t n = read(s->mouse_fd, s->mouse_events, sizeof(s->mouse_events));
+
+		if (n < 0 && (errno == EINTR || errno == EAGAIN))
+			return SEAT_IDLE;
+		if (n <= 0 || (size_t)n % sizeof(s->mouse_events[0]))
+			return SEAT_ERROR;
+		s->mouse_at = 0;
+		s->mouse_count = (size_t)n / sizeof(s->mouse_events[0]);
+	}
+	while (fb_seat_mouse_pending(s)) {
+		const struct input_event *ev = &s->mouse_events[s->mouse_at++];
 
 		if (!s->active)
 			continue;
 		if (ev->type == EV_SYN && ev->code == SYN_DROPPED) {
 			s->dropped = 1;
-			result = SEAT_POINTER;
 			s->pressed = s->click = s->right_pressed = s->right_click = 0;
+			s->mouse_report = (struct seat_mouse_report){0};
+			report->reset = 1;
+			return SEAT_POINTER;
 		} else if (ev->type == EV_SYN && ev->code == SYN_REPORT) {
+			enum seat_event result = s->mouse_report.moved ? SEAT_POINTER : SEAT_IDLE;
 			int threshold = (int)s->width / 160 + 1;
 			int dx = s->x - s->down_x, dy = s->y - s->down_y;
 
@@ -432,28 +443,48 @@ enum seat_event fb_seat_mouse(struct fb_seat *s)
 				else if (!s->pressed)
 					result = SEAT_CONTEXT;
 			}
+			*report = s->mouse_report;
+			s->mouse_report = (struct seat_mouse_report){0};
 			s->dropped = s->click = s->right_click = 0;
+			return result;
 		} else if (!s->dropped && ev->type == EV_REL) {
+			int old_x = s->x, old_y = s->y;
+
 			if (ev->code == REL_X)
 				s->x = move_axis(s->x, ev->value, s->mode.xres);
 			if (ev->code == REL_Y)
 				s->y = move_axis(s->y, ev->value, s->mode.yres);
+			if (ev->code == REL_WHEEL) {
+				int64_t wheel = (int64_t)s->mouse_report.wheel + ev->value;
+
+				s->mouse_report.wheel = wheel < -16 ? -16 : wheel > 16 ? 16 : (int)wheel;
+			}
+			s->mouse_report.moved |= s->x != old_x || s->y != old_y;
 		} else if (!s->dropped && ev->type == EV_KEY && ev->code == BTN_LEFT) {
-			if (ev->value == 0 && s->pressed)
+			if (ev->value == 0 && s->pressed) {
 				s->click = 1;
+				s->mouse_report.up |= SEAT_LEFT;
+			}
 			if (ev->value == 1 && !s->pressed) {
+				s->mouse_report.down |= SEAT_LEFT;
 				s->down_x = s->x;
 				s->down_y = s->y;
 				s->dragged = s->drag_cancelled = 0;
 			}
-			s->pressed = ev->value == 1;
+			if (ev->value != 2)
+				s->pressed = ev->value == 1;
 		} else if (!s->dropped && ev->type == EV_KEY && ev->code == BTN_RIGHT) {
-			if (ev->value == 0 && s->right_pressed)
+			if (ev->value == 0 && s->right_pressed) {
 				s->right_click = 1;
-			s->right_pressed = ev->value == 1;
+				s->mouse_report.up |= SEAT_RIGHT;
+			}
+			if (ev->value == 1 && !s->right_pressed)
+				s->mouse_report.down |= SEAT_RIGHT;
+			if (ev->value != 2)
+				s->right_pressed = ev->value == 1;
 		}
 	}
-	return result == SEAT_IDLE && (s->x != old_x || s->y != old_y) ? SEAT_POINTER : result;
+	return SEAT_IDLE;
 }
 
 int fb_seat_map(const struct fb_seat *s, const struct surface *frame, int px, int py, int *x, int *y)

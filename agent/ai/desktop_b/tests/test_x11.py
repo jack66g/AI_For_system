@@ -127,6 +127,15 @@ def exercise_desktop(directory, server, working):
     apps.mkdir(parents=True)
     system_apps = directory / "system-data"
     system_apps.mkdir()
+    trace_log = home / "xev-input"
+    trace_launch = home / "trace-launch"
+    trace_launch.write_text(
+        '#!/bin/sh\n'
+        'exec /usr/bin/stdbuf -oL /usr/bin/xev -geometry 640x400+0+0 -bw 0 '
+        '-event keyboard > "$HOME/xev-input"\n'
+    )
+    trace_launch.chmod(0o700)
+    desktop(apps / "input-trace.desktop", "Input Trace", str(trace_launch))
     marker_path = home / "x11-launch"
     launcher = home / "clock-launch"
     launcher.write_text(
@@ -198,6 +207,24 @@ def exercise_desktop(directory, server, working):
             press(b"\x1b", "X11 application closed.")
             assert not children(preview)
 
+            press(b"Input Trace")
+            press(b"\r", "X11 application visible.")
+            for key in (b"Z", b"\x7f", b"\x1b[D", b"\x1b[C", b"\x1b[A", b"\x1b[B",
+                        b"\x1b[1~", b"\x1b[4~", b"\x1b[3~", b"\x1b[5~", b"\x1b[6~", b"\x1b[2~"):
+                press(key)
+            expected = ["Shift_L", "Z", "BackSpace", "Left", "Right", "Up", "Down",
+                        "Home", "End", "Delete", "Prior", "Next", "Insert"]
+            observed = []
+            deadline = time.monotonic() + 4
+            while time.monotonic() < deadline:
+                events = trace_log.read_text()
+                observed = re.findall(r"KeyPress event,[^\n]*\n[^\n]*\n[^\n]*keysym [^,]+, ([^)]+)", events)
+                if observed == expected:
+                    break
+                time.sleep(0.03)
+            assert observed == expected, observed
+            press(b"\x1b", "X11 application closed.")
+            press(b"\x15")
             press(b"Canvas Terminal")
             press(b"\r", "Desktop app needs a terminal.")
             press(b"\x15")
@@ -398,4 +425,4 @@ if __name__ == "__main__":
         exercise_desktop(root / "failing", Path("/bin/false"), False)
         if len(sys.argv) == 11:
             exercise_package(root / "system", *map(Path, sys.argv[8:11]))
-    print("X11: authenticated display, real frames and input, stacked windows, independent displays, focus, canvas isolation, limit and slot reuse passed")
+    print("X11: authenticated display, real frames and input, stacked windows, editing keys, focus, canvas isolation, limit and slot reuse passed")

@@ -27,6 +27,11 @@
 #include <sys/timerfd.h>
 #include <unistd.h>
 
+struct x11_grab {
+	size_t slot;
+	unsigned buttons, x, y;
+};
+
 struct stage {
 	struct surface surface;
 	const char *output;
@@ -36,6 +41,7 @@ struct stage {
 	size_t key_length, x11_source;
 	const char *x11_worker, *x11_server;
 	struct x11_process x11[CANVAS_X11_LIMIT];
+	struct x11_grab x11_grab;
 	unsigned char sequence[16];
 	struct dsk_observer *observer;
 	const char *occ, *database, *ime_binary, *bridge_binary;
@@ -536,8 +542,20 @@ static enum dsk_control notice_key(struct stage *v, int key)
 	return DSK_CONTROL_NONE;
 }
 
+static void cancel_x11_grab(struct stage *v)
+{
+	if (v->x11_grab.buttons) {
+		x11_process_release(&v->x11[v->x11_grab.slot]);
+		v->x11_grab.buttons = 0;
+		if (v->seat)
+			v->seat->drag_cancelled = 1;
+	}
+}
+
 static void close_x11(struct stage *v, size_t slot, const char *feedback)
 {
+	if (v->x11_grab.slot == slot)
+		cancel_x11_grab(v);
 	v->observer->control_fds[v->x11_source + slot] = -1;
 	x11_process_close(&v->x11[slot]);
 	canvas_ui_x11_closed(&v->canvases, slot, feedback);
@@ -547,6 +565,10 @@ static enum dsk_control repaint(struct stage *v, enum dsk_control command)
 {
 	struct composer *chat = &v->workspace.chat;
 
+	if (v->x11_grab.buttons &&
+	    (!canvas_ui_x11_visible(&v->canvases, v->x11_grab.slot) ||
+	     v->canvases.x11_active != v->x11_grab.slot))
+		cancel_x11_grab(v);
 	if (command == DSK_CONTROL_QUIT)
 		return command;
 	if ((command == DSK_CONTROL_SETTINGS || command == DSK_CONTROL_STATUS) &&
@@ -826,8 +848,12 @@ static enum dsk_control input_key(struct stage *v, unsigned char key, int *stop)
 	if (v->canvases.mode == CANVAS_X11) {
 		struct x11_process *window = &v->x11[v->canvases.x11_active];
 
-		if (window->pixels && (key == 9 || key == 13 || key == 10 || (key >= ' ' && key <= '~')))
-			x11_process_input(window, AIK_X11_KEY, key == 10 ? 13 : key, 0);
+		if (window->pixels) {
+			if (key == 9 || key == 13 || key == 10 || (key >= ' ' && key <= '~'))
+				x11_process_input(window, AIK_X11_KEY, key == 10 ? 13 : key, 0);
+			else if (window->extended_input && (key == 8 || key == 127))
+				x11_process_input(window, AIK_X11_KEY, AIK_X11_BACKSPACE, 0);
+		}
 		return key == 27 ? DSK_CONTROL_X11_CLOSE : DSK_CONTROL_NONE;
 	}
 	if (v->canvases.mode != CANVAS_HIDDEN) {
@@ -855,6 +881,31 @@ static enum dsk_control input_key(struct stage *v, unsigned char key, int *stop)
 	return workspace_input(&v->workspace, key);
 }
 
+static unsigned x11_edit_sequence(const unsigned char *key, size_t length)
+{
+	if (length == 3 && (key[1] == '[' || key[1] == 'O')) {
+		switch (key[2]) {
+		case 'A': return AIK_X11_ARROW_UP;
+		case 'B': return AIK_X11_ARROW_DOWN;
+		case 'C': return AIK_X11_ARROW_RIGHT;
+		case 'D': return AIK_X11_ARROW_LEFT;
+		case 'H': return AIK_X11_HOME;
+		case 'F': return AIK_X11_END;
+		}
+	}
+	if (length == 4 && key[1] == '[' && key[3] == '~') {
+		switch (key[2]) {
+		case '1': case '7': return AIK_X11_HOME;
+		case '2': return AIK_X11_INSERT;
+		case '3': return AIK_X11_DELETE;
+		case '4': case '8': return AIK_X11_END;
+		case '5': return AIK_X11_PAGE_UP;
+		case '6': return AIK_X11_PAGE_DOWN;
+		}
+	}
+	return 0;
+}
+
 static enum dsk_control desktop_sequence(struct stage *v)
 {
 	const unsigned char *key = v->sequence;
@@ -873,6 +924,15 @@ static enum dsk_control desktop_sequence(struct stage *v)
 	if (len == 5 && !memcmp(key, "\x1b[17~", 5)) {
 		canvas_ui_x11_toggle(&v->canvases);
 		return DSK_CONTROL_NONE;
+	}
+	if (v->canvases.mode == CANVAS_X11) {
+		unsigned edit = x11_edit_sequence(key, len);
+		struct x11_process *window = &v->x11[v->canvases.x11_active];
+
+		if (edit && window->extended_input) {
+			x11_process_input(window, AIK_X11_KEY, edit, 0);
+			return DSK_CONTROL_NONE;
+		}
 	}
 	if (len == 3 && (key[1] == '[' || key[1] == 'O')) {
 		switch (key[2]) {
@@ -1042,6 +1102,9 @@ static enum dsk_control sample_timer(struct stage *v)
 	if (bytes != sizeof(expired))
 		return DSK_CONTROL_ERROR;
 	workspace_sample(&v->workspace);
+	for (size_t i = 0; i < CANVAS_X11_LIMIT; ++i)
+		if (v->x11[i].release_pending)
+			x11_process_release(&v->x11[i]);
 	if (v->workspace.chat.ime == IME_STARTING) {
 		struct timespec now;
 
@@ -1083,64 +1146,90 @@ static int pointer_location(const struct stage *v, int px, int py, int *x, int *
 	return 1;
 }
 
-static enum dsk_control control(void *context, size_t source)
+static unsigned x11_buttons(unsigned mask)
 {
-	struct stage *v = context;
-	int x, y;
+	return (mask & SEAT_LEFT ? AIK_X11_LEFT : 0) | (mask & SEAT_RIGHT ? AIK_X11_RIGHT : 0);
+}
 
-	if (v->input_signal >= 0 && source == v->signal_source)
-		return DSK_CONTROL_QUIT;
-	if (v->workspace.chat.enabled && source == v->chat_source)
-		return chat_update(v);
-	if (v->timer_fd >= 0 && source == v->timer_source)
-		return sample_timer(v);
-	if (v->key_fd >= 0 && source == v->key_source)
-		return key_deadline(v);
-	if (v->ime_binary && source == v->ime_source)
-		return ime_update(v);
-	if (v->workspace.model.enabled && source == v->model_source)
-		return model_update(v);
+enum x11_mouse_result { X11_MOUSE_CONTINUE, X11_MOUSE_CAPTURED, X11_MOUSE_FOCUSED };
 
-	if (v->canvases.x11_available && source >= v->x11_source && source - v->x11_source < CANVAS_X11_LIMIT) {
-		size_t slot = source - v->x11_source;
-		struct x11_process *process = &v->x11[slot];
-		struct canvas_x11_window *window = &v->canvases.x11[slot];
-		int frame = x11_process_frame(process);
+static enum x11_mouse_result x11_mouse(struct stage *v, const struct seat_mouse_report *report)
+{
+	struct canvas_ui *ui = &v->canvases;
+	struct x11_grab *grab = &v->x11_grab;
+	unsigned down = x11_buttons(report->down), up = x11_buttons(report->up), x = 0, y = 0;
+	int logical_x, logical_y;
+	int moved = report->moved;
+	int wheel = report->wheel;
+	int captured = grab->buttons != 0;
+	size_t before = ui->x11_active;
 
-		if (!frame)
-			return DSK_CONTROL_NONE;
-		if (frame < 0) {
-			if (v->seat && v->seat->pressed && slot == v->canvases.x11_active)
-				v->seat->drag_cancelled = 1;
-			close_x11(v, slot, window->pixels ? "X11 应用已退出。" : "未打开图形窗口。请刷新应用列表后重试。");
-			return redraw(v, "X11 application exited.") ? DSK_CONTROL_ERROR : DSK_CONTROL_NONE;
-		}
-		const char *announcement = window->pixels ? NULL : "X11 application visible.";
-
-		window->pixels = process->pixels;
-		if (!canvas_ui_x11_visible(&v->canvases, slot))
-			return DSK_CONTROL_NONE;
-		return redraw(v, announcement) ? DSK_CONTROL_ERROR : DSK_CONTROL_NONE;
+	if (report->reset) {
+		cancel_x11_grab(v);
+		return X11_MOUSE_CONTINUE;
 	}
-	int was_active = v->seat->active;
-	enum seat_event event = source == 0 ? fb_seat_signal(v->seat) : fb_seat_mouse(v->seat);
+	if (ui->mode != CANVAS_X11 || (!captured && !down && !moved && !wheel))
+		return X11_MOUSE_CONTINUE;
+	int mapped = pointer_location(v, v->seat->x, v->seat->y, &logical_x, &logical_y);
+	size_t slot = grab->slot;
+
+	if (captured) {
+		if (mapped)
+			canvas_ui_x11_grab_point(ui, slot, logical_x, logical_y, &grab->x, &grab->y);
+		x = grab->x;
+		y = grab->y;
+	} else {
+		if (!mapped)
+			return X11_MOUSE_CONTINUE;
+		slot = canvas_ui_x11_hit(ui, logical_x, logical_y);
+		if (slot == CANVAS_X11_LIMIT || !v->x11[slot].extended_input ||
+		    !canvas_ui_x11_point(ui, logical_x, logical_y, down != 0, &x, &y))
+			return X11_MOUSE_CONTINUE;
+		if (down)
+			*grab = (struct x11_grab){ .slot = slot, .x = x, .y = y };
+	}
+	struct x11_process *process = &v->x11[slot];
+	unsigned pressed = grab->buttons | down;
+	unsigned remaining = pressed & ~up;
+
+	if (down || moved || (captured && up)) {
+		if (x11_process_pointer(process, x, y, pressed) ||
+		    (remaining != pressed && x11_process_pointer(process, x, y, remaining))) {
+			if (captured || down)
+				x11_process_release(process);
+			remaining = 0;
+		}
+		grab->buttons = remaining;
+	}
+	for (int i = 0; i < abs(wheel); ++i)
+		if (x11_process_input(process, wheel > 0 ? AIK_X11_SCROLL_UP : AIK_X11_SCROLL_DOWN, x, y))
+			break;
+	if (captured || down) {
+		v->seat->drag_cancelled = 1;
+		return before != ui->x11_active ? X11_MOUSE_FOCUSED : X11_MOUSE_CAPTURED;
+	}
+	return X11_MOUSE_CONTINUE;
+}
+
+static enum dsk_control seat_update(struct stage *v, enum seat_event event, const struct seat_mouse_report *report)
+{
+	int x, y;
 
 	if (event == SEAT_EXIT)
 		return DSK_CONTROL_QUIT;
 	if (event == SEAT_ERROR)
 		return DSK_CONTROL_ERROR;
-	if (was_active && !v->seat->active) {
-		canvas_ui_drag_clear(&v->canvases);
-		cancel_composition(v);
-		model_cancel(v);
-		v->workspace.chat.editing = 0;
-		v->key_length = 0;
-		v->workspace.chat.pending = 0;
-		return redraw(v, NULL) ? DSK_CONTROL_ERROR : DSK_CONTROL_NONE;
-	}
+	if (report) {
+		enum x11_mouse_result input = x11_mouse(v, report);
 
+		if (input == X11_MOUSE_FOCUSED)
+			return repaint(v, DSK_CONTROL_NONE);
+		if (input == X11_MOUSE_CAPTURED)
+			return fb_seat_pointer(v->seat, &v->surface) ? DSK_CONTROL_ERROR : DSK_CONTROL_NONE;
+	}
 	if (event == SEAT_IDLE)
 		return DSK_CONTROL_NONE;
+
 	if (event == SEAT_DRAG || event == SEAT_CONTEXT) {
 		int from_x, from_y;
 
@@ -1178,7 +1267,10 @@ static enum dsk_control control(void *context, size_t source)
 		if (v->canvases.mode == CANVAS_X11) {
 			unsigned app_x, app_y;
 
-			if (canvas_ui_x11_point(&v->canvases, x, y, &app_x, &app_y)) {
+			size_t hit = canvas_ui_x11_hit(&v->canvases, x, y);
+
+			if (hit < CANVAS_X11_LIMIT && !v->x11[hit].extended_input &&
+			    canvas_ui_x11_point(&v->canvases, x, y, 1, &app_x, &app_y)) {
 				struct x11_process *process = &v->x11[v->canvases.x11_active];
 
 				if (process->pixels)
@@ -1191,6 +1283,71 @@ static enum dsk_control control(void *context, size_t source)
 		return repaint(v, workspace_click(&v->workspace, x, y));
 	}
 	return fb_seat_pointer(v->seat, &v->surface) ? DSK_CONTROL_ERROR : DSK_CONTROL_NONE;
+}
+
+static enum dsk_control control(void *context, size_t source)
+{
+	struct stage *v = context;
+
+	if (v->input_signal >= 0 && source == v->signal_source)
+		return DSK_CONTROL_QUIT;
+	if (v->workspace.chat.enabled && source == v->chat_source)
+		return chat_update(v);
+	if (v->timer_fd >= 0 && source == v->timer_source)
+		return sample_timer(v);
+	if (v->key_fd >= 0 && source == v->key_source)
+		return key_deadline(v);
+	if (v->ime_binary && source == v->ime_source)
+		return ime_update(v);
+	if (v->workspace.model.enabled && source == v->model_source)
+		return model_update(v);
+
+	if (v->canvases.x11_available && source >= v->x11_source && source - v->x11_source < CANVAS_X11_LIMIT) {
+		size_t slot = source - v->x11_source;
+		struct x11_process *process = &v->x11[slot];
+		struct canvas_x11_window *window = &v->canvases.x11[slot];
+		int frame = x11_process_frame(process);
+
+		if (!frame)
+			return DSK_CONTROL_NONE;
+		if (frame < 0) {
+			if (v->seat && v->seat->pressed && slot == v->canvases.x11_active)
+				v->seat->drag_cancelled = 1;
+			close_x11(v, slot, window->pixels ? "X11 应用已退出。" : "未打开图形窗口。请刷新应用列表后重试。");
+			return redraw(v, "X11 application exited.") ? DSK_CONTROL_ERROR : DSK_CONTROL_NONE;
+		}
+		const char *announcement = window->pixels ? NULL : "X11 application visible.";
+
+		window->pixels = process->pixels;
+		if (!canvas_ui_x11_visible(&v->canvases, slot))
+			return DSK_CONTROL_NONE;
+		return redraw(v, announcement) ? DSK_CONTROL_ERROR : DSK_CONTROL_NONE;
+	}
+	if (source == 0) {
+		int was_active = v->seat->active;
+		enum seat_event event = fb_seat_signal(v->seat);
+
+		if (was_active && !v->seat->active) {
+			cancel_x11_grab(v);
+			canvas_ui_drag_clear(&v->canvases);
+			cancel_composition(v);
+			model_cancel(v);
+			v->workspace.chat.editing = 0;
+			v->key_length = 0;
+			v->workspace.chat.pending = 0;
+			return redraw(v, NULL) ? DSK_CONTROL_ERROR : DSK_CONTROL_NONE;
+		}
+		return seat_update(v, event, NULL);
+	}
+	enum dsk_control action;
+
+	do {
+		struct seat_mouse_report report;
+		enum seat_event event = fb_seat_mouse(v->seat, &report);
+
+		action = seat_update(v, event, &report);
+	} while (action == DSK_CONTROL_NONE && fb_seat_mouse_pending(v->seat));
+	return action;
 }
 
 int main(int argc, char **argv)
