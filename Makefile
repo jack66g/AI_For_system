@@ -45,9 +45,9 @@ WORLD_ARTIFACTS := \
 	$(AGENT_AI)/smehttp/smehttp \
 	$(AGENT_AI)/smehttp/aikd \
 	$(AGENT_AI)/tlsgw/aik-tls-gateway \
-	$(AGENT_AI)/autocondense/autocondensed \
-	$(AGENT_AI)/autocondense/autocondense-mcp \
-	$(AGENT_AI)/autocondense/autocondense-hook \
+	user/ai-runtime/context/autocondensed \
+	user/ai-runtime/context/autocondense-mcp \
+	user/ai-runtime/context/autocondense-hook \
 	$(AGENT_AI)/aikctl/aikctl
 
 # 六套记忆层门禁（各自 make test；engine 依赖其余四库，store 最底层）
@@ -98,7 +98,7 @@ world:
 	$(MAKE) -C $(AGENT_AI)/aipd -j1 all
 	$(MAKE) -C $(AGENT_AI)/smehttp -j1 all
 	$(MAKE) -C $(AGENT_AI)/tlsgw -j1 all
-	$(MAKE) -C $(AGENT_AI)/autocondense -j1 all
+	$(MAKE) -C user/ai-runtime/context -j1 all
 	@echo "== [world] 7/7 aik-ime（条件件）=="
 	@if [ -f "$(AIK_IME_RIME_LIB)" ]; then \
 		echo "aik-ime: librime 在位（$(AIK_IME_RIME_LIB)），构建"; \
@@ -201,10 +201,11 @@ iso-precheck:
 clean:
 	@echo "== [clean] 只清构建产物（不删仓内跟踪二进制/资产，不碰出厂树）=="
 	@set -e; \
-	for d in store space retrieval smeconfig engine smehttp tlsgw autocondense aikime; do \
+	for d in store space retrieval smeconfig engine smehttp tlsgw aikime; do \
 		echo "-- clean $(AGENT_AI)/$$d"; \
 		$(MAKE) -C $(AGENT_AI)/$$d clean; \
 	done; \
+	$(MAKE) -C user/ai-runtime/context clean; \
 	echo "-- clean $(AGENT_AI)（ai / aikernel-shell / aik-sandbox / aik-compat / aik-gcm）"; \
 	$(MAKE) -C $(AGENT_AI) clean; \
 	echo "-- clean $(AGENT_AI)/occ 构建目录（保留入库同源锚 occ 二进制）"; \

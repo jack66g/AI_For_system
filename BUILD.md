@@ -34,9 +34,9 @@ agent/ai/aistreamd/aik-pqdump    agent/ai/aipd/aipd
 agent/ai/aik-sandbox             agent/ai/aik-compat
 agent/ai/aik-gcm                 agent/ai/smehttp/smehttp
 agent/ai/smehttp/aikd            agent/ai/tlsgw/aik-tls-gateway
-agent/ai/autocondense/autocondensed
-agent/ai/autocondense/autocondense-mcp
-agent/ai/autocondense/autocondense-hook
+user/ai-runtime/context/autocondensed
+user/ai-runtime/context/autocondense-mcp
+user/ai-runtime/context/autocondense-hook
 agent/ai/aikctl/aikctl（Python，无构建步，只核对在位）
 agent/ai/aikime/aik-ime（条件件，见下）
 ```
@@ -132,13 +132,13 @@ sudo make install
 
 ### 可选 AI 操作台图形预览
 
-`agent/ai/desktop_b` 为 DSK-05 的独立 C 图形预览。它复用桌面观察客户端，在 RGB
+`user/desktop/native` 为 DSK-05 的独立 C 图形预览。它复用桌面观察客户端，在 RGB
 帧缓冲内排版，使用 FreeType 绘制中文，原子更新指定的 1440×900 PNG。构建端需要
 FreeType、libpng 开发头及 `pkg-config`，也可以显式传 `DISPLAY_CFLAGS` 与
 `DISPLAY_LIBS`。默认测试使用 Noto Sans CJK SC，其他字体通过 `FONT`、`FONT_FACE` 选择。
 
 ```sh
-make -C agent/ai/desktop_b BUILD_DIR=/tmp/aik-graphics-build test
+make -C user/desktop/native BUILD_DIR=/tmp/aik-graphics-build test
 ```
 
 测试同时构建现有只读桥，在临时会话库和 Unix socket 上验证工作台、设置、任务变更通知、翻页和刷新。
@@ -159,7 +159,7 @@ aik-desktop-graphics --fb /dev/fb0 /dev/tty1 /dev/input/eventN FONT FACE_INDEX S
 可选纯文字对话预览在字体索引后追加 `--chat /absolute/occ /absolute/sessions.db`。
 会话库须与只读桥打开的库一致。按 I 或点输入框进入编辑，Enter 发送，Esc 结束编辑，Ctrl+U 清空。
 流式回复可按 X 或点「停止」，收口后按原会话重读历史。此入口使用现有模型配置。工具审批和正式席位仍需后续验收。
-`make -C agent/ai/desktop_b BUILD_DIR=/tmp/aik-graphics-build test-chat` 使用本地模拟模型和临时会话库。
+`make -C user/desktop/native BUILD_DIR=/tmp/aik-graphics-build test-chat` 使用本地模拟模型和临时会话库。
 
 要在聊天区用拼音，先运行 `make -C agent/ai/aikime`，再在会话库路径后接
 `--ime /absolute/aik-ime`，指向本次编出的帮助进程。与文字控制台共用 librime 和词典，
@@ -168,7 +168,7 @@ aik-desktop-graphics --fb /dev/fb0 /dev/tty1 /dev/input/eventN FONT FACE_INDEX S
 `~/.local/share/aikernel/desktop-ime`。测试可用 `AIK_DESKTOP_IME_USERDIR` 指向独立 0700 目录。
 Ctrl+Space 或点击输入区下方的语言按钮切换。候选出现时可按数字、空格、Enter 或点击选字，
 用 `-` / `=` 翻页。候选上屏后再按 Enter 发送草稿。Esc 取消当前拼音。帮助进程退出后回到直接输入，
-已录入草稿保留。`make -C agent/ai/desktop_b BUILD_DIR=/tmp/aik-graphics-build test-ime` 用实际 librime、
+已录入草稿保留。`make -C user/desktop/native BUILD_DIR=/tmp/aik-graphics-build test-ime` 用实际 librime、
 本地模拟模型和隔离会话库测试整个路径。桌面安装卸载与正式图形席位继续按对应任务验收。
 
 要从统一设置配置模型，在 `--chat OCC DB` 后加 `--model-setup` 并使用同时构建的 occ。
@@ -180,7 +180,7 @@ Tab 在地址、模型 ID 和掩码密钥间切换，Ctrl+U 清空当前字段�
 保存通过同用户 occ 的独立私有通道，原子更新 `~/.aikernel/model.toml`。新增或更新
 `[models.aik_desktop]` 并设为有效默认，保留其他槽位和设置。图形不会回显已存密钥。
 环境变量 `OCC_MODEL_TOML` 接管时，界面显示受运行环境管理。测试配用隔离 HOME 和模拟服务。
-`make -C agent/ai/desktop_b BUILD_DIR=/tmp/aik-graphics-build test-model-setup` 验收本地路径。
+`make -C user/desktop/native BUILD_DIR=/tmp/aik-graphics-build test-model-setup` 验收本地路径。
 正式登录席位的可信交接和在线账号验证继续按 DSK-03/09 验收。
 
 #### 超级画布预览
@@ -194,14 +194,14 @@ Tab 在地址、模型 ID 和掩码密钥间切换，Ctrl+U 清空当前字段�
 - L 预览布局，按 1–3 选模板，Enter 应用。H 查看版本历史，预览选中版本后可按 Enter 恢复，或按 N 从这版新建。
   历史里 F 预览出厂重置，Enter 确认。恢复和重置都追加目标画布的版本。Esc 退出预览。
 - 当前卡片支持本地时间、内存和根分区读数。模板版使用纯数据，正式的 AI 编辑、应用组件和席位授权按各自任务验收。
-- `make -C agent/ai/desktop_b BUILD_DIR=/tmp/aik-graphics-build test-canvas` 验收隔离状态库和键盘工作流。
+- `make -C user/desktop/native BUILD_DIR=/tmp/aik-graphics-build test-canvas` 验收隔离状态库和键盘工作流。
 
 同时启用 `--canvas` 和 `--chat` 可从同一个 OCC 会话创建设计草稿。在会话记录点击「设计画布」，
 或停止输入后按 B，再描述想要的布局并发送。完整短回复将显示「预览最新草稿」入口（G）。
 选择一个目标画布后，预览显示基础版本和增删改数量。V 在草稿与原版之间切换，Enter 在草稿画面应用，
 Esc 返回选择，A 回到会话。如果其他客户端先更新了目标，需要重开预览。保存后可到 H 选旧版恢复。
 重新打开同一个会话时，最近的合规回复仍可预览。入口沿用历史的 512 字节预览上限。
-`make -C agent/ai/desktop_b BUILD_DIR=/tmp/aik-graphics-build test-canvas-draft` 使用本地模拟模型走完整 OCC 路径。
+`make -C user/desktop/native BUILD_DIR=/tmp/aik-graphics-build test-canvas-draft` 使用本地模拟模型走完整 OCC 路径。
 
 画布已应用的「文件管理器」快捷方式和停靠栏文件按钮均可点击。F 也能打开。文件窗口按数字或点击进入目录，
 按 Enter 打开当前选项，U 返回上一层，R 刷新，P / ] 翻页，Esc 关闭。选中普通文件可看体积和修改时间。
@@ -222,7 +222,7 @@ GIO 由图形预览按需发现，已装预览包的 ELF 无 GIO 直接依赖。
 图形进入当前已提供的会话，窗口的焦点、合成和生命周期由该会话负责。无 X11 时列表仍可查，界面提示先决条件。
 终端类型和 D-Bus 激活类型在首轮显示单独提示。启动请求只对用户点选的已登记条目生效，启动前对照条目文件。
 程序使用登记的入口和最小图形会话环境，标准输入输出与工作台分开。
-`make -C agent/ai/desktop_b BUILD_DIR=/tmp/aik-graphics-build test-apps` 验证本地应用列表。
+`make -C user/desktop/native BUILD_DIR=/tmp/aik-graphics-build test-apps` 验证本地应用列表。
 测试环境可指定 `AIK_TEST_XVFB=/absolute/Xvfb`，用独立 X11 验真实窗口出现。
 
 登记读取、可见性和启动参考 [GIO AppInfo](https://docs.gtk.org/gio/iface.AppInfo.html)、
@@ -252,8 +252,8 @@ GIO 由图形预览按需发现，已装预览包的 ELF 无 GIO 直接依赖。
 
 ```sh
 builddir=/tmp/aik-graphics-build
-make -C agent/ai/desktop_b BUILD_DIR="$builddir" all
-make -C agent/ai/desktop_g BUILD_DIR="$builddir" all
+make -C user/desktop/native BUILD_DIR="$builddir" all
+make -C user/ai-runtime/observation BUILD_DIR="$builddir" all
 make -C agent/ai/aikime
 python3 build/desktop_component_pkg.py /tmp/aik-desktop.tar.gz --build-dir "$builddir"
 sudo aik-upgrade install userland --component aik-desktop /tmp/aik-desktop.tar.gz "$expected_sha256"
@@ -275,7 +275,7 @@ db="$HOME/.occ/sessions.db"
 前台 VT 用帧缓冲。此入口为本次工作台生成私有观察连接，同时保留已有用户 socket 用法。
 退出后用 `sudo aik-upgrade uninstall component aik-desktop` 卸载。查询和卸载按组件的回执执行。
 包内件有本地改动时保留现场。开发包的摘要验收与正式签名发布、席位集成、组件复位分开登记。
-`make -C agent/ai/desktop_b BUILD_DIR=/tmp/aik-graphics-build test-component` 验证完整预览生命周期。
+`make -C user/desktop/native BUILD_DIR=/tmp/aik-graphics-build test-component` 验证完整预览生命周期。
 
 ## 4. 测试与审计
 

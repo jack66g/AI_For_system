@@ -14,7 +14,7 @@ import unittest
 
 BRIDGE, PREVIEW, FIXTURE = [Path(arg).resolve() for arg in sys.argv[1:4]]
 del sys.argv[1:4]
-UNIT_DIR = Path(__file__).resolve().parents[1] / "systemd"
+UNIT_DIR = Path(__file__).resolve().parents[3] / "user/ai-runtime/observation/systemd"
 
 
 def ctl(*args, check=True):

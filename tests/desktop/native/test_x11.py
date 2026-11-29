@@ -365,7 +365,7 @@ def exercise_desktop(directory, server, working):
 
 
 def exercise_package(root, occ, base, package):
-    repo = Path(__file__).resolve().parents[4]
+    repo = Path(__file__).resolve().parents[3]
     upgrade = repo / "factory/usr/local/sbin/aik-upgrade"
     binaries = root / "usr/local/bin"
     for path in (root, root / "usr", root / "usr/local", binaries):

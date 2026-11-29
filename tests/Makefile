@@ -14,11 +14,11 @@ console:
 	$(MAKE) -C "$(AI)/occ/occ_tui" -j1 test
 
 desktop:
-	$(MAKE) -C "$(AI)/desktop_g" BUILD_DIR="$(BUILD_DIR)" -j1 test
-	$(MAKE) -C "$(AI)/desktop_b" BUILD_DIR="$(BUILD_DIR)" -j1 test test-chat test-ime test-component test-model-setup test-canvas test-canvas-draft test-apps
+	$(MAKE) -C "$(ROOT)/user/ai-runtime/observation" BUILD_DIR="$(BUILD_DIR)" -j1 test
+	$(MAKE) -C "$(ROOT)/user/desktop/native" BUILD_DIR="$(BUILD_DIR)" -j1 test test-chat test-ime test-component test-model-setup test-canvas test-canvas-draft test-apps
 
 x11:
-	$(MAKE) -C "$(AI)/desktop_b" BUILD_DIR="$(BUILD_DIR)" XVFB="$(XVFB)" -j1 test-x11
+	$(MAKE) -C "$(ROOT)/user/desktop/native" BUILD_DIR="$(BUILD_DIR)" XVFB="$(XVFB)" -j1 test-x11
 
 packaging:
 	python3 "$(ROOT)/packaging/factory/factory_manifest.py" --selftest

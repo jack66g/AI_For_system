@@ -84,9 +84,9 @@ __pycache__/
 /agent/ai/apic/aikerneld-api
 /agent/ai/smehttp/smehttp
 /agent/ai/aistreamd/aik-pqdump
-/agent/ai/autocondense/autocondensed
-/agent/ai/autocondense/autocondense-mcp
-/agent/ai/autocondense/autocondense-hook
+/user/ai-runtime/context/autocondensed
+/user/ai-runtime/context/autocondense-mcp
+/user/ai-runtime/context/autocondense-hook
 # make world 就地产物（ENG-06）：构建在组件目录内，文件名不是 tests/test_* 形态，
 # 按第六节先例逐件点名（非入库件）。
 /agent/ai/tlsgw/aik-tls-gateway

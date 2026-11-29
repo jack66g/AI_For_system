@@ -74,7 +74,7 @@
    - `make -C agent/ai/aistreamd`、`make -C agent/ai/aistreamd aik-pqdump`
    - `make -C agent/ai/aipd`
    - `make -C agent/ai/tlsgw -j1 all`
-   - `make -C agent/ai/autocondense -j1 all`
+   - `make -C user/ai-runtime/context -j1 all`
    - `make -C agent/ai/aikime`（依赖 `~/p55-poc` 的 librime）
 2. 只读核对：`python3 packaging/factory/factory_manifest.py --audit`
    （默认 `<出厂树>` = `$AIK_FACTORY_ROOT` 或 `~/w7i-rootfs`）。

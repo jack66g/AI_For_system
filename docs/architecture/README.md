@@ -5,7 +5,7 @@
 | 系统与内核 | [系统总架构](system/system-architecture.md)、[内核模块接口](../../AIKernel/ARCHITECTURE.md)、[内核变更](../../AIKernel/CHANGELOG.md) |
 | AI 运行时 | [能力矩阵](ai-runtime/capability-matrix.md)、[OCC 基线](ai-runtime/occ-capability-baseline.md)、[OCC 桌面协议提案](ai-runtime/occ-protocol-v0.md) |
 | 控制台 | [控制台稳定性](console/console-stability.md) |
-| GUI 桌面 | [画布协议提案](desktop/canvas-protocol-v0.md)、[组件与卸载契约提案](desktop/component-contract.md)、[壁纸资产](../../agent/ai/desktop_b/wallpapers/ASSETS.md) |
+| GUI 桌面 | [画布协议提案](desktop/canvas-protocol-v0.md)、[组件与卸载契约提案](desktop/component-contract.md)、[壁纸资产](../../user/desktop/native/wallpapers/ASSETS.md) |
 | 记忆与遥测 | [上游基线](memory/upstream-baseline.md)、[轨迹协议](telemetry/trace-schema.md) |
 | 工程与出厂 | [树宪章](engineering/tree-charter.md)、[复现构建](engineering/build-reproducibility.md)、[出厂清点](factory/factory-tree-components.md)、[出厂配方](../../build/FACTORY-PROVENANCE.md)、[第三方锁](../../build/THIRD-PARTY-LOCKS.md) |
 

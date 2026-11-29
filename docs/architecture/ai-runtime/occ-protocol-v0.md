@@ -25,11 +25,11 @@
 
 ### 1.1 G 路线只读联调子集（11-26）
 
-`agent/ai/desktop_g` 是首个 C 文字外壳。它显式连接 L1 夹具的绝对 Unix socket 路径，校验内核报告的对端 UID，使用三步请求 `hello` → `session.open(mode=watch)` → `subscribe`。只发送这三种方法。握手需要 v0、`sessions`、`turn-stream` 和协商的 64 KiB 上限。按订阅号、会话号和递增序号筛选事件，流断口提示重新打开。事件与会话标题经过终端文案过滤；确认全文和思维事件不显示。
+`user/ai-runtime/observation` 是首个 C 文字外壳。它显式连接 L1 夹具的绝对 Unix socket 路径，校验内核报告的对端 UID，使用三步请求 `hello` → `session.open(mode=watch)` → `subscribe`。只发送这三种方法。握手需要 v0、`sessions`、`turn-stream` 和协商的 64 KiB 上限。按订阅号、会话号和递增序号筛选事件，流断口提示重新打开。事件与会话标题经过终端文案过滤；确认全文和思维事件不显示。
 
 ```sh
 build_dir=$(mktemp -d)
-make -C agent/ai/desktop_g BUILD_DIR="$build_dir" test
+make -C user/ai-runtime/observation BUILD_DIR="$build_dir" test
 ```
 
 该目标在外部构建目录产出试验件，只连测试进程创建的 socket。L1 夹具负责会话快照与事件，测试中使用临时 HOME。真实 `occd`、历史重连、访问名单、受信任交互端归 DSK-02/03。G 原型接入 Store DOM 的独立严格对象入口，供 DSK-03 复用。DSK-08 仍需真实服务和目标席位验证。
@@ -54,7 +54,7 @@ G 桥同时可选协商 `watch-tasks`。握手和打开 watch 会话后、subscr
 
 ### 1.4 G 路线按用户启动与重新读取快照（11-26）
 
-agent/ai/desktop_g/systemd 提供实验用用户 socket 单元。使用 Accept=yes，由该 UID 的用户管理器按连接启动 aik-occ-watch@ 实例。端点位于 %t/aikernel/occ-watch.sock，目录和 socket 分别为 0700、0600，连接上限 32。桥继续使用内核对端 UID 判断，并只读打开本用户指定的数据库。实例由 PartOf 跟随 socket 停止，端点随停止移除。
+user/ai-runtime/observation/systemd 提供实验用用户 socket 单元。使用 Accept=yes，由该 UID 的用户管理器按连接启动 aik-occ-watch@ 实例。端点位于 %t/aikernel/occ-watch.sock，目录和 socket 分别为 0700、0600，连接上限 32。桥继续使用内核对端 UID 判断，并只读打开本用户指定的数据库。实例由 PartOf 跟随 socket 停止，端点随停止移除。
 
 G 客户端可用 aik-desktop-preview session-id 从私有 XDG_RUNTIME_DIR 找端点，也接受显式路径。启用 --follow 时，已建立订阅的正常 EOF 后按 250 ms 到 2 s 退避等待重连，逐次重新握手、打开会话和读取当前任务快照。它只对端点暂不可用与正常 EOF 自动重连，协商或协议错误会报告并退出。连续事件、恢复游标与正式席位启动还需 DSK-03 完成。
 

@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: GPL-2.0
 #
-# agent/ai/autocondense/Makefile - T5 autocondense C 化（状态/配置/信号/摘要/SME 桥/服务）
+# user/ai-runtime/context/Makefile - T5 autocondense C 化（状态/配置/信号/摘要/SME 桥/服务）
 #
 # 依赖 store 的 JSON DOM 与 zlib/libm/libpthread。源文件按通配收集：
 # ac*.c 逐个入库，tests/test_ac*.c 逐个出二进制；目标细粒度，便于分棒构建。
 #
-#   make -C agent/ai/autocondense -j1 all
-#   make -C agent/ai/autocondense -j1 test            # 构建并运行全部 test_ac*
-#   make -C agent/ai/autocondense -j1 tests/test_acstate
+#   make -C user/ai-runtime/context -j1 all
+#   make -C user/ai-runtime/context -j1 test            # 构建并运行全部 test_ac*
+#   make -C user/ai-runtime/context -j1 obj/test_acstate
 
 .NOTPARALLEL:
 
@@ -15,18 +15,19 @@
 
 CC ?= cc
 AR ?= ar
-CFLAGS := -Wall -Wextra -Werror -std=c11 -O2 -g -I../include
+CFLAGS := -Wall -Wextra -Werror -std=c11 -O2 -g -I../../../agent/ai/include
 
 LDLIBS := -lz -lm -lpthread
 
-STORE_LIB := ../store/libaikstore.a
+STORE_LIB := ../../../agent/ai/store/libaikstore.a
 LIB := libaikautocondense.a
 BINS := autocondensed autocondense-mcp autocondense-hook
 
 SRCS := $(wildcard ac*.c)
 OBJS := $(SRCS:.c=.o)
-TEST_SRCS := $(wildcard tests/test_ac*.c)
-TESTS := $(TEST_SRCS:.c=)
+TEST_SOURCE := ../../../tests/ai-runtime/context
+TEST_SRCS := $(wildcard $(TEST_SOURCE)/test_ac*.c)
+TESTS := $(addprefix obj/,$(notdir $(TEST_SRCS:.c=)))
 
 all: $(LIB) $(BINS)
 
@@ -46,9 +47,10 @@ autocondense-hook: hook_main.c $(LIB) $(STORE_LIB)
 	$(CC) $(CFLAGS) -o $@ hook_main.c $(LIB) $(STORE_LIB) $(LDLIBS)
 
 $(STORE_LIB): FORCE
-	$(MAKE) -C ../store -j1 all
+	$(MAKE) -C ../../../agent/ai/store -j1 all
 
-$(TESTS): %: %.c $(LIB) $(STORE_LIB)
+$(TESTS): obj/%: $(TEST_SOURCE)/%.c $(LIB) $(STORE_LIB)
+	mkdir -p obj
 	$(CC) $(CFLAGS) -o $@ $< $(LIB) $(STORE_LIB) $(LDLIBS)
 
 test: $(TESTS)

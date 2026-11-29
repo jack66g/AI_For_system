@@ -52,7 +52,7 @@ else
 	repo=$(CDPATH= cd -- "$here/../../../.." && pwd)
 	UNIT="$repo/factory/etc/systemd/system/autocondense.service"
 	HOOK="$repo/factory/usr/local/sbin/aik-ac-hook"
-	BIN_DIR="$repo/agent/ai/autocondense"
+	BIN_DIR="$repo/user/ai-runtime/context"
 	API_UNIT="$repo/factory/etc/systemd/system/aikernel-api.service"
 	MODE=repo
 fi
@@ -113,7 +113,7 @@ done
 
 # ---- 4) ac 侧运行期缺省端口 = 8762（只看代码缺省，不看注释/测试向量适配）----
 if [ -z "$ROOT" ]; then
-	AC_C="$repo/agent/ai/autocondense"
+	AC_C="$repo/user/ai-runtime/context"
 	AC_H="$repo/agent/ai/include/autocondense"
 	if grep -q 'c->port = 8762' "$AC_C/acconfig.c"; then
 		ok "acconfig-default-8762"

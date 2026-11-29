@@ -1,0 +1,140 @@
+# Opt-in B-route framebuffer canvas preview. The regular desktop and
+# the release build do not use this target.
+CC ?= cc
+CPPFLAGS += -I. -I../../../agent/ai/include -I../../ai-runtime/observation -I../../../agent/ai/occ -I../../../agent/ai/third_party/sqlite3
+CFLAGS ?= -O2 -g
+CFLAGS += -std=c11 -Wall -Wextra -Werror
+DISPLAY_CFLAGS ?= $(shell pkg-config --cflags freetype2 libpng)
+DISPLAY_LIBS ?= $(shell pkg-config --libs freetype2 libpng)
+
+ifndef BUILD_DIR
+$(error Specify BUILD_DIR outside the source tree)
+endif
+
+BINARY := $(BUILD_DIR)/aik-desktop-graphics
+CLIENT := ../../ai-runtime/observation/watch.c ../../ai-runtime/observation/wire.c ../../../agent/ai/store/store_json.c
+CANVAS := canvas_layout.c canvas_store.c canvas_ui.c file_browser.c app_catalog.c wallpaper.c ../../../agent/ai/occ/occ_tools/sha256.c
+WALLPAPERS := wallpaper_assets.S wallpapers/fjord.png wallpapers/basalt.png
+CANVAS_HEADERS := canvas_layout.h canvas_store.h canvas_ui.h file_browser.h app_catalog.h wallpaper.h ../../../agent/ai/occ/occ_tools/sha256.h ../../../agent/ai/occ/occ_utf8.h
+SQLITE := ../../../agent/ai/store/libsqlite3.a
+HEADERS := ../../ai-runtime/observation/observer.h ../../ai-runtime/observation/wire.h ../../../agent/ai/include/store/store_json.h
+
+.PHONY: all
+all: $(BINARY)
+
+$(BINARY): shell.c chat_process.c chat_process.h ime_process.c ime_process.h model_process.c model_process.h x11_process.c x11_process.h x11_wire.h ../../../agent/ai/include/desktop/occ_setup.h ../../../agent/ai/include/desktop/ime_protocol.h ../../../agent/ai/include/desktop/component_lease.h ../../../agent/ai/include/desktop/occ_chat.h workspace.c workspace.h notice_drawer.c notice_drawer.h surface.c surface.h fb_seat.c fb_seat.h $(CLIENT) $(HEADERS) $(CANVAS) $(CANVAS_HEADERS) $(WALLPAPERS) $(SQLITE)
+	mkdir -p "$(BUILD_DIR)"
+	$(CC) $(CPPFLAGS) $(DISPLAY_CFLAGS) $(CFLAGS) -DAIK_DESKTOP_GRAPHICS \
+		$(LDFLAGS) shell.c chat_process.c ime_process.c model_process.c x11_process.c workspace.c notice_drawer.c surface.c fb_seat.c $(CANVAS) wallpaper_assets.S $(CLIENT) $(SQLITE) $(DISPLAY_LIBS) $(LDLIBS) -lpthread -ldl -lm -o "$@"
+
+X11_CFLAGS ?=
+X11_LIBS ?= -lX11 -lXtst
+
+.PHONY: x11
+x11: $(BUILD_DIR)/aik-x11-compat
+
+X11_CATALOG := app_catalog.c canvas_layout.c ../../../agent/ai/store/store_json.c
+
+$(BUILD_DIR)/aik-x11-compat: x11_worker.c x11_wire.h $(X11_CATALOG) app_catalog.h canvas_layout.h ../../../agent/ai/occ/occ_utf8.h ../../../agent/ai/include/store/store_json.h ../../../agent/ai/include/desktop/component_lease.h
+	mkdir -p "$(BUILD_DIR)"
+	$(CC) $(CPPFLAGS) $(DISPLAY_CFLAGS) $(X11_CFLAGS) $(CFLAGS) $(LDFLAGS) \
+		x11_worker.c $(X11_CATALOG) $(X11_LIBS) $(DISPLAY_LIBS) -ldl -o "$@"
+
+XVFB ?= /usr/bin/Xvfb
+.PHONY: test-x11
+test-x11: $(BINARY) x11
+	$(MAKE) -C ../../ai-runtime/observation BUILD_DIR="$(abspath $(BUILD_DIR))" all "$(abspath $(BUILD_DIR))/test_occ_database"
+	@set -eu; stage=$$(mktemp -d); trap 'rm -rf "$$stage"' EXIT; \
+		python3 ../../../build/desktop_component_pkg.py "$$stage/base.tar.gz" --build-dir "$(BUILD_DIR)" --occ "$(OCC)" --ime "$(IME)"; \
+		python3 ../../../build/desktop_component_pkg.py "$$stage/x11.tar.gz" --x11 --build-dir "$(BUILD_DIR)" --occ "$(OCC)"; \
+		python3 ../../../tests/desktop/native/test_x11.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
+			"$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)" "$(BUILD_DIR)/aik-x11-compat" "$(XVFB)" \
+			"$(OCC)" "$$stage/base.tar.gz" "$$stage/x11.tar.gz"
+
+$(SQLITE): ../../../agent/ai/third_party/sqlite3/sqlite3.c ../../../agent/ai/third_party/sqlite3/sqlite3.h
+	$(MAKE) -C ../../../agent/ai/store libsqlite3.a
+
+FONT ?= /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc
+FONT_FACE ?= 2
+
+.PHONY: test
+test: $(BINARY)
+	$(MAKE) -C ../../ai-runtime/observation BUILD_DIR="$(abspath $(BUILD_DIR))" all \
+		"$(abspath $(BUILD_DIR))/test_occ_database"
+	python3 ../../../tests/desktop/native/test_preview.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
+		"$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)"
+
+# Exercise the real optional writer with a local, disposable model fixture.
+OCC ?= $(abspath ../../../agent/ai/occ/occ)
+.PHONY: test-chat
+test-chat: $(BINARY)
+	$(MAKE) -C ../../ai-runtime/observation BUILD_DIR="$(abspath $(BUILD_DIR))" all \
+		"$(abspath $(BUILD_DIR))/test_occ_database"
+	python3 ../../../tests/desktop/native/test_chat.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
+		"$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)" "$(OCC)"
+
+# Same isolated OCC fixture, with the in-tree Rime helper on a separate channel.
+IME ?= $(abspath ../../../agent/ai/aikime/aik-ime)
+RIME_DATA ?= $(HOME)/p55-poc/rime-data
+.PHONY: test-ime
+test-ime: $(BINARY)
+	$(MAKE) -C ../../../agent/ai/aikime all
+	$(MAKE) -C ../../ai-runtime/observation BUILD_DIR="$(abspath $(BUILD_DIR))" all \
+		"$(abspath $(BUILD_DIR))/test_occ_database"
+	AIK_IME_DATA="$(RIME_DATA)" python3 ../../../tests/desktop/native/test_ime.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
+		"$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)" "$(OCC)" "$(IME)"
+
+# Run the W-7 preview transaction and installed workspace in an isolated root.
+.PHONY: test-component
+test-component: $(BINARY)
+	$(MAKE) -C ../../../agent/ai/aikime all
+	$(MAKE) -C ../../ai-runtime/observation BUILD_DIR="$(abspath $(BUILD_DIR))" all \
+		"$(abspath $(BUILD_DIR))/test_occ_database"
+	@set -eu; stage=$$(mktemp -d); trap 'rm -rf "$$stage"' EXIT; \
+		python3 ../../../build/desktop_component_pkg.py "$$stage/desktop.tar.gz" \
+			--build-dir "$(BUILD_DIR)" --occ "$(OCC)" --ime "$(IME)"; \
+		AIK_IME_DATA="$(RIME_DATA)" python3 ../../../tests/desktop/native/test_component.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
+			"$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)" "$(OCC)" "$$stage/desktop.tar.gz"
+
+.PHONY: test-model-setup
+test-model-setup: $(BINARY)
+	$(MAKE) -C ../../ai-runtime/observation BUILD_DIR="$(abspath $(BUILD_DIR))" all \
+		"$(abspath $(BUILD_DIR))/test_occ_database"
+	python3 ../../../tests/desktop/native/test_model_setup.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
+		"$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)" "$(OCC)"
+
+CANVAS_TEST := $(BUILD_DIR)/test_canvas_store
+FILE_BROWSER_TEST := $(BUILD_DIR)/test_file_browser
+
+$(FILE_BROWSER_TEST): ../../../tests/desktop/native/test_file_browser.c file_browser.c canvas_layout.c $(CANVAS_HEADERS) ../../../agent/ai/store/store_json.c $(HEADERS)
+	mkdir -p "$(BUILD_DIR)"
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) ../../../tests/desktop/native/test_file_browser.c file_browser.c canvas_layout.c \
+		../../../agent/ai/store/store_json.c $(LDLIBS) -lm -o "$@"
+
+$(CANVAS_TEST): ../../../tests/desktop/native/test_canvas_store.c canvas_layout.c canvas_store.c $(CANVAS_HEADERS) ../../../agent/ai/occ/occ_tools/sha256.c ../../../agent/ai/store/store_json.c $(HEADERS) $(SQLITE)
+	mkdir -p "$(BUILD_DIR)"
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) ../../../tests/desktop/native/test_canvas_store.c canvas_layout.c canvas_store.c \
+		../../../agent/ai/occ/occ_tools/sha256.c ../../../agent/ai/store/store_json.c $(SQLITE) $(LDLIBS) -lpthread -ldl -lm -o "$@"
+
+.PHONY: test-canvas
+test-canvas: $(BINARY) $(CANVAS_TEST) $(FILE_BROWSER_TEST)
+	$(MAKE) -C ../../ai-runtime/observation BUILD_DIR="$(abspath $(BUILD_DIR))" all \
+		"$(abspath $(BUILD_DIR))/test_occ_database"
+	@set -eu; state=$$(mktemp -d); trap 'rm -rf "$$state"' EXIT; "$(CANVAS_TEST)" "$$state"
+	@set -eu; root=$$(mktemp -d); trap 'rm -rf "$$root"' EXIT; "$(FILE_BROWSER_TEST)" "$$root"
+	python3 ../../../tests/desktop/native/test_canvas.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
+		"$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)"
+
+.PHONY: test-canvas-draft
+test-canvas-draft: $(BINARY)
+	$(MAKE) -C ../../ai-runtime/observation BUILD_DIR="$(abspath $(BUILD_DIR))" all \
+		"$(abspath $(BUILD_DIR))/test_occ_database"
+	python3 ../../../tests/desktop/native/test_canvas_draft.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
+		"$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)" "$(OCC)"
+
+.PHONY: test-apps
+test-apps: $(BINARY)
+	$(MAKE) -C ../../ai-runtime/observation BUILD_DIR="$(abspath $(BUILD_DIR))" all \
+		"$(abspath $(BUILD_DIR))/test_occ_database"
+	python3 ../../../tests/desktop/native/test_apps.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
+		"$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)"

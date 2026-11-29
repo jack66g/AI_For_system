@@ -124,7 +124,7 @@ done
 echo "== T9e factory gate (ac 三件出厂资产) =="
 # 门依赖 autocondense 构建产物；先构建（复核指引在 flock 下跑 run_all，
 # 此处不再嵌套 flock 防死锁）。构建失败 → 门因二进制缺失如实 FAIL。
-make -C "$agent/autocondense" all > /tmp/aik-ac-build.log 2>&1
+make -C "$agent/../../user/ai-runtime/context" all > /tmp/aik-ac-build.log 2>&1
 if timeout 120 bash "$agent/occ/tests/t9d_factory_gate.sh" \
         > /tmp/aik-t9d_factory_gate.log 2>&1; then
     echo "PASS t9d_factory_gate"

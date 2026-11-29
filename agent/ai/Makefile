@@ -449,17 +449,17 @@ install-aistreamd: aistreamd
 install: install-autocondense
 
 autocondense:
-	$(MAKE) -C autocondense
+	$(MAKE) -C ../../user/ai-runtime/context
 
 autocondense-test:
-	$(MAKE) -C autocondense test
+	$(MAKE) -C ../../user/ai-runtime/context test
 
 autocondense-clean:
-	$(MAKE) -C autocondense clean
+	$(MAKE) -C ../../user/ai-runtime/context clean
 
 install-autocondense: autocondense
 	@echo "$(GREEN)[INSTALL]$(NC) autocondense trio -> /usr/local/sbin/"
-	install -m 755 autocondense/autocondensed autocondense/autocondense-mcp autocondense/autocondense-hook /usr/local/sbin/
+	install -m 755 $(addprefix ../../user/ai-runtime/context/,autocondensed autocondense-mcp autocondense-hook) /usr/local/sbin/
 	@if [ -f factory/etc/systemd/system/autocondense.service ]; then 		install -d /etc/systemd/system /etc/systemd/system/multi-user.target.wants; 		install -m 644 factory/etc/systemd/system/autocondense.service /etc/systemd/system/; 		ln -sfn /etc/systemd/system/autocondense.service /etc/systemd/system/multi-user.target.wants/autocondense.service; 		echo "$(GREEN)[INSTALL]$(NC) autocondense.service -> /etc/systemd/system/ + enable"; 	fi
 	@if [ -f factory/usr/local/sbin/aik-ac-hook ]; then 		install -m 755 factory/usr/local/sbin/aik-ac-hook /usr/local/sbin/; 		echo "$(GREEN)[INSTALL]$(NC) aik-ac-hook -> /usr/local/sbin/"; 	fi
 

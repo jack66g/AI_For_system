@@ -17,7 +17,7 @@ import time
 from test_chat import FACE, FIXTURE, FONT, OCC, Model, history
 from test_preview import read_frame, read_until, stop
 
-REPO = Path(__file__).resolve().parents[4]
+REPO = Path(__file__).resolve().parents[3]
 UPGRADE = REPO / "factory/usr/local/sbin/aik-upgrade"
 PACKAGE = Path(sys.argv[7]).resolve()
 DEST = "usr/local/libexec/aikernel/desktop"
