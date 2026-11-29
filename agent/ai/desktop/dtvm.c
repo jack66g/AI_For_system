@@ -1048,50 +1048,56 @@ int dt_vm_parse_ai(const char *raw, aik_json *o)
 
 /* 遥测行 re.match r"ts=(\d+)\s+pid=(\d+)\s+tgid=\d+\s+cpu=(\d+)\s+
  * cat=(\d+)\s+ev=(\d+)\s+sev=(\d+)\s+len=(\d+)"(前缀匹配,尾随不限) */
-static int match_tele_line(const char *line, long long v[7], long long *lenv)
+static int match_tele_fields(const char *line, const char *const keys[],
+                             const int fields[], size_t count, long long v[7],
+                             long long *lenv)
 {
-	/* K7 44B 头新行序：ts seq pid tgid cpu trace agent cat ev sev
-	 * privacy len——seq/trace/agent/privacy 四字段跳读不进 v
-	 * （trace 为十六进制渲染，skip 走 strcspn 不做十进制校验） */
-	static const char *keys[12] = {
-		"ts=", "seq=", "pid=", "tgid=", "cpu=", "trace=", "agent=",
-		"cat=", "ev=", "sev=", "privacy=", "len="
-	};
-	static const int vidx[12] = { 0, -1, 1, 2, 3, -1, -1, 4, 5, 6, -1, -2 };
 	const char *p = line;
 
-	for (int i = 0; i < 12; i++) {
-		size_t klen = strlen(keys[i]);
+	for (size_t i = 0; i < count; i++) {
+		size_t key_length = strlen(keys[i]);
+		size_t whitespace;
 
-		if (strncmp(p, keys[i], klen) != 0)
+		if (strncmp(p, keys[i], key_length) != 0)
 			return 0;
-		p += klen;
-		if (vidx[i] == -1) {
-			/* skip 字段：值整体越过（至下一空白） */
+		p += key_length;
+		if (fields[i] < 0) {
 			p += strcspn(p, " \t\r\f\v");
 		} else {
-			if (!(*p >= '0' && *p <= '9'))
+			if (*p < '0' || *p > '9')
 				return 0;
-			if (vidx[i] == -2)
-				*lenv = strtoll(p, NULL, 10);
-			else
-				v[vidx[i]] = strtoll(p, NULL, 10);
+			v[fields[i]] = strtoll(p, NULL, 10);
 			p += strspn(p, "0123456789");
 		}
-		{
-			size_t ws = strspn(p, " \t\r\f\v");
-
-			if (ws == 0)
-				return 0; /* \s+ */
-			if (i == 11) {
-				p += ws;
-				goto sev_done;
-			}
-			p += ws;
-		}
+		whitespace = strspn(p, " \t\r\f\v");
+		if (!whitespace)
+			return 0;
+		p += whitespace;
 	}
-sev_done:
+	if (strncmp(p, "len=", 4) != 0 || p[4] < '0' || p[4] > '9')
+		return 0;
+	*lenv = strtoll(p + 4, NULL, 10);
 	return 1;
+}
+
+static int match_tele_line(const char *line, long long v[7], long long *lenv)
+{
+	static const char *const current[] = {
+		"ts=", "seq=", "pid=", "tgid=", "cpu=", "trace=", "agent=",
+		"cat=", "ev=", "sev=", "privacy="
+	};
+	static const int current_fields[] = {0, -1, 1, 2, 3, -1, -1, 4, 5, 6, -1};
+	static const char *const legacy[] = {
+		"ts=", "pid=", "tgid=", "cpu=", "cat=", "ev=", "sev="
+	};
+	static const int legacy_fields[] = {0, 1, 2, 3, 4, 5, 6};
+
+	return match_tele_fields(line, current, current_fields,
+				 sizeof(current_fields) / sizeof(current_fields[0]),
+				 v, lenv)
+	    || match_tele_fields(line, legacy, legacy_fields,
+				 sizeof(legacy_fields) / sizeof(legacy_fields[0]),
+				 v, lenv);
 }
 
 int dt_vm_parse_aiops(const char *raw, aik_json *o)
@@ -1157,7 +1163,7 @@ int dt_vm_parse_aiops(const char *raw, aik_json *o)
 						line[ln - 1] = '\0';
 					{
 						long long v[7];
-						long long lenv;
+						long long lenv = 0;
 
 						if (match_tele_line(line, v,
 								    &lenv)) {

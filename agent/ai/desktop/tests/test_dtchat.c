@@ -634,7 +634,10 @@ int main(void)
 			"---\nDECISION-BODY-LINE\n"
 			"---\nts=1 pid=2 tgid=3 cpu=4 cat=5 ev=6 sev=7 len=8\n"
 			"ts=11 pid=12 tgid=13 cpu=14 cat=15 ev=16 sev=17 "
-			"len=18\nbadline here\n",
+			"len=18\n"
+			"ts=21 seq=2 pid=22 tgid=23 cpu=24 trace=1a agent=0 "
+			"cat=25 ev=26 sev=27 privacy=0 len=28\n"
+			"badline here\n",
 			o);
 		char *d = dt_json_dump_default(o);
 
@@ -647,7 +650,10 @@ int main(void)
 			  "\"ev\": 6, \"sev\": 7, \"len\": 8}, "
 			  "{\"ts\": 11, \"pid\": 12, \"cpu\": 14, "
 			  "\"cat\": 15, \"ev\": 16, \"sev\": 17, "
-			  "\"len\": 18}], \"event_total_recent\": 2}");
+			  "\"len\": 18}, "
+			  "{\"ts\": 21, \"pid\": 22, \"cpu\": 24, "
+			  "\"cat\": 25, \"ev\": 26, \"sev\": 27, "
+			  "\"len\": 28}], \"event_total_recent\": 3}");
 		free(d);
 		aik_json_free(o);
 	}
