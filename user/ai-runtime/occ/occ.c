@@ -78,18 +78,6 @@
 #include "policy/ai_user_policy.h"	/* O-10（UX-O §3）：uid→档位 */
 #include "occ_tools/occ_tools.h"	/* O-9（UX-O §2）：occ_w2_gate 面 */
 
-/*
- * B3 A 路兼容声明：B 路并行实现（occ_ac.h / occ_sme.h），本分支尚未
- * 定义/声明。原型逐字照 B3 契约；主会话合并 B 路后由其实体定义。
- * 本分支**不得**定义或加桩（occ 二进制缺这两个定义而链接失败=预期）。
- */
-extern void occ_ac_set_auto_enabled(int on);
-extern int occ_ac_auto_enabled(void);
-extern int occ_ac_last_auto(long long *ts);
-extern void occ_sme_set_write_enabled(int on);
-extern int occ_sme_write_enabled(void);
-extern int occ_sme_last_write(long long *ts);
-
 /* O-9/O-10（UX-O §2/§3）：occ 面 W2 门 + /su 档位（main 初始化一次；
  * g_w2.tier 主线程写（/su）·worker 读——volatile int 单字，benign） */
 static occ_w2_gate g_w2;
@@ -5756,8 +5744,7 @@ int main(int argc, char **argv)
 	 * occ_loop_run）、TUI（run_interactive→tui_worker_main）与
 	 * headless 各分支。优先级=环境总闸（OCC_AC/OCC_SME，绑定层自判）
 	 * ＞ 用户设置 ＞ 缺省 on。读失败=缺省全开（load_error 可经
-	 * /autocompact status 展示），不阻塞启动；缺 B 路定义时链接失败
-	 * =本分支预期。 */
+	 * /autocompact status 展示），不阻塞启动。 */
 	{
 		char serr[192];
 
