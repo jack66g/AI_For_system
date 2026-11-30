@@ -12,4 +12,4 @@
 | 用户态五层结构 / 能力面 | [`SYSTEM-ARCHITECTURE.md`](../../architecture/system/system-architecture.md) §3.3 |
 | 能力→检索→执行→权限→追踪矩阵 | [`ARCHITECTURE-MATRIX.md`](../../architecture/ai-runtime/capability-matrix.md) |
 | 轨迹 JSONL schema | [`trace-schema.md`](../../architecture/telemetry/trace-schema.md) |
-| 工具单一正典 | [`../tools/tools.json`](../../../agent/ai/tools/tools.json) |
+| 工具单一正典 | [`../tools/tools.json`](../../../user/ai-runtime/executor/tools.json) |
