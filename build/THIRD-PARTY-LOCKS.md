@@ -140,7 +140,7 @@ python3 build/third_party_lock.py --selftest
    旧路径读不到时它会拒绝，确认是有意删除再加 `--allow-shrink`。
 2. **新增一个第三方件**：先在清单里加一条（路径、来源、版本、许可、证据），再跑 `--write-lock`。
    没有来源与许可证据的，字段里如实写「未知」。
-3. **挂门**：建议把 `--check` 接进 `make check` 与打 ISO 脚本的前置检查。这要改 `Makefile` 与 `build/w17n_build_iso.sh`，
+3. **挂门**：建议把 `--check` 接进 `make check` 与打 ISO 脚本的前置检查。这要改 `Makefile` 与 `packaging/iso/build.sh`（双版为 `build-editions.sh`），
    不在本棒的文件集内，没有动（§7）。
 4. 校验器对入库清单的依赖只有 `git`（读 HEAD 里的 blob），普通用户即可运行，不需要 root。
 
@@ -160,10 +160,10 @@ DEC-03 的拍板是「新增二进制不进树、改制品库；不重写历史�
 |---|---|---|
 | `make clean` | `Makefile:201-219` | 给三个子目录的 clean 传空变量，才不把锚删掉 |
 | `make world` | `Makefile:81-123` | 重建一方件；产物落在锚的同一路径上 |
-| 出厂清单 | `build/factory_manifest.py` 的 `ENTRIES` | `occ`、`aistreamd`、`aipd`、`aik-ime` 的 `src` 就是入库的锚 |
-| 刷新脚本 | `build/w17n_factory_refresh.py:130-146`、`:225-226` | 按清单从仓装；rime 数据与 aik-ime 运行库整目录拷 |
-| 打 ISO 脚本 | `build/w17n_build_iso.sh:31`、`:48-69` | 先跑清单审计，再断言一批必备件在位 |
-| 树宪章门 | `user/ai-runtime/executor/check_tree.sh` 的 `ELF_ALLOW`（14 项）与 `MUST_TRACK` 哨兵 | 被跟踪的 ELF 只许在这 14 项内 |
+| 出厂清单 | `packaging/factory/factory_manifest.py` 的 `ENTRIES` | `occ`、`aistreamd`、`aipd`、`aik-ime` 的 `src` 就是入库的锚 |
+| 刷新脚本 | `packaging/factory/refresh.py` | 按清单从仓装；rime 数据与 aik-ime 运行库整目录拷 |
+| 打 ISO 脚本 | `packaging/iso/build.sh`（单版）/ `packaging/iso/build-editions.sh`（双版） | 先跑清单审计，再断言一批必备件在位 |
+| 树宪章门 | `tools/check_tree.sh` 的 `ELF_ALLOW`（14 项）与 `MUST_TRACK` 哨兵 | 被跟踪的 ELF 只许在这 14 项内 |
 | 树宪章 | `docs/architecture/engineering/tree-charter.md` 1.2 | 写着同源锚例外 |
 | 本清单 | `build/third_party.lock.json` | 9 个 `tracked-in-repo` 组件的 `repo_paths` 与 `repo_map` |
 
@@ -187,10 +187,10 @@ DEC-03 的拍板是「新增二进制不进树、改制品库；不重写历史�
 |---|---|
 | `make clean` | 锚不在树里，不再需要传空变量的特例 |
 | `make world` | 开头加一步校验制品目录；缺输入件即停 |
-| `build/factory_manifest.py` | 第三方件的 `src` 改成按哈希引用；一方件加一个锚哈希字段供「先编后比」 |
-| `build/w17n_factory_refresh.py` | 「仓内件不存在即停」扩成「制品目录缺件或哈希不符即停」；整目录拷改为按锁定清单取件 |
-| `build/w17n_build_iso.sh` | 必备件断言之前加 `third_party_lock.py --check` |
-| `user/ai-runtime/executor/check_tree.sh` | `ELF_ALLOW` 分两步减到 0；`MUST_TRACK` 哨兵里的入库二进制改成必须被忽略；最终门是「被跟踪的 ELF 为 0」 |
+| `packaging/factory/factory_manifest.py` | 第三方件的 `src` 改成按哈希引用；一方件加一个锚哈希字段供「先编后比」 |
+| `packaging/factory/refresh.py` | 「仓内件不存在即停」扩成「制品目录缺件或哈希不符即停」；整目录拷改为按锁定清单取件 |
+| `packaging/iso/build-editions.sh` | 必备件断言之前加 `third_party_lock.py --check` |
+| `tools/check_tree.sh` | `ELF_ALLOW` 分两步减到 0；`MUST_TRACK` 哨兵里的入库二进制改成必须被忽略；最终门是「被跟踪的 ELF 为 0」 |
 | `docs/architecture/engineering/tree-charter.md` | 删 1.2 的同源锚例外；1.5 的出处在「锁定清单」之外加上「制品库」 |
 | `build/third_party.lock.json` | 9 个 `tracked-in-repo` 组件的仓内路径改成制品引用；校验器的仓内检查换成制品目录检查 |
 
@@ -228,7 +228,8 @@ DEC-03 的拍板是「新增二进制不进树、改制品库；不重写历史�
 ## 7. 本棒没有动的
 
 - 没有移走、改名或删除任何入库二进制。
-- 没有改 `Makefile`、`build/w17n_*`、`build/factory_manifest.py`、`user/ai-runtime/executor/check_tree.sh`、`docs/architecture/engineering/tree-charter.md`。
+- 没有改 `Makefile`、当时的旧打版脚本、`packaging/factory/factory_manifest.py`、`tools/check_tree.sh`、`docs/architecture/engineering/tree-charter.md`
+  （旧脚本已归档；本节为历史记录）。
   §5 第 3 点与 §6 里涉及它们的改法都只是方案。
 - 没有补任何缺失的许可文本，也没有去核 rime 数据与 ollama 的版本。
 

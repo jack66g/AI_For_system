@@ -22,14 +22,14 @@
 | `rebuild_src` | 可选：第二份构建产物，仅作对账佐证，不安装 |
 | `note` | 非显然选择的理由 |
 
-清单一共 28 条：26 条由刷新脚本从仓装（含 aikd 的三个 static 资产），
+清单一共 29 条：27 条由刷新脚本从仓装（含 aikd 的三个 static 资产），
 2 条 NO_RECIPE（见 §6）。
 
 ## 2. 比较口径
 
 - **主判据是 md5**：出厂树件 vs 仓内件，按同一 `postprocess` 处理后的字节。
   `postprocess=strip` 时，清单模块把仓内产物**复制到临时文件**再 strip；
-  **绝不就地 strip 仓内产物**（旧 `agent/ai/build-rootfs.sh` 的就地 strip
+  **绝不就地 strip 仓内产物**（旧基座链脚本的就地 strip 已归档，历史证据，
   不再沿用）。
 - **脚本**按文本 md5 比，状态记 `SCRIPT`；`asset` 按字节 md5 比。
 - **ELF 漂移要分类**：md5 不等时，清单模块逐节比较（ELF64 节头），并给出
@@ -66,10 +66,10 @@
 
 ## 4. 复现步骤（主会话在打 ISO 时执行）
 
-1. 在仓根构建全部待刷新件（示例；按清单 `recipe` 字段逐条执行）：
-   - `make -C agent/ai occ`
-   - `make -C agent/ai aik-sandbox`
-   - `make -C agent/ai aik-compat` / `aik-gcm`
+1. 在仓根 `make world` 构建全部待刷新件。单件重建时按清单 `recipe` 字段执行，例如：
+   - `make -C user/ai-runtime/occ all`
+   - `make -C user/ai-runtime aik-sandbox`
+   - `make -C user/ai-runtime aik-compat` / `aik-gcm`
    - `make -C user/sme/service -j1 all`（出 `aikd`）
    - `make -C user/services/event-stream`、`make -C user/services/event-stream aik-pqdump`
    - `make -C user/services/aipd`
@@ -90,7 +90,7 @@
 - 现行 Makefile（`user/ai-runtime/Makefile` 的 `$(SB_BIN)`）产物在
   **`user/ai-runtime/aik-sandbox`**；`user/ai-runtime/sandbox/aik-sandbox` 只是旧链的
   未跟踪"出厂同源锚"。
-- 当前源码（fc2482f）重编 `make -C agent/ai aik-sandbox` 得到
+- 当前源码（fc2482f 时）按 `make -C user/ai-runtime aik-sandbox` 重编（历史证据）得到
   **1,111,080B / md5 6ad156b18be24435bbb7b8c8cb07c9e7 / BuildID
   9354c6d6873cbe518c68a6e104576dd9a514f3ac**，与出厂件、与旧锚
   **三者同一件**。
@@ -144,7 +144,7 @@
 - 出厂 `/usr/bin/aikctl`：ELF 995,952B（9-29），是**另一个程序**——C 版
   内核 netlink CLI；其源码在仓外的内核构建树 `tools/ai/`，本仓
   `tools/` 目录已不存在，`git log -- tools/ai/aikctl` 为空。
-- `agent/ai/build-rootfs.sh:152-154` 仍引用 `$SRC/tools/ai/aikctl`
+- `build-rootfs.sh:152-154`（脚本已归档，历史证据）仍引用 `$SRC/tools/ai/aikctl`
   （`$SRC` 指向内核构建树），属旧链残留；与刷新脚本的
   `user/services/aikctl/aikctl` 不是同一内容、不同用途。
 - 结论：刷新用 Python 版（已在清单）；`/usr/bin/aikctl` 记 NO_RECIPE，
@@ -179,12 +179,12 @@
 | `/usr/bin/aikctl` | `04b609a9e03250a4ddc5854bd2cf60d1` | 旧 C 版 netlink CLI，源码不在本仓 | 决定退役或把源码收回仓内并补配方 |
 
 **recipe-drift（基座链断点，refresh 链不受影响）**：
-`agent/ai/build-rootfs.sh:152,154` 仍引用 `$SRC/tools/ai/aikctl`，而本仓
+`build-rootfs.sh:152,154`（脚本已归档，历史证据）仍引用 `$SRC/tools/ai/aikctl`，而本仓
 没有 `tools/` 目录（`git ls-files tools/ai` 为空），`$SRC` 指向的是仓外
 内核构建树。从零跑一遍基座链会在 strip/install 这两行失败；现役刷新链
 不读该路径（清单取 `user/services/aikctl/aikctl`，md5
 `9655b40052ba2b0c6e1b452bc65586ec`，与出厂 `/usr/local/bin/aikctl` 同值）。
-本任务边界只到 `build/`，`build-rootfs.sh` 的这条死引用留给 ENG-05/07。
+本任务边界只到 `build/`，`build-rootfs.sh` 的这条死引用（脚本已归档，历史证据）留给 ENG-05/07。
 
 第三/四方件（`busybox` 及 109 个 applet 符号链接、`ollama`、
 `/usr/local/lib/aik-ime/*`、`/usr/local/lib/ollama/*`）走
