@@ -3979,18 +3979,9 @@ static int tui_tilde_dispatch(struct tui_app *a, const char *line)
 
 /* ---- B3：/autocompact /memory（用户行为开关；PL-3 §4.12–4.14） ---- */
 
-/* epoch → 本地时间；0/失败显示占位 */
-static void app_fmt_local_ts(long long ts, char *buf, size_t cap)
-{
-	struct tm tm;
-	time_t t = (time_t)ts;
-
-	if (ts <= 0 || !localtime_r(&t, &tm) ||
-	    strftime(buf, cap, "%Y-%m-%d %H:%M:%S", &tm) == 0)
-		snprintf(buf, cap, "%s", L_("未知时间"));
-}
-
-/* 最近一次自动换窗/写回结果：0=从未 1=成功@… -1=失败@… */
+/* 最近一次自动换窗/写回结果：0=从未 1=成功@… -1=失败@…
+ * B 路回填 *ts 为 epoch 毫秒——格式化统一走 occ_settings_fmt_local_ts
+ * （内部 /1000，避免把毫秒当秒导致“未知时间”）。 */
 static void app_last_result(long long ts, int st, char *buf, size_t cap)
 {
 	char tb[32];
@@ -3999,7 +3990,7 @@ static void app_last_result(long long ts, int st, char *buf, size_t cap)
 		snprintf(buf, cap, "%s", L_("从未"));
 		return;
 	}
-	app_fmt_local_ts(ts, tb, sizeof(tb));
+	occ_settings_fmt_local_ts(ts, tb, sizeof(tb));
 	snprintf(buf, cap, st > 0 ? L_("成功@%s") : L_("失败@%s"), tb);
 }
 
@@ -5760,6 +5751,20 @@ int main(int argc, char **argv)
 	}
 	if (argc == 2 && !strcmp(argv[1], "--desktop-model"))
 		return occ_desktop_model_setup(model_toml, provider_toml);
+	/* B3（PL-3 §4.13）：读用户设置并下发绑定层。必须在**所有**
+	 * occ_loop_run 进程入口之前：--desktop-chat（desktop_chat→
+	 * occ_loop_run）、TUI（run_interactive→tui_worker_main）与
+	 * headless 各分支。优先级=环境总闸（OCC_AC/OCC_SME，绑定层自判）
+	 * ＞ 用户设置 ＞ 缺省 on。读失败=缺省全开（load_error 可经
+	 * /autocompact status 展示），不阻塞启动；缺 B 路定义时链接失败
+	 * =本分支预期。 */
+	{
+		char serr[192];
+
+		(void)occ_settings_init(serr, sizeof(serr));
+		occ_ac_set_auto_enabled(occ_settings_autocompact());
+		occ_sme_set_write_enabled(occ_settings_memory_write());
+	}
 	if (argc >= 2 && !strcmp(argv[1], "--desktop-chat")) {
 		if (argc != 5)
 			return 2;
@@ -5785,17 +5790,6 @@ int main(int argc, char **argv)
 			OCC_W2_TIER_CONFIRMED : OCC_W2_TIER_RESTRICTED;
 		g_w2.tier = g_w2_base_tier;
 		g_w2_ready = 1;
-	}
-	/* B3（PL-3 §4.13）：读用户设置并下发绑定层。优先级=
-	 * 环境总闸（OCC_AC/OCC_SME，绑定层自己判）＞ 用户设置 ＞ 缺省 on。
-	 * 读失败=缺省全开（load_error 可经 /autocompact status 展示），
-	 * 不阻塞启动；缺 B 路定义时链接失败=本分支预期。 */
-	{
-		char serr[192];
-
-		(void)occ_settings_init(serr, sizeof(serr));
-		occ_ac_set_auto_enabled(occ_settings_autocompact());
-		occ_sme_set_write_enabled(occ_settings_memory_write());
 	}
 	/* E3：编排开关开才建运行时（默认关=零开销零行为变化） */
 	if (occ_orch_tools_enabled()) {

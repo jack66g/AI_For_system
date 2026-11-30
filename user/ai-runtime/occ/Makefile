@@ -199,7 +199,7 @@ test: $(PURE_BINS) $(CORE_BINS) tests/test_w2gate tests/test_plan_gate tests/tes
 				  tests/test_kernel_tools tests/test_settings; do \
 		./$$t || exit 1; \
 	done
-	@echo "occ unit tests (a1+a2+a3+b1+b2+c2+c3+d1+debt+e1+e2+e4+uxo+p2a+b2plan+b2model+b2kernel): ALL GREEN"
+	@echo "occ unit tests (a1+a2+a3+b1+b2+c2+c3+d1+debt+e1+e2+e4+uxo+p2a+b2plan+b2model+b2kernel+b3settings): ALL GREEN"
 
 # occ -p 冒烟（本地 mock LLM 回放 SSE；mock 仅测试，明标）
 p-smoke: $(BIN_OCC)

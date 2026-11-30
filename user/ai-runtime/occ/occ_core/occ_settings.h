@@ -47,6 +47,14 @@ int occ_settings_memory_write(void);
 int occ_settings_load_error(char *buf, size_t cap);
 
 /*
+ * occ_settings_fmt_local_ts - epoch 毫秒 → 本地时间 "YYYY-MM-DD HH:MM:SS"。
+ * B 路 occ_ac_last_auto/occ_sme_last_write 的 *ts 是毫秒（见 occ_ac.h/
+ * occ_sme.h），本函数负责 /1000；ms<=0 或格式化失败填 "未知时间"。
+ * （单测 TZ 无关断言：ms=1700000000000 输出含 "2023"。）
+ */
+void occ_settings_fmt_local_ts(long long ms, char *buf, size_t cap);
+
+/*
  * occ_settings_set - 改一项并原子落盘。
  * 返回 0=已改并落盘 1=值未变（无写无审计） -1=失败（旧值/旧文件保留）
  */

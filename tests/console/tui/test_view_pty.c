@@ -1300,16 +1300,13 @@ int main(void)
 
 	/* ---- KT2. kitty 探测回复 → push 增强 + CSI-u Enter 提交 + pop ----
 	 * 进屏即发探测 CSI ? u；注入回复 CSI ? 1 u → view push CSI > 1 u；
-	 * 再 CSI-u 形 Enter（\x1b[13u）提交 /help；退出前 pop CSI < u。
-	 * B3：/help 首行在 80x24 下已顶到可见区上缘（commands: 行新增
-	 * /autocompact /memory 后折行多一行）——提交铁证改用 /~ 行的
-	 * /~pwd token（仍只由 /help 渲染产生，语义不变）。 */
+	 * 再 CSI-u 形 Enter（\x1b[13u）提交 /help；退出前 pop CSI < u。 */
 	{
 		static const char reply[] = "\x1b[?1u";	/* 探测回复 flags=1 */
 		static const char keys2[] = "/help\x1b[13u";	/* CSI-u Enter */
 		const char *needles[] = {
 			"\x1b[>1u",		/* push 增强键型 */
-			"/~pwd"			/* CSI-u Enter 生效 */
+			"commands:"		/* CSI-u Enter 生效 */
 		};
 
 		rc = run_scenario(reply, sizeof(reply) - 1, needles, 2, 0,
@@ -1318,7 +1315,7 @@ int main(void)
 		OK(rc == 0, "KT2-kitty-probe-push-csiu");
 		OK(find_bytes(out, out_len, "\x1b[>1u") != NULL,
 		   "KT2-push-bytes");
-		OK(find_bytes(out, out_len, "/~pwd") != NULL,
+		OK(find_bytes(out, out_len, "commands:") != NULL,
 		   "KT2-csiu-enter-submit");
 		OK(find_bytes(out, out_len, "\x1b[<u") != NULL,
 		   "KT2-pop-before-exit");

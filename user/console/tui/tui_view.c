@@ -421,7 +421,7 @@ static void tv_help_text(tui_view *v, char *buf, size_t cap)
 		 L_("commands: /exit /clear /help (built-in) · /new /sessions"
 		    " /status /config /models /rename /tools /sandbox /trace /lease"
 		    " /compact · /tasks 任务面板 · /plan /unplan 只读调研"
-		    " · /autocompact 自动换窗开关 · /memory 记忆写回开关\n"
+		    " · /autocompact /memory\n"
 		    "/~: 系统命令（/~pwd /~cd；其余沙箱 sh -c；单独 /~ 帮助）\n"
 		    "/compact: 手动 autocondense 换窗（OCC_AC=on）\n"
 		    "三分：/compact=摘要进新窗 · /clear=归档+换窗（可找回）"

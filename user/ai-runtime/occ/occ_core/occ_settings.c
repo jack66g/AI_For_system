@@ -147,6 +147,8 @@ static void s_audit(const char *name, int old, int on, const char *source,
 	fd = open(apath, O_WRONLY | O_APPEND | O_CREAT, 0600);
 	if (fd < 0)
 		return;
+	/* 已存在文件可能沿用历史宽权限：每次强制 0600 */
+	(void)fchmod(fd, 0600);
 	n = snprintf(line, sizeof(line),
 		     "ts=%lld uid=%ld event=settings name=%s old=%s new=%s"
 		     " source=%s result=%s\n",
@@ -384,6 +386,23 @@ int occ_settings_load_error(char *buf, size_t cap)
 	if (buf && cap)
 		snprintf(buf, cap, "%s", g_load_err);
 	return -1;
+}
+
+void occ_settings_fmt_local_ts(long long ms, char *buf, size_t cap)
+{
+	struct tm tm;
+	time_t t;
+
+	if (!buf || cap == 0)
+		return;
+	if (ms <= 0) {
+		snprintf(buf, cap, "未知时间");
+		return;
+	}
+	t = (time_t)(ms / 1000);	/* B 路回填毫秒；负值上面已按未知处理 */
+	if (localtime_r(&t, &tm) == NULL ||
+	    strftime(buf, cap, "%Y-%m-%d %H:%M:%S", &tm) == 0)
+		snprintf(buf, cap, "未知时间");
 }
 
 int occ_settings_set(const char *name, int on, const char *source,

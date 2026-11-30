@@ -155,9 +155,12 @@ int main(void)
 			    sizeof(err)) == 1, "noop-returns-1");
 	OK(audit_lines(g_audit) == n0, "noop-no-audit");
 
-	/* ---- 4. memory_write 独立持久化 ---- */
+	/* ---- 4. memory_write 独立持久化；审计文件强制回 0600 ---- */
+	OK(chmod(g_audit, 0644) == 0, "fixture-audit-wide-mode");
+	OK(mode_of(g_audit) == 0644, "fixture-audit-wide-mode-readback");
 	OK(occ_settings_set("memory_write", 0, "/memory", err,
 			    sizeof(err)) == 0, "set-memory-off");
+	OK(mode_of(g_audit) == 0600, "audit-mode-forced-0600");
 	OK(occ_settings_memory_write() == 0, "set-memory-memory");
 	occ_settings_test_reset();
 	OK(occ_settings_init(err, sizeof(err)) == 0, "reinit2-ok");
@@ -296,6 +299,17 @@ int main(void)
 	   "parse-mem-write-junk-usage");
 	OK(occ_settings_parse_memory("junk", &act, err, sizeof(err)) == -1,
 	   "parse-mem-junk");
+
+	/* ---- 10. 时间格式化：B 路 *ts=epoch 毫秒（/1000，TZ 无关） ---- */
+	occ_settings_fmt_local_ts(1700000000000LL, buf, sizeof(buf));
+	OK(strstr(buf, "2023") != NULL &&
+	   strcmp(buf, "未知时间") != 0, "fmt-ms-local-year");
+	OK(strlen(buf) == 19 && buf[4] == '-' && buf[10] == ' ' &&
+	   buf[13] == ':', "fmt-ms-shape");
+	occ_settings_fmt_local_ts(0, buf, sizeof(buf));
+	OK(strcmp(buf, "未知时间") == 0, "fmt-zero-unknown");
+	occ_settings_fmt_local_ts(-1700000000000LL, buf, sizeof(buf));
+	OK(strcmp(buf, "未知时间") == 0, "fmt-negative-unknown");
 
 	printf("test_settings: %d ok, %d fail\n", n_ok, n_fail);
 	return n_fail ? 1 : 0;
