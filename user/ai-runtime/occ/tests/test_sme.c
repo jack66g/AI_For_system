@@ -11,6 +11,9 @@
  *      环 rc 仍 OCC_LOOP_OK）；
  *   3) 写回配额：20 条写入成功、第 21 条被会话级配额挡下（读不限）；
  *   4) 开关：OCC_SME=off → 禁用且状态诚实显示 off。
+ *   5) 用户写回开关（PL-3/D7-D8）：默认开；off 后 remember/_ex 零 add、
+ *      零配额、状态不变，检索仍命中；重开恢复；last_write 记账（成功 1、
+ *      AI_ERR -1、从未 0）。
  *
  * mock 仅本单测（明标）；线程模型与 test_memory_api 同款 accept 循环。
  */
@@ -276,6 +279,17 @@ int main(void)
 	unsetenv("OCC_STATE_NOTICE");
 	occ_sme_test_set_state(0);
 
+	/* ---- 0) 用户写回开关默认值与 last_write 初始态 ---- */
+	OK(occ_sme_write_enabled() == 1, "write-enabled-default");
+	{
+		long long ts = -1;
+
+		OK(occ_sme_last_write(&ts) == 0 && ts == 0,
+		   "last-write-never");
+		occ_sme_test_reset_last();
+		OK(occ_sme_last_write(NULL) == 0, "last-write-reset-hook");
+	}
+
 	/* ---- 1) 检索注入（mock 在线） ---- */
 	if (srv_start() != 0) {
 		printf("mock server start failed\n");
@@ -343,6 +357,54 @@ int main(void)
 	   "write-importance-0.5");
 	OK(strstr(g_last_add, "测试会话") != NULL, "write-carries-title");
 
+	/* ---- 3b) 用户写回开关（PL-3/D7-D8） ---- */
+	{
+		int add0 = g_n_add;
+		int q0 = occ_sme_quota_left("ses_wgate");
+		long long ts = 0, ts_prev = 0;
+		int last_prev = occ_sme_last_write(&ts_prev);
+		char *lb;
+
+		OK(q0 == OCC_SME_SESSION_QUOTA, "wgate-quota-fresh");
+		OK(last_prev == 1, "wgate-prev-last-success");
+		occ_sme_set_write_enabled(0);
+		OK(occ_sme_write_enabled() == 0, "wgate-getter-off");
+		occ_sme_test_set_state(1);
+		rc = occ_sme_remember("ses_wgate", "关写", "关写期间不该落库");
+		OK(rc == 0, "wgate-remember-skip");
+		OK(g_n_add == add0, "wgate-zero-add");
+		OK(occ_sme_quota_left("ses_wgate") == q0, "wgate-quota-unchanged");
+		OK(strcmp(occ_sme_status(), "@sme:on") == 0,
+		   "wgate-state-unchanged");
+		/* 检索/注入不受写开关影响（D8：检索不可关闭） */
+		lb = occ_sme_lookup("暗号 blue-whale-42 是什么");
+		OK(lb && strstr(lb, "blue-whale-42") != NULL,
+		   "wgate-lookup-still-hit");
+		free(lb);
+		/* remember_ex 同样零 add */
+		rc = occ_sme_remember_ex("ses_wgate", "关写", "分层也不该落库",
+					 "g:", NULL);
+		OK(rc == 0, "wgate-remember-ex-skip");
+		OK(g_n_add == add0, "wgate-ex-zero-add");
+		OK(occ_sme_quota_left("ses_wgate") == q0,
+		   "wgate-ex-quota-unchanged");
+		OK(occ_sme_last_write(&ts) == last_prev && ts == ts_prev,
+		   "wgate-skip-last-unchanged");
+
+		/* 重新打开 → 恢复写回，last_write 记账 */
+		occ_sme_set_write_enabled(1);
+		OK(occ_sme_write_enabled() == 1, "wgate-getter-on");
+		rc = occ_sme_remember("ses_wgate", "开写", "开写后应当落库");
+		OK(rc == 1, "wgate-remember-ok");
+		OK(g_n_add == add0 + 1, "wgate-add-plus-one");
+		OK(occ_sme_quota_left("ses_wgate") == q0 - 1,
+		   "wgate-quota-minus-one");
+		OK(occ_sme_last_write(&ts) == 1 && ts > 0,
+		   "wgate-last-success");
+		OK(strstr(g_last_add, "开写后应当落库") != NULL,
+		   "wgate-write-carries-text");
+	}
+
 	/* ---- 4) 服务不可达 → 诚实降级 ---- */
 	srv_stop();
 	blk = occ_sme_lookup("还能查到吗");
@@ -387,6 +449,7 @@ static double e6_last_imp;
 static char e6_last_meta[512];
 static int e6_add_calls;
 static int e6_search_calls;
+static int e6_add_fail;		/* 1=桩 add 返回 AI_ERR（失败路径） */
 /* 桩按 tags 含关键字回 canned 响应 */
 static char e6_canned_task[256];
 static char e6_canned_base[256];
@@ -404,7 +467,7 @@ static int e6_stub_add(struct sme_add_opts *o, char *resp, size_t cap)
 	e6_last_imp = o->has_importance ? o->importance : -1.0;
 	snprintf(e6_last_meta, sizeof(e6_last_meta), "%s",
 		 o->metadata_json ? o->metadata_json : "");
-	return AI_OK;
+	return e6_add_fail ? AI_ERR_GENERIC : AI_OK;
 }
 
 static int e6_stub_search(struct sme_search_opts *o, char *resp,
@@ -483,6 +546,31 @@ static void e6_cases(void)
 		OK(blk && strstr(blk, "TASKHIT") &&
 		   !strstr(blk, "BASEHIT"), "e6-lookup-failed-scope");
 		free(blk);
+	}
+
+	/* 用户写回开关 + last_write 失败语义（桩：add → AI_ERR） */
+	{
+		int adds = e6_add_calls;
+		int q = occ_sme_quota_left("ses_e6w");
+		long long ts = 0;
+
+		occ_sme_set_write_enabled(0);
+		OK(occ_sme_remember_ex("ses_e6w", "t", "关写不落库", "g:",
+				       NULL) == 0, "e6-wgate-skip");
+		OK(e6_add_calls == adds &&
+		   occ_sme_quota_left("ses_e6w") == q,
+		   "e6-wgate-zero-add-quota");
+		occ_sme_set_write_enabled(1);
+		e6_add_fail = 1;
+		OK(occ_sme_remember_ex("ses_e6w", "t", "必失败", "g:",
+				       NULL) == -1, "e6-write-fail-rc");
+		OK(occ_sme_last_write(&ts) == -1 && ts > 0,
+		   "e6-write-fail-last");
+		OK(occ_sme_quota_left("ses_e6w") == q,
+		   "e6-write-fail-no-quota-bump");
+		e6_add_fail = 0;
+		OK(strcmp(occ_sme_status(), "@sme:off") == 0,
+		   "e6-write-fail-state-off");
 	}
 
 	occ_sme_set_bridge(NULL);

@@ -33,6 +33,46 @@
 /* 状态：0=unknown 1=on 2=off */
 static int g_sme_state;
 
+/* 用户设置：跨会话写回开关（默认 1，PL-3/D7-D8）与 last_write 记账。
+ * 进程内静态态、无锁（线程合同见头注释）。检索/注入不受本开关影响。 */
+static int g_sme_write_enabled = 1;
+/* last_write：0=从未 1=成功 -1=失败；ts=epoch 毫秒（从未=0） */
+static int g_sme_last_write;
+static long long g_sme_last_write_ts;
+
+void occ_sme_set_write_enabled(int on)
+{
+	g_sme_write_enabled = on ? 1 : 0;
+}
+
+int occ_sme_write_enabled(void)
+{
+	return g_sme_write_enabled;
+}
+
+int occ_sme_last_write(long long *ts)
+{
+	if (ts)
+		*ts = g_sme_last_write_ts;
+	return g_sme_last_write;
+}
+
+void occ_sme_test_reset_last(void)
+{
+	g_sme_last_write = 0;
+	g_sme_last_write_ts = 0;
+}
+
+/* 只在实际 POST 之后调用（跳过路径不记账） */
+static void sme_note_last_write(int ok)
+{
+	struct timeval tv;
+
+	gettimeofday(&tv, NULL);
+	g_sme_last_write_ts = (long long)tv.tv_sec * 1000 + tv.tv_usec / 1000;
+	g_sme_last_write = ok ? 1 : -1;
+}
+
 int occ_sme_test_set_state(int v)
 {
 	int old = g_sme_state;
@@ -258,6 +298,8 @@ int occ_sme_remember(const char *session_id, const char *title,
 
 	if (!occ_sme_enabled() || !session_id || !text || !*text)
 		return 0;
+	if (!g_sme_write_enabled)
+		return 0;	/* 用户关闭写回：跳过（不是错误），零 HTTP/配额 */
 	if (occ_sme_quota_left(session_id) <= 0)
 		return 0;		/* 配额尽（§8.3）——不是错误 */
 
@@ -322,10 +364,12 @@ int occ_sme_remember(const char *session_id, const char *title,
 	free(full);
 	if (rc != AI_OK) {
 		g_sme_state = 2;
+		sme_note_last_write(0);
 		return -1;
 	}
 	g_sme_state = 1;
 	quota_bump(session_id);
+	sme_note_last_write(1);
 	ret = 1;
 	return ret;
 }
@@ -355,6 +399,8 @@ int occ_sme_remember_ex(const char *session_id, const char *title,
 
 	if (!occ_sme_enabled() || !session_id || !text || !*text)
 		return 0;
+	if (!g_sme_write_enabled)
+		return 0;	/* 用户关闭写回：跳过（不是错误），零 HTTP/配额 */
 	if (!lay && !(lay = OCC_SME_LAYER_GLOBAL))
 		return 0;
 	/* 层→tag 族：
@@ -435,10 +481,12 @@ int occ_sme_remember_ex(const char *session_id, const char *title,
 	free(full);
 	if (rc != AI_OK) {
 		g_sme_state = 2;
+		sme_note_last_write(0);
 		return -1;
 	}
 	g_sme_state = 1;
 	quota_bump(session_id);
+	sme_note_last_write(1);
 	ret = 1;
 	return ret;
 }

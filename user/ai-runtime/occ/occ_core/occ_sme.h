@@ -51,6 +51,32 @@
  */
 int occ_sme_enabled(void);
 
+/* ---- 用户开关：跨会话写回（PL-3 / D7-D8） ---- */
+
+/*
+ * 用户设置：1=允许新的跨会话用户记忆写入（默认），0=停止新写入。
+ * 优先级：环境总闸 OCC_SME=off（occ_sme_enabled）> 本用户设置 > 默认 1。
+ * 只关写回：检索/注入（occ_sme_lookup/occ_sme_lookup_ex）始终可用，已有
+ * 记忆照常命中（D8：不提供 /memory off，检索不可关闭）。
+ * 关闭时 occ_sme_remember/_ex 在 enabled 检查后立即返回 0（不是错误）：
+ * 不发 HTTP、不读写配额计数、不改 g_sme_state。
+ * 进程内静态态；读写不加锁（线程合同同文件头）。
+ */
+void occ_sme_set_write_enabled(int on);
+int occ_sme_write_enabled(void);
+
+/*
+ * occ_sme_last_write - 最近一次**实际**写回结果：
+ *   0=从未发生 1=上次写回成功 -1=上次写回失败
+ *   *ts=该次结果时刻（epoch 毫秒；从未=0）。ts 可 NULL。
+ * 只在实际发出 POST /memories 后更新：成功 (now,1)、AI_ERR (now,-1)。
+ * 跳过（写回关闭/配额尽/文本空）不更新。
+ */
+int occ_sme_last_write(long long *ts);
+
+/* 单测复位 last_write（生产勿调用）。 */
+void occ_sme_test_reset_last(void);
+
 /*
  * occ_sme_status - 状态文本（ NOTICE用）：
  *   "@sme:on"  最近一次检索/写回成功

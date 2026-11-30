@@ -57,6 +57,46 @@ static int g_ac_state = 0;
 static occ_ac_fill_fn g_fill;
 static void *g_fill_ud;
 
+/* 用户设置：1=允许自动换窗（默认），0=只关自动换窗（PL-3/D7）。
+ * 进程内静态态、无锁（线程合同见头注释）。 */
+static int g_ac_auto_enabled = 1;
+/* last_auto：0=从未 1=成功 -1=失败；ts=epoch 毫秒（从未=0） */
+static int g_ac_last_auto;
+static long long g_ac_last_auto_ts;
+
+void occ_ac_set_auto_enabled(int on)
+{
+	g_ac_auto_enabled = on ? 1 : 0;
+}
+
+int occ_ac_auto_enabled(void)
+{
+	return g_ac_auto_enabled;
+}
+
+int occ_ac_last_auto(long long *ts)
+{
+	if (ts)
+		*ts = g_ac_last_auto_ts;
+	return g_ac_last_auto;
+}
+
+void occ_ac_test_reset_last(void)
+{
+	g_ac_last_auto = 0;
+	g_ac_last_auto_ts = 0;
+}
+
+/* 自动路径记账：只在自动链实际尝试后调用（手动 compact 不走这里） */
+static void ac_note_last_auto(int ok)
+{
+	struct timeval tv;
+
+	gettimeofday(&tv, NULL);
+	g_ac_last_auto_ts = (long long)tv.tv_sec * 1000 + tv.tv_usec / 1000;
+	g_ac_last_auto = ok ? 1 : -1;
+}
+
 int occ_ac_test_set_state(int v)
 {
 	int old = g_ac_state;
@@ -1036,6 +1076,18 @@ static int ac_run_chain(occ_ac_turn *t, int *compacted, char *err,
 	return 0;
 }
 
+/* 自动路径包装：turn_end 的链走这里 → 记 last_auto（成功/失败）。
+ * 手动 occ_ac_compact_now 直调 ac_run_chain，不经过本包装。 */
+static int ac_run_chain_auto(occ_ac_turn *t, int *compacted, char *err,
+			     size_t errlen)
+{
+	int rc = ac_run_chain(t, compacted, err, errlen);
+	int ok = rc == 0 && (!compacted || *compacted);
+
+	ac_note_last_auto(ok);
+	return rc;
+}
+
 /* E5 闸2：长回合水位兜底——/check 报 JUDGE 时打一次 /begin 进行中
  * 快照（不 digest 不 commit；全流程仍在回合收口链）。30s 窗内至多
  * 一次；child 会话不驱动（§5 子不压缩只蒸馏）。返回 1=已打快照。 */
@@ -1100,6 +1152,11 @@ int occ_ac_turn_end(occ_ac_turn *t, int *compacted, char *err,
 		err[0] = '\0';
 	if (!occ_ac_enabled() || !t || !t->session_id || !t->db)
 		return 0;
+	/* 用户设置：自动换窗关闭 → 直接返回。零 HTTP（不 report/check/
+	 * judge/begin/commit）；门控先于 orch 旗 take——请求旗不被吞。
+	 * 手动 occ_ac_compact_now 不经本函数，不受影响。 */
+	if (!occ_ac_auto_enabled())
+		return 0;
 	/* E5 子会话不压缩只蒸馏（ORCH §5）：kind=child 不驱动 ac 链
 	 * （先于 force 旗消费——child 不吞主会话的压缩请求） */
 	{
@@ -1117,7 +1174,7 @@ int occ_ac_turn_end(occ_ac_turn *t, int *compacted, char *err,
 	if (occ_ac_report(t->session_id, t->cwd, t->tokens) != 0)
 		return 0;		/* 不可达 → @ac:off，诚实降级不阻塞 */
 	if (t->force)
-		return ac_run_chain(t, compacted, err, errlen);
+		return ac_run_chain_auto(t, compacted, err, errlen);
 	if (occ_ac_check(t->session_id, should, sizeof(should)) != 0)
 		return 0;
 	if (strcmp(should, "JUDGE") != 0) {
@@ -1132,7 +1189,7 @@ int occ_ac_turn_end(occ_ac_turn *t, int *compacted, char *err,
 			err[0] = '\0';
 		return 0;
 	}
-	return ac_run_chain(t, compacted, err, errlen);
+	return ac_run_chain_auto(t, compacted, err, errlen);
 }
 
 int occ_ac_compact_now(occ_ac_turn *t, char *err, size_t errlen)

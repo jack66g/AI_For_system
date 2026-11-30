@@ -14,6 +14,9 @@
  *   5) 手动 /compact（occ_ac_compact_now）跳过 check/judge；
  *   6) ac 不可达 → @ac:off 诚实降级；OCC_AC=off → 零 HTTP；
  *   7) 绑定总闸 occ_bind_active 四象限。
+ *   8) 用户自动开关（PL-3/D7）：默认开；off 后 turn_end 零 HTTP（含
+ *      force=1，且不吞 orch 请求旗）；手动 compact_now 不受影响；
+ *      last_auto 记账（成功 1、从未 0）与单测复位 hook。
  */
 #define _POSIX_C_SOURCE 200809L
 #include <arpa/inet.h>
@@ -31,6 +34,7 @@
 
 #include "occ_core/occ_ac.h"
 #include "occ_core/occ_loop.h"
+#include "occ_core/orch.h"	/* 闸1 旗取用（occ_orch_compact_take） */
 #include "occ_core/occ_session.h"
 #include "occ_core/occ_sysprompt.h"
 #include "occ_core/occ_tokens.h"
@@ -384,6 +388,17 @@ int main(void)
 	occ_ac_set_fill(fake_fill, NULL);
 	occ_ac_test_set_state(0);
 
+	/* ---- 0) 用户自动开关默认值与 last_auto 初始态 ---- */
+	OK(occ_ac_auto_enabled() == 1, "auto-enabled-default");
+	{
+		long long lts = -1;
+
+		OK(occ_ac_last_auto(&lts) == 0 && lts == 0,
+		   "auto-last-never");
+		occ_ac_test_reset_last();
+		OK(occ_ac_last_auto(NULL) == 0, "auto-last-reset-hook");
+	}
+
 	/* ---- 1) 绑定总闸四象限 ---- */
 	{
 		occ_loop_opts o;
@@ -504,6 +519,12 @@ int main(void)
 	   strstr(g_commit_body, "\"trigger\":\"water_level\"") != NULL,
 	   "commit-body-digest");
 	OK(strcmp(occ_ac_status(), OCC_AC_ST_OK) == 0, "status-ok");
+	{
+		long long lts = 0;
+
+		OK(occ_ac_last_auto(&lts) == 1 && lts > 0,
+		   "auto-last-success");
+	}
 
 	/* ---- 5) 换窗四证 ---- */
 	{
@@ -617,6 +638,78 @@ int main(void)
 	OK(strstr(g_log, "check;") == NULL, "compact-now-skips-check");
 	OK(strstr(g_log, "judge;") == NULL, "compact-now-skips-judge");
 
+	/* ---- 7b) 用户自动开关（PL-3/D7） ---- */
+	{
+		occ_ac_turn tu;
+		long long ts0 = 0, ts1 = 0;
+		int last0 = occ_ac_last_auto(&ts0);
+
+		OK(last0 == 1, "auto-off-prev-last-success");
+		occ_ac_set_auto_enabled(0);
+		OK(occ_ac_auto_enabled() == 0, "auto-getter-off");
+		/* 自动关：turn_end 零 HTTP（不 report/check） */
+		g_log[0] = '\0';
+		memset(&tu, 0, sizeof(tu));
+		tu.db = db;
+		tu.session_id = sess.id;
+		tu.cwd = tmpdir;
+		tu.tokens = 4242;
+		compacted = 7;
+		rc = occ_ac_turn_end(&tu, &compacted, err, sizeof(err));
+		OK(rc == 0 && compacted == 0, "auto-off-turn-end-noop");
+		OK(g_log[0] == '\0', "auto-off-zero-http");
+		OK(occ_ac_last_auto(&ts1) == last0 && ts1 == ts0,
+		   "auto-off-last-unchanged");
+		/* 自动关 + force=1：仍零请求，且 orch 旗不被吞 */
+		occ_ac_request_compact();
+		g_log[0] = '\0';
+		memset(&tu, 0, sizeof(tu));
+		tu.db = db;
+		tu.session_id = sess.id;
+		tu.cwd = tmpdir;
+		tu.tokens = 4243;
+		tu.force = 1;
+		compacted = 7;
+		rc = occ_ac_turn_end(&tu, &compacted, err, sizeof(err));
+		OK(rc == 0 && compacted == 0 && g_log[0] == '\0',
+		   "auto-off-force-zero-http");
+		OK(occ_orch_compact_take() == 1, "auto-off-keeps-orch-flag");
+		OK(occ_orch_compact_take() == 0, "auto-off-flag-consumed-once");
+		/* 手动 compact_now 不受自动开关影响 */
+		g_log[0] = '\0';
+		memset(&tu, 0, sizeof(tu));
+		tu.db = db;
+		tu.session_id = sess.id;
+		tu.cwd = tmpdir;
+		tu.tokens = 777;
+		rc = occ_ac_compact_now(&tu, err, sizeof(err));
+		OK(rc == 0 && err[0] == '\0', "auto-off-compact-now-rc0");
+		OK(strstr(g_log, "session/start;") != NULL &&
+		   strstr(g_log, "begin;") != NULL &&
+		   strstr(g_log, "commit;") != NULL,
+		   "auto-off-compact-now-http");
+		OK(strstr(g_log, "check;") == NULL &&
+		   strstr(g_log, "judge;") == NULL,
+		   "auto-off-compact-now-manual");
+		OK(occ_ac_last_auto(NULL) == last0,
+		   "manual-compact-no-last-auto");
+		/* 重新打开：自动链恢复，last_auto 记账 */
+		occ_ac_set_auto_enabled(1);
+		g_log[0] = '\0';
+		memset(&tu, 0, sizeof(tu));
+		tu.db = db;
+		tu.session_id = sess.id;
+		tu.cwd = tmpdir;
+		tu.tokens = 8888;
+		compacted = 0;
+		err[0] = '\0';
+		rc = occ_ac_turn_end(&tu, &compacted, err, sizeof(err));
+		OK(rc == 0 && compacted == 1, "auto-reenabled-chain");
+		ts1 = 0;
+		OK(occ_ac_last_auto(&ts1) == 1 && ts1 > 0 && ts1 >= ts0,
+		   "auto-reenabled-last-success");
+	}
+
 	/* ---- 8) ac 不可达 → 诚实降级 ---- */
 	srv_stop();
 	g_log[0] = '\0';
@@ -635,6 +728,7 @@ int main(void)
 
 	/* ---- 9) OCC_AC=off → 零 HTTP ---- */
 	setenv("OCC_AC", "off", 1);
+	occ_ac_set_auto_enabled(1);	/* 总闸优先：自动开也零请求 */
 	g_log[0] = '\0';
 	memset(&t, 0, sizeof(t));
 	t.db = db;
@@ -644,6 +738,11 @@ int main(void)
 	rc = occ_ac_turn_end(&t, &compacted, err, sizeof(err));
 	OK(rc == 0 && compacted == 0, "turn-end-disabled");
 	OK(g_log[0] == '\0', "disabled-zero-http");
+	OK(occ_ac_auto_enabled() == 1, "disabled-master-beats-auto-on");
+	/* 手动 compact 在总闸关时同样拒动（零 HTTP；返回 0=无事可做） */
+	g_log[0] = '\0';
+	rc = occ_ac_compact_now(&t, err, sizeof(err));
+	OK(rc == 0 && g_log[0] == '\0', "compact-now-disabled-no-http");
 	OK(strcmp(occ_ac_status(), OCC_AC_ST_OFF) == 0, "status-off-when-disabled");
 	/* ---- E5 压缩双闸+蒸馏（ORCH §5） ---- */
 	{

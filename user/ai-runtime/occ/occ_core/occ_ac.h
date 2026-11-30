@@ -67,6 +67,36 @@ int occ_bind_active(const occ_loop_opts *opts);
 int occ_ac_enabled(void);		/* env OCC_AC=off → 0 */
 const char *occ_ac_status(void);	/* 见文件头四个宏 */
 
+/* ---- 用户开关：自动换窗（PL-3 / D7） ---- */
+
+/*
+ * 用户设置：1=允许自动换窗（默认），0=只关闭「自动换窗」。
+ * 优先级：环境总闸 OCC_AC=off（occ_ac_enabled）> 本用户设置 > 默认 1。
+ * 关闭后 occ_ac_turn_end 直接返回 0：不发任何 HTTP（report/check/judge/
+ * begin/commit 全跳过），也不消费 orch 压缩请求旗（门控放在
+ * occ_orch_compact_take 之前——旗留给下次自动路径）。手动
+ * occ_ac_compact_now（/compact）不受影响；occ_ac_midturn_snapshot
+ * （只快照不换窗）同样不受影响、保持现状。
+ * 进程内静态态；读写不加锁（线程合同同文件头：worker 同线程，命令线程
+ * 仅在 worker 空闲时读）。
+ */
+void occ_ac_set_auto_enabled(int on);
+int occ_ac_auto_enabled(void);
+
+/*
+ * occ_ac_last_auto - 最近一次**自动**换窗结果：
+ *   0=从未发生 1=上次自动换窗成功 -1=上次自动换窗失败
+ *   *ts=该次结果时刻（epoch 毫秒；从未=0）。ts 可 NULL。
+ * 只在自动路径（occ_ac_turn_end 内经水位/判定或 orch 旗驱动的链）实际
+ * 尝试后更新：链成功且 compacted=1 → (now,1)；链返回失败 → (now,-1)。
+ * 未换窗（水位未到/判定不需要/report 或 check 不可达）保留旧值——那些
+ * 不是「自动换窗尝试」。手动 occ_ac_compact_now 不更新。
+ */
+int occ_ac_last_auto(long long *ts);
+
+/* 单测复位 last_auto（生产勿调用）。 */
+void occ_ac_test_reset_last(void);
+
 /* 会话侧目录：OCC_SESSIONS_DIR > $HOME/.occ/sessions（不存在则建）。
  * 失败返回 NULL（调用方降级：transcript 不落盘但不阻塞对话）。 */
 
@@ -118,6 +148,8 @@ int occ_ac_compact_now(occ_ac_turn *t, char *err, size_t errlen);
 
 /* E5（ORCH §5 压缩双闸+蒸馏） */
 void occ_ac_request_compact(void);	/* 闸1：任务完成触发（收口 force */
+/* 闸2：长回合水位快照（只快照不换窗）——保持现状，不受用户
+ * occ_ac_set_auto_enabled(0) 影响（仍受 OCC_AC=off 总闸与 child 闸约束）。 */
 int occ_ac_midturn_snapshot(occ_db *db, const char *session_id,
 			    const char *cwd, long long tokens);
 int occ_ac_snapshot_verify(const char *path, const char *digest,
