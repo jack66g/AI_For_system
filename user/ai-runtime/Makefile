@@ -208,7 +208,7 @@ all: mbedtls $(TARGET_AI) $(TARGET_SHELL) aistreamd
 mbedtls:
 	@if [ -n "$(filter-out $(wildcard $(MBEDTLS_LIBS)),$(MBEDTLS_LIBS))" ]; then \
 		echo "$(YELLOW)[MBEDTLS]$(NC) Building mbedTLS..."; \
-		$(MAKE) -C $(MBEDTLS_DIR)/library -j$$(nproc) $(notdir $(MBEDTLS_LIBS)) CFLAGS='-O2 -DMBEDTLS_CONFIG_FILE=\"mbedtls/mbedtls-trim.h\" -I$(CURDIR)/include'; \
+		$(MAKE) -C $(MBEDTLS_DIR)/library -j$$(nproc) $(notdir $(MBEDTLS_LIBS)) CFLAGS='-O2 -DMBEDTLS_CONFIG_FILE=\"mbedtls/mbedtls-trim.h\" -I$(abspath $(INCLUDE_DIR))'; \
 	fi
 
 $(TARGET_AI): $(AI_OBJS) $(MBEDTLS_LIBS)

@@ -1,6 +1,6 @@
 #!/bin/bash
 # sbom_check.sh — G1 供给链三件：overlay↔树完整性 / SOURCE-MANIFEST 哈希
-# 核对 / SOURCE_DATE_EPOCH 双构建确定性抽检（aik-compat+aik-gcm）。
+# 核对（已退役则 SKIP）/ SOURCE_DATE_EPOCH 双构建确定性抽检（aik-compat+aik-gcm）。
 # 用法: build/sbom_check.sh [repo_root]（缺省 ~/aikernel-repo-alpha11）
 set -u
 ROOT=${1:-$HOME/aikernel-repo-alpha11}
@@ -8,7 +8,7 @@ cd "$ROOT" || exit 1
 fail=0
 
 echo "== ① overlay↔树完整性+系列（k10 --check-only）=="
-if python3 AIKernel/scripts/k10_patch_series.py --check-only \
+if python3 kernel/framework/scripts/k10_patch_series.py --check-only \
     2>&1 | tail -2; then
     echo "PASS overlays+series"
 else
@@ -19,8 +19,12 @@ echo "== ② SOURCE-MANIFEST 哈希核对 =="
 python3 - "$ROOT" <<'PYEOF' || fail=1
 import hashlib, json, os, sys
 root = sys.argv[1]
-with open(os.path.join(root, "SOURCE-MANIFEST.json"),
-          encoding="utf-8") as f:
+manifest = os.path.join(root, "SOURCE-MANIFEST.json")
+if not os.path.isfile(manifest):
+    print("SOURCE-MANIFEST retired (VERSION/RELEASE-NOTES/MANIFEST.sha256 are authoritative)")
+    print("SKIP SOURCE-MANIFEST")
+    sys.exit(0)
+with open(manifest, encoding="utf-8") as f:
     sbom = json.load(f)
 files = None
 for key in ("files", "manifest", "sources"):
@@ -45,11 +49,11 @@ PYEOF
 
 echo "== ③ 双构建确定性（SOURCE_DATE_EPOCH 抽检）=="
 for bin in aik-compat aik-gcm; do
-    SOURCE_DATE_EPOCH=1700000000 make -C "agent/ai" --no-print-directory "$bin" >/dev/null 2>&1
-    out1=$(sha256sum "agent/ai/$bin" | cut -c1-16)
-    rm -f "agent/ai/$bin"
-    SOURCE_DATE_EPOCH=1700000000 make -C "agent/ai" --no-print-directory "$bin" >/dev/null 2>&1
-    out2=$(sha256sum "agent/ai/$bin" | cut -c1-16)
+    SOURCE_DATE_EPOCH=1700000000 make -C "user/ai-runtime" --no-print-directory "$bin" >/dev/null 2>&1
+    out1=$(sha256sum "user/ai-runtime/$bin" | cut -c1-16)
+    rm -f "user/ai-runtime/$bin"
+    SOURCE_DATE_EPOCH=1700000000 make -C "user/ai-runtime" --no-print-directory "$bin" >/dev/null 2>&1
+    out2=$(sha256sum "user/ai-runtime/$bin" | cut -c1-16)
     if [ -n "$out1" ] && [ "$out1" = "$out2" ]; then
         echo "PASS $bin deterministic sha=$out1"
     else

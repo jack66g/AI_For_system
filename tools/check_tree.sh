@@ -38,7 +38,6 @@ ELF_ALLOW=(
 # 运行报告（每次生成/测试都会重写的文本产物）——不得再被跟踪
 RUN_REPORTS=(
     user/ai-runtime/executor/tools_report.txt
-    agent/ai/tools_report.txt
     user/ai-runtime/occ/tests/orch_b2_report.txt
 )
 # 密钥扫描豁免：路径|模式|字面量sha256|理由
@@ -75,7 +74,7 @@ MUST_IGNORE=(     # 构建产物：必须被忽略
     user/ai-runtime/aik-compat user/ai-runtime/aik-gcm user/services/event-stream/aik-pqdump user/services/api/aikerneld-api
     user/sme/service/smehttp user/ai-runtime/context/autocondensed user/ai-runtime/aikernel-shell
     user/ai-runtime/ai user/ai-runtime/aik-sandbox user/ai-runtime/sandbox/aik-sandbox
-    user/ai-runtime/executor/tools_report.txt agent/ai/tools_report.txt user/ai-runtime/occ/tests/orch_b2_report.txt
+    user/ai-runtime/executor/tools_report.txt user/ai-runtime/occ/tests/orch_b2_report.txt
     tests/ai-runtime/suite/engine.actual.json
     kernel/overlays/kernel/x.o kernel/overlays/kernel/x.ko kernel/overlays/kernel/x.mod
     kernel/overlays/kernel/x.mod.c kernel/overlays/kernel/.x.cmd kernel/overlays/Module.symvers
