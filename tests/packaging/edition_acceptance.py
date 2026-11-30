@@ -202,7 +202,10 @@ def battery(expect_desktop=False, expect_x11=False):
         "B4 GCM": "ok=3" in bench.blk(out, "==B4==", "==B5=="),
         "B5 features": bool(re.search(r"feat_ok=[1-9]", b5)),
         "B5 shadow data": bool(re.search(r"shadow_rows=[1-9]", b5)),
-        "B6 gate and TUI": reached,
+        # B2：直接契约——本轮 root 电池的 VGA 会话必须在
+        # /root/aik-console.log 留 session-start（user=root uid=0
+        # seat=vga）；marker 只证明载荷跑过，不再单独充当 TUI 证据。
+        "B6 gate and TUI": reached and bench.root_console_session(),
         "B7 registered": canary.get("canary_reg_ok") == "1",
         "B7 dispatched": canary.get("canary_dispatched") == "1",
         "B7 confirmed": canary.get("canary_confirmed") == "1",
