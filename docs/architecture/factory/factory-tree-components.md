@@ -71,7 +71,7 @@ d 排在 e 之前是有意的：发行版的 conffile 被项目改写后在 `fac
 | `/lost+found` | 0700 root | 文件系统自建，5 |
 | `/var/cache/apt/archives/partial` | 0700 systemd-network | apt 状态，5 |
 | `/var/cache/private`、`/var/lib/private` | 0700 root | systemd 运行时私有目录，5 |
-| `/var/lib/aikdesktop` | 0700 aikdesk | desktopd 的状态目录（`build/w76b_install_desktop.py:172-175`），5 |
+| `/var/lib/aikdesktop` | 0700 aikdesk | desktopd 的状态目录（`build/w76b_install_desktop.py:172-175`）；**含该 Web 桌面独立的 `chats/` 与 `$HOME/.aikernel/model.toml`，与 root 的 `/root/.aikernel/model.toml` 不是同一份**，5 |
 | `/var/lib/apt/lists/partial` | 0700 systemd-network | apt 状态，5 |
 | `/var/log/aik-console` | 0750 root | aik-console 日志目录（`packaging/factory/refresh.py:157`），5 |
 

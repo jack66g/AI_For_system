@@ -61,7 +61,7 @@
 
 ## 桌面
 
-`desktop/` 是 Web demo 源码；安装到 `/opt/aikdesktop`，unit 为 `factory/etc/systemd/system/aik-desktop.service`。apps-catalog.json 等四件（apps-catalog/desktop/notifs/pin.json）为静态种子数据，随仓库 `desktop/data/` 收编（T7e 起）；运行时可写态由服务在 StateDirectory 生成。
+`desktop/` 是回环 Web 桌面源码；**出厂默认启用（见下方 wants 清单），它自带模型调用与会话存储、不经 OCC、无 OCC 工具面**。安装到 `/opt/aikdesktop`，unit 为 `factory/etc/systemd/system/aik-desktop.service`。apps-catalog.json 等四件（apps-catalog/desktop/notifs/pin.json）为静态种子数据，随仓库 `desktop/data/` 收编（T7e 起）；运行时可写态由服务在 StateDirectory 生成。
 
 ## 秘密与安全
 
@@ -76,7 +76,7 @@
 
 ## 启用关系
 
-`multi-user.target.wants`：`aikernel-api`、`autocondense`、`aikernel-memory`、`ollama`、`sme-seed`、`ssh-keygen`、`aik-desktop`、`nftables`、`systemd-networkd`、`systemd-resolved`、`systemd-timesyncd`、`ssh`、`aik-cron`。
+`multi-user.target.wants`：`aikernel-api`、`autocondense`、`aikernel-memory`、`ollama`、`sme-seed`、`ssh-keygen`、`aik-desktop`、`nftables`、`systemd-networkd`、`systemd-resolved`、`systemd-timesyncd`、`ssh`、`aik-cron`。其中 `aik-desktop` 是回环 Web 桌面，自带模型调用与会话存储、不经 OCC、无工具面；B5 第一项统一。
 `timers.target.wants`：`aikernel-health.timer`、`aikernel-backup.timer`、`aikernel-upgrade-commit.timer`、`aik-disk-check.timer`、`aik-log-trim.timer`。
 
 修改流程：改构建机 rootfs → ISO/qemu 实测 → 按相同相对路径收编回本目录；不要只改本目录当构建层。

@@ -2,12 +2,14 @@
 
 # AIKernel 架构矩阵：能力 → 检索 → 执行 → 权限 → 追踪
 
-> 状态注记（2026-10-23，alpha.12.0）： 本文为 W68 系统逻辑收口快照（130 工具/7 域/10 通道）。当前注册表 **156 工具/9 域/11 通道**（W76 +desktop 域 20、W77c +clarify、W77d +model 域 5）；工具数与 sha 以 `tools/tools.json` 为准，后续演进见 `~/aikernel-longterm/reports/`。
+> 状态注记（2026-11-30）：本文为 W68 历史快照（130 工具/7 域/10 通道；后续增补记为 156 工具/9 域/11 通道），正文数字保留作历史对照。现役注册表为 **237 工具 / 27 通道**（`user/ai-runtime/executor/tools.json`，`tool_count=237`）。出厂 AI 的真实工具面只有 10 件、注册表可达 6 件、带类型可推理对象 0/90，见 [OCC 能力基线](occ-capability-baseline.md)。
+
+> 状态注记（2026-10-23，alpha.12.0）： 本文为 W68 系统逻辑收口快照（130 工具/7 域/10 通道）。当前注册表 **156 工具/9 域/11 通道**（W76 +desktop 域 20、W77c +clarify、W77d +model 域 5）；工具数与 sha 以 `tools/tools.json` 为准，后续演进见 `~/aikernel-longterm/reports/`。（**已过期/历史对照**：现役 237 工具/27 通道，见文首 2026-11-30 状态注记）
 >
 > 状态注记（2026-11-30，B2）：旧 shell 产品构建面与 `/shell` 交互入口已退役；`/bin/sh` 保留为系统脚本解释器，系统命令由 OCC 的 `/~` 在沙箱内执行。下文 §1/§2 的 `shell/`、`ai -p` 结构为历史快照；现役产品入口是 `occ`。
 
 状态：W68 系统逻辑收口（2026-10-20），W69B 整理入仓。
-源码基线：`user/ai-runtime/` 用户态 AI Shell；`user/ai-runtime/executor/tools.json` 130 工具（由
+源码基线：`user/ai-runtime/` 用户态 AI Shell；`user/ai-runtime/executor/tools.json` 130 工具（现役 `tool_count=237`；由
 `tools/gen_registry.py` 生成，生成时间 2026-10-20 17:13，sha256
 `6bc7584fe9f912d2b3b4c5b0930ee65db825d9c6e42f978ce4768e0cb901a450`；
 生成器重跑后 hash 会变化，以文件本身为准）。
@@ -116,9 +118,11 @@ flowchart TD
 | desktop | 20 | D0-D3 | 20 件 desktop_*（W76），见 docs/W76-DESKTOP.md |
 | clarify | 1 | D0 | 澄清交互（W77c/2.0），仅 ask 交互层执行 |
 
-合计（W68 快照）130 工具（36+25+27+1+1+30+1+4+3+2）；当前另加 desktop 20 + clarify 1 + model 5 = **156**。
+合计（W68 快照）130 工具（36+25+27+1+1+30+1+4+3+2）；当前另加 desktop 20 + clarify 1 + model 5 = **156**。（**已过期**：现役 `tool_count=237`、27 通道；本条只作 W68 对照）
 
 ## 5. 关键结论（W68）
+
+> **本节的 130/27/97 均为已退役 `aikernel-shell` 入口口径，不代表出厂 AI**；出厂口径见 [OCC 能力基线](occ-capability-baseline.md) §2（0/90 带类型、6/237 可达）。本节只作历史对照。
 
 - **实现覆盖完整**：130/130 工具均有实现函数；SME 语料 130/130；`tools.json`、
   `tools.openai.json`、`tool_catalog.txt`、受限表名称与描述一致。

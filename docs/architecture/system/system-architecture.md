@@ -52,6 +52,8 @@
 
 > 注：图中 `aikernel-shell`（及其旧 shell 注册表/租约面）为退役前架构事实；B2 构建面退役后，
 > `aikernel-shell`/`ai` 已不进 `make world`、不进出厂，`shell/` 源码与显式开发目标仍保留在树内。
+>
+> 注：图中 `aik-desktop 8091` 是出厂默认启用的回环 Web 桌面（`aik-desktop.service`）。它自带模型调用与会话存储，直接读该用户 `$HOME/.aikernel/model.toml` 调 OpenAI 兼容端点，**不经 OCC、无工具面**；B5 前与文字控制台不是同一大脑。原生桌面组件 `aik-desktop-graphics` 经 `occ --desktop-chat` 接同一 OCC。
 
 三层职责一句话：**第 1 层采集与放行，第 2 层汇聚与钳制，第 3 层智能与授权。**
 

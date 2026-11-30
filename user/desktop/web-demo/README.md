@@ -5,6 +5,13 @@ This directory is installed as `/opt/aikdesktop` and served by
 pinned into the factory rootfs; it is **not** a real OS window manager
 (W84).
 
+## AI surface
+
+This demo calls an OpenAI-compatible endpoint directly, reading
+`$HOME/.aikernel/model.toml` under `AIK_DESKTOP_ROOT`. It does **not** use
+OCC and exposes no OCC tools. The console and the native
+`aik-desktop-graphics` component are the OCC-backed frontends.
+
 ## Layout
 
 - `server.py`, `static/**`, `locales/**`, `theme.json` — read-only payload.
