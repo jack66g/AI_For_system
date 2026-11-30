@@ -180,7 +180,7 @@ CORE_BINS := tests/test_session tests/test_tokens tests/test_loop \
 	     tests/test_ac tests/test_telemetry tests/test_replay \
 	     tests/test_task tests/test_orch tests/test_review \
 	     tests/test_cli_rc tests/test_model_tools tests/test_kernel_tools \
-	     tests/test_settings
+	     tests/test_settings tests/test_read_tools
 
 BIN_OCC := occ
 
