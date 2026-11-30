@@ -1,7 +1,7 @@
 # 构建与验证
 
-本指南覆盖用户态构建、校验、Linux 6.18.39 开发内核构建和出厂打版。已出厂基线是
-**0.1.0-alpha.17.11.1**（内核 #82），具体见 [README.md](README.md) 和
+本指南覆盖用户态构建、校验、Linux 6.18.39 开发内核构建和出厂打版。当前基线是
+**0.1.0-alpha.17.13.2**（源码 `21619dc`，内核 #82），具体见 [README.md](README.md) 和
 [该版发布说明](build/RELEASE-NOTES.txt)。第 5 节描述当前分支的打包入口。
 
 ## 0. 一条命令（日常口径）
@@ -128,7 +128,7 @@ make -j1          # Makefile 已设置 .NOTPARALLEL，禁止并发构建
 sudo make install
 ```
 
-`tools.json`、`tools.openai.json`、`tools-sandbox.json`、`tool_catalog.txt` 在 `user/ai-runtime/` 下以符号链接指向 `tools/` 的生成物。常规检出请保留这些链接。Windows 检出请使用 WSL/Linux 或开启符号链接支持。
+`tools.json`、`tools.openai.json`、`tools-sandbox.json`、`tool_catalog.txt` 在 `user/ai-runtime/` 下以符号链接指向 `user/ai-runtime/executor/` 的生成物。常规检出请保留这些链接。Windows 检出请使用 WSL/Linux 或开启符号链接支持。
 
 ### 可选 AI 操作台图形预览
 
@@ -310,7 +310,7 @@ python3 tools/audit_occ_capabilities.py --check
 
 2026-10-23 alpha.12.0 验证结果：`tests/run_all.sh` **40/40**（C 37 目标：clarify 188、lease 89、lease_gate 98、w77 57、desktop 56、trace 75、model_lifecycle 33、onboarding_cloud 3 等），API mock **33/33**，clarify gate **9 场景 31/31**，API clarify e2e **21/21**，`audit_capabilities.py --check` PASS（156/9/173）。
 
-注意：`run-w48-tests.sh` 是 W48 时代的历史 runner，其 `CORE` 源列表没有包含后来新增的 `local/` 依赖，会在 `test_ask_autocompact`/`test_compact_loop` 上出现 BUILD-FAIL；当前全量构建/运行以 `tests/ai-runtime/suite/Makefile` + `tests/ai-runtime/suite/run_all.sh` 为准。`test_sysctl_tools` 需要 root，非 root 环境会跳过。
+注意：W48 时代的历史 runner 已移入宿主档案，不在树内；当前全量构建/运行以 `tests/ai-runtime/suite/Makefile` + `tests/ai-runtime/suite/run_all.sh` 为准。`test_sysctl_tools` 需要 root，非 root 环境会跳过。
 
 50 场景 / workday 运行器依赖生产 VM 的 cloud key 与模型，不在仓库内提供。场景文件在 `tests/ai-runtime/suite/usage/scenarios.json`；运行方法见该目录 `README.md`。
 
@@ -323,11 +323,11 @@ factory/etc/...      -> guest /etc/...
 factory/usr/...      -> guest /usr/...
 ```
 
-`desktop/` 是 Web 桌面 demo 源码；安装到 `/opt/aikdesktop`，unit 在 `factory/etc/systemd/system/aik-desktop.service`。
+`user/desktop/web-demo/` 是 Web 桌面 demo 源码；安装到 `/opt/aikdesktop`，unit 在 `factory/etc/systemd/system/aik-desktop.service`。
 
 现役 ISO 打包和 GRUB 配置在 `packaging/iso/`，安装器与 initramfs 构建在
-`packaging/initramfs/`，出厂清单在 `packaging/factory/`。`w6i-tools/` 与
-`build/w73*` 保留早期版本的打版证据和历史入口。
+`packaging/initramfs/`，出厂清单在 `packaging/factory/`。历史打版世代已移入
+宿主档案，不在树内。
 
 ### 打版入口
 
@@ -340,21 +340,23 @@ sudo make iso
 由主会话在打版机串行打包。顶层入口依次调用 `packaging/factory/refresh.py`
 和 `packaging/iso/build.sh`，需要该机已有的出厂树、冻结内核与 initrd。
 版本号从 `build/VERSION` 读取，版本说明在 `build/RELEASE-NOTES.txt`。
+`make iso` 生成单个控制台 ISO；同源双版交付使用下节的 `build-editions.sh`。
 
-- `packaging/factory/factory_manifest.py` 维护一方件出厂清单。刷新按清单装 26 项并核 MD5，
-  2 项保留为 `NO_RECIPE`。打包前 `--audit` 拒绝漂移和缺件，`--check-installed`
-  报告非白名单的清单外一方件。[出厂对账说明](build/FACTORY-PROVENANCE.md)
+- `packaging/factory/factory_manifest.py` 维护一方件出厂清单。17.13.2 刷新按清单装 29 项：
+  `MATCH=16`、`SCRIPT=11`、`NO_RECIPE=2`。打包前 `--audit` 拒绝漂移和缺件，
+  `--check-installed` 报告非白名单的清单外一方件。[出厂对账说明](build/FACTORY-PROVENANCE.md)
 - `tests/packaging/edition_acceptance.py` 验证真实首启、root 电池、管理员二次开机和存量机。台架结论随
-  具体镜像登记，17.11.1 的台架通过记录与 142 的部分通过记录分别见 [README.md](README.md)。
-- `build/w7_userland_pkg.sh` 是用户态散件升级包入口。升级器校验 SHA-256、备份现值并支持回滚。
+  具体镜像登记；17.13.2 的两版通过记录见宿主工作区 `artifacts/17.13.2/ACCEPTANCE.md`。
+- 用户态组件升级走 `aik-upgrade install userland --component <组件> <tar.gz> <sha256>`
+  （`factory/usr/local/sbin/aik-upgrade`）。升级器校验 SHA-256、备份现值并支持回滚。
 
-17.8/17.8.1 的历史打版入口在 `build/w17h_*` 与 `build/w17i_*`，用于追溯对应版本的记录。
+历史版本的打版记录保存在宿主档案，不在树内。
 
 ## 6. 发布校验清单
 
 - [ ] `make world` 全绿、产物逐件在位（`make world` 末尾打印 `world: 全部一方用户态件在位`）
 - [ ] `make test` 全绿（末尾 `SUMMARY: pass=N fail=0`）
-- [ ] `make check` 全绿（树宪章 9/0 + 出厂能力审计 PASS）
+- [ ] `make check` 全绿（树宪章 9/0 + `OCC CHECK PASS`）
 - [ ] 镜像 motd 和 GRUB 版本与 `build/VERSION` 一致
 - [ ] `tools.json` 237 工具、27 通道、20 desktop；`tools-sandbox.json` 7 工具
 - [ ] `sme-seed.jsonl` 248 行（factory 双份一致）
@@ -387,7 +389,7 @@ sudo env AIK_BUILD_HOME="$HOME" bash packaging/iso/build-editions.sh \
     "$image_output_dir" "$desktop_package" "$x11_package" "$xvfb_deb"
 ```
 
-`desktop_build_dir` 为仓外绝对路径，`desktop_package` 为尚未创建的包路径，
+`desktop_build_dir` 为仓外绝对路径，`desktop_package`、`x11_package` 为已构建的组件包路径，
 `image_output_dir` 为已存在的输出目录。脚本将刷新隔离的出厂副本，
 生成 `-console.iso`、`-desktop.iso` 和 `SHA256SUMS`。桌面版通过 W-7 装入原生和 X11 两个可卸载组件，随版保留回环 Web 桌面。`xvfb_deb` 指 L1 已核验的 amd64 Ubuntu Xvfb 包。X11 加载库、应用列表动态加载的 GIO、键盘与字体数据自动对账，在镜像内的 `/etc/aikernel/X11-RUNTIME.json` 留痕。
 原生图形席位和可选 X11 组件见 [组件契约](docs/architecture/desktop/component-contract.md)。

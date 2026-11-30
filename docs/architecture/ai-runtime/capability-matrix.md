@@ -1,11 +1,11 @@
-> 能力矩阵是 [`SYSTEM-ARCHITECTURE.md`](../system/system-architecture.md) 的附录，入口与全景见该文；本文件只维护矩阵数据。
+> 能力矩阵是 [系统总架构](../system/system-architecture.md) 的附录，入口与全景见该文；本文件只维护矩阵数据。
 
 # AIKernel 架构矩阵：能力 → 检索 → 执行 → 权限 → 追踪
 
 > 状态注记（2026-10-23，alpha.12.0）： 本文为 W68 系统逻辑收口快照（130 工具/7 域/10 通道）。当前注册表 **156 工具/9 域/11 通道**（W76 +desktop 域 20、W77c +clarify、W77d +model 域 5）；工具数与 sha 以 `tools/tools.json` 为准，后续演进见 `~/aikernel-longterm/reports/`。
 
 状态：W68 系统逻辑收口（2026-10-20），W69B 整理入仓。
-源码基线：`agent/ai` 用户态 AI Shell；`tools/tools.json` 130 工具（由
+源码基线：`user/ai-runtime/` 用户态 AI Shell；`user/ai-runtime/executor/tools.json` 130 工具（由
 `tools/gen_registry.py` 生成，生成时间 2026-10-20 17:13，sha256
 `6bc7584fe9f912d2b3b4c5b0930ee65db825d9c6e42f978ce4768e0cb901a450`；
 生成器重跑后 hash 会变化，以文件本身为准）。

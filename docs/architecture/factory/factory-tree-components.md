@@ -6,6 +6,8 @@
 > **口径**：2026-11-25 实测。本文数字全部由该工具对出厂树跑出；逐路径明细、原始日志与核对脚本在 `<证据目录>`。
 > **上位文件**：树宪章 `docs/architecture/engineering/tree-charter.md` 1.5「每个字节都有出处」；一方件清单模型 `build/FACTORY-PROVENANCE.md`；
 > 第三方锁定清单 `build/THIRD-PARTY-LOCKS.md`。
+>
+> **路径注记（2026-11-30）**：本文对象是 17.12 候选树；文中 `w6i-tools/*` 是已归档历史脚本的引用，现役入口见 `packaging/`。
 
 ## 0. 结论
 

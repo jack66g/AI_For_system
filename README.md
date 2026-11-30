@@ -1,31 +1,79 @@
 # AIKernel — AI 主体接管 Linux 的控制系统
 
-
 [项目文档](docs/README.md) · [文档规范](docs/documentation-standard.md)
-> 已出厂版本 **0.1.0-alpha.17.11.1**（2026-11-24）· 出厂内核 **Linux 6.18.39 #82**（GPL-2.0）
-> 仓库用于审计与构建，保存源码、配方及少量历史同源锚，ISO、完整 rootfs、现场证据与私有凭据在仓外管理。
+> 当前源码基线 **0.1.0-alpha.17.13.2**（2026-11-30）· 源码提交 **`21619dc`** · 出厂内核 **Linux 6.18.39 #82**（GPL-2.0）
+> 仓库用于审计与构建，保存源码、配方及少量历史同源锚；ISO、完整 rootfs、现场证据与私有凭据由宿主工作区管理。
 
 AIKernel 把 Linux 内核当作被管理对象：AI 通过统一能力总线、租约/确认/审计，
 直接感知并改变内核与用户态状态。**AI 是系统的执政者，人是授权者；安全机制防的是
 "意图被篡改/注入/伪造"，不是给 AI 的能力设上限。**
 
-**先读这一份**：👉 [`SYSTEM-ARCHITECTURE.md`](docs/architecture/system/system-architecture.md) —— 全系统总介绍
-（三层架构、注册表与出厂控制台工具面、授权及回滚边界）。
+**先读这一份**：👉 [`docs/architecture/system/system-architecture.md`](docs/architecture/system/system-architecture.md)
+—— 全系统总介绍（三层架构、注册表与出厂控制台工具面、授权及回滚边界）。
 
-## 已出厂基线与源码
+## 当前基线
 
-- **17.11.1 制品**由 `b436d06` 刷新出厂树。ISO 为 495,915,008 字节，MD5 为
-  `e89fc0a4e9853cb36c74ead239e3e43c`。QEMU 首启、root 电池、二次开机管理员和存量机
-  四章分别通过 8/8、28/28、11/11、13/13。142 的整盘验收为部分通过。
-- **出厂内核 #82** 沿用 Linux 6.18.39。打版脚本按已知 MD5 核对 `bzImage` 与同树的
-  `softdog.ko`。仓根 `.config` 可供开发构建，#82 的可复现构建待补。
-- **出厂控制台**使用 occ TUI。旧 shell 的 `user/ai-runtime/executor/tools.json` 登记 237 个工具、
-  27 个通道。出厂 occ 的能力审计列出默认配置下的 10 个工具，含出厂置位的网络配置工具。
-  按身份、沙箱视图和运行态划分的实测边界见 [OCC 能力基线](docs/architecture/ai-runtime/occ-capability-baseline.md)。
-- **后续源码**加入了双席位按认证身份启动、空闲重绘修复、记忆服务更新和出厂清单审计。
-  11-25 的源码快照 `76a922e` 已验 `make test` 8/0（其中 `run_all` 71/0）与
-  `make check` 9/0 加 OCC 能力审计。17.11.1 的镜像制品仍按该版发布说明核对。
-  [构建与验证](BUILD.md) · [17.11.1 发布说明](build/RELEASE-NOTES.txt)
+- **版本与提交**：`build/VERSION` 为 `0.1.0-alpha.17.13.2`。两版镜像由 `e1d4f2e` 构建；
+  其后 `21619dc` 只重生成顶层清单并校订树宪章，不改变镜像字节。
+- **双 ISO**：同一源码提交构建纯控制台版和桌面版，交付件在宿主工作区的
+  `artifacts/17.13.2/`，与 `SHA256SUMS`、`ACCEPTANCE.md`、`RELEASE-NOTES.md`、
+  `edition-payload-comparison.json` 和 `evidence/` 同放。
+
+| 版本 | 大小（字节） | SHA-256 |
+|---|---:|---|
+| `AIKernel-0.1.0-alpha.17.13.2-x86_64-console.iso` | 477,687,808 | `6d52ce4d1673492d6c488a2d93eaf77da8a16d7fa3c2e72c63f932d0c787aa2d` |
+| `AIKernel-0.1.0-alpha.17.13.2-x86_64-desktop.iso` | 530,128,896 | `d3cd29cca3f15d216d8b20ff884f21a3d85ed9b144e5e008b20c1f0b25e7e519` |
+
+- **验收**：两版均从空盘安装并以 `EDITION_BOOT_PASS` 结束；控制台版 61 项、桌面版
+  66 项断言通过；共享底座逐条比对 7,432 条，差异 0，桌面版独有 1,114 条。
+- **门禁**：该版发布记录为 `make world` 17/17、`make check` 9/0 + `OCC CHECK PASS`、
+  `make test` 8/0（内含 `run_all` 71/0）；顶层 `MANIFEST.sha256` 1,893 条逐件校验 0 失败。
+- **内核**：Linux 6.18.39 #82。打版脚本按已知 MD5 核对 `bzImage` 与同树 `softdog.ko`；
+  #82 的字节级可复现构建待补。开发构建使用 `kernel/configs/development.config`。
+
+## 最终目录树
+
+| 目录 | 内容 |
+|---|---|
+| `kernel/` | 内核框架、Linux Agent、overlay、补丁与开发配置；`kernel/apply-overlays.sh` 按清单逐文件复制并校验。 |
+| `user/` | 用户态：`ai-runtime/`（OCC 与运行时）、`services/`（aistreamd、aipd、apic、TLS 网关、aikctl）、`sme/`、`console/`、`desktop/`、`input-method/`、`shared/`。 |
+| `factory/` | 出厂 rootfs 模板、systemd unit、静态资源和按目标路径编排的锚；不含运行时密钥。 |
+| `packaging/` | `factory/` 刷新与清单、`iso/` 双版构建、`initramfs/`、`desktop/` 组件配方。 |
+| `build/` | 版本号、发布说明、第三方锁定、出厂溯源与现役工程工具（SBOM、重编对拍、库存、组件打包）。历史打版代次已移入宿主档案。 |
+| `third_party/` | mbedTLS、SQLite、linenoise 等上游原样源码、许可证与生成文件。 |
+| `tools/` | 树宪章门、能力审计、注册表生成器、可达性探针、mock 模型。 |
+| `tests/` | `catalog.tsv` 域清单、`ai-runtime/suite/` 跨模块回归、控制台/桌面/打包域入口。 |
+| `docs/` | 架构、台账、计划与归档索引。 |
+
+`kernel/apply-overlays.sh` 从 [overlay 清单](kernel/overlays/MANIFEST.sha256) 逐项复制与校验，
+再把框架与内核 Agent 接入干净 Linux 6.18.39 树。顶层 `MANIFEST.sha256` 由 `git ls-files`
+对全部普通文件逐件生成，`sha256sum -c` 零失败；`SOURCE-MANIFEST.json` 已退役，
+版本、发布说明与这套顶层清单是权威口径。
+
+## 构建与校验
+
+在仓根执行用户态构建与校验：
+
+```bash
+make world    # 全部一方用户态件，依赖序串行，逐件产物核对
+make check    # 树宪章 + 出厂能力审计（不构建）
+make test     # run_all + 六套记忆门禁 + 能力审计，统一汇总
+```
+
+前置条件、内核开发构建、出厂前置条件与双版 ISO 打版见 [BUILD.md](BUILD.md)。
+
+## 文档入口
+
+| 目录 | 内容 |
+|---|---|
+| [architecture](docs/architecture/README.md) | 系统架构、运行时、控制台、桌面协议、记忆、遥测、构建与出厂。 |
+| [ledger](docs/ledger/README.md) | 每日台账与历史验收依据。 |
+| [plans](docs/plans/README.md) | 控制台、GUI 桌面及带桌面的整机联调。 |
+| [misc](docs/misc/README.md) | 归档与已替代材料。 |
+
+仓内 `docs/` 保存随仓交付的技术契约和索引；执行任务书、每日推进、私有验收材料、
+制品与证据由宿主工作区维护。宿主工作区同时保留 `artifacts/<version>/` 与证据目录，
+仓内不复制这些大件与私有材料。
 
 ## 已知限制（如实记录）
 
@@ -38,46 +86,11 @@ AIKernel 把 Linux 内核当作被管理对象：AI 通过统一能力总线、�
   旧 B-036 百分比属于旧入口登记口径。
 - 尚无产物签名；CI 矩阵已立（G1：11 段 110s）；生产 VM 的 cloud key 需按 B-075 轮换。
 
-## 仓库结构
-
-```
-SYSTEM-ARCHITECTURE.md  系统导览（三层架构、能力面与边界）
-BUILD.md                从零构建（含 -j3 内核 / -j1 用户态的约束与原因）
-SECURITY.md             安全模型与红线
-kernel/                 内核框架、Kbuild 组件、配置、overlay 与补丁
-user/ai-runtime/               OCC 核心、文字控制台和仍在原路径的公共运行时
-user/ai-runtime/        上下文压缩与 OCC 观察
-user/desktop/native/    原生桌面和超级画布
-user/sme/               C 记忆服务、配置、检索、空间和客户端
-user/shared/            共享存储和序列化
-factory/                出厂 rootfs 资产
-packaging/              出厂刷新、安装器和 ISO
-tests/                  测试入口、桌面与压缩测试、台架
-desktop/                历史 Web 桌面
-build/                  开发配方、部署、监控与历史脚本
-docs/                   能力矩阵、清理审计、轨迹 schema、文档冻结说明
-```
-
-`kernel/apply-overlays.sh` 从 [overlay 清单](kernel/overlays/MANIFEST.sha256) 逐项复制与校验，
-并接入仓内内核子系统。顶层 `MANIFEST.sha256` 有历史失配，待逐项校对。
-
-## 构建
-
-在仓根执行用户态构建与校验。
-
-```bash
-make world
-make check
-make test
-```
-
-内核开发构建、出厂前置条件与台架入口见 [BUILD.md](BUILD.md)。
-
 ## 许可证与来源
 
 - 基础内核：[Linux 6.18.39](https://www.kernel.org/)，GPL-2.0。
-- `kernel/`、`user/ai-runtime/`、`user/`、`factory/`、`packaging/` 和 `tests/`
-  为项目原创代码，延续 GPL-2.0，文件头保留 SPDX 标识。
+- `kernel/`、`user/`、`factory/`、`packaging/` 和 `tests/` 为项目原创代码，
+  延续 GPL-2.0，文件头保留 SPDX 标识。
 - 第三方 `third_party/mbedtls` 保留上游许可证与目录结构。
 
 ## 安全
@@ -87,9 +100,7 @@ VM 备份、ISO、证据目录与 trace 都不入库。安全模型与红线见 
 
 ## 历史
 
-alpha.10 及更早的发布记录、门禁证据与缺陷账本保存在项目工作区（不随源码仓库提交）。
+alpha.10 及更早的发布记录、门禁证据与缺陷账本保存在宿主工作区（不随源码仓库提交）。
 本仓库自 alpha.11.0 起作为源码基线；alpha.11.0 / 12.0 / 13.0 三个 tag 已随一次历史清洗
 重新指向（见 SECURITY.md 的凭据处理说明）。alpha.17.4 → 17.5 → 17.6 → 17.7 → 17.8 → 17.8.1
-为 2026-11 的出厂标签链。各版制品应按相应发布记录及校验值核对。
-17.8.1 的 ISO 为 449,699,840 字节，MD5 `e705bc82d823305b348bd01821a68fa1`。
-17.8 的 ISO 为 449,536,000 字节，MD5 `0aa1beba5d70a1f2a11b2619ca8a737e`。
+为 2026-11 的早期出厂标签链；17.13.2 是当前交付基线。各版制品按相应发布记录及校验值核对。

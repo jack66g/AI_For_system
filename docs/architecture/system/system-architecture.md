@@ -1,7 +1,7 @@
 # AIKernel 全系统总架构
 
-> 已出厂基线 **0.1.0-alpha.17.11.1**，出厂内核 **Linux 6.18.39 #82**。
-> 架构按 2026-11-25 的源码快照 `76a922e` 核对。已出厂制品与验收状态见 [README.md](../../../README.md)。
+> 当前源码基线 **0.1.0-alpha.17.13.2**，出厂内核 **Linux 6.18.39 #82**。
+> 架构按 2026-11-30 的源码提交 `21619dc` 核对；产品镜像构建于 `e1d4f2e`。已出厂制品与验收状态见 [README.md](../../../README.md)。
 >
 > 阅读顺序为 [构建与验证](../../../BUILD.md)、[安全模型](../../../SECURITY.md)、
 > [内核架构](../../../kernel/framework/ARCHITECTURE.md) 和 [OCC 能力基线](../ai-runtime/occ-capability-baseline.md)。
@@ -37,7 +37,7 @@
 │   AI LSM：file_open / file_permission / socket_connect /             │
 │           socket_sendmsg / ptrace_access_check / task_kill           │
 ├──────────────────────────────────────────────────────────────────────┤
-│ 第 1 层  kernel-overlays 埋点层 —— 采集与放行                         │
+│ 第 1 层  kernel/overlays 埋点层 —— 采集与放行                         │
 │   172 个 overlay 清单项                                             │
 │   遥测发射为主 + 少量门控行为修改（总闸关 = 与原生逐位一致）           │
 │   + include/linux/ai_accessors.h（AI 写内核状态的唯一入口）           │
@@ -54,7 +54,7 @@
 
 ## §3 每层详解
 
-### 3.1 第 1 层：kernel-overlays（仓库 `kernel/overlays/`）
+### 3.1 第 1 层：kernel/overlays（仓库 `kernel/overlays/`）
 
 - **做什么**：在干净 Linux 6.18.39 主线文件体内插 1–3 行 `ai_*` 调用（遥测发射为主），
   另有少量门控行为修改与 `include/linux/ai_accessors.h` 门控访问器。
@@ -62,7 +62,7 @@
 - **可复现性**：`kernel/apply-overlays.sh <clean-tree>` 会把 overlay 复制进干净源码并逐文件校验
   `kernel/overlays/MANIFEST.sha256`。`76a922e` 的 172 条 overlay 校验全部通过。
   alpha.14.0 当时的 169 条校验和干净重建对账属于历史记录。
-- **验证**：`cd kernel-overlays && sha256sum -c MANIFEST.sha256`。
+- **验证**：`cd kernel/overlays && sha256sum -c MANIFEST.sha256`。
 
 ### 3.2 第 2 层：in-kernel `AIKernel/`
 
@@ -80,7 +80,7 @@
   - 修正多令牌 `lsm=` 只注册首个的问题（真根因是 `MAX_LSM_COUNT` 未计入内建 `ai`，
     修在 `include/linux/lsm_count.h`）；
   - qemu 实测：`lsm=selinux,ai,bpf` → `capability,selinux,ai,bpf` 四个同时注册。
-- **文件入口**：`AIKernel/ARCHITECTURE.md`（内核侧滚动架构）、`AIKernel/boundary/ai_lsm.c`。
+- **文件入口**：`kernel/framework/ARCHITECTURE.md`（内核侧滚动架构）、`kernel/framework/boundary/ai_lsm.c`。overlay 装入内核树后对应 `AIKernel/`。
 
 ### 3.3 第 3 层：用户态 `user/ai-runtime/`
 
@@ -108,8 +108,8 @@
 17.11.1 发布之后，源码加入两阶段登录，按认证结果启动对应席位的用户会话，并修正空闲重绘。
 
 **文件入口**：`docs/architecture/ai-runtime/capability-matrix.md`（能力→检索→执行→权限→追踪矩阵）、
-`user/ai-runtime/executor/tools.json`（旧 shell 注册表）、`user/ai-runtime/occ/occ_tools/`（occ 工具）、`policy/ai_lease.c`。
-注：`user/ai-runtime/core/ai_core.c` 是挂在 agent 目录下的**内核侧**模块，不是用户态代码。
+`user/ai-runtime/executor/tools.json`（旧 shell 注册表）、`user/ai-runtime/occ/occ_tools/`（occ 工具）、`user/ai-runtime/policy/ai_lease.c`。
+注：`kernel/linux-agent/ai/core/ai_core.c` 是**内核侧**模块，不是用户态代码。
 
 ### 3.4 服务面（出厂 rootfs）
 
@@ -154,7 +154,7 @@ D4 在符合身份条件时仍要求精确确认短语。
 - **旧登记覆盖率**（B-036）属于旧 shell 的静态对象统计。出厂 occ 的对象可达性及实测日志按 §3.3 的能力基线核对。
 - **AI LSM 规则接口**已在内核源码中提供（B-117）。可用范围取决于运行内核和用户态权限。
 - **加密私钥 PEM 解析被裁剪**：明文 EC/RSA 私钥可解析，加密容器不支持。
-- **记忆服务鉴权**依赖部署时的设置。17.11.1 出厂配置绑定回环，Bearer token 默认空，多用户鉴权仍待解决。
+- **记忆服务鉴权**依赖部署时的设置。现行出厂配置绑定回环，Bearer token 默认空，多用户鉴权仍待解决。
 
 ## §6 关键文件在哪
 
@@ -162,7 +162,7 @@ D4 在符合身份条件时仍要求精确确认短语。
 |---|---|
 | 怎么构建 | `BUILD.md` |
 | 安全模型与红线 | `SECURITY.md` |
-| 内核子系统细节 | `AIKernel/ARCHITECTURE.md` |
+| 内核子系统细节 | `kernel/framework/ARCHITECTURE.md` |
 | 能力/通道/风险矩阵 | `docs/architecture/ai-runtime/capability-matrix.md` |
 | 旧 shell 注册表与出厂 occ 工具 | `user/ai-runtime/executor/tools.json`、`user/ai-runtime/occ/occ_tools/` |
 | 内核改动清单 | `kernel/overlays/MANIFEST.sha256` + `README.md` |
