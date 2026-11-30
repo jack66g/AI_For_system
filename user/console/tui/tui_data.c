@@ -222,7 +222,8 @@ static int push_tool_arr(struct td_vec *vec, const aik_json *arr)
 		const aik_json *t = aik_json_at(arr, i);
 		const aik_json *v;
 		char tag[80];
-		const char *name, *ch, *risk, *desc;
+		char detail[220];
+		const char *name, *ch, *risk, *desc, *id;
 
 		if (!t || aik_json_typeof(t) != AIK_JSON_OBJ)
 			continue;
@@ -230,31 +231,60 @@ static int push_tool_arr(struct td_vec *vec, const aik_json *arr)
 		name = v ? aik_json_str(v) : NULL;
 		if (!name || !name[0])
 			continue;
+		v = aik_json_get(t, "id");
+		id = v ? aik_json_str(v) : NULL;
 		v = aik_json_get(t, "channel");
 		ch = v ? aik_json_str(v) : "-";
 		v = aik_json_get(t, "risk");
 		risk = v ? aik_json_str(v) : "-";
 		v = aik_json_get(t, "description");
 		desc = v ? aik_json_str(v) : "";
-		snprintf(tag, sizeof(tag), "%s · %s", ch ? ch : "-",
-			 risk ? risk : "-");
-		if (td_push(vec, name, tag, desc, 0) != 0)
+		/* B2 §4.3：注册表只作只读目录——tag 一律明示不可执行，
+		 * 不能渲染成"可用工具"（用户以为 237 件可调是最大风险）。 */
+		snprintf(tag, sizeof(tag), "%.20s · %.12s · 不可执行",
+			 ch ? ch : "-", risk ? risk : "-");
+		snprintf(detail, sizeof(detail),
+			 "ID=%.40s · 只读目录（OCC 未接执行器）· %.120s",
+			 id && id[0] ? id : "-", desc ? desc : "");
+		if (td_push(vec, name, tag, detail, 0) != 0)
 			return -1;
 	}
 	return 0;
 }
 
-int tui_data_tools_load(const char *path, tui_ov_item **out, int *n,
-			char *err, size_t errlen)
+static int push_occ_arr(struct td_vec *vec, const tui_data_occ_tool *occ,
+			size_t nocc)
+{
+	size_t i;
+
+	for (i = 0; i < nocc; i++) {
+		char tag[80];
+		char detail[220];
+
+		snprintf(tag, sizeof(tag), "%.24s · %s", occ[i].risk,
+			 occ[i].confirm ? "需确认" : "免确认");
+		snprintf(detail, sizeof(detail),
+			 "OCC 内置执行器（可执行）· risk=%.24s",
+			 occ[i].risk);
+		if (td_push(vec, occ[i].name, tag, detail, 0) != 0)
+			return -1;
+	}
+	return 0;
+}
+
+int tui_data_tools_load_ex(const char *path,
+			   const tui_data_occ_tool *occ, size_t nocc,
+			   tui_ov_item **out, int *n,
+			   char *err, size_t errlen)
 {
 	struct td_vec vec = { NULL, 0, 0 };
-	char *buf;
+	char *buf = NULL;
 	size_t len;
 	char jerr[160];
-	aik_json *root;
-	const aik_json *occ, *main;
-	size_t nocc = 0, nmain = 0;
-	char hdr[80];
+	aik_json *root = NULL;
+	const aik_json *main;
+	size_t nmain = 0;
+	char hdr[96];
 
 	if (err && errlen)
 		err[0] = '\0';
@@ -262,14 +292,38 @@ int tui_data_tools_load(const char *path, tui_ov_item **out, int *n,
 		*out = NULL;
 	if (n)
 		*n = 0;
-	if (!path || !out || !n) {
+	if (!out || !n) {
 		if (err)
 			snprintf(err, errlen, "tools: bad args");
 		return -1;
 	}
+	/* 第一段：OCC 可执行工具（单一真源在 occ.c 的 occ_tool_defs()） */
+	if (nocc) {
+		snprintf(hdr, sizeof(hdr), L_("OCC 可执行工具（%zu）"), nocc);
+		if (td_push(&vec, hdr, "", "", TUI_OV_HEADER) != 0)
+			goto oom;
+		if (push_occ_arr(&vec, occ, nocc) != 0)
+			goto oom;
+	}
+	/* 第二段：内核注册表（只读目录） */
+	if (!path) {
+		snprintf(hdr, sizeof(hdr), "%s",
+			 L_("内核工具注册表（0，只读目录，OCC 未接执行器）"));
+		if (td_push(&vec, hdr, "", "", TUI_OV_HEADER) != 0)
+			goto oom;
+		if (td_push(&vec,
+			    L_("tools.json 未找到——旧注册表浏览不可用（OCC 可执行工具不受影响）"),
+			    "", "", TUI_OV_DIM | TUI_OV_NOSEL) != 0)
+			goto oom;
+		*out = vec.v;
+		*n = vec.n;
+		return 0;
+	}
 	buf = read_file(path, TD_TOOLS_MAX, &len, err, errlen);
-	if (!buf)
+	if (!buf) {
+		free(vec.v);
 		return -1;
+	}
 	jerr[0] = '\0';
 	root = aik_json_parse(buf, len, jerr, sizeof(jerr));
 	free(buf);
@@ -277,39 +331,25 @@ int tui_data_tools_load(const char *path, tui_ov_item **out, int *n,
 		if (err)
 			snprintf(err, errlen, L_("tools.json 解析失败: %.100s"),
 				 jerr);
+		free(vec.v);
 		return -1;
 	}
-	occ = aik_json_get(root, "occ_tools");
-	if (occ)
-		occ = aik_json_get(occ, "tools");
 	main = aik_json_get(root, "tools");
-	if ((!occ || aik_json_typeof(occ) != AIK_JSON_ARR) &&
-	    (!main || aik_json_typeof(main) != AIK_JSON_ARR)) {
+	if (!main || aik_json_typeof(main) != AIK_JSON_ARR) {
 		if (err)
 			snprintf(err, errlen, "%s",
-				 L_("tools.json 无 tools/occ_tools.tools 数组"));
+				 L_("tools.json 无 tools 数组（内核注册表不可用）"));
 		aik_json_free(root);
+		free(vec.v);
 		return -1;
 	}
-	if (occ && aik_json_typeof(occ) == AIK_JSON_ARR)
-		nocc = aik_json_count(occ);
-	if (main && aik_json_typeof(main) == AIK_JSON_ARR)
-		nmain = aik_json_count(main);
-
-	if (nocc) {
-		snprintf(hdr, sizeof(hdr), L_("occ 六件套（%zu）"), nocc);
-		if (td_push(&vec, hdr, "", "", TUI_OV_HEADER) != 0)
-			goto oom;
-		if (push_tool_arr(&vec, occ) != 0)
-			goto oom;
-	}
-	if (nmain) {
-		snprintf(hdr, sizeof(hdr), L_("内核工具注册表（%zu）"), nmain);
-		if (td_push(&vec, hdr, "", "", TUI_OV_HEADER) != 0)
-			goto oom;
-		if (push_tool_arr(&vec, main) != 0)
-			goto oom;
-	}
+	nmain = aik_json_count(main);
+	snprintf(hdr, sizeof(hdr),
+		 L_("内核工具注册表（%zu，只读目录，OCC 未接执行器）"), nmain);
+	if (td_push(&vec, hdr, "", "", TUI_OV_HEADER) != 0)
+		goto oom;
+	if (push_tool_arr(&vec, main) != 0)
+		goto oom;
 	aik_json_free(root);
 	*out = vec.v;
 	*n = vec.n;
@@ -321,6 +361,13 @@ oom:
 	free(vec.v);
 	return -1;
 }
+
+int tui_data_tools_load(const char *path, tui_ov_item **out, int *n,
+			char *err, size_t errlen)
+{
+	return tui_data_tools_load_ex(path, NULL, 0, out, n, err, errlen);
+}
+
 
 /* ---- trace ---- */
 

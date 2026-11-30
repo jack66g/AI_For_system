@@ -2663,19 +2663,154 @@ static int cmd_tools(struct tui_app *a)
 	char e[240];
 	tui_ov_item *items = NULL;
 	int n = 0;
+	int have_path;
+	occ_tool_ctx dc;
+	occ_tool_catalog_row rows[16];
+	tui_data_occ_tool occ[16];
+	size_t nn, i;
 
-	if (tui_data_tools_path(path, sizeof(path)) != 0) {
-		tui_view_notice(a->view,
-				L_("tools.json 未找到——搜索链 AIKERNEL_TOOLS_JSON → ./tools.json → tools/tools.json → exe 目录 → /usr/local/share/aikernel/tools.json"));
-		return 0;
+	/* B2 §4.3 路 C：第一段单一真源=occ_tool_defs()（随 OCC_* 开关
+	 * 变化），risk=occ_tool_effective_risk 的代表性档位；第二段才是
+	 * tools.json 的只读注册表（明确标注不可执行）。 */
+	memset(&dc, 0, sizeof(dc));
+	dc.workdir = a->cwd;
+	memset(rows, 0, sizeof(rows));
+	nn = occ_tool_catalog(&dc, rows, sizeof(rows) / sizeof(rows[0]));
+	if (nn > sizeof(occ) / sizeof(occ[0]))
+		nn = sizeof(occ) / sizeof(occ[0]);
+	memset(occ, 0, sizeof(occ));
+	for (i = 0; i < nn; i++) {
+		snprintf(occ[i].name, sizeof(occ[i].name), "%.160s",
+			 rows[i].name);
+		snprintf(occ[i].risk, sizeof(occ[i].risk), "%.48s",
+			 rows[i].risk);
+		occ[i].confirm = rows[i].confirm;
 	}
-	if (tui_data_tools_load(path, &items, &n, e, sizeof(e)) != 0) {
+	have_path = tui_data_tools_path(path, sizeof(path)) == 0;
+	if (!have_path)
+		path[0] = '\0';
+	if (have_path &&
+	    tui_data_tools_load_ex(path, occ, nn, &items, &n, e,
+				   sizeof(e)) != 0) {
+		/* 注册表坏：仍展示 OCC 可执行段（诚实提示注册表不可用） */
 		tui_view_notice(a->view, e);
-		return 0;
+		if (tui_data_tools_load_ex(NULL, occ, nn, &items, &n, e,
+					   sizeof(e)) != 0) {
+			tui_view_notice(a->view, e);
+			return 0;
+		}
+	} else if (!have_path) {
+		tui_view_notice(a->view,
+				L_("tools.json 未找到——仅显示 OCC 可执行工具；搜索链 AIKERNEL_TOOLS_JSON → ./tools.json → tools/tools.json → exe 目录 → /usr/local/share/aikernel/tools.json"));
+		if (tui_data_tools_load_ex(NULL, occ, nn, &items, &n, e,
+					   sizeof(e)) != 0) {
+			tui_view_notice(a->view, e);
+			return 0;
+		}
 	}
 	(void)tui_view_open_list(a->view, OV_TOOLS, "tools", items, n, 1,
-				 L_("↑↓/PgUp/PgDn 导航 · Enter=详情行 · Esc=关闭"));
+				 L_("↑↓/PgUp/PgDn 导航 · Enter=详情行 · Esc=关闭 · 输入即过滤"));
 	tui_data_items_free(items);
+	return 0;
+}
+
+/* B2 §4.3 路 C：/config 只读（人类命令；配置含凭据，不做 AI 工具）。
+ * 只读 model.toml 快照 + OCC 运行时值；api_key 只显示已配置/未配置 +
+ * 长度。/config set 只保留有真实消费者的 lang（/lang 同源）与 session
+ * （指 /sessions）；旧 ctx_len/max_tokens/stream/local_api 等明确退役，
+ * 绝不写 model.toml。 */
+static int cmd_config(struct tui_app *a, const char *args)
+{
+	occ_kernel_config_view v;
+	char out[1024];
+	char key[64];
+	char value[256];
+	const char *p;
+	const char *lang;
+	int pr, rc;
+
+	pr = occ_kernel_config_probe(a->model_toml, &v);
+	if (pr != 0) {
+		tui_view_notice(a->view, v.diag[0] ? v.diag :
+				L_("config: 无法定位 model.toml（无 HOME/OCC_MODEL_TOML）"));
+		return 0;
+	}
+	/* 活动模型以 OCC 运行时解析值为准（model.toml 只读快照兜底） */
+	if (a->p.model[0])
+		snprintf(v.model, sizeof(v.model), "%s", a->p.model);
+	lang = tui_lang_is_en() ? "en" : "zh";
+	p = args ? args : "";
+	while (*p == ' ' || *p == '\t')
+		p++;
+	if (!*p) {
+		occ_kernel_config_overview(&v, a->ctx_limit, lang,
+					   a->session_id, out, sizeof(out));
+		tui_view_notice(a->view, out);
+		return 0;
+	}
+	if (!strncmp(p, "get", 3) &&
+	    (p[3] == '\0' || p[3] == ' ' || p[3] == '\t')) {
+		size_t kl = 0;
+
+		p += 3;
+		while (*p == ' ' || *p == '\t')
+			p++;
+		while (p[kl] && p[kl] != ' ' && p[kl] != '\t' &&
+		       kl + 1 < sizeof(key)) {
+			key[kl] = p[kl];
+			kl++;
+		}
+		key[kl] = '\0';
+		if (!key[0]) {
+			tui_view_notice(a->view,
+					L_("用法：/config get <config_dir|model_count|model|ctx_limit|lang|session|api_key>"));
+			return 0;
+		}
+		rc = occ_kernel_config_get(&v, key, a->ctx_limit, lang,
+					   a->session_id, out, sizeof(out));
+		(void)rc;
+		tui_view_notice(a->view, out);
+		return 0;
+	}
+	if (!strncmp(p, "set", 3) &&
+	    (p[3] == '\0' || p[3] == ' ' || p[3] == '\t')) {
+		size_t kl = 0, vl = 0;
+
+		p += 3;
+		while (*p == ' ' || *p == '\t')
+			p++;
+		while (p[kl] && p[kl] != ' ' && p[kl] != '\t' &&
+		       kl + 1 < sizeof(key)) {
+			key[kl] = p[kl];
+			kl++;
+		}
+		key[kl] = '\0';
+		p += kl;
+		while (*p == ' ' || *p == '\t')
+			p++;
+		while (p[vl] && p[vl] != ' ' && p[vl] != '\t' &&
+		       vl + 1 < sizeof(value)) {
+			value[vl] = p[vl];
+			vl++;
+		}
+		value[vl] = '\0';
+		if (!key[0] || !value[0]) {
+			tui_view_notice(a->view,
+					L_("用法：/config set <key> <value>（仅 lang/session 有真实消费者；旧键已退役）"));
+			return 0;
+		}
+		rc = occ_kernel_config_set(key, value, out, sizeof(out));
+		if (rc == OCC_CFG_SET_LANG) {
+			tui_lang_set_en(!strcmp(value, "en"));
+			tui_view_notice(a->view, out);
+		} else {
+			/* REDIRECT/RETIRED/UNKNOWN：如实提示，不写文件 */
+			tui_view_notice(a->view, out);
+		}
+		return 0;
+	}
+	tui_view_notice(a->view,
+			L_("用法：/config [get <key> | set <key> <value>]（只读概览；不带参数）"));
 	return 0;
 }
 
@@ -4136,6 +4271,8 @@ static int tui_app_on_command_impl(void *ud, const char *line)
 	}
 	if (!strcmp(line, "/models"))
 		return cmd_models(a);
+	if (!strcmp(line, "/config") || !strncmp(line, "/config ", 8))
+		return cmd_config(a, line + 7);
 	if (!strncmp(line, "/rename", 7) &&
 	    (line[7] == '\0' || line[7] == ' ' || line[7] == '\t'))
 		return cmd_rename(a, line + 7);

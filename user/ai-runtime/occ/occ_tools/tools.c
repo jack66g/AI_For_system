@@ -75,6 +75,13 @@ extern int occ_model_tool_exec(const occ_tool_ctx *ctx, const char *name,
 			       const char *args_json, char **out_text)
 	__attribute__((weak));
 
+/* B2 §4.3 路 C：netlink_sense 执行面弱引用——只链 occ_tools 的单测不
+ * 链 kernel_tools.o，符号缺席时调用点诚实报错（开关关闭时不触达）。
+ * occ 主程序与 test_kernel_tools 强链 kernel_tools.o。 */
+extern int occ_kernel_tool_exec(const occ_tool_ctx *ctx, const char *name,
+				const char *args_json, char **out_text)
+	__attribute__((weak));
+
 /* ---- 结果缓冲（occ_tools_priv.h 契约实现） ---- */
 
 void occ_ob_put(occ_obuf *o, const char *s, size_t n)
@@ -309,6 +316,15 @@ static int occ_model_tools_enabled(void)
 	return e && e[0] && strcmp(e, "0") != 0;
 }
 
+/* B2 §4.3 路 C：内核感知面开关（OCC_KERNEL_TOOLS=1/非 "0"）。缺省关
+ * ——默认工具清单/请求字节零变化。 */
+static int occ_kernel_tools_enabled(void)
+{
+	const char *e = getenv("OCC_KERNEL_TOOLS");
+
+	return e && e[0] && strcmp(e, "0") != 0;
+}
+
 /* B2 §4.3 路 B：model 生命周期工具 schema（OCC_MODEL_TOOLS=1 注册）。
  * install/remove 恒 W2 且禁会话放行；benchmark W1。 */
 static const char SCHEMA_MODEL_INSTALL[] =
@@ -367,6 +383,31 @@ static void def_model_remove_set(occ_tool_def *d)
 	d->parameters = SCHEMA_MODEL_REMOVE;
 }
 
+/* B2 §4.3 路 C：netlink_sense schema（OCC_KERNEL_TOOLS=1 注册）。 */
+static const char SCHEMA_NETLINK_SENSE[] =
+	"{\"type\":\"object\",\"properties\":{"
+	"\"cpu\":{\"type\":\"string\",\"description\":\"CPU 编号或 all"
+	"（缺省 all；编号 0..nr_cpu_ids-1 由内核校验）\"},"
+	"\"count\":{\"type\":\"integer\",\"description\":\"记录数 1-4096"
+	"（缺省 32；越界钳制）\",\"minimum\":1,\"maximum\":4096},"
+	"\"format\":{\"type\":\"string\",\"enum\":[\"human\",\"raw\"],"
+	"\"description\":\"human=文本行；raw=定长记录头+原始数据"
+	"（hexdump）\"}"
+	"}}";
+
+static void def_netlink_sense_set(occ_tool_def *d)
+{
+	d->name = OCC_T_NETLINK_SENSE;
+	d->description =
+		"读取内核 NETLINK_AI 感知流（遥测记录，R 只读）：cpu 选 "
+		"CPU 或 all、count 1-4096、format human/raw。注意读即消费"
+		"——本次读取会排空内核 ring 中的记录；需 CAP_SYS_ADMIN"
+		"（root）；内核未启用/未提供 NETLINK_AI 时诚实报错，绝不"
+		"返回空成功。结果 8KB 截断，审计只记 cpu/count/format/"
+		"bytes。";
+	d->parameters = SCHEMA_NETLINK_SENSE;
+}
+
 /* def 复用段（TOOLS_ORCH 与 TOOLS_NET 两个旗控组装体共用） */
 static void def_task_set(occ_tool_def *d)
 {
@@ -404,80 +445,65 @@ static void def_netcfg_set(occ_tool_def *d)
 }
 
 
-static occ_tool_def TOOLS_ORCH[11];
-static int tools_orch_init;
+/*
+ * B2 §4.3：旗控工具清单的单一组装体（/tools 第一段与 LLM 请求定义面
+ * 共用）。默认（四旗全关）仍返回 TOOLS 原数组——请求字节零变化。
+ * 顺序固定：基础 9 → netcfg → task/recall → model 3 → netlink_sense。
+ * 既有测试索引依赖：model 单独开时 9..11；netcfg+orch 时 9=netcfg。
+ * 缓存键=四旗组合（env 切换后重建；默认路径不进缓存）。
+ */
+static occ_tool_def TOOLS_DYN[16];
+static size_t tools_dyn_n;
+static int tools_dyn_key = -1;
 
-/* C-P2a：netcfg 旗控组装体（9 基础+netcfg；orch 同开时再补 task/recall） */
-static occ_tool_def TOOLS_NET[12];
-static int tools_net_init;
-static size_t tools_net_n;
+static int occ_tools_flag_key(void)
+{
+	int k = 0;
 
-/* B2 路 B：model 旗控组装体（基础 9 + 可选 netcfg + 可选 task/recall
- * + 3 件 model；上限 15）。OCC_MODEL_TOOLS 未置位时完全不进入本表，
- * 默认路径仍返回 TOOLS 原数组（请求字节零变化）。 */
-static occ_tool_def TOOLS_MODEL[15];
-static int tools_model_init;
-static size_t tools_model_n;
+	if (occ_netcfg_tools_enabled())
+		k |= 1;
+	if (occ_orch_tools_enabled())
+		k |= 2;
+	if (occ_model_tools_enabled())
+		k |= 4;
+	if (occ_kernel_tools_enabled())
+		k |= 8;
+	return k;
+}
 
 const occ_tool_def *occ_tool_defs(size_t *n)
 {
-	if (occ_model_tools_enabled()) {
-		if (!tools_model_init) {
-			size_t i, k = 0;
+	int key = occ_tools_flag_key();
 
-			for (i = 0; i < sizeof(TOOLS) / sizeof(TOOLS[0]); i++)
-				TOOLS_MODEL[k++] = TOOLS[i];
-			if (occ_netcfg_tools_enabled())
-				def_netcfg_set(&TOOLS_MODEL[k++]);
-			if (occ_orch_tools_enabled()) {
-				def_task_set(&TOOLS_MODEL[k++]);
-				def_recall_set(&TOOLS_MODEL[k++]);
-			}
-			def_model_install_set(&TOOLS_MODEL[k++]);
-			def_model_benchmark_set(&TOOLS_MODEL[k++]);
-			def_model_remove_set(&TOOLS_MODEL[k++]);
-			tools_model_n = k;
-			tools_model_init = 1;
-		}
+	if (key == 0) {
 		if (n)
-			*n = tools_model_n;
-		return TOOLS_MODEL;
+			*n = sizeof(TOOLS) / sizeof(TOOLS[0]);
+		return TOOLS;
 	}
-	if (occ_netcfg_tools_enabled()) {
-		if (!tools_net_init) {
-			size_t i, k = 0;
+	if (key != tools_dyn_key) {
+		size_t i, k = 0;
 
-			for (i = 0; i < sizeof(TOOLS) / sizeof(TOOLS[0]); i++)
-				TOOLS_NET[k++] = TOOLS[i];
-			def_netcfg_set(&TOOLS_NET[k++]);
-			if (occ_orch_tools_enabled()) {
-				def_task_set(&TOOLS_NET[k++]);
-				def_recall_set(&TOOLS_NET[k++]);
-			}
-			tools_net_n = k;
-			tools_net_init = 1;
+		for (i = 0; i < sizeof(TOOLS) / sizeof(TOOLS[0]); i++)
+			TOOLS_DYN[k++] = TOOLS[i];
+		if (key & 1)
+			def_netcfg_set(&TOOLS_DYN[k++]);
+		if (key & 2) {
+			def_task_set(&TOOLS_DYN[k++]);
+			def_recall_set(&TOOLS_DYN[k++]);
 		}
-		if (n)
-			*n = tools_net_n;
-		return TOOLS_NET;
-	}
-	if (occ_orch_tools_enabled()) {
-		if (!tools_orch_init) {
-			size_t i;
-
-			for (i = 0; i < sizeof(TOOLS) / sizeof(TOOLS[0]); i++)
-				TOOLS_ORCH[i] = TOOLS[i];
-			def_task_set(&TOOLS_ORCH[9]);
-			def_recall_set(&TOOLS_ORCH[10]);
-			tools_orch_init = 1;
+		if (key & 4) {
+			def_model_install_set(&TOOLS_DYN[k++]);
+			def_model_benchmark_set(&TOOLS_DYN[k++]);
+			def_model_remove_set(&TOOLS_DYN[k++]);
 		}
-		if (n)
-			*n = sizeof(TOOLS_ORCH) / sizeof(TOOLS_ORCH[0]);
-		return TOOLS_ORCH;
+		if (key & 8)
+			def_netlink_sense_set(&TOOLS_DYN[k++]);
+		tools_dyn_n = k;
+		tools_dyn_key = key;
 	}
 	if (n)
-		*n = sizeof(TOOLS) / sizeof(TOOLS[0]);
-	return TOOLS;
+		*n = tools_dyn_n;
+	return TOOLS_DYN;
 }
 
 int occ_tool_is_known(const char *name)
@@ -498,6 +524,9 @@ int occ_tool_is_known(const char *name)
 	     !strcmp(OCC_T_MODEL_BENCHMARK, name) ||
 	     !strcmp(OCC_T_MODEL_REMOVE, name)))
 		return 1;	/* B2 路 B：同闸入已知面 */
+	if (occ_kernel_tools_enabled() && name &&
+	    !strcmp(OCC_T_NETLINK_SENSE, name))
+		return 1;	/* B2 路 C：同闸入已知面 */
 	return 0;
 }
 
@@ -4281,9 +4310,82 @@ const char *occ_tool_effective_risk(const occ_tool_ctx *ctx,
 		return "W2";
 	if (!strcmp(name, OCC_T_MODEL_BENCHMARK))
 		return "W1";
+	/* B2 §4.3 路 C：内核感知只读（R）。旗控关闭时该名不在清单内，
+	 * 按未知工具 W2 fail-closed（plan 下拒，而非默认放行）。 */
+	if (!strcmp(name, OCC_T_NETLINK_SENSE))
+		return occ_kernel_tools_enabled() ? "R" : "W2";
 	if (!strcmp(name, OCC_T_TASK))
 		return "W1";		/* plan 下拒——防子代理绕过 */
 	return "W2";			/* 未知工具 fail-closed */
+}
+
+/*
+ * B2 §4.3 路 C：/tools 第一段行——遍历 occ_tool_defs() 的每一件，用
+ * occ_tool_effective_risk() 的代表性参数取基础档，并把参数相关的高档
+ * 写进展示文本（不把 write 的 W2 上限伪装成常态 W1，也不把 netcfg
+ * show 的 R 伪装成不能写）。confirm=该工具是否会进入 W2 确认门。
+ */
+size_t occ_tool_catalog(const occ_tool_ctx *ctx, occ_tool_catalog_row *rows,
+			size_t cap)
+{
+	const occ_tool_def *defs;
+	size_t n, i, k = 0;
+	char probe[256];
+	occ_tool_ctx local;
+
+	if (!rows || cap == 0)
+		return 0;
+	if (!ctx) {
+		memset(&local, 0, sizeof(local));
+		local.workdir = "/tmp";
+		ctx = &local;
+	}
+	defs = occ_tool_defs(&n);
+	for (i = 0; i < n && k < cap; i++) {
+		const char *name = defs[i].name;
+		const char *base;
+
+		snprintf(rows[k].name, sizeof(rows[k].name), "%s",
+			 name ? name : "?");
+		rows[k].confirm = 0;
+		if (!name) {
+			snprintf(rows[k].risk, sizeof(rows[k].risk), "W2");
+			rows[k].confirm = 1;
+			k++;
+			continue;
+		}
+		if (!strcmp(name, OCC_T_WRITE) || !strcmp(name, OCC_T_EDIT) ||
+		    !strcmp(name, OCC_T_RM) || !strcmp(name, OCC_T_MV) ||
+		    !strcmp(name, OCC_T_MKDIR)) {
+			/* 固定 /tmp 探针（恒在写域内）→ 基础 W1；出域的
+			 * 另一档在展示文本中明示（不让用户以为只读）。 */
+			snprintf(probe, sizeof(probe),
+				 "{\"path\":\"/tmp/.occ_tools_catalog_probe\"}");
+			base = occ_tool_effective_risk(ctx, name, probe);
+			snprintf(rows[k].risk, sizeof(rows[k].risk),
+				 "%s（出域 W2）", base);
+			rows[k].confirm = 1;
+		} else if (!strcmp(name, OCC_T_BASH)) {
+			base = occ_tool_effective_risk(ctx, name,
+						       "{\"command\":\"true\"}");
+			snprintf(rows[k].risk, sizeof(rows[k].risk),
+				 "%s（命令级 W2）", base);
+			rows[k].confirm = 1;
+		} else if (!strcmp(name, OCC_T_NETCFG)) {
+			base = occ_tool_effective_risk(ctx, name,
+						       "{\"action\":\"show\"}");
+			snprintf(rows[k].risk, sizeof(rows[k].risk),
+				 "%s（show）/ W2（write）", base);
+			rows[k].confirm = 1;
+		} else {
+			base = occ_tool_effective_risk(ctx, name, "{}");
+			snprintf(rows[k].risk, sizeof(rows[k].risk), "%s",
+				 base ? base : "W2");
+			rows[k].confirm = strcmp(rows[k].risk, "W2") == 0;
+		}
+		k++;
+	}
+	return k;
 }
 
 /* O-18：W2 理由键归一——classify 的 detail 人话文本压成稳定短键
@@ -4905,16 +5007,37 @@ int occ_tool_exec(const occ_tool_ctx *ctx, const char *name,
 				free(mt);
 			}
 		}
-	} else {
-		occ_ob_printf(&o, L_("ERROR: 未知工具「%s」（可用：read/write/edit/glob/grep/bash/rm/mv/mkdir%s%s%s%s）"), name,
-			      occ_orch_tools_enabled() ? "/task" : "",
-			      occ_orch_tools_enabled() ? "/recall" : "",
-			      occ_netcfg_tools_enabled() ?
-			      "/config_write_network" : "",
-			      occ_model_tools_enabled() ?
-			      "/model_install/model_benchmark/model_remove" : "");
-		rc = -1;
-	}
+		} else if (!strcmp(name, OCC_T_NETLINK_SENSE)) {
+			/* B2 §4.3 路 C：内核感知（R）。开关关=未知工具面
+			 * （默认清单零变化）；开=kernel_tools.c 真执行面。 */
+			if (!occ_kernel_tools_enabled()) {
+				occ_ob_printf(&o, L_("ERROR: 未知工具「%s」（可用：read/write/edit/glob/grep/bash/rm/mv/mkdir）"), name);
+				rc = -1;
+			} else if (!occ_kernel_tool_exec) {
+				occ_ob_printf(&o, L_("ERROR: netlink_sense 执行面未链接（occ_tools/kernel_tools.o 缺失）"));
+				rc = -1;
+			} else {
+				char *kt = NULL;
+
+				rc = occ_kernel_tool_exec(&c, name, args_json,
+							  &kt);
+				if (kt) {
+					occ_ob_puts(&o, kt);
+					free(kt);
+				}
+			}
+		} else {
+			occ_ob_printf(&o, L_("ERROR: 未知工具「%s」（可用：read/write/edit/glob/grep/bash/rm/mv/mkdir%s%s%s%s%s）"), name,
+				      occ_orch_tools_enabled() ? "/task" : "",
+				      occ_orch_tools_enabled() ? "/recall" : "",
+				      occ_netcfg_tools_enabled() ?
+				      "/config_write_network" : "",
+				      occ_model_tools_enabled() ?
+				      "/model_install/model_benchmark/model_remove" : "",
+				      occ_kernel_tools_enabled() ?
+				      "/netlink_sense" : "");
+			rc = -1;
+		}
 w2_done:
 	args_free(&a);
 	t1 = occ_monotonic_ms();

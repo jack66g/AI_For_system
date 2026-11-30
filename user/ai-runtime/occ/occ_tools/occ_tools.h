@@ -88,6 +88,14 @@
 #define OCC_T_MODEL_BENCHMARK "model_benchmark"
 #define OCC_T_MODEL_REMOVE    "model_remove"
 
+/* B2 §4.3 路 C：内核感知面只读工具（OCC_KERNEL_TOOLS=1 才注册——默认
+ * 工具清单/请求字节零变化）。实现=NETLINK_AI 客户端（ai_netlink_client）
+ * 保真 cpu/count/raw；读即消费（内核 ring 记录被本次读取排空）。内核
+ * 未启用/未提供 NETLINK_AI 或非 root（SENSE 需 CAP_SYS_ADMIN）→ 诚实
+ * 错误，绝不返回空列表/成功。act/act2/act2batch/confirm/reg 不在 B2
+ * 迁移，登记到 B5 的租约/D3 写面。执行面=occ_tools/kernel_tools.c。 */
+#define OCC_T_NETLINK_SENSE "netlink_sense"
+
 /* 结果文本化截断上限（任务书：8KB） */
 #define OCC_TOOL_OUT_MAX 8192
 
@@ -100,6 +108,9 @@
  * 喂 occ_llm_req.tools。
  * E3：OCC_ORCH_TOOLS=1 时返回 11 件（尾部追加 task+recall——判级/派发
  * 协议见 orch.h）。
+ * B2 §4.3：C-P2a netcfg（+1）、路 B model（+3）、路 C netlink_sense
+ * （+1）按 env 旗控追加；未置位时仍返回 TOOLS 原数组（9 件，请求字节
+ * 零变化）。/tools 第一段与请求定义面共用本函数（单一真源）。
  */
 const occ_tool_def *occ_tool_defs(size_t *n);
 int occ_tool_is_known(const char *name);
@@ -194,6 +205,8 @@ const char *occ_w2_classify(const struct occ_tool_ctx *ctx,
  *   config_write_network                  → show=R；write/remove=W2
  *   model_install / model_remove          → W2（每次确认；禁会话放行）
  *   model_benchmark                       → W1（plan 下拒）
+ *   netlink_sense                         → R（OCC_KERNEL_TOOLS 关闭时
+ *                                           不在清单内→未知=W2）
  *   task                                  → W1（plan 下拒——防子代理绕过）
  *   未知工具                              → W2（fail-closed）
  * 只读工具清单必须覆盖 occ_tool_defs() 的每一件（新增工具未登记即
@@ -202,6 +215,21 @@ const char *occ_w2_classify(const struct occ_tool_ctx *ctx,
 const char *occ_tool_effective_risk(const struct occ_tool_ctx *ctx,
 				    const char *name,
 				    const char *args_json);
+
+/*
+ * B2 §4.3 路 C：/tools 第一段（OCC 可执行工具）的展示行。单一真源=
+ * occ_tool_defs()：逐件取 name + occ_tool_effective_risk() 的代表性
+ * 风险（参数相关的工具在 risk 文本里注明另一档，如「W1（出域 W2）」），
+ * confirm=该工具是否可能触发 W2 确认门。返回写入行数（≤cap）。
+ */
+typedef struct occ_tool_catalog_row {
+	char name[64];
+	char risk[32];
+	int confirm;
+} occ_tool_catalog_row;
+
+size_t occ_tool_catalog(const struct occ_tool_ctx *ctx,
+			occ_tool_catalog_row *rows, size_t cap);
 
 /* ---- 执行上下文 ---- */
 struct occ_orch;			/* 前向（occ_core/orch.h；避免头环） */
@@ -268,6 +296,64 @@ int occ_tool_exec(const occ_tool_ctx *ctx, const char *name,
  * 只在 occ 主程序与 test_model_tools 链入）。 */
 int occ_model_tool_exec(const occ_tool_ctx *ctx, const char *name,
 			const char *args_json, char **out_text);
+
+/* ---- B2 §4.3 路 C：内核感知面（OCC_KERNEL_TOOLS=1 注册） ----
+ * occ_kernel_tool_exec：netlink_sense 执行面（成功/失败均返回堆文本，
+ * 调用方 free；rc 0=成功，-1=失败）。真实语义见 kernel_tools.c 头注：
+ * NETLINK_AI SENSE 客户端（cpu 编号/all、count 1..4096、human/raw），
+ * 读即消费，输出 8KB 截断，审计只记 cpu/count/format/bytes。无内核/
+ * 非 root/客户端未链接 → "ERROR: ..." 人话失败，绝不空成功。
+ * tools.c 以弱符号接入（未链接 kernel_tools.o 的单测面 fail-closed；
+ * 真执行面只在 occ 主程序与 test_kernel_tools 链入）。 */
+int occ_kernel_tool_exec(const occ_tool_ctx *ctx, const char *name,
+			 const char *args_json, char **out_text);
+
+/* ---- B2 §4.3 路 C：/config 只读快照（人类命令；不做 AI 工具） ----
+ * 配置含凭据：本 API 只返回 api_key 的「已配置/未配置 + 长度」，绝不
+ * 暴露明文；model.toml 只读解析（occ_provider_load_all），坏文件人话
+ * 降级。config_dir/model_count/model 来自 model.toml；ctx_limit/lang/
+ * session 是 OCC 运行时值，由调用方传入。 */
+typedef struct occ_kernel_config_view {
+	char config_dir[512];
+	char model_toml[512];
+	char model[96];
+	int model_count;	/* -1=未知（不可解析/无槽位） */
+	int api_key_state;	/* -1=未知；0=未配置；1=已配置 */
+	size_t api_key_len;
+	int degraded;		/* 1=model.toml 不可读/无可解析槽位 */
+	char diag[256];		/* degraded 时的人话原因 */
+} occ_kernel_config_view;
+
+/* 解析 model.toml（override 非空优先；否则 OCC_MODEL_TOML；否则
+ * $HOME/.aikernel/model.toml）。无 HOME/无 override → -1 且 diag 写
+ * 人话（调用方如实显示）；文件坏 → 0 + degraded=1（其余字段尽力）。 */
+int occ_kernel_config_probe(const char *model_toml_override,
+			    occ_kernel_config_view *v);
+
+/* /config get <key>：config_dir/model_count/model/ctx_limit/lang/
+ * session/api_key。已知键 0；未知键 -2。api_key 只回脱敏文本。 */
+int occ_kernel_config_get(const occ_kernel_config_view *v, const char *key,
+			  long long ctx_limit, const char *lang,
+			  const char *session, char *out, size_t cap);
+
+/* /config 概览（单行；degraded 时附人话警告）。 */
+int occ_kernel_config_overview(const occ_kernel_config_view *v,
+			       long long ctx_limit, const char *lang,
+			       const char *session, char *out, size_t cap);
+
+/* /config set 结果码（>0）；0=参数错误，-1=内部错误。 */
+enum occ_kernel_config_set_rc {
+	OCC_CFG_SET_LANG = 1,		/* 语言档：调用方按 /lang 同源应用 */
+	OCC_CFG_SET_REDIRECT = 2,	/* 有真实消费者但在别的命令（/sessions） */
+	OCC_CFG_SET_RETIRED = 3,	/* 旧键在 OCC 无消费者：已退役 */
+	OCC_CFG_SET_UNKNOWN = 4,	/* 未知键 */
+};
+
+/* /config set <key> <value>：只分类/校验，绝不写 model.toml——旧键
+ * ctx_len/max_tokens/stream/local_api/color/verbose 一律退役（不得假
+ * 成功）；lang 返回 LANG 由调用方应用 /lang；session 指到 /sessions。 */
+int occ_kernel_config_set(const char *key, const char *value,
+			  char *out, size_t cap);
 
 /* ---- 快照（write/edit 共用；单测直接调） ----
  * 成功 0（ret 备注路径到 buf）；原文件不存在 → 0 且落 <mangled>.ABSENT。

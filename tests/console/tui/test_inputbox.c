@@ -198,15 +198,16 @@ int main(void)
 	OK(strcmp(tui_inputbox_text(ib, NULL), "plain") == 0,
 	   "tab-non-slash-noop");
 
-	/* ---- 6. 命令表：19 条（O-12 /delete；E8 /tasks；
+	/* ---- 6. 命令表：20 条（O-12 /delete；E8 /tasks；
 	 * W2 O-25 增 /undo /redo；B2 退役 /shell；B2 §4.3 增
-	 * /plan /unplan——基线断言同步） ---- */
+	 * /plan /unplan；路 C 增 /config——基线断言同步） ---- */
 	cmds = tui_inputbox_cmds(&ncmds);
-	OK(ncmds == 19 && cmds != NULL, "cmds-19");
+	OK(ncmds == 20 && cmds != NULL, "cmds-20");
 	OK(strcmp(cmds[0], "/models") == 0 &&
-	   strcmp(cmds[16], "/redo") == 0 &&
-	   strcmp(cmds[17], "/plan") == 0 &&
-	   strcmp(cmds[18], "/unplan") == 0,
+	   strcmp(cmds[9], "/config") == 0 &&
+	   strcmp(cmds[17], "/redo") == 0 &&
+	   strcmp(cmds[18], "/plan") == 0 &&
+	   strcmp(cmds[19], "/unplan") == 0,
 	   "cmds-ends");
 	OK(strcmp(cmds[4], "/delete") == 0, "cmds-delete");
 	tui_inputbox_clear(ib);
@@ -215,6 +216,12 @@ int main(void)
 	(void)tui_inputbox_key(ib, &e);
 	OK(strcmp(tui_inputbox_text(ib, NULL), "/plan ") == 0,
 	   "tab-plan-complete");
+	tui_inputbox_clear(ib);
+	type_str(ib, "/conf");
+	e = key(TUI_KEY_TAB, 0, 0, 0);
+	(void)tui_inputbox_key(ib, &e);
+	OK(strcmp(tui_inputbox_text(ib, NULL), "/config ") == 0,
+	   "tab-config-complete");
 
 	/* ---- 7. 粘贴：原样入缓冲、\r\n 归一、控制字节丢 ---- */
 	tui_inputbox_clear(ib);

@@ -60,35 +60,73 @@ int main(void)
 
 	/* ================= tools.json ================= */
 	put_file("tools.json",
-		 "{\"tools\":[{\"name\":\"procfs_read_status\","
+		 "{\"tools\":[{\"id\":\"T-001\",\"name\":\"procfs_read_status\","
 		 "\"channel\":\"procfs-read\",\"risk\":\"R\","
 		 "\"description\":\"读取状态\"}],"
-		 "\"occ_tools\":{\"tools\":[{\"name\":\"read\","
+		 "\"occ_tools\":{\"tools\":[{\"name\":\"stale_read\","
 		 "\"channel\":\"occ\",\"risk\":\"R\","
-		 "\"description\":\"读取文件\"}]}}");
+		 "\"description\":\"旧快照（不得当作可执行面）\"}]}}");
 	snprintf(path, sizeof(path), "%s/tools.json", g_dir);
 	err[0] = '\0';
 	rc = tui_data_tools_load(path, &items, &n, err, sizeof(err));
 	OK(rc == 0, "tools-load");
-	OK(n == 4, "tools-count");
-	if (rc == 0 && n == 4) {
+	OK(n == 2, "tools-count");
+	if (rc == 0 && n == 2) {
 		OK((items[0].flags & TUI_OV_HEADER) != 0,
-		   "tools-hdr-occ");
-		OK(strstr(items[0].text, "六件套") != NULL,
-		   "tools-hdr-occ-text");
-		OK(strcmp(items[1].text, "read") == 0, "tools-occ-item");
-		OK(strcmp(items[1].tag, "occ · R") == 0, "tools-occ-tag");
-		OK((items[2].flags & TUI_OV_HEADER) != 0,
 		   "tools-hdr-main");
-		OK(strcmp(items[3].text, "procfs_read_status") == 0,
+		OK(strstr(items[0].text, "内核工具注册表") != NULL &&
+		   strstr(items[0].text, "只读目录") != NULL &&
+		   strstr(items[0].text, "未接执行器") != NULL,
+		   "tools-hdr-main-text");
+		OK(strcmp(items[1].text, "procfs_read_status") == 0,
 		   "tools-main-item");
-		OK(strcmp(items[3].tag, "procfs-read · R") == 0,
+		OK(strstr(items[1].tag, "procfs-read") != NULL &&
+		   strstr(items[1].tag, "R") != NULL &&
+		   strstr(items[1].tag, "不可执行") != NULL,
 		   "tools-main-tag");
-		OK(strstr(items[3].detail, "读取状态") != NULL,
+		OK(strstr(items[1].detail, "读取状态") != NULL &&
+		   strstr(items[1].detail, "ID=T-001") != NULL &&
+		   strstr(items[1].detail, "只读目录") != NULL,
 		   "tools-detail");
+		/* 旧 occ_tools 快照不进入输出（单一真源=occ_tool_defs） */
+		OK(strstr(items[1].text, "stale_read") == NULL,
+		   "tools-stale-occ-ignored");
 	}
 	tui_data_items_free(items);
 	items = NULL;
+
+	/* B2 §4.3 路 C：两段式（OCC 段由调用方给 live 行；注册表段只读） */
+	{
+		tui_data_occ_tool live[2];
+
+		memset(live, 0, sizeof(live));
+		snprintf(live[0].name, sizeof(live[0].name), "read");
+		snprintf(live[0].risk, sizeof(live[0].risk), "R");
+		live[0].confirm = 0;
+		snprintf(live[1].name, sizeof(live[1].name), "write");
+		snprintf(live[1].risk, sizeof(live[1].risk), "W1（出域 W2）");
+		live[1].confirm = 1;
+		rc = tui_data_tools_load_ex(path, live, 2, &items, &n, err,
+					    sizeof(err));
+		OK(rc == 0, "tools-ex-load");
+		OK(n == 5, "tools-ex-count");
+		if (rc == 0 && n == 5) {
+			OK(strstr(items[0].text, "OCC 可执行工具（2）") != NULL,
+			   "tools-ex-occ-hdr");
+			OK(strcmp(items[1].text, "read") == 0 &&
+			   strstr(items[1].tag, "免确认") != NULL,
+			   "tools-ex-occ-read");
+			OK(strcmp(items[2].text, "write") == 0 &&
+			   strstr(items[2].tag, "需确认") != NULL,
+			   "tools-ex-occ-write");
+			OK(strstr(items[3].text, "内核工具注册表（1") != NULL,
+			   "tools-ex-main-hdr");
+			OK(strstr(items[4].detail, "只读目录") != NULL,
+			   "tools-ex-main-item");
+		}
+		tui_data_items_free(items);
+		items = NULL;
+	}
 
 	/* 坏 JSON → -1 人话 */
 	put_file("bad.json", "{not json");

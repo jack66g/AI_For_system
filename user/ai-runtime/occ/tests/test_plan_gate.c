@@ -664,6 +664,27 @@ int main(void)
 	CK(rc == 0 && file_content_is(p, "base"), "plan-off-write-baseline");
 	occ_tool_result_free(&r);
 
+	/* B2 §4.3 路 C：本测试链接面刻意不含 kernel_tools.o——开关打开时
+	 * defs 增 1 件，但执行面弱符号缺席 → fail-closed 人话错误（不得
+	 * 空成功/静默跳过）。真执行面由 test_kernel_tools 强链覆盖。 */
+	{
+		size_t nn = 0;
+
+		unsetenv("OCC_ORCH_TOOLS");
+		unsetenv("OCC_NETCFG_TOOLS");
+		setenv("OCC_KERNEL_TOOLS", "1", 1);
+		(void)occ_tool_defs(&nn);
+
+		CK(nn == 10, "kernel-flag-defs-10");
+		CK(occ_tool_is_known(OCC_T_NETLINK_SENSE),
+		   "kernel-flag-known");
+		rc = run_tool(0, OCC_T_NETLINK_SENSE, "{}", &r);
+		CK(rc == 1 && strstr(r.text, "未链接") != NULL,
+		   "kernel-unlinked-fail-closed");
+		occ_tool_result_free(&r);
+		unsetenv("OCC_KERNEL_TOOLS");
+	}
+
 	printf("== %s (%d fail) ==\n", fails ? "FAIL" : "ALL GREEN", fails);
 	return fails ? 1 : 0;
 }

@@ -419,7 +419,7 @@ static void tv_help_text(tui_view *v, char *buf, size_t cap)
 			 term && term[0] ? term : "(unset)");
 	snprintf(buf, cap,
 		 L_("commands: /exit /clear /help (built-in) · /new /sessions"
-		    " /status /models /rename /tools /sandbox /trace /lease"
+		    " /status /config /models /rename /tools /sandbox /trace /lease"
 		    " /compact · /tasks 任务面板 · /plan /unplan 只读调研\n"
 		    "/~: 系统命令（/~pwd /~cd；其余沙箱 sh -c；单独 /~ 帮助）\n"
 		    "/compact: 手动 autocondense 换窗（OCC_AC=on）\n"

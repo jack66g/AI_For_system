@@ -112,6 +112,14 @@ TOOLS_SRCS := occ_tools/tools.c occ_tools/sandbox.c occ_tools/trace.c \
 TOOLS_OBJS := $(TOOLS_SRCS:%.c=$(OBJ_DIR)/%.o)
 MODEL_TOOLS_OBJ := $(OBJ_DIR)/occ_tools/model_tools.o
 
+# B2 §4.3 路 C：netlink_sense（OCC_KERNEL_TOOLS=1 才注册；默认零变化）。
+# 客户端为单文件 libc-only（socket/recvmsg），复用为 REUSE 对象；生产
+# occ 强链，tools.c 对 occ_kernel_tool_exec 弱引用（未链接的单测面
+# fail-closed）。
+KERNEL_TOOLS_OBJ := $(OBJ_DIR)/occ_tools/kernel_tools.o
+NETLINK_CLIENT_SRC := ../runtime/netlink/ai_netlink_client.c
+NETLINK_CLIENT_OBJ := $(REUSE_DIR)/ai_netlink_client.o
+
 # P-2a：occ 终局退出 marker 路径/写面（per-uid；occ.c tui_exit_marker
 # 收口消费；单测 tests/test_exit_marker_path 直链——纯 libc 零依赖）
 EXITMARK_SRCS := occ_exit_marker.c
@@ -161,7 +169,7 @@ CORE_BINS := tests/test_session tests/test_tokens tests/test_loop \
 	     tests/test_sink tests/test_tui_data tests/test_sme \
 	     tests/test_ac tests/test_telemetry tests/test_replay \
 	     tests/test_task tests/test_orch tests/test_review \
-	     tests/test_cli_rc tests/test_model_tools
+	     tests/test_cli_rc tests/test_model_tools tests/test_kernel_tools
 
 BIN_OCC := occ
 
@@ -182,12 +190,13 @@ test: $(PURE_BINS) $(CORE_BINS) tests/test_w2gate tests/test_plan_gate tests/tes
 		  tests/test_revert tests/test_retry tests/test_zoomrc tests/test_sink \
 		  tests/test_tui_data tests/test_sme tests/test_ac \
 		  tests/test_telemetry tests/test_replay tests/test_task \
-		  tests/test_orch tests/test_review tests/test_w2gate \
-			  tests/test_plan_gate tests/test_netcfg tests/test_cli_rc tests/test_net_timeout \
-			  tests/test_lang tests/test_lang_tools tests/test_model_tools; do \
+			  tests/test_orch tests/test_review tests/test_w2gate \
+				  tests/test_plan_gate tests/test_netcfg tests/test_cli_rc tests/test_net_timeout \
+				  tests/test_lang tests/test_lang_tools tests/test_model_tools \
+				  tests/test_kernel_tools; do \
 		./$$t || exit 1; \
 	done
-	@echo "occ unit tests (a1+a2+a3+b1+b2+c2+c3+d1+debt+e1+e2+e4+uxo+p2a+b2plan+b2model): ALL GREEN"
+	@echo "occ unit tests (a1+a2+a3+b1+b2+c2+c3+d1+debt+e1+e2+e4+uxo+p2a+b2plan+b2model+b2kernel): ALL GREEN"
 
 # occ -p 冒烟（本地 mock LLM 回放 SSE；mock 仅测试，明标）
 p-smoke: $(BIN_OCC)
@@ -278,6 +287,12 @@ $(REUSE_DIR)/ai_types.o: ../runtime/ai_types.c
 	@mkdir -p $(REUSE_DIR)
 	$(CC) $(CFLAGS) $(INCLUDES) -c -o $@ $<
 
+# B2 §4.3 路 C：NETLINK_AI 客户端（单文件 libc-only；kernel_tools.o 的
+# 强链实现——测试面可用桩替换弱引用，不拖本对象）
+$(NETLINK_CLIENT_OBJ): $(NETLINK_CLIENT_SRC)
+	@mkdir -p $(REUSE_DIR)
+	$(CC) $(CFLAGS) $(INCLUDES) -c -o $@ $<
+
 $(REUSE_DIR)/as_parquet.o: ../../services/event-stream/as_parquet.c
 	@mkdir -p $(REUSE_DIR)
 	$(CC) $(CFLAGS) $(INCLUDES) -c -o $@ $<
@@ -364,10 +379,31 @@ tests/test_netcfg: tests/test_netcfg.c $(TOOLS_OBJS) \
 		  $(OBJ_DIR)/occ_core/occ_sme.o $(SME_REUSE_OBJS) \
 		  $(STORE_LIB) $(SQLITE_LIB) $(LDLIBS) $(LANG_OBJ)
 
+# B2 §4.3 路 C：netlink_sense + /config + /tools 两段式单测。
+# kernel_tools.o + 真 tools.c/occ_tool_exec 链；NETLINK_AI 客户端不链
+# （测试以强定义桩替换弱引用，不碰真内核/CAP_SYS_ADMIN）。TUI_OBJS 供
+# tui_data 与 overlay 过滤断言；provider 闭包供 /config 只读解析。
+tests/test_kernel_tools: tests/test_kernel_tools.c $(TOOLS_OBJS) $(KERNEL_TOOLS_OBJ) \
+		  $(TUI_OBJS) $(LLM_OBJS) \
+		  $(OBJ_DIR)/occ_core/session.o \
+		  $(OBJ_DIR)/occ_core/task.o $(OBJ_DIR)/occ_core/orch.o \
+		  $(OBJ_DIR)/occ_core/review.o \
+		  $(OBJ_DIR)/occ_core/tokens.o \
+		  $(OBJ_DIR)/occ_core/occ_sme.o $(SME_REUSE_OBJS) \
+		  $(STORE_LIB) $(SQLITE_LIB) $(LANG_OBJ)
+	$(CC) $(CFLAGS) $(INCLUDES) $(SQLITE_INC) -o $@ tests/test_kernel_tools.c \
+		  $(TOOLS_OBJS) $(KERNEL_TOOLS_OBJ) $(TUI_OBJS) $(LLM_OBJS) \
+		  $(OBJ_DIR)/occ_core/session.o \
+		  $(OBJ_DIR)/occ_core/task.o $(OBJ_DIR)/occ_core/orch.o \
+		  $(OBJ_DIR)/occ_core/review.o \
+		  $(OBJ_DIR)/occ_core/tokens.o \
+		  $(OBJ_DIR)/occ_core/occ_sme.o $(SME_REUSE_OBJS) \
+		  $(STORE_LIB) $(SQLITE_LIB) $(LDLIBS) $(LANG_OBJ)
+
 # ---- occ 主程序（T9a3+b1+c2+d1）：headless 一次对话 + 工具环 + 交互 TUI ----
-$(BIN_OCC): occ.c $(OBJ_DIR)/occ_model_setup.o $(CORE_OBJS) $(TOOLS_OBJS) $(MODEL_TOOLS_OBJ) $(TUI_OBJS) $(LANG_OBJ) $(LLM_OBJS) $(LLM_CALL_OBJ) $(HTTP_CLIENT_OBJ) $(SME_REUSE_OBJS) $(PQ_REUSE_OBJS) $(POLICY_REUSE_OBJS) $(EXITMARK_OBJS) $(STORE_LIB) $(SQLITE_LIB)
+$(BIN_OCC): occ.c $(OBJ_DIR)/occ_model_setup.o $(CORE_OBJS) $(TOOLS_OBJS) $(MODEL_TOOLS_OBJ) $(KERNEL_TOOLS_OBJ) $(NETLINK_CLIENT_OBJ) $(TUI_OBJS) $(LANG_OBJ) $(LLM_OBJS) $(LLM_CALL_OBJ) $(HTTP_CLIENT_OBJ) $(SME_REUSE_OBJS) $(PQ_REUSE_OBJS) $(POLICY_REUSE_OBJS) $(EXITMARK_OBJS) $(STORE_LIB) $(SQLITE_LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) $(SQLITE_INC) -o $@ occ.c $(OBJ_DIR)/occ_model_setup.o $(CORE_OBJS) \
-		$(TOOLS_OBJS) $(MODEL_TOOLS_OBJ) $(TUI_OBJS) $(LANG_OBJ) $(LLM_OBJS) $(LLM_CALL_OBJ) $(HTTP_CLIENT_OBJ) \
+		$(TOOLS_OBJS) $(MODEL_TOOLS_OBJ) $(KERNEL_TOOLS_OBJ) $(NETLINK_CLIENT_OBJ) $(TUI_OBJS) $(LANG_OBJ) $(LLM_OBJS) $(LLM_CALL_OBJ) $(HTTP_CLIENT_OBJ) \
 		$(SME_REUSE_OBJS) $(PQ_REUSE_OBJS) $(POLICY_REUSE_OBJS) $(EXITMARK_OBJS) \
 		$(STORE_LIB) $(SQLITE_LIB) $(MBEDTLS_LIBS) $(LDLIBS)
 

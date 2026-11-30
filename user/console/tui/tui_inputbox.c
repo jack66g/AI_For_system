@@ -16,13 +16,14 @@
 
 #include "tui_utf8.h"
 
-/* 19 条内置 slash 命令（OPENCODE-PLAN §5；Tab 补全与 /help 同源；
+/* 20 条内置 slash 命令（OPENCODE-PLAN §5；Tab 补全与 /help 同源；
  * E8 +/tasks 编排任务面板；O-25 +/undo /redo TUI 撤销；
  * B2 退役 /shell——系统命令走 /~，/bin/sh 保留给系统脚本；
- * B2 §4.3 +/plan /unplan 只读调研（occ.c 分派） */
+ * B2 §4.3 +/plan /unplan 只读调研（occ.c 分派）；路 C +/config 只读
+ * 配置概览（脱敏；旧 setter 已退役） */
 static const char *const IB_CMDS[] = {
 	"/models", "/new", "/sessions", "/rename", "/delete", "/clear", "/help",
-	"/exit", "/status", "/tools", "/sandbox", "/trace", "/lease",
+	"/exit", "/status", "/config", "/tools", "/sandbox", "/trace", "/lease",
 	"/compact", "/tasks", "/undo", "/redo", "/plan", "/unplan"
 };
 #define IB_NCMDS ((int)(sizeof(IB_CMDS) / sizeof(IB_CMDS[0])))
