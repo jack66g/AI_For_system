@@ -1559,7 +1559,9 @@ push:
 		r->nested.v = NULL;
 		r->nested.n = r->nested.cap = 0;
 	}
-	/* M4：裁剪后 data.count/data.truncated 与数组/meta 同步。 */
+	/* M4：仅在真正发生 6000B 裁剪时回填 data.count=实际条数、
+	 * data.truncated=true；未裁剪保留工具写入的语义值（如
+	 * conntrack action=count 的 count=匹配数、entries 为空）。 */
 	{
 		size_t emitted = k + (nn ? (trunc ? nk : nn) : 0);
 		aik_json *mm = (aik_json *)aik_json_get(root, "meta");
@@ -1567,14 +1569,14 @@ push:
 
 		rd_meta_fill(mm, e->source, emitted, trunc, full, dur,
 			     r->redacted);
-		if (dd) {
+		if (dd && trunc) {
 			if (aik_json_get(dd, "count"))
 				aik_json_obj_set(dd, "count",
 						 aik_json_new_int(
 							 (long long)emitted));
 			if (aik_json_get(dd, "truncated"))
 				aik_json_obj_set(dd, "truncated",
-						 aik_json_new_bool(trunc));
+						 aik_json_new_bool(1));
 		}
 	}
 	pushed = 1;
@@ -2536,16 +2538,20 @@ static int rd_log_query(rd_env *e, rd_args *a, rd_out *r)
 		while ((line = rd_next_line(&p)) != NULL) {
 			aik_json *o;
 			char msg[600], red[600];
+			int is_pem;
 
 			if (!line[0])
 				continue;
+			/* PEM 状态对 skip/limit 行同样推进（BEGIN 可能在尾窗
+			 * 之外，正文落在窗内）。 */
+			is_pem = rd_pem_line(line, &pem);
 			if (skip) {
 				skip--;
 				continue;
 			}
 			if (n >= (size_t)limit)
 				continue;
-			if (rd_pem_line(line, &pem)) {
+			if (is_pem) {
 				snprintf(msg, sizeof(msg), "%s",
 					 "[REDACTED]");
 				snprintf(red, sizeof(red), "%s",
@@ -5013,11 +5019,12 @@ static int rd_upgrade_status(rd_env *e, rd_args *a, rd_out *r)
 
 			if (!line[0])
 				continue;
+			/* PEM 状态对 skip 行同样推进。 */
+			is_pem = rd_pem_line(line, &pem);
 			if (skip) {
 				skip--;
 				continue;
 			}
-			is_pem = rd_pem_line(line, &pem);
 			{
 				char t1[80];
 				const char *q = line;

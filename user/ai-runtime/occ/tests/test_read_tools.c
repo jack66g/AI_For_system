@@ -523,6 +523,14 @@ static void build_fixtures(void)
 			 "%s\neyJTOKENBASE64LINE\n%s\n"
 			 "2026-11-30T12:00:01Z INFO after\n", pb, pe);
 		put_fixture("var/log/pem.log", plog);
+		pem_marker(pb, sizeof(pb), "BEGIN", "");
+		pem_marker(pe, sizeof(pe), "END", "");
+		snprintf(plog, sizeof(plog),
+			 "h0\nh1\nh2\nh3\nh4\nh5\n"
+			 "%s\neyJBODYWINDOW-1\neyJBODYWINDOW-2\n"
+			 "eyJBODYWINDOW-3\neyJBODYWINDOW-4\n%s\nf0\nf1\n",
+			 pb, pe);
+		put_fixture("var/log/pemwindow.log", plog);
 	}
 	put_fixture("var/log/app.log",
 		    "line1\napi_token=secret-token-ABC\nline3\n");
@@ -879,6 +887,16 @@ static void test_log_query(void)
 			   0, &t2, &rc2);
 		CK(rc2 == 0 && t2 && !strstr(t2, "eyJTOKENBASE64LINE") &&
 		   strstr(t2, "[REDACTED]"), "redact-pem-file");
+		aik_json_free(l2);
+		free(t2);
+		audit_reset();
+		l2 = run_j(OCC_T_LOG_QUERY,
+			   "{\"source\":\"file\",\"path\":\"/var/log/pemwindow.log\","
+			   "\"limit\":5}", 0, &t2, &rc2);
+		CK(rc2 == 0 && t2 && !strstr(t2, "eyJBODYWINDOW") &&
+		   strstr(t2, "[REDACTED]"), "redact-pem-tailwindow");
+		CK(!audit_find("eyJBODYWINDOW"),
+		   "redact-pem-tailwindow-audit");
 		aik_json_free(l2);
 		free(t2);
 
@@ -1878,6 +1896,29 @@ static void test_upgrade_status(void)
 	free(txt);
 	txt = NULL;
 
+	/* PEM BEGIN 在尾窗之外、正文在窗内：状态必须先于 skip 推进 */
+	{
+		char pb[64], pe[64], wlog[1200];
+
+		pem_marker(pb, sizeof(pb), "BEGIN", "");
+		pem_marker(pe, sizeof(pe), "END", "");
+		snprintf(wlog, sizeof(wlog),
+			 "h0\nh1\nh2\nh3\n%s\neyJUPGWINDOW-1\n"
+			 "eyJUPGWINDOW-2\neyJUPGWINDOW-3\neyJUPGWINDOW-4\n"
+			 "%s\nf0\n", pb, pe);
+		put_fixture("var/log/aik-upgrade.log", wlog);
+		audit_reset();
+		j = run_j(OCC_T_UPGRADE_STATUS,
+			  "{\"action\":\"log\",\"limit\":5}", 0, &txt, &rc);
+		CK(rc == 0 && txt && !strstr(txt, "eyJUPGWINDOW") &&
+		   strstr(txt, "[REDACTED]"), "upgrade-pem-tailwindow");
+		CK(!audit_find("eyJUPGWINDOW"),
+		   "upgrade-pem-tailwindow-audit");
+		aik_json_free(j);
+		free(txt);
+		txt = NULL;
+	}
+
 	j = run_j(OCC_T_UPGRADE_STATUS, "{\"limit\":0}", 0, &txt, &rc);
 	ck_err("upgrade-limit", j, OCC_T_UPGRADE_STATUS, "E_ARG", txt, NULL);
 	aik_json_free(j);
@@ -1914,9 +1955,11 @@ static void test_conntrack_list(void)
 
 	j = run_j(OCC_T_CONNTRACK_LIST, "{\"action\":\"count\"}", 0, NULL,
 		  &rc);
-	CK(rc == 0 && ji(jo(j, "data"), "count") == 0 &&
+	CK(rc == 0 && ji(jo(j, "data"), "count") == 2 &&
 	   ji(jo(j, "data"), "total") == 2 &&
-	   aik_json_count(jo(jo(j, "data"), "entries")) == 0, "ct-count");
+	   aik_json_count(jo(jo(j, "data"), "entries")) == 0 &&
+	   jb(jo(j, "meta"), "truncated") == 0,
+	   "ct-count-matched-preserved");
 	aik_json_free(j);
 
 	j = run_j(OCC_T_CONNTRACK_LIST, "{\"action\":\"summary\"}", 0, NULL,
