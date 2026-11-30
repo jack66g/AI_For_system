@@ -437,6 +437,52 @@ int main(void)
 	cls_case("bash", B_ARGS("chmod o+w f"), "W2",
 		 "cls_r1_regress_chmod_ow");
 	cls_case("bash", B_ARGS("a && b"), "W1", "cls_r1_regress_chain1");
+	/* ---- R5/R6/R7（2026-11-30 三轮）：段首标点/控制关键字、eval、
+	 * 词首尾标点集补全（$ < > { } !） ---- */
+	cls_case("bash", B_ARGS("{ rm -rf x; }"), "W2",
+		 "cls_r5_brace_space");
+	cls_case("bash", B_ARGS("{rm -rf x;}"), "W2", "cls_r5_brace_tight");
+	cls_case("bash", B_ARGS("! rm -rf x"), "W2", "cls_r5_bang");
+	cls_case("bash", B_ARGS("$(rm -rf x)"), "W2",
+		 "cls_r7_dollar_paren");
+	cls_case("bash", B_ARGS("if rm -rf x; then :; fi"), "W2",
+		 "cls_r5_if_rmrf");
+	cls_case("bash", B_ARGS("eval \\\"rm -rf x\\\""), "W2",
+		 "cls_r6_eval_rmrf");
+	cls_case("bash", B_ARGS("while rm -rf x; do :; done"), "W2",
+		 "cls_r5_while_rmrf");
+	cls_case("bash", B_ARGS("if test -f x; then rm -rf y; fi"), "W2",
+		 "cls_r5_if_body_rmrf");
+	cls_case("bash", B_ARGS("{ echo hi; }"), "W1",
+		 "cls_r5_brace_echo");
+	cls_case("bash", B_ARGS("! echo hi"), "W1", "cls_r5_bang_echo");
+	cls_case("bash", B_ARGS("$(echo hi)"), "W1",
+		 "cls_r7_dollar_echo");
+	cls_case("bash", B_ARGS("if test -f x; then echo y; fi"), "W1",
+		 "cls_r5_if_echo");
+	cls_case("bash", B_ARGS("eval \\\"echo hi\\\""), "W1",
+		 "cls_r6_eval_echo");
+	cls_case("bash", B_ARGS("while read l; do echo $l; done"), "W1",
+		 "cls_r5_while_echo");
+	/* 三轮回归：链式/路径限定/内层 shell/find 内层/chmod 全保持 */
+	cls_case("bash", B_ARGS("a && b"), "W1", "cls_r5_regress_chain1");
+	cls_case("bash", B_ARGS("stat x && rm -rf y"), "W2",
+		 "cls_r5_regress_chain_rmrf");
+	cls_case("bash", B_ARGS("/bin/rm -rf x"), "W2",
+		 "cls_r5_regress_path_rmrf");
+	cls_case("bash", B_ARGS("sh -c 'rm -rf x'"), "W2",
+		 "cls_r5_regress_sh_c");
+	cls_case("bash", B_ARGS("chmod 644 f"), "W1",
+		 "cls_r5_regress_chmod644");
+	cls_case("bash", B_ARGS("chmod o+w f"), "W2",
+		 "cls_r5_regress_chmod_ow");
+	{
+		char args[256];
+
+		cmd_args("find . -exec sh -c 'rm -rf x' ;", args,
+			 sizeof(args));
+		cls_case("bash", args, "W2", "cls_r5_regress_find_exec_sh");
+	}
 	/* O-17：rm/mv/mkdir 分类（域=执行面 occ_write_target_ok：
 	 * workdir∪/tmp∪/var/ai——/var/ai 域内=W1，域外=W2；mv 两端任一
 	 * 出域即 W2） */

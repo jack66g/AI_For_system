@@ -3313,17 +3313,18 @@ static void w2_detail(char *detail, size_t dcap, const char *fmt,
 		snprintf(detail, dcap, fmt, a1);
 }
 
-/* R1（2026-11-30 二轮）：词归一区间——剥词首 `('"` 反引号、词尾
- * )'"` 反引号 ; , & |，再取最后一个 '/' 之后的基名（/bin/rm →
- * rm）。返回相对 s 的 [*bp,*ep)。所有命令位比较共用这一套（不再
- * 另写一份 basename/引号逻辑）。 */
+/* R1（2026-11-30 二轮）/R7（三轮）：词归一区间——剥词首
+ * `('"` 反引号 $ < > { } !、词尾 )'"` 反引号 ; , & | { } !，再取
+ * 最后一个 '/' 之后的基名（/bin/rm → rm；$(rm → rm；{rm → rm）。
+ * 返回相对 s 的 [*bp,*ep)。所有命令位比较共用这一套（不再另写一份
+ * basename/引号逻辑）。 */
 static void w2_word_span(const char *s, size_t n, size_t *bp, size_t *ep)
 {
 	size_t b = 0, e = n, k;
 
-	while (b < e && strchr("'\"`(", s[b]))
+	while (b < e && strchr("'\"`($<>{!}", s[b]))
 		b++;
-	while (e > b && strchr(";,&|()\"'`", s[e - 1]))
+	while (e > b && strchr(";,&|()\"'`{}!", s[e - 1]))
 		e--;
 	k = e;
 	while (k > b && s[k - 1] != '/')
@@ -3486,10 +3487,19 @@ static const char *const w2_sc_bad[] = {
 
 /* B2（2026-11-30）：段首前缀——包装词不改命令语义，但会把真实危险
  * 命令挤出段首 token（`env A=1 rm -rf x` 旧实现只看 token=env）。
+ * R6（三轮）：eval 同管（`eval "rm -rf x"`）。
  * `sudo` 不进表：w2_bash_hit 仍按整串拦（原口径不动）。 */
 static const char *const w2_wrap_cmds[] = {
 	"env", "command", "exec", "nohup", "time", "nice", "ionice",
-	"stdbuf", "doas", "busybox", NULL
+	"stdbuf", "doas", "busybox", "eval", NULL
+};
+
+/* R5（三轮）：段首 shell 控制关键字——`if rm -rf x; then …`、`while …;
+ * do …` 等结构里真实命令不是段首词。只跳段首词，不做全段替换；
+ * `time` 在包装词表，不重复。 */
+static const char *const w2_head_keywords[] = {
+	"if", "then", "else", "elif", "fi", "do", "done", "while",
+	"until", "for", "case", "esac", "function", "select", NULL
 };
 
 /* 包装词里「选项词 + 独立取值」的选项（nice -n 10 / ionice -c 2 /
@@ -3549,6 +3559,28 @@ static char *w2_skip_prefix(char *p)
 			return p;
 		while (p[wn] && p[wn] != ' ' && p[wn] != '\t')
 			wn++;
+		/* R5：段首纯标点词（{ } ( ) ! $ 等，归一后为空）与 shell
+		 * 控制关键字（if/while/do…）跳过——只跳段首，普通命令不跳 */
+		{
+			size_t hb = 0, he = 0;
+			int hi;
+
+			w2_word_span(p, wn, &hb, &he);
+			if (hb == he) {
+				p += wn;
+				continue;
+			}
+			for (hi = 0; w2_head_keywords[hi]; hi++) {
+				if (strlen(w2_head_keywords[hi]) == he - hb &&
+				    !strncmp(p + hb, w2_head_keywords[hi],
+					     he - hb))
+					break;
+			}
+			if (w2_head_keywords[hi]) {
+				p += wn;
+				continue;
+			}
+		}
 		/* 赋值词：'=' 在首个词内且名字非空（值到空白为止） */
 		for (i = 0; i < wn; i++) {
 			if (p[i] == '=') {
@@ -3906,6 +3938,26 @@ static int w2_segment_hit(char *p, char *detail, size_t dcap, int depth)
 	return 0;
 }
 
+/* O-4 长链启发式的例外：if/while/until/for/case/function/select 结构
+ * 里的 ';' 是语法分隔（`if …; then …; fi` 天然 ≥2 个），不是粘贴的
+ * 多命令链。段内真实命令仍逐段过 W2 表，检出能力不降。 */
+static int w2_ctl_head(const char *cmd)
+{
+	size_t wn = 0, b = 0, e = 0, i;
+
+	while (*cmd == ' ' || *cmd == '\t')
+		cmd++;
+	while (cmd[wn] && cmd[wn] != ' ' && cmd[wn] != '\t')
+		wn++;
+	w2_word_span(cmd, wn, &b, &e);
+	for (i = 0; w2_head_keywords[i]; i++) {
+		if (strlen(w2_head_keywords[i]) == e - b &&
+		    !strncmp(cmd + b, w2_head_keywords[i], e - b))
+			return 1;
+	}
+	return 0;
+}
+
 /* O-9 命令级 W2 表 + O-4 粘贴形态；命中=1（detail 填理由）。
  * 2026-11-30 B1 修复：按 shell 分隔符（&& || ; | & 换行）分段落查
  * 段首 token——否则 `stat x && rm -rf y` 的第二段完全绕过 W2 表。
@@ -3933,7 +3985,7 @@ static int w2_bash_hit(const char *cmd, char *detail, size_t dcap)
 			  NULL);
 		return 1;
 	}
-	{
+	if (!w2_ctl_head(cmd)) {
 		int chains = 0;
 		const char *q;
 
