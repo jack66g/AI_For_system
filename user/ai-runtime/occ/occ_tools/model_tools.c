@@ -14,16 +14,19 @@
  *   model_remove (W2)
  *     目录校验 → 活动模型必须 confirm_active=true（W2 面板之后的
  *     第二次显式确认）→ DELETE /api/delete → 幂等（本来不在=成功）→
- *     注销槽位（provider writer 写墓碑段，OCC 不再解析/列出）→
- *     活动槽位先把 [default].model 切到可解析的兜底槽位（云端优先）。
+ *     活动槽位先把 [default].model 切到可解析的兜底槽位（云端优先，
+ *     任意合法 id）→ occ_provider_toml_remove_slot 真正删除
+ *     [models.<id>] 整段（不再写墓碑段；重载无 provider_type 噪音）→
+ *     无可用兜底时 HTTP 前诚实拒绝，绝不留悬空默认。
  *   model_benchmark (W1)
  *     3 条固定提示 → /api/generate 非流式 → p50/p95/tok-s →
  *     ~/.aikernel/model-bench.json（0600）；单条超时 180s；rounds
  *     钳制 1-10；无模型/base_url 人话失败。
  *
  * 配置写入红线：只经 provider writer（occ_provider_toml_add_slot /
- * occ_provider_toml_stage_active）；本文件不直接 fopen model.toml，
- * 也不读/打印 api_key（provider 解析出的 key 只在内存用后清零）。
+ * occ_provider_toml_set_default / occ_provider_toml_remove_slot）；本文件
+ * 不直接 fopen model.toml，也不读/打印 api_key（provider 解析出的 key
+ * 只在内存用后清零）。
  *
  * 测试面（产品配置，非后门；与 OCC_DB 同族）：
  *   OCC_MODEL_TOOLS      1=注册三件（缺省关——默认清单/请求字节零变化）
@@ -825,10 +828,26 @@ static const occ_model_slot *mt_find_slot(const occ_provider_config *cfg,
 	return NULL;
 }
 
+/* 可写进 [default].model 的槽位 id：数字/连字符/下划线/字母等均可（不再
+ * 要求 [a-z_]+）；只排除会破坏 TOML 默认值/段名的字节。 */
+static int mt_fallback_id_ok(const char *id)
+{
+	const unsigned char *p;
+
+	if (!id || !id[0] || strlen(id) >= OCC_TOML_ID_MAX)
+		return 0;
+	for (p = (const unsigned char *)id; *p; p++) {
+		if (*p < 0x20 || *p == 0x7f || *p == ']' || *p == '[' ||
+		    *p == '#' || *p == '"' || *p == '\\')
+			return 0;
+	}
+	return 1;
+}
+
 /*
- * 找一个可作为默认兜底的槽位（云端优先）：必须可 resolve，且 id 满足
- * occ_provider_toml_stage_active 的字符集约束（小写字母/下划线——该
- * provider writer 的既有契约）。返回 0 并写 id。
+ * 找一个可作为默认兜底的槽位（云端优先）：必须可 resolve，且 id 能被
+ * occ_provider_toml_set_default 写出（任意合法 id——数字/连字符/下划线）。
+ * 返回 0 并写 id。
  */
 static int mt_pick_fallback(const occ_provider_config *cfg,
 			    const char *skip_id, char *id_out,
@@ -846,8 +865,7 @@ static int mt_pick_fallback(const occ_provider_config *cfg,
 
 			if (!strcmp(s->id, skip_id))
 				continue;
-			if (strspn(s->id, "abcdefghijklmnopqrstuvwxyz_") !=
-			    strlen(s->id))
+			if (!mt_fallback_id_ok(s->id))
 				continue;
 			if (occ_provider_resolve(cfg, s->id, &p))
 				continue;
@@ -860,76 +878,6 @@ static int mt_pick_fallback(const occ_provider_config *cfg,
 		}
 	}
 	return -1;
-}
-
-/* 把 [default].model 切到 id（provider writer：加锁 + stage_active） */
-static int mt_switch_default(const char *model_toml,
-			     const occ_provider_config *cfg,
-			     const char *id, char *err, size_t errlen)
-{
-	const occ_model_slot *s = NULL;
-	occ_provider p;
-	occ_model_slot fs;
-	int lock;
-	int rc = -1;
-	size_t i;
-
-	for (i = 0; i < cfg->nslots; i++)
-		if (!strcmp(cfg->slots[i].id, id)) {
-			s = &cfg->slots[i];
-			break;
-		}
-	if (!s) {
-		snprintf(err, errlen, L_("兜底槽位 %s 不存在"), id);
-		return -1;
-	}
-	if (occ_provider_resolve(cfg, id, &p)) {
-		snprintf(err, errlen, L_("兜底槽位 %s 无法解析"), id);
-		return -1;
-	}
-	memset(&fs, 0, sizeof(fs));
-	snprintf(fs.id, sizeof(fs.id), "%s", s->id);
-	snprintf(fs.provider_type, sizeof(fs.provider_type), "%s",
-		 occ_protocol_name(p.proto));
-	snprintf(fs.base_url, sizeof(fs.base_url), "%s", p.base_url);
-	snprintf(fs.model, sizeof(fs.model), "%s", p.model);
-	snprintf(fs.direct_base_url, sizeof(fs.direct_base_url), "%s",
-		 p.direct_base_url);
-	fs.proto = p.proto;
-	fs.api_key = p.api_key;		/* 归 occ_provider_free 释放 */
-	lock = occ_provider_toml_lock(model_toml);
-	if (lock < 0) {
-		snprintf(err, errlen,
-			 L_("model.toml 写锁获取失败（并发写或权限）：%s"),
-			 model_toml);
-		occ_provider_free(&p);
-		return -1;
-	}
-	rc = occ_provider_toml_stage_active(model_toml, &fs);
-	close(lock);
-	if (rc != 0)
-		snprintf(err, errlen,
-			 L_("切换默认槽位到 %s 失败（provider writer）"), id);
-	occ_provider_free(&p);
-	return rc;
-}
-
-/* 注销槽位：provider writer 写墓碑段（provider_type 无法识别 → 重载
- * 时该 [models.<id>] 段被跳过，不再出现在 /models 或可解析面）。 */
-static int mt_poison_slot(const char *model_toml, const char *id,
-			  char *err, size_t errlen)
-{
-	occ_model_slot dead;
-
-	memset(&dead, 0, sizeof(dead));
-	snprintf(dead.id, sizeof(dead.id), "%s", id);
-	dead.proto = (occ_protocol)-1;
-	if (occ_provider_toml_add_slot(model_toml, &dead)) {
-		snprintf(err, errlen,
-			 L_("注销槽位 %s 失败（provider writer）"), id);
-		return -1;
-	}
-	return 0;
 }
 
 /* ---- 基准 ---- */
@@ -1422,26 +1370,26 @@ static int mt_remove(const aik_json *args, char **out)
 		char sid[OCC_TOML_ID_MAX];
 
 		snprintf(sid, sizeof(sid), "%s", slot->id);
+		occ_provider_config_free(&cfg);
 		if (fallback[0]) {
-			if (mt_switch_default(model_toml, &cfg, fallback,
-					      err, sizeof(err))) {
-				occ_provider_config_free(&cfg);
+			/* 先把默认切到合法兜底 id（任意字符集），再删段：
+			 * 任何时刻都不留指向被删槽位的 default。 */
+			if (occ_provider_toml_set_default(model_toml, fallback,
+							  err, sizeof(err)))
 				return mt_fail(out,
 					       L_("remove FAILED：模型已删除，但默认槽位切换失败：%s"),
 					       err);
-			}
 		}
-		if (mt_poison_slot(model_toml, sid, err, sizeof(err))) {
-			occ_provider_config_free(&cfg);
+		/* 真正删除 [models.<sid>] 整段（provider writer；remove_slot
+		 * 自身还会清掉仍指向该槽位的 default——竞态安全网）。 */
+		if (occ_provider_toml_remove_slot(model_toml, sid, err,
+						  sizeof(err)))
 			return mt_fail(out,
-				       L_("remove FAILED：模型已删除，但 %s"),
+				       L_("remove FAILED：模型已删除，但槽位删除失败：%s"),
 				       err);
-		}
-		mtb_addf(&ob, L_("removed %s; slot=%s deregistered"),
-			 e->ref, sid);
+		mtb_addf(&ob, L_("removed %s; slot=%s deleted"), e->ref, sid);
 		if (fallback[0])
 			mtb_addf(&ob, L_("; default -> %s"), fallback);
-		occ_provider_config_free(&cfg);
 	} else {
 		occ_provider_config_free(&cfg);
 		mtb_addf(&ob, L_("removed %s (not installed / no OCC slot; idempotent)"),

@@ -668,6 +668,134 @@ static int toml_default_is(const char *id)
 	return ok;
 }
 
+/* 原始选择器（空=未指定；用于证明 clear_default 真的清了）。 */
+static int selector_is(const char *want)
+{
+	occ_provider_config cfg;
+	int ok;
+
+	if (occ_provider_load_all(&cfg, g_toml, NULL))
+		return 0;
+	ok = !strcmp(cfg.selector, want);
+	occ_provider_config_free(&cfg);
+	return ok;
+}
+
+/* 取 [name] 段整段原文（含段头行，至下一段头或 EOF）；无该段 NULL。 */
+static char *section_text(const char *path, const char *name)
+{
+	char *txt = read_text(path);
+	char *out = NULL;
+	size_t nlen = strlen(name);
+	const char *p, *start = NULL, *end = NULL;
+
+	if (!txt)
+		return NULL;
+	for (p = txt; *p; ) {
+		const char *le = strchr(p, '\n');
+		size_t ln = le ? (size_t)(le - p) : strlen(p);
+		size_t i = 0, j, k;
+
+		while (i < ln && (p[i] == ' ' || p[i] == '\t'))
+			i++;
+		if (i < ln && p[i] == '[') {
+			j = i + 1;
+			while (j < ln && p[j] != ']')
+				j++;
+			k = j;
+			while (k > i + 1 &&
+			       (p[k - 1] == ' ' || p[k - 1] == '\t'))
+				k--;
+			if (j < ln && k - (i + 1) == nlen &&
+			    !memcmp(p + i + 1, name, nlen)) {
+				const char *q;
+
+				start = p;
+				end = le ? le + 1 : p + ln;
+				q = le ? le + 1 : p + ln;
+				while (*q) {
+					const char *qe = strchr(q, '\n');
+					size_t ql = qe ? (size_t)(qe - q) :
+							 strlen(q);
+					size_t m = 0;
+
+					while (m < ql && (q[m] == ' ' ||
+							  q[m] == '\t'))
+						m++;
+					if (m < ql && q[m] == '[') {
+						end = q;
+						break;
+					}
+					if (!qe) {
+						end = q + ql;
+						break;
+					}
+					q = qe + 1;
+				}
+				if (!*q)
+					end = q;
+				break;
+			}
+		}
+		if (!le)
+			break;
+		p = le + 1;
+	}
+	if (start && end && end >= start) {
+		size_t len = (size_t)(end - start);
+
+		out = malloc(len + 1);
+		if (out) {
+			memcpy(out, start, len);
+			out[len] = '\0';
+		}
+	}
+	free(txt);
+	return out;
+}
+
+/* 捕获 occ_provider_load_all 的 stderr 诊断（返回加载 rc）。 */
+static int load_diag(char *out, size_t cap)
+{
+	char path[640];
+	int fd, saved, rc;
+	occ_provider_config cfg;
+
+	if (cap)
+		out[0] = '\0';
+	snprintf(path, sizeof(path), "%s/diag.txt", g_home);
+	fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+	if (fd < 0)
+		return -1;
+	fflush(stderr);
+	saved = dup(STDERR_FILENO);
+	if (saved < 0) {
+		close(fd);
+		return -1;
+	}
+	if (dup2(fd, STDERR_FILENO) < 0) {
+		close(saved);
+		close(fd);
+		return -1;
+	}
+	close(fd);
+	occ_provider_config_init(&cfg);
+	rc = occ_provider_load_all(&cfg, g_toml, NULL);
+	occ_provider_config_free(&cfg);
+	fflush(stderr);
+	dup2(saved, STDERR_FILENO);
+	close(saved);
+	{
+		char *t = read_text(path);
+
+		if (t) {
+			snprintf(out, cap, "%s", t);
+			free(t);
+		}
+	}
+	return rc;
+}
+
 /* ---- 主测试 ---- */
 
 int main(void)
@@ -888,6 +1016,117 @@ int main(void)
 	   "install: audit CONFIRM=yes");
 	occ_tool_result_free(&r);
 
+	/* ---- 面5c：默认管理 writer API（任意 id；只改 default 键） ---- */
+	{
+		occ_model_slot qs;
+		char err2[256];
+		char *cloud_before, *q_before, *sec;
+		unsigned long long hq;
+
+		memset(&qs, 0, sizeof(qs));
+		snprintf(qs.id, sizeof(qs.id), "local-qwen2-7b");
+		snprintf(qs.provider_type, sizeof(qs.provider_type),
+			 "openai_compatible");
+		snprintf(qs.base_url, sizeof(qs.base_url),
+			 "http://127.0.0.1:9/v1");
+		snprintf(qs.model, sizeof(qs.model), "qwen2-7b");
+		qs.proto = OCC_PROTO_OPENAI_COMPAT;
+		CK(occ_provider_toml_add_slot(g_toml, &qs) == 0,
+		   "writer: add slot with digit/hyphen id");
+		cloud_before = section_text(g_toml, "models.cloud");
+		q_before = section_text(g_toml, "models.local-qwen2-7b");
+		CK(cloud_before && q_before, "writer: slot sections present");
+
+		CK(occ_provider_toml_set_default(g_toml, "local-qwen2-7b",
+						 err2, sizeof(err2)) == 0,
+		   "set_default: arbitrary id accepted");
+		CK(toml_default_is("local-qwen2-7b"),
+		   "set_default: active is digit/hyphen id");
+		{
+			char *c2 = section_text(g_toml, "models.cloud");
+			char *q2 = section_text(g_toml, "models.local-qwen2-7b");
+
+			CK(c2 && q2 && !strcmp(c2, cloud_before) &&
+			   !strcmp(q2, q_before),
+			   "set_default: slot sections byte-identical");
+			free(c2);
+			free(q2);
+		}
+		sec = section_text(g_toml, "default");
+		CK(sec && strstr(sec, "model = \"local-qwen2-7b\""),
+		   "set_default: [default].model written");
+		free(sec);
+
+		CK(occ_provider_toml_clear_default(g_toml, err2,
+						   sizeof(err2)) == 0 &&
+		   selector_is(""),
+		   "clear_default: selector cleared");
+		{
+			char *c2 = section_text(g_toml, "models.cloud");
+			char *q2 = section_text(g_toml, "models.local-qwen2-7b");
+
+			CK(c2 && q2 && !strcmp(c2, cloud_before) &&
+			   !strcmp(q2, q_before),
+			   "clear_default: slot sections byte-identical");
+			free(c2);
+			free(q2);
+		}
+		hq = hash_file(g_toml);
+		CK(occ_provider_toml_clear_default(g_toml, err2,
+						   sizeof(err2)) == 0 &&
+		   hash_file(g_toml) == hq,
+		   "clear_default: second call idempotent (no rewrite)");
+
+		hq = hash_file(g_toml);
+		err2[0] = '\0';
+		CK(occ_provider_toml_set_default(g_toml, "no-such-slot",
+						 err2, sizeof(err2)) == -1 &&
+		   err2[0] && hash_file(g_toml) == hq,
+		   "set_default: missing slot -> human error, file unchanged");
+		err2[0] = '\0';
+		CK(occ_provider_toml_set_default(g_toml, "bad\"id",
+						 err2, sizeof(err2)) == -1 &&
+		   err2[0] && hash_file(g_toml) == hq,
+		   "set_default: illegal id -> human error, file unchanged");
+		err2[0] = '\0';
+		CK(occ_provider_toml_remove_slot(g_toml, "no-such-slot",
+						 err2, sizeof(err2)) == 0 &&
+		   hash_file(g_toml) == hq,
+		   "remove_slot: absent slot idempotent");
+		err2[0] = '\0';
+		CK(occ_provider_toml_remove_slot(g_toml, "bad]id", err2,
+						 sizeof(err2)) == -1 &&
+		   err2[0] && hash_file(g_toml) == hq,
+		   "remove_slot: illegal id -> human error, file unchanged");
+
+		CK(occ_provider_toml_set_default(g_toml, "local-qwen2-7b",
+						 err2, sizeof(err2)) == 0,
+		   "remove_slot: target made default first");
+		CK(occ_provider_toml_remove_slot(g_toml, "local-qwen2-7b",
+						 err2, sizeof(err2)) == 0,
+		   "remove_slot: existing slot removed");
+		sec = section_text(g_toml, "models.local-qwen2-7b");
+		CK(sec == NULL, "remove_slot: [models.<id>] section gone");
+		free(sec);
+		CK(selector_is(""),
+		   "remove_slot: dangling [default].model cleared");
+		{
+			char *c2 = section_text(g_toml, "models.cloud");
+
+			CK(c2 && !strcmp(c2, cloud_before),
+			   "remove_slot: other slot bytes untouched");
+			free(c2);
+		}
+		{
+			char diag[512];
+
+			CK(load_diag(diag, sizeof(diag)) == 0 && diag[0] == '\0',
+			   "remove_slot: reload has no provider_type diagnostic");
+		}
+		free(cloud_before);
+		free(q_before);
+	}
+
 	/* ---- 面6b：benchmark 公式/落盘/W1 ---- */
 	memset(&gate, 0, sizeof(gate));
 	gate.tier = OCC_W2_TIER_RESTRICTED;	/* W2 档但 benchmark W1 */
@@ -1057,7 +1296,21 @@ int main(void)
 	   "remove active: cloud fallback");
 	CK(!mock_state_has("mock/model:1b"), "remove: ollama deleted");
 	CK(toml_default_is("cloud") && slot_count() == 1,
-	   "remove: default=cloud, slot deregistered");
+	   "remove: default=cloud, slot deleted");
+	{
+		char *sec = section_text(g_toml, "models.local-mock-model");
+		char *all = read_text(g_toml);
+		char diag[512];
+
+		CK(sec == NULL,
+		   "remove active: [models.local-mock-model] section gone");
+		free(sec);
+		CK(all && !strstr(all, "provider_type = \"unknown\""),
+		   "remove active: no tombstone provider_type");
+		free(all);
+		CK(load_diag(diag, sizeof(diag)) == 0 && diag[0] == '\0',
+		   "remove active: reload emits no provider_type diagnostic");
+	}
 	CK(file_mode(g_toml) == 0600, "remove: model.toml 0600");
 	occ_tool_result_free(&r);
 
@@ -1069,6 +1322,96 @@ int main(void)
 	CK(r.rc == 0 && r.text && strstr(r.text, "idempotent"),
 	   "remove again: idempotent success");
 	occ_tool_result_free(&r);
+
+	/* ---- 面7b：活动删除切到任意 id 兜底（数字/连字符） ---- */
+	{
+		char text[2048];
+		char *cloud_before, *fb_before, *sec;
+		char diag[512];
+
+		snprintf(text, sizeof(text),
+			 "[default]\nmodel = \"local-active-7b\"\n\n"
+			 "[models.local-active-7b]\n"
+			 "provider_type = \"openai_compatible\"\n"
+			 "base_url = \"http://127.0.0.1:%d/v1\"\n"
+			 "model_name = \"mock/model:1b\"\n\n"
+			 "[models.cloud]\n"
+			 "provider_type = \"openai_compatible\"\n"
+			 "model_name = \"cloud-model\"\n\n"
+			 "[models.local-fallback-7b]\n"
+			 "provider_type = \"openai_compatible\"\n"
+			 "base_url = \"http://127.0.0.1:9/v1\"\n"
+			 "model_name = \"fallback-model\"\n",
+			 g_port);
+		CK(write_text(g_toml, text) == 0, "fallback fixture: written");
+		chmod(g_toml, 0600);
+		cloud_before = section_text(g_toml, "models.cloud");
+		fb_before = section_text(g_toml, "models.local-fallback-7b");
+		gate_yes(&gate);
+		req_reset();
+		run_tool(OCC_T_MODEL_REMOVE,
+			 "{\"name\":\"mock-model\",\"confirm_active\":true}",
+			 &gate, &r);
+		CK(r.rc == 0 && r.text &&
+		   strstr(r.text, "default -> local-fallback-7b"),
+		   "remove active: fallback to digit/hyphen id");
+		CK(toml_default_is("local-fallback-7b"),
+		   "remove active: default is arbitrary fallback id");
+		sec = section_text(g_toml, "models.local-active-7b");
+		CK(sec == NULL, "remove active: active section deleted");
+		free(sec);
+		{
+			char *c2 = section_text(g_toml, "models.cloud");
+			char *f2 = section_text(g_toml,
+						"models.local-fallback-7b");
+
+			CK(c2 && f2 && cloud_before && fb_before &&
+			   !strcmp(c2, cloud_before) &&
+			   !strcmp(f2, fb_before),
+			   "remove active: other sections byte-identical");
+			free(c2);
+			free(f2);
+		}
+		CK(load_diag(diag, sizeof(diag)) == 0 && diag[0] == '\0',
+		   "remove active: no provider_type diagnostic");
+		free(cloud_before);
+		free(fb_before);
+		occ_tool_result_free(&r);
+	}
+
+	/* ---- 面7c：无兜底 → HTTP 前诚实拒绝，default 不悬空 ---- */
+	{
+		char text[1024];
+		unsigned long long h1;
+		occ_provider p;
+
+		snprintf(text, sizeof(text),
+			 "[default]\nmodel = \"local-only-7b\"\n\n"
+			 "[models.local-only-7b]\n"
+			 "provider_type = \"openai_compatible\"\n"
+			 "base_url = \"http://127.0.0.1:%d/v1\"\n"
+			 "model_name = \"mock/model:1b\"\n",
+			 g_port);
+		CK(write_text(g_toml, text) == 0, "no-fallback fixture: written");
+		chmod(g_toml, 0600);
+		h1 = hash_file(g_toml);
+		gate_yes(&gate);
+		req_reset();
+		run_tool(OCC_T_MODEL_REMOVE,
+			 "{\"name\":\"mock-model\",\"confirm_active\":true}",
+			 &gate, &r);
+		CK(r.rc != 0 && r.text &&
+		   strstr(r.text, "没有可用的兜底槽位"),
+		   "remove no fallback: honest refusal");
+		CK(req_count() == 0 && hash_file(g_toml) == h1,
+		   "remove no fallback: zero HTTP/toml unchanged");
+		memset(&p, 0, sizeof(p));
+		CK(toml_default_is("local-only-7b") &&
+		   slot_resolvable("local-only-7b", &p) == 0,
+		   "remove no fallback: default/slot intact");
+		occ_provider_free(&p);
+		occ_tool_result_free(&r);
+	}
 
 	/* delete 失败：服务端仍列出 → 诚实失败，槽位保留 */
 	gate_yes(&gate);

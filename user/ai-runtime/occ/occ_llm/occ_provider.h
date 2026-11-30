@@ -197,6 +197,39 @@ int occ_provider_toml_add_slot(const char *toml_path,
 int occ_provider_toml_add_provider(const char *toml_path,
 				   const occ_provider_def *def);
 
+/*
+ * B2 §4.3：槽位删除 / 默认槽位管理（provider writer 面）。
+ *
+ * 三者与 add_slot 同写安全：同路径独占锁、0600 临时文件、fsync、原子
+ * rename；失败原文件不动。槽位 id 只做既有段名/默认值匹配，接受数字/
+ * 连字符/下划线/字母（不再要求 [a-z_]+），拒绝会破坏 TOML 的字节
+ * （] [ # " \ 控制字符）。
+ *
+ * occ_provider_toml_remove_slot - 删 [models.<id>] 整段（含键值），其它
+ * 段/注释/顺序原样；[default].model（及顶层兼容 model=）指向该槽位时
+ * 一并移除，绝不留悬空默认。槽位不存在（含文件缺失）→ 幂等成功 0；
+ * 参数非法/读失败/写失败 → -1 且 err 人话。
+ */
+int occ_provider_toml_remove_slot(const char *model_toml, const char *slot_id,
+				  char *err, size_t errlen);
+
+/*
+ * occ_provider_toml_set_default - 把首个 [default] 段的 model 置为
+ * slot_id（保留该段其它键/注释；缺段则文件尾追加 [default]）。只改
+ * 默认键，[models.*] 段逐字节不动。要求该槽位段存在（否则 -1 人话，
+ * 文件不变）。成功 0。
+ */
+int occ_provider_toml_set_default(const char *model_toml, const char *slot_id,
+				  char *err, size_t errlen);
+
+/*
+ * occ_provider_toml_clear_default - 删首个 [default] 段的全部 model 键
+ * （任何值），保留其它键/段。无默认键/无文件 → 幂等成功 0；写失败
+ * → -1 人话。
+ */
+int occ_provider_toml_clear_default(const char *model_toml, char *err,
+				    size_t errlen);
+
 /* The desktop uses the same per-file writer lock as the text wizard.
  * Prepare a private copy only; the owner checks the original before rename. */
 int occ_provider_toml_lock(const char *path);

@@ -1339,6 +1339,486 @@ static int toml_replace_section(const char *path, const char *name, const char *
 	return rc;
 }
 
+/* ---- B2 §4.3：槽位删除 / 默认槽位管理（任意 id，不再受 [a-z_]+ 限制） ----
+ *
+ * 三个 API 共用 add_slot 的写安全：同路径 .lock 独占锁 → 0600 临时文件
+ * （mkstemp）→ fsync → 原子 rename；失败只 unlink 临时文件，原文件不动。
+ * 与 add_slot 不同，这里的 id 只作为既有段名/默认值匹配，不要求小写
+ * 字母下划线：数字/连字符/下划线/字母均接受。
+ */
+
+static void toml_set_err(char *err, size_t errlen, const char *fmt, ...)
+{
+	va_list ap;
+
+	if (!err || errlen == 0)
+		return;
+	va_start(ap, fmt);
+	vsnprintf(err, errlen, fmt, ap);
+	va_end(ap);
+}
+
+/* 槽位 id 用作段名/默认值时必须安全：拒绝会破坏 TOML 结构或注释面的
+ * 字节（引号/反斜杠/换行/控制字符/] [ #）。 */
+static int toml_slot_id_valid(const char *slot_id, char *err, size_t errlen)
+{
+	size_t i, n;
+
+	if (!slot_id || !slot_id[0]) {
+		toml_set_err(err, errlen, "%s", L_("槽位 id 为空"));
+		return -1;
+	}
+	n = strlen(slot_id);
+	if (n + 7 >= TOML_SEC_NAME_MAX) {
+		toml_set_err(err, errlen,
+			     L_("槽位 id 过长（%zu 字节；上限 %d）"), n,
+			     TOML_SEC_NAME_MAX - 8);
+		return -1;
+	}
+	for (i = 0; i < n; i++) {
+		unsigned char c = (unsigned char)slot_id[i];
+
+		if (c < 0x20 || c == 0x7f || c == ']' || c == '[' ||
+		    c == '#' || c == '"' || c == '\\') {
+			toml_set_err(err, errlen,
+				     L_("槽位 id 含非法字符（第 %zu 字节 0x%02x）"),
+				     i + 1, c);
+			return -1;
+		}
+	}
+	return 0;
+}
+
+/* 行是否形如 model = "<value>"（单/双引号/裸值/尾注释均识别）；命中
+ * 写值指针/长度返回 1。键名必须恰为 model（model_name 等不误吃）。 */
+static int toml_line_model(const char *line, size_t len,
+			   const char **val, size_t *vlen)
+{
+	size_t i = 0, j, start, end;
+	int quote = 0;
+
+	while (i < len && (line[i] == ' ' || line[i] == '\t'))
+		i++;
+	if (i + 5 > len || strncmp(line + i, "model", 5))
+		return 0;
+	j = i + 5;
+	while (j < len && (line[j] == ' ' || line[j] == '\t'))
+		j++;
+	if (j >= len || line[j] != '=')
+		return 0;
+	j++;
+	while (j < len && (line[j] == ' ' || line[j] == '\t'))
+		j++;
+	if (j < len && (line[j] == '"' || line[j] == '\''))
+		quote = line[j++];
+	start = j;
+	if (quote) {
+		while (j < len && line[j] != (char)quote)
+			j++;
+	} else {
+		while (j < len && line[j] != '#' && line[j] != ' ' &&
+		       line[j] != '\t')
+			j++;
+	}
+	end = j;
+	*val = line + start;
+	*vlen = end - start;
+	return 1;
+}
+
+static int toml_append(char *out, size_t cap, size_t *used,
+		       const char *src, size_t n)
+{
+	if (n > cap - 1 - *used)
+		return -1;
+	memcpy(out + *used, src, n);
+	*used += n;
+	out[*used] = '\0';
+	return 0;
+}
+
+/* 逐行拷贝 [start,end)；drop 时跳过 model 键（any=任意值；否则只跳过
+ * 值等于 slot_id 的行）。命中删除置 *changed。 */
+static int toml_filter_model_lines(char *out, size_t cap, size_t *used,
+				   const char *start, const char *end,
+				   const char *slot_id, int any, int *changed)
+{
+	const char *lp = start;
+
+	while (lp < end) {
+		const char *le = memchr(lp, '\n', (size_t)(end - lp));
+		const char *next = le ? le + 1 : end;
+		size_t ln = le ? (size_t)(le - lp) : (size_t)(end - lp);
+		const char *val = NULL;
+		size_t vlen = 0;
+		int drop = 0;
+
+		if (toml_line_model(lp, ln, &val, &vlen)) {
+			if (any)
+				drop = 1;
+			else if (vlen == strlen(slot_id) &&
+				 !memcmp(val, slot_id, vlen))
+				drop = 1;
+		}
+		if (drop) {
+			if (changed)
+				*changed = 1;
+		} else if (toml_append(out, cap, used, lp,
+				       (size_t)(next - lp))) {
+			return -1;
+		}
+		lp = next;
+	}
+	return 0;
+}
+
+/* 拷贝段头行（无行尾换行则补一个）；返回段体起点。 */
+static const char *toml_emit_header(char *out, size_t cap, size_t *used,
+				    const char *txt, const struct toml_sec *s)
+{
+	const char *head = txt + s->head_off;
+	const char *he = memchr(head, '\n', s->seg_end - s->head_off);
+	const char *body = he ? he + 1 : txt + s->seg_end;
+	size_t hlen = (size_t)(body - head);
+
+	if (toml_append(out, cap, used, head, hlen))
+		return NULL;
+	if (hlen && head[hlen - 1] != '\n' &&
+	    toml_append(out, cap, used, "\n", 1))
+		return NULL;
+	return body;
+}
+
+/* 整文件原子写（0600 临时文件 + fsync + rename；失败不留半截）。 */
+static int toml_atomic_write(const char *toml_path, const char *data, size_t len)
+{
+	char tmp_path[1024];
+	FILE *f;
+	int fd, n, failed;
+
+	n = snprintf(tmp_path, sizeof(tmp_path), "%s.tmp.XXXXXX", toml_path);
+	if (n <= 0 || (size_t)n >= sizeof(tmp_path) ||
+	    (fd = mkstemp(tmp_path)) < 0)
+		return -1;
+	(void)fchmod(fd, 0600);
+	f = fdopen(fd, "w");
+	if (!f) {
+		close(fd);
+		unlink(tmp_path);
+		return -1;
+	}
+	failed = fwrite(data, 1, len, f) != len || fflush(f) || fsync(fd);
+	if (fclose(f))
+		failed = 1;
+	if (failed || rename(tmp_path, toml_path)) {
+		unlink(tmp_path);
+		return -1;
+	}
+	return 0;
+}
+
+/* 调用方持锁。删 [models.<id>] 整段；[default].model 或顶层 model=
+ * 指向该槽位时一并移除（不留悬空默认）。文件缺失=槽位不存在（0）。 */
+static int toml_remove_slot_unlocked(const char *toml_path, const char *slot_id,
+				     int *removed_out, char *err, size_t errlen)
+{
+	char sec_name[TOML_SEC_NAME_MAX];
+	char *txt = NULL;
+	size_t txtlen = 0;
+	struct toml_sec secs[TOML_MAX_SECS];
+	size_t nsecs, i, root_end;
+	char *out = NULL;
+	size_t out_cap, out_len = 0;
+	int changed = 0;
+
+	*removed_out = 0;
+	snprintf(sec_name, sizeof(sec_name), "models.%s", slot_id);
+	txt = read_file(toml_path, &txtlen);
+	if (!txt) {
+		if (access(toml_path, F_OK) != 0)
+			return 0;	/* 幂等：没有文件=没有该槽位 */
+		toml_set_err(err, errlen, L_("model.toml 不可读：%s"),
+			     toml_path);
+		return -1;
+	}
+	nsecs = toml_split_sections(txt, secs, TOML_MAX_SECS);
+	if (nsecs > TOML_MAX_SECS) {
+		toml_set_err(err, errlen,
+			     L_("model.toml 段数超限（%zu），拒绝改写"), nsecs);
+		free(txt);
+		return -1;
+	}
+	out_cap = txtlen + 2;
+	out = malloc(out_cap);
+	if (!out) {
+		toml_set_err(err, errlen, "%s", L_("内存不足"));
+		free(txt);
+		return -1;
+	}
+	out[0] = '\0';
+	root_end = nsecs ? secs[0].head_off : txtlen;
+	if (toml_filter_model_lines(out, out_cap, &out_len, txt, txt + root_end,
+				    slot_id, 0, &changed))
+		goto oom;
+	for (i = 0; i < nsecs; i++) {
+		const char *body;
+
+		if (!strcmp(secs[i].name, sec_name)) {
+			changed = 1;
+			*removed_out = 1;
+			continue;
+		}
+		body = toml_emit_header(out, out_cap, &out_len, txt, &secs[i]);
+		if (!body)
+			goto oom;
+		if (!strcmp(secs[i].name, "default")) {
+			if (toml_filter_model_lines(out, out_cap, &out_len,
+						    body, txt + secs[i].seg_end,
+						    slot_id, 0, &changed))
+				goto oom;
+		} else if (toml_append(out, out_cap, &out_len, body,
+				       (size_t)(txt + secs[i].seg_end - body))) {
+			goto oom;
+		}
+	}
+	if (!changed) {
+		free(txt);
+		free(out);
+		return 0;
+	}
+	free(txt);
+	if (toml_atomic_write(toml_path, out, out_len)) {
+		toml_set_err(err, errlen, L_("model.toml 写入失败：%s"),
+			     toml_path);
+		free(out);
+		return -1;
+	}
+	free(out);
+	return 0;
+oom:
+	free(txt);
+	free(out);
+	toml_set_err(err, errlen, "%s", L_("内存不足"));
+	return -1;
+}
+
+/* 调用方持锁。clear=1：删首个 [default] 段全部 model 键（任何值），
+ * 其它键/段原样；clear=0：先校验 [models.<id>] 存在，再把首个
+ * [default] 段的 model 键置为 id（缺段则文件尾追加）。只改默认键，
+ * 槽位段逐字节保留。 */
+static int toml_rewrite_default_unlocked(const char *toml_path,
+					 const char *slot_id, int clear,
+					 char *err, size_t errlen)
+{
+	char sec_name[TOML_SEC_NAME_MAX];
+	char *txt = NULL;
+	size_t txtlen = 0;
+	struct toml_sec secs[TOML_MAX_SECS];
+	size_t nsecs, i, root_end;
+	char *out = NULL;
+	size_t out_cap, out_len = 0;
+	int slot_found = 0, default_seen = 0, changed = 0;
+	char line[TOML_SEC_NAME_MAX + 40];
+
+	txt = read_file(toml_path, &txtlen);
+	if (!txt) {
+		if (access(toml_path, F_OK) != 0) {
+			if (clear)
+				return 0;	/* 幂等：无文件=无默认 */
+			toml_set_err(err, errlen,
+				     L_("model.toml 不存在，无法设置默认槽位：%s"),
+				     toml_path);
+			return -1;
+		}
+		toml_set_err(err, errlen, L_("model.toml 不可读：%s"),
+			     toml_path);
+		return -1;
+	}
+	nsecs = toml_split_sections(txt, secs, TOML_MAX_SECS);
+	if (nsecs > TOML_MAX_SECS) {
+		toml_set_err(err, errlen,
+			     L_("model.toml 段数超限（%zu），拒绝改写"), nsecs);
+		free(txt);
+		return -1;
+	}
+	if (!clear) {
+		snprintf(sec_name, sizeof(sec_name), "models.%s", slot_id);
+		for (i = 0; i < nsecs; i++)
+			if (!strcmp(secs[i].name, sec_name)) {
+				slot_found = 1;
+				break;
+			}
+		if (!slot_found) {
+			toml_set_err(err, errlen,
+				     L_("model.toml 无 [models.%s] 槽位（不能设为默认）"),
+				     slot_id);
+			free(txt);
+			return -1;
+		}
+	}
+	out_cap = txtlen + (clear ? 8 : strlen(slot_id) + 64);
+	out = malloc(out_cap);
+	if (!out) {
+		toml_set_err(err, errlen, "%s", L_("内存不足"));
+		free(txt);
+		return -1;
+	}
+	out[0] = '\0';
+	root_end = nsecs ? secs[0].head_off : txtlen;
+	if (toml_append(out, out_cap, &out_len, txt, root_end))
+		goto oom;
+	for (i = 0; i < nsecs; i++) {
+		const char *body;
+		int n;
+
+		if (strcmp(secs[i].name, "default")) {
+			if (toml_append(out, out_cap, &out_len,
+					txt + secs[i].head_off,
+					secs[i].seg_end - secs[i].head_off))
+				goto oom;
+			continue;
+		}
+		if (default_seen++) {
+			/* 重复 [default] 非法：原样保留，只管理首个 */
+			if (toml_append(out, out_cap, &out_len,
+					txt + secs[i].head_off,
+					secs[i].seg_end - secs[i].head_off))
+				goto oom;
+			continue;
+		}
+		body = toml_emit_header(out, out_cap, &out_len, txt, &secs[i]);
+		if (!body)
+			goto oom;
+		if (!clear) {
+			n = snprintf(line, sizeof(line),
+				     "model = \"%s\"\n", slot_id);
+			if (n < 0 || (size_t)n >= sizeof(line) ||
+			    toml_append(out, out_cap, &out_len, line,
+					(size_t)n))
+				goto oom;
+			changed = 1;
+		}
+		if (toml_filter_model_lines(out, out_cap, &out_len, body,
+					    txt + secs[i].seg_end, slot_id,
+					    clear, &changed))
+			goto oom;
+	}
+	if (!clear && !default_seen) {
+		if (out_len && out[out_len - 1] != '\n' &&
+		    toml_append(out, out_cap, &out_len, "\n", 1))
+			goto oom;
+		if (toml_append(out, out_cap, &out_len, "[default]\n", 10))
+			goto oom;
+		if (snprintf(line, sizeof(line), "model = \"%s\"\n", slot_id) < 0 ||
+		    toml_append(out, out_cap, &out_len, line, strlen(line)))
+			goto oom;
+		changed = 1;
+	}
+	if (!changed || (out_len == txtlen && !memcmp(out, txt, out_len))) {
+		free(txt);
+		free(out);
+		return 0;
+	}
+	free(txt);
+	if (toml_atomic_write(toml_path, out, out_len)) {
+		toml_set_err(err, errlen, L_("model.toml 写入失败：%s"),
+			     toml_path);
+		free(out);
+		return -1;
+	}
+	free(out);
+	return 0;
+oom:
+	free(txt);
+	free(out);
+	toml_set_err(err, errlen, "%s", L_("内存不足"));
+	return -1;
+}
+
+int occ_provider_toml_remove_slot(const char *model_toml, const char *slot_id,
+				  char *err, size_t errlen)
+{
+	int lock, rc, removed = 0;
+
+	if (err && errlen)
+		err[0] = '\0';
+	if (!model_toml || !model_toml[0]) {
+		toml_set_err(err, errlen, "%s", L_("model.toml 路径为空"));
+		return -1;
+	}
+	if (toml_slot_id_valid(slot_id, err, errlen))
+		return -1;
+	if (access(model_toml, F_OK) != 0)
+		return 0;	/* 幂等：没有文件=没有该槽位 */
+	lock = occ_provider_toml_lock(model_toml);
+	if (lock < 0) {
+		toml_set_err(err, errlen,
+			     L_("model.toml 写锁获取失败（并发写或权限）：%s"),
+			     model_toml);
+		return -1;
+	}
+	rc = toml_remove_slot_unlocked(model_toml, slot_id, &removed, err,
+				       errlen);
+	close(lock);
+	return rc;
+}
+
+int occ_provider_toml_set_default(const char *model_toml, const char *slot_id,
+				  char *err, size_t errlen)
+{
+	int lock, rc;
+
+	if (err && errlen)
+		err[0] = '\0';
+	if (!model_toml || !model_toml[0]) {
+		toml_set_err(err, errlen, "%s", L_("model.toml 路径为空"));
+		return -1;
+	}
+	if (toml_slot_id_valid(slot_id, err, errlen))
+		return -1;
+	if (access(model_toml, F_OK) != 0) {
+		toml_set_err(err, errlen,
+			     L_("model.toml 不存在，无法设置默认槽位：%s"),
+			     model_toml);
+		return -1;
+	}
+	lock = occ_provider_toml_lock(model_toml);
+	if (lock < 0) {
+		toml_set_err(err, errlen,
+			     L_("model.toml 写锁获取失败（并发写或权限）：%s"),
+			     model_toml);
+		return -1;
+	}
+	rc = toml_rewrite_default_unlocked(model_toml, slot_id, 0, err, errlen);
+	close(lock);
+	return rc;
+}
+
+int occ_provider_toml_clear_default(const char *model_toml, char *err,
+				    size_t errlen)
+{
+	int lock, rc;
+
+	if (err && errlen)
+		err[0] = '\0';
+	if (!model_toml || !model_toml[0]) {
+		toml_set_err(err, errlen, "%s", L_("model.toml 路径为空"));
+		return -1;
+	}
+	if (access(model_toml, F_OK) != 0)
+		return 0;	/* 幂等：没有文件=没有默认 */
+	lock = occ_provider_toml_lock(model_toml);
+	if (lock < 0) {
+		toml_set_err(err, errlen,
+			     L_("model.toml 写锁获取失败（并发写或权限）：%s"),
+			     model_toml);
+		return -1;
+	}
+	rc = toml_rewrite_default_unlocked(model_toml, NULL, 1, err, errlen);
+	close(lock);
+	return rc;
+}
+
 int occ_provider_toml_add_slot(const char *toml_path,
 			       const occ_model_slot *slot)
 {
