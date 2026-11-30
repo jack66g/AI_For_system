@@ -12,23 +12,28 @@ w17n 用 nbd 预写一份 0640 root:aik-gate 的 console-gate（admin+root 两�
   种   nbd 只放载荷（bat.sh / fb.sh / mu2a.sh / mu2b.sh / b7*）与 WD 注入；
        **断言凭据文件与 .last 都不存在**（装机后的原样）
   轮FB 真实首启：串口自动登录 root → 首启向导（「首次使用：设置 admin
-       密码」）→ VGA sendkey 打密码×2 → root TUI → /shell → fb.sh：
-       凭据文件 640 root:aik-gate、只有 admin 一行、哈希 $6$（F1-F6）
+       密码」）→ VGA sendkey 打密码×2 → ttyS1 测试 getty 的 root shell
+       → fb.sh：凭据文件 640 root:aik-gate、只有 admin 一行、哈希 $6$
+       （F1-F6）
   桥1  nbd：向导建的文件**原样追加** root 条目（root 电池轮要以 root 登录；
-       真实用户没有这一步）+ .last=root；并记下首启后 .last 的原值
+       真实用户没有这一步）+ .last{,.vga,.serial}=root；并记下首启后
+       .last 的原值
   轮2  root 电池（B1-B8 + M1-M3，同 w17n）
-  桥2  nbd：删 .last（=真实用户第二次开机：缺省目标 admin）
+  桥2  nbd：删 .last 与两个席位文件（=真实用户第二次开机：缺省目标 admin）
   轮3  开机：控制台出厂归位（aikctl user add admin --wheel --from-gate）
-       → 降权 → admin 读凭据登录 → /shell → mu2a.sh（A1-A9）
+       → 降权 → admin 读凭据登录；ttyS1 等 admin 号与 .occ 后 setpriv
+       降权跑 mu2a.sh（A1-A9）
   轮4  root 收账（倒串口）
   桥3  nbd：把凭据文件改回**存量机形态**（0600 root:root，17.10/17.11 就
-       是这样）；删掉上一章的结果文件（陈旧文件不得冒充通过）；.last=admin
+       是这样）；删掉上一章的结果文件（陈旧文件不得冒充通过）；
+       .last{,.vga,.serial}=admin
   轮5  存量机场景：aik-console v12 每轮幂等归一 → admin 照常登录 → mu2a.sh
   轮6  root 收账（倒串口 + v12 归一日志）
 
-驱动面=VGA（QEMU monitor sendkey）+出面=串口（载荷自重定向 ttyS0，
-w17m 正典）；root 驱动的载荷末尾 sync + poweroff -f（省掉每轮 240 秒的
-死等）。证据 ~/k10-evidence/w17o-*。版本号单点=同目录 VERSION。"""
+驱动面=ttyS1（第二根 -serial 上的测试专用 autologin root getty；台架盘
+注入 serial-getty@ttyS1，产品镜像不碰），VGA sendkey 只打 gate/向导密码；
+出面=串口 ttyS0（载荷自重定向）。载荷末尾自己 sync + poweroff -f。
+证据 ~/k10-evidence/w17o-*。版本号单点=同目录 VERSION。"""
 import os
 import re
 import socket
@@ -52,6 +57,7 @@ SOCKET_DIR = STATE or WRK
 PAYLOAD_DIR = STATE or "/tmp"
 DISK = (STATE or "/tmp") + "/w17o-target.qcow2"
 MON = SOCKET_DIR + "/w17o-mon.sock"
+SER1 = SOCKET_DIR + "/w17o-ttyS1.sock"   # 第二串口：台架盘 ttyS1 测试 getty
 NBD = "/dev/nbd1"
 MNT = STATE + "/mnt" if STATE else "/mnt/w17o"
 PW = "aik12345"                       # 台架自设测试钥（非真机 gate 密码）
@@ -142,10 +148,20 @@ B7CONF = (
     "CANARY_ENABLED=1\nCANARY_ROLLBACK_MS=15000\n"
     "CANARY_CONFIRM_SEC=2\nCANARY_MIN_INTERVAL_SEC=1\n")
 
+# 台架盘 ttyS1 测试 getty（D-2 驱动面）：与出厂 ttyS0 的 drop-in 同形。
+# 只注入 AIK_BOOT_STATE 台架盘；产品树/ISO 不含这一路，ttyS1 不在
+# kernel cmdline 的 console= 里，systemd-getty-generator 也不会自动生成。
+TTYS1_AUTOLOGIN = (
+    "[Service]\n"
+    "ExecStart=\n"
+    "ExecStart=-/sbin/agetty --autologin root --noclear --keep-baud "
+    "115200,57600,38400,9600 %I $TERM\n")
+
 # root 电池（同 w17n；末尾 sync + poweroff -f）
 BAT = ('echo ==B1==; grep -m1 ' + VERSION + ' /etc/motd\necho ==B2==; aik-compat probe /bin/sh 2>&1 | tail -1\necho ==B3==; aikctl compat hw 2>&1 | head -1\necho ==B4==; aik-gcm selftest 2>&1 | tail -1\necho ==B5==; (/usr/local/sbin/aipd --conf /etc/aikernel/aipd.conf >/tmp/aipd-e2e.log 2>&1 &)\nsleep 12; grep -o \'feat_ok=[0-9]*\' /run/aipd.stats | head -1\ngrep -o \'shadow_rows=[0-9]*\' /run/aipd.stats | head -1\nkill -TERM $(cat /run/aipd.pid); sleep 2\ntail -1 /tmp/aipd-e2e.log\necho ==B7==; mkdir -p /root/b7-pq; rm -f /root/b7.fifo\nmkfifo /root/b7.fifo\n(python3 /root/b7gen.py >/root/b7gen.log 2>&1 &)\n(/usr/local/sbin/aipd --conf /root/b7.conf >/root/b7.log 2>&1 &)\nsleep 40; echo AGENTSL=$(grep -c \'name=aipd\' /proc/ai/agents); echo AGRAW=$(head -2 /proc/ai/agents); kill -TERM $(cat /run/b7.pid); sleep 3\ngrep -E \'canary_reg_ok|canary_dispatched|canary_confirmed|canary_rolled_back|canary_errors\' /run/b7.stats\necho AG6N=$(grep -c \'agent=6\' /proc/ai/decisions)\necho AGXN=$(grep -c \'executed=1\' /proc/ai/decisions)\necho SWAP=$(grep \'mm.swappiness\' /proc/ai/control | grep -o \'current=[0-9]*\' | cut -d= -f2)\ntail -2 /root/b7.log\necho ==B8==; s=startup\nfor i in $(seq 1 60); do s=$(systemctl is-system-running)\n[ "$s" = running ] && break; sleep 5; done\necho ISR=$s\necho FAILED=$(systemctl --failed --no-legend | wc -l)\nsystemctl is-active aikernel-streams.service aikernel-api.service aik-cron.service aik-log-trim.timer\necho SOFTDOG=$(lsmod | grep -c softdog)\necho UK=$(journalctl -u aikernel-streams.service --no-pager | grep -ci \'unknown key\')\necho ==M1==; ls -ld /var/ai/work /etc/aikernel/models.d /var/log/aik-console 2>&1 | awk \'{print $1,$3,$4,$NF}\'\necho ==M2==; grep -c \'^SENSE_REDACT=soft$\' /etc/aikernel/aistreamd.conf\ngrep -c \'^sense_redact = "soft"$\' /root/.aikernel/model.toml\njournalctl -u aikernel-streams.service --no-pager | grep -c \'sense_redact=soft\'\njournalctl -u aikernel-api.service --no-pager | grep -m1 -o \'sense_redact=[a-z]*\'\necho ==M3==; printf \'aik12345\\n\' | aikctl user add alice --password-stdin >/tmp/uadd.log 2>&1; echo UADD=$?\ngetent passwd alice | cut -d: -f1,3\naikctl user list 2>&1 | head -3\ncut -d: -f1 /etc/aikernel/console-gate\necho W17IDONE$((1+1))\nsync\npoweroff -f\n')
 
-# 真实首启检查（root TUI 里跑）：向导刚建出的凭据文件长什么样
+# 真实首启检查（ttyS1 root shell 里跑，不依赖 VGA 会话身份）：向导刚建出的
+# 凭据文件长什么样
 FB = ("#!/bin/sh\n"
       "# 首启检查：凭据文件由向导建出（本脚本不碰它）\n"
       "systemctl stop serial-getty@ttyS0 2>/dev/null\n"
@@ -185,7 +201,11 @@ MU2B = (
     "systemctl stop serial-getty@ttyS0 2>/dev/null\n"
     "cat /home/admin/mu2a.out > /dev/ttyS0 2>&1\n"
     "echo ==L1== > /dev/ttyS0\n"
-    "grep -h gate-perm /var/log/aik-console/*.log 2>/dev/null "
+    "# v13：gate_perm_fix 经 log_gate 固定写 /root/aik-console.log\n"
+    "# （aik-console:176,462）；/var/log/aik-console/*.log 只有\n"
+    "# session-start 行。两处都扫，断言文本不变。\n"
+    "grep -h gate-perm /root/aik-console.log "
+    "/var/log/aik-console/*.log 2>/dev/null "
     "| tail -3 > /dev/ttyS0\n"
     "echo ==L2== > /dev/ttyS0\n"
     "stat -c '%a %u %g' /etc/aikernel/console-gate > /dev/ttyS0\n"
@@ -208,23 +228,41 @@ ROOT_ENTRY_SH = (
     "h=$(awk -F: '$1==\"admin\"{print $2; exit}' $g)\n"
     "[ -n \"$h\" ] || { echo 'no admin hash in gate'; exit 1; }\n"
     "printf 'root:%s:0\\n' \"$h\" >> $g\n"
-    "echo root > $mnt/var/lib/aikernel/console-gate.last\n"
-    "chmod 600 $mnt/var/lib/aikernel/console-gate.last\n"
+    "# v13 per-seat .last：gate 用户名预填读 .last.$seat（vga/serial）。只写\n"
+    "# 全局 .last 不会覆盖首启写下的 .last.vga=admin，轮 2 会以 admin 登录。\n"
+    "for f in console-gate.last console-gate.last.vga "
+    "console-gate.last.serial; do\n"
+    "  printf 'root\\n' > $mnt/var/lib/aikernel/$f\n"
+    "  chmod 600 $mnt/var/lib/aikernel/$f\n"
+    "done\n"
+    "# B6：本轮的 session-start 只从本轮日志算（清掉首启轮的旧行；\n"
+    "# /root 只属于台架盘，产品侧不受影响）\n"
+    "rm -f $mnt/root/aik-console.log\n"
     "echo \"bridge1: gate $(stat -c '%a %u %g' $g) names: "
-    "$(cut -d: -f1 $g | tr '\\n' ' ')\"\n")
+    "$(cut -d: -f1 $g | tr '\\n' ' ') .last{,.vga,.serial}=root "
+    "root-log cleared\"\n")
 NO_LAST_SH = (
     "#!/bin/sh\n"
     "# bridge 2: remove .last -- a real user's second boot has no such file,\n"
     "# so the console default target is admin.\n"
+    "# v13：vga/serial 两个席位文件也必须删，否则 gate 仍按旧席位预填。\n"
     "set -e\n"
     "mnt=$1\n"
-    "rm -f $mnt/var/lib/aikernel/console-gate.last\n"
-    "test ! -e $mnt/var/lib/aikernel/console-gate.last\n"
+    "for f in console-gate.last console-gate.last.vga "
+    "console-gate.last.serial; do\n"
+    "  rm -f $mnt/var/lib/aikernel/$f\n"
+    "  test ! -e $mnt/var/lib/aikernel/$f\n"
+    "done\n"
+    "# v13：首启向导过 gate 后 aik-console 会对 admin 目标执行 place_admin\n"
+    "# （aikctl user add admin --wheel --from-gate），所以 17.13.2 首启后\n"
+    "# admin OS 号已经存在。旧断言「admin 号必须缺席」是 17.11.1 口径，\n"
+    "# 会在这里 exit 1、admin 章根本进不去；改为如实记录现状。\n"
     "if chroot $mnt getent passwd admin > /dev/null 2>&1; then\n"
-    "  echo 'bridge2: admin OS account ALREADY exists (unexpected)'\n"
-    "  exit 1\n"
+    "  echo 'bridge2: admin OS account present (v13 place_admin on first boot)'\n"
+    "else\n"
+    "  echo 'bridge2: admin OS account absent (pre-v13 first boot); console must place it on next boot'\n"
     "fi\n"
-    "echo 'bridge2: .last removed; admin OS account absent — the console must create it on next boot'\n")
+    "echo 'bridge2: .last{,.vga,.serial} removed; console default target is admin'\n")
 LEGACY_SH = (
     "#!/bin/sh\n"
     "# bridge 3: simulate a legacy machine (17.10/17.11): gate is 0600\n"
@@ -237,10 +275,13 @@ LEGACY_SH = (
     "chmod 600 $g\n"
     "rm -f $mnt/home/admin/mu2a.out\n"
     "test ! -e $mnt/home/admin/mu2a.out\n"
-    "echo admin > $mnt/var/lib/aikernel/console-gate.last\n"
-    "chmod 600 $mnt/var/lib/aikernel/console-gate.last\n"
+    "for f in console-gate.last console-gate.last.vga "
+    "console-gate.last.serial; do\n"
+    "  printf 'admin\\n' > $mnt/var/lib/aikernel/$f\n"
+    "  chmod 600 $mnt/var/lib/aikernel/$f\n"
+    "done\n"
     "echo \"bridge3: gate $(stat -c '%a %u %g' $g) (legacy form); "
-    "mu2a.out cleared\"\n")
+    "mu2a.out cleared; .last{,.vga,.serial}=admin\"\n")
 
 
 def run(s):
@@ -279,13 +320,88 @@ def bridge(name, body):
     with_disk(lambda: run("sudo sh %s %s" % (p, MNT)), need_lib=True)
 
 
+def disk_cat(relpath):
+    """读台架盘上的文件（不存在=空串），给直接契约断言用。"""
+    out = []
+
+    def body():
+        out.append(run("sudo -n cat %s/%s 2>/dev/null || true"
+                       % (MNT, relpath)))
+
+    with_disk(body)
+    return out[0]
+
+
+def console_vga_sessions():
+    """台架盘上的 VGA session-start 行：[(user, uid, log)]。
+
+    aik-console v13 契约（user/console/session/aik-console:537-538）：
+    `<epoch> session-start /dev/tty1 user=<u> uid=<n> seat=vga`；root
+    目标写 /root/aik-console.log，非 root 写 /var/log/aik-console/<u>.log。
+    """
+    rows = []
+    for rel in ("root/aik-console.log", "var/log/aik-console/admin.log"):
+        text = disk_cat(rel)
+        for m in re.finditer(r"session-start /dev/tty1 user=(\S+) "
+                             r"uid=(\d+) seat=vga", text):
+            rows.append((m.group(1), m.group(2), rel))
+    return rows
+
+
+def firstboot_admin_timing():
+    """F6：admin OS 号不存在，或存在但建于 gate 之后（因果时序）。
+
+    旧断言「某一时刻 admin 不存在」与 aik-console 的 place_admin 竞态：
+    向导写 gate 之后才建号，FB 载荷跑在窗口里时结果看机器快慢。改判
+    /etc/passwd mtime 晚于 gate mtime——号是 gate 之后建的即合规。
+    """
+    obs = []
+
+    def body():
+        passwd = run("sudo -n cat %s/etc/passwd" % MNT)
+        pm = int(run("sudo -n stat -c %%Y %s/etc/passwd" % MNT).strip())
+        gm = int(run("sudo -n stat -c %%Y %s/etc/aikernel/console-gate"
+                     % MNT).strip())
+        obs.append((passwd, pm, gm))
+
+    with_disk(body)
+    passwd, pm, gm = obs[0]
+    has_admin = re.search(r"^admin:", passwd, re.M) is not None
+    ok = (not has_admin) or pm > gm
+    if has_admin and pm == gm:
+        # stat -c %Y 只到秒；同秒内用 %.9Y（纳秒）判先后，避免把合法的
+        # 「gate 后建号」误判成失败（GNU coreutils stat 支持精度后缀）。
+        ns = []
+
+        def body_ns():
+            for rel in ("etc/passwd", "etc/aikernel/console-gate"):
+                ns.append(float(run("sudo -n stat -c %%.9Y %s/%s"
+                                    % (MNT, rel)).strip()))
+
+        with_disk(body_ns)
+        ok = ns[0] > ns[1]
+        print("F6 same-second: passwd=%.9f gate=%.9f" % (ns[0], ns[1]))
+    print("F6 causal: admin=%s passwd_mtime=%d gate_mtime=%d -> %s"
+          % ("present" if has_admin else "absent", pm, gm,
+             "PASS" if ok else "FAIL"))
+    return ok
+
+
+def root_console_session():
+    """B6：本轮 root 电池的 VGA 会话必须真在 /root/aik-console.log 留痕。"""
+    rows = console_vga_sessions()
+    print("B6 console sessions on disk: %r" % (rows,))
+    return any(u == "root" and uid == "0" for u, uid, _ in rows)
+
+
 def seed_payloads():
     """只放载荷；**不放**凭据文件（与 w17n 的根本区别）。"""
-    ext = {"b7gen": "py", "b7conf": "conf"}
+    ext = {"b7gen": "py", "b7conf": "conf", "ttyS1-autologin": "conf"}
     files = {"bat": "systemctl stop serial-getty@ttyS0 2>/dev/null\n"
                     "exec > /dev/ttyS0 2>&1\n" + BAT,
              "fb": FB, "mu2a": MU2A, "mu2b": MU2B,
-             "b7gen": B7GEN, "b7conf": B7CONF}
+             "b7gen": B7GEN, "b7conf": B7CONF,
+             "ttyS1-autologin": TTYS1_AUTOLOGIN}
     for name, body in files.items():
         with open(os.path.join(PAYLOAD_DIR, "w17o-%s.%s" % (name, ext.get(name, "sh"))), "w",
                   newline="\n") as fh:
@@ -302,21 +418,38 @@ def seed_payloads():
         run("sudo cp %s/w17o-mu2b.sh %s/root/mu2b.sh" % (PAYLOAD_DIR, MNT))
         run("sudo cp %s/w17o-b7gen.py %s/root/b7gen.py" % (PAYLOAD_DIR, MNT))
         run("sudo cp %s/w17o-b7conf.conf %s/root/b7.conf" % (PAYLOAD_DIR, MNT))
+        # ttyS1 测试 getty（D-2）：drop-in + getty.target.wants 链接。
+        # 只在台架盘；产品镜像/ISO 不带这一路。
+        run("sudo mkdir -p %s/etc/systemd/system/"
+            "serial-getty@ttyS1.service.d" % MNT)
+        run("sudo install -m 0644 %s/w17o-ttyS1-autologin.conf "
+            "%s/etc/systemd/system/serial-getty@ttyS1.service.d/autologin.conf"
+            % (PAYLOAD_DIR, MNT))
+        run("sudo mkdir -p %s/etc/systemd/system/getty.target.wants" % MNT)
+        run("sudo ln -sfn /lib/systemd/system/serial-getty@.service "
+            "%s/etc/systemd/system/getty.target.wants/"
+            "serial-getty@ttyS1.service" % MNT)
         run("sudo sed -i 's|exec /usr/local/bin/aik-console|export "
             "OCC_TUI_WD_MS=0; exec /usr/local/bin/aik-console|' "
             "%s/root/.profile" % MNT)
         run("sudo grep -c OCC_TUI_WD_MS %s/root/.profile" % MNT)
     with_disk(body)
-    print("payloads seeded (NO gate, NO .last)")
+    print("payloads seeded (NO gate, NO .last; ttyS1 root getty injected)")
 
 
 def flip_last(user):
     def body():
-        run("echo %s | sudo tee %s/var/lib/aikernel/console-gate.last "
-            ">/dev/null" % (user, MNT))
-        run("sudo chmod 600 %s/var/lib/aikernel/console-gate.last" % MNT)
+        # v13 预填读 .last.$seat；全局 .last 只是旧 console 兼容面。
+        for f in ("console-gate.last", "console-gate.last.vga",
+                  "console-gate.last.serial"):
+            run("echo %s | sudo tee %s/var/lib/aikernel/%s >/dev/null"
+                % (user, MNT, f))
+            run("sudo chmod 600 %s/var/lib/aikernel/%s" % (MNT, f))
+        # 不删 /root/aik-console.log：轮 6 的 L1 要读轮 5 归一写的
+        # gate-perm 行（v13 log_gate 固定写这里）。B6 的旧行由桥 1 在
+        # root 电池轮之前清理，cat 轮不重算 B6。
     with_disk(body, need_lib=True)
-    print("console-gate.last -> %s" % user)
+    print("console-gate.last{,.vga,.serial} -> %s" % user)
 
 
 def install_round():
@@ -354,20 +487,28 @@ def install_round():
         stop_qemu(q)
 
 
-def boot_round(tag, drive_line, marker, wait_cmd, pre_sleep=25,
-               line_sleep=8, wizard=False, attempts=8):
+def boot_round(tag, drive_cmd, marker, wait_cmd, pre_sleep=25,
+               wizard=False, attempts=8, done_marker=None):
     """起盘→（首启向导：密码×2 / 常规：gate 预填 .last 用户，密码即登录）
-    →TUI→/shell→命令→串口 marker。驱动面=VGA sendkey。
-    返回 (out, 向导文案出现, 到达主界面)."""
+    →ttyS1 发一条载荷命令→marker 从 ttyS0 读（载荷自重定向）。
+
+    ttyS0=内核 console/观测面；ttyS1=台架盘注入的 autologin root getty
+    （D-2 驱动面，支持 ; && | $() 等元字符，不受 VGA sendkey 限制）。
+    VGA sendkey 只打 gate/向导密码。载荷自己 poweroff -f，末尾只等客机
+    收尾，不再补发 poweroff（QEMU 退出后写 socket 会丢）。
+    done_marker：载荷收尾 marker；None=按 tag 查 wait_done（edition 首启
+    显式传 FIRSTBOOT_DONE，避免套用 boot 章的 W17OFB2）。
+    返回 (out, 向导文案出现, 驱动到达)."""
     sock = SOCKET_DIR + "/w17o-boot.sock"
-    for p in (sock, MON):
+    for p in (sock, SER1, MON):
         if os.path.exists(p):
             os.unlink(p)
     cmd = ("qemu-system-x86_64 -name w17obookt -accel tcg -m 2048 -smp 2 "
            "-display none -nic none -no-reboot "
            "-serial unix:%s,server,nowait "
+           "-serial unix:%s,server,nowait "
            "-monitor unix:%s,server,nowait "
-           "-drive file=%s,if=virtio" % (sock, MON, DISK))
+           "-drive file=%s,if=virtio" % (sock, SER1, MON, DISK))
     q = subprocess.Popen(cmd.split(), stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL, start_new_session=True)
     PHASE_T0[0] = time.time()
@@ -375,12 +516,17 @@ def boot_round(tag, drive_line, marker, wait_cmd, pre_sleep=25,
     time.sleep(2)
     ser = Serial(sock, os.path.join(EVD, "w17o-boot-%s-serial.log" % tag))
     start_reader(ser)
+    ser1 = None
     out = ""
     wizzed = False
     frame = False
     main_tui = False
     b1_mark = 0
+    drive_sent = False
     try:
+        ser1 = Serial(SER1, os.path.join(EVD,
+                                         "w17o-boot-%s-ttyS1.log" % tag))
+        start_reader(ser1)              # ttyS1 也必须持续排空，防写满堵住
         assert wait_after(ser, 0, rb"automatic login|Kernel panic - not syncing", 600), "no serial autologin"
         assert b"Kernel panic - not syncing" not in ser.buf, "guest kernel panicked before login"
         phase("autologin-seen")
@@ -393,6 +539,9 @@ def boot_round(tag, drive_line, marker, wait_cmd, pre_sleep=25,
             print("first-run wizard text [%s]:" % tag, wizzed)
             assert wizzed, "FB FAIL: first-run wizard text not on serial"
         time.sleep(20)                  # 向导/双 gate 落定
+        # ttyS1 测试 getty 就绪（有界；没看到也继续，真失败会落在 marker）
+        s1_ready = wait_after(ser1, 0, rb"login:", 60)
+        print("ttyS1 autologin prompt [%s]: %s" % (tag, s1_ready))
         mon = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         mon.connect(MON)
         mon.setblocking(False)
@@ -407,91 +556,109 @@ def boot_round(tag, drive_line, marker, wait_cmd, pre_sleep=25,
             time.sleep(gap)
 
         def type_line(text):
-            # 只打无 shift 组合字符（驱动行禁用 | & ; > < 等组合键面）
+            # 只打 gate/向导密码：无 shift 组合字符（sendkey 面限制）
             M = {" ": "spc", "/": "slash", ".": "dot", "-": "minus",
                  "=": "equal"}
             for ch in text:
                 key(M.get(ch, ch))
             key("ret")
 
-        if marker is None:
-            # 无串口 marker 面（admin 章载荷写文件）：单程驱动+定眠
+        for attempt in range(attempts):
+            # 起点取在敲密码之前：载荷可能在「开始等」之前就跑完并关机
+            # （首跑二验：F1..F7 与 Power down 全在日志里，只是落在等待
+            # 起点之后——起点取在了敲完命令之后）。
+            mark0 = len(ser.buf)
+
+            def found():
+                return ser.buf.find(marker, mark0)
+
             type_line(PW)
-            if wizard:
+            if wizard:              # 首启向导：设置密码 / 确认密码
                 time.sleep(6)
                 type_line(PW)
-            time.sleep(pre_sleep)
-            for line in drive_line:
-                type_line(line)
-                time.sleep(line_sleep)
-            main_tui = True
-            b1_mark = len(ser.buf)
-        else:
-            for attempt in range(attempts):
-                # 起点取在敲密码之前：载荷可能在「开始等」之前就跑完并关机
-                # （首跑二验：F1..F7 与 Power down 全在日志里，只是落在等待
-                # 起点之后——起点取在了敲完命令之后）。
-                mark0 = len(ser.buf)
-
-                def found():
-                    return ser.buf.find(marker, mark0)
-
-                type_line(PW)
-                if wizard:              # 首启向导：设置密码 / 确认密码
-                    time.sleep(6)
-                    type_line(PW)
-                time.sleep(pre_sleep)   # TUI 冷启（WD-off 后应快）
-                for line in drive_line:
-                    type_line(line)
-                    time.sleep(line_sleep)
-                t0 = time.time()
-                while found() < 0 and not ser.eof and \
-                        time.time() - t0 < wait_cmd:
-                    time.sleep(0.2)
-                idx = found()
-                if idx >= 0:
-                    main_tui = True
-                    b1_mark = idx
-                    print("sendkey drive OK [%s attempt %d]"
-                          " - marker on serial" % (tag, attempt + 1))
-                    break
-                if ser.eof:
-                    tail = ANSI.sub(b"", ser.buf[mark0:]).replace(
-                        b"\r", b"").decode("utf-8", "replace")
-                    raise AssertionError(
-                        "VM exited before marker %r [%s attempt %d]; "
-                        "serial tail after attempt start:\n%s"
-                        % (marker, tag, attempt + 1, tail[-1500:]))
-                print("sendkey attempt %d [%s]: no marker, retry"
-                      % (attempt + 1, tag))
+            time.sleep(pre_sleep)   # TUI 冷启（WD-off 后应快）
+            if not drive_sent:
+                # 载荷命令只发一次：密码重试只重打密码，命令本身在
+                # ttyS1 的等待循环里等 gate/账号，不重复叠加。
+                ser1.sendline(drive_cmd)
+                drive_sent = True
+                print("ttyS1 drive [%s]: %s" % (tag, drive_cmd))
+            t0 = time.time()
+            while found() < 0 and not ser.eof and \
+                    time.time() - t0 < wait_cmd:
+                time.sleep(0.2)
+            idx = found()
+            if idx >= 0:
+                main_tui = True
+                b1_mark = idx
+                print("ttyS1 drive OK [%s attempt %d]"
+                      " - marker on serial" % (tag, attempt + 1))
+                break
+            if ser.eof:
+                tail = ANSI.sub(b"", ser.buf[mark0:]).replace(
+                    b"\r", b"").decode("utf-8", "replace")
+                raise AssertionError(
+                    "VM exited before marker %r [%s attempt %d]; "
+                    "serial tail after attempt start:\n%s"
+                    % (marker, tag, attempt + 1, tail[-1500:]))
+            print("gate password attempt %d [%s]: no marker, retry"
+                  % (attempt + 1, tag))
         phase("main-tui[%s]" % tag)
         print("gate frame / main TUI [%s]:" % tag, frame, main_tui)
-        if marker is not None:
-            wait_after(ser, b1_mark, wait_done[tag], 600)
-        else:
-            time.sleep(30)              # 结果文件落盘余量（ext4 commit=5s）
+        fin = wait_done.get(tag) if done_marker is None else done_marker
+        if fin:
+            wait_after(ser, b1_mark, fin, 600)
         phase("done[%s]" % tag)
         out = ANSI.sub(b"", ser.buf[b1_mark:]).replace(
             b"\r", b"").decode("utf-8", "replace")
-        try:
-            if marker is None:
-                mon.sendall(b"system_powerdown\n")
-            else:
-                ser.sendline("poweroff -f")
-            ser.wait(b"Power down", 240 if marker is not None else 30)
-        except Exception:
-            pass
+        # 载荷自己 poweroff -f；这里只等客机收尾（有界）。
+        t0 = time.time()
+        while b"Power down" not in ser.buf and not ser.eof and \
+                time.time() - t0 < 180:
+            time.sleep(0.2)
     finally:
         stop_reader(ser)
+        if ser1 is not None:
+            stop_reader(ser1)
+            ser1.drain_close()
         ser.drain_close()
         stop_qemu(q)
     return out, wizzed, main_tui
 
 
-FB_DRIVE = ["/shell", "sh /root/fb.sh"]
-ROOT_DRIVE = ["/shell", "sh /root/bat.sh"]
-ADMIN_DRIVE = ["/shell", "sh /var/tmp/mu2a.sh"]
-CAT_DRIVE = ["/shell", "sh /root/mu2b.sh"]
+# 四条章驱动都是 ttyS1 root 登录 shell 上的一条命令（; && | $() 可用，
+# 不受 VGA sendkey 限制）；FIRSTBOOT_DRIVE 只给 edition 首启。等待循环
+# 一律有迭代上限（900×0.2s≈180s），不无限挂；载荷自己重定向 ttyS0 /
+# 落结果文件，并自己 poweroff -f。
+FB_DRIVE = ("i=0; while [ ! -s /etc/aikernel/console-gate ]; do "
+            "i=$((i+1)); [ $i -gt 900 ] && break; sleep 0.2; done; "
+            # 等 VGA 控制台真进会话再跑 fb.sh：否则 fb.sh 的 poweroff 会
+            # 抢在 place_admin/session-start 之前，FB 到达 TUI 无据可查
+            "i=0; while ! grep -q 'session-start /dev/tty1 ' "
+            "/root/aik-console.log /var/log/aik-console/admin.log "
+            "2>/dev/null; do i=$((i+1)); [ $i -gt 900 ] && break; "
+            "sleep 0.2; done; "
+            "sh /root/fb.sh")
+ROOT_DRIVE = "sh /root/bat.sh"
+# admin 章：ttyS1 是 root；等 admin OS 号 + occ 会话库后 setpriv 降权
+# （出厂无 sudo 二进制），最后 MU2A_DONE 打 ttyS0 供 marker。
+ADMIN_DRIVE = ("i=0; while ! { getent passwd admin >/dev/null 2>&1 && "
+               "[ -e /home/admin/.occ/sessions.db ]; }; do "
+               "i=$((i+1)); [ $i -gt 900 ] && break; sleep 0.2; done; "
+               "setpriv --reuid=$(id -u admin) --regid=$(id -g admin) "
+               "--init-groups env HOME=/home/admin USER=admin "
+               "sh /var/tmp/mu2a.sh; echo MU2A_DONE > /dev/ttyS0; "
+               "sync; poweroff -f")
+CAT_DRIVE = "sh /root/mu2b.sh"
+# edition 首启：等 gate 与 admin 会话（check_firstboot 直读日志），
+# echo 收尾 marker 后干净关机——不跑 admin 载荷、不等 .occ。
+FIRSTBOOT_DRIVE = ("i=0; while [ ! -s /etc/aikernel/console-gate ]; do "
+                   "i=$((i+1)); [ $i -gt 900 ] && break; sleep 0.2; done; "
+                   "i=0; while ! { getent passwd admin >/dev/null 2>&1 && "
+                   "grep -q 'session-start /dev/tty1 user=admin' "
+                   "/var/log/aik-console/admin.log 2>/dev/null; }; do "
+                   "i=$((i+1)); [ $i -gt 900 ] && break; sleep 0.2; done; "
+                   "echo FIRSTBOOT_DONE > /dev/ttyS0; sync; poweroff -f")
 wait_done = {"firstboot": b"W17OFB2", "root": b"W17IDONE2",
              "cat3": b"ROUND4DONE2", "cat5": b"ROUND4DONE2"}
 
@@ -561,8 +728,9 @@ def main():
         print("SEED-ONLY-DONE")
         return 0
 
-    if "--resume-after-firstboot" in sys.argv or \
-            "--resume-before-round3" in sys.argv:
+    resumed = ("--resume-after-firstboot" in sys.argv or
+               "--resume-before-round3" in sys.argv)
+    if resumed:
         # 首启章已真跑过、证据在串口日志里（客户机按载荷末尾的 poweroff
         # 干净关了机）：从这里接着跑后续章节，不重装。证据必须完整——载荷
         # 收尾标记不在就断言失败，不拿半截日志充数。
@@ -581,8 +749,9 @@ def main():
         print("== FB chapter: resumed from serial evidence ==")
     else:
         print("== boot round FB: real first boot (wizard) ==")
-        out_fb, fb_wiz, fb_tui = boot_round(
-            "firstboot", FB_DRIVE, b"==F1==", 90, pre_sleep=60, wizard=True,
+        # wait_cmd 覆盖 FB_DRIVE 内部两段等待（gate/会话各 180s 上限）
+        out_fb, fb_wiz, _ = boot_round(
+            "firstboot", FB_DRIVE, b"==F1==", 400, pre_sleep=60, wizard=True,
             attempts=4)
         with open(os.path.join(EVD, "w17o-firstboot.txt"), "w") as fh:
             fh.write(out_fb)
@@ -595,16 +764,37 @@ def main():
     fb7 = blk(out_fb, "==F7==", "W17OFB2")
     print("---- first-boot raw ----")
     print(out_fb[-1500:])
+    # FB 到达 TUI：直接契约——console 自写的 session-start（seat=vga），
+    # 而不是「载荷 marker 出现过」这个代理。首启可能是 root 或 admin，
+    # 如实打印实际 user/uid。
+    fb_sessions = console_vga_sessions()
+    print("first-boot VGA sessions on disk: %r" % (fb_sessions,))
+    if fb_sessions:
+        u, uid, rel = fb_sessions[0]
+        print("first-boot console session: user=%s uid=%s log=%s"
+              % (u, uid, rel))
+        fb_tui = True
+    elif not resumed:
+        fb_tui = False
+    # F6：因果时序——admin 号不存在，或存在但 /etc/passwd mtime 晚于
+    # gate mtime（号是 gate 之后由 place_admin 建的）。磁盘判定必须在
+    # 桥 1 追加 root 条目（会改 gate mtime）之前做。
+    if "--resume-before-round3" in sys.argv:
+        # 桥 1 已在本进程之前改写 gate；磁盘时序不可再判，沿用首启串口
+        # 证据（当时 admin 不存在 = 因果成立）。
+        f6_ok = ("admin:" not in fb6 and "ADMINLOOKUP=2" in fb6)
+        print("F6 (resume, from serial witness): %s" % f6_ok)
+    else:
+        f6_ok = firstboot_admin_timing()
     ok_fb = {
         "FB 首启向导渲染": bool(fb_wiz),
         "F1 凭据 640 root:aik-gate": "640 0 942" in fb1,
         "F2 只有 admin 一行": fb2.split() == ["admin"],
         "F3 哈希前缀 $6$": "$6$" in fb3,
         "F4 aik-gate 组在": "aik-gate:x:942:" in fb4,
-        "F6 admin OS 号尚未建": ("admin:" not in fb6
-                                and "ADMINLOOKUP=2" in fb6),
+        "F6 时序：admin 未建或建于 gate 之后": bool(f6_ok),
         "F7 首启无归一日志（本就合规）": "gate-perm" not in fb7,
-        "FB 到达 root TUI": bool(fb_tui),
+        "FB 到达 TUI（session-start seat=vga）": bool(fb_tui),
     }
     print("---- F5 (.last after first boot) ----")
     print(fb5.strip() or "(empty)")
@@ -619,7 +809,7 @@ def main():
 
         # 轮2：root 电池
         print("== boot round 2: root battery ==")
-        out, _, b6t = boot_round("root", ROOT_DRIVE, b"==B1==", 90)
+        out, _, _ = boot_round("root", ROOT_DRIVE, b"==B1==", 90)
         with open(os.path.join(EVD, "w17o-battery.txt"), "w") as fh:
             fh.write(out)
     else:
@@ -627,8 +817,10 @@ def main():
         with open(os.path.join(EVD, "w17o-battery.txt"), encoding="utf-8") as fh:
             out = fh.read()
         assert "W17IDONE2" in out, "battery evidence incomplete"
-        b6t = "==B1==" in out
         print("== battery chapter: resumed from saved evidence ==")
+    # B6：root 电池轮的 VGA 会话直接契约（桥 1 已清日志，防旧行命中）
+    print("== B6: console session-start on disk ==")
+    b6t = root_console_session()
     b5 = blk(out, "==B5==", "==B7==")
     b7 = out.rsplit("==B7==", 1)[1].rsplit("==B8==", 1)[0] \
         if "==B8==" in out else ""
@@ -685,8 +877,8 @@ def main():
     bridge("no-last", NO_LAST_SH)
 
     # ---------------- 轮3：admin 归位 + 登录 ----------------
-    print("== boot round 3: admin chapter（载荷写文件，无串口 marker）==")
-    boot_round("admin", ADMIN_DRIVE, None, 0, pre_sleep=90, line_sleep=25)
+    print("== boot round 3: admin chapter（ttyS1 等 admin 号+.occ 后降权）==")
+    boot_round("admin", ADMIN_DRIVE, b"MU2A_DONE", 600, pre_sleep=25)
     flip_last("root")
     print("== boot round 4: root cat ==")
     out2, _, _ = boot_round("cat3", CAT_DRIVE, b"==A1==", 90)
@@ -703,7 +895,7 @@ def main():
 
     # ---------------- 轮5/6：存量机场景 ----------------
     print("== boot round 5: legacy-machine admin chapter ==")
-    boot_round("legacy", ADMIN_DRIVE, None, 0, pre_sleep=90, line_sleep=25)
+    boot_round("legacy", ADMIN_DRIVE, b"MU2A_DONE", 600, pre_sleep=25)
     flip_last("root")
     print("== boot round 6: root cat (legacy) ==")
     out5, _, _ = boot_round("cat5", CAT_DRIVE, b"==A1==", 90)

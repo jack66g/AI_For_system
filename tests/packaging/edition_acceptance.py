@@ -20,8 +20,11 @@ def read_guest(relative):
 def boot_install():
     bench.install_round()
     bench.seed_payloads()
-    return bench.boot_round("firstboot", bench.ADMIN_DRIVE, None, 0,
-                            pre_sleep=15, line_sleep=7, wizard=True)
+    # 首启只等 gate 与 admin 会话（check_firstboot 直读日志）；不用
+    # ADMIN_DRIVE——那会等 .occ 并跑 mu2a，首启并不需要。
+    return bench.boot_round("firstboot", bench.FIRSTBOOT_DRIVE,
+                            b"FIRSTBOOT_DONE", 600, pre_sleep=15,
+                            wizard=True, done_marker=b"FIRSTBOOT_DONE")
 
 
 def check_firstboot(wizard):
@@ -180,7 +183,7 @@ def battery(expect_desktop=False, expect_x11=False):
     add_service_checks()
     install_battery_payload()
     out, _, reached = bench.boot_round("root", bench.ROOT_DRIVE, b"==B1==", 90,
-                                       pre_sleep=15, line_sleep=7, attempts=2)
+                                       pre_sleep=15, attempts=2)
     (Path(bench.EVD) / "w17o-battery.txt").write_text(out)
     b5 = bench.blk(out, "==B5==", "==B7==")
     b7 = bench.blk(out, "==B7==", "==B8==")
@@ -254,7 +257,7 @@ for seat in vga serial; do
     rm -f "$1/var/lib/aikernel/console-gate.last.$seat"
 done
 """)
-    bench.boot_round(tag, bench.ADMIN_DRIVE, None, 0, pre_sleep=15, line_sleep=7)
+    bench.boot_round(tag, bench.ADMIN_DRIVE, b"MU2A_DONE", 600, pre_sleep=15)
     checks = {}
 
     def inspect():
