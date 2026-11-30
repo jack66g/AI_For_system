@@ -814,3 +814,401 @@ int occ_sandbox_bash(const occ_tool_ctx *ctx, const char *command,
 	}
 	return rc;
 }
+
+/* ---- PL-1 B1：控制台 /~ 大输出执行面 ----
+ *
+ * 与 occ_sandbox_bash 同管线（同探测/同红线/同 create→run→destroy），
+ * 但结果不喂 8KB occ_obuf，而是把 sb_run 的 1MB 采集缓冲所有权交回
+ * 调用方；并保留 AIF-09 phase/exit/timed_out 供终端块分类。旧入口
+ * 原样保留（工具面 8KB 语义零变化）。 */
+void occ_sandbox_exec_free(occ_sandbox_exec *res)
+{
+	if (!res)
+		return;
+	free(res->out);
+	memset(res, 0, sizeof(*res));
+	res->exit_code = -1;
+}
+
+/* 控制台命令退出哨兵：包命令的外层 sh 在命令组后打印随机区号哨兵行，
+ * 即使 aik-sandbox 状态通道不可用（旧包装器 / sudo 关 fd）也能把
+ * 「命令自己非零」与「组装/沙箱失败」分开。zone 每调用随机；命中后
+ * 从输出中剥除哨兵（含前面补的一个换行）。
+ * 返回 1=命中（rc/cut 出参）。 */
+static int sb_console_sentinel(char *out, size_t len, const char *marker,
+			       int *rc, size_t *cut)
+{
+	size_t mlen = strlen(marker);
+	size_t best = 0;
+	int best_rc = -1;
+	size_t i;
+
+	for (i = 0; i + mlen + 4 <= len; i++) {
+		int v = 0;
+		size_t j;
+
+		if (memcmp(out + i, marker, mlen) != 0)
+			continue;
+		if (i == 0 || out[i - 1] != '\n')
+			continue;
+		j = i + mlen;
+		if (strncmp(out + j, " rc=", 4) != 0)
+			continue;
+		j += 4;
+		if (out[j] < '0' || out[j] > '9')
+			continue;
+		for (; j < len && out[j] >= '0' && out[j] <= '9'; j++) {
+			v = v * 10 + (out[j] - '0');
+			if (v > 999)
+				break;
+		}
+		if (v > 999 || j >= len || out[j] != '\n')
+			continue;
+		best = i;
+		best_rc = v;
+	}
+	if (best_rc < 0)
+		return 0;
+	/* 剥除 [best-1, 行尾换行+1)；保留命令输出原始末尾字节 */
+	{
+		size_t end = best + mlen;
+		size_t tail;
+
+		while (end < len && out[end] != '\n')
+			end++;
+		if (end < len)
+			end++;			/* 吞哨兵行尾换行 */
+		tail = len - end;
+		memmove(out + best - 1, out + end, tail + 1);
+		len = (best - 1) + tail;
+		out[len] = '\0';
+	}
+	*rc = best_rc;
+	*cut = len;
+	return 1;
+}
+
+int occ_sandbox_bash_ex(const occ_tool_ctx *ctx, const char *command,
+			const char *workdir_arg, long long timeout_ms,
+			occ_sandbox_exec *res)
+{
+	char workdir[4096];
+	char zone[32];
+	char marker[64];
+	char shcmd[16384];
+	char qdir[4200];
+	char statbuf[SB_STATUS_MAX];
+	char *argv[16];
+	sb_run rr;
+	const char *bin = sb_bin();
+	struct stat st;
+	unsigned char rnd[4];
+	long long cap_ms;
+	int statusfd;
+	int rc = 0;
+
+	if (!ctx || !command || !res)
+		return -1;
+	memset(res, 0, sizeof(*res));
+	res->exit_code = -1;
+	/* 早退=运行前失败（探针/组装/create/workdir）：phase 缺省 setup，
+	 * 状态通道解析前清 NULL（来源未定语义不被早退占位污染）。 */
+	res->phase = "setup";
+	cap_ms = ctx->timeout_ms > 0 ? ctx->timeout_ms :
+		 OCC_TOOL_TIMEOUT_DEF_MS;
+	/* 状态通道能力（一次探测缓存）：用于区分「旧包装器来源未定」与
+	 * 「新包装器在 sudo 关 fd 后端来源未定（退出码仍是命令结果）」。 */
+	statusfd = sb_supports_statusfd();
+	if (timeout_ms <= 0 || timeout_ms > cap_ms)
+		timeout_ms = cap_ms;
+
+	/* 0) 可用性门（红线：不可用即拒，绝不裸跑） */
+	if (access(bin, X_OK)) {
+		snprintf(res->err, sizeof(res->err),
+			 L_("aik-sandbox 不存在或不可执行（%.300s）；/~ 拒绝执行（不降级裸跑）"),
+			 bin);
+		res->rc = -1;
+		return 0;
+	}
+	if (!sb_supports_rwpath()) {
+		snprintf(res->err, sizeof(res->err), "%s",
+			 L_("aik-sandbox 版本过旧（不识别 --rw-path）；/~ 拒绝执行（不降级裸跑）"));
+		res->rc = -1;
+		return 0;
+	}
+	if (!sudo_ok()) {
+		snprintf(res->err, sizeof(res->err), "%s",
+			 L_("当前非 root 且 sudo -n 不可用——组装 namespace 需要特权；/~ 拒绝执行（不降级裸跑）"));
+		res->rc = -1;
+		return 0;
+	}
+
+	/* 1) workdir 解析（口径同 occ_sandbox_bash） */
+	if (workdir_arg && workdir_arg[0]) {
+		char trial[4300];
+
+		if (workdir_arg[0] == '/') {
+			snprintf(trial, sizeof(trial), "%s", workdir_arg);
+		} else {
+			char cwd[4096];
+
+			if (!getcwd(cwd, sizeof(cwd))) {
+				snprintf(res->err, sizeof(res->err), "%s",
+					 L_("无法确定当前目录"));
+				res->rc = -1;
+				return 0;
+			}
+			if (strlen(cwd) + strlen(workdir_arg) + 2 >
+			    sizeof(trial)) {
+				snprintf(res->err, sizeof(res->err), "%s",
+					 L_("workdir 路径过长"));
+				res->rc = -1;
+				return 0;
+			}
+			snprintf(trial, sizeof(trial), "%s/%s", cwd,
+				 workdir_arg);
+		}
+		if (!realpath(trial, workdir) ||
+		    stat(workdir, &st) || !S_ISDIR(st.st_mode)) {
+			snprintf(res->err, sizeof(res->err),
+				 L_("workdir 不存在或不是目录：%.300s"),
+				 workdir_arg);
+			res->rc = -1;
+			return 0;
+		}
+	} else {
+		if (ctx->workdir && ctx->workdir[0])
+			snprintf(workdir, sizeof(workdir), "%s",
+				 ctx->workdir);
+		else if (!getcwd(workdir, sizeof(workdir))) {
+			snprintf(res->err, sizeof(res->err), "%s",
+				 L_("无法确定工作目录"));
+			res->rc = -1;
+			return 0;
+		}
+		if (stat(workdir, &st) || !S_ISDIR(st.st_mode)) {
+			snprintf(res->err, sizeof(res->err),
+				 L_("工作目录不可访问：%.300s"), workdir);
+			res->rc = -1;
+			return 0;
+		}
+	}
+
+	/* 1b) 共享回退工作区 per-user 化（同旧入口；失败诚实回落） */
+	if (getuid() != 0 &&
+	    strcmp(workdir, OCC_SANDBOX_SHARED_WORKDIR) == 0) {
+		char udir[256];
+
+		if (occ_sandbox_user_workdir_for(getuid(), udir,
+						 sizeof(udir)) == 0 &&
+		    occ_sandbox_ensure_user_workdir(udir, getuid(),
+						    getgid()) == 0 &&
+		    strlen(udir) < sizeof(workdir)) {
+			snprintf(workdir, sizeof(workdir), "%s", udir);
+			fprintf(stderr, "occ-bash: per-user rw-path %s\n",
+				udir);
+		}
+	}
+
+	/* 2) 区名（一调用一区） */
+	{
+		int fd = open("/dev/urandom", O_RDONLY);
+
+		if (fd >= 0) {
+			if (read(fd, rnd, sizeof(rnd)) !=
+			    (ssize_t)sizeof(rnd))
+				memset(rnd, 0, sizeof(rnd));
+			close(fd);
+		} else {
+			memset(rnd, 0, sizeof(rnd));
+		}
+		snprintf(zone, sizeof(zone), "occ%02x%02x%02x%02x",
+			 rnd[0], rnd[1], rnd[2], rnd[3]);
+	}
+	snprintf(marker, sizeof(marker), "AIK-CONSOLE-EXIT-%s", zone);
+
+	/* 3) create */
+	{
+		int i = sb_prefix(argv);
+
+		argv[i++] = (char *)bin;
+		argv[i++] = (char *)"create";
+		argv[i++] = (char *)zone;
+		argv[i] = NULL;
+		if (sb_run_capture(argv, 15000, &rr)) {
+			snprintf(res->err, sizeof(res->err), "%s",
+				 L_("无法启动 aik-sandbox create；/~ 拒绝执行（不降级裸跑）"));
+			res->rc = -1;
+			return 0;
+		}
+		if (rr.exit_code != 0) {
+			snprintf(res->err, sizeof(res->err),
+				 L_("aik-sandbox create 失败（exit=%d）：%.200s"),
+				 rr.exit_code, rr.out ? rr.out : "");
+			sb_run_free(&rr);
+			res->rc = -1;
+			return 0;
+		}
+		sb_run_free(&rr);
+	}
+
+	/* 4) run --rw-path <workdir> [--status-fd 3] -- /bin/sh -c "cd … && command" */
+	sh_quote(workdir, qdir, sizeof(qdir));
+	if (strlen(command) + strlen(qdir) + 128 > sizeof(shcmd)) {
+		snprintf(res->err, sizeof(res->err),
+			 L_("命令过长（上限 %zu 字节）"),
+			 sizeof(shcmd) - strlen(qdir) - 128);
+		/* 已创建的区尽力回收 */
+		{
+			int i = sb_prefix(argv);
+			sb_run dr;
+
+			argv[i++] = (char *)bin;
+			argv[i++] = (char *)"destroy";
+			argv[i++] = (char *)zone;
+			argv[i] = NULL;
+			if (!sb_run_capture(argv, 10000, &dr) &&
+			    dr.exit_code != 0)
+				fprintf(stderr,
+					"occ-bash: sandbox destroy %s: exit=%d\n",
+					zone, dr.exit_code);
+			sb_run_free(&dr);
+		}
+		res->rc = -1;
+		return 0;
+	}
+	/* 命令放子 shell（exit/set -e 不外溢），紧跟随机区号退出哨兵：
+	 * 旧包装器/ sudo 关 fd 时仍能拿到命令真实退出码。 */
+	snprintf(shcmd, sizeof(shcmd),
+		 "cd %s && ( %s ) < /dev/null ; __aik_rc=$? ; printf '\\n%s rc=%%d\\n' \"$__aik_rc\"",
+		 qdir, command, marker);
+	{
+		int i = sb_prefix(argv);
+
+		argv[i++] = (char *)bin;
+		argv[i++] = (char *)"run";
+		argv[i++] = (char *)zone;
+		argv[i++] = (char *)"--rw-path";
+		argv[i++] = (char *)workdir;
+		if (statusfd) {
+			argv[i++] = (char *)"--status-fd";
+			argv[i++] = (char *)"3";
+		}
+		argv[i++] = (char *)"--";
+		argv[i++] = (char *)"/bin/sh";
+		argv[i++] = (char *)"-c";
+		argv[i++] = (char *)shcmd;
+		argv[i] = NULL;
+		if (sb_run_capture_ex(argv, timeout_ms, &rr, statusfd,
+				      statbuf, sizeof(statbuf))) {
+			snprintf(res->err, sizeof(res->err), "%s",
+				 L_("无法启动 aik-sandbox run；/~ 拒绝执行（不降级裸跑）"));
+			res->rc = -1;
+		}
+	}
+
+	/* 5) 结果分类（AIF-09 相位语义；口径同旧入口） */
+	{
+		int sent_rc = 0;
+		size_t sent_cut = 0;
+		int have_sent = 0;
+
+		if (!rr.timed_out && rr.out)
+			have_sent = sb_console_sentinel(rr.out, rr.len,
+							marker, &sent_rc,
+							&sent_cut);
+		if (have_sent)
+			rr.len = sent_cut;	/* 哨兵已从输出剥除 */
+	if (res->rc == 0) {
+		if (rr.spawn_fail) {
+			snprintf(res->err, sizeof(res->err), "%s",
+				 L_("aik-sandbox run 启动失败"));
+			res->rc = -1;
+		} else if (rr.timed_out) {
+			res->timed_out = 1;
+			res->exit_code = rr.exit_code;
+			res->phase = "timeout";
+			snprintf(res->err, sizeof(res->err),
+				 L_("命令超时（上限 %lldms），已 SIGKILL 全进程组"),
+				 timeout_ms);
+			res->rc = -1;
+		} else if (have_sent) {
+			/* 哨兵=外层 sh 跑到命令组之后：退出码就是命令结果
+			 * （旧包装器/ sudo 关 fd 也能分类；1/2 不误判）。 */
+			res->exit_code = sent_rc;
+			res->phase = "child";
+		} else {
+			struct sb_st st;
+
+			res->phase = NULL;	/* 状态文本说话；无效=来源未定 */
+			sb_status_parse(statbuf, rr.exit_code, &st);
+			res->phase = st.phase;
+			switch (st.kind) {
+			case SB_ST_CHILD:
+				res->exit_code = rr.exit_code;
+				break;
+			case SB_ST_SANDBOX:
+				snprintf(res->err, sizeof(res->err),
+					 L_("沙箱执行失败（阶段 %s，aik-sandbox exit=%d）：%.240s"),
+					 st.phase, rr.exit_code,
+					 rr.out ? rr.out : "");
+				res->rc = -1;
+				break;
+			case SB_ST_TIMEOUT:
+				res->timed_out = 1;
+				res->exit_code = rr.exit_code;
+				snprintf(res->err, sizeof(res->err),
+					 L_("命令超时（沙箱阶段 timeout，exit=%d），已回收沙盒"),
+					 rr.exit_code);
+				res->rc = -1;
+				break;
+			case SB_ST_SIGNAL:
+				res->exit_code = rr.exit_code;
+				snprintf(res->err, sizeof(res->err),
+					 L_("沙箱包装器被信号终止（exit=%d）；输出可能不完整"),
+					 rr.exit_code);
+				res->rc = -1;
+				break;
+			case SB_ST_UNKNOWN:
+			default:
+				/* 状态通道已知支持但一字节未到 = sudo 关 fd（非 root
+				 * 组装面）——包装器已跑完，退出码就是命令结果；1/2
+				 * 也按命令非零呈现（/~ 人类命令常见 exit 1）。
+				 * 旧包装器（无 status-fd）或坏状态文本：沿用旧入口
+				 * 红线——1/2 保守判沙箱面失败。 */
+				res->exit_code = rr.exit_code;
+				if ((rr.exit_code == 1 || rr.exit_code == 2) &&
+				    !(statusfd && statbuf[0] == '\0')) {
+					snprintf(res->err, sizeof(res->err),
+						 L_("沙箱执行失败（来源未定，aik-sandbox exit=%d）：无法区分组装失败与命令非零退出"),
+						 rr.exit_code);
+					res->rc = -1;
+				}
+				break;
+			}
+		}
+	}
+	}
+
+	/* 输出所有权移交（不完整/失败也交回：调用方可如实展示） */
+	res->out = rr.out;
+	res->out_len = rr.len;
+	rr.out = NULL;
+	sb_run_free(&rr);
+
+	/* 6) destroy（尽力；失败不改变结果，只进 stderr） */
+	{
+		int i = sb_prefix(argv);
+		sb_run dr;
+
+		argv[i++] = (char *)bin;
+		argv[i++] = (char *)"destroy";
+		argv[i++] = (char *)zone;
+		argv[i] = NULL;
+		if (!sb_run_capture(argv, 10000, &dr) && dr.exit_code != 0)
+			fprintf(stderr, "occ-bash: sandbox destroy %s: "
+				"exit=%d\n", zone, dr.exit_code);
+		sb_run_free(&dr);
+	}
+	return rc;
+}

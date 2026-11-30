@@ -80,9 +80,13 @@ enum {
 	/* ---- T2：增量历史加载的视口锚点（text=消息 id，rc=行偏移）。
 	 * 投递顺序契约：HIST_CLEAR → 全部回放事件 → HIST_ANCHOR（最后）。 ---- */
 	TUI_VIEW_HIST_ANCHOR = 12,
-	TUI_VIEW_CONFIRM_REQ = 13	/* O-9：W2 确认请求（worker→view）；
+	TUI_VIEW_CONFIRM_REQ = 13,	/* O-9：W2 确认请求（worker→view）；
 					 * text="标题\n详情"、rc=ov_id——view 开 y/n
 					 * 面板；text 空=关确认面板（超时兜底） */
+	/* ---- PL-1 B1：/~ 终端输出块（独立区域，不复用 notice）---- */
+	TUI_VIEW_TERM_BEGIN = 14,	/* text=命令行；arg=cwd（仅留档） */
+	TUI_VIEW_TERM_LINE = 15,	/* text=一行输出（不含换行） */
+	TUI_VIEW_TERM_END = 16		/* text=块尾 `[exit=N · cwd=… · Nms]` */
 };
 
 /* P-52 病①：W2 确认面板 ov_id——与 occ.c 覆盖层枚举 OV_W2 同源单值

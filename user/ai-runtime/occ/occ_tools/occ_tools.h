@@ -253,6 +253,59 @@ int occ_trace_tool(const char *trace_dir, const char *session_id,
 		   const char *args_json, int rc, long long dur_ms,
 		   size_t out_bytes);
 
+/* ---- 控制台 /~ 执行面（PL-1 B1，2026-11-30） ----
+ * 与 occ_sandbox_bash 同一 aik-sandbox create/run/destroy 管线与同一条
+ * 红线（沙箱不可用即拒绝，绝不降级裸跑），但：
+ *   - 输出交回堆缓冲（上限 1MB），不受工具面 8KB 截断；
+ *   - phase/exit_code/timed_out 原样保留（AIF-09 相位语义），供控制台
+ *     终端块把「组装失败/沙箱失败/命令非零/超时/信号」分别呈现。
+ * 仅供 occ.c 的 /~ 路径使用；工具调用的 8KB 语义不变。 */
+typedef struct occ_sandbox_exec {
+	char *out;		/* heap；stdout+stderr 合流，NUL 结尾 */
+	size_t out_len;
+	int rc;			/* 0=命令已执行（含非零退出）；-1=沙箱面失败 */
+	int exit_code;		/* 命令退出码；128+N=信号；-1=未知 */
+	int timed_out;		/* 1=超时（已 SIGKILL 全进程组） */
+	const char *phase;	/* AIF-09 相位字面量；NULL=来源未定 */
+	char err[512];		/* rc=-1 时人话原因 */
+} occ_sandbox_exec;
+
+int occ_sandbox_bash_ex(const occ_tool_ctx *ctx, const char *command,
+			const char *workdir_arg, long long timeout_ms,
+			occ_sandbox_exec *res);
+void occ_sandbox_exec_free(occ_sandbox_exec *res);
+
+/* ---- 控制台 /~ 单入口（W2 门 + 大输出沙箱执行） ----
+ * 人类在控制台输入的命令与 bash 工具同源：occ_w2_classify 判定 W2 →
+ * w2_gate_decide（allow_w2/tier/confirm 三态；confirm 由 occ.c 接
+ * TUI 面板，可在 worker 线程等待主线程应答）→ occ_sandbox_bash_ex。
+ * 不落 occ_toolcall / 不进模型上下文（/~ 输出只进终端块；审计另记
+ * console-shell 行）。 */
+typedef struct occ_console_result {
+	char *out;		/* heap；命令输出（可能 NULL） */
+	size_t len;
+	int exit_code;		/* 命令退出码；128+N=信号；-1=未知 */
+	int timed_out;
+	int denied;		/* 1=W2/策略拒绝（未执行） */
+	int sandbox_fail;	/* 1=组装/沙箱面失败（未完成） */
+	const char *phase;	/* AIF-09 相位；NULL=来源未定 */
+	char msg[320];		/* denied/sandbox_fail 的人话原因 */
+} occ_console_result;
+
+int occ_console_bash(const occ_tool_ctx *ctx, const char *command,
+		     const char *workdir, long long timeout_ms,
+		     occ_console_result *out);
+void occ_console_result_free(occ_console_result *r);
+
+/* 控制台命令审计（~/.aikernel/audit.log；tool=console-shell）：
+ * args 记命令摘要+cwd+耗时（控制字符净化、≤255B），result 记
+ * exit=N / timeout / signal=N / DENY w2 / DENY tty / sandbox-fail，
+ * danger 记 w2/tty/timeout/signal/phase（来源分类）。写失败不改执行
+ * 结果（与 W2 审计同哲学）。 */
+void occ_console_audit(const char *command, const char *workdir,
+		       const char *result, const char *danger,
+		       long long dur_ms);
+
 /* 当前单调毫秒（耗时测量） */
 long long occ_monotonic_ms(void);
 

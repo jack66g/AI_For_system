@@ -3910,6 +3910,149 @@ static int w2_gate_decide(const occ_tool_ctx *c, const char *name,
 	return 0;
 }
 
+/* ---- PL-1 B1：控制台 /~ 执行面（W2 门同源 + 大输出沙箱） ---- */
+
+/* 控制台命令 → bash 工具同形 args JSON（occ_w2_classify/w2_audit 的
+ * 输入口径与模型工具调用完全一致）。 */
+static char *console_args_json(const char *command, const char *workdir)
+{
+	aik_json *o;
+	char *s = NULL;
+	size_t n = 0;
+
+	if (!command)
+		return NULL;
+	o = aik_json_new_obj();
+	if (!o)
+		return NULL;
+	if (aik_json_obj_set(o, "command",
+			     aik_json_new_str(command)) != 0 ||
+	    (workdir && workdir[0] &&
+	     aik_json_obj_set(o, "workdir",
+			      aik_json_new_str(workdir)) != 0) ||
+	    aik_json_dump(o, &s, &n) != 0) {
+		s = NULL;
+	}
+	aik_json_free(o);
+	return s;
+}
+
+void occ_console_result_free(occ_console_result *r)
+{
+	if (!r)
+		return;
+	free(r->out);
+	memset(r, 0, sizeof(*r));
+	r->exit_code = -1;
+}
+
+int occ_console_bash(const occ_tool_ctx *ctx, const char *command,
+		     const char *workdir, long long timeout_ms,
+		     occ_console_result *out)
+{
+	occ_tool_ctx c;
+	occ_sandbox_exec ex;
+	char *args_json;
+	char why[200];
+	int rc;
+
+	if (!ctx || !command || !out)
+		return -1;
+	memset(out, 0, sizeof(*out));
+	out->exit_code = -1;
+	c = *ctx;
+	if (!c.timeout_ms) {
+		const char *e = getenv("OCC_TOOL_TIMEOUT_MS");
+
+		c.timeout_ms = (e && atoll(e) > 0) ? atoll(e) :
+			       OCC_TOOL_TIMEOUT_DEF_MS;
+	}
+	args_json = console_args_json(command, workdir);
+	if (!args_json) {
+		out->sandbox_fail = 1;
+		snprintf(out->msg, sizeof(out->msg), "%s",
+			 L_("控制台命令参数组装失败（内存不足）"));
+		return 0;
+	}
+	/* 与 occ_tool_exec 同一道 W2 门：分类→allow_w2/tier/confirm。
+	 * confirm 由 occ.c 接 TUI 面板；本函数运行在 shell worker 线程，
+	 * 等待主线程应答不成环（PL-1 设计约束）。 */
+	if (c.w2 && strcmp(occ_w2_classify(&c, OCC_T_BASH, args_json,
+					   why, sizeof(why)), "W2") == 0) {
+		occ_obuf o;
+
+		memset(&o, 0, sizeof(o));
+		w2_reason_key(c.w2->last_key, sizeof(c.w2->last_key),
+			      OCC_T_BASH, why);
+		if (!w2_gate_decide(&c, OCC_T_BASH, why, args_json, &o)) {
+			out->denied = 1;
+			snprintf(out->msg, sizeof(out->msg), "%.300s",
+				 o.buf[0] ? o.buf : L_("W2 拒绝"));
+			free(args_json);
+			return 0;
+		}
+	}
+	free(args_json);
+
+	memset(&ex, 0, sizeof(ex));
+	rc = occ_sandbox_bash_ex(&c, command, workdir, timeout_ms, &ex);
+	if (rc != 0) {
+		out->sandbox_fail = 1;
+		snprintf(out->msg, sizeof(out->msg), "%s",
+			 L_("控制台执行器调用失败"));
+		occ_sandbox_exec_free(&ex);
+		return 0;
+	}
+	out->out = ex.out;
+	out->len = ex.out_len;
+	out->exit_code = ex.exit_code;
+	out->timed_out = ex.timed_out;
+	out->phase = ex.phase;
+	out->sandbox_fail = ex.rc != 0;
+	if (ex.err[0])
+		snprintf(out->msg, sizeof(out->msg), "%.300s", ex.err);
+	ex.out = NULL;
+	occ_sandbox_exec_free(&ex);
+	return 0;
+}
+
+void occ_console_audit(const char *command, const char *workdir,
+		       const char *result, const char *danger,
+		       long long dur_ms)
+{
+	char args[W2_AUDIT_MAX];
+	char dur[40];
+	enum ai_policy_mode mode = AI_POLICY_MODE_RESTRICTED;
+	uid_t uid;
+	size_t n = 0;
+	int trunc = 0;
+
+	if (!ai_policy_audit_ex)
+		return;
+	uid = getuid();
+	if (ai_policy_mode_for_uid)
+		mode = ai_policy_mode_for_uid(uid);
+	/* 摘要口径同 W2 审计：控制字符→空格、整字符截断；命令全文只在
+	 * policy 层 args 上限内（≤255B），不做额外落库。 */
+	args[0] = '\0';
+	n = w2_audit_copy(args, sizeof(args), n, "cmd=", NULL);
+	n = w2_audit_copy(args, sizeof(args), n,
+			  command && command[0] ? command : "-", &trunc);
+	n = w2_audit_copy(args, sizeof(args), n, "; cwd=", NULL);
+	n = w2_audit_copy(args, sizeof(args), n,
+			  workdir && workdir[0] ? workdir : "-", &trunc);
+	snprintf(dur, sizeof(dur), "; dur=%lldms", dur_ms);
+	n = w2_audit_copy(args, sizeof(args), n, dur, &trunc);
+	if (trunc && n + 3 < sizeof(args)) {
+		memcpy(args + n, "\xe2\x80\xa6", 3);
+		n += 3;
+		args[n] = '\0';
+	}
+	(void)ai_policy_audit_ex(uid, mode, "console-shell", args,
+				 result ? result : "-", NULL,
+				 danger ? danger : "-", "console");
+}
+
 /* ---- 单入口 ---- */
 
 void occ_tool_result_free(occ_tool_result *r)

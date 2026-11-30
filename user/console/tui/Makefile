@@ -41,7 +41,8 @@ TEST_SRCS := $(TEST_DIR)/test_utf8.c $(TEST_DIR)/test_glyphwidth.c \
      $(TEST_DIR)/test_models_offline.c $(TEST_DIR)/test_su_pty.c \
      $(TEST_DIR)/test_sinkbuf.c $(TEST_DIR)/test_wd.c $(TEST_DIR)/test_exitmarker.c \
      $(TEST_DIR)/test_w2_confirm_pty.c $(TEST_DIR)/test_cmd_tailws.c \
-     $(TEST_DIR)/test_undo_cmd.c $(TEST_DIR)/test_shell_pty.c $(TEST_DIR)/test_wd_progress.c
+     $(TEST_DIR)/test_undo_cmd.c $(TEST_DIR)/test_shell_pty.c $(TEST_DIR)/test_wd_progress.c \
+     $(TEST_DIR)/test_tilde_pty.c
 TEST_BINS := $(TEST_SRCS:.c=)
 
 .PHONY: all test clean
@@ -79,6 +80,10 @@ obj/%.o: %.c
 # 往返端到端（退屏提示行→$SHELL 子壳→exit 7→回屏全量重绘锚+
 # 「退出码 N·cwd=…」注记；带参 /shell <cmd> 形态+提示行恰一次+
 # 收尾 rc=71）；未构建时诚实 skip
+# PL-1 B1 test_tilde_pty 同样 exec 真 $(OCC_DIR)/occ + mock LLM——/~ 系统
+# 命令端到端（块头/块尾、/~pwd /~cd cwd 持久、非零/信号分类、200 行与
+# 64KiB 截断、ANSI SGR、TTY 预检拒绝、W2 面板拦截、turn 运行中拒绝+
+# Esc 后恢复、console-shell 审计行）；未构建时诚实 skip
 # T4 登录门纯逻辑测试（tui_gate.o 需 -lcrypt）
 $(TEST_DIR)/test_gate: $(TEST_DIR)/test_gate.c $(LIB_OBJS)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $(TEST_DIR)/test_gate.c $(LIB_OBJS) -lpthread -lcrypt

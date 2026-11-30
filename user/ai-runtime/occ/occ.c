@@ -694,6 +694,14 @@ struct tui_app {
 	int shell_ret_pending;		/* O-2：子壳收口→回屏一行注记（待发） */
 	int shell_ret_code;		/* O-2：子壳退出码（128+N=信号死） */
 	char shell_ret_cwd[4096];	/* O-2：注记用 cwd（收口时 getcwd 快照） */
+	/* PL-1 B1：/~ 系统命令 worker（主线程不阻塞；TERM 事件从本线程
+	 * post——W2 confirm 面板在主线程应答，不成环） */
+	int shell_live;			/* /~ 执行中（mu 保护：worker 尾写） */
+	pthread_t shell_thread;
+	int shell_thread_created;	/* 仅主线程（create/join 配对） */
+	char *shell_job_cmd;		/* 本轮 /~ 命令快照（worker free） */
+	char shell_job_cwd[4096];	/* 本轮执行 cwd 快照 */
+	char init_cwd[4096];		/* 会话初始 cwd（/~cd 无参回此） */
 	uint64_t delete_arm;		/* O-12：/delete 双发确认窗（ms；10s 内再发生效） */
 	char *prompt;			/* 本轮输入（主线程分配，worker 用） */
 	char session_id[OCC_ID_LEN];	/* 当前会话；空=下条提交建新会话 */
@@ -1277,7 +1285,7 @@ static int tui_app_on_submit(void *ud, const char *text, size_t len)
 	int need_join;
 
 	pthread_mutex_lock(&a->mu);
-	if (a->worker_live) {
+	if (a->worker_live || a->shell_live) {
 		pthread_mutex_unlock(&a->mu);
 		return 1;		/* busy（view 亦有 running 门） */
 	}
@@ -1287,6 +1295,10 @@ static int tui_app_on_submit(void *ud, const char *text, size_t len)
 	if (need_join) {
 		pthread_join(a->worker, NULL);
 		a->worker_created = 0;
+	}
+	if (a->shell_thread_created) {	/* PL-1 B1：/~ 线程已收口 */
+		pthread_join(a->shell_thread, NULL);
+		a->shell_thread_created = 0;
 	}
 	a->load_busy_noticed = 0;	/* T2：新 turn 可再提示一次 */
 	pthread_mutex_lock(&a->mu);
@@ -3256,9 +3268,513 @@ static void cmd_tui_redo(struct tui_app *a)
 	occ_undo_result_free(&r);
 }
 
+/* ===================== PL-1 B1：/~ 系统命令 =====================
+ *
+ * 语法（plan §4.1）：`/~` 单独=帮助；`/~pwd`；`/~cd [dir]`（无参回
+ * 初始 cwd）；其余 `/~<cmd>` 以当前 cwd 执行 `sh -c`。`/` 仍只走
+ * OCC 指令；`/~compact` 按系统命令处理（不映射 /compact）。
+ *
+ * 执行层（D1）：与 bash 工具同一 W2 分类/确认（occ_console_bash），
+ * 沙箱 create/run/destroy 同源（occ_sandbox_bash_ex），不新开裸
+ * fork+exec、不绕过 sandbox。命令跑在独立 worker 线程：主线程继续
+ * 处理 W2 面板/中断/重绘，长命令不卡界面（W2 confirm 由主线程应答，
+ * 不成环）。turn 运行中拒绝；Esc 收口后恢复。
+ *
+ * 审计：occ_console_audit 落 tool=console-shell（命令摘要+cwd+耗时；
+ * 结果 exit/timeout/signal/DENY 分类），拦截面同时有 W2 自己的审计行。
+ * `/~` 输出只进终端块，不落会话库/模型上下文。 */
+
+#define TILDE_TERM_MAX_LINES 200
+#define TILDE_TERM_MAX_BYTES (64 * 1024)
+
+/* v1 预检拒绝的交互式 TTY 程序（plan §4.4；pty 方案另立项） */
+static const char *const tilde_tty_progs[] = {
+	"vi", "vim", "nvim", "nano", "pico", "emacs",
+	"top", "htop", "less", "more", "most", "man", "watch",
+	"screen", "tmux", NULL
+};
+
+/* 包装器：其后第一个非选项/非赋值 token 才是真正命令 */
+static const char *const tilde_wrappers[] = {
+	"sudo", "doas", "env", "nice", "ionice", "timeout", "time",
+	"nohup", "stdbuf", "command", "exec", "builtin", NULL
+};
+
+static int tilde_is_sep(char c)
+{
+	return c == ';' || c == '|' || c == '&' || c == '\n' ||
+	       c == '(' || c == ')';
+}
+
+static void tilde_strip_quotes(char *t)
+{
+	size_t n;
+
+	while (*t == '"' || *t == '\'')
+		memmove(t, t + 1, strlen(t));
+	n = strlen(t);
+	while (n > 0 && (t[n - 1] == '"' || t[n - 1] == '\''))
+		t[--n] = '\0';
+}
+
+/* 命令串逐段取命令词（跳过包装器/选项/赋值）；命中 TTY 程序返回 1
+ * 并写 name。仅看每段命令位，不误伤 `echo vim` 一类参数。 */
+static int tilde_tty_prog(const char *cmd, char *name, size_t cap)
+{
+	const char *p = cmd;
+
+	while (p && *p) {
+		char tok[128];
+		int state = 0;		/* 0=段首 1=已过包装器 */
+
+		while (*p == ' ' || *p == '\t' || tilde_is_sep(*p))
+			p++;
+		if (!*p)
+			break;
+		while (*p && !tilde_is_sep(*p)) {
+			size_t n = 0;
+			const char *base;
+			size_t i;
+
+			while (*p == ' ' || *p == '\t')
+				p++;
+			if (!*p || tilde_is_sep(*p))
+				break;
+			while (*p && *p != ' ' && *p != '\t' &&
+			       !tilde_is_sep(*p) && n < sizeof(tok) - 1)
+				tok[n++] = *p++;
+			tok[n] = '\0';
+			tilde_strip_quotes(tok);
+			if (!tok[0])
+				continue;
+			/* 包装器后：跳过选项/KEY=VALUE；timeout 再跳时长 */
+			if (state == 1) {
+				if (tok[0] == '-' || strchr(tok, '=')) {
+					if (!strncmp(tok, "--", 2) &&
+					    !strchr(tok, '=')) {
+						/* --long opt：吞同段下一 token
+						 * 作为参数（保守） */
+						while (*p == ' ')
+							p++;
+						while (*p && *p != ' ' &&
+						       *p != '\t' &&
+						       !tilde_is_sep(*p))
+							p++;
+					}
+					continue;
+				}
+				{
+					int allnum = 1;
+					size_t k;
+
+					for (k = 0; tok[k]; k++)
+						if (tok[k] < '0' ||
+						    tok[k] > '9')
+							allnum = 0;
+					if (allnum)	/* timeout 5 CMD */
+						continue;
+				}
+				state = 0;
+			}
+			if (state == 0) {
+				size_t w;
+
+				for (w = 0; tilde_wrappers[w]; w++)
+					if (!strcmp(tok, tilde_wrappers[w]))
+						break;
+				if (tilde_wrappers[w]) {
+					state = 1;
+					continue;
+				}
+			}
+			base = strrchr(tok, '/');
+			base = base ? base + 1 : tok;
+			for (i = 0; tilde_tty_progs[i]; i++) {
+				if (!strcmp(base, tilde_tty_progs[i])) {
+					snprintf(name, cap, "%s", base);
+					return 1;
+				}
+			}
+			/* 已判定本段命令词：跳过余下参数 */
+			while (*p && !tilde_is_sep(*p))
+				p++;
+			break;
+		}
+	}
+	return 0;
+}
+
+static int tilde_busy(struct tui_app *a)
+{
+	int live;
+
+	pthread_mutex_lock(&a->mu);
+	live = a->worker_live || a->shell_live;
+	pthread_mutex_unlock(&a->mu);
+	return live;
+}
+
+static void tilde_help(struct tui_app *a)
+{
+	char buf[2048];
+
+	snprintf(buf, sizeof(buf),
+		 L_("cwd: %.300s\n"
+		    "用法: /~               显示本帮助（不执行空命令）\n"
+		    "      /~pwd            显示当前会话 cwd\n"
+		    "      /~cd <dir>       切换会话 cwd（无参回初始 cwd）\n"
+		    "      /~<cmd>          以当前 cwd 执行 sh -c <cmd>（沙箱内）\n"
+		    "限制: turn 运行中拒绝 · 交互式 TTY 程序（vi/vim/top/less…）暂不支持\n"
+		    "      /~ 不做 tilde 展开 · 单块上限 200 行或 64KiB（超出标已截断）\n"
+		    "      /~ 输出只进终端块，默认不进模型上下文/会话库\n"
+		    "退出码: 块尾 [exit=N · cwd=… · Nms]；超时/信号/沙箱面失败分别标注\n"
+		    "示例: /~pwd · /~ls -la · /~cd /tmp · /~echo hi · /~compact（按系统命令跑）"),
+		 a->cwd);
+	tui_view_notice(a->view, buf);
+}
+
+static void tilde_block(struct tui_app *a, const char *cmd,
+			const char *line, const char *footer)
+{
+	size_t n = strlen(cmd);
+
+	(void)tui_view_post(a->view, TUI_VIEW_TERM_BEGIN, cmd, n,
+			    a->cwd, 0);
+	if (line && line[0])
+		(void)tui_view_post(a->view, TUI_VIEW_TERM_LINE, line,
+				    strlen(line), NULL, 0);
+	(void)tui_view_post(a->view, TUI_VIEW_TERM_END, footer,
+			    strlen(footer), NULL, 0);
+}
+
+static int tilde_cmd_pwd(struct tui_app *a)
+{
+	char footer[512];
+
+	snprintf(footer, sizeof(footer), "[exit=0 · cwd=%.300s · 0ms]",
+		 a->cwd);
+	tilde_block(a, "pwd", a->cwd, footer);
+	occ_console_audit("pwd", a->cwd, "exit=0", "builtin", 0);
+	return 0;
+}
+
+static int tilde_cmd_cd(struct tui_app *a, const char *arg)
+{
+	char target[4096], cand[4096], real[4096];
+	char cmd[512], line[512], footer[512];
+	struct stat st;
+	uint64_t t0, t1;
+	const char *src;
+
+	int path_ok = 1;
+
+	while (*arg == ' ' || *arg == '\t')
+		arg++;
+	src = *arg ? arg : a->init_cwd;
+	if (src[0] == '/') {
+		if (strlen(src) >= sizeof(cand))
+			path_ok = 0;
+		else
+			snprintf(cand, sizeof(cand), "%s", src);
+	} else {
+		if (strlen(a->cwd) + strlen(src) + 2 > sizeof(cand))
+			path_ok = 0;
+		else
+			snprintf(cand, sizeof(cand), "%s/%s", a->cwd, src);
+	}
+	snprintf(target, sizeof(target), "%.300s", src);
+	snprintf(cmd, sizeof(cmd), "cd %.380s", *arg ? arg : "");
+	t0 = (uint64_t)occ_monotonic_ms();
+	if (!path_ok || !realpath(cand, real) || stat(real, &st) ||
+	    !S_ISDIR(st.st_mode)) {
+		t1 = (uint64_t)occ_monotonic_ms();
+		if (!path_ok)
+			snprintf(line, sizeof(line), "%s",
+				 L_("cd: 路径过长"));
+		else
+			snprintf(line, sizeof(line),
+				 L_("cd: %.300s 不存在或不是目录"),
+				 target);
+		snprintf(footer, sizeof(footer),
+			 "[blocked · cd · cwd=%.200s · %llums]", a->cwd,
+			 (unsigned long long)(t1 - t0));
+		tilde_block(a, cmd, line, footer);
+		occ_console_audit(cmd, a->cwd, "DENY cd", "cd",
+				  (long long)(t1 - t0));
+		return 0;
+	}
+	t1 = (uint64_t)occ_monotonic_ms();
+	snprintf(a->cwd, sizeof(a->cwd), "%s", real);
+	snprintf(footer, sizeof(footer), "[exit=0 · cwd=%.300s · %llums]",
+		 a->cwd, (unsigned long long)(t1 - t0));
+	tilde_block(a, cmd, NULL, footer);
+	occ_console_audit(cmd, a->cwd, "exit=0", "cd",
+			  (long long)(t1 - t0));
+	return 0;
+}
+
+/* 输出按块上限切行投递（200 行 / 64KiB；超限追加截断标记） */
+static void tilde_post_output(struct tui_app *a, const char *out, size_t len,
+			      int *truncated)
+{
+	size_t pos = 0;
+	int lines = 0;
+	size_t bytes = 0;
+
+	if (!out || !len)
+		return;
+	while (pos < len) {
+		size_t eol = pos;
+		size_t ll, room, i;
+		char small[4096];
+		char *buf = small;
+
+		if (lines >= TILDE_TERM_MAX_LINES) {
+			*truncated = 1;
+			break;
+		}
+		while (eol < len && out[eol] != '\n')
+			eol++;
+		ll = eol - pos;
+		if (ll > 0 && out[pos + ll - 1] == '\r')
+			ll--;
+		room = TILDE_TERM_MAX_BYTES - bytes;
+		if (ll + 1 > room) {
+			ll = room > 0 ? room - 1 : 0;
+			*truncated = 1;
+		}
+		if (ll + 1 > sizeof(small)) {
+			buf = malloc(ll + 1);
+			if (!buf)
+				break;
+		}
+		/* NUL/内嵌 CR 不交给事件文本（strndup 遇 NUL 截断） */
+		for (i = 0; i < ll; i++) {
+			char c = out[pos + i];
+
+			buf[i] = (c == '\0' || c == '\r') ? ' ' : c;
+		}
+		buf[ll] = '\0';
+		(void)tui_view_post(a->view, TUI_VIEW_TERM_LINE, buf, ll,
+				    NULL, 0);
+		if (buf != small)
+			free(buf);
+		lines++;
+		bytes += ll + 1;
+		if (*truncated)
+			break;
+		if (eol >= len)
+			break;
+		pos = eol + 1;
+	}
+}
+
+/* /~ 命令 worker：TTY 预检 → W2 门 → 沙箱执行 → TERM 事件。
+ * 主线程不阻塞；W2 confirm 面板照常由主线程应答。 */
+static void *tilde_shell_worker_main(void *ud)
+{
+	struct tui_app *a = ud;
+	char cmd[8192], cwd[4096];
+	char footer[512], result[48], danger[24], line[640];
+	char ttyname[64];
+	uint64_t t0, t1;
+	long long dur = 0;
+	int truncated = 0;
+	int exit_code = -1;
+
+	snprintf(cmd, sizeof(cmd), "%s",
+		 a->shell_job_cmd ? a->shell_job_cmd : "");
+	snprintf(cwd, sizeof(cwd), "%s", a->shell_job_cwd);
+	t0 = (uint64_t)occ_monotonic_ms();
+	footer[0] = '\0';
+	result[0] = '\0';
+	danger[0] = '\0';
+
+	if (tilde_tty_prog(cmd, ttyname, sizeof(ttyname))) {
+		snprintf(line, sizeof(line),
+			 L_("交互式程序暂不支持（%s）；请用非交互参数或等待 pty 方案"),
+			 ttyname);
+		(void)tui_view_post(a->view, TUI_VIEW_TERM_LINE, line,
+				    strlen(line), NULL, 0);
+		t1 = (uint64_t)occ_monotonic_ms();
+		dur = (long long)(t1 - t0);
+		snprintf(footer, sizeof(footer),
+			 "[blocked · tty · cwd=%.200s · %llums]", cwd,
+			 (unsigned long long)(t1 - t0));
+		snprintf(result, sizeof(result), "DENY tty");
+		snprintf(danger, sizeof(danger), "tty");
+		goto finish;
+	}
+	{
+		occ_tool_ctx ctx;
+		occ_console_result r;
+
+		memset(&ctx, 0, sizeof(ctx));
+		ctx.workdir = cwd;
+		ctx.w2 = g_w2_ready ? &g_w2 : NULL;
+		ctx.timeout_ms = 0;		/* 缺省 60s（OCC_TOOL_TIMEOUT_MS 可调） */
+		memset(&r, 0, sizeof(r));
+		(void)occ_console_bash(&ctx, cmd, cwd, 0, &r);
+		t1 = (uint64_t)occ_monotonic_ms();
+		dur = (long long)(t1 - t0);
+		exit_code = r.exit_code;
+		if (r.denied) {
+			if (r.msg[0])
+				(void)tui_view_post(a->view,
+						    TUI_VIEW_TERM_LINE, r.msg,
+						    strlen(r.msg), NULL, 0);
+			snprintf(footer, sizeof(footer),
+				 "[blocked · W2 · cwd=%.200s · %lldms]",
+				 cwd, dur);
+			snprintf(result, sizeof(result), "DENY w2");
+			snprintf(danger, sizeof(danger), "w2");
+		} else if (r.sandbox_fail) {
+			if (r.msg[0])
+				(void)tui_view_post(a->view,
+						    TUI_VIEW_TERM_LINE, r.msg,
+						    strlen(r.msg), NULL, 0);
+			if (r.phase && !strcmp(r.phase, "timeout")) {
+				snprintf(footer, sizeof(footer),
+					 "[timeout · cwd=%.200s · %lldms]",
+					 cwd, dur);
+				snprintf(result, sizeof(result), "timeout");
+				snprintf(danger, sizeof(danger), "timeout");
+			} else if (r.phase && !strcmp(r.phase, "signal")) {
+				int sig = r.exit_code >= 128 ?
+					  r.exit_code - 128 : -1;
+
+				snprintf(footer, sizeof(footer),
+					 "[signal=%d · cwd=%.200s · %lldms]",
+					 sig, cwd, dur);
+				snprintf(result, sizeof(result), "signal=%d",
+					 sig);
+				snprintf(danger, sizeof(danger), "signal");
+			} else {
+				snprintf(footer, sizeof(footer),
+					 "[sandbox-fail · phase=%s · cwd=%.200s · %lldms]",
+					 r.phase ? r.phase : "unknown", cwd,
+					 dur);
+				snprintf(result, sizeof(result),
+					 "sandbox-fail");
+				snprintf(danger, sizeof(danger), "%s",
+					 r.phase ? r.phase : "unknown");
+			}
+		} else {
+			tilde_post_output(a, r.out, r.len, &truncated);
+			if (truncated)
+				(void)tui_view_post(
+					a->view, TUI_VIEW_TERM_LINE,
+					L_("已截断（完整输出见 /trace 或临时文件）"),
+					strlen(L_("已截断（完整输出见 /trace 或临时文件）")),
+					NULL, 0);
+			if (r.exit_code >= 128 && r.exit_code <= 192) {
+				/* 命令被信号终止（shell 报 128+N）：与沙箱/组装
+				 * 失败分开呈现（plan §4.2 失败分类）。 */
+				int sig = r.exit_code - 128;
+
+				snprintf(footer, sizeof(footer),
+					 "[signal=%d · cwd=%.200s · %lldms]",
+					 sig, cwd, dur);
+				snprintf(result, sizeof(result),
+					 "signal=%d", sig);
+				snprintf(danger, sizeof(danger), "signal");
+			} else {
+				snprintf(footer, sizeof(footer),
+					 "[exit=%d · cwd=%.200s · %lldms]",
+					 r.exit_code, cwd, dur);
+				snprintf(result, sizeof(result), "exit=%d",
+					 r.exit_code);
+				snprintf(danger, sizeof(danger), "%s",
+					 r.phase ? r.phase : "child");
+			}
+		}
+		occ_console_result_free(&r);
+	}
+finish:
+	if (!footer[0]) {
+		snprintf(footer, sizeof(footer),
+			 "[exit=%d · cwd=%.200s · 0ms]", exit_code, cwd);
+		snprintf(result, sizeof(result), "exit=%d", exit_code);
+		snprintf(danger, sizeof(danger), "unknown");
+	}
+	occ_console_audit(cmd, cwd, result, danger, dur);
+	/* 先落 live=0 再发 END：END 排空后用户提交不撞 busy 微闪 */
+	pthread_mutex_lock(&a->mu);
+	a->shell_live = 0;
+	pthread_mutex_unlock(&a->mu);
+	(void)tui_view_post(a->view, TUI_VIEW_TERM_END, footer,
+			    strlen(footer), NULL, exit_code);
+	free(a->shell_job_cmd);
+	a->shell_job_cmd = NULL;
+	return NULL;
+}
+
+static int tui_tilde_dispatch(struct tui_app *a, const char *line)
+{
+	const char *arg = line + 2;
+	char *copy;
+
+	while (*arg == ' ' || *arg == '\t')
+		arg++;
+	if (!*arg) {
+		tilde_help(a);		/* 单独 /~：帮助，不执行空命令 */
+		return 0;
+	}
+	if (tilde_busy(a)) {
+		tui_view_notice(a->view,
+				L_("shell: turn 运行中——Esc 中断或收口后再 /~"));
+		return 0;
+	}
+	if (!strcmp(arg, "pwd"))
+		return tilde_cmd_pwd(a);
+	if (!strcmp(arg, "cd") ||
+	    (arg[0] == 'c' && arg[1] == 'd' &&
+	     (arg[2] == ' ' || arg[2] == '\t')))
+		return tilde_cmd_cd(a, arg + 2);
+	/* `/~compact` 等一律按系统命令执行，不映射 OCC 指令 */
+	if (a->shell_thread_created) {	/* 上一轮已收口：join 瞬返 */
+		pthread_join(a->shell_thread, NULL);
+		a->shell_thread_created = 0;
+	}
+	copy = strdup(arg);
+	if (!copy) {
+		tui_view_notice(a->view, L_("shell: 内存不足，命令未执行"));
+		return 0;
+	}
+	a->shell_job_cmd = copy;
+	snprintf(a->shell_job_cwd, sizeof(a->shell_job_cwd), "%s", a->cwd);
+	occ_interrupt_flag = 0;		/* Esc 中断后的新命令可正常 W2 确认 */
+	pthread_mutex_lock(&a->mu);
+	a->shell_live = 1;
+	pthread_mutex_unlock(&a->mu);
+	(void)tui_view_post(a->view, TUI_VIEW_TERM_BEGIN, arg,
+			    strlen(arg), a->cwd, 0);
+	if (pthread_create(&a->shell_thread, NULL,
+			   tilde_shell_worker_main, a) != 0) {
+		pthread_mutex_lock(&a->mu);
+		a->shell_live = 0;
+		pthread_mutex_unlock(&a->mu);
+		free(a->shell_job_cmd);
+		a->shell_job_cmd = NULL;
+		(void)tui_view_post(a->view, TUI_VIEW_TERM_END,
+				    L_("[blocked · worker-start-fail]"),
+				    strlen(L_("[blocked · worker-start-fail]")),
+				    NULL, -1);
+		tui_view_notice(a->view,
+				L_("shell: 无法启动执行线程，命令未执行"));
+		return 0;
+	}
+	a->shell_thread_created = 1;
+	return 0;
+}
+
 static int tui_app_on_command_impl(void *ud, const char *line)
 {
 	struct tui_app *a = ud;
+
+	/* PL-1 B1：`/~` 系统命令优先（不是 `/` 的别名，不映射 OCC 指令） */
+	if (line[0] == '/' && line[1] == '~')
+		return tui_tilde_dispatch(a, line);
 
 	if (!strcmp(line, "/new")) {
 		pthread_mutex_lock(&a->mu);
@@ -3627,7 +4143,7 @@ static int tui_app_on_command_impl(void *ud, const char *line)
 		const char *args = line + 6;
 
 		pthread_mutex_lock(&a->mu);
-		live = a->worker_live;
+		live = a->worker_live || a->shell_live;
 		pthread_mutex_unlock(&a->mu);
 		if (live) {
 			tui_view_notice(a->view,
@@ -4333,13 +4849,14 @@ static void tui_app_fill_sessions(void *ud, tui_sb_data *out)
 static void tui_app_on_shutdown(void *ud)
 {
 	struct tui_app *a = ud;
-	int live, wlive, rlive;
+	int live, wlive, rlive, slive;
 
 	pthread_mutex_lock(&a->mu);
 	live = a->worker_live;
 	wlive = a->wiz_thread_live;
 	rlive = a->ren_thread_live;
-	if (live || wlive || rlive)
+	slive = a->shell_live;		/* PL-1 B1：/~ worker（W2 等待可醒） */
+	if (live || wlive || rlive || slive)
 		occ_interrupt_flag = 1;
 	if (wlive)
 		a->wiz_cancel = 1;
@@ -4364,6 +4881,13 @@ static void tui_app_on_shutdown(void *ud)
 		pthread_join(a->wiz_thread, NULL);
 		a->wiz_thread_created = 0;
 	}
+	if (a->shell_thread_created) {	/* PL-1 B1：/~ worker 收口 */
+		pthread_join(a->shell_thread, NULL);
+		a->shell_thread_created = 0;
+	}
+	pthread_mutex_lock(&a->mu);
+	a->shell_live = 0;
+	pthread_mutex_unlock(&a->mu);
 	/* mutex/prompt 由 run_interactive 收尾（enter 早退路径也要清） */
 }
 
@@ -4449,6 +4973,8 @@ static int run_interactive(occ_db *db, const char *model_toml,
 	else
 		occ_workdir_resolve(a.cwd, sizeof(a.cwd),
 				    &a.workdir_fb);	/* O-6：拒绝面回退 */
+	/* PL-1 B1：/~cd 无参回的「会话初始 cwd」= 启动有效 cwd（含回退） */
+	snprintf(a.init_cwd, sizeof(a.init_cwd), "%s", a.cwd);
 	snprintf(a.model_toml, sizeof(a.model_toml), "%s", model_toml);
 	snprintf(a.provider_toml, sizeof(a.provider_toml), "%s",
 		 provider_toml);
@@ -4624,6 +5150,13 @@ static int run_interactive(occ_db *db, const char *model_toml,
 					a.ren_thread_created = 0;
 					pthread_mutex_lock(&a.mu);
 					a.ren_thread_live = 0;
+					pthread_mutex_unlock(&a.mu);
+				}
+				if (a.shell_thread_created) {	/* PL-1 B1 */
+					pthread_join(a.shell_thread, NULL);
+					a.shell_thread_created = 0;
+					pthread_mutex_lock(&a.mu);
+					a.shell_live = 0;
 					pthread_mutex_unlock(&a.mu);
 				}
 				if (g_t4_exit_code)

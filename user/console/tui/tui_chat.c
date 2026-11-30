@@ -48,6 +48,7 @@ typedef struct {
 #define TUI_ROLE_ASSISTANT 1
 #define TUI_ROLE_NOTICE 2
 #define TUI_ROLE_ERROR 3
+#define TUI_ROLE_TERM 4		/* PL-1 B1：/~ 终端输出块（独立区域） */
 
 typedef struct {
 	char *name;
@@ -65,6 +66,7 @@ typedef struct {
 	size_t nt, toolscap;
 	char footer[192];
 	int has_footer;
+	char *term_cmd;			/* PL-1 B1：终端块命令行（heap） */
 	time_t ts;
 	int live;			/* assistant 流式块 */
 	int reason_open;			/* B5：推理折叠展开态 */
@@ -799,6 +801,245 @@ static void render_tool_row(tui_chat *c, const tui_toolrow *t,
 	wrap_gitems(g, gn, c->width, 0, ll);	/* 内部 free(g) */
 }
 
+/* ---- PL-1 B1：/~ 终端块渲染 ----
+ * 终端输出不走 markdown-lite：逐行原样装 grapheme；ANSI SGR 只翻译
+ * 颜色/粗体/暗/斜/下划线/反色，其余 CSI（光标移动/清屏）与 OSC 一律
+ * 剥离——绝不让子命令控制序列动 OCC 画面。 */
+
+static void term_sgr_apply(tui_attr *a, const int *p, int n)
+{
+	int i;
+
+	for (i = 0; i < n; i++) {
+		int v = p[i];
+
+		switch (v) {
+		case 0:
+			*a = tui_thm_plain();
+			break;
+		case 1:
+			a->style |= TUI_ST_BOLD;
+			break;
+		case 2:
+			a->style |= TUI_ST_DIM;
+			break;
+		case 3:
+			a->style |= TUI_ST_ITALIC;
+			break;
+		case 4:
+			a->style |= TUI_ST_UNDERLINE;
+			break;
+		case 7:
+			a->style |= TUI_ST_INVERSE;
+			break;
+		case 22:
+			a->style &= (uint16_t)~(TUI_ST_BOLD | TUI_ST_DIM);
+			break;
+		case 23:
+			a->style &= (uint16_t)~TUI_ST_ITALIC;
+			break;
+		case 24:
+			a->style &= (uint16_t)~TUI_ST_UNDERLINE;
+			break;
+		case 27:
+			a->style &= (uint16_t)~TUI_ST_INVERSE;
+			break;
+		case 39:
+			a->fg = tui_color_default();
+			break;
+		case 49:
+			a->bg = tui_color_default();
+			break;
+		case 38:
+		case 48:
+			/* 扩展色：38;5;n / 48;5;n 支持；38;2;r;g;b 保守忽略
+			 * 取色（不猜近似色），整段消费掉不落屏。 */
+			if (i + 2 < n && p[i + 1] == 5) {
+				if (p[i + 2] >= 0 && p[i + 2] <= 255) {
+					if (v == 38)
+						a->fg = tui_color_idx(p[i + 2]);
+					else
+						a->bg = tui_color_idx(p[i + 2]);
+				}
+				i += 2;
+			} else if (i + 4 < n && p[i + 1] == 2) {
+				i += 4;
+			}
+			break;
+		default:
+			if (v >= 30 && v <= 37)
+				a->fg = tui_color_idx(v - 30);
+			else if (v >= 40 && v <= 47)
+				a->bg = tui_color_idx(v - 40);
+			else if (v >= 90 && v <= 97)
+				a->fg = tui_color_idx(8 + v - 90);
+			else if (v >= 100 && v <= 107)
+				a->bg = tui_color_idx(8 + v - 100);
+			break;
+		}
+	}
+}
+
+/* 解析 ESC[ ... final；命中返回序号终点（used），SGR 时更新 attr。
+ * 非 m 的 CSI（光标/清屏等）只消费不生效。 */
+static int term_ansi_csi(const char *s, size_t len, size_t *used,
+			 tui_attr *a)
+{
+	int params[16];
+	int np = 0, cur = -1, have = 0;
+	size_t i = 2;
+
+	if (len < 3)
+		return 0;
+	while (i < len) {
+		unsigned char c = (unsigned char)s[i];
+
+		if (c >= 0x30 && c <= 0x3f) {
+			if (c >= '0' && c <= '9') {
+				if (cur < 0)
+					cur = 0;
+				if (cur < 10000)
+					cur = cur * 10 + (c - '0');
+				have = 1;
+			} else if (c == ';') {
+				if (np < 16)
+					params[np++] = have ? cur : 0;
+				cur = -1;
+				have = 0;
+			}
+			i++;
+			continue;
+		}
+		if (c >= 0x20 && c <= 0x2f) {
+			i++;			/* 中间字节：忽略 */
+			continue;
+		}
+		if (c >= 0x40 && c <= 0x7e) {
+			if (have || np) {
+				if (np < 16)
+					params[np++] = have ? cur : 0;
+			}
+			if (c == 'm') {
+				if (np == 0) {
+					int zero = 0;
+
+					term_sgr_apply(a, &zero, 1);
+				} else {
+					term_sgr_apply(a, params, np);
+				}
+			}
+			*used = i + 1;
+			return 1;
+		}
+		return 0;			/* 非法字节：整段剥离 */
+	}
+	return 0;
+}
+
+static void term_render_line(tui_chat *c, const char *s, size_t len,
+			     llist *out)
+{
+	gitem *arr = NULL;
+	int n = 0, cap = 0;
+	tui_gph_st gst = { 0, 0, 0 };
+	tui_attr a = tui_thm_plain();
+	size_t i = 0;
+
+	while (i < len) {
+		unsigned char ch = (unsigned char)s[i];
+
+		if (ch == 0x1b) {
+			size_t used = 0;
+
+			if (i + 1 < len && s[i + 1] == '[') {
+				tui_attr na = a;
+
+				if (term_ansi_csi(s + i, len - i, &used,
+						  &na)) {
+					a = na;
+					i += used;
+					continue;
+				}
+			}
+			if (i + 1 < len && s[i + 1] == ']') {
+				/* OSC：吞到 BEL 或 ST（ESC \） */
+				size_t j = i + 2;
+
+				while (j < len) {
+					if (s[j] == '\a') {
+						j++;
+						break;
+					}
+					if (s[j] == 0x1b && j + 1 < len &&
+					    s[j + 1] == '\\') {
+						j += 2;
+						break;
+					}
+					j++;
+				}
+				i = j;
+				continue;
+			}
+			i += (i + 1 < len) ? 2 : 1;	/* 其他 ESC：剥离 */
+			continue;
+		}
+		{
+			int adv = gi_push(&arr, &n, &cap, s + i,
+					  len - i, a, &gst);
+
+			if (adv < 0) {
+				free(arr);
+				return;
+			}
+			i += adv > 0 ? (size_t)adv : 1;
+		}
+	}
+	if (n == 0)
+		ll_new(out);
+	else
+		wrap_gitems(arr, n, c->width, 0, out);	/* 内部 free */
+}
+
+static void term_render_lines(tui_chat *c, const char *text, size_t len,
+			      llist *out)
+{
+	size_t pos = 0;
+
+	if (!text || !len)
+		return;
+	while (pos < len) {
+		size_t eol = pos;
+		size_t ll;
+
+		while (eol < len && text[eol] != '\n')
+			eol++;
+		ll = eol - pos;
+		if (ll > 0 && text[pos + ll - 1] == '\r')
+			ll--;			/* CRLF 的 CR 不落屏 */
+		term_render_line(c, text + pos, ll, out);
+		if (eol >= len)
+			break;
+		pos = eol + 1;
+	}
+}
+
+static void render_term_header(tui_chat *c, const char *cmd, llist *ll)
+{
+	char hb[768];
+	gitem *g = NULL;
+	int gn = 0, gcap = 0;
+	int n = snprintf(hb, sizeof(hb), "▌shell $ %s", cmd ? cmd : "");
+
+	if (n < 0)
+		return;
+	if (n >= (int)sizeof(hb))
+		n = (int)sizeof(hb) - 1;
+	if (load_gitems(hb, (size_t)n, tui_thm_accent(TUI_ST_BOLD),
+			&g, &gn, &gcap) != 0)
+		return;
+	wrap_gitems(g, gn, c->width, 1, ll);	/* 内部 free(g) */
+}
+
 static void msg_init(tui_msg *m, int role, time_t ts)
 {
 	memset(m, 0, sizeof(*m));
@@ -812,6 +1053,7 @@ static void msg_free(tui_msg *m)
 
 	free(m->text);
 	free(m->reason);
+	free(m->term_cmd);
 	for (i = 0; i < m->nt; i++) {
 		free(m->tools[i].name);
 		free(m->tools[i].summary);
@@ -862,6 +1104,9 @@ static void msg_compute_id(tui_msg *m)
 	int sep = 0x1f;
 
 	msg_hash_add(&h, &m->role, sizeof(m->role));
+	msg_hash_add(&h, &sep, sizeof(sep));
+	msg_hash_add(&h, m->term_cmd ? m->term_cmd : "",
+		     m->term_cmd ? strlen(m->term_cmd) : 0);
 	msg_hash_add(&h, &sep, sizeof(sep));
 	msg_hash_add(&h, m->text ? m->text : "",
 		     m->text ? m->tlen : 0);
@@ -1019,6 +1264,15 @@ static void chat_push_msg(tui_chat *c, tui_msg *m)
 
 			render_tool_row(c, &m->tools[i], mk, &ll);
 		}
+		if (m->has_footer && m->footer[0])
+			msg_render_lines(m->footer, strlen(m->footer),
+					 c->width, tui_thm_muted(),
+					 TUI_ROLE_NOTICE, &ll);
+	} else if (m->role == TUI_ROLE_TERM) {
+		/* PL-1 B1：终端块——头/正文/footer 全独立，原样行渲染 */
+		render_term_header(c, m->term_cmd, &ll);
+		if (m->text && m->tlen)
+			term_render_lines(c, m->text, m->tlen, &ll);
 		if (m->has_footer && m->footer[0])
 			msg_render_lines(m->footer, strlen(m->footer),
 					 c->width, tui_thm_muted(),
@@ -1309,7 +1563,7 @@ void tui_chat_end_assistant(tui_chat *c, const char *footer)
 	if (!c)
 		return;
 	m = chat_live(c);
-	if (!m || !m->live)
+	if (!m || !m->live || m->role != TUI_ROLE_ASSISTANT)
 		return;
 	if (footer && footer[0]) {
 		snprintf(m->footer, sizeof(m->footer), "%s", footer);
@@ -1323,6 +1577,79 @@ void tui_chat_end_assistant(tui_chat *c, const char *footer)
 		return;
 	}
 	chat_push_msg(c, m);
+}
+
+/* ---- PL-1 B1：/~ 终端块公开 API ---- */
+
+void tui_chat_term_begin(tui_chat *c, const char *cmd)
+{
+	tui_msg *m;
+
+	tui_msg *lm;
+
+	if (!c)
+		return;
+	/* 防御：前一块未收口先定稿（assistant 残留=收口；同类 BEGIN
+	 * 重入=term 收口），保证同一时刻只有一个 live 块占转写区尾部。 */
+	lm = chat_live(c);
+	if (lm) {
+		if (lm->role == TUI_ROLE_TERM)
+			tui_chat_term_end(c, "");
+		else
+			tui_chat_end_assistant(c, "");
+	}
+	m = chat_push(c, TUI_ROLE_TERM);
+	if (!m)
+		return;
+	m->live = 1;
+	m->term_cmd = strdup(cmd ? cmd : "");
+	if (!m->term_cmd) {
+		msg_free(m);
+		c->nmsgs--;
+		return;
+	}
+}
+
+void tui_chat_term_line(tui_chat *c, const char *s, size_t len)
+{
+	tui_msg *m;
+
+	if (!c || !s)
+		return;
+	m = chat_live(c);
+	if (!m || !m->live || m->role != TUI_ROLE_TERM)
+		return;
+	msg_append(&m->text, &m->tlen, &m->tcap, s, len);
+	msg_append(&m->text, &m->tlen, &m->tcap, "\n", 1);
+}
+
+void tui_chat_term_end(tui_chat *c, const char *footer)
+{
+	tui_msg *m;
+
+	if (!c)
+		return;
+	m = chat_live(c);
+	if (!m || !m->live || m->role != TUI_ROLE_TERM)
+		return;
+	if (footer && footer[0]) {
+		snprintf(m->footer, sizeof(m->footer), "%s", footer);
+		m->has_footer = 1;
+	}
+	m->live = 0;
+	chat_push_msg(c, m);		/* 空正文也保留头/尾（命令无输出） */
+}
+
+int tui_chat_term_open(const tui_chat *c)
+{
+	size_t i;
+
+	if (!c)
+		return 0;
+	for (i = c->nmsgs; i > 0; i--)
+		if (c->msgs[i - 1].live)
+			return c->msgs[i - 1].role == TUI_ROLE_TERM;
+	return 0;
 }
 
 void tui_chat_clear(tui_chat *c)
@@ -1351,11 +1678,24 @@ static void live_render(tui_chat *c, uint64_t now_ms)
 
 	ll_reset(&c->live_lines);
 	c->live_fold_idx = -1;
-	if (!m || !m->live || m->role != TUI_ROLE_ASSISTANT)
+	if (!m || !m->live)
 		return;
 	(void)now_ms;
 	/* T1：live 块前也留空行（与上方已定稿块隔开；scrollback 空=不画） */
 	if (c->sb.count > 0 && !ll_new(&c->live_lines))
+		return;
+	/* PL-1 B1：终端块 live 形态（运行中即见头/已产出行） */
+	if (m->role == TUI_ROLE_TERM) {
+		render_term_header(c, m->term_cmd, &c->live_lines);
+		if (m->text && m->tlen)
+			term_render_lines(c, m->text, m->tlen,
+					  &c->live_lines);
+		msg_render_lines(L_("[running…]"), strlen(L_("[running…]")),
+				 width, tui_thm_muted(), TUI_ROLE_NOTICE,
+				 &c->live_lines);
+		return;
+	}
+	if (m->role != TUI_ROLE_ASSISTANT)
 		return;
 	/* UXAB/E：块头 ◆ label · HH:MM（live 块同样带头——流式开始即可见）。
 	 * 头行占位后折叠行不再是 live 首行——记录其行下标供点击命中。 */

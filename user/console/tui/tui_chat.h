@@ -67,6 +67,18 @@ void tui_chat_tool_end(tui_chat *c, const char *name, const char *summary,
 void tui_chat_reset_live(tui_chat *c);
 /* turn 收口：渲染 footer 行，live 块整体定稿推进 scrollback；无内容则丢弃 */
 void tui_chat_end_assistant(tui_chat *c, const char *footer);
+
+/* ---- PL-1 B1：终端输出块（/~ 系统命令）----
+ * 独立块：块头 `▌shell $ <cmd>`、正文逐行原样渲染（ANSI SGR 只翻译
+ * 颜色/粗体等安全属性，其余 CSI/OSC 剥离）、块尾 footer（exit/cwd/
+ * 耗时或拦截原因）。块在 live 区显示，END 后定稿进 scrollback；不与
+ * 流式 assistant 文本共用行（两者各自 live 块，互不覆盖）。 */
+void tui_chat_term_begin(tui_chat *c, const char *cmd);
+void tui_chat_term_line(tui_chat *c, const char *s, size_t len);
+void tui_chat_term_end(tui_chat *c, const char *footer);
+/* 终端块是否正在输出（诊断/测试） */
+int tui_chat_term_open(const tui_chat *c);
+
 /* /clear：清空消息与 scrollback */
 void tui_chat_clear(tui_chat *c);
 

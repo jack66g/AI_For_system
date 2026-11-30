@@ -342,6 +342,24 @@ static int tv_drain(tui_view *v)
 				v->dirty_needed = 1;
 			}
 			break;
+		/* ---- PL-1 B1：/~ 终端输出块（独立区域；BEGIN/LINE/END
+		 * 由 occ 的 shell worker 线程投递，主线程照常处理 W2 面板/
+		 * 中断/重绘） ---- */
+		case TUI_VIEW_TERM_BEGIN:
+			tui_chat_term_begin(v->chat,
+					    e->text ? e->text : "");
+			v->dirty_needed = 1;
+			break;
+		case TUI_VIEW_TERM_LINE:
+			if (e->text)
+				tui_chat_term_line(v->chat, e->text,
+						   e->len);
+			v->dirty_needed = 1;
+			break;
+		case TUI_VIEW_TERM_END:
+			tui_chat_term_end(v->chat, e->text ? e->text : "");
+			v->dirty_needed = 1;
+			break;
 		default:
 			break;
 		}
@@ -403,7 +421,7 @@ static void tv_help_text(tui_view *v, char *buf, size_t cap)
 		 L_("commands: /exit /clear /help (built-in) · /new /sessions"
 		    " /status /models /rename /tools /sandbox /trace /lease"
 		    " /compact /shell (live) · /tasks 任务面板\n"
-		    "/tasks: 编排任务面板（状态/回炉/预算）\n"
+		    "/~: 系统命令（/~pwd /~cd；其余沙箱 sh -c；单独 /~ 帮助）\n"
 		    "/compact: 手动 autocondense 换窗（OCC_AC=on）\n"
 		    "/shell: 退到 bash，exit 返回（turn 运行中拒绝）\n"
 		    "三分：/compact=摘要进新窗 · /clear=归档+换窗（可找回）"
