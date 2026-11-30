@@ -1,11 +1,17 @@
 # AIKernel - AI Subsystem Makefile
 #
-# 构建 AI Shell 二进制文件 'ai' 和 'aikernel-shell'。
+# B2 退役：AI shell 产品构建面已退役——ai / aikernel-shell 不再由 all 构建，
+# 也不进 make world 与出厂。shell/ 源码与显式目标保留，供源码级开发/测试：
+#   make ai
+#   make aikernel-shell
+# 默认 all 构建产品面组件：aik-sandbox / aik-compat / aik-gcm（以及 aistreamd）。
 # 通信层：http_client 内置 mbedTLS（TLS 证书强校验，VERIFY_REQUIRED）。
 #
 # 用法:
-#   make              # 构建 ai
-#   make all          # 构建 ai + aikernel-shell
+#   make              # 构建产品面组件（不含 ai / aikernel-shell）
+#   make all          # 同上
+#   make ai           # 仅源码级开发：构建 ai（非产品入口）
+#   make aikernel-shell  # 仅源码级开发：构建 aikernel-shell（非产品入口）
 #   make clean        # 清理
 
 # ============================================================================
@@ -114,6 +120,8 @@ endif
 CFLAGS += $(KC_CFLAGS)
 
 # 目标
+# B2 退役：ai / aikernel-shell 非产品入口，自 B2 起不进 world/出厂，
+# 也不由 all / install 构建安装；显式目标仅供源码级开发构建。
 TARGET_AI     := ai
 TARGET_SHELL  := aikernel-shell
 
@@ -203,7 +211,7 @@ NC     := \033[0m
 
 .PHONY: all clean install help mbedtls
 
-all: mbedtls $(TARGET_AI) $(TARGET_SHELL) aistreamd
+all: mbedtls aistreamd
 
 mbedtls:
 	@if [ -n "$(filter-out $(wildcard $(MBEDTLS_LIBS)),$(MBEDTLS_LIBS))" ]; then \
@@ -232,21 +240,24 @@ clean:
 	@echo "$(YELLOW)[CLEAN]$(NC)"
 	rm -rf $(BUILD_DIR) $(TARGET_AI) $(TARGET_SHELL) $(SB_BIN)
 
-install: $(TARGET_AI) $(TARGET_SHELL)
-	@echo "$(GREEN)[INSTALL]$(NC) $(TARGET_AI) -> /usr/local/bin/"
-	install -m 755 $(TARGET_AI) /usr/local/bin/
-	@echo "$(GREEN)[INSTALL]$(NC) $(TARGET_SHELL) -> /usr/local/bin/"
-	install -m 755 $(TARGET_SHELL) /usr/local/bin/
+# B2：install 原先把 ai / aikernel-shell 装到 /usr/local/bin，二者已退出产品
+# 面，故不再作为 install 的前置与安装项；其它出厂件安装见下方追加段
+# （install-sandbox / install-aistreamd / install-autocondense）。
+# 源码级开发构建请显式 make ai / make aikernel-shell，不要走 install。
+install:
 
 help:
 	@echo "AIKernel Build System (Phase 4: Communication Layer)"
 	@echo ""
 	@echo "Targets:"
-	@echo "  all       - Build ai + aikernel-shell (default)"
+	@echo "  all       - Build product tools: aik-sandbox + aik-compat + aik-gcm (default)"
+	@echo "  ai        - Build ai (source-level development only; retired from product surface)"
+	@echo "  aikernel-shell - Build aikernel-shell (source-level development only; retired)"
+	@echo "  install   - Install product components (no ai / aikernel-shell)"
 	@echo "  clean     - Remove build artifacts"
 	@echo "  mbedtls   - Build mbedTLS static library"
 	@echo ""
-	@echo "After building, run: ./ai or ./aikernel-shell"
+	@echo "After building, run: ./occ (product entry), or ./ai / ./aikernel-shell for source-level dev"
 
 # ============================================================================
 # UI Phase（终端 AI 界面）：以下为追加内容，既有规则不修改
@@ -292,24 +303,10 @@ $(BUILD_DIR)/$(LINENOISE_DIR)/linenoise.o: CFLAGS += -Wno-unused-parameter -D_GN
 # 模式规则不会与既有 pattern rule 合并，实际是 no-op——已由 W65 修正
 # （stale executor.o 串线事故）。
 
-# install 追加：/usr/local/bin/ai -> aikernel-shell（同一程序的双入口）。
-# 注：追加前置在原 install recipe 之前运行，会被 `install -m 755 ai`
-# 覆盖为同内容副本（两入口二进制本就一致，副本与软链功能等价）；
-# 如需严格软链，安装后执行一次 `make install-ui-link`。
-install: install-ui-link
-
-# 构建目录内 ./ai -> ./aikernel-shell（all 目标无 recipe，追加前置
-# 在全部产物就绪后运行，时序正确）
-all: build-ai-link
-
-.PHONY: build-ai-link install-ui-link
-build-ai-link:
-	@ln -sf aikernel-shell ai
-	@echo "$(GREEN)[LINK]$(NC) ai -> aikernel-shell (build dir)"
-
-install-ui-link:
-	@echo "$(GREEN)[INSTALL]$(NC) ai -> aikernel-shell (symlink)"
-	ln -sf aikernel-shell /usr/local/bin/ai
+# B2：原 install-ui-link（/usr/local/bin/ai -> aikernel-shell 软链）与
+# build-ai-link（构建目录 ./ai -> ./aikernel-shell 软链）已删除。ai 与
+# aikernel-shell 不再是产品入口；显式 make ai / make aikernel-shell 只产出
+# 对应二进制供源码级开发，不再生成第二入口或安装软链。
 
 # ============================================================================
 # P2 权限分级（user/ai-runtime/policy/）：追加段，既有规则不修改

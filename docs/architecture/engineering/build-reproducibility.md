@@ -6,6 +6,11 @@
 > **口径**：2026-11-26 实测，同一台打版机。原始日志、产物副本与逐节证据在 `<实验目录>`。
 > **相关**：一方件清单与它的「构建路径敏感」限制见 `build/FACTORY-PROVENANCE.md` §2、§7；入库 ELF 的处理见
 > `build/THIRD-PARTY-LOCKS.md` §6 的 DEC-03 方案。
+>
+> **B2 口径（2026-11-30）**：本文件的测量数据全部产生于 `aikernel-shell`/`ai` 退役之前，
+> 按退役前的 17 项产物（16 项 `WORLD_ARTIFACTS` 加条件件 `aik-ime`）记录，保留原样不重算。
+> B2 起 `make world` 只出 14 项（加条件件共 15 项），gold 静态件由 4 个降为 3 个
+> （`aik-sandbox`、`aik-compat`、`aik-gcm`）；下文涉及 `aikernel-shell`/`ai` 的数字均为退役前口径。
 
 ## 0. 结论
 
@@ -28,7 +33,7 @@
 | 两个路径 | 同一父目录下，一个 28 个字符的目录名，一个 1 个字符。每个编译目录串因此相差 27 字节 |
 | 工具链 | gcc 11.4.0（Ubuntu 11.4.0-1ubuntu1~22.04.3），binutils 2.38，gold 1.16 |
 | 产物 | `WORLD_ARTIFACTS` 的 16 项（`Makefile:35-51`）加条件件 `user/input-method/aikime/aik-ime`，共 17 项：15 个 ELF、1 个 Python 脚本、1 个符号链接 |
-| 链接器 | 4 个静态可执行件走 gold（`user/ai-runtime/Makefile:34`）：`aikernel-shell`、`aik-sandbox`、`aik-compat`、`aik-gcm`；其余 11 个走默认的 bfd |
+| 链接器 | 现状 3 个静态可执行件走 gold（`user/ai-runtime/Makefile:34`）：`aik-sandbox`、`aik-compat`、`aik-gcm`；其余 11 个走默认的 bfd。本实验测量时为 4 个（含 B2 已退役的 `aikernel-shell`），下表数据为退役前口径 |
 | 注入方式 | 用 `CC`、`CXX` 的包装脚本把候选标志追加在各 Makefile 自带标志**之后**；不改任何 Makefile。对照证明包装本身不改变产物 |
 | 构建方式 | 每次都 `make clean && make world`，单次 63 到 80 秒；两个检出并行时各约 74 秒。mbedTLS 那一步的并发用一个只输出 4 的 `nproc` 垫片压到 4 |
 
@@ -226,7 +231,7 @@ python3 build/build_repro_compare.py --selftest
 ```
 
 产物清单默认取自 `--repo` 的 `Makefile` 里的 `WORLD_ARTIFACTS`，清单只有一处。
-它是 16 项；第 17 项 `aik-ime` 是条件件，由 `world` 配方另行核对（`Makefile:116-118`），要用 `--extra` 加上。
+B2 后它是 14 项；第 15 项 `aik-ime` 是条件件，由 `world` 配方另行核对（`Makefile:116-118`），要用 `--extra` 加上。
 
 每项产物给出一个判定：`IDENTICAL`（逐字节相同）、`ALLOC-IDENTICAL`（只有非装载节不同）、
 `ALLOC-DIFFERS`（装载内容不同）、`LINK-DIFFERS`、`MISSING`、`NON-ELF-DIFFERS`。

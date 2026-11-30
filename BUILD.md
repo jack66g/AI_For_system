@@ -18,17 +18,17 @@
 
 ```bash
 make world     # 1) mbedTLS 2) store->space->retrieval->smeconfig->engine
-               # 3) aikernel-shell(+ai)/aik-sandbox/aik-compat/aik-gcm
+               # 3) aik-sandbox/aik-compat/aik-gcm（aikernel-shell/ai 已退役）
                # 4) aistreamd(+aik-pqdump) 5) occ 6) aipd/smehttp(aikd)/tlsgw/autocondense
                # 7) aik-ime（条件件）→ 逐件产物核对
 make check     # 树宪章 + 出厂能力审计（提交前必跑）
 make test      # run_all + 六套记忆门禁 + 能力审计 → SUMMARY
 ```
 
-`make world` 的产物清单（逐件在位核对，缺任一件即非零退出）：
+`make world` 的产物清单（逐件在位核对，缺任一件即非零退出；共 14 项，加条件件
+`aik-ime` 为 15 项。B2 起 `aikernel-shell` 与 `ai` 已退役，不在清单内）：
 
 ```text
-user/ai-runtime/aikernel-shell          user/ai-runtime/ai（-> aikernel-shell 符号链接）
 user/ai-runtime/occ/occ                 user/services/event-stream/aistreamd
 user/services/event-stream/aik-pqdump    user/services/aipd/aipd
 user/ai-runtime/aik-sandbox             user/ai-runtime/aik-compat
@@ -48,7 +48,8 @@ user/input-method/aikime/aik-ime（条件件，见下）
 - **mbedTLS**：源码及生成文件随仓保存（`third_party/mbedtls`），`make world`
   按需构建三份静态库。正常构建复用已入库的 PSA 生成文件，显式 `GEN_FILES=1` 才按
   时间戳决定是否再生成。`76a922e` 曾在全新检出时因缺少 `mbedtls_framework` 失败，
-  修复后已从无预建 mbedTLS 的检出完成 17 件用户态构建。
+  修复后已从无预建 mbedTLS 的检出完成 17 件用户态构建（B2 退役前口径；
+  现行为 15 件，`aikernel-shell` 与 `ai` 已退出构建面）。
 - **静态库链**：记忆层五库由 `make world` 按 `store → space → retrieval → smeconfig → engine` 串行产出；**不要**在别处并发构建它们（并发写会产出坏库）。
 - **aik-ime（条件件）**：需要勘探基座的 librime 静态库，默认路径 `$(HOME)/p55-poc/librime/build/lib/librime.a`，可用 `make world AIK_IME_RIME_LIB=<路径>` 覆盖。**不在位时 `make world` 打印 `SKIP aik-ime` 并继续**（不静默、不算失败）；在位则必须建出来，否则判 MISS。
 - **make iso 额外**：root 权限、有效的 `build/VERSION` 和可写的出厂树。顶层的
@@ -108,7 +109,7 @@ make -j3
 make world     # 全部一方用户态件，见第 0 节
 ```
 
-只重建控制台单件时（传统口径，产物与 `make world` 同位置）：
+只重建运行时组件时（传统口径，产物与 `make world` 同位置）：
 
 ```bash
 cd user/ai-runtime
@@ -117,16 +118,22 @@ make -j1          # Makefile 已设置 .NOTPARALLEL，禁止并发构建
 
 产物：
 
-- `aikernel-shell`（静态链接，`--version` 应为 `0.1.0-alpha.14.0`——源码宏 `AIKERNEL_SHELL_VERSION`；alpha.17 起出厂 ISO 以 **occ** 为默认入口，aikernel-shell 不再随 ISO 出厂，源码仍在树内可构建）
-- `ai`（指向 `aikernel-shell` 的符号链接）
 - `aik-sandbox`（沙箱子智能体二进制）
+- `aik-compat`（compat probe 生产 CLI 面）
+- `aik-gcm`（corpus 包加密面）
 - `occ` / `aistreamd`（出厂在役件；occ TUI 为系统默认交互入口，当前出厂刷新从构建清单取件）
+- **退役（B2）**：`aikernel-shell` 与 `ai` 已退役——不进 `make world`、不进出厂；
+  `shell/` 源码与显式目标保留，供开发/测试做源码级构建
+  （`make ai` / `make aikernel-shell`，非产品入口，不由 `all` / `install` 触发）。
 
 安装（可选）：
 
 ```bash
 sudo make install
 ```
+
+B2 起 `make install` 只安装其它出厂件（沙箱、aistreamd、autocondense），
+不再把 `ai` / `aikernel-shell` 装到 `/usr/local/bin`。
 
 `tools.json`、`tools.openai.json`、`tools-sandbox.json`、`tool_catalog.txt` 在 `user/ai-runtime/` 下以符号链接指向 `user/ai-runtime/executor/` 的生成物。常规检出请保留这些链接。Windows 检出请使用 WSL/Linux 或开启符号链接支持。
 

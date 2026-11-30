@@ -34,9 +34,9 @@ ISO_SCRIPT     ?= packaging/iso/build.sh
 AIK_IME_RIME_LIB ?= $(HOME)/p55-poc/librime/build/lib/librime.a
 
 # ---- world 产物清单（逐件在位核对用；aikctl 是 Python，无构建步）--------
+# B2：$(AI_RUNTIME)/aikernel-shell 与 $(AI_RUNTIME)/ai 已退役，不进 world/出厂；
+# 清单只列产品面产物（共 14 项），shell 源码与显式目标保留供源码级开发构建。
 WORLD_ARTIFACTS := \
-	$(AI_RUNTIME)/aikernel-shell \
-	$(AI_RUNTIME)/ai \
 	$(AI_RUNTIME)/occ/occ \
 	$(SERVICES)/event-stream/aistreamd \
 	$(SERVICES)/event-stream/aik-pqdump \
@@ -63,6 +63,7 @@ help:
 	@echo "AIKernel 顶层入口（在仓根执行；前置条件与故障处理见 BUILD.md）"
 	@echo ""
 	@echo "  make world   构建全部一方用户态件（干净树一条命令；失败即停）"
+	@echo "               B2：aikernel-shell/ai 已退役，不进 world/出厂"
 	@echo "  make test    跑全部测试并给统一汇总（run_all + 六套记忆门禁 + 能力审计）"
 	@echo "  make check   轻量门：树宪章 + 出厂能力审计（不构建）"
 	@echo "  make iso     打版出 ISO（仅打版机 root；前置检查不过即退出非零）"
@@ -75,8 +76,8 @@ help:
 # make world —— 全部一方用户态件，依赖序串行
 #   1) mbedTLS 静态库（user/ai-runtime/Makefile 的 mbedtls 目标，存在即短路）
 #   2) 记忆层静态库：store → space → retrieval → smeconfig → engine
-#   3) agent/ai 主件：aikernel-shell（+ ai 符号链接）、aik-sandbox、
-#      aik-compat、aik-gcm（occ/occ_tui 的 TUI 对象编入 occ 本体）
+#   3) agent/ai 主件：aik-sandbox、aik-compat、aik-gcm
+#      （aikernel-shell/ai 自 B2 起退役：不进 world/出厂，显式目标保留供开发）
 #   4) aistreamd（同目录出 aik-pqdump）
 #   5) occ（含 occ_tui 对象）
 #   6) aipd、smehttp（出 aikd）、tlsgw、autocondense 三件
@@ -91,9 +92,8 @@ world:
 	$(MAKE) -C user/sme/retrieval -j1 all
 	$(MAKE) -C user/sme/config -j1 all
 	$(MAKE) -C user/sme/engine -j1 all
-	@echo "== [world] 3/7 agent/ai 主件（aikernel-shell / aik-sandbox / aik-compat / aik-gcm）=="
-	$(MAKE) -C $(AI_RUNTIME) -j1 aikernel-shell aik-sandbox aik-compat aik-gcm
-	$(MAKE) -C $(AI_RUNTIME) -j1 build-ai-link
+	@echo "== [world] 3/7 agent/ai 主件（aik-sandbox / aik-compat / aik-gcm）=="
+	$(MAKE) -C $(AI_RUNTIME) -j1 aik-sandbox aik-compat aik-gcm
 	@echo "== [world] 4/7 aistreamd（含 ai_inject / pq_dump 测试驱动与 aik-pqdump）=="
 	$(MAKE) -C $(SERVICES)/event-stream -j1 all
 	@echo "== [world] 5/7 occ（occ_tui 对象编入同一二进制）=="
