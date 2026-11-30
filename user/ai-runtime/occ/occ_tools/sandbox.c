@@ -888,6 +888,37 @@ static int sb_console_sentinel(char *out, size_t len, const char *marker,
 	return 1;
 }
 
+/* C1（2026-11-30）：剥除任何含 marker 的行。哨兵行有多种形态（状态
+ * 通道关闭/旧包装器/输出截断），沙箱失败回显的 argv 里也带 shcmd——
+ * 其中含 marker。marker 带每调用随机 zone，正常输出不会撞；首尾无
+ * 换行的片段也整段删，循环到不再出现。返回新长度（就地压缩）。 */
+static size_t sb_scrub_marker(char *buf, size_t len, const char *marker)
+{
+	size_t mlen = strlen(marker);
+
+	if (!buf || mlen == 0)
+		return len;
+	for (;;) {
+		char *hit = memmem(buf, len, marker, mlen);
+		size_t s, e;
+
+		if (!hit)
+			break;
+		s = (size_t)(hit - buf);
+		e = s + mlen;
+		while (s > 0 && buf[s - 1] != '\n')
+			s--;		/* 行首（无换行=缓冲首片段） */
+		while (e < len && buf[e] != '\n')
+			e++;
+		if (e < len)
+			e++;		/* 吞哨兵/回显行尾换行 */
+		memmove(buf + s, buf + e, len - e);
+		len -= e - s;
+		buf[len] = '\0';
+	}
+	return len;
+}
+
 int occ_sandbox_bash_ex(const occ_tool_ctx *ctx, const char *command,
 			const char *workdir_arg, long long timeout_ms,
 			occ_sandbox_exec *res)
@@ -1119,6 +1150,10 @@ int occ_sandbox_bash_ex(const occ_tool_ctx *ctx, const char *command,
 							&sent_cut);
 		if (have_sent)
 			rr.len = sent_cut;	/* 哨兵已从输出剥除 */
+		/* C1：任何残留 marker（非规范哨兵形态/失败回显的 argv 命令
+		 * 串）整行剥除——只动输出字节，不改分类字段。 */
+		if (rr.out)
+			rr.len = sb_scrub_marker(rr.out, rr.len, marker);
 	if (res->rc == 0) {
 		if (rr.spawn_fail) {
 			snprintf(res->err, sizeof(res->err), "%s",
@@ -1195,6 +1230,9 @@ int occ_sandbox_bash_ex(const occ_tool_ctx *ctx, const char *command,
 	res->out_len = rr.len;
 	rr.out = NULL;
 	sb_run_free(&rr);
+
+	/* C2：错误回显（沙箱失败面可能带出 argv/命令串）不得残留 marker */
+	res->err[sb_scrub_marker(res->err, strlen(res->err), marker)] = '\0';
 
 	/* 6) destroy（尽力；失败不改变结果，只进 stderr） */
 	{

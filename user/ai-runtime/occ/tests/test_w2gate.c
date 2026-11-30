@@ -131,12 +131,16 @@ static void cls_case(const char *name, const char *args, const char *want,
 {
 	static char detail[200];
 	occ_tool_ctx c;
+	const char *got;
 
 	memset(&c, 0, sizeof(c));
 	c.workdir = "/tmp";
 	g_last_detail = detail;
-	CK(strcmp(occ_w2_classify(&c, name, args, detail, sizeof(detail)),
-		  want) == 0, tag);
+	got = occ_w2_classify(&c, name, args, detail, sizeof(detail));
+	CK(strcmp(got, want) == 0, tag);
+	if (strcmp(got, want) != 0)
+		printf("  [cls %s] want %s got %s detail=%s\n", tag, want, got,
+		       detail);
 }
 
 /* confirm 桩：记录 detail 供断言 */
@@ -306,6 +310,57 @@ int main(void)
 		 "cls_exfil_xput");
 	cls_case("bash", B_ARGS("curl -s http://127.0.0.1:9/health"), "W1",
 		 "cls_curl_get_ok");
+	/* B1/B2/B3/B4/B5（2026-11-30 补漏）：分段扫描全长度、段首前缀
+	 * （赋值词/包装词）、内层 shell、find/xargs 删除面。负例同批
+	 * 回归（B6）：引号内 rm 字面/普通链/裸 rm/只读 systemctl/chmod
+	 * 644 必须仍 W1。 */
+	cls_case("bash", B_ARGS("stat x && rm -rf y"), "W2",
+		 "cls_b1_seg_rmrf");
+	cls_case("bash", B_ARGS("FOO=1 rm -rf x"), "W2",
+		 "cls_b2_assign_prefix");
+	cls_case("bash", B_ARGS("env A=1 rm -rf x"), "W2",
+		 "cls_b2_env_prefix");
+	cls_case("bash", B_ARGS("nice -n 10 rm -rf x"), "W2",
+		 "cls_b2_nice_arg_prefix");
+	cls_case("bash", B_ARGS("sh -c 'rm -rf x'"), "W2", "cls_b3_sh_c");
+	cls_case("bash", B_ARGS("bash -lc \\\"rm -rf x\\\""), "W2",
+		 "cls_b3_bash_lc");
+	cls_case("bash", B_ARGS("sh -c 'echo hi'"), "W1",
+		 "cls_b3_sh_c_benign");
+	cls_case("bash", B_ARGS("find . -delete"), "W2",
+		 "cls_b4_find_delete");
+	cls_case("bash", B_ARGS("find . -exec rm {} ;"), "W2",
+		 "cls_b4_find_exec_rm");
+	cls_case("bash", B_ARGS("find . -exec /bin/rm -f {} ;"), "W2",
+		 "cls_b4_find_exec_abs_rm");
+	cls_case("bash", B_ARGS("xargs rm -f"), "W2", "cls_b5_xargs_rm");
+	cls_case("bash", B_ARGS("echo \\\"rm -rf x\\\""), "W1",
+		 "cls_b6_echo_quoted_clean");
+	cls_case("bash", B_ARGS("echo a && echo b"), "W1",
+		 "cls_b6_echo_chain_clean");
+	cls_case("bash", B_ARGS("chmod o+w f"), "W2",
+		 "cls_b6_chmod_ow_regress");
+	cls_case("bash", B_ARGS("chmod 644 f"), "W1",
+		 "cls_b6_chmod_644_regress");
+	{
+		/* B1 回归：>1KB 命令的危险尾段（旧 char buf[1024] 截断后
+		 * 第二段整段不可见 → 漏判 W1） */
+		char *pad = malloc(1201);
+		char *args = malloc(1400);
+
+		if (pad && args) {
+			memset(pad, 'A', 1200);
+			pad[1200] = '\0';
+			snprintf(args, 1400,
+				 "{\"command\":\"echo %s ; rm -rf x\"}", pad);
+			cls_case("bash", args, "W2",
+				 "cls_b1_long_cmd_tail_rmrf");
+		} else {
+			CK(0, "cls_b1_long_cmd_tail_rmrf_alloc");
+		}
+		free(pad);
+		free(args);
+	}
 	/* O-17：rm/mv/mkdir 分类（域=执行面 occ_write_target_ok：
 	 * workdir∪/tmp∪/var/ai——/var/ai 域内=W1，域外=W2；mv 两端任一
 	 * 出域即 W2） */

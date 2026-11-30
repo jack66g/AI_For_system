@@ -3461,7 +3461,7 @@ static int tilde_cmd_pwd(struct tui_app *a)
 static int tilde_cmd_cd(struct tui_app *a, const char *arg)
 {
 	char target[4096], cand[4096], real[4096];
-	char cmd[512], line[512], footer[512];
+	char cmd[4200], line[512], footer[512];
 	struct stat st;
 	uint64_t t0, t1;
 	const char *src;
@@ -3483,7 +3483,7 @@ static int tilde_cmd_cd(struct tui_app *a, const char *arg)
 			snprintf(cand, sizeof(cand), "%s/%s", a->cwd, src);
 	}
 	snprintf(target, sizeof(target), "%.300s", src);
-	snprintf(cmd, sizeof(cmd), "cd %.380s", *arg ? arg : "");
+	snprintf(cmd, sizeof(cmd), "cd %s", *arg ? arg : "");
 	t0 = (uint64_t)occ_monotonic_ms();
 	if (!path_ok || !realpath(cand, real) || stat(real, &st) ||
 	    !S_ISDIR(st.st_mode)) {
@@ -3500,6 +3500,20 @@ static int tilde_cmd_cd(struct tui_app *a, const char *arg)
 			 (unsigned long long)(t1 - t0));
 		tilde_block(a, cmd, line, footer);
 		occ_console_audit(cmd, a->cwd, "DENY cd", "cd",
+				  (long long)(t1 - t0));
+		return 0;
+	}
+	/* 沙箱拒绝面（/proc /sys /dev /usr /etc /root /home …）：不作为
+	 * 会话 cwd——否则后续 /~ 命令的 --rw-path 挂不进沙箱，每条都
+	 * 以沙箱失败收场。拒绝不改 a->cwd。 */
+	if (occ_sandbox_cwd_denied(real)) {
+		t1 = (uint64_t)occ_monotonic_ms();
+		snprintf(line, sizeof(line), "%s",
+			 L_("该目录不能作为沙箱工作目录"));
+		snprintf(footer, sizeof(footer),
+			 "[blocked · cwd · cwd=%.200s]", a->cwd);
+		tilde_block(a, cmd, line, footer);
+		occ_console_audit(cmd, a->cwd, "DENY cwd", "cwd",
 				  (long long)(t1 - t0));
 		return 0;
 	}
@@ -3577,18 +3591,52 @@ static void *tilde_shell_worker_main(void *ud)
 	char cmd[8192], cwd[4096];
 	char footer[512], result[48], danger[24], line[640];
 	char ttyname[64];
+	const char *job = a->shell_job_cmd ? a->shell_job_cmd : "";
+	size_t jlen = strlen(job);
 	uint64_t t0, t1;
 	long long dur = 0;
 	int truncated = 0;
 	int exit_code = -1;
 
-	snprintf(cmd, sizeof(cmd), "%s",
-		 a->shell_job_cmd ? a->shell_job_cmd : "");
 	snprintf(cwd, sizeof(cwd), "%s", a->shell_job_cwd);
 	t0 = (uint64_t)occ_monotonic_ms();
 	footer[0] = '\0';
 	result[0] = '\0';
 	danger[0] = '\0';
+
+	/* 执行前长度门（8191；cmd[] 8192 含 NUL）：超限不截断执行——块尾
+	 * blocked too-long，审计 DENY too-long（命令摘要仍按全文哈希）。 */
+	if (jlen >= sizeof(cmd)) {
+		snprintf(line, sizeof(line),
+			 L_("命令过长（上限 %zu 字节），未执行"),
+			 sizeof(cmd) - 1);
+		(void)tui_view_post(a->view, TUI_VIEW_TERM_LINE, line,
+				    strlen(line), NULL, 0);
+		t1 = (uint64_t)occ_monotonic_ms();
+		dur = (long long)(t1 - t0);
+		snprintf(footer, sizeof(footer),
+			 "[blocked · too-long · cwd=%.200s]", cwd);
+		snprintf(result, sizeof(result), "DENY too-long");
+		snprintf(danger, sizeof(danger), "too-long");
+		goto finish;
+	}
+	snprintf(cmd, sizeof(cmd), "%s", job);
+
+	/* 安全门：W2 策略未就绪时不得以 NULL 跳过分类直接执行（零初始化
+	 * tier 数值是 privileged——不把未初始化当放行）。 */
+	if (!g_w2_ready) {
+		snprintf(line, sizeof(line), "%s",
+			 L_("安全策略未就绪，/~ 拒绝执行"));
+		(void)tui_view_post(a->view, TUI_VIEW_TERM_LINE, line,
+				    strlen(line), NULL, 0);
+		t1 = (uint64_t)occ_monotonic_ms();
+		dur = (long long)(t1 - t0);
+		snprintf(footer, sizeof(footer),
+			 "[blocked · w2-not-ready · cwd=%.200s]", cwd);
+		snprintf(result, sizeof(result), "DENY w2-not-ready");
+		snprintf(danger, sizeof(danger), "w2");
+		goto finish;
+	}
 
 	if (tilde_tty_prog(cmd, ttyname, sizeof(ttyname))) {
 		snprintf(line, sizeof(line),
@@ -3611,7 +3659,7 @@ static void *tilde_shell_worker_main(void *ud)
 
 		memset(&ctx, 0, sizeof(ctx));
 		ctx.workdir = cwd;
-		ctx.w2 = g_w2_ready ? &g_w2 : NULL;
+		ctx.w2 = &g_w2;		/* 恒接 W2 门（!ready 已在上面拒绝） */
 		ctx.timeout_ms = 0;		/* 缺省 60s（OCC_TOOL_TIMEOUT_MS 可调） */
 		memset(&r, 0, sizeof(r));
 		(void)occ_console_bash(&ctx, cmd, cwd, 0, &r);
@@ -3697,7 +3745,8 @@ finish:
 		snprintf(result, sizeof(result), "exit=%d", exit_code);
 		snprintf(danger, sizeof(danger), "unknown");
 	}
-	occ_console_audit(cmd, cwd, result, danger, dur);
+	/* 审计按完整原命令哈希（超长被拒时 cmd[] 未拷贝，不能传截断串） */
+	occ_console_audit(job, cwd, result, danger, dur);
 	/* 先落 live=0 再发 END：END 排空后用户提交不撞 busy 微闪 */
 	pthread_mutex_lock(&a->mu);
 	a->shell_live = 0;

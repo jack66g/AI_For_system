@@ -147,6 +147,110 @@ static int wait_new(int fd, char *buf, int cap, int *have, int from,
 	}
 }
 
+/* 在新字节里取 anchor 的最后一次出现，只在其后找 needle。
+ * 背景：TUI 全屏重绘会把前序块 footer/提示按屏幕序原样回放成“新字节”，
+ * 直接搜 needle 会命中旧块（T8b 曾因此在真删除前约 20ms 命中 T5 的
+ * `[exit=0 …]`）。anchor 取本次命令文本（输入回显先于块头/块尾落字节）：
+ * 只认最新锚点之后的 needle，前序块的重绘字节全部排除。
+ * 超时/错误 -1。 */
+static int wait_after_anchor(int fd, char *buf, int cap, int *have, int from,
+			     const char *anchor, const char *needle,
+			     int timeout_ms)
+{
+	struct timespec start, now;
+	const int alen = (int)strlen(anchor);
+
+	if (alen <= 0 || clock_gettime(CLOCK_MONOTONIC, &start) != 0)
+		return -1;
+	for (;;) {
+		const char *p = buf + from;
+		int rem = *have - from;
+		int apos = -1;
+
+		while (rem > 0) {
+			const char *hit = find_bytes(p, rem, anchor);
+
+			if (!hit)
+				break;
+			apos = (int)(hit - buf);
+			p = hit + 1;
+			rem = *have - (int)(p - buf);
+		}
+		if (apos >= 0) {
+			const char *hit = find_bytes(buf + apos + alen,
+						     *have - apos - alen,
+						     needle);
+
+			if (hit)
+				return (int)(hit - buf);
+		}
+		{
+			struct pollfd pfd;
+			long long remain;
+			int slice, r;
+			ssize_t n;
+
+			if (clock_gettime(CLOCK_MONOTONIC, &now) != 0)
+				return -1;
+			remain = timeout_ms -
+				((now.tv_sec - start.tv_sec) * 1000LL +
+				 (now.tv_nsec - start.tv_nsec) / 1000000LL);
+			if (remain <= 0)
+				return -1;
+			slice = remain > 200 ? 200 : (int)remain;
+			pfd.fd = fd;
+			pfd.events = POLLIN;
+			pfd.revents = 0;
+			r = poll(&pfd, 1, slice);
+			if (r == 0)
+				continue;
+			if (r < 0) {
+				if (errno == EINTR)
+					continue;
+				return -1;
+			}
+			n = read(fd, buf + *have, (size_t)(cap - *have));
+			if (n < 0) {
+				if (errno == EINTR || errno == EAGAIN)
+					continue;
+				return -1;
+			}
+			if (n == 0)
+				return -1;
+			*have += (int)n;
+		}
+	}
+}
+
+/* 宿主侧真断言（产品行为）：目录与其内文件都被删掉才算通过。
+ * 删除在确认放行后数毫秒~数十毫秒完成，固定瞬时 access 会把正常时序
+ * 判成失败——带超时轮询到「两者同时不存在」。0=超时（*dir_errno/
+ * *file_errno 保留最后一次 access 的 errno，0=仍存在）。 */
+static int wait_paths_gone(const char *dir, const char *file, int timeout_ms,
+			   int *dir_errno, int *file_errno)
+{
+	int waited = 0;
+
+	for (;;) {
+		int de = 0, fe = 0;
+
+		errno = 0;
+		if (access(dir, F_OK) != 0)
+			de = errno;
+		errno = 0;
+		if (access(file, F_OK) != 0)
+			fe = errno;
+		*dir_errno = de;
+		*file_errno = fe;
+		if (de != 0 && fe != 0)
+			return 1;
+		if (waited >= timeout_ms)
+			return 0;
+		usleep(50 * 1000);
+		waited += 50;
+	}
+}
+
 static int wait_child(pid_t pid)
 {
 	int st = 0, w;
@@ -165,6 +269,20 @@ static void w_or_die(int fd, const char *s)
 {
 	if (write(fd, s, strlen(s)) < 0)
 		printf("FAIL write %s\n", s);
+}
+
+/* 慢写：单次大突发会撞 TUI_INPUT_QMAX(512) 丢键，超长命令用例分块喂 */
+static void w_chunked(int fd, const char *s, size_t n)
+{
+	size_t i;
+
+	for (i = 0; i < n; i += 64) {
+		size_t k = n - i > 64 ? 64 : n - i;
+
+		if (write(fd, s + i, k) < 0)
+			printf("FAIL chunk write\n");
+		usleep(5000);
+	}
 }
 
 /* ---- mock LLM（tests/console/tui/mock_w2_llm.py；python3，127.0.0.1） ---- */
@@ -252,6 +370,74 @@ static int audit_row_has(const char *path, const char *const *needles)
 	return 0;
 }
 
+/* 整个审计文件是否含某段原文（安全断言：命令/路径不得落原文） */
+static int file_has(const char *path, const char *needle)
+{
+	FILE *f = fopen(path, "r");
+	char line[4096];
+	int hit = 0;
+
+	if (!f || !needle)
+		return 0;
+	while (fgets(line, sizeof(line), f)) {
+		if (strstr(line, needle)) {
+			hit = 1;
+			break;
+		}
+	}
+	fclose(f);
+	return hit;
+}
+
+/* 二进制安全全文搜索（会话库/WAL 含 NUL 与页头，fgets+strstr 不可用）；
+ * 文件不存在/读不动=未落盘=通过（WAL 常见不存在）。 */
+static int file_has_blob(const char *path, const char *needle)
+{
+	FILE *f = fopen(path, "rb");
+	char *buf;
+	long sz;
+	int hit = 0;
+
+	if (!f)
+		return 0;
+	if (fseek(f, 0, SEEK_END) != 0) {
+		fclose(f);
+		return 0;
+	}
+	sz = ftell(f);
+	if (sz <= 0 || sz > 64L * 1024 * 1024) {
+		fclose(f);
+		return 0;
+	}
+	buf = malloc((size_t)sz);
+	if (buf) {
+		if (fseek(f, 0, SEEK_SET) == 0 &&
+		    fread(buf, 1, (size_t)sz, f) == (size_t)sz)
+			hit = find_bytes(buf, (int)sz, needle) != NULL;
+		free(buf);
+	}
+	fclose(f);
+	return hit;
+}
+
+/* 审计行轮询：occ_console_audit 是产品落盘证据（cwd/结果逐行）。帧 diff
+ * 的 TUI 只发变化格——与前一条 footer 同形的串可能永不落字节，此时用
+ * 审计行做宿主侧断言（不伪造 PTY 侧证据）。 */
+static int audit_row_wait(const char *path, const char *const *needles,
+			  int timeout_ms)
+{
+	int waited = 0;
+
+	for (;;) {
+		if (audit_row_has(path, needles))
+			return 1;
+		if (waited >= timeout_ms)
+			return 0;
+		usleep(50 * 1000);
+		waited += 50;
+	}
+}
+
 static void audit_dump(const char *path)
 {
 	FILE *f = fopen(path, "r");
@@ -270,9 +456,9 @@ int main(void)
 	static char out[OUT_CAP];
 	int have = 0, pos, mark;
 	char root[96], homep[128], toml[160], polp[160], dbp[160];
-	char occbin[160], reqdir[160], subdir[192], w2dir[192];
-	char marker[256], w2keep[256], auditp[192];
-	char cwdneedle[192], subneedle[256];
+	char occbin[160], reqdir[160], subdir[192], w2dir[192], w2del[192];
+	char marker[256], w2keep[256], w2delkeep[256], auditp[192];
+	char cwdneedle[192];
 	struct pty pt;
 	struct winsize ws = { .ws_row = 24, .ws_col = 100 };
 	pid_t pid, mock;
@@ -298,8 +484,10 @@ int main(void)
 	mkdir(subdir, 0755);
 	snprintf(w2dir, sizeof(w2dir), "%s/w2dir", root);
 	mkdir(w2dir, 0755);
+	snprintf(w2del, sizeof(w2del), "%s/w2del", root);
 	snprintf(marker, sizeof(marker), "%s/marker.txt", subdir);
 	snprintf(w2keep, sizeof(w2keep), "%s/keep.txt", w2dir);
+	snprintf(w2delkeep, sizeof(w2delkeep), "%s/keep.txt", w2del);
 	{
 		FILE *f = fopen(marker, "w");
 
@@ -318,7 +506,6 @@ int main(void)
 	snprintf(occbin, sizeof(occbin), "%s/occ", root);
 	snprintf(auditp, sizeof(auditp), "%s/.aikernel/audit.log", homep);
 	snprintf(cwdneedle, sizeof(cwdneedle), "cwd=%s", root);
-	snprintf(subneedle, sizeof(subneedle), "cwd=%s", subdir);
 	port = 20000 + (int)(getpid() % 20000);
 
 	/* policy 桩全 privileged：W2 面板必定出现（与运行 uid 无关） */
@@ -435,6 +622,17 @@ int main(void)
 	OK(find_bytes(out + mark, have - mark, cwdneedle) != NULL ||
 	   find_bytes(out + mark, have - mark, "cwd=") != NULL,
 	   "t1-footer-cwd");
+	/* A7 会话隔离：/~ 输出只进终端块，不进会话库/模型上下文。扫描隔离
+	 * 会话库及其 WAL 全文（WAL 不存在=通过）——审计侧之外的显式门。 */
+	{
+		char walp[192];
+
+		snprintf(walp, sizeof(walp), "%s-wal", dbp);
+		OK(!file_has_blob(dbp, "TILDE_ECHO_OK"),
+		   "t1-echo-not-in-session-db");
+		OK(!file_has_blob(walp, "TILDE_ECHO_OK"),
+		   "t1-echo-not-in-session-wal");
+	}
 
 	/* ---- T1b 单独 /~：简短帮助（cwd/用法/退出码/示例） ---- */
 	usleep(250000);
@@ -460,8 +658,10 @@ int main(void)
 	pos = wait_new(pt.master, out, OUT_CAP, &have, mark,
 		       "\xe2\x96\x8cshell $ pwd", 10000);
 	OK(pos >= 0, "t2-pwd-header");
-	pos = wait_new(pt.master, out, OUT_CAP, &have, mark,
-		       cwdneedle, 8000);
+	/* cwdneedle 在前序块 footer 里也出现（每次 footer 都带 cwd=）——
+	 * 重绘回放会提前命中；锚定本条 pwd 命令。 */
+	pos = wait_after_anchor(pt.master, out, OUT_CAP, &have, mark,
+				"pwd", cwdneedle, 8000);
 	OK(pos >= 0, "t2-pwd-output-root");
 
 	usleep(250000);
@@ -469,33 +669,66 @@ int main(void)
 	w_or_die(pt.master, "/~cd sub\r");
 	/* 帧 diff 只发变化格：footer 公共前缀可能不重复落字节，取
 	 * 变化段 "/sub "（完整 cwd 由后续 /~pwd 与审计行对账）。 */
-	pos = wait_new(pt.master, out, OUT_CAP, &have, mark,
-		       "/sub ", 8000);
+	pos = wait_after_anchor(pt.master, out, OUT_CAP, &have, mark,
+				"cd sub", "/sub ", 8000);
 	OK(pos >= 0, "t2-cd-footer-cwd-sub");
 	usleep(250000);
 	mark = have;
 	w_or_die(pt.master, "/~pwd\r");
-	pos = wait_new(pt.master, out, OUT_CAP, &have, mark,
-		       subneedle, 8000);
+	/* 断言 pwd 的输出行（裸 cwd 路径）：footer 的 cwd= 段可能与上一条
+	 * footer 同形被帧 diff 吞掉，输出行是独立新行必落字节。 */
+	pos = wait_after_anchor(pt.master, out, OUT_CAP, &have, mark,
+				"pwd", subdir, 8000);
 	OK(pos >= 0, "t2-pwd-after-cd");
 	usleep(250000);
 	mark = have;
 	w_or_die(pt.master, "/~ls\r");
-	pos = wait_new(pt.master, out, OUT_CAP, &have, mark,
-		       "marker.txt", 8000);
+	pos = wait_after_anchor(pt.master, out, OUT_CAP, &have, mark,
+				"\xe2\x96\x8cshell $ ls", "marker.txt", 8000);
 	OK(pos >= 0, "t2-ls-runs-in-sub");
 	usleep(250000);
 	mark = have;
 	w_or_die(pt.master, "/~cd\r");
-	pos = wait_new(pt.master, out, OUT_CAP, &have, mark,
-		       cwdneedle, 8000);
-	OK(pos >= 0, "t2-cd-noarg-initial");
+	/* cd 无输出行，footer 的 cwd= 段与前一条同形时只发变化格（cwd
+	 * 字节永不出现）——回归初始 cwd 的断言改走产品审计行：danger=cd
+	 * + result=exit=0 + cwd=初始。 */
+	{
+		const char *const cdrow[] = {
+			"tool=console-shell", "result=exit=0", "danger=cd",
+			cwdneedle, NULL
+		};
+
+		OK(audit_row_wait(auditp, cdrow, 3000),
+		   "t2-cd-noarg-initial");
+	}
 	usleep(250000);
 	mark = have;
 	w_or_die(pt.master, "/~pwd\r");
-	pos = wait_new(pt.master, out, OUT_CAP, &have, mark,
-		       cwdneedle, 8000);
+	pos = wait_after_anchor(pt.master, out, OUT_CAP, &have, mark,
+				"pwd", root, 8000);
 	OK(pos >= 0, "t2-pwd-back-initial");
+
+	/* ---- T2b /~cd 沙箱拒绝面：/etc 不更新会话 cwd ---- */
+	usleep(250000);
+	mark = have;
+	w_or_die(pt.master, "/~cd /etc\r");
+	pos = wait_after_anchor(pt.master, out, OUT_CAP, &have, mark,
+				"cd /etc",
+				"\xe8\xaf\xa5\xe7\x9b\xae\xe5\xbd\x95\xe4\xb8\x8d"
+				"\xe8\x83\xbd\xe4\xbd\x9c\xe4\xb8\xba\xe6\xb2\x99"
+				"\xe7\xae\xb1\xe5\xb7\xa5\xe4\xbd\x9c\xe7\x9b\xae"
+				"\xe5\xbd\x95", 10000);
+	OK(pos >= 0, "t2b-cd-denied-message");
+	pos = wait_after_anchor(pt.master, out, OUT_CAP, &have, mark,
+				"cd /etc",
+				"blocked \xc2\xb7 cwd \xc2\xb7 cwd=", 8000);
+	OK(pos >= 0, "t2b-cd-denied-footer");
+	usleep(250000);
+	mark = have;
+	w_or_die(pt.master, "/~pwd\r");
+	pos = wait_after_anchor(pt.master, out, OUT_CAP, &have, mark,
+				"pwd", cwdneedle, 8000);
+	OK(pos >= 0, "t2b-cd-denied-keeps-cwd");
 
 	/* ---- T3 命令自身非零：/~false → exit=1（不是“沙箱失败”） ----
 	 * 非 root 经 sudo 组装时状态通道 fd 被关（来源未定），新执行面
@@ -511,13 +744,49 @@ int main(void)
 		      "AIK-CONSOLE-EXIT") == NULL,
 	   "t3-exit-sentinel-not-leaked");
 
-	/* ---- T3b 信号：/~sh -c 'kill -TERM $$' → [signal=15] ---- */
+	/* ---- T3b 信号：/~sh -c 'kill -TERM $$' → [signal=15] ----
+	 * B3 内层 shell 递归分类后段首 `kill` 命中 W2 表：先过确认面板
+	 * （y 执行），再验信号分类——产品执行/分类路径不变。 */
 	usleep(250000);
 	mark = have;
 	w_or_die(pt.master, "/~sh -c 'kill -TERM $$'\r");
 	pos = wait_new(pt.master, out, OUT_CAP, &have, mark,
-		       "signal=15 \xc2\xb7 cwd=", 10000);
+		       "W2 \xe9\xab\x98\xe5\x8d\xb1\xe6\x93\x8d\xe4\xbd"
+		       "\x9c\xe7\xa1\xae\xe8\xae\xa4", 15000);
+	OK(pos >= 0, "t3b-w2-panel-opens");
+	w_or_die(pt.master, "y");
+	pos = wait_after_anchor(pt.master, out, OUT_CAP, &have, mark,
+				"kill -TERM", "signal=15 \xc2\xb7 cwd=",
+				15000);
 	OK(pos >= 0, "t3b-signal-separate");
+
+	/* ---- T3c 超长命令：8192+ 字节不执行，blocked too-long ---- */
+	{
+		char *lc = malloc(9000);
+
+		OK(lc != NULL, "t3c-long-buffer");
+		if (lc) {
+			memcpy(lc, "/~echo ", 7);
+			memset(lc + 7, 'A', 8200);
+			lc[8207] = '\r';
+			lc[8208] = '\0';
+			usleep(250000);
+			mark = have;
+			w_chunked(pt.master, lc, 8208);
+			free(lc);
+		}
+	}
+	/* 8200 字节命令的块头按屏宽折行（"▌shell $ echo " 与 A 串之间
+	 * 有光标定位序列），锚点取折行前的块头前缀。 */
+	pos = wait_after_anchor(pt.master, out, OUT_CAP, &have, mark,
+				"\xe2\x96\x8cshell $ echo",
+				"\xe5\x91\xbd\xe4\xbb\xa4\xe8\xbf\x87\xe9\x95\xbf",
+				15000);
+	OK(pos >= 0, "t3c-too-long-message");
+	pos = wait_after_anchor(pt.master, out, OUT_CAP, &have, mark,
+				"\xe2\x96\x8cshell $ echo",
+				"too-long \xc2\xb7 cwd=", 8000);
+	OK(pos >= 0, "t3c-too-long-footer");
 
 	/* ---- T4a 行帽：300 行 → 200 行 + 已截断 ---- */
 	usleep(250000);
@@ -542,13 +811,16 @@ int main(void)
 	mark = have;
 	w_or_die(pt.master, "/~head -c 70000 /dev/zero | tr '\\0' A\r");
 	pos = wait_new(pt.master, out, OUT_CAP, &have, mark,
-		       "\xe2\x96\x8cshell $", 10000);
+		       "\xe2\x96\x8cshell $ head -c 70000", 10000);
 	OK(pos >= 0, "t4b-header");
-	pos = wait_new(pt.master, out, OUT_CAP, &have, mark,
-		       "\xe5\xb7\xb2\xe6\x88\xaa\xe6\x96\xad", 20000);
+	/* T4a 也发过「已截断」——重绘回放会提前命中，锚定本块块头。 */
+	pos = wait_after_anchor(pt.master, out, OUT_CAP, &have, mark,
+				"\xe2\x96\x8cshell $ head -c 70000",
+				"\xe5\xb7\xb2\xe6\x88\xaa\xe6\x96\xad", 20000);
 	OK(pos >= 0, "t4b-byte-cap-truncated");
-	pos = wait_new(pt.master, out, OUT_CAP, &have, mark,
-		       "AAAAAAAA", 8000);
+	pos = wait_after_anchor(pt.master, out, OUT_CAP, &have, mark,
+				"\xe2\x96\x8cshell $ head -c 70000",
+				"AAAAAAAA", 8000);
 	OK(pos >= 0, "t4b-output-visible");
 	usleep(600000);			/* 大块定稿/END 落定再发下一条 */
 
@@ -596,15 +868,94 @@ int main(void)
 	usleep(250000);
 	mark = have;
 	w_or_die(pt.master, "/~rm -rf w2dir\r");
+	/* 面板是全屏覆盖层（不叠在 chat 之上），此时块头不可见——面板
+	 * 文案不能用 anchor（anchor 在覆盖层关闭后的重绘里才落字节）。 */
 	pos = wait_new(pt.master, out, OUT_CAP, &have, mark,
 		       "W2 \xe9\xab\x98\xe5\x8d\xb1\xe6\x93\x8d\xe4\xbd"
 		       "\x9c\xe7\xa1\xae\xe8\xae\xa4", 15000);
 	OK(pos >= 0, "t8-w2-panel-opens");
 	w_or_die(pt.master, "n");
-	pos = wait_new(pt.master, out, OUT_CAP, &have, mark,
-		       "[blocked \xc2\xb7 W2 ", 15000);
+	/* 通用 footer 串可能由前序块重绘回放——锚定本命令文本。 */
+	pos = wait_after_anchor(pt.master, out, OUT_CAP, &have, mark,
+				"rm -rf w2dir", "[blocked \xc2\xb7 W2 ",
+				15000);
 	OK(pos >= 0, "t8-w2-blocked-footer");
 	OK(access(w2keep, F_OK) == 0, "t8-w2-target-kept");
+
+	/* ---- T8b W2 放行：/~rm -rf w2del → y → 目录被删（门不是只拦不放） ---- */
+	(void)chmod(root, 0777);
+	mkdir(w2del, 0777);
+	(void)chmod(w2del, 0777);
+	{
+		FILE *f = fopen(w2delkeep, "w");
+
+		if (f) {
+			fputs("B1-W2-DEL\n", f);
+			fclose(f);
+		}
+		(void)chmod(w2delkeep, 0666);
+	}
+	usleep(250000);
+	mark = have;
+	w_or_die(pt.master, "/~rm -rf w2del\r");
+	pos = wait_new(pt.master, out, OUT_CAP, &have, mark,
+		       "W2 \xe9\xab\x98\xe5\x8d\xb1\xe6\x93\x8d\xe4\xbd"
+		       "\x9c\xe7\xa1\xae\xe8\xae\xa4", 15000);
+	OK(pos >= 0, "t8b-w2-panel-opens");
+	w_or_die(pt.master, "y");
+	/* `exit=0 · cwd=` 在前序块（T1/T5 等）footer 里都有；全屏重绘把
+	 * 旧 footer 回放成“新字节”，旧版因此比真删除早约 20ms 命中。
+	 * 只认本命令文本之后的 footer。 */
+	pos = wait_after_anchor(pt.master, out, OUT_CAP, &have, mark,
+				"rm -rf w2del", "exit=0 \xc2\xb7 cwd=",
+				15000);
+	OK(pos >= 0, "t8b-w2-allowed-exit0");
+	/* 宿主侧产品断言：删除是确认放行后异步完成的（数十毫秒），
+	 * 必须带超时轮询到「目录与其中文件同时不存在」，不能瞬时判定。 */
+	{
+		int de = 0, fe = 0;
+		int gone = wait_paths_gone(w2del, w2delkeep, 5000, &de, &fe);
+
+		OK(gone, "t8b-w2-y-deletes-target");
+		if (!gone)
+			printf("  [t8b] target still present after 5000ms: "
+			       "dir access errno=%d, file access errno=%d "
+			       "(0=exists)\n", de, fe);
+	}
+
+	/* ---- T8c 链式段扫描：stat … && rm -rf 也必须 W2（n 后不删） ----
+	 * 回归 2026-11-30 审阅漏洞：旧表只看行首 token，第二段 rm -rf 绕过。 */
+	{
+		char w2seg[192], w2segkeep[256];
+		FILE *f;
+
+		snprintf(w2seg, sizeof(w2seg), "%s/w2seg", root);
+		snprintf(w2segkeep, sizeof(w2segkeep), "%s/keep.txt",
+			 w2seg);
+		mkdir(w2seg, 0777);
+		(void)chmod(w2seg, 0777);
+		f = fopen(w2segkeep, "w");
+		if (f) {
+			fputs("B1-W2-SEG\n", f);
+			fclose(f);
+		}
+		(void)chmod(w2segkeep, 0666);
+		usleep(250000);
+		mark = have;
+		w_or_die(pt.master, "/~stat w2seg && rm -rf w2seg\r");
+		pos = wait_new(pt.master, out, OUT_CAP, &have, mark,
+			       "W2 \xe9\xab\x98\xe5\x8d\xb1\xe6\x93\x8d"
+			       "\xe4\xbd\x9c\xe7\xa1\xae\xe8\xae\xa4",
+			       15000);
+		OK(pos >= 0, "t8c-seg-w2-panel-opens");
+		w_or_die(pt.master, "n");
+		/* T8 的 blocked W2 footer 已在屏上——重绘回放会提前命中。 */
+		pos = wait_after_anchor(pt.master, out, OUT_CAP, &have, mark,
+					"stat w2seg && rm -rf w2seg",
+					"[blocked \xc2\xb7 W2 ", 15000);
+		OK(pos >= 0, "t8c-seg-w2-denied");
+		OK(access(w2segkeep, F_OK) == 0, "t8c-seg-target-kept");
+	}
 
 	/* ---- T9 turn 运行中拒绝 /~；Esc 收口后恢复 ---- */
 	usleep(250000);
@@ -614,6 +965,8 @@ int main(void)
 		       "sleep 3", 15000);
 	OK(pos >= 0, "t9-turn-tool-running");
 	w_or_die(pt.master, "/~echo TILDE_WHILE_TURN\r");
+	/* 被拒命令不建块（无块头锚点），且 TUI 关 ECHO/整行一次喂入——
+	 * 输入回显不保证落字节；此提示只在本次拒绝时出现，直接等文案。 */
 	pos = wait_new(pt.master, out, OUT_CAP, &have, mark,
 		       "turn \xe8\xbf\x90\xe8\xa1\x8c\xe4\xb8\xad", 8000);
 	OK(pos >= 0, "t9-reject-while-turn");
@@ -634,15 +987,17 @@ int main(void)
 	pos = wait_new(pt.master, out, OUT_CAP, &have, mark,
 		       "\xe2\x96\x8cshell $ echo AFTER_ESC", 15000);
 	OK(pos >= 0, "t9-after-esc-allowed");
-	pos = wait_new(pt.master, out, OUT_CAP, &have, mark,
-		       "AFTER_ESC", 8000);
+	/* needle 是块头子串：从锚点之后再找才落到输出行 */
+	pos = wait_after_anchor(pt.master, out, OUT_CAP, &have, mark,
+				"echo AFTER_ESC", "AFTER_ESC", 8000);
 	OK(pos >= 0, "t9-after-esc-output");
 
 	/* ---- T10 审计对账 ---- */
 	{
 		static const char *const a1[] = {
 			"tool=console-shell", "result=exit=0",
-			"cwd=", "dur=", "confirm=console", NULL
+			"cmd_sha256=", "cmd_len=", "cwd=",
+			"dur=", "confirm=console", NULL
 		};
 		static const char *const a2[] = {
 			"tool=console-shell", "result=exit=1", NULL
@@ -663,13 +1018,35 @@ int main(void)
 			"tool=bash", "result=CONFIRM=no",
 			"confirm=tui-refused", NULL
 		};
+		static const char *const a6[] = {
+			"tool=console-shell", "result=DENY cwd",
+			"danger=cwd", NULL
+		};
+		static const char *const a7[] = {
+			"tool=console-shell", "result=DENY too-long",
+			"danger=too-long", NULL
+		};
+		static const char *const a8[] = {
+			"tool=bash", "result=CONFIRM=yes",
+			"confirm=tui", NULL
+		};
 
-		OK(audit_row_has(auditp, a1), "t10-audit-exit0-cwd-dur");
+		OK(audit_row_has(auditp, a1), "t10-audit-exit0-digests");
 		OK(audit_row_has(auditp, a2), "t10-audit-nonzero");
 		OK(audit_row_has(auditp, a2b), "t10-audit-signal");
 		OK(audit_row_has(auditp, a3), "t10-audit-tty-deny");
 		OK(audit_row_has(auditp, a4), "t10-audit-w2-deny");
-		OK(audit_row_has(auditp, a5), "t10-audit-w2-gate-row");
+		OK(audit_row_has(auditp, a5), "t10-audit-w2-gate-deny");
+		OK(audit_row_has(auditp, a6), "t10-audit-cwd-deny");
+		OK(audit_row_has(auditp, a7), "t10-audit-too-long-deny");
+		OK(audit_row_has(auditp, a8), "t10-audit-w2-gate-allow");
+		/* 安全断言：审计不得出现命令原文（含 W2 脱敏路径） */
+		OK(!file_has(auditp, "TILDE_ECHO_OK"),
+		   "t10-audit-no-echo-command-text");
+		OK(!file_has(auditp, "rm -rf w2dir"),
+		   "t10-audit-no-w2-command-text");
+		OK(!file_has(auditp, "cd /etc"),
+		   "t10-audit-no-cd-path-text");
 		if (n_fail)
 			audit_dump(auditp);
 	}
@@ -679,6 +1056,7 @@ int main(void)
 	usleep(250000);
 	mark = have;
 	w_or_die(pt.master, "/exit\r");
+	/* 退屏序列全文件只发一次（无回放面）：直接等。 */
 	pos = wait_new(pt.master, out, OUT_CAP, &have, mark,
 		       "\x1b[?1049l", 8000);
 	OK(pos >= 0, "t11-exit-leave");

@@ -3435,22 +3435,421 @@ static int w2_chmod_hit(const char *cmd, char *detail, size_t dcap)
 	return 0;
 }
 
-/* O-9 命令级 W2 表 + O-4 粘贴形态；命中=1（detail 填理由） */
+/* W2 命令表（按 shell 段首 token 查；段分隔见 w2_bash_hit） */
+static const char *const w2_hard_cmds[] = {
+	"mkfs", "fdisk", "sfdisk", "parted", "wipefs", "blockdev",
+	"dd", "reboot", "shutdown", "poweroff", "halt", "init",
+	"telinit", "swapon", "swapoff", "mount", "umount",
+	"kill", "killall", "killall5", "pkill", "iptables", "nft",
+	"chattr", NULL
+};
+static const char *const w2_sc_bad[] = {
+	"stop", "disable", "mask", "kill", "isolate",
+	"emergency", "rescue", NULL
+};
+
+/* B2（2026-11-30）：段首前缀——包装词不改命令语义，但会把真实危险
+ * 命令挤出段首 token（`env A=1 rm -rf x` 旧实现只看 token=env）。
+ * `sudo` 不进表：w2_bash_hit 仍按整串拦（原口径不动）。 */
+static const char *const w2_wrap_cmds[] = {
+	"env", "command", "exec", "nohup", "time", "nice", "ionice",
+	"stdbuf", "doas", NULL
+};
+
+/* 包装词里「选项词 + 独立取值」的选项（nice -n 10 / ionice -c 2 /
+ * stdbuf -o L / env -u NAME / doas -u root …）。不收值的 -i/-p/-v
+ * 不进表（env -i / command -p / command -v），否则会把真命令名当
+ * 取值吃掉（`env -i rm -rf x` 漏判）。 */
+static const struct {
+	const char *wrap;
+	const char *opt;
+} w2_wrap_valopts[] = {
+	{ "env", "-u" }, { "env", "-C" }, { "env", "-S" },
+	{ "env", "--unset" }, { "env", "--chdir" },
+	{ "env", "--split-string" },
+	{ "nice", "-n" }, { "nice", "--adjustment" },
+	{ "ionice", "-c" }, { "ionice", "-n" }, { "ionice", "-p" },
+	{ "ionice", "--class" }, { "ionice", "--classdata" },
+	{ "ionice", "--pid" },
+	{ "stdbuf", "-i" }, { "stdbuf", "-o" }, { "stdbuf", "-e" },
+	{ "stdbuf", "--input" }, { "stdbuf", "--output" },
+	{ "stdbuf", "--error" },
+	{ "doas", "-u" }, { "doas", "-C" },
+	{ "exec", "-a" },
+	{ "time", "-o" }, { "time", "-f" }, { "time", "--output" },
+	{ "time", "--format" },
+	{ NULL, NULL }
+};
+
+/* 词是否等于 word（剥首尾引号/尾随标点、取目录基名——find -exec 与
+ * xargs 的参数常带 {} / 引号 / 绝对路径）。 */
+static int w2_word_eq(const char *s, size_t n, const char *word)
+{
+	size_t b = 0, e = n, wl = strlen(word);
+
+	while (b < e && strchr("'\"`(", s[b]))
+		b++;
+	while (e > b && strchr(";,&|()\"'`", s[e - 1]))
+		e--;
+	{
+		size_t k = e;
+
+		while (k > b && s[k - 1] != '/')
+			k--;
+		b = k;			/* basename 起点 */
+	}
+	return e > b && e - b == wl && !strncmp(s + b, word, wl);
+}
+
+/* 剥段首前缀到真实命令位：循环跳 NAME=value 赋值词与包装词（含其
+ * 选项词/已知选项取值）。返回段内命令位（可能指向 '\0'）。 */
+static char *w2_skip_prefix(char *p)
+{
+	for (;;) {
+		size_t wn = 0, i;
+		int assign = 0;
+
+		while (*p == ' ' || *p == '\t')
+			p++;
+		if (!*p)
+			return p;
+		while (p[wn] && p[wn] != ' ' && p[wn] != '\t')
+			wn++;
+		/* 赋值词：'=' 在首个词内且名字非空（值到空白为止） */
+		for (i = 0; i < wn; i++) {
+			if (p[i] == '=') {
+				assign = i > 0;
+				break;
+			}
+		}
+		if (assign) {
+			p += wn;
+			continue;
+		}
+		for (i = 0; w2_wrap_cmds[i]; i++) {
+			if (strlen(w2_wrap_cmds[i]) == wn &&
+			    !strncmp(p, w2_wrap_cmds[i], wn))
+				break;
+		}
+		if (!w2_wrap_cmds[i])
+			return p;
+		{
+			const char *wrap = p;
+			size_t wl = wn;
+
+			p += wn;
+			for (;;) {	/* 跳包装词的选项词（含独立取值） */
+				size_t on = 0, o;
+				int val = 0;
+
+				while (*p == ' ' || *p == '\t')
+					p++;
+				if (*p != '-')
+					break;
+				while (p[on] && p[on] != ' ' &&
+				       p[on] != '\t')
+					on++;
+				for (o = 0; w2_wrap_valopts[o].wrap; o++) {
+					if (strlen(w2_wrap_valopts[o].wrap) ==
+						wl &&
+					    !strncmp(wrap,
+						     w2_wrap_valopts[o].wrap,
+						     wl) &&
+					    strlen(w2_wrap_valopts[o].opt) ==
+						on &&
+					    !strncmp(p, w2_wrap_valopts[o].opt,
+						     on)) {
+						val = 1;
+						break;
+					}
+				}
+				p += on;
+				if (val) {
+					while (*p == ' ' || *p == '\t')
+						p++;
+					while (*p && *p != ' ' && *p != '\t')
+						p++;
+				}
+			}
+		}
+	}
+}
+
+/* B3：内层 shell 命令提取——shell 词后的前导选项簇里含 c（-c/-lc/
+ * -ec …）时，取第一个非选项词为内层命令；剥成对单/双引号（外层
+ * 分隔符切开时只剩前引号——保守只剥前引号）与单层括号。
+ * 返回 malloc 串；无内层命令 NULL；*oom=分配失败。 */
+static char *w2_shell_inner(const char *rest, int *oom)
+{
+	int has_c = 0;
+
+	*oom = 0;
+	for (;;) {
+		size_t ol = 0;
+
+		while (*rest == ' ' || *rest == '\t')
+			rest++;
+		if (*rest != '-')
+			break;
+		while (rest[ol] && rest[ol] != ' ' && rest[ol] != '\t')
+			ol++;
+		if (ol > 1 && rest[1] != '-') {
+			size_t k;
+
+			for (k = 1; k < ol; k++)
+				if (rest[k] == 'c')
+					has_c = 1;
+		}
+		rest += ol;
+	}
+	if (!has_c)
+		return NULL;
+	while (*rest == ' ' || *rest == '\t')
+		rest++;
+	{
+		size_t il = strlen(rest);
+		const char *ie = rest + il;
+		char *s;
+
+		while (ie > rest && (ie[-1] == ' ' || ie[-1] == '\t'))
+			ie--;
+		il = (size_t)(ie - rest);
+		if (!il)
+			return NULL;
+		s = malloc(il + 1);
+		if (!s) {
+			*oom = 1;
+			return NULL;
+		}
+		memcpy(s, rest, il);
+		s[il] = '\0';
+		{
+			char *t = s;
+			size_t l = strlen(t);
+
+			while (l >= 2 &&
+			       ((t[0] == '\'' && t[l - 1] == '\'') ||
+				(t[0] == '"' && t[l - 1] == '"'))) {
+				t[l - 1] = '\0';
+				t++;
+				l -= 2;
+			}
+			if (l > 0 && (t[0] == '\'' || t[0] == '"'))
+				t++;
+			l = strlen(t);
+			if (l >= 2 && t[0] == '(' && t[l - 1] == ')') {
+				t[l - 1] = '\0';
+				t++;
+			}
+			if (t != s)
+				memmove(s, t, strlen(t) + 1);
+		}
+		return s;
+	}
+}
+
+static int w2_segment_hit(char *p, char *detail, size_t dcap, int depth);
+
+/* 段扫描：按 shell 分隔符逐段分类（内层 shell 复用同函数递归）。 */
+static int w2_segments_hit(char *text, char *detail, size_t dcap, int depth)
+{
+	char *line, *sp;
+
+	for (line = strtok_r(text, ";&|\n", &sp); line;
+	     line = strtok_r(NULL, ";&|\n", &sp)) {
+		if (w2_chmod_hit(line, detail, dcap))
+			return 1;
+		if (w2_segment_hit(line, detail, dcap, depth))
+			return 1;
+	}
+	return 0;
+}
+
+/* 单段（以命令位开头）查现有 hard/rm/systemctl/chown/curl 表 +
+ * find/xargs 删除面；内层 shell 递归分段（depth ≤2）。返回 1=命中。 */
+static int w2_segment_hit(char *p, char *detail, size_t dcap, int depth)
+{
+	char tok[32], tok2[32];
+	size_t n = 0, n2 = 0;
+	size_t i;
+
+	p = w2_skip_prefix(p);		/* B2：赋值词/包装词前缀 */
+	while (*p == ' ' || *p == '\t')
+		p++;
+	while (p[n] && p[n] != ' ' && p[n] != '\t' &&
+	       n < sizeof(tok) - 1)
+		n++;
+	if (!n)
+		return 0;
+	memcpy(tok, p, n);
+	tok[n] = '\0';
+
+	/* B3：内层 shell（`sh -c 'rm -rf x'`）——剥引号后递归分段 */
+	if ((!strcmp(tok, "sh") || !strcmp(tok, "bash") ||
+	     !strcmp(tok, "dash") || !strcmp(tok, "zsh") ||
+	     !strcmp(tok, "ksh")) && depth < 2) {
+		int oom = 0;
+		char *inner = w2_shell_inner(p + n, &oom);
+
+		if (oom) {
+			w2_detail(detail, dcap, "内存不足，保守拦截", NULL);
+			return 1;
+		}
+		if (inner) {
+			int hit = w2_segments_hit(inner, detail, dcap,
+						  depth + 1);
+
+			free(inner);
+			if (hit)
+				return 1;
+		}
+	}
+	for (i = 0; w2_hard_cmds[i]; i++) {
+		if (!strcmp(tok, w2_hard_cmds[i]) ||
+		    !strncmp(tok, "mkfs.", 5)) {
+			w2_detail(detail, dcap, "高危命令：%s（W2 表命中）",
+				  tok);
+			return 1;
+		}
+	}
+	if (!strcmp(tok, "chmod"))
+		return w2_chmod_hit(p, detail, dcap);
+	if (!strcmp(tok, "rm")) {
+		if (strstr(p, " -r") || strstr(p, " -R") ||
+		    strstr(p, "-fr") || strstr(p, "-rf") ||
+		    strstr(p, "--recursive")) {
+			w2_detail(detail, dcap, "递归删除 rm -r/-f", NULL);
+			return 1;
+		}
+		return 0;
+	}
+	if (!strcmp(tok, "systemctl")) {
+		const char *r = p + n;
+
+		while (*r == ' ' || *r == '\t')
+			r++;
+		while (r[n2] && r[n2] != ' ' && r[n2] != '\t' &&
+		       n2 < sizeof(tok2) - 1)
+			n2++;
+		memcpy(tok2, r, n2);
+		tok2[n2] = '\0';
+		for (i = 0; w2_sc_bad[i]; i++)
+			if (!strcmp(tok2, w2_sc_bad[i])) {
+				w2_detail(detail, dcap,
+					  "systemctl %s（服务面写）", tok2);
+				return 1;
+			}
+		return 0;
+	}
+	if (!strcmp(tok, "chown")) {
+		if (strstr(p, " -R") || strstr(p, "--recursive")) {
+			w2_detail(detail, dcap, "chown -R 递归改属", NULL);
+			return 1;
+		}
+		return 0;
+	}
+	if (!strcmp(tok, "curl") || !strcmp(tok, "wget")) {
+		/* S4（S-TRACK §4）：网络外发=数据泄出面——上传/POST
+		 * 旗标一律 W2（-d/--data/-T/--upload-file/-F/--form/
+		 * --post 系列与 -X POST|PUT|PATCH）；落盘 -o/-O 同 W2。 */
+		static const char *egress[] = {
+			" -d", "--data", " -T", "--upload-file",
+			" -F", "--form", "--post", "-X POST",
+			"-X PUT", "-X PATCH", NULL
+		};
+		size_t ei;
+
+		if (strstr(p, " -o ") || strstr(p, " -O")) {
+			w2_detail(detail, dcap, "%s 落盘（-o/-O）", tok);
+			return 1;
+		}
+		for (ei = 0; egress[ei]; ei++) {
+			if (strstr(p, egress[ei])) {
+				w2_detail(detail, dcap,
+					  "%s 网络外发（上传/POST——"
+					  "数据外泄面）", tok);
+				return 1;
+			}
+		}
+		return 0;
+	}
+	/* B4：find 批量删除面 */
+	if (!strcmp(tok, "find")) {
+		const char *q = p;
+
+		while ((q = strstr(q, "-exec")) != NULL) {
+			const char *r = q + 5;
+			char wb[32];
+			size_t wl = 0;
+
+			if (!strncmp(r, "dir", 3))
+				r += 3;		/* -execdir 同管 */
+			while (*r == ' ' || *r == '\t')
+				r++;
+			while (r[wl] && r[wl] != ' ' && r[wl] != '\t' &&
+			       wl < sizeof(wb) - 1) {
+				wb[wl] = r[wl];
+				wl++;
+			}
+			wb[wl] = '\0';
+			if (w2_word_eq(r, wl, "rm") ||
+			    w2_word_eq(r, wl, "rmdir") ||
+			    w2_word_eq(r, wl, "shred")) {
+				w2_detail(detail, dcap,
+					  "find -exec 删除命令（%s）", wb);
+				return 1;
+			}
+			q += 5;
+		}
+		if (strstr(p, "-delete")) {
+			w2_detail(detail, dcap, "find -delete（批量删除）",
+				  NULL);
+			return 1;
+		}
+		return 0;
+	}
+	/* B5：xargs 调删除命令 */
+	if (!strcmp(tok, "xargs")) {
+		const char *r = p + n;
+
+		while (*r) {
+			const char *w;
+			size_t wl = 0;
+
+			while (*r == ' ' || *r == '\t')
+				r++;
+			if (!*r)
+				break;
+			w = r;
+			while (*r && *r != ' ' && *r != '\t')
+				r++;
+			wl = (size_t)(r - w);
+			if (w[0] == '-')
+				continue;	/* 选项词（含取值） */
+			if (w2_word_eq(w, wl, "rm") ||
+			    w2_word_eq(w, wl, "rmdir") ||
+			    w2_word_eq(w, wl, "shred")) {
+				w2_detail(detail, dcap,
+					  "xargs 调删除命令（rm/rmdir/"
+					  "shred）", NULL);
+				return 1;
+			}
+		}
+		return 0;
+	}
+	return 0;
+}
+
+/* O-9 命令级 W2 表 + O-4 粘贴形态；命中=1（detail 填理由）。
+ * 2026-11-30 B1 修复：按 shell 分隔符（&& || ; | & 换行）分段落查
+ * 段首 token——否则 `stat x && rm -rf y` 的第二段完全绕过 W2 表。
+ * 分类全部在段拷贝上做；quotes 内分隔符也会被切（保守方向：多拦）。
+ * 全长度拷贝（旧 char buf[1024] 把 >1KB 命令的危险尾段整段截掉）。 */
 static int w2_bash_hit(const char *cmd, char *detail, size_t dcap)
 {
-	static const char *hard[] = {
-		"mkfs", "fdisk", "sfdisk", "parted", "wipefs", "blockdev",
-		"dd", "reboot", "shutdown", "poweroff", "halt", "init",
-		"telinit", "swapon", "swapoff", "mount", "umount",
-		"kill", "killall", "killall5", "pkill", "iptables", "nft",
-		"chattr", NULL
-	};
-	static const char *sc_bad[] = {
-		"stop", "disable", "mask", "kill", "isolate",
-		"emergency", "rescue", NULL
-	};
-	char buf[1024];
-	char *line, *sp;
+	char *buf;
+	size_t clen = strlen(cmd);
+	int hit;
 
 	if (strchr(cmd, '\n')) {
 		w2_detail(detail, dcap, "多行 shell 命令（疑似粘贴——O-4）",
@@ -3488,96 +3887,15 @@ static int w2_bash_hit(const char *cmd, char *detail, size_t dcap)
 		 * w/+x 两步绕过——detail 由 w2_chmod_hit 填） */
 		return 1;
 	}
-	snprintf(buf, sizeof(buf), "%s", cmd);	/* 逐行首 token 对表 */
-	for (line = strtok_r(buf, "\n", &sp); line;
-	     line = strtok_r(NULL, "\n", &sp)) {
-		char tok[32], tok2[32];
-		char *p = line;
-		size_t n = 0, n2 = 0;
-		size_t i;
-
-		while (*p == ' ' || *p == '\t')
-			p++;
-		while (p[n] && p[n] != ' ' && p[n] != '\t' &&
-		       n < sizeof(tok) - 1)
-			n++;
-		if (!n)
-			continue;
-		memcpy(tok, p, n);
-		tok[n] = '\0';
-		for (i = 0; hard[i]; i++) {
-			if (!strcmp(tok, hard[i]) ||
-			    !strncmp(tok, "mkfs.", 5)) {
-				w2_detail(detail, dcap,
-					  "高危命令：%s（W2 表命中）", tok);
-				return 1;
-			}
-		}
-		if (!strcmp(tok, "rm")) {
-			if (strstr(p, " -r") || strstr(p, " -R") ||
-			    strstr(p, "-fr") || strstr(p, "-rf") ||
-			    strstr(p, "--recursive")) {
-				w2_detail(detail, dcap,
-					  "递归删除 rm -r/-f", NULL);
-				return 1;
-			}
-			continue;
-		}
-		if (!strcmp(tok, "systemctl")) {
-			const char *r = p + n;
-
-			while (*r == ' ' || *r == '\t')
-				r++;
-			while (r[n2] && r[n2] != ' ' && r[n2] != '\t' &&
-			       n2 < sizeof(tok2) - 1)
-				n2++;
-			memcpy(tok2, r, n2);
-			tok2[n2] = '\0';
-			for (i = 0; sc_bad[i]; i++)
-				if (!strcmp(tok2, sc_bad[i])) {
-					w2_detail(detail, dcap,
-						  "systemctl %s（服务面写）",
-						  tok2);
-					return 1;
-				}
-			continue;
-		}
-		if (!strcmp(tok, "chown")) {
-			if (strstr(p, " -R") || strstr(p, "--recursive")) {
-				w2_detail(detail, dcap, "chown -R 递归改属",
-					  NULL);
-				return 1;
-			}
-			continue;
-		}
-		if (!strcmp(tok, "curl") || !strcmp(tok, "wget")) {
-			/* S4（S-TRACK §4）：网络外发=数据泄出面——上传/POST
-			 * 旗标一律 W2（-d/--data/-T/--upload-file/-F/--form/
-			 * --post 系列与 -X POST|PUT|PATCH）；落盘 -o/-O 同 W2。 */
-			static const char *egress[] = {
-				" -d", "--data", " -T", "--upload-file",
-				" -F", "--form", "--post", "-X POST",
-				"-X PUT", "-X PATCH", NULL
-			};
-			size_t ei;
-
-			if (strstr(p, " -o ") || strstr(p, " -O")) {
-				w2_detail(detail, dcap,
-					  "%s 落盘（-o/-O）", tok);
-				return 1;
-			}
-			for (ei = 0; egress[ei]; ei++) {
-				if (strstr(p, egress[ei])) {
-					w2_detail(detail, dcap,
-						  "%s 网络外发（上传/POST——"
-						  "数据外泄面）", tok);
-					return 1;
-				}
-			}
-			continue;
-		}
+	buf = malloc(clen + 1);
+	if (!buf) {
+		w2_detail(detail, dcap, "内存不足，保守拦截", NULL);
+		return 1;
 	}
-	return 0;
+	memcpy(buf, cmd, clen + 1);
+	hit = w2_segments_hit(buf, detail, dcap, 0);
+	free(buf);
+	return hit;
 }
 
 const char *occ_w2_classify(const occ_tool_ctx *ctx, const char *name,
@@ -3937,6 +4255,46 @@ static char *console_args_json(const char *command, const char *workdir)
 	return s;
 }
 
+/* 控制台命令摘要（安全红线：/~ 是人类输入，审计绝不落原文）。
+ * 现成 occ_sha256_hex（本目录小写 hex）；失败用全 0 占位，不回落原文。 */
+static void console_sha256_hex(const char *s, char out[OCC_SHA256_HEX + 1])
+{
+	size_t n = s ? strlen(s) : 0;
+
+	if (occ_sha256_hex(s ? s : "", n, out) != 0) {
+		memset(out, '0', OCC_SHA256_HEX);
+		out[OCC_SHA256_HEX] = '\0';
+	}
+}
+
+/* W2 审计用脱敏 args：command=sha256:<hex>（分类仍用 console_args_json
+ * 的完整命令），workdir 按执行面保留（W2 审计既有字段）。 */
+static char *console_redacted_args_json(const char *command,
+					const char *workdir)
+{
+	aik_json *o;
+	char *s = NULL;
+	char hex[OCC_SHA256_HEX + 1];
+	char cmdv[OCC_SHA256_HEX + 16];
+	size_t n = 0;
+
+	console_sha256_hex(command, hex);
+	snprintf(cmdv, sizeof(cmdv), "sha256:%s", hex);
+	o = aik_json_new_obj();
+	if (!o)
+		return NULL;
+	if (aik_json_obj_set(o, "command",
+			     aik_json_new_str(cmdv)) != 0 ||
+	    (workdir && workdir[0] &&
+	     aik_json_obj_set(o, "workdir",
+			      aik_json_new_str(workdir)) != 0) ||
+	    aik_json_dump(o, &s, &n) != 0) {
+		s = NULL;
+	}
+	aik_json_free(o);
+	return s;
+}
+
 void occ_console_result_free(occ_console_result *r)
 {
 	if (!r)
@@ -3974,23 +4332,41 @@ int occ_console_bash(const occ_tool_ctx *ctx, const char *command,
 			 L_("控制台命令参数组装失败（内存不足）"));
 		return 0;
 	}
+	/* B7（2026-11-30）：W2 门未接入=安全策略缺失，fail-closed 拒绝。
+	 * 旧实现 c.w2==NULL 时静默跳过分类直接执行（嵌入/误配面即成
+	 * 无门后门）；控制台执行面不允许无门降级。 */
+	if (!c.w2) {
+		free(args_json);
+		out->denied = 1;
+		snprintf(out->msg, sizeof(out->msg), "%s",
+			 L_("安全策略未接入（W2 门缺失），/~ 拒绝执行"));
+		return 0;
+	}
 	/* 与 occ_tool_exec 同一道 W2 门：分类→allow_w2/tier/confirm。
 	 * confirm 由 occ.c 接 TUI 面板；本函数运行在 shell worker 线程，
 	 * 等待主线程应答不成环（PL-1 设计约束）。 */
-	if (c.w2 && strcmp(occ_w2_classify(&c, OCC_T_BASH, args_json,
-					   why, sizeof(why)), "W2") == 0) {
+	if (strcmp(occ_w2_classify(&c, OCC_T_BASH, args_json,
+				   why, sizeof(why)), "W2") == 0) {
 		occ_obuf o;
+		char *red;
 
 		memset(&o, 0, sizeof(o));
 		w2_reason_key(c.w2->last_key, sizeof(c.w2->last_key),
 			      OCC_T_BASH, why);
-		if (!w2_gate_decide(&c, OCC_T_BASH, why, args_json, &o)) {
+		/* 审计脱敏：分类用完整 args；W2 审计只落 sha256 命令摘要 +
+		 * workdir（人类命令可能含 token/password）。分配失败传 "{}"
+		 * 也不回落原文。 */
+		red = console_redacted_args_json(command, workdir);
+		if (!w2_gate_decide(&c, OCC_T_BASH, why,
+				    red ? red : "{}", &o)) {
 			out->denied = 1;
 			snprintf(out->msg, sizeof(out->msg), "%.300s",
 				 o.buf[0] ? o.buf : L_("W2 拒绝"));
+			free(red);
 			free(args_json);
 			return 0;
 		}
+		free(red);
 	}
 	free(args_json);
 
@@ -4020,11 +4396,11 @@ void occ_console_audit(const char *command, const char *workdir,
 		       const char *result, const char *danger,
 		       long long dur_ms)
 {
-	char args[W2_AUDIT_MAX];
-	char dur[40];
+	char args[512];
+	char chex[OCC_SHA256_HEX + 1];
+	char cwd_clean[208];
 	enum ai_policy_mode mode = AI_POLICY_MODE_RESTRICTED;
 	uid_t uid;
-	size_t n = 0;
 	int trunc = 0;
 
 	if (!ai_policy_audit_ex)
@@ -4032,22 +4408,16 @@ void occ_console_audit(const char *command, const char *workdir,
 	uid = getuid();
 	if (ai_policy_mode_for_uid)
 		mode = ai_policy_mode_for_uid(uid);
-	/* 摘要口径同 W2 审计：控制字符→空格、整字符截断；命令全文只在
-	 * policy 层 args 上限内（≤255B），不做额外落库。 */
-	args[0] = '\0';
-	n = w2_audit_copy(args, sizeof(args), n, "cmd=", NULL);
-	n = w2_audit_copy(args, sizeof(args), n,
-			  command && command[0] ? command : "-", &trunc);
-	n = w2_audit_copy(args, sizeof(args), n, "; cwd=", NULL);
-	n = w2_audit_copy(args, sizeof(args), n,
-			  workdir && workdir[0] ? workdir : "-", &trunc);
-	snprintf(dur, sizeof(dur), "; dur=%lldms", dur_ms);
-	n = w2_audit_copy(args, sizeof(args), n, dur, &trunc);
-	if (trunc && n + 3 < sizeof(args)) {
-		memcpy(args + n, "\xe2\x80\xa6", 3);
-		n += 3;
-		args[n] = '\0';
-	}
+	/* 安全红线：/~ 是人类输入，命令可能含 token/口令——审计只落
+	 * SHA-256 摘要与长度，绝不落命令原文（内置 pwd/cd 同口径）。
+	 * cwd 按计划 §4.2 保留可读（控制字符→空格、≤200B，运维可对账）；
+	 * W2 审计同由 console_redacted_args_json 脱敏 command。 */
+	console_sha256_hex(command, chex);
+	(void)w2_audit_copy(cwd_clean, 201, 0,
+			    workdir && workdir[0] ? workdir : "-", &trunc);
+	snprintf(args, sizeof(args),
+		 "cmd_sha256=%s; cmd_len=%zu; cwd=%s; dur=%lldms",
+		 chex, command ? strlen(command) : 0, cwd_clean, dur_ms);
 	(void)ai_policy_audit_ex(uid, mode, "console-shell", args,
 				 result ? result : "-", NULL,
 				 danger ? danger : "-", "console");

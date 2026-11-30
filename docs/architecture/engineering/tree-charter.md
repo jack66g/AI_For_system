@@ -96,7 +96,7 @@
 | `.gitattributes` | 1 | 文本归一化（LF）与二进制标记 | 合规 |
 | `README.md` `SECURITY.md` `BUILD.md` | 3 | 总览 / 安全说明 / 构建说明 | 合规（内含环境地址，记在债务基线，ENG-08） |
 | `LICENSE` | 1 | GPL-2.0 | 合规 |
-| `MANIFEST.sha256` | 1 | 顶层哈希清单：2026-11-30 由 `git ls-files` 重新生成，1,893 条逐件校验通过 | 合规（ENG-10 收口） |
+| `MANIFEST.sha256` | 1 | 顶层哈希清单：2026-11-30 由 `git ls-files` 重新生成，1,894 条逐件校验通过 | 合规（ENG-10 收口） |
 | `kernel/` | 482 | 框架 134、overlay 174、补丁 163、linux-agent 6、配置 4、接入脚本 1 | 合规；overlay 与补丁是同一真值的两种表达，再生成一致性门待补 |
 | `user/` | 675 | 运行时 235、桌面 120、服务 118、共享 106、SME 55、控制台 30、输入法 11 | 合规 |
 | `factory/` | 97 | 出厂配置源：etc 40、usr 55、root 1、README 1 | 部分不合规：预编译件与字典 ENG-07；配置多份 ENG-04 |
@@ -154,7 +154,7 @@
 | 5.5 | `tools.json` 族多份且互不一致 | 五个产物族各有 2–3 份实体、内容互不一致：`tools.json`、`tools.openai.json`、`tools-sandbox.json`、`tool_catalog.txt`、`sme-seed*.jsonl`。出厂镜像实装的 `/etc/aikernel/tools.json` 与仓内任何一份都不同 | ENG-04 |
 | 5.6 | 语言表生成器不在仓内 | `user/ai-runtime/occ/occ_core/occ_lang_tab.h` 头注声明由 `gen_lang_tab.py` / `mk_tab_delta.py` / `mk_tab_p2a.py` 生成，三者均未被跟踪 | ENG-04 |
 | 5.7 | 打版机家目录散脚本 | 家目录顶层 `*.sh` / `*.py` 共 103 个 | ENG-13 |
-| 5.8 | 顶层 `MANIFEST.sha256` 失效 | **已收口（2026-11-30）**：按最终树重新生成 1,893 条并逐件通过；`SOURCE-MANIFEST.json` 已退役并移入宿主档案（SHA-256 见归档 `SHA256SUMS`）。对照：`kernel/overlays/MANIFEST.sha256` 172 条全绿 | 已毕 |
+| 5.8 | 顶层 `MANIFEST.sha256` 失效 | **已收口（2026-11-30）**：按最终树重新生成 1,894 条并逐件通过；`SOURCE-MANIFEST.json` 已退役并移入宿主档案（SHA-256 见归档 `SHA256SUMS`）。对照：`kernel/overlays/MANIFEST.sha256` 172 条全绿 | 已毕 |
 | 5.9 | 打版链依赖未入库的构建产物 | `packaging/factory/factory_manifest.py:100-106` 与 `:115-117` 把 `user/ai-runtime/aik-sandbox`、`user/services/event-stream/aik-pqdump` 定为出厂源，二者是 Makefile 产物、未被跟踪；`packaging/factory/refresh.py:312-314,344-345` 直接断言出厂树内这两件。**11-25 ENG-14 定谳：aik-sandbox 是「旧构建 vs 新构建」而非两条配方**——当前源码重编 = 1,111,080B / md5 6ad156b1，与出厂件、旧锚三者同一件；1,111,040B 是 O-8 修复前的陈旧构建。刷新脚本与打 ISO 已改取 Makefile 产物 `user/ai-runtime/aik-sandbox`（`user/ai-runtime/Makefile:342-345`），旧 `sandbox/` 锚退役 | ENG-07、ENG-14 |
 | 5.10 | 版本号多处定义、`build/VERSION` 未成为唯一来源 | 见 1.4 | ENG-04 |
 

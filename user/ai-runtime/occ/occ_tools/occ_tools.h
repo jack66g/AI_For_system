@@ -298,10 +298,13 @@ int occ_console_bash(const occ_tool_ctx *ctx, const char *command,
 void occ_console_result_free(occ_console_result *r);
 
 /* 控制台命令审计（~/.aikernel/audit.log；tool=console-shell）：
- * args 记命令摘要+cwd+耗时（控制字符净化、≤255B），result 记
- * exit=N / timeout / signal=N / DENY w2 / DENY tty / sandbox-fail，
- * danger 记 w2/tty/timeout/signal/phase（来源分类）。写失败不改执行
- * 结果（与 W2 审计同哲学）。 */
+ * 安全红线：/~ 是人类输入，命令可能含 token/口令——args 只记
+ * cmd_sha256=<64hex>、cmd_len、cwd=<净化截断路径 ≤200B>、dur，绝不
+ * 落命令原文（内置 pwd/cd 同口径；cwd 按计划 §4.2 保留可读）。
+ * result 记 exit=N / timeout / signal=N /
+ * DENY w2 / DENY tty / DENY cwd / DENY too-long / sandbox-fail，danger
+ * 记 w2/tty/cwd/too-long/timeout/signal/phase。写失败不改执行结果
+ * （与 W2 审计同哲学；W2 路径的命令也以 sha256 摘要进 args）。 */
 void occ_console_audit(const char *command, const char *workdir,
 		       const char *result, const char *danger,
 		       long long dur_ms);
