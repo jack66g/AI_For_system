@@ -198,9 +198,15 @@ B 原型可显式启用同用户纯文本对话。观察桥继续提供只读数
 | /rename [title] | session.rename；无参打开输入框 | `occ.c:3451–3453` |
 | /tools、/sandbox、/trace、/lease | tools.list、sandbox.status、trace.list、lease.list | `occ.c:3454–3461` |
 | /compact | session.compact，依回包切换至新 sid | `occ.c:3462–3528` |
+| /autocompact [status|on|off] | 用户行为开关（B3/PL-3）：`~/.occ/settings.toml` 0600 原子写 + `settings.audit` 变更审计；只关自动换窗，手动 `/compact` 不受影响；环境总闸 `OCC_AC=off` 优先 | `occ.c:4018–4082` |
+| /memory [status|write on|write off] | 只关新的跨会话写回；检索/注入始终开启（D8：不提供 `/memory off`、不暴露 `OCC_SME=off`）；配额/服务/最近写回在 status 如实展示 | `occ.c:4083–4157` |
+| /plan、/unplan | B2 plan 只读门（会话级、不落盘）：非 R 工具与 `/~` 在 W2 之前硬拒；`/status` 显示 `plan=on|off` | `occ.c:4356–4371` |
+| /config [get <key>] | 只读配置概览（api_key 仅显示是否配置/长度；旧 setter 无消费者已退役） | `occ.c:4475` |
 | /shell [args] | **B2 已退役（2026-11-30）**：交互/单条 shell 逃逸退出产品面，输入按未知命令处理；`/bin/sh` 保留为系统脚本解释器，系统命令改由 `/~` 在沙箱内执行（租约/W2/审计照常） | —（删除前 `occ.c:3529–3554`） |
 | /undo、/redo | session.undo/redo，回放由 history.changed 驱动 | `occ.c:3556–3565` |
 | /help、/exit | 前端本地帮助与注销。注销关闭连接，撤销席位权限 | `tui_view.c:459–509` |
+
+B3 行为开关落盘格式（自有文件，不碰 `model.toml`）：`autocompact = true|false`、`memory_write = true|false`；优先级＝环境总闸（`OCC_AC=off`/`OCC_SME=off`，测试用）＞ 用户设置 ＞ 缺省 on。设置写失败保留旧值与旧文件并明确报错；变更行含 ts/uid/old/new/source/result。
 
 DSK-03 的首个客户端须用现有 pty 和字节差分验证：① 新会话空态与旧轮不归错 sid；② 通告、重试清屏、工具调用配对和退出原因；③ 模型向导探测完成或失败可由 setup.changed 重建，输入与秘密留席位；④ 阻塞屏、确认关闭、取消、重连和两席位不同 UID；⑤ 侧栏分页、任务面板、上下文用量和回放，处理服务重启；⑥ 中文档的候选/提交、Home/End、滚动与缩放仍归呈现端；⑦ 审计失败按原策略可见，管理员不能凭客户端显示获得工具可执行权。
 
