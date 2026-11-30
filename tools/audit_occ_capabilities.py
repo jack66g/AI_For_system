@@ -230,6 +230,13 @@ OCC_TOOLS = [
      "0400 需 root；≤6000B",
      "免确认（审计 confirm=read-tool）",
      "read_tools.c:audit_status；occ_tools.h:OCC_READ_TOOLS"),
+    # recall 不属 15 件 typed 读工具：注册面单列，输出非 aik-read/1。
+    ("recall", "R", "宿主 SME HTTP",
+     "检索结果文本（非 aik-read/1）",
+     "按 query/layer 检索长期记忆；注册条件 OCC_ORCH_TOOLS || OCC_RECALL_TOOL，"
+     "task 不连带；SME 未跑时如实报错",
+     "免确认（审计 confirm=read-tool）",
+     TC + ":275-292,327-338,432-453,576-585,5419"),
 ]
 
 # ---------------------------------------------------------------------------
@@ -1124,6 +1131,23 @@ def _block(src, head):
     return m.group(1) if m else ""
 
 
+def _brace_block(src, idx):
+    """src[idx] 之后第一个 '{' 起、配对花括号的内部文本（不含外层括号）。
+    用于按分支证明注册项位置，不依赖单行缩进/容量守卫的具体写法。"""
+    start = src.find("{", idx)
+    if start < 0:
+        return ""
+    depth = 0
+    for i in range(start, len(src)):
+        if src[i] == "{":
+            depth += 1
+        elif src[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return src[start + 1:i]
+    return ""
+
+
 def source_facts(repo):
     sb = read_text(repo, P_SB)
     tc = read_text(repo, P_TC)
@@ -1224,6 +1248,20 @@ def source_facts(repo):
          and "Environment=OCC_RECALL_TOOL=1" in unit,
          "Environment=OCC_READ_TOOLS=1" in dt1
          and "Environment=OCC_RECALL_TOOL=1" in dt1, dt1 == dt2))
+    # B4 §C.1：A 路实现带容量守卫（if (k < OCC_TOOL_DYN_MAX) def_task_set...），
+    # 不能按单行形态匹配；按花括号块提取证明 task 只在 key&2 分支、recall
+    # 在 key&2 与 key&16 两个分支各一次。task 误进 recall 单列分支时
+    # task_orch_block 为假。
+    m_orb = re.search(r"if \(key & 2\)\s*\{", tc)
+    m_rec = re.search(r"else if \(key & 16\)\s*\{", tc)
+    orch_block = _brace_block(tc, m_orb.start()) if m_orb else ""
+    recall_block = _brace_block(tc, m_rec.start()) if m_rec else ""
+    task_calls = len(re.findall(r"def_task_set\s*\(\s*&", tc))
+    task_gate_ok = (task_calls == 1
+                    and "def_task_set(" in orch_block
+                    and "def_task_set(" not in recall_block
+                    and "def_recall_set(" in orch_block
+                    and "def_recall_set(" in recall_block)
     F("F25", "读工具默认关：OCC_READ_TOOLS/OCC_RECALL_TOOL 只有 getenv 闸、源码无 setenv "
              "默认开；三入口不置 OCC_ORCH_TOOLS；task 仅在 OCC_ORCH_TOOLS 下注册",
       ('getenv("OCC_READ_TOOLS")' in tc or "occ_read_tools_enabled" in tc)
@@ -1236,15 +1274,17 @@ def source_facts(repo):
       and "OCC_ORCH_TOOLS" not in dt2
       and re.search(r"occ_orch_tools_enabled\(\)[^;]{0,240}OCC_T_TASK",
                     tc, re.S) is not None
-      and re.search(r"if \(key & 2\) \{\s*def_task_set\(", tc) is not None,
-      "read旗=%s recall旗=%s setenv=%s orch(console/api/desktop)=%s/%s/%s task闸=%s"
+      and task_gate_ok,
+      "read旗=%s recall旗=%s setenv=%s orch(console/api/desktop)=%s/%s/%s "
+      "task分支=%s task调用数=%d recall双分支=%s"
       % ('getenv("OCC_READ_TOOLS")' in tc or "occ_read_tools_enabled" in tc,
          'getenv("OCC_RECALL_TOOL")' in tc or "occ_recall_tool_enabled" in tc,
          ('setenv("OCC_READ_TOOLS"' in tc + oc
           or 'setenv("OCC_RECALL_TOOL"' in tc + oc),
          "OCC_ORCH_TOOLS" in con, "OCC_ORCH_TOOLS" in unit,
          "OCC_ORCH_TOOLS" in dt1 or "OCC_ORCH_TOOLS" in dt2,
-         re.search(r"if \(key & 2\) \{\s*def_task_set\(", tc) is not None))
+         "def_task_set(" in orch_block, task_calls,
+         "def_recall_set(" in orch_block and "def_recall_set(" in recall_block))
     F("F14", "出厂 policy：root=privileged / wheel=confirmed / default=restricted",
       re.search(r"\[root\]\s*\nmode\s*=\s*privileged", pol) is not None
       and re.search(r"\[wheel\]\s*\nmode\s*=\s*confirmed", pol) is not None

@@ -2,7 +2,7 @@
 
 # AIKernel 架构矩阵：能力 → 检索 → 执行 → 权限 → 追踪
 
-> 状态注记（2026-11-30，B4）：本文 §1–§7 为 W68 历史快照（130 工具/7 域/10 通道；后续增补记为 156 工具/9 域/11 通道），正文数字保留作历史对照，不再代表现行口径。现行注册表为 **237 工具 / 27 通道 / 10 域**（`user/ai-runtime/executor/tools.json`，`tool_count=237`）。出厂 OCC 工具面 **26 件**：基础 9 + `config_write_network` 1 + B4 的 15 件 typed 只读工具 + `recall` 1（`OCC_RECALL_TOOL` 单列，不连带 `task`）；注册表重名可达仍为 **6/237**（`bash/edit/glob/grep/read/write`）。B4 后 root 静态求值：可读对象 86/91、结构化可读 65/91、带类型语义 0/91；逐项数字以 [OCC 能力基线](occ-capability-baseline.md)（B4 阶段 2 重生成）为准。
+> 状态注记（2026-11-30，B4）：本文 §1–§7 为 W68 历史快照（130 工具/7 域/10 通道；后续增补记为 156 工具/9 域/11 通道），正文数字保留作历史对照，不再代表现行口径。现行注册表为 **237 工具 / 27 通道 / 10 域**（`user/ai-runtime/executor/tools.json`，`tool_count=237`）。出厂 OCC 工具面 **26 件**：基础 9 + `config_write_network` 1 + B4 的 15 件 typed 只读工具 + `recall` 1（`OCC_RECALL_TOOL` 单列，不连带 `task`）；注册表重名可达仍为 **6/237**（`bash/edit/glob/grep/read/write`）。B4 后 root 静态求值：可读对象 86/91、结构化可读 65/91、带类型语义 0/91；逐项数字以 [OCC 能力基线](occ-capability-baseline.md)（2026-12-01 重生成）为准。
 
 ### 现行注册表（B4 口径，2026-11-30）
 
