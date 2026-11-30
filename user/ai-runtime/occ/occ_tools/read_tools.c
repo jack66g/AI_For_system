@@ -5519,14 +5519,13 @@ static int rd_policy_status(rd_env *e, rd_args *a, rd_out *r)
 		aik_json *users = aik_json_new_arr();
 		aik_json *unparsed = aik_json_new_arr();
 		aik_json *warnings = aik_json_new_arr();
-		const aik_json *m, *u, *up;
-		size_t i, n;
+		const aik_json *sections, *effective, *up;
+		size_t i, n, nu = 0;
+		int found_modes = 0;
 
 		free(out);
 		if (!root || !modes || !users || !unparsed || !warnings ||
-		    aik_json_typeof(root) != AIK_JSON_OBJ ||
-		    aik_json_typeof(aik_json_get(root, "modes")) !=
-		    AIK_JSON_OBJ) {
+		    aik_json_typeof(root) != AIK_JSON_OBJ) {
 			aik_json_free(root);
 			aik_json_free(modes);
 			aik_json_free(users);
@@ -5535,39 +5534,96 @@ static int rd_policy_status(rd_env *e, rd_args *a, rd_out *r)
 			return rd_err(e, "E_PARSE",
 				      L_("aikctl policy get --json 输出格式无法解析"));
 		}
-		m = aik_json_get(root, "modes");
+		/* 出厂 aikctl schema：modes 来自 sections[] 的 key=mode，
+		 * 用户来自 effective[]；二者缺一即 E_PARSE（不得假成功）。 */
+		sections = aik_json_get(root, "sections");
+		effective = aik_json_get(root, "effective");
+		up = aik_json_get(root, "unparsed");
+		if (aik_json_typeof(sections) != AIK_JSON_ARR ||
+		    aik_json_typeof(effective) != AIK_JSON_ARR ||
+		    (up && aik_json_typeof(up) != AIK_JSON_ARR)) {
+			aik_json_free(root);
+			aik_json_free(modes);
+			aik_json_free(users);
+			aik_json_free(unparsed);
+			aik_json_free(warnings);
+			return rd_err(e, "E_PARSE",
+				      L_("aikctl policy get --json 缺 sections/effective 数组"));
+		}
 		{
 			const char *mk[] = { "root", "wheel", "default", NULL };
 			size_t k;
 
 			for (k = 0; mk[k]; k++)
-				o_str(modes, mk[k],
-				      aik_json_str(aik_json_get(m, mk[k])));
+				o_str(modes, mk[k], "");
 		}
-		u = aik_json_get(root, "users");
-		n = aik_json_count(u);
+		n = aik_json_count(sections);
 		for (i = 0; i < n; i++) {
-			const aik_json *el = aik_json_at(u, i);
-			aik_json *o = aik_json_new_obj();
+			const aik_json *sec = aik_json_at(sections, i);
+			const aik_json *keys, *kv;
+			const char *sn, *kn, *vv;
+			size_t j, kn_n;
 
+			if (aik_json_typeof(sec) != AIK_JSON_OBJ)
+				continue;
+			sn = aik_json_str(aik_json_get(sec, "section"));
+			if (!sn || (strcmp(sn, "root") && strcmp(sn, "wheel") &&
+				    strcmp(sn, "default")))
+				continue;
+			keys = aik_json_get(sec, "keys");
+			if (aik_json_typeof(keys) != AIK_JSON_ARR)
+				continue;
+			kn_n = aik_json_count(keys);
+			for (j = 0; j < kn_n; j++) {
+				kv = aik_json_at(keys, j);
+
+				if (aik_json_typeof(kv) != AIK_JSON_OBJ)
+					continue;
+				kn = aik_json_str(aik_json_get(kv, "key"));
+				if (!kn || strcmp(kn, "mode"))
+					continue;
+				vv = aik_json_str(aik_json_get(kv, "value"));
+				if (vv) {
+					o_str(modes, sn, vv);
+					found_modes++;
+				}
+				break;
+			}
+		}
+		if (!found_modes) {
+			aik_json_free(root);
+			aik_json_free(modes);
+			aik_json_free(users);
+			aik_json_free(unparsed);
+			aik_json_free(warnings);
+			return rd_err(e, "E_PARSE",
+				      L_("aikctl policy get --json 缺 root/wheel/default 档位"));
+		}
+		n = aik_json_count(effective);
+		for (i = 0; i < n && nu < 100; i++) {
+			const aik_json *el = aik_json_at(effective, i);
+			aik_json *o;
+			const char *nm;
+
+			if (aik_json_typeof(el) != AIK_JSON_OBJ)
+				continue;
+			nm = aik_json_str(aik_json_get(el, "name"));
+			if (key && !strncmp(key, "user:", 5) &&
+			    (!nm || strcmp(nm, key + 5)))
+				continue;
+			o = aik_json_new_obj();
 			if (!o)
 				continue;
-			o_str(o, "name",
-			      aik_json_str(aik_json_get(el, "name")));
+			o_str(o, "name", nm);
 			o_str(o, "mode",
 			      aik_json_str(aik_json_get(el, "mode")));
 			o_str(o, "source",
 			      aik_json_str(aik_json_get(el, "source")));
-			if (key && !strncmp(key, "user:", 5) &&
-			    strcmp(aik_json_str(aik_json_get(el, "name")),
-				   key + 5)) {
-				aik_json_free(o);
-				continue;
-			}
 			if (aik_json_arr_push(users, o) != 0)
 				aik_json_free(o);
+			else
+				nu++;
 		}
-		up = aik_json_get(root, "unparsed");
 		n = aik_json_count(up);
 		for (i = 0; i < n; i++) {
 			const aik_json *el = aik_json_at(up, i);

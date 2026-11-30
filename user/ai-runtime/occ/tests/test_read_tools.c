@@ -2183,11 +2183,26 @@ static void test_policy_status(void)
 	char p[512];
 
 	hook_reset();
-	g_out = "{\"modes\":{\"root\":\"privileged\",\"wheel\":\"confirmed\","
-		"\"default\":\"restricted\"},"
-		"\"users\":[{\"name\":\"alice\",\"mode\":\"confirmed\","
-		"\"source\":\"wheel\"}],"
-		"\"unparsed\":[{\"line\":7,\"raw\":\"CANARY-POLICY-RAW\"}]}";
+	g_out = "{\"path\":\"/etc/aikernel/policy.conf\","
+		"\"sections\":["
+		"{\"section\":\"root\",\"kind\":\"known\",\"keys\":["
+		"{\"key\":\"mode\",\"value\":\"privileged\"}]},"
+		"{\"section\":\"wheel\",\"kind\":\"known\",\"keys\":["
+		"{\"key\":\"mode\",\"value\":\"confirmed\"}]},"
+		"{\"section\":\"default\",\"kind\":\"known\",\"keys\":["
+		"{\"key\":\"mode\",\"value\":\"restricted\"}]},"
+		"{\"section\":\"user:alice\",\"kind\":\"known\",\"keys\":["
+		"{\"key\":\"mode\",\"value\":\"confirmed\"}]}],"
+		"\"unparsed\":[{\"line\":7,\"raw\":\"CANARY-POLICY-RAW\"}],"
+		"\"wheel_group\":\"wheel\","
+		"\"effective\":["
+		"{\"name\":\"alice\",\"uid\":1000,\"mode\":\"confirmed\","
+		"\"source\":\"wheel\",\"note\":\"\"},"
+		"{\"name\":\"root\",\"uid\":0,\"mode\":\"privileged\","
+		"\"source\":\"[root]\",\"note\":\"\"},"
+		"{\"name\":\"bob\",\"uid\":1001,\"mode\":\"restricted\","
+		"\"source\":\"default\",\"note\":\"\"}],"
+		"\"note\":\"\"}";
 	audit_reset();
 	j = run_j(OCC_T_POLICY_STATUS, "{\"action\":\"get\"}", 0, &txt, &rc);
 	ck_env("policy", j, OCC_T_POLICY_STATUS);
@@ -2196,6 +2211,12 @@ static void test_policy_status(void)
 	   !strcmp(js(ja(d, "users", 0), "name"), "alice") &&
 	   strstr(js(d, "source"), "/etc/aikernel/policy.conf") &&
 	   strlen(js(d, "sha256")) == 64, "policy-fields");
+	CK(!strcmp(js(jo(d, "modes"), "wheel"), "confirmed") &&
+	   !strcmp(js(jo(d, "modes"), "default"), "restricted") &&
+	   aik_json_count(jo(d, "users")) == 3 &&
+	   !strcmp(js(ja(d, "users", 0), "mode"), "confirmed") &&
+	   !strcmp(js(ja(d, "users", 0), "source"), "wheel"),
+	   "policy-effective-users");
 	CK(!strstr(txt, "CANARY-POLICY-RAW") &&
 	   js(ja(d, "unparsed", 0), "sha256") &&
 	   strlen(js(ja(d, "unparsed", 0), "sha256")) == 64 &&
@@ -2217,7 +2238,7 @@ static void test_policy_status(void)
 	CK(argv_has("policy") && argv_has("get") && argv_has("--json") &&
 	   argv_safe() && argv_forbid_write(), "policy-argv");
 	audit_one("policy", OCC_T_POLICY_STATUS);
-	CK(audit_find("users=1"), "policy-audit-users");
+	CK(audit_find("users=3"), "policy-audit-users");
 	CK(!audit_find("CANARY-POLICY-RAW"), "policy-audit-no-raw");
 	aik_json_free(j);
 	free(txt);
@@ -2232,6 +2253,20 @@ static void test_policy_status(void)
 	CK(rc == 0 && aik_json_count(jo(jo(j, "data"), "modes")) == 1,
 	   "policy-key-mode");
 	aik_json_free(j);
+	j = run_j(OCC_T_POLICY_STATUS, "{\"action\":\"validate\"}", 0, NULL,
+		  &rc);
+	CK(rc == 0 && jb(jo(j, "data"), "valid") == 0,
+	   "policy-validate-false");
+	aik_json_free(j);
+	hook_reset();
+	g_out = "{\"sections\":[{\"section\":\"default\",\"keys\":"
+		"[{\"key\":\"mode\",\"value\":\"restricted\"}]}],"
+		"\"effective\":[]}";
+	j = run_j(OCC_T_POLICY_STATUS, "{\"action\":\"validate\"}", 0, NULL,
+		  &rc);
+	CK(rc == 0 && jb(jo(j, "data"), "valid") == 1,
+	   "policy-validate-true");
+	aik_json_free(j);
 
 	j = run_j(OCC_T_POLICY_STATUS, "{\"key\":\"user:\"}", 0, &txt, &rc);
 	ck_err("policy-key", j, OCC_T_POLICY_STATUS, "E_ARG", txt, NULL);
@@ -2240,6 +2275,28 @@ static void test_policy_status(void)
 	txt = NULL;
 	j = run_j(OCC_T_POLICY_STATUS, "{\"action\":\"bogus\"}", 0, &txt, &rc);
 	ck_err("policy-action", j, OCC_T_POLICY_STATUS, "E_ARG", txt, NULL);
+	aik_json_free(j);
+	free(txt);
+	txt = NULL;
+	hook_reset();
+	g_out = "{\"sections\":[],\"effective\":{}}";
+	j = run_j(OCC_T_POLICY_STATUS, "{}", 0, &txt, &rc);
+	ck_err("policy-effective-not-array", j, OCC_T_POLICY_STATUS,
+	       "E_PARSE", txt, NULL);
+	aik_json_free(j);
+	free(txt);
+	txt = NULL;
+	g_out = "{\"sections\":{},\"effective\":[]}";
+	j = run_j(OCC_T_POLICY_STATUS, "{}", 0, &txt, &rc);
+	ck_err("policy-sections-not-array", j, OCC_T_POLICY_STATUS, "E_PARSE",
+	       txt, NULL);
+	aik_json_free(j);
+	free(txt);
+	txt = NULL;
+	g_out = "{\"sections\":[],\"effective\":[]}";
+	j = run_j(OCC_T_POLICY_STATUS, "{}", 0, &txt, &rc);
+	ck_err("policy-no-modes", j, OCC_T_POLICY_STATUS, "E_PARSE", txt,
+	       NULL);
 	aik_json_free(j);
 	free(txt);
 
