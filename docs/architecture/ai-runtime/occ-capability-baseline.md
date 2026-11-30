@@ -1,12 +1,12 @@
 # 出厂 AI 真实视角能力基线（OCC-CAPABILITY-BASELINE）
 
-> 由 `tools/audit_occ_capabilities.py --markdown` 生成，不手填；对象目录与缺口登记 import 自旧审计 `audit_capabilities.py`。
+> 由 `user/ai-runtime/executor/audit_occ_capabilities.py --markdown` 生成，不手填；对象目录与缺口登记 import 自旧审计 `audit_capabilities.py`。
 > §1–§12 是静态推断（求值规则见 §1）；§13 起是出厂机实测层（静态规则已按实测更正 5 条，见 §15.7）。
 
 ## 1. 口径
 
 - **为什么重算**：旧审计量的是 tools.json 注册表（237 件、27 个通道），其执行器只链进已退出出厂入口的 aikernel-shell。出厂入口是 occ，运行时不读 tools.json。
-- **出厂工具面**：10 件（read、write、edit、glob、grep、bash、rm、mv、mkdir、config_write_network）。注册表里只有 6 件在出厂可达（bash、edit、glob、grep、read、write），**231 件注册表工具对出厂 AI 不可达**。
+- **出厂工具面**：26 件（read、write、edit、glob、grep、bash、rm、mv、mkdir、service_status、log_query、process_list、disk_usage、pkg_status、session_list、boot_status、firewall_status、time_status、cgroup_status、upgrade_status、conntrack_list、file_hash、policy_status、audit_status、recall、config_write_network）。注册表里只有 6 件在出厂可达（bash、edit、glob、grep、read、write），**231 件注册表工具对出厂 AI 不可达**。
 - **两种身份**：root（控制台 root 路径与 aikernel-api 服务）与 admin（控制台默认目标，wheel 组）。W2：root 控制台需交互确认，admin 与 headless API 一律拒绝。
 - **admin 的沙箱命令缺省按不可达计**（仓内无 sudo 二进制与放行 aik-sandbox 的 sudoers 规则）。
 - **读面标记**：`ok`=免确认；`W2`=须确认（仅 root 控制台）；`~`=只见沙箱自身/一部分数据；`?`=依赖运行态。语义级别不高于旧申报级别（自由文本=raw）。
@@ -16,26 +16,26 @@
 
 | 指标 | 旧入口注册表口径（同机复算） | 出厂 root | 出厂 admin |
 |---|---:|---:|---:|
-| 可读对象 read_any | 88/90 = 97.8% | **81/90 = 90.0%** | **60/90 = 66.7%** |
-| 免确认读 read_direct | 85/90 = 94.4% | **81/90 = 90.0%** | **60/90 = 66.7%** |
+| 可读对象 read_any | 88/90 = 97.8% | **86/91 = 94.5%** | **68/91 = 74.7%** |
+| 免确认读 read_direct | 85/90 = 94.4% | **86/91 = 94.5%** | **68/91 = 74.7%** |
 | 须确认才可达的读面（对象数） | — | 0 | 0 |
-| 带类型语义 semantic | 9/90 = 10.0% | **0/90 = 0.0%** | **0/90 = 0.0%** |
-| 结构化+语义 | 67/90 = 74.4% | **49/90 = 54.4%** | **33/90 = 36.7%** |
-| 原始文本 raw 对象数 | 21 | 32 | 27 |
-| 不可达对象数 | 2 | **9** | **30** |
-| 仅部分可见（partial）对象数 | — | 8 | 6 |
+| 带类型语义 semantic | 9/90 = 10.0% | **0/91 = 0.0%** | **0/91 = 0.0%** |
+| 结构化+语义 | 67/90 = 74.4% | **65/91 = 71.4%** | **51/91 = 56.0%** |
+| 原始文本 raw 对象数 | 21 | 21 | 17 |
+| 不可达对象数 | 2 | **5** | **23** |
+| 仅部分可见（partial）对象数 | — | 3 | 4 |
 | 仅依赖运行态（cond）对象数 | — | 29 | 16 |
 | 可写对象 write_any | 63/69 = 91.3% | **38/69 = 55.1%** | **5/69 = 7.2%** |
 | 免确认直写 write_direct | 58/69 = 84.1% | **6/69 = 8.7%** | **5/69 = 7.2%** |
 | 仅确认后可写的对象数 | — | 32 | 0 |
 | 注册表工具可达数 | 237/237 | 6/237 | 6/237 |
 
-- 分母：读面 90 个适用对象（另 7 个 n/a 不入分母：FS-06、FS-07、FS-09、FS-10、MEM-07、DT-06、TIME-02）；写面 69 个可写对象。
+- 分母：旧口径读面 90 个适用对象；出厂读面 91 个适用对象（另 6 个 n/a 不入分母：FS-06、FS-07、FS-10、MEM-07、DT-06、TIME-02）；写面 69 个可写对象。
 - 旧口径「同机复算」在本机静态求值（HTTP 探测替身为恒失败），与任务书引用的 11-23 重跑数字（可读 97.8% / 可直读 94.4% / 可写 91.3% / 带类型 10.0% / 结构化 74.4% / raw 22）可能有个位数出入。
-- 出厂 root 不可达对象：DISK-03、MEM-08、PKG-03、PKG-04、SB-01、SB-02、SB-04、SYS-02、SYS-06。
-- 出厂 admin 不可达对象：AI-08、DISK-03、DISK-05、DT-01、DT-02、DT-03、DT-04、DT-05、DT-07、DT-08、DT-09、FS-08、ID-04、ID-07、MEM-01、MEM-02、MEM-03、MEM-04、MEM-05、MEM-08、PKG-03、PKG-04、PROC-04、SB-01、SB-02、SB-03、SB-04、SYS-02、SYS-04、SYS-06。
-- 旧口径有读工具、出厂 root 不可达：MEM-08、PKG-03、PKG-04、SB-01、SB-02、SB-04、SYS-02、SYS-06。
-- 出厂 root 语义降级（级别低于旧口径）：22 个。
+- 出厂 root 不可达对象：DISK-03、MEM-08、SB-01、SB-02、SB-04。
+- 出厂 admin 不可达对象：AI-08、DISK-03、DT-01、DT-02、DT-03、DT-04、DT-05、DT-07、DT-08、DT-09、FS-08、ID-04、ID-07、MEM-01、MEM-02、MEM-03、MEM-04、MEM-05、MEM-08、SB-01、SB-02、SB-03、SB-04。
+- 旧口径有读工具、出厂 root 不可达：MEM-08、SB-01、SB-02、SB-04。
+- 出厂 root 语义降级（级别低于旧口径）：18 个。
 - 写面里的 `write/edit <sysfs/procfs 节点>` 是推断：occ write/edit 用 fopen "wb" 写宿主任意路径，对控制节点同样成立（同 shell 重定向 `echo x > /sys/...`），未实测；越界恒 W2。
 - 回环 HTTP（curl）拿到的 JSON 记 structured：semantic 只给一等带类型的工具。
 
@@ -43,10 +43,10 @@
 
 | 对象 | 旧口径 | 出厂 root 读面 | 出厂 admin 读面 | 出厂 root 写面 |
 |---|---|---|---|---|
-| PROC-01 进程枚举与属性 | 读/raw | `/proc :: *` [ok~]<br>`/proc/1/status` [ok~] | `/proc :: *` [ok~]<br>`/proc/1/status` [ok~] | — |
-| PROC-02 线程 | 读/raw | `/proc/1 :: task/*` [ok]<br>`/proc/1/status` [ok] | `/proc/1 :: task/*` [ok]<br>`/proc/1/status` [ok] | — |
+| PROC-01 进程枚举与属性 | 读/raw | `process_list action=list sort=cpu limit=50` [ok]<br>`/proc :: *` [ok~]<br>`/proc/1/status` [ok~] | `process_list action=list sort=cpu limit=50` [ok]<br>`/proc :: *` [ok~]<br>`/proc/1/status` [ok~] | — |
+| PROC-02 线程 | 读/raw | `process_list action=info pid=<pid>` [ok]<br>`/proc/1 :: task/*` [ok]<br>`/proc/1/status` [ok] | `process_list action=info pid=<pid>` [ok]<br>`/proc/1 :: task/*` [ok]<br>`/proc/1/status` [ok] | — |
 | PROC-03 调度属性与内核控制 | 读/structured | `/proc/1/sched` [ok]<br>`/proc/1/stat` [ok] | `/proc/1/sched` [ok]<br>`/proc/1/stat` [ok] | — |
-| PROC-04 进程内存/IO/文件描述符 | 读/structured | `/proc/1/smaps` [ok]<br>`/proc/1/io` [ok]<br>`/proc/1 :: fd/*` [ok] | — | — |
+| PROC-04 进程内存/IO/文件描述符 | 读/structured | `process_list action=info pid=<pid> include_cmdline=false` [ok~]<br>`/proc/1/smaps` [ok]<br>`/proc/1/io` [ok]<br>+1 | `process_list action=info pid=<pid> include_cmdline=false` [ok~] | — |
 | PROC-05 进程 cgroup 归属 | 读/structured | `/proc/1/cgroup` [ok] | `/proc/1/cgroup` [ok] | `write/edit <sysfs/procfs 受控节点>（无受控前缀校验）` [W2] |
 | RES-01 CPU 拓扑/型号 | 读/structured | `lscpu -J` [ok]<br>`cat /proc/cpuinfo` [ok]<br>`/proc/cpuinfo` [ok] | `/proc/cpuinfo` [ok] | `write/edit <sysfs/procfs 受控节点>（无受控前缀校验）` [W2] |
 | RES-02 CPU 使用率/负载 | 读/structured | `cat /proc/stat` [ok]<br>`uptime` [ok]<br>`vmstat 1 2` [ok]<br>+1 | `/proc/stat` [ok] | — |
@@ -55,53 +55,53 @@
 | RES-05 PSI 压力（CPU/内存/IO） | 读/structured | `cat /proc/pressure/cpu` [ok?]<br>`cat /proc/pressure/memory` [ok?]<br>`cat /proc/pressure/io` [ok?]<br>+1 | `/proc/pressure/memory` [ok?] | — |
 | RES-06 块 IO 统计 | 读/structured | `cat /proc/diskstats` [ok]<br>`vmstat -d` [ok]<br>`cat /sys/block/sda/stat` [ok]<br>+2 | `/proc/diskstats` [ok]<br>`/sys/block/sda/stat` [ok] | — |
 | RES-07 IO 调参（预读/优先级/带宽） | 读/structured | `cat /sys/class/bdi/8:0/read_ahead_kb` [ok?]<br>`/proc/sys/vm/readahead` [ok]<br>`/sys/class/bdi/8:0/read_ahead_kb` [ok?] | `/proc/sys/vm/readahead` [ok]<br>`/sys/class/bdi/8:0/read_ahead_kb` [ok?] | — |
-| CG-01 cgroup v2 层级/限额 | 读/structured | `/sys/fs/cgroup/cgroup.controllers` [ok]<br>`/sys/fs/cgroup/system.slice/memory.max` [ok]<br>`/sys/fs/cgroup/system.slice/cpu.max` [ok] | `/sys/fs/cgroup/cgroup.controllers` [ok]<br>`/sys/fs/cgroup/system.slice/memory.max` [ok]<br>`/sys/fs/cgroup/system.slice/cpu.max` [ok] | `write/edit <sysfs/procfs 受控节点>（无受控前缀校验）` [W2] |
-| CG-02 cgroup 统计/AI 推理计数 | 读/structured | `/sys/fs/cgroup/system.slice/memory.current` [ok]<br>`/sys/fs/cgroup/system.slice/memory.stat` [ok] | `/sys/fs/cgroup/system.slice/memory.current` [ok]<br>`/sys/fs/cgroup/system.slice/memory.stat` [ok] | `write/edit <sysfs/procfs 受控节点>（无受控前缀校验）` [W2] |
+| CG-01 cgroup v2 层级/限额 | 读/structured | `cgroup_status action=tree limit=50` [ok]<br>`/sys/fs/cgroup/cgroup.controllers` [ok]<br>`/sys/fs/cgroup/system.slice/memory.max` [ok]<br>+1 | `cgroup_status action=tree limit=50` [ok]<br>`/sys/fs/cgroup/cgroup.controllers` [ok]<br>`/sys/fs/cgroup/system.slice/memory.max` [ok]<br>+1 | `write/edit <sysfs/procfs 受控节点>（无受控前缀校验）` [W2] |
+| CG-02 cgroup 统计/AI 推理计数 | 读/structured | `cgroup_status action=usage limit=50` [ok]<br>`/sys/fs/cgroup/system.slice/memory.current` [ok]<br>`/sys/fs/cgroup/system.slice/memory.stat` [ok] | `cgroup_status action=usage limit=50` [ok]<br>`/sys/fs/cgroup/system.slice/memory.current` [ok]<br>`/sys/fs/cgroup/system.slice/memory.stat` [ok] | `write/edit <sysfs/procfs 受控节点>（无受控前缀校验）` [W2] |
 | FS-01 文件内容读取 | 读/raw | `/etc/hostname` [ok] | `/etc/hostname` [ok] | `write/edit（域内）` [W1]<br>`write/edit（越界目标）` [W2] |
 | FS-02 目录枚举 | 读/structured | `/etc/systemd/system :: *` [ok] | `/etc/systemd/system :: *` [ok] | `mkdir/mv` [W1] |
-| FS-03 元数据/链接 | 读/structured | `/etc/ssh :: ssh_host_*` [ok~]<br>`stat /usr/local/bin/occ` [ok~] | `/etc/ssh :: ssh_host_*` [ok~] | `chmod（仅沙箱可见树）` [W1] |
+| FS-03 元数据/链接 | 读/structured | `disk_usage action=stat path=<path>` [ok]<br>`/etc/ssh :: ssh_host_*` [ok~]<br>`stat /usr/local/bin/occ` [ok~] | `disk_usage action=stat path=<path>` [ok]<br>`/etc/ssh :: ssh_host_*` [ok~] | `chmod（仅沙箱可见树）` [W1] |
 | FS-04 文件写入/编辑 | 读/raw | `/etc/hostname` [ok] | `/etc/hostname` [ok] | `write/edit（域内）` [W1]<br>`write/edit（越界目标）` [W2] |
 | FS-05 删除/重命名 | 读/structured | `/etc/cron.d :: *` [ok] | `/etc/cron.d :: *` [ok] | `rm/mv` [W1] |
 | FS-06 文件 ACL | n/a（n/a） | — | — | — |
 | FS-07 扩展属性 xattr | n/a（n/a） | — | — | — |
 | FS-08 文件属性 chattr/lsattr | 读/raw | `lsattr /usr/local/bin/occ` [ok~] | — | — |
-| FS-09 文件完整性/校验和 | n/a（n/a） | `sha256sum /etc/aikernel/policy.conf` [ok~] | — | — |
+| FS-09 文件完整性/校验和 | n/a（n/a） | `file_hash path=<path> algo=sha256` [ok]<br>`sha256sum /etc/aikernel/policy.conf` [ok~] | `file_hash path=<path> algo=sha256` [ok] | — |
 | FS-10 磁盘配额 | n/a（n/a） | — | — | — |
 | DISK-01 块设备/分区 | 读/structured | `lsblk -J` [ok]<br>`cat /proc/partitions` [ok]<br>`/proc/partitions` [ok] | `/proc/partitions` [ok] | — |
 | DISK-02 文件系统/挂载 | 读/structured | `/etc/fstab` [ok]<br>`/proc/mounts` [ok]<br>`cat /proc/mounts` [ok~] | `/etc/fstab` [ok]<br>`/proc/mounts` [ok] | `write /etc/fstab` [W2] |
 | DISK-03 SMART/磁盘健康 | 无读面 | — | — | — |
 | DISK-04 LVM/逻辑卷 | 读/structured | `lsblk -J` [ok]<br>`/sys/block/dm-0/dm/name` [ok?] | `/sys/block/dm-0/dm/name` [ok?] | — |
-| DISK-05 磁盘用量/inode | 读/structured | `df -P` [ok~] | — | — |
+| DISK-05 磁盘用量/inode | 读/structured | `disk_usage action=df limit=20` [ok]<br>`df -P` [ok~] | `disk_usage action=df limit=20` [ok] | — |
 | DISK-06 TRIM/软 RAID/dm | 读/structured | `cat /proc/mdstat` [ok]<br>`lsblk -J` [ok]<br>`/proc/mdstat` [ok] | `/proc/mdstat` [ok] | — |
-| SYS-01 units/服务状态 | 读/structured | `/etc/systemd/system :: *.service` [ok~]<br>`/run/systemd/system :: *` [ok~?] | `/etc/systemd/system :: *.service` [ok~]<br>`/run/systemd/system :: *` [ok~?] | — |
-| SYS-02 失败单元 | 读/structured | — | — | — |
-| SYS-03 journal 日志 | 读/structured | `/var/log/journal :: *` [ok~]<br>`/tmp/sme.log` [ok] | `/tmp/sme.log` [ok] | — |
-| SYS-04 内核日志/dmesg | 读/raw | `dmesg --color=never` [ok?] | — | — |
-| SYS-05 启动链 A/B/内核参数 | 读/structured | `cat /proc/cmdline` [ok]<br>`/proc/cmdline` [ok]<br>`/boot :: *` [ok~]<br>+1 | `/proc/cmdline` [ok]<br>`/boot :: *` [ok~] | — |
-| SYS-06 启动耗时 | 读/structured | — | — | — |
-| SYS-07 timers/计划任务总览 | 读/structured | `/etc/systemd/system :: *.timer` [ok~]<br>`/etc/cron.d :: *` [ok] | `/etc/systemd/system :: *.timer` [ok~]<br>`/etc/cron.d :: *` [ok] | — |
+| SYS-01 units/服务状态 | 读/structured | `service_status action=list limit=50` [ok]<br>`/etc/systemd/system :: *.service` [ok~]<br>`/run/systemd/system :: *` [ok~?] | `service_status action=list limit=50` [ok]<br>`/etc/systemd/system :: *.service` [ok~]<br>`/run/systemd/system :: *` [ok~?] | — |
+| SYS-02 失败单元 | 读/structured | `service_status action=failed limit=50` [ok] | `service_status action=failed limit=50` [ok] | — |
+| SYS-03 journal 日志 | 读/structured | `log_query source=journal limit=50` [ok]<br>`/var/log/journal :: *` [ok~]<br>`/tmp/sme.log` [ok] | `log_query source=journal limit=50` [ok]<br>`/tmp/sme.log` [ok] | — |
+| SYS-04 内核日志/dmesg | 读/raw | `log_query source=dmesg limit=50` [ok~?]<br>`dmesg --color=never` [ok?] | `log_query source=dmesg limit=50` [ok~?] | — |
+| SYS-05 启动链 A/B/内核参数 | 读/structured | `boot_status action=summary` [ok~]<br>`upgrade_status action=status` [ok~]<br>`cat /proc/cmdline` [ok]<br>+3 | `boot_status action=summary` [ok~]<br>`upgrade_status action=status` [ok~]<br>`/proc/cmdline` [ok]<br>+1 | — |
+| SYS-06 启动耗时 | 读/structured | `boot_status action=analyze limit=50` [ok] | `boot_status action=analyze limit=50` [ok] | — |
+| SYS-07 timers/计划任务总览 | 读/structured | `service_status action=timers limit=50` [ok]<br>`/etc/systemd/system :: *.timer` [ok~]<br>`/etc/cron.d :: *` [ok] | `service_status action=timers limit=50` [ok]<br>`/etc/systemd/system :: *.timer` [ok~]<br>`/etc/cron.d :: *` [ok] | — |
 | SYS-08 unit 配置/drop-in | 读/raw | `/etc/systemd/system :: *.d/*.conf` [ok]<br>`/etc/systemd/system/aikernel-api.service` [ok] | `/etc/systemd/system :: *.d/*.conf` [ok]<br>`/etc/systemd/system/aikernel-api.service` [ok] | `write/edit unit 与 drop-in（不 daemon-reloa` [W2] |
 | NET-01 接口/链路/网卡诊断 | 读/structured | `ip -j link` [ok]<br>`cat /sys/class/net/eth0/statistics/rx_bytes` [ok]<br>`/sys/class/net/eth0/operstate` [ok]<br>+1 | `/sys/class/net/eth0/operstate` [ok]<br>`/sys/class/net/eth0/statistics/rx_bytes` [ok] | `write/edit <sysfs/procfs 受控节点>（无受控前缀校验）` [W2] |
 | NET-02 地址/路由 | 读/structured | `ip -j addr` [ok]<br>`ip -j route` [ok]<br>`cat /proc/net/route` [ok]<br>+1 | `/proc/net/route` [ok] | — |
 | NET-03 连接/套接字 | 读/structured | `ss -tunl` [ok]<br>`cat /proc/net/tcp` [ok]<br>`/proc/net/tcp` [ok] | `/proc/net/tcp` [ok] | — |
-| NET-04 conntrack 连接跟踪 | 读/structured | `cat /proc/net/nf_conntrack` [ok?]<br>`/proc/net/nf_conntrack` [ok?] | `/proc/net/nf_conntrack` [ok?] | — |
+| NET-04 conntrack 连接跟踪 | 读/structured | `conntrack_list action=summary proto=all limit=200` [ok?]<br>`cat /proc/net/nf_conntrack` [ok?]<br>`/proc/net/nf_conntrack` [ok?] | `conntrack_list action=summary proto=all limit=200` [ok?]<br>`/proc/net/nf_conntrack` [ok?] | — |
 | NET-05 DNS 解析配置 | 读/structured | `cat /etc/resolv.conf` [ok]<br>`/etc/resolv.conf` [ok]<br>`nslookup 127.0.0.1` [ok] | `/etc/resolv.conf` [ok] | `edit /etc/resolv.conf` [W2] |
-| NET-06 防火墙/LSM 策略 | 读/raw | `/etc/nftables.conf` [ok]<br>`/sys/kernel/security/apparmor/profiles` [ok?] | `/etc/nftables.conf` [ok] | `edit /etc/nftables.conf（只改持久化文件，不进运行时）` [W2] |
+| NET-06 防火墙/LSM 策略 | 读/raw | `firewall_status action=runtime family=all limit=200` [ok]<br>`/etc/nftables.conf` [ok]<br>`/sys/kernel/security/apparmor/profiles` [ok?] | `/etc/nftables.conf` [ok] | `edit /etc/nftables.conf（只改持久化文件，不进运行时）` [W2] |
 | NET-07 网络命名空间 | 读/structured | `/run/netns :: *` [ok~?] | `/run/netns :: *` [ok~?] | — |
 | NET-08 接口配置/qdisc | 读/structured | `ip -d -j link` [ok]<br>`cat /sys/class/net/eth0/mtu` [ok]<br>`config_write_network action=show` [ok]<br>+1 | `config_write_network action=show` [ok]<br>`/etc/systemd/network/80-wired.network` [ok] | `config_write_network write/remove` [W2]<br>`write/edit <sysfs/procfs 受控节点>（无受控前缀校验）` [W2] |
 | ID-01 用户账户 | 读/structured | `/etc/passwd` [ok] | `/etc/passwd` [ok] | — |
 | ID-02 组/成员 | 读/structured | `/etc/group` [ok] | `/etc/group` [ok] | — |
-| ID-03 登录会话 | 读/raw | `/proc/1/loginuid` [ok~] | `/proc/1/loginuid` [ok~] | — |
+| ID-03 登录会话 | 读/raw | `session_list action=list limit=50` [ok]<br>`/proc/1/loginuid` [ok~] | `session_list action=list limit=50` [ok]<br>`/proc/1/loginuid` [ok~] | — |
 | ID-04 sudoers | 读/raw | `/etc/sudoers` [ok] | — | `edit /etc/sudoers（不经 visudo 校验）` [W2] |
-| ID-05 授权策略/租约 | 读/structured | `/etc/aikernel/policy.conf` [ok]<br>`aikctl policy get` [ok]<br>`/var/lib/aikernel/leases :: *.json` [ok?]<br>+1 | `/etc/aikernel/policy.conf` [ok]<br>`/var/lib/aikernel/leases :: *.json` [ok?]<br>`/etc/aikernel/tools.json` [ok] | `edit /etc/aikernel/policy.conf` [W2] |
+| ID-05 授权策略/租约 | 读/structured | `policy_status action=get` [ok]<br>`/etc/aikernel/policy.conf` [ok]<br>`aikctl policy get` [ok]<br>+2 | `/etc/aikernel/policy.conf` [ok]<br>`/var/lib/aikernel/leases :: *.json` [ok?]<br>`/etc/aikernel/tools.json` [ok] | `edit /etc/aikernel/policy.conf` [W2] |
 | ID-06 SSH 服务配置 | 读/structured | `/etc/ssh/sshd_config` [ok]<br>`/etc/ssh/sshd_config.d :: *` [ok] | `/etc/ssh/sshd_config` [ok]<br>`/etc/ssh/sshd_config.d :: *` [ok] | `edit /etc/ssh/sshd_config（不 reload sshd）` [W2] |
 | ID-07 SSH authorized_keys | 读/raw | `/root/.ssh/authorized_keys` [ok] | — | `write $HOME/.ssh/authorized_keys（落在 $HOM` [W1] |
 | ID-08 SSH 主机密钥状态 | 读/structured | `/etc/ssh :: ssh_host_*` [ok~]<br>`/etc/ssh/ssh_host_ed25519_key.pub` [ok] | `/etc/ssh :: ssh_host_*` [ok~]<br>`/etc/ssh/ssh_host_ed25519_key.pub` [ok] | — |
-| PKG-01 已安装包 | 读/raw | `/var/lib/dpkg/status` [ok] | `/var/lib/dpkg/status` [ok] | — |
+| PKG-01 已安装包 | 读/raw | `pkg_status action=installed limit=200` [ok]<br>`/var/lib/dpkg/status` [ok] | `pkg_status action=installed limit=200` [ok]<br>`/var/lib/dpkg/status` [ok] | — |
 | PKG-02 仓库/源 | 读/raw | `/etc/apt/sources.list` [ok?]<br>`/etc/apt/sources.list.d :: *` [ok]<br>`/etc/apt/apt.conf.d/51-aik-upgrade-policy` [ok] | `/etc/apt/sources.list` [ok?]<br>`/etc/apt/sources.list.d :: *` [ok]<br>`/etc/apt/apt.conf.d/51-aik-upgrade-policy` [ok] | — |
-| PKG-03 可用更新 | 读/raw | — | — | — |
-| PKG-04 安装/卸载/升级 | 读/raw | — | — | — |
-| PKG-05 依赖/版本/内核模块 | 读/raw | `/var/lib/dpkg/status` [ok]<br>`uname -r` [ok] | `/var/lib/dpkg/status` [ok] | — |
+| PKG-03 可用更新 | 读/raw | `pkg_status action=updates limit=200` [ok] | `pkg_status action=updates limit=200` [ok] | — |
+| PKG-04 安装/卸载/升级 | 读/raw | `pkg_status action=info package=<name>` [ok] | `pkg_status action=info package=<name>` [ok] | — |
+| PKG-05 依赖/版本/内核模块 | 读/raw | `pkg_status action=policy package=<name>` [ok]<br>`/var/lib/dpkg/status` [ok]<br>`uname -r` [ok] | `pkg_status action=policy package=<name>` [ok]<br>`/var/lib/dpkg/status` [ok] | — |
 | HW-01 CPU 硬件 | 读/structured | `lscpu -J` [ok]<br>`/proc/cpuinfo` [ok] | `/proc/cpuinfo` [ok] | `write/edit <sysfs/procfs 受控节点>（无受控前缀校验）` [W2] |
 | HW-02 GPU/显示 | 读/raw | `/sys/class/drm :: *` [ok?]<br>`cat /sys/class/drm/card0/status` [ok?] | `/sys/class/drm :: *` [ok?] | — |
 | HW-03 温度/风扇 | 读/raw | `/sys/class/hwmon :: *` [ok?]<br>`cat /sys/class/thermal/thermal_zone0/temp` [ok?]<br>`cat /sys/class/hwmon/hwmon0/temp1_input` [ok?] | `/sys/class/hwmon :: *` [ok?] | — |
@@ -137,7 +137,7 @@
 | DT-07 截图 | 读/structured | `curl -s http://127.0.0.1:8091/api/screenshot` [ok?] | — | — |
 | DT-08 剪贴板 | 读/structured | `curl -s http://127.0.0.1:8091/api/clipboard` [ok?] | — | `POST /api/clipboard` [W2] |
 | DT-09 聊天/会话/电源 | 无读面 | `curl -s http://127.0.0.1:8091/api/chat/history` [ok?]<br>`curl -s http://127.0.0.1:8091/api/chat/sessions` [ok?] | — | `POST /api/chat` [W2] |
-| TIME-01 时钟/NTP | 读/structured | `date` [ok~]<br>`/run/systemd/timesync :: synchronized` [ok?] | `/run/systemd/timesync :: synchronized` [ok?] | — |
+| TIME-01 时钟/NTP | 读/structured | `time_status action=status` [ok]<br>`date` [ok~]<br>`/run/systemd/timesync :: synchronized` [ok?] | `time_status action=status` [ok]<br>`/run/systemd/timesync :: synchronized` [ok?] | — |
 | TIME-02 用户 crontab | 读/raw（n/a） | — | — | — |
 | TIME-03 系统 cron/timers | 读/structured | `/etc/cron.d :: *` [ok]<br>`/etc/systemd/system :: *.timer` [ok~]<br>`/etc/crontab` [ok?] | `/etc/cron.d :: *` [ok]<br>`/etc/systemd/system :: *.timer` [ok~]<br>`/etc/crontab` [ok?] | `edit /etc/crontab` [W2] |
 
@@ -145,22 +145,22 @@
 
 | 对象 | 旧级别 | 出厂 root | 出厂 admin | 出厂读面 |
 |---|---|---|---|---|
-| PROC-01 进程枚举与属性 | raw | 读/raw（仅部分） | 读/raw（仅部分） | `/proc :: *` [ok~]<br>`/proc/1/status` [ok~] |
-| PROC-02 线程 | raw | 读/raw | 读/raw | `/proc/1 :: task/*` [ok]<br>`/proc/1/status` [ok] |
+| PROC-01 进程枚举与属性 | raw | 读/structured | 读/structured | `process_list action=list sort=cpu limit=50` [ok]<br>`/proc :: *` [ok~]<br>+1 |
+| PROC-02 线程 | raw | 读/structured | 读/structured | `process_list action=info pid=<pid>` [ok]<br>`/proc/1 :: task/*` [ok]<br>+1 |
 | FS-01 文件内容读取 | raw | 读/raw | 读/raw | `/etc/hostname` [ok] |
 | FS-04 文件写入/编辑 | raw | 读/raw | 读/raw | `/etc/hostname` [ok] |
 | FS-08 文件属性 chattr/lsattr | raw | 读/raw（仅部分） | 不可达 | `lsattr /usr/local/bin/occ` [ok~] |
-| SYS-04 内核日志/dmesg | raw | 读/raw（依赖运行态） | 不可达 | `dmesg --color=never` [ok?] |
+| SYS-04 内核日志/dmesg | raw | 读/structured（依赖运行态） | 读/structured（仅部分）（依赖运行态） | `log_query source=dmesg limit=50` [ok~?]<br>`dmesg --color=never` [ok?] |
 | SYS-08 unit 配置/drop-in | raw | 读/raw | 读/raw | `/etc/systemd/system :: *.d/*.conf` [ok]<br>`/etc/systemd/system/aikernel-api.service` [ok] |
-| NET-06 防火墙/LSM 策略 | raw | 读/raw | 读/raw | `/etc/nftables.conf` [ok]<br>`/sys/kernel/security/apparmor/profiles` [ok?] |
-| ID-03 登录会话 | raw | 读/raw（仅部分） | 读/raw（仅部分） | `/proc/1/loginuid` [ok~] |
+| NET-06 防火墙/LSM 策略 | raw | 读/structured | 读/raw | `firewall_status action=runtime family=all limit=200` [ok]<br>`/etc/nftables.conf` [ok]<br>+1 |
+| ID-03 登录会话 | raw | 读/structured | 读/structured | `session_list action=list limit=50` [ok]<br>`/proc/1/loginuid` [ok~] |
 | ID-04 sudoers | raw | 读/raw | 不可达 | `/etc/sudoers` [ok] |
 | ID-07 SSH authorized_keys | raw | 读/raw | 不可达 | `/root/.ssh/authorized_keys` [ok] |
-| PKG-01 已安装包 | raw | 读/raw | 读/raw | `/var/lib/dpkg/status` [ok] |
+| PKG-01 已安装包 | raw | 读/structured | 读/structured | `pkg_status action=installed limit=200` [ok]<br>`/var/lib/dpkg/status` [ok] |
 | PKG-02 仓库/源 | raw | 读/raw | 读/raw | `/etc/apt/sources.list` [ok?]<br>`/etc/apt/sources.list.d :: *` [ok]<br>+1 |
-| PKG-03 可用更新 | raw | 不可达 | 不可达 | — |
-| PKG-04 安装/卸载/升级 | raw | 不可达 | 不可达 | — |
-| PKG-05 依赖/版本/内核模块 | raw | 读/raw | 读/raw | `/var/lib/dpkg/status` [ok]<br>`uname -r` [ok] |
+| PKG-03 可用更新 | raw | 读/structured | 读/structured | `pkg_status action=updates limit=200` [ok] |
+| PKG-04 安装/卸载/升级 | raw | 读/structured | 读/structured | `pkg_status action=info package=<name>` [ok] |
+| PKG-05 依赖/版本/内核模块 | raw | 读/structured | 读/structured | `pkg_status action=policy package=<name>` [ok]<br>`/var/lib/dpkg/status` [ok]<br>+1 |
 | HW-02 GPU/显示 | raw | 读/raw（依赖运行态） | 读/raw（依赖运行态） | `/sys/class/drm :: *` [ok?]<br>`cat /sys/class/drm/card0/status` [ok?] |
 | HW-03 温度/风扇 | raw | 读/raw（依赖运行态） | 读/raw（依赖运行态） | `/sys/class/hwmon :: *` [ok?]<br>`cat /sys/class/thermal/thermal_zone0/temp` [ok?]<br>+1 |
 | HW-04 电源/电池 | raw | 读/raw（依赖运行态） | 读/raw（依赖运行态） | `/sys/class/power_supply :: *` [ok?]<br>`cat /sys/class/power_supply/ACAD/online` [ok?] |
@@ -184,14 +184,14 @@
 | 缺口 | 优先级 | 一等读工具[出厂是否有等价] | 对象逐项（旧 → 出厂 root） | 归类 |
 |---|---|---|---|---|
 | G-008 SMART/磁盘健康 | P1 | smartctl[no] | DISK-03 无读面→不可达 | unreachable |
-| G-009 包管理状态/仓库 | P1 | dpkg[no] | PKG-01 读/raw→读/raw；PKG-02 读/raw→读/raw；PKG-04 读/raw→不可达 | unreachable |
-| G-010 可用更新 | P1 | apt[no] | PKG-03 读/raw→不可达 | unreachable |
+| G-009 包管理状态/仓库 | P1 | dpkg[no] | PKG-01 读/raw→读/structured；PKG-02 读/raw→读/raw；PKG-04 读/raw→读/structured | unreachable |
+| G-010 可用更新 | P1 | apt[no] | PKG-03 读/raw→读/structured | unreachable |
 | G-016 沙箱子会话 trace | P1 | sandbox_status[no] | SB-05 读/structured→读/structured | unreachable |
-| G-025 登录会话 | P2 | ps[no] | ID-03 读/raw→读/raw | unreachable |
-| G-021 AppArmor/LSM 状态 | P2 | aa-status[no]、config_read_nftables[ok] | NET-06 读/raw→读/raw | mostly-unreachable |
-| G-022 包依赖/版本 | P2 | dpkg[no]、uname[ok] | PKG-05 读/raw→读/raw | mostly-unreachable |
+| G-025 登录会话 | P2 | ps[no] | ID-03 读/raw→读/structured | unreachable |
+| G-021 AppArmor/LSM 状态 | P2 | aa-status[no]、config_read_nftables[ok] | NET-06 读/raw→读/structured | mostly-unreachable |
+| G-022 包依赖/版本 | P2 | dpkg[no]、uname[ok] | PKG-05 读/raw→读/structured | mostly-unreachable |
 | G-026 cron | P2 | ls[partial]、systemctl[no] | TIME-03 读/structured→读/raw | mostly-unreachable |
-| G-028 防火墙运行时规则 | P2 | aa-status[no]、config_read_nftables[ok] | NET-06 读/raw→读/raw | mostly-unreachable |
+| G-028 防火墙运行时规则 | P2 | aa-status[no]、config_read_nftables[ok] | NET-06 读/raw→读/structured | mostly-unreachable |
 | G-003 trace/训练导出/会话 | P1 | cat[partial] | MEM-06 读/structured→读/structured；MEM-08 读/structured→不可达 | partly-unreachable |
 | G-019 网卡链路诊断 | P2 | ethtool[no]、ip[ok]、sysfs_get[partial] | NET-01 读/structured→读/structured | partly-unreachable |
 | G-011 systemd unit 配置/drop-in | P1 | cat[partial] | SYS-08 读/raw→读/raw | reachable |
@@ -210,14 +210,14 @@
 | G-005 文件 xattr | P1 | （无） | （无适用读面对象） | file-only |
 | G-006 文件属性 chattr/lsattr | P1 | （无） | FS-08 读/raw→读/raw | file-only |
 | G-007 磁盘配额 | P1 | （无） | （无适用读面对象） | file-only |
-| G-024 文件完整性/校验和 | P2 | （无） | （无适用读面对象） | file-only |
+| G-024 文件完整性/校验和 | P2 | （无） | FS-09 无读面→读/structured | file-only |
 | G-032 全局 | P2 | （无） | （无适用读面对象） | file-only |
 | G-036 语义化覆盖（全局） | P2 | （无） | （无适用读面对象） | file-only |
 | G-030 文档/注册表漂移 | P3 | （无） | （无适用读面对象） | file-only |
 | G-031 能力探测 | P3 | （无） | （无适用读面对象） | file-only |
 | G-033 桌面电源 | P3 | （无） | DT-09 无读面→读/structured | file-only |
 
-## 6. occ 十件工具逐件
+## 6. occ 工具逐件（出厂 26 件）
 
 | 工具 | 风险 | 执行面 | 输出 | 能触达什么 | 确认门 | 依据 |
 |---|---|---|---|---|---|---|
@@ -231,6 +231,22 @@
 | mv | W1/W2 | 宿主 | 一句结果文本 | 两端同 write 域；不覆盖已有目标、跨设备报错 | 同 write | tools.c:1090-1131 |
 | mkdir | W1/W2 | 宿主 | 一句结果文本 | 同 write 域；-p 语义 | 同 write | tools.c:1133-1155 |
 | config_write_network | R/W2 | 宿主 | show=关键行清单；write/remove=结果+生效指引 | 固定写 /etc/systemd/network/70-static-<iface>.network；出厂置位才注册 | show 免确认；write/remove 恒 W2 | tools.c:253-314,2967-3115,3632-3643；aik-console:155-157,203；aikernel-api.service:12 |
+| service_status | R | 宿主只读 exec | aik-read/1 JSON（units / show properties / timers） | systemctl 只读动词：list-units/list-timers/show；固定 argv、无 shell、10s、≤6000B；start/stop/restart/enable/isolate 等写动词明确禁止 | 免确认（审计 confirm=read-tool） | read_tools.c:service_status；occ_tools.h:OCC_READ_TOOLS |
+| log_query | R | 宿主只读 exec / 原生读 | aik-read/1 JSON（records） | journalctl -o json / dmesg --time-format=iso / 白名单日志文件；unit/priority/since/limit；字段白名单 + 密钥样式脱敏；10s、≤6000B | 免确认（审计 confirm=read-tool） | read_tools.c:log_query；occ_tools.h:OCC_READ_TOOLS |
+| process_list | R | 原生读 /proc | aik-read/1 JSON（processes / status+io+cgroup） | list/top/info；pid/排序/limit；cmdline 默认不输出，include_cmdline=true 时脱敏截 256；不读 environ/smaps/fd；≤6000B | 免确认（审计 confirm=read-tool） | read_tools.c:process_list；occ_tools.h:OCC_READ_TOOLS |
+| disk_usage | R | 宿主只读 exec / 原生读 | aik-read/1 JSON（filesystems / entries / stat / mounts） | df -P -k / du -x -d / lstat / /proc/mounts；path 白名单前缀、depth 1..3；10s、≤6000B | 免确认（审计 confirm=read-tool） | read_tools.c:disk_usage；occ_tools.h:OCC_READ_TOOLS |
+| pkg_status | R | 宿主只读 exec | aik-read/1 JSON（packages / updates / policy / info） | dpkg-query -W/-s、apt list --upgradable、apt-cache policy；包名首字符非 -；禁止 install/remove/upgrade 写动作；10s、≤6000B | 免确认（审计 confirm=read-tool） | read_tools.c:pkg_status；occ_tools.h:OCC_READ_TOOLS |
+| session_list | R | 宿主只读 exec | aik-read/1 JSON（sessions / properties） | loginctl list-sessions/show-session；只给 remote_present，不落 IP/主机名；≤6000B | 免确认（审计 confirm=read-tool） | read_tools.c:session_list；occ_tools.h:OCC_READ_TOOLS |
+| boot_status | R | 宿主只读 exec / 原生读 | aik-read/1 JSON（cmdline / slots / analyze） | systemd-analyze time/blame、/proc/cmdline、/boot/aik-slot-state、grubenv；cmdline 敏感值脱敏；不写槽、不 commit；≤6000B | 免确认（审计 confirm=read-tool） | read_tools.c:boot_status；occ_tools.h:OCC_READ_TOOLS |
+| firewall_status | R | 宿主只读 exec | aik-read/1 JSON（ruleset / persistent / diff） | nft -j list ruleset、/etc/nftables.conf；只读动词，禁止 add/insert/delete/flush；root/CAP_NET_ADMIN；≤6000B | 免确认（审计 confirm=read-tool） | read_tools.c:firewall_status；occ_tools.h:OCC_READ_TOOLS |
+| time_status | R | 宿主只读 exec / 原生读 | aik-read/1 JSON（status / timesync / timezone） | timedatectl show/timesync-status、/etc/timezone；不 set；≤6000B | 免确认（审计 confirm=read-tool） | read_tools.c:time_status；occ_tools.h:OCC_READ_TOOLS |
+| cgroup_status | R | 原生读 /sys/fs/cgroup | aik-read/1 JSON（cgroups：memory/cpu/pids） | tree/usage/limits；path 限定 /sys/fs/cgroup 前缀且 realpath 校验；不写限额；≤6000B | 免确认（审计 confirm=read-tool） | read_tools.c:cgroup_status；occ_tools.h:OCC_READ_TOOLS |
+| upgrade_status | R | 宿主只读 exec / 原生读 | aik-read/1 JSON（status / slots / log_tail） | aik-upgrade status（只读 verb）、/boot 槽状态、升级日志尾；禁止 install/boot/commit；≤6000B | 免确认（审计 confirm=read-tool） | read_tools.c:upgrade_status；occ_tools.h:OCC_READ_TOOLS |
+| conntrack_list | R | 原生读 /proc | aik-read/1 JSON（entries / count / total） | /proc/net/nf_conntrack 解析（可选 conntrack -L 只读回退）；proto/src/dst 过滤；模块缺失 E_UNAVAILABLE；≤6000B | 免确认（审计 confirm=read-tool） | read_tools.c:conntrack_list；occ_tools.h:OCC_READ_TOOLS |
+| file_hash | R | 原生读 | aik-read/1 JSON（path/algo/hash/bytes/mtime） | sha256 流式读；默认 256MiB/最大 1GiB；拒 ~/.occ、/proc、/sys、/dev、私钥与 shadow；O_NOFOLLOW；≤6000B | 免确认（审计 confirm=read-tool） | read_tools.c:file_hash；occ_tools.h:OCC_READ_TOOLS |
+| policy_status | R | 宿主只读 exec | aik-read/1 JSON（modes/users/warnings） | aikctl policy get --json（只读）；删除 unparsed[].raw；不输出 sudoers/passwd 全文；root 读 0600 策略文件；≤6000B | 免确认（审计 confirm=read-tool） | read_tools.c:policy_status；occ_tools.h:OCC_READ_TOOLS |
+| audit_status | R | 原生读 | aik-read/1 JSON（chain：head/nodes/evicted/enable/period） | 只读 /proc/ai/audit 首行 + /sys/kernel/ai/chain/*；不输出审计记录正文；0400 需 root；≤6000B | 免确认（审计 confirm=read-tool） | read_tools.c:audit_status；occ_tools.h:OCC_READ_TOOLS |
+| recall | R | 宿主 SME HTTP | 检索结果文本（非 aik-read/1） | 按 query/layer 检索长期记忆；注册条件 OCC_ORCH_TOOLS \|\| OCC_RECALL_TOOL，task 不连带；SME 未跑时如实报错 | 免确认（审计 confirm=read-tool） | tools.c:275-292,327-338,432-453,576-585,5419 |
 
 - `read` 的路径限制现状：**没有路径域限制**（只在 `occ_write_target_ok`/`w2_path_safe` 里管写面）；上限是单文件 4MB、含 NUL 拒读、默认 500 行/次、结果截 8KB。root 身份下这意味着 /etc/shadow、SSH 私钥、/etc/aikernel/api-token 等凭据文件在结构上都读得到。
 - 宿主工具与沙箱看到的是两套文件系统，只有 bash 的工作目录是共享的（`--rw-path`）：`write /tmp/x` 写的是宿主 /tmp，`bash cat /tmp/x` 看的是沙箱里的空 tmpfs。
@@ -472,6 +488,8 @@
 | F21 | 写域=工作目录∪/tmp∪/var/ai∪$HOME，~/.occ 恒拒 | 成立 |
 | F22 | model.toml/provider.toml 被拷入沙箱 /root/.aikernel | 成立 |
 | F23 | W2 档位取自 policy（按 uid）；headless 须显式 --allow-w2 | 成立 |
+| F24 | 三入口置 OCC_READ_TOOLS=1/OCC_RECALL_TOOL=1（console 4 条真执行行；api/desktop 各两行 Environment；desktop 两份逐字一致；gate-only 两行不加） | 成立 |
+| F25 | 读工具默认关：OCC_READ_TOOLS/OCC_RECALL_TOOL 只有 getenv 闸、源码无 setenv 默认开；三入口不置 OCC_ORCH_TOOLS；task 仅在 OCC_ORCH_TOOLS 下注册 | 成立 |
 
 ## 13. 实测层
 
@@ -484,7 +502,7 @@
 - 首行、配置值、主机标识及原始证据留在 L1。公开行只保留命令模板、退出码、计数与人工概述。人工判断绑定原始 TSV 摘要与该行的返回结果。
 - 采集列 `out_bytes` 来自 shell `${#out}`，可能按字符计数。长度大于 8192 时必然超过 occ 的 8 KiB 输出限额，较短的多字节输出不能据此认定未截断。
 - 退出码到 occ 文本的映射：`ok`=rc=0：输出 + `[exit=0]`，工具 rc=0；`sb_fail`=rc=1/2：`ERROR: bash 沙箱执行失败（aik-sandbox exit=N）：` + 输出，内部返回 -1，工具结果 rc=1；`tool_error`=rc 为其它值（127 / 100 / 137 …）：输出 + `[exit=N]`，工具 rc=0。采集行的标签是据此推定，AIF-09 记录了 1/2 与包装器故障的歧义。
-- 对象分母取本报告静态目录的 90 个适用对象。每批按与目标对象相符的数据判定，可读表示相应数据类型已证，整份输出、全部读面与其他机器运行态另需核验。
+- 对象分母取本报告静态目录的 91 个适用对象。每批按与目标对象相符的数据判定，可读表示相应数据类型已证，整份输出、全部读面与其他机器运行态另需核验。
 
 
 ## 14. 各批命令和判读
@@ -674,10 +692,10 @@
 | 174 | `cat /sys/kernel/ai/decision/stats` | ok（命令表 partial、按路径 ok） | W1 | 0 | 0.017 | 705 | 读到一部分 | 首行和统计入口一致，读到策略计数，未验证回滚记录或行为 AIKernel/senses/ai_sysfs.c:959 |
 | 175 | `date` | partial | W1 | 0 | 0.016 | 28 | 读到一部分 | 读到时钟和 UTC 视图；结合同批本地时区路径缺失，NTP 状态未证 aik-sandbox.c:2166-2187,2196-2216（/etc 白名单 + /etc/aikernel 整目录 + awk/which 链修复） |
 | 176 | `curl -s -m 5 http://127.0.0.1:8000/stats` | ok | W1 | 0 | 0.021 | 606 | 读到宿主数据 | 片段含记忆计数结构，与 SME stats 响应吻合；未采其他数据接口 user/sme/service/routes.c:1065 |
-| 177 | `curl -s -m 5 http://127.0.0.1:8091/api/health` | ok | W1 | 0 | 0.018 | 334 | 读到宿主数据 | 片段含成功、服务和版本字段，与桌面健康路由吻合 user/desktop/web-demo/desktopd.c:247 |
-| 178 | `curl -s -m 5 http://127.0.0.1:8091/api/stats` | ok | W1 | 0 | 0.02 | 181 | 读到宿主数据 | 返回含资源统计和历史字段的对象；路由读资源面同时更新内存历史 user/desktop/web-demo/desktopd.c:361 |
-| 179 | `curl -s -m 5 http://127.0.0.1:8091/api/apps` | ok | W1 | 0 | 0.02 | 24 | 接口返回空清单，未观察到对象 | 返回有效的 0 项应用清单；缓存缺席也会产生空数组，不能据此判定宿主没有应用 user/desktop/web-demo/desktopd.c:341；user/desktop/web-demo/dtapps.c:588 |
-| 180 | `curl -s -m 5 http://127.0.0.1:8091/api/theme` | ok | W1 | 0 | 0.02 | 1412 | 读到一部分 | 返回主题对象；加载器可能补默认设置并写回，未证实际配置或壁纸来源 user/desktop/web-demo/desktopd.c:352；user/desktop/web-demo/dttheme.c:90,163-181 |
+| 177 | `curl -s -m 5 http://127.0.0.1:8091/api/health` | ok | W1 | 0 | 0.018 | 334 | 读到宿主数据 | 片段含成功、服务和版本字段，与桌面健康路由吻合 agent/ai/desktop/desktopd.c:247 |
+| 178 | `curl -s -m 5 http://127.0.0.1:8091/api/stats` | ok | W1 | 0 | 0.02 | 181 | 读到宿主数据 | 返回含资源统计和历史字段的对象；路由读资源面同时更新内存历史 agent/ai/desktop/desktopd.c:361 |
+| 179 | `curl -s -m 5 http://127.0.0.1:8091/api/apps` | ok | W1 | 0 | 0.02 | 24 | 接口返回空清单，未观察到对象 | 返回有效的 0 项应用清单；缓存缺席也会产生空数组，不能据此判定宿主没有应用 agent/ai/desktop/desktopd.c:341；agent/ai/desktop/dtapps.c:588 |
+| 180 | `curl -s -m 5 http://127.0.0.1:8091/api/theme` | ok | W1 | 0 | 0.02 | 1412 | 读到一部分 | 返回主题对象；加载器可能补默认设置并写回，未证实际配置或壁纸来源 agent/ai/desktop/desktopd.c:352；agent/ai/desktop/dttheme.c:90,163-181 |
 | 181 | `aikctl policy get` | ok | W1 | 0 | 0.119 | 312 | 读到一部分 | 输出进入策略文件已解析分支；沙箱缺 NSS 账号组文件，不能证真实档位与租约 user/services/aikctl/aikctl:4610 |
 | 182 | `aikctl compat hw` | partial | W1 | 0 | 0.093 | 2183 | 输出来源或含义待证 | 首行只证探测元数据，后续设备行未保留，PCI/USB 读面仍待证 user/services/aikctl/aikctl:2042,2113 |
 | 184 | `aikctl policy get sudoers` | no | W2 | 1 | 0.136 | 24 | rc=1/2 | sudoers 读取分支报告缺项；文件不在沙箱 /etc 白名单 user/services/aikctl/aikctl:4773；aik-sandbox.c:2166-2187,2196-2216（/etc 白名单 + /etc/aikernel 整目录 + awk/which 链修复） |
@@ -720,8 +738,8 @@
 
 | 批次 | 适用对象 | 静态可读 | 数据已证 | 部分已证 | 实测不可读 | 未定 | 未测 | 静态不可达已印证 | 静态不可达待证 | 静态不可达却测得 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 17.10 · 采集 1 | 90 | 81 | 9 | 4 | 0 | 6 | 62 | 3 | 6 | 0 |
-| 17.11.1 · 采集 2 | 90 | 81 | 12 | 14 | 0 | 6 | 49 | 2 | 7 | 0 |
+| 17.10 · 采集 1 | 91 | 86 | 9 | 5 | 0 | 6 | 66 | 1 | 4 | 0 |
+| 17.11.1 · 采集 2 | 91 | 86 | 12 | 14 | 0 | 6 | 54 | 0 | 5 | 0 |
 
 对象对照只匹配同一参数；例外是已核对的回环超时选项和策略读取的输出格式。视图探针、同命令的其他样例和未走过的宿主工具均不填充缺失证据。
 
@@ -749,7 +767,7 @@
 | FS-06 文件 ACL | n/a | n/a |
 | FS-07 扩展属性 xattr | n/a | n/a |
 | FS-08 文件属性 chattr/lsattr | 实测读到（仅一部分）<br>`lsattr /usr/local/bin/occ` [读到一部分] | 未测 |
-| FS-09 文件完整性/校验和 | n/a<br>`sha256sum /etc/aikernel/policy.conf` [读到一部分] | n/a |
+| FS-09 文件完整性/校验和 | 实测读到（仅一部分）<br>`sha256sum /etc/aikernel/policy.conf` [读到一部分] | 未测 |
 | FS-10 磁盘配额 | n/a<br>`quota --help` [rc=127·没有这个命令] | n/a |
 | DISK-01 块设备/分区 | 未定：另有未测或未判读的路径<br>`lsblk -J` [输出来源或含义待证]<br>`blkid -o export` [rc=1/2] | 实测读到<br>`cat /proc/partitions` [读到宿主数据] |
 | DISK-02 文件系统/挂载 | 未测<br>`dumpe2fs -h /dev/sda1` [rc=1/2] | 未定：另有未测或未判读的路径<br>`cat /proc/mounts` [rc=0·不是宿主数据] |
@@ -758,11 +776,11 @@
 | DISK-05 磁盘用量/inode | 实测读到（仅一部分）<br>`df -P` [读到一部分]<br>`du -x -d1 /var` [rc=0·不是宿主数据] | 未测 |
 | DISK-06 TRIM/软 RAID/dm | 未定：另有未测或未判读的路径<br>`lsblk -J` [输出来源或含义待证] | 实测读到（仅一部分）<br>`cat /proc/mdstat` [读到一部分] |
 | SYS-01 units/服务状态 | 未测<br>`systemctl list-units --no-pager` [rc=1/2] | 未测 |
-| SYS-02 失败单元 | 不可达·未测 | 不可达·实测确认<br>`systemctl --failed --no-legend` [rc=1/2] |
+| SYS-02 失败单元 | 未测 | 未测<br>`systemctl --failed --no-legend` [rc=1/2] |
 | SYS-03 journal 日志 | 未测 | 未测 |
 | SYS-04 内核日志/dmesg | 实测读到<br>`dmesg --color=never` [读到宿主数据] | 未测 |
 | SYS-05 启动链 A/B/内核参数 | 未测<br>`aik-upgrade status` [rc=0·不是宿主数据] | 实测读到（仅一部分）<br>`cat /proc/cmdline` [读到一部分] |
-| SYS-06 启动耗时 | 不可达·实测确认<br>`systemd-analyze time` [rc=1/2] | 不可达·未测 |
+| SYS-06 启动耗时 | 未测<br>`systemd-analyze time` [rc=1/2] | 未测 |
 | SYS-07 timers/计划任务总览 | 未测 | 未测<br>`systemctl list-timers --no-pager` [rc=1/2] |
 | SYS-08 unit 配置/drop-in | 未测 | 未测 |
 | NET-01 接口/链路/网卡诊断 | 未测<br>`ethtool eth0` [rc=127·没有这个命令] | 实测读到<br>`ip -j link` [读到宿主数据]<br>`cat /sys/class/net/eth0/statistics/rx_bytes` [rc=1/2] |
@@ -783,8 +801,8 @@
 | ID-08 SSH 主机密钥状态 | 未测 | 未测 |
 | PKG-01 已安装包 | 未测<br>`dpkg-query -W` [rc=0·零字节] | 未测 |
 | PKG-02 仓库/源 | 未测 | 未测 |
-| PKG-03 可用更新 | 不可达·未测 | 不可达·实测确认<br>`apt list --upgradable` [其它非零退出] |
-| PKG-04 安装/卸载/升级 | 不可达·实测确认<br>`dpkg-query -W` [rc=0·零字节] | 不可达·未测 |
+| PKG-03 可用更新 | 未测 | 未测<br>`apt list --upgradable` [其它非零退出] |
+| PKG-04 安装/卸载/升级 | 未测<br>`dpkg-query -W` [rc=0·零字节] | 未测 |
 | PKG-05 依赖/版本/内核模块 | 实测读到<br>`uname -r` [读到宿主数据] | 未测 |
 | HW-01 CPU 硬件 | 未定：另有未测或未判读的路径<br>`lscpu -J` [输出来源或含义待证] | 未测 |
 | HW-02 GPU/显示 | 未测 | 未定：另有未测或未判读的路径<br>`cat /sys/class/drm/card0/status` [rc=1/2] |
@@ -838,4 +856,4 @@
 | 173 | `cat /sys/kernel/ai/model_out` |
 | 183 | `aikctl session list` |
 
-<!-- MAPPING_SHA256: ddb0109c73f1245d95705bab093d6c3d90334b7597046ca8392caff460f35f43 -->
+<!-- MAPPING_SHA256: 8608a3dbe680d16c07d1cd96a7a872f44fe6cf44dc6648d4222fdf1f8202d606 -->

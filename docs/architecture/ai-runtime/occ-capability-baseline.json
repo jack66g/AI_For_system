@@ -1,6 +1,6 @@
 {
  "schema": "aik-occ-audit/1",
- "generated_at": "2026-11-30T02:17:40+0800",
+ "generated_at": "2026-12-01T01:04:14+0800",
  "core": {
   "params": {
    "admin_sandbox": "no"
@@ -16,7 +16,7 @@
     "read",
     "write"
    ],
-   "factory_tools_total": 10,
+   "factory_tools_total": 26,
    "factory_tools": [
     "read",
     "write",
@@ -27,6 +27,22 @@
     "rm",
     "mv",
     "mkdir",
+    "service_status",
+    "log_query",
+    "process_list",
+    "disk_usage",
+    "pkg_status",
+    "session_list",
+    "boot_status",
+    "firewall_status",
+    "time_status",
+    "cgroup_status",
+    "upgrade_status",
+    "conntrack_list",
+    "file_hash",
+    "policy_status",
+    "audit_status",
+    "recall",
     "config_write_network"
    ],
    "factory_reachable_registry": [
@@ -77,30 +93,24 @@
   "views": {
    "root": {
     "objects_total": 97,
-    "objects_applicable": 90,
+    "objects_applicable": 91,
     "na_ids": [
      "FS-06",
      "FS-07",
-     "FS-09",
      "FS-10",
      "MEM-07",
      "DT-06",
      "TIME-02"
     ],
-    "read_any": 81,
-    "read_any_pct": 90.0,
-    "read_direct": 81,
-    "read_direct_pct": 90.0,
+    "read_any": 86,
+    "read_any_pct": 94.5,
+    "read_direct": 86,
+    "read_direct_pct": 94.5,
     "read_gated": 0,
     "read_only_partial": [
-     "DISK-05",
-     "FS-03",
      "FS-08",
-     "ID-03",
      "NET-07",
-     "PROC-01",
-     "SB-05",
-     "SYS-01"
+     "SB-05"
     ],
     "read_only_cond": [
      "AI-01",
@@ -133,8 +143,8 @@
      "RES-05",
      "SYS-04"
     ],
-    "semantic_structured": 49,
-    "semantic_structured_pct": 54.4,
+    "semantic_structured": 65,
+    "semantic_structured_pct": 71.4,
     "semantic_high": 0,
     "semantic_high_pct": 0.0,
     "semantic_raw_objects": [
@@ -150,47 +160,28 @@
      "HW-05",
      "ID-01",
      "ID-02",
-     "ID-03",
      "ID-04",
      "ID-06",
      "ID-07",
      "ID-08",
-     "NET-06",
      "NET-07",
-     "PKG-01",
      "PKG-02",
-     "PKG-05",
-     "PROC-01",
-     "PROC-02",
      "SB-03",
-     "SYS-01",
-     "SYS-03",
-     "SYS-04",
-     "SYS-07",
      "SYS-08",
-     "TIME-01",
      "TIME-03"
     ],
     "read_absent_objects": [
      "DISK-03",
      "MEM-08",
-     "PKG-03",
-     "PKG-04",
      "SB-01",
      "SB-02",
-     "SB-04",
-     "SYS-02",
-     "SYS-06"
+     "SB-04"
     ],
     "lost_with_old_tool": [
      "MEM-08",
-     "PKG-03",
-     "PKG-04",
      "SB-01",
      "SB-02",
-     "SB-04",
-     "SYS-02",
-     "SYS-06"
+     "SB-04"
     ],
     "level_downgraded": [
      "DT-01",
@@ -210,10 +201,6 @@
      "MEM-05",
      "NET-07",
      "SB-03",
-     "SYS-01",
-     "SYS-03",
-     "SYS-07",
-     "TIME-01",
      "TIME-03"
     ],
     "write_applicable": 69,
@@ -258,28 +245,25 @@
    },
    "admin": {
     "objects_total": 97,
-    "objects_applicable": 90,
+    "objects_applicable": 91,
     "na_ids": [
      "FS-06",
      "FS-07",
-     "FS-09",
      "FS-10",
      "MEM-07",
      "DT-06",
      "TIME-02"
     ],
-    "read_any": 60,
-    "read_any_pct": 66.7,
-    "read_direct": 60,
-    "read_direct_pct": 66.7,
+    "read_any": 68,
+    "read_any_pct": 74.7,
+    "read_direct": 68,
+    "read_direct_pct": 74.7,
     "read_gated": 0,
     "read_only_partial": [
-     "FS-03",
-     "ID-03",
      "NET-07",
-     "PROC-01",
+     "PROC-04",
      "SB-05",
-     "SYS-01"
+     "SYS-04"
     ],
     "read_only_cond": [
      "AI-01",
@@ -297,16 +281,15 @@
      "NET-07",
      "RES-03",
      "RES-05",
-     "TIME-01"
+     "SYS-04"
     ],
-    "semantic_structured": 33,
-    "semantic_structured_pct": 36.7,
+    "semantic_structured": 51,
+    "semantic_structured_pct": 56.0,
     "semantic_high": 0,
     "semantic_high_pct": 0.0,
     "semantic_raw_objects": [
      "FS-01",
      "FS-02",
-     "FS-03",
      "FS-04",
      "FS-05",
      "HW-02",
@@ -315,27 +298,17 @@
      "HW-05",
      "ID-01",
      "ID-02",
-     "ID-03",
      "ID-06",
      "ID-08",
      "NET-06",
      "NET-07",
-     "PKG-01",
      "PKG-02",
-     "PKG-05",
-     "PROC-01",
-     "PROC-02",
-     "SYS-01",
-     "SYS-03",
-     "SYS-07",
      "SYS-08",
-     "TIME-01",
      "TIME-03"
     ],
     "read_absent_objects": [
      "AI-08",
      "DISK-03",
-     "DISK-05",
      "DT-01",
      "DT-02",
      "DT-03",
@@ -353,20 +326,13 @@
      "MEM-04",
      "MEM-05",
      "MEM-08",
-     "PKG-03",
-     "PKG-04",
-     "PROC-04",
      "SB-01",
      "SB-02",
      "SB-03",
-     "SB-04",
-     "SYS-02",
-     "SYS-04",
-     "SYS-06"
+     "SB-04"
     ],
     "lost_with_old_tool": [
      "AI-08",
-     "DISK-05",
      "DT-01",
      "DT-02",
      "DT-03",
@@ -383,30 +349,19 @@
      "MEM-04",
      "MEM-05",
      "MEM-08",
-     "PKG-03",
-     "PKG-04",
-     "PROC-04",
      "SB-01",
      "SB-02",
      "SB-03",
-     "SB-04",
-     "SYS-02",
-     "SYS-04",
-     "SYS-06"
+     "SB-04"
     ],
     "level_downgraded": [
      "FS-02",
-     "FS-03",
      "FS-05",
      "ID-01",
      "ID-02",
      "ID-06",
      "ID-08",
      "NET-07",
-     "SYS-01",
-     "SYS-03",
-     "SYS-07",
-     "TIME-01",
      "TIME-03"
     ],
     "write_applicable": 69,
@@ -469,7 +424,7 @@
    "conntrack 计数与查询",
    "文件校验和（sha256sum，宿主文件）"
   ],
-  "mapping_sha256": "ddb0109c73f1245d95705bab093d6c3d90334b7597046ca8392caff460f35f43"
+  "mapping_sha256": "8608a3dbe680d16c07d1cd96a7a872f44fe6cf44dc6648d4222fdf1f8202d606"
  },
  "old_view": {
   "objects_total": 97,
@@ -649,6 +604,18 @@
    "desc": "W2 档位取自 policy（按 uid）；headless 须显式 --allow-w2",
    "ok": true,
    "detail": ""
+  },
+  {
+   "id": "F24",
+   "desc": "三入口置 OCC_READ_TOOLS=1/OCC_RECALL_TOOL=1（console 4 条真执行行；api/desktop 各两行 Environment；desktop 两份逐字一致；gate-only 两行不加）",
+   "ok": true,
+   "detail": "console read=4 recall=4 gate=2；api=True；desktop=True；desktop两份一致=True"
+  },
+  {
+   "id": "F25",
+   "desc": "读工具默认关：OCC_READ_TOOLS/OCC_RECALL_TOOL 只有 getenv 闸、源码无 setenv 默认开；三入口不置 OCC_ORCH_TOOLS；task 仅在 OCC_ORCH_TOOLS 下注册",
+   "ok": true,
+   "detail": "read旗=True recall旗=True setenv=False orch(console/api/desktop)=False/False/False task分支=True task调用数=1 recall双分支=True"
   },
   {
    "id": "F14",
@@ -5299,8 +5266,8 @@
       54
      ],
      "obj": {
-      "applicable": 90,
-      "static_reachable": 81,
+      "applicable": 91,
+      "static_reachable": 86,
       "read": [
        "AI-08",
        "MEM-01",
@@ -5316,6 +5283,7 @@
        "DISK-05",
        "FS-03",
        "FS-08",
+       "FS-09",
        "NET-05"
       ],
       "unreadable": [],
@@ -5373,6 +5341,8 @@
        "NET-08",
        "PKG-01",
        "PKG-02",
+       "PKG-03",
+       "PKG-04",
        "PROC-01",
        "PROC-02",
        "PROC-03",
@@ -5384,32 +5354,29 @@
        "SB-03",
        "SB-05",
        "SYS-01",
+       "SYS-02",
        "SYS-03",
        "SYS-05",
+       "SYS-06",
        "SYS-07",
        "SYS-08",
        "TIME-01",
        "TIME-03"
       ],
       "confirmed": [
-       "DISK-03",
-       "PKG-04",
-       "SYS-06"
+       "DISK-03"
       ],
       "orphan": [
        "MEM-08",
-       "PKG-03",
        "SB-01",
        "SB-02",
-       "SB-04",
-       "SYS-02"
+       "SB-04"
       ],
       "reopened": [],
       "na": [
        "DT-06",
        "FS-06",
        "FS-07",
-       "FS-09",
        "FS-10",
        "MEM-07",
        "TIME-02"
@@ -5433,6 +5400,8 @@
        "NET-07",
        "PKG-01",
        "PKG-02",
+       "PKG-03",
+       "PKG-04",
        "PROC-01",
        "PROC-02",
        "PROC-03",
@@ -5441,7 +5410,9 @@
        "SB-03",
        "SB-05",
        "SYS-01",
+       "SYS-02",
        "SYS-03",
+       "SYS-06",
        "SYS-07",
        "SYS-08",
        "TIME-03"
@@ -5866,8 +5837,8 @@
      "label_mismatch": [],
      "rc_nonzero_with_data": [],
      "obj": {
-      "applicable": 90,
-      "static_reachable": 81,
+      "applicable": 91,
+      "static_reachable": 86,
       "read": [
        "AI-01",
        "AI-02",
@@ -5926,6 +5897,7 @@
        "FS-04",
        "FS-05",
        "FS-08",
+       "FS-09",
        "HW-01",
        "ID-01",
        "ID-02",
@@ -5943,6 +5915,8 @@
        "NET-07",
        "PKG-01",
        "PKG-02",
+       "PKG-03",
+       "PKG-04",
        "PKG-05",
        "PROC-01",
        "PROC-02",
@@ -5952,31 +5926,27 @@
        "SB-03",
        "SB-05",
        "SYS-01",
+       "SYS-02",
        "SYS-03",
        "SYS-04",
+       "SYS-06",
        "SYS-07",
        "SYS-08",
        "TIME-03"
       ],
-      "confirmed": [
-       "PKG-03",
-       "SYS-02"
-      ],
+      "confirmed": [],
       "orphan": [
        "DISK-03",
        "MEM-08",
-       "PKG-04",
        "SB-01",
        "SB-02",
-       "SB-04",
-       "SYS-06"
+       "SB-04"
       ],
       "reopened": [],
       "na": [
        "DT-06",
        "FS-06",
        "FS-07",
-       "FS-09",
        "FS-10",
        "MEM-07",
        "TIME-02"
@@ -6000,6 +5970,8 @@
        "NET-07",
        "PKG-01",
        "PKG-02",
+       "PKG-03",
+       "PKG-04",
        "PROC-01",
        "PROC-02",
        "PROC-03",
@@ -6008,7 +5980,9 @@
        "SB-03",
        "SB-05",
        "SYS-01",
+       "SYS-02",
        "SYS-03",
+       "SYS-06",
        "SYS-07",
        "SYS-08",
        "TIME-03"
@@ -6026,6 +6000,7 @@
        "DT-09",
        "FS-03",
        "FS-08",
+       "FS-09",
        "HW-01",
        "MEM-02",
        "MEM-03",

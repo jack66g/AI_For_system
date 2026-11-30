@@ -14,6 +14,8 @@ Environment=AIK_DESKTOP_PORT=8091
 Environment=AIK_DESKTOP_BIND=127.0.0.1
 Environment=AIK_DESKTOP_VM=0
 Environment=AIK_DESKTOP_SCREENSHOT=0
+Environment=OCC_READ_TOOLS=1
+Environment=OCC_RECALL_TOOL=1
 UMask=0077
 ExecStart=/opt/aikdesktop/desktopd
 Restart=on-failure

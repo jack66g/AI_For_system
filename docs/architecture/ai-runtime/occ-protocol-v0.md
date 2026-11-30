@@ -260,3 +260,102 @@ SOCK_SEQPACKET 连接，与观察和聊天通道独立。固定请求和回执�
 应用走同一用户层的 TOML 槽位及默认选择器。保留系统层和其他用户槽位，环境显式覆盖为
 只读状态。事务持有与文字版配置写入口共用的写锁，私有副本复读验证成功后原子发布。
 正式席位认证、在线账号验收和完整模型注册服务继续按 DSK-03/09 推进。
+
+## 8. 只读工具契约（B4，2026-11-30）
+
+本节定义 OCC 侧 15 件 typed 只读工具的外部契约。实现细节（宿主固定 argv、脱敏正则、
+内部缓冲）由实现固化，不在协议层展开。**现状**：二进制默认不注册这些工具；只有三入口
+显式置位后才进入工具面。控制台/API 按“真读全”验收，桌面只验“配置已置 + 沙箱未放松 +
+读失败诚实”（见 §8.4）。
+
+### 8.1 工具清单（全部 R）
+
+| 工具 | 动作 / 参数 | `data` 主要字段 |
+|---|---|---|
+| `service_status` | `action=list\|failed\|show\|timers`；`unit?`；`limit` 1..200 | `units[]` / `properties{}` / `timers[]` |
+| `log_query` | `source=journal\|dmesg\|file`；`unit?`、`priority?`、`since?`、`path?`、`limit` 1..200 | `records[]`、`count`、`truncated` |
+| `process_list` | `action=list\|info\|top`；`pid?`、`sort=cpu\|rss\|pid`、`include_cmdline?`、`limit` 1..200 | `processes[]` / `status{}`、`io{}`、`cgroup` |
+| `disk_usage` | `action=df\|du\|stat\|mounts`；`path?`、`depth` 1..3、`limit` 1..100 | `filesystems[]` / `entries[]` / `stat{}` / `mounts[]` |
+| `pkg_status` | `action=installed\|updates\|policy\|info`；`package?`、`query?`、`limit` 1..500 | `packages[]` / `updates[]` / `package{}` |
+| `session_list` | `action=list\|show`；`session?`、`limit` 1..100 | `sessions[]` / `properties{}`（`remote_present` 布尔） |
+| `boot_status` | `action=summary\|cmdline\|slots\|analyze`；`limit` 1..100 | `kernel_cmdline`、`slots{}`、`times{}`、`blame[]` |
+| `firewall_status` | `action=runtime\|persistent\|diff`；`family=inet\|inet6\|all`；`limit` 1..500 | `ruleset{}` / `sha256`、`bytes`、`summary` / `only_runtime[]`、`only_persistent[]` |
+| `time_status` | `action=status\|timesync\|timezone` | `timezone`、`ntp_synchronized`、`ntp_server`、`system_time`、`rtc_time` / `server`、`offset_ms`、`stratum` |
+| `cgroup_status` | `action=tree\|usage\|limits`；`path?`（`/sys/fs/cgroup` 前缀）；`limit` 1..100 | `cgroups[]`（memory/cpu/pids） |
+| `upgrade_status` | `action=status\|slots\|log`；`limit` 1..200 | `current_slot`、`stable`、`next`、`trying`、`last_result` / `log_tail[]` |
+| `conntrack_list` | `action=list\|count\|summary`；`proto=tcp\|udp\|icmp\|all`；`src?`、`dst?`、`limit` 1..500 | `entries[]`、`count`、`total` |
+| `file_hash` | `path` 必填；`algo=sha256`；`max_bytes` 1..1073741824 | `path`、`algo`、`hash`、`bytes`、`mtime`、`truncated` |
+| `policy_status` | `action=get\|validate`；`key?` | `source`、`sha256`、`modes{}`、`users[]`、`warnings[]` |
+| `audit_status` | `action=status`（B4 只做状态） | `chain{}`（`head`、`nodes`、`evicted`、`enable`、`period`）、`source` |
+
+参数对象一律 `type:object`、`additionalProperties:false`；未知字段、越界值、路径中的 `..`
+与首字符 `-` 的包名/单元名/会话名按 `E_ARG` 拒绝。`recall` 不在这 15 件之内：它由
+`OCC_RECALL_TOOL` 单列注册，不连带 `task`，风险同样为 R。
+
+### 8.2 `aik-read/1` JSON 信封
+
+成功：
+
+```json
+{"schema":"aik-read/1","ok":true,"tool":"<name>","data":{},
+ "meta":{"source":"host|proc|journald|loginctl|nft|aikctl|procfs|sysfs",
+         "identity":"root|admin|user","count":0,"truncated":false,
+         "bytes":0,"dur_ms":0}}
+```
+
+失败：
+
+```json
+{"schema":"aik-read/1","ok":false,"tool":"<name>",
+ "error":{"code":"E_...","message":"<人话，双语>"},
+ "meta":{"source":"...","identity":"...","count":0,"truncated":false,
+         "bytes":0,"dur_ms":0}}
+```
+
+- `ok` 是唯一成功判据；`ok=false` 时 `data` 不出现，`error.code` 为稳定 ASCII。
+- `meta.count` 是主数组条数；`meta.truncated` 表示工具内部 6000B/条数上限触发；
+  `meta.bytes` 是截断前序列化字节数；`meta.dur_ms` 是工具内部耗时。
+- 新工具内部硬上限 6000B；外层 `occ_tool_exec` 的 8KB 截断不得产生半截 JSON。
+- 节点/二进制/单元/包缺失必须 `ok=false`（`E_NOT_FOUND`/`E_UNAVAILABLE`），不得空成功；
+  权限不足必须 `E_PERM`，不得降级为“0 条”。
+
+### 8.3 错误码（15 件共用）
+
+| code | 语义 |
+|---|---|
+| `E_ARG` | 参数非法、越界或未知字段 |
+| `E_NOT_FOUND` | 节点/二进制/单元/包不存在 |
+| `E_PERM` | 权限不足（root/CAP） |
+| `E_UNAVAILABLE` | 服务/模块/节点未启用 |
+| `E_TIMEOUT` | 宿主命令超时（固定 10s） |
+| `E_EXEC` | fork/exec 失败或退出码非 0 |
+| `E_PARSE` | 宿主输出不可解析 |
+| `E_TOO_LARGE` | 输入/输出超上限 |
+| `E_UNSUPPORTED` | action/algo 不支持（B4 只支持 sha256） |
+| `E_INTERNAL` | 内存/内部错误 |
+
+### 8.4 统一 R 审计与三入口配置
+
+**统一 R 审计**：已注册、有效风险为 R、且不自行审计的工具，每次调用在策略审计日志落
+且仅落一行：`tool=<name>`、`result=OK|ERROR`、`danger=R`、`confirm=read-tool`、
+`lease` 为空。`args` 统一为 `k=v; k=v; ...`（ASCII，≤240B）：路径/单元/查询/会话/包名
+只落 `sha256:<hex>` 与长度，不写原文、不写命令、不写输出；`dur_ms`/`bytes`/`rc` 由执行
+面注入。审计写入失败不改变工具结果、不改变 `rc/text`。`netlink_sense` 保留其内部审计，
+不产生第二行；`task` 为 W1，不进入统一 R 审计面。plan 模式放行的 R 工具照常审计；
+R 工具不触发 W2 门。每次执行另有既有 trace JSONL 的 `tool_exec` 一行（工具/参数摘要/
+rc/耗时/输出字节），两套记录口径独立，都不得缺少。
+
+**三入口 env**（仅契约，不规定实现顺序）：
+
+| 入口 | 置位 | 不置位 |
+|---|---|---|
+| `aik-console` 真执行会话（4 条执行行） | `OCC_READ_TOOLS=1`、`OCC_RECALL_TOOL=1`、`OCC_NETCFG_TOOLS=1` | `OCC_ORCH_TOOLS`（gate-only 行也不加读工具旗） |
+| `aikernel-api.service` | `Environment=OCC_READ_TOOLS=1`、`Environment=OCC_RECALL_TOOL=1`、`Environment=OCC_NETCFG_TOOLS=1` | `OCC_ORCH_TOOLS` |
+| `aik-desktop.service`（出厂与 web-demo 两份逐字一致） | 同 api 的两行 `Environment=`（另有既有 `AIK_DESKTOP_*`） | `OCC_ORCH_TOOLS` |
+
+三入口都**不置** `OCC_ORCH_TOOLS`，因此 `task` 不注册；`recall` 只靠
+`OCC_RECALL_TOOL` 单列。桌面入口仍以 `aikdesk` 普通用户和既有 systemd 沙箱运行：
+`NoNewPrivileges`、空 `CapabilityBoundingSet`、`ProtectSystem=strict`、`ProtectHome`、
+`PrivateTmp`、`RestrictAddressFamilies` 均不放松。桌面侧若触发读工具，权限/节点/服务
+不足时必须返回 `ok=false` + `E_PERM`/`E_NOT_FOUND`/`E_UNAVAILABLE`；B4 不承诺桌面 15 件
+全可达，三入口能力对齐留 B5。

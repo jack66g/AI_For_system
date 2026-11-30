@@ -2,9 +2,34 @@
 
 # AIKernel 架构矩阵：能力 → 检索 → 执行 → 权限 → 追踪
 
-> 状态注记（2026-11-30）：本文为 W68 历史快照（130 工具/7 域/10 通道；后续增补记为 156 工具/9 域/11 通道），正文数字保留作历史对照。现役注册表为 **237 工具 / 27 通道**（`user/ai-runtime/executor/tools.json`，`tool_count=237`）。出厂 AI 的真实工具面只有 10 件、注册表可达 6 件、带类型可推理对象 0/90，见 [OCC 能力基线](occ-capability-baseline.md)。
+> 状态注记（2026-11-30，B4）：本文 §1–§7 为 W68 历史快照（130 工具/7 域/10 通道；后续增补记为 156 工具/9 域/11 通道），正文数字保留作历史对照，不再代表现行口径。现行注册表为 **237 工具 / 27 通道 / 10 域**（`user/ai-runtime/executor/tools.json`，`tool_count=237`）。出厂 OCC 工具面 **26 件**：基础 9 + `config_write_network` 1 + B4 的 15 件 typed 只读工具 + `recall` 1（`OCC_RECALL_TOOL` 单列，不连带 `task`）；注册表重名可达仍为 **6/237**（`bash/edit/glob/grep/read/write`）。B4 后 root 静态求值：可读对象 86/91、结构化可读 65/91、带类型语义 0/91；逐项数字以 [OCC 能力基线](occ-capability-baseline.md)（2026-12-01 重生成）为准。
 
-> 状态注记（2026-10-23，alpha.12.0）： 本文为 W68 系统逻辑收口快照（130 工具/7 域/10 通道）。当前注册表 **156 工具/9 域/11 通道**（W76 +desktop 域 20、W77c +clarify、W77d +model 域 5）；工具数与 sha 以 `tools/tools.json` 为准，后续演进见 `~/aikernel-longterm/reports/`。（**已过期/历史对照**：现役 237 工具/27 通道，见文首 2026-11-30 状态注记）
+### 现行注册表（B4 口径，2026-11-30）
+
+| 域（首个 `sub`） | 工具数 | 主要通道 |
+|---|---:|---|
+| aicore | 44 | macro / netlink-act / netlink-sense / procfs-read / stream / sysfs-write |
+| res | 32 | macro / netlink-act / procfs-read / sched / stream / sysfs-write |
+| netsec | 43 | bpf / macro / netadmin / netchain / netintent / netlink-act / procfs-read / range / stream / sysfs-write |
+| fs | 9 | macro / netlink-act / procfs-read / sysfs-write |
+| memory | 30 | memory |
+| model | 5 | model |
+| sysadmin | 32 | appctl / appprofile / device / exec / interaction / macro / procfs-read / shell / stream / sysctl / sysfs / sysfs-write |
+| sandbox | 16 | compat / sandbox / workspace |
+| desktop | 20 | desktop |
+| occ | 6 | occ（`read/write/edit/glob/grep/bash`） |
+| **合计** | **237** | **27 通道** |
+
+> 上表按 `tools.json` 首个 `sub` 归类，是注册表口径；B4 的 15 件 typed 只读工具是 OCC 原生工具，不进注册表，也不改变 6/237 的注册表可达比。
+
+B4 typed 只读工具（全部 R，统一 `aik-read/1` JSON 信封，单次 ≤6000B、宿主命令 10s）：
+`service_status`、`log_query`、`process_list`、`disk_usage`、`pkg_status`、`session_list`、
+`boot_status`、`firewall_status`、`time_status`、`cgroup_status`、`upgrade_status`、
+`conntrack_list`、`file_hash`、`policy_status`、`audit_status`。二进制默认不注册；
+`aik-console`/`aikernel-api.service`/`aik-desktop.service` 三入口置 `OCC_READ_TOOLS=1`，
+`recall` 由 `OCC_RECALL_TOOL=1` 单列，三者都不置 `OCC_ORCH_TOOLS`（`task` 不注册）。
+
+> 状态注记（2026-10-23，alpha.12.0）： 本文为 W68 系统逻辑收口快照（130 工具/7 域/10 通道）。该快照时注册表记为 **156 工具/9 域/11 通道**（W76 +desktop 域 20、W77c +clarify、W77d +model 域 5）；工具数与 sha 以 `tools/tools.json` 为准，后续演进见 `~/aikernel-longterm/reports/`。（**已过期/历史对照**：现役 237 工具/27 通道，见文首 2026-11-30 状态注记）
 >
 > 状态注记（2026-11-30，B2）：旧 shell 产品构建面与 `/shell` 交互入口已退役；`/bin/sh` 保留为系统脚本解释器，系统命令由 OCC 的 `/~` 在沙箱内执行。下文 §1/§2 的 `shell/`、`ai -p` 结构为历史快照；现役产品入口是 `occ`。
 
@@ -88,7 +113,7 @@ flowchart TD
 | 执行通道 | procfs / sysfs / netlink / exec / memory / shell / sandbox / sysctl | 10 个 channel 的实际落地 | 内核节点、子进程、SME 结果 |
 | 追踪 / 会话 | `trace/ai_trace.c`、`~/.aikernel/trace`、`~/.aikernel/sessions` | JSONL 审计、会话持久化、训练导出 | trace 事件、会话文件 |
 
-## 3. 能力域矩阵
+## 3. 能力域矩阵（W68 历史快照：130 工具）
 
 | 能力域（工具数） | 检索入口（SME 语料） | 执行通道 / 代表工具 | 权限门 | 追踪事件 |
 |---|---|---|---|---|
@@ -100,7 +125,7 @@ flowchart TD
 | sandbox 隔离区（4） | 区头 `sub/sandbox` | sandbox 4 → `aik-sandbox run/create/destroy/status` | spawn W2 确认；子智能体仅 7 工具、55 命令 | tool_call；子会话 trace 未回收 |
 | sysadmin 系统管理（9） | 区头 `sub/sysadmin` | exec_run 1（97 命令）、sys_shell 1、sysctl 3、sysfs 2、config 2 | effective risk：命令级 W1/W2；W1 path_check；W2 确认；sys_shell 仅 W1 | tool_call(risk 恒 W1) + policy_decision(effective) |
 
-## 4. 执行通道矩阵
+## 4. 执行通道矩阵（W68 历史快照：10 通道）
 
 | channel | 工具数 | 权限/风险 | 说明 |
 |---|---:|---|---|
@@ -122,7 +147,7 @@ flowchart TD
 
 ## 5. 关键结论（W68）
 
-> **本节的 130/27/97 均为已退役 `aikernel-shell` 入口口径，不代表出厂 AI**；出厂口径见 [OCC 能力基线](occ-capability-baseline.md) §2（0/90 带类型、6/237 可达）。本节只作历史对照。
+> **本节的 130/27/97 均为已退役 `aikernel-shell` 入口口径，不代表出厂 AI**；出厂口径见 [OCC 能力基线](occ-capability-baseline.md) §2（0/91 带类型语义、65/91 结构化、6/237 可达）。本节只作历史对照。
 
 - **实现覆盖完整**：130/130 工具均有实现函数；SME 语料 130/130；`tools.json`、
   `tools.openai.json`、`tool_catalog.txt`、受限表名称与描述一致。

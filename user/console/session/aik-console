@@ -485,21 +485,21 @@ exec_session() {
     if [ -n "$FB_PRE" ]; then
       # v12.1：非 root 目标的两个环境赋值经 env 传给 fbterm（拼在命令前
       # 会被 shell 当成命令名——rc=127）。
-      FBTERM=1 OCC_NETCFG_TOOLS=1 env $FB_PRE"$FBTERM_BIN" $FB_OPT-- \
+      FBTERM=1 OCC_NETCFG_TOOLS=1 OCC_READ_TOOLS=1 OCC_RECALL_TOOL=1 env $FB_PRE"$FBTERM_BIN" $FB_OPT-- \
         $OCC_PRE$OCC_ARGS 2>> "$ERRF"
     else
-      FBTERM=1 OCC_NETCFG_TOOLS=1 $FB_PRE"$FBTERM_BIN" $FB_OPT-- \
+      FBTERM=1 OCC_NETCFG_TOOLS=1 OCC_READ_TOOLS=1 OCC_RECALL_TOOL=1 $FB_PRE"$FBTERM_BIN" $FB_OPT-- \
         $OCC_PRE$OCC_ARGS 2>> "$ERRF"
     fi
   else
     # 串口的 NAME=VALUE 必须经 env：拼在命令前时 shell 在展开**之前**就
     # 判定赋值前缀，展开出来的 AIK_CONSOLE_GATE_SKIP=1 会被当成命令名
-    # （rc=127，v11/v12 的 HOME=/root 同型坑）。单阶段回退（旧 occ）不带
-    # 任何 env——命令逐字同 v12.1。
+    # （rc=127，v11/v12 的 HOME=/root 同型坑）。单阶段回退（旧 occ）不注入
+    # SESS_ENV——OCC 旗由入口统一置位，命令形状同 v12.1。
     if [ -n "$SESS_ENV" ]; then
-      OCC_NETCFG_TOOLS=1 env $SESS_ENV$OCC_ARGS 2>> "$ERRF"
+      OCC_NETCFG_TOOLS=1 OCC_READ_TOOLS=1 OCC_RECALL_TOOL=1 env $SESS_ENV$OCC_ARGS 2>> "$ERRF"
     else
-      OCC_NETCFG_TOOLS=1 $OCC_ARGS 2>> "$ERRF"
+      OCC_NETCFG_TOOLS=1 OCC_READ_TOOLS=1 OCC_RECALL_TOOL=1 $OCC_ARGS 2>> "$ERRF"
     fi
   fi
 }

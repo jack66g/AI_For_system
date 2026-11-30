@@ -8,7 +8,8 @@ audit_occ_capabilities.py - AIF-01「出厂 AI 真实视角」能力审计
 旧审计 `audit_capabilities.py` 量的是 tools.json 注册表（237 件工具、27 个
 通道），而那 237 件的执行器 tools/executor.c 只链进旧的 aikernel-shell
 （user/ai-runtime/Makefile:169），后者已不在出厂入口。出厂 AI 的默认入口是 occ：
-自带 10 件通用工具（9 件默认 + 出厂置位 OCC_NETCFG_TOOLS=1 的
+默认 9 件通用工具；三入口置位后（OCC_NETCFG_TOOLS=1、OCC_READ_TOOLS=1、
+OCC_RECALL_TOOL=1）为 26 件（基础 9 + 15 件 typed 只读 + recall +
 config_write_network），运行时不读 tools.json。
 
 本脚本复用旧审计的 97 对象目录与 36 条缺口登记（import 同目录的
@@ -104,8 +105,18 @@ EV_INFER = "推断（静态求值，未在沙箱内实测）"
 RANK = {"none": 0, "raw": 1, "structured": 2, "semantic": 3}
 
 # ---------------------------------------------------------------------------
-# occ 十件工具逐件事实
+# occ 工具逐件事实
+#   B4（2026-11-30）：出厂三入口置 OCC_READ_TOOLS=1/OCC_RECALL_TOOL=1 后，
+#   工具面 = 基础 9 + config_write_network + 15 件 typed 只读 + recall = 26；
+#   二进制默认仍不注册（差分红线），由入口显式置位。
 # ---------------------------------------------------------------------------
+B4_READ_TOOL_NAMES = (
+    "service_status", "log_query", "process_list", "disk_usage", "pkg_status",
+    "session_list", "boot_status", "firewall_status", "time_status",
+    "cgroup_status", "upgrade_status", "conntrack_list", "file_hash",
+    "policy_status", "audit_status",
+)
+
 OCC_TOOLS = [
     ("read", "R", "宿主", "带行号文本", "任意可读文件；无路径域限制；单文件 ≤4MB、含 NUL 拒读、"
      "默认 500 行/次、结果截 8KB", "免确认",
@@ -132,6 +143,100 @@ OCC_TOOLS = [
      "固定写 /etc/systemd/network/70-static-<iface>.network；出厂置位才注册",
      "show 免确认；write/remove 恒 W2",
      TC + ":253-314,2967-3115,3632-3643；aik-console:155-157,203；aikernel-api.service:12"),
+    # ---- B4（2026-11-30）：15 件 typed 只读工具，全部 R；OCC_READ_TOOLS=1 才注册 ----
+    ("service_status", "R", "宿主只读 exec",
+     "aik-read/1 JSON（units / show properties / timers）",
+     "systemctl 只读动词：list-units/list-timers/show；固定 argv、无 shell、10s、≤6000B；"
+     "start/stop/restart/enable/isolate 等写动词明确禁止",
+     "免确认（审计 confirm=read-tool）",
+     "read_tools.c:service_status；occ_tools.h:OCC_READ_TOOLS"),
+    ("log_query", "R", "宿主只读 exec / 原生读",
+     "aik-read/1 JSON（records）",
+     "journalctl -o json / dmesg --time-format=iso / 白名单日志文件；unit/priority/since/limit；"
+     "字段白名单 + 密钥样式脱敏；10s、≤6000B",
+     "免确认（审计 confirm=read-tool）",
+     "read_tools.c:log_query；occ_tools.h:OCC_READ_TOOLS"),
+    ("process_list", "R", "原生读 /proc",
+     "aik-read/1 JSON（processes / status+io+cgroup）",
+     "list/top/info；pid/排序/limit；cmdline 默认不输出，include_cmdline=true 时脱敏截 256；"
+     "不读 environ/smaps/fd；≤6000B",
+     "免确认（审计 confirm=read-tool）",
+     "read_tools.c:process_list；occ_tools.h:OCC_READ_TOOLS"),
+    ("disk_usage", "R", "宿主只读 exec / 原生读",
+     "aik-read/1 JSON（filesystems / entries / stat / mounts）",
+     "df -P -k / du -x -d / lstat / /proc/mounts；path 白名单前缀、depth 1..3；10s、≤6000B",
+     "免确认（审计 confirm=read-tool）",
+     "read_tools.c:disk_usage；occ_tools.h:OCC_READ_TOOLS"),
+    ("pkg_status", "R", "宿主只读 exec",
+     "aik-read/1 JSON（packages / updates / policy / info）",
+     "dpkg-query -W/-s、apt list --upgradable、apt-cache policy；包名首字符非 -；"
+     "禁止 install/remove/upgrade 写动作；10s、≤6000B",
+     "免确认（审计 confirm=read-tool）",
+     "read_tools.c:pkg_status；occ_tools.h:OCC_READ_TOOLS"),
+    ("session_list", "R", "宿主只读 exec",
+     "aik-read/1 JSON（sessions / properties）",
+     "loginctl list-sessions/show-session；只给 remote_present，不落 IP/主机名；≤6000B",
+     "免确认（审计 confirm=read-tool）",
+     "read_tools.c:session_list；occ_tools.h:OCC_READ_TOOLS"),
+    ("boot_status", "R", "宿主只读 exec / 原生读",
+     "aik-read/1 JSON（cmdline / slots / analyze）",
+     "systemd-analyze time/blame、/proc/cmdline、/boot/aik-slot-state、grubenv；"
+     "cmdline 敏感值脱敏；不写槽、不 commit；≤6000B",
+     "免确认（审计 confirm=read-tool）",
+     "read_tools.c:boot_status；occ_tools.h:OCC_READ_TOOLS"),
+    ("firewall_status", "R", "宿主只读 exec",
+     "aik-read/1 JSON（ruleset / persistent / diff）",
+     "nft -j list ruleset、/etc/nftables.conf；只读动词，禁止 add/insert/delete/flush；"
+     "root/CAP_NET_ADMIN；≤6000B",
+     "免确认（审计 confirm=read-tool）",
+     "read_tools.c:firewall_status；occ_tools.h:OCC_READ_TOOLS"),
+    ("time_status", "R", "宿主只读 exec / 原生读",
+     "aik-read/1 JSON（status / timesync / timezone）",
+     "timedatectl show/timesync-status、/etc/timezone；不 set；≤6000B",
+     "免确认（审计 confirm=read-tool）",
+     "read_tools.c:time_status；occ_tools.h:OCC_READ_TOOLS"),
+    ("cgroup_status", "R", "原生读 /sys/fs/cgroup",
+     "aik-read/1 JSON（cgroups：memory/cpu/pids）",
+     "tree/usage/limits；path 限定 /sys/fs/cgroup 前缀且 realpath 校验；不写限额；≤6000B",
+     "免确认（审计 confirm=read-tool）",
+     "read_tools.c:cgroup_status；occ_tools.h:OCC_READ_TOOLS"),
+    ("upgrade_status", "R", "宿主只读 exec / 原生读",
+     "aik-read/1 JSON（status / slots / log_tail）",
+     "aik-upgrade status（只读 verb）、/boot 槽状态、升级日志尾；禁止 install/boot/commit；"
+     "≤6000B",
+     "免确认（审计 confirm=read-tool）",
+     "read_tools.c:upgrade_status；occ_tools.h:OCC_READ_TOOLS"),
+    ("conntrack_list", "R", "原生读 /proc",
+     "aik-read/1 JSON（entries / count / total）",
+     "/proc/net/nf_conntrack 解析（可选 conntrack -L 只读回退）；proto/src/dst 过滤；"
+     "模块缺失 E_UNAVAILABLE；≤6000B",
+     "免确认（审计 confirm=read-tool）",
+     "read_tools.c:conntrack_list；occ_tools.h:OCC_READ_TOOLS"),
+    ("file_hash", "R", "原生读",
+     "aik-read/1 JSON（path/algo/hash/bytes/mtime）",
+     "sha256 流式读；默认 256MiB/最大 1GiB；拒 ~/.occ、/proc、/sys、/dev、私钥与 shadow；"
+     "O_NOFOLLOW；≤6000B",
+     "免确认（审计 confirm=read-tool）",
+     "read_tools.c:file_hash；occ_tools.h:OCC_READ_TOOLS"),
+    ("policy_status", "R", "宿主只读 exec",
+     "aik-read/1 JSON（modes/users/warnings）",
+     "aikctl policy get --json（只读）；删除 unparsed[].raw；不输出 sudoers/passwd 全文；"
+     "root 读 0600 策略文件；≤6000B",
+     "免确认（审计 confirm=read-tool）",
+     "read_tools.c:policy_status；occ_tools.h:OCC_READ_TOOLS"),
+    ("audit_status", "R", "原生读",
+     "aik-read/1 JSON（chain：head/nodes/evicted/enable/period）",
+     "只读 /proc/ai/audit 首行 + /sys/kernel/ai/chain/*；不输出审计记录正文；"
+     "0400 需 root；≤6000B",
+     "免确认（审计 confirm=read-tool）",
+     "read_tools.c:audit_status；occ_tools.h:OCC_READ_TOOLS"),
+    # recall 不属 15 件 typed 读工具：注册面单列，输出非 aik-read/1。
+    ("recall", "R", "宿主 SME HTTP",
+     "检索结果文本（非 aik-read/1）",
+     "按 query/layer 检索长期记忆；注册条件 OCC_ORCH_TOOLS || OCC_RECALL_TOOL，"
+     "task 不连带；SME 未跑时如实报错",
+     "免确认（审计 confirm=read-tool）",
+     TC + ":275-292,327-338,432-453,576-585,5419"),
 ]
 
 # ---------------------------------------------------------------------------
@@ -468,9 +573,18 @@ def N(form, ev):
             "partial": False, "verdict": "ok"}
 
 
+def T(tool, call, form, ev, root_only=False, cond="", partial=False):
+    """B4 typed 只读工具读面（service_status/process_list/...）。call 是
+    代表性调用文本，只用于矩阵展示；是否可达按工具是否注册求值。"""
+    return {"kind": "occ:typed", "tool": tool, "target": call, "form": form,
+            "ev": ev, "root_only": root_only, "cond": cond,
+            "partial": partial, "verdict": "ok"}
+
+
 EV_READ = TC + ":750-815（read 无路径域限制）"
 EV_GLOB = TC + ":1234-1347（glob 走宿主目录；200 项上限 1159,1216-1219）"
 EV_READ0 = TC + ":515-552（procfs/sysfs 零尺寸文件流式读）"
+EV_TYPED = "read_tools.c（B4 typed 只读工具，统一 aik-read/1 JSON 信封）"
 EV_SMEAPI = "aikernel-memory.service:8；smehttp/routes.c:7-36（GET /health /stats /export /regions /graph /config）"
 EV_DTAPI = "aik-desktop.service:3,12；desktop/desktopd.c:247-626（GET /api/health /stats /apps /windows /theme /wallpaper /notifs /clipboard /chat/*）"
 EV_TRACE = "occ_tools/occ_tools.h:16-18,43-44（trace 落 ~/.occ/trace/<session>.jsonl）"
@@ -508,11 +622,15 @@ def CD(path):
 READ_MAP = {
     # ---- 进程/线程/调度 ----
     "PROC-01": [
+        T("process_list", "process_list action=list sort=cpu limit=50",
+          "structured", EV_TYPED + "；/proc 聚合 pid/ppid/comm/rss/cpu/threads"),
         G("*", "/proc", "raw", EV_GLOB + "；宿主进程数超过约 190 项即截断", partial=True),
         R("/proc/1/status", "structured", EV_READ + "；须逐 pid 读", partial=True),
         S("ps -eo pid,ppid,stat,comm"),
     ],
     "PROC-02": [
+        T("process_list", "process_list action=info pid=<pid>",
+          "structured", EV_TYPED + "；status 的 Threads 字段"),
         G("task/*", "/proc/1", "raw", EV_GLOB),
         R("/proc/1/status", "structured", EV_READ + "（Threads: 字段）"),
     ],
@@ -522,6 +640,9 @@ READ_MAP = {
         S("ps -eo pid,ni,pri,comm"),
     ],
     "PROC-04": [
+        T("process_list", "process_list action=info pid=<pid> include_cmdline=false",
+          "structured", EV_TYPED + "；io.read_bytes/io.write_bytes（smaps/fd 仍不读）",
+          partial=True),
         R("/proc/1/smaps", "structured", EV_READ + "；0400 属主 root", root_only=True),
         R("/proc/1/io", "structured", EV_READ + "；0400 属主 root", root_only=True),
         G("fd/*", "/proc/1", "raw", EV_GLOB + "；0500 属主 root", root_only=True),
@@ -549,25 +670,37 @@ READ_MAP = {
                R("/proc/sys/vm/readahead", "structured", EV_READ0),
                R("/sys/class/bdi/8:0/read_ahead_kb", "structured", EV_READ0, cond=COND_NODE)],
     # ---- cgroup ----
-    "CG-01": [S("cat /sys/fs/cgroup/cgroup.controllers"),
-              R("/sys/fs/cgroup/cgroup.controllers", "structured", EV_READ0),
-              R("/sys/fs/cgroup/system.slice/memory.max", "structured",
-                EV_READ0 + "（根 cgroup 没有 memory.max，须指到非根 cgroup）"),
-              R("/sys/fs/cgroup/system.slice/cpu.max", "structured", EV_READ0)],
-    "CG-02": [R("/sys/fs/cgroup/system.slice/memory.current", "structured", EV_READ0),
-              R("/sys/fs/cgroup/system.slice/memory.stat", "structured", EV_READ0),
-              S("cat /sys/fs/cgroup/memory.current")],
+    "CG-01": [
+        T("cgroup_status", "cgroup_status action=tree limit=50",
+          "structured", EV_TYPED + "；/sys/fs/cgroup 前缀 + realpath 校验"),
+        S("cat /sys/fs/cgroup/cgroup.controllers"),
+        R("/sys/fs/cgroup/cgroup.controllers", "structured", EV_READ0),
+        R("/sys/fs/cgroup/system.slice/memory.max", "structured",
+          EV_READ0 + "（根 cgroup 没有 memory.max，须指到非根 cgroup）"),
+        R("/sys/fs/cgroup/system.slice/cpu.max", "structured", EV_READ0)],
+    "CG-02": [
+        T("cgroup_status", "cgroup_status action=usage limit=50",
+          "structured", EV_TYPED + "；memory.current/cpu.stat/pids.current 聚合"),
+        R("/sys/fs/cgroup/system.slice/memory.current", "structured", EV_READ0),
+        R("/sys/fs/cgroup/system.slice/memory.stat", "structured", EV_READ0),
+        S("cat /sys/fs/cgroup/memory.current")],
     # ---- 文件/目录/元数据/ACL/xattr ----
     "FS-01": [R("/etc/hostname", "raw", EV_READ)],
     "FS-02": [G("*", "/etc/systemd/system", "raw", EV_GLOB + "（只有路径，无类型/权限/属主/大小）")],
-    "FS-03": [G("ssh_host_*", "/etc/ssh", "raw", EV_GLOB + "（只有文件名：存在性与名字，无 mode/属主/大小/时间）", partial=True),
-              S("stat /usr/local/bin/occ")],
+    "FS-03": [
+        T("disk_usage", "disk_usage action=stat path=<path>",
+          "structured", EV_TYPED + "；lstat 元数据"),
+        G("ssh_host_*", "/etc/ssh", "raw", EV_GLOB + "（只有文件名：存在性与名字，无 mode/属主/大小/时间）", partial=True),
+        S("stat /usr/local/bin/occ")],
     "FS-04": [R("/etc/hostname", "raw", EV_READ)],
     "FS-05": [G("*", "/etc/cron.d", "raw", EV_GLOB)],
     "FS-06": [X("getfacl", "出厂树无 getfacl/setfacl；沙箱 stat 只见沙箱可见树")],
     "FS-07": [X("getfattr", "出厂树无 getfattr/setfattr")],
     "FS-08": [S("lsattr /usr/local/bin/occ")],
-    "FS-09": [S("sha256sum /etc/aikernel/policy.conf")],
+    "FS-09": [
+        T("file_hash", "file_hash path=<path> algo=sha256",
+          "structured", EV_TYPED + "；流式 sha256 + 路径拒绝面"),
+        S("sha256sum /etc/aikernel/policy.conf")],
     "FS-10": [S("quota --help"), K("quota get")],
     # ---- 磁盘/分区/文件系统/SMART ----
     "DISK-01": [S("lsblk -J"), S("cat /proc/partitions"),
@@ -578,27 +711,57 @@ READ_MAP = {
     "DISK-03": [S("smartctl -a /dev/sda")],
     "DISK-04": [S("lsblk -J"),
                 R("/sys/block/dm-0/dm/name", "structured", EV_READ0, cond=COND_NODE)],
-    "DISK-05": [S("df -P"), S("du -x -d1 /var")],
+    "DISK-05": [
+        T("disk_usage", "disk_usage action=df limit=20",
+          "structured", EV_TYPED + "；df -P -k 换算字节"),
+        S("df -P"), S("du -x -d1 /var")],
     "DISK-06": [S("cat /proc/mdstat"), S("lsblk -J"),
                 R("/proc/mdstat", "structured", EV_READ0)],
     # ---- systemd/服务/日志/启动 ----
-    "SYS-01": [G("*.service", "/etc/systemd/system", "raw", EV_GLOB + "（只有 unit 文件名，无 active/failed 状态）", partial=True),
-               G("*", "/run/systemd/system", "raw", EV_GLOB + "（运行态生成物）", cond=COND_SVC, partial=True),
-               S("systemctl list-units --no-pager")],
-    "SYS-02": [S("systemctl --failed --no-legend")],
-    "SYS-03": [G("*", "/var/log/journal", "raw", EV_GLOB + "；/var/log/journal 2750 root:systemd-journal；日志本体二进制，occ read 拒读", root_only=True, partial=True),
-               R("/tmp/sme.log", "raw", EV_READ + "；aikernel-memory.service:9-10 把 aikd 标准输出/错误追加到这里"),
-               S("journalctl -o json --no-pager -n 100")],
-    "SYS-04": [S("dmesg --color=never",
-                 cond="依赖运行态：kernel.dmesg_restrict=0（沙箱无 CAP_SYSLOG）")],
-    "SYS-05": [S("cat /proc/cmdline"), R("/proc/cmdline", "structured", EV_READ0),
-               G("*", "/boot", "raw", EV_GLOB, partial=True),
-               R("/boot/grub/grubenv", "raw", EV_READ + "；/boot/grub 属 root", root_only=True, partial=True),
-               S("aik-upgrade status")],
-    "SYS-06": [S("systemd-analyze time")],
-    "SYS-07": [G("*.timer", "/etc/systemd/system", "raw", EV_GLOB + "（只有文件名，无下次触发时间）", partial=True),
-               G("*", "/etc/cron.d", "raw", EV_GLOB),
-               S("systemctl list-timers --no-pager")],
+    "SYS-01": [
+        T("service_status", "service_status action=list limit=50",
+          "structured", EV_TYPED + "；systemctl list-units 只读动词"),
+        G("*.service", "/etc/systemd/system", "raw", EV_GLOB + "（只有 unit 文件名，无 active/failed 状态）", partial=True),
+        G("*", "/run/systemd/system", "raw", EV_GLOB + "（运行态生成物）", cond=COND_SVC, partial=True),
+        S("systemctl list-units --no-pager")],
+    "SYS-02": [
+        T("service_status", "service_status action=failed limit=50",
+          "structured", EV_TYPED + "；systemctl list-units --failed"),
+        S("systemctl --failed --no-legend")],
+    "SYS-03": [
+        T("log_query", "log_query source=journal limit=50",
+          "structured", EV_TYPED + "；journalctl -o json + 字段白名单/脱敏"),
+        G("*", "/var/log/journal", "raw", EV_GLOB + "；/var/log/journal 2750 root:systemd-journal；日志本体二进制，occ read 拒读", root_only=True, partial=True),
+        R("/tmp/sme.log", "raw", EV_READ + "；aikernel-memory.service:9-10 把 aikd 标准输出/错误追加到这里"),
+        S("journalctl -o json --no-pager -n 100")],
+    "SYS-04": [
+        T("log_query", "log_query source=dmesg limit=50",
+          "structured", EV_TYPED + "；dmesg --time-format=iso（无 -c/--clear）",
+          cond="依赖运行态：kernel.dmesg_restrict=0 或 CAP_SYSLOG",
+          partial=True),
+        S("dmesg --color=never",
+          cond="依赖运行态：kernel.dmesg_restrict=0（沙箱无 CAP_SYSLOG）")],
+    "SYS-05": [
+        T("boot_status", "boot_status action=summary",
+          "structured", EV_TYPED + "；/proc/cmdline 全局可读，/boot 槽状态仅 root",
+          partial=True),
+        T("upgrade_status", "upgrade_status action=status",
+          "structured", EV_TYPED + "；aik-upgrade status 只读 verb，/boot 状态仅 root",
+          partial=True),
+        S("cat /proc/cmdline"), R("/proc/cmdline", "structured", EV_READ0),
+        G("*", "/boot", "raw", EV_GLOB, partial=True),
+        R("/boot/grub/grubenv", "raw", EV_READ + "；/boot/grub 属 root", root_only=True, partial=True),
+        S("aik-upgrade status")],
+    "SYS-06": [
+        T("boot_status", "boot_status action=analyze limit=50",
+          "structured", EV_TYPED + "；systemd-analyze time/blame --no-pager"),
+        S("systemd-analyze time")],
+    "SYS-07": [
+        T("service_status", "service_status action=timers limit=50",
+          "structured", EV_TYPED + "；systemctl list-timers --all"),
+        G("*.timer", "/etc/systemd/system", "raw", EV_GLOB + "（只有文件名，无下次触发时间）", partial=True),
+        G("*", "/etc/cron.d", "raw", EV_GLOB),
+        S("systemctl list-timers --no-pager")],
     "SYS-08": [G("*.d/*.conf", "/etc/systemd/system", "raw", EV_GLOB),
                R("/etc/systemd/system/aikernel-api.service", "raw", EV_READ)],
     # ---- 网络 ----
@@ -610,16 +773,24 @@ READ_MAP = {
                R("/proc/net/route", "structured", EV_READ0)],
     "NET-03": [S("ss -tunl"), S("cat /proc/net/tcp"),
                R("/proc/net/tcp", "structured", EV_READ0)],
-    "NET-04": [S("cat /proc/net/nf_conntrack", cond=COND_NODE),
-               R("/proc/net/nf_conntrack", "structured", EV_READ0, cond=COND_NODE),
-               S("conntrack -L")],
+    "NET-04": [
+        T("conntrack_list", "conntrack_list action=summary proto=all limit=200",
+          "structured", EV_TYPED + "；/proc/net/nf_conntrack 解析；模块缺失 E_UNAVAILABLE",
+          cond="依赖运行态：nf_conntrack 已加载"),
+        S("cat /proc/net/nf_conntrack", cond=COND_NODE),
+        R("/proc/net/nf_conntrack", "structured", EV_READ0, cond=COND_NODE),
+        S("conntrack -L")],
     "NET-05": [S("cat /etc/resolv.conf"), R("/etc/resolv.conf", "structured", EV_READ),
                S("nslookup 127.0.0.1"), S("resolvectl status")],
-    "NET-06": [R("/etc/nftables.conf", "raw", EV_READ), S("nft list ruleset"),
-               S("cat /sys/kernel/security/apparmor/profiles"),
-               R("/sys/kernel/security/apparmor/profiles", "raw",
-                 EV_READ0 + "；securityfs 属 root", root_only=True,
-                 cond="依赖运行态：securityfs 已挂载")],
+    "NET-06": [
+        T("firewall_status", "firewall_status action=runtime family=all limit=200",
+          "structured", EV_TYPED + "；nft -j list ruleset（只读动词；root/CAP_NET_ADMIN）",
+          root_only=True),
+        R("/etc/nftables.conf", "raw", EV_READ), S("nft list ruleset"),
+        S("cat /sys/kernel/security/apparmor/profiles"),
+        R("/sys/kernel/security/apparmor/profiles", "raw",
+          EV_READ0 + "；securityfs 属 root", root_only=True,
+          cond="依赖运行态：securityfs 已挂载")],
     "NET-07": [G("*", "/run/netns", "raw", EV_GLOB, cond="依赖运行态：存在具名 netns", partial=True),
                S("ip netns list", verdict="no",
                  ev="沙箱无 /var/run/netns（" + SB + ":824-859）→ 恒空表")],
@@ -629,32 +800,51 @@ READ_MAP = {
     # ---- 用户/组/会话/sudo/策略/租约 ----
     "ID-01": [R("/etc/passwd", "raw", EV_READ), S("getent passwd"), S("cat /etc/passwd")],
     "ID-02": [R("/etc/group", "raw", EV_READ), S("getent group")],
-    "ID-03": [S("who"), S("ps -eo user,tty,stat,comm"), K("session list"),
-              R("/proc/1/loginuid", "raw", EV_READ + "；须逐 pid glob+read，且无 tty/来源/空闲", partial=True)],
+    "ID-03": [
+        T("session_list", "session_list action=list limit=50",
+          "structured", EV_TYPED + "；loginctl list-sessions；Remote 只给 bool"),
+        S("who"), S("ps -eo user,tty,stat,comm"), K("session list"),
+        R("/proc/1/loginuid", "raw", EV_READ + "；须逐 pid glob+read，且无 tty/来源/空闲", partial=True)],
     "ID-04": [R("/etc/sudoers", "raw",
                 EV_READ + "；0440 root:root（出厂暂存树不含该文件，由基础镜像提供）", root_only=True),
               K("policy get sudoers")],
-    "ID-05": [R("/etc/aikernel/policy.conf", "raw", EV_READ),
-              K("policy get", ev="aikctl:4610-4656；" + EV_ETCHK),
-              G("*.json", "/var/lib/aikernel/leases", "raw",
-                EV_GLOB + "；docs/W74-LEASE.md（租约 JSON 存放处）", cond="依赖运行态：存在租约文件"),
-              R("/etc/aikernel/tools.json", "structured", EV_READ + "；266KB，须分页窗口读")],
+    "ID-05": [
+        T("policy_status", "policy_status action=get",
+          "structured", EV_TYPED + "；aikctl policy get --json 只读；删除 unparsed[].raw",
+          root_only=True),
+        R("/etc/aikernel/policy.conf", "raw", EV_READ),
+        K("policy get", ev="aikctl:4610-4656；" + EV_ETCHK),
+        G("*.json", "/var/lib/aikernel/leases", "raw",
+          EV_GLOB + "；docs/W74-LEASE.md（租约 JSON 存放处）", cond="依赖运行态：存在租约文件"),
+        R("/etc/aikernel/tools.json", "structured", EV_READ + "；266KB，须分页窗口读")],
     "ID-06": [R("/etc/ssh/sshd_config", "raw", EV_READ),
               G("*", "/etc/ssh/sshd_config.d", "raw", EV_GLOB)],
     "ID-07": [R("/root/.ssh/authorized_keys", "raw", EV_READ + "；/root 0700", root_only=True)],
     "ID-08": [G("ssh_host_*", "/etc/ssh", "raw", EV_GLOB + "（只有文件名）", partial=True),
               R("/etc/ssh/ssh_host_ed25519_key.pub", "raw", EV_READ)],
     # ---- 包管理 ----
-    "PKG-01": [R("/var/lib/dpkg/status", "raw",
-                 EV_READ + "；151KB，单次窗口 8KB/500 行 → 约 30 次分页"),
-               S("dpkg-query -W")],
+    "PKG-01": [
+        T("pkg_status", "pkg_status action=installed limit=200",
+          "structured", EV_TYPED + "；dpkg-query -W"),
+        R("/var/lib/dpkg/status", "raw",
+          EV_READ + "；151KB，单次窗口 8KB/500 行 → 约 30 次分页"),
+        S("dpkg-query -W")],
     "PKG-02": [R("/etc/apt/sources.list", "raw", EV_READ,
                  cond="依赖基础镜像提供该文件（出厂暂存树不含）"),
                G("*", "/etc/apt/sources.list.d", "raw", EV_GLOB),
                R("/etc/apt/apt.conf.d/51-aik-upgrade-policy", "raw", EV_READ)],
-    "PKG-03": [S("apt list --upgradable")],
-    "PKG-04": [S("dpkg-query -W")],
-    "PKG-05": [R("/var/lib/dpkg/status", "raw", EV_READ + "；分页"), S("uname -r")],
+    "PKG-03": [
+        T("pkg_status", "pkg_status action=updates limit=200",
+          "structured", EV_TYPED + "；apt list --upgradable（只读）"),
+        S("apt list --upgradable")],
+    "PKG-04": [
+        T("pkg_status", "pkg_status action=info package=<name>",
+          "structured", EV_TYPED + "；dpkg-query -s；不安装/不卸载"),
+        S("dpkg-query -W")],
+    "PKG-05": [
+        T("pkg_status", "pkg_status action=policy package=<name>",
+          "structured", EV_TYPED + "；apt-cache policy；不升级"),
+        R("/var/lib/dpkg/status", "raw", EV_READ + "；分页"), S("uname -r")],
     # ---- 硬件 ----
     "HW-01": [S("lscpu -J"), R("/proc/cpuinfo", "structured", EV_READ0)],
     "HW-02": [G("*", "/sys/class/drm", "raw", EV_GLOB, cond=COND_NODE),
@@ -717,16 +907,44 @@ READ_MAP = {
     "DT-08": [CD("/api/clipboard")],
     "DT-09": [CD("/api/chat/history"), CD("/api/chat/sessions")],
     # ---- 时间/NTP/cron ----
-    "TIME-01": [S("date"),
-                G("synchronized", "/run/systemd/timesync", "raw",
-                  EV_GLOB + "（文件存在=已同步）", cond="依赖运行态：systemd-timesyncd 在用"),
-                S("timedatectl show")],
+    "TIME-01": [
+        T("time_status", "time_status action=status",
+          "structured", EV_TYPED + "；timedatectl show + /etc/timezone"),
+        S("date"),
+        G("synchronized", "/run/systemd/timesync", "raw",
+          EV_GLOB + "（文件存在=已同步）", cond="依赖运行态：systemd-timesyncd 在用"),
+        S("timedatectl show")],
     "TIME-02": [],
     "TIME-03": [G("*", "/etc/cron.d", "raw", EV_GLOB),
                 G("*.timer", "/etc/systemd/system", "raw", EV_GLOB + "（只有文件名，无下次触发时间）", partial=True),
                 R("/etc/crontab", "raw", EV_READ, cond="依赖基础镜像提供该文件"),
                 S("systemctl list-timers --no-pager")],
 }
+
+# ---------------------------------------------------------------------------
+# B4（2026-11-30）：15 件 typed 读工具落地后的申报级别覆盖。
+#   旧目录只把下列对象申报到 raw（FS-09 还是 n/a）；typed 工具返回稳定
+#   JSON 字段，按新读面显式申报 structured。只覆盖本批验收点名的 10 件，
+#   其余对象仍受旧申报上限约束（语义级别不高于旧申报）。
+# ---------------------------------------------------------------------------
+DECLARED_OVERRIDE = {
+    "PROC-01": "structured",
+    "PROC-02": "structured",
+    "SYS-04": "structured",
+    "PKG-01": "structured",
+    "PKG-03": "structured",
+    "PKG-04": "structured",
+    "PKG-05": "structured",
+    "ID-03": "structured",
+    "NET-06": "structured",
+    "FS-09": "structured",
+}
+# FS-09：file_hash 接通后不再是 n/a（objects_applicable 90→91）。
+STATUS_OVERRIDE = {"FS-09": "applicable"}
+
+
+def obj_status(oid):
+    return STATUS_OVERRIDE.get(oid, OBJ[oid]["status"])
 
 # ---------------------------------------------------------------------------
 # 对象 → 出厂写面。条目：(通道, 动作, 档, 依据)
@@ -869,6 +1087,8 @@ P_OC = "user/ai-runtime/occ/occ.c"
 P_API = "user/services/api/apiask.c"
 P_CONSOLE = "user/console/session/aik-console"
 P_UNIT = "factory/etc/systemd/system/aikernel-api.service"
+P_UNIT_DT = "factory/etc/systemd/system/aik-desktop.service"
+P_UNIT_DTW = "user/desktop/web-demo/aik-desktop.service"
 P_POLICY = "factory/etc/aikernel/policy.conf"
 P_TOOLS = "user/ai-runtime/executor/tools.json"
 P_SCEN = "tests/ai-runtime/suite/usage/scenarios.json"
@@ -911,6 +1131,23 @@ def _block(src, head):
     return m.group(1) if m else ""
 
 
+def _brace_block(src, idx):
+    """src[idx] 之后第一个 '{' 起、配对花括号的内部文本（不含外层括号）。
+    用于按分支证明注册项位置，不依赖单行缩进/容量守卫的具体写法。"""
+    start = src.find("{", idx)
+    if start < 0:
+        return ""
+    depth = 0
+    for i in range(start, len(src)):
+        if src[i] == "{":
+            depth += 1
+        elif src[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return src[start + 1:i]
+    return ""
+
+
 def source_facts(repo):
     sb = read_text(repo, P_SB)
     tc = read_text(repo, P_TC)
@@ -920,6 +1157,8 @@ def source_facts(repo):
     api = read_text(repo, P_API)
     con = read_text(repo, P_CONSOLE)
     unit = read_text(repo, P_UNIT)
+    dt1 = read_text(repo, P_UNIT_DT)
+    dt2 = read_text(repo, P_UNIT_DTW)
     pol = read_text(repo, P_POLICY)
     facts = []
 
@@ -986,6 +1225,66 @@ def source_facts(repo):
       and "if (occ_abs_under_home_occ(abs))" in tc)
     F("F23", "W2 档位取自 policy（按 uid）；headless 须显式 --allow-w2",
       "ai_policy_mode_for_uid(getuid())" in oc and '"--allow-w2"' in oc)
+    # B4（2026-11-30）：15 件 typed 读工具与 recall 单列的入口开关面。
+    gate_lines = [ln for ln in con.splitlines()
+                  if "AIK_CONSOLE_GATE_ONLY=1" in ln and "echo" not in ln
+                  and not ln.lstrip().startswith("#")]
+    F("F24", "三入口置 OCC_READ_TOOLS=1/OCC_RECALL_TOOL=1（console 4 条真执行行；"
+             "api/desktop 各两行 Environment；desktop 两份逐字一致；gate-only 两行不加）",
+      con.count("OCC_READ_TOOLS=1") == 4
+      and con.count("OCC_RECALL_TOOL=1") == 4
+      and len(gate_lines) == 2
+      and all("OCC_READ_TOOLS" not in ln and "OCC_RECALL_TOOL" not in ln
+              for ln in gate_lines)
+      and "Environment=OCC_READ_TOOLS=1" in unit
+      and "Environment=OCC_RECALL_TOOL=1" in unit
+      and "Environment=OCC_READ_TOOLS=1" in dt1
+      and "Environment=OCC_RECALL_TOOL=1" in dt1
+      and dt1 == dt2,
+      "console read=%d recall=%d gate=%d；api=%s；desktop=%s；desktop两份一致=%s"
+      % (con.count("OCC_READ_TOOLS=1"), con.count("OCC_RECALL_TOOL=1"),
+         len(gate_lines),
+         "Environment=OCC_READ_TOOLS=1" in unit
+         and "Environment=OCC_RECALL_TOOL=1" in unit,
+         "Environment=OCC_READ_TOOLS=1" in dt1
+         and "Environment=OCC_RECALL_TOOL=1" in dt1, dt1 == dt2))
+    # B4 §C.1：A 路实现带容量守卫（if (k < OCC_TOOL_DYN_MAX) def_task_set...），
+    # 不能按单行形态匹配；按花括号块提取证明 task 只在 key&2 分支、recall
+    # 在 key&2 与 key&16 两个分支各一次。task 误进 recall 单列分支时
+    # task_orch_block 为假。
+    m_orb = re.search(r"if \(key & 2\)\s*\{", tc)
+    m_rec = re.search(r"else if \(key & 16\)\s*\{", tc)
+    orch_block = _brace_block(tc, m_orb.start()) if m_orb else ""
+    recall_block = _brace_block(tc, m_rec.start()) if m_rec else ""
+    task_calls = len(re.findall(r"def_task_set\s*\(\s*&", tc))
+    task_gate_ok = (task_calls == 1
+                    and "def_task_set(" in orch_block
+                    and "def_task_set(" not in recall_block
+                    and "def_recall_set(" in orch_block
+                    and "def_recall_set(" in recall_block)
+    F("F25", "读工具默认关：OCC_READ_TOOLS/OCC_RECALL_TOOL 只有 getenv 闸、源码无 setenv "
+             "默认开；三入口不置 OCC_ORCH_TOOLS；task 仅在 OCC_ORCH_TOOLS 下注册",
+      ('getenv("OCC_READ_TOOLS")' in tc or "occ_read_tools_enabled" in tc)
+      and ('getenv("OCC_RECALL_TOOL")' in tc or "occ_recall_tool_enabled" in tc)
+      and 'setenv("OCC_READ_TOOLS"' not in tc + oc
+      and 'setenv("OCC_RECALL_TOOL"' not in tc + oc
+      and "OCC_ORCH_TOOLS" not in con
+      and "OCC_ORCH_TOOLS" not in unit
+      and "OCC_ORCH_TOOLS" not in dt1
+      and "OCC_ORCH_TOOLS" not in dt2
+      and re.search(r"occ_orch_tools_enabled\(\)[^;]{0,240}OCC_T_TASK",
+                    tc, re.S) is not None
+      and task_gate_ok,
+      "read旗=%s recall旗=%s setenv=%s orch(console/api/desktop)=%s/%s/%s "
+      "task分支=%s task调用数=%d recall双分支=%s"
+      % ('getenv("OCC_READ_TOOLS")' in tc or "occ_read_tools_enabled" in tc,
+         'getenv("OCC_RECALL_TOOL")' in tc or "occ_recall_tool_enabled" in tc,
+         ('setenv("OCC_READ_TOOLS"' in tc + oc
+          or 'setenv("OCC_RECALL_TOOL"' in tc + oc),
+         "OCC_ORCH_TOOLS" in con, "OCC_ORCH_TOOLS" in unit,
+         "OCC_ORCH_TOOLS" in dt1 or "OCC_ORCH_TOOLS" in dt2,
+         "def_task_set(" in orch_block, task_calls,
+         "def_recall_set(" in orch_block and "def_recall_set(" in recall_block))
     F("F14", "出厂 policy：root=privileged / wheel=confirmed / default=restricted",
       re.search(r"\[root\]\s*\nmode\s*=\s*privileged", pol) is not None
       and re.search(r"\[wheel\]\s*\nmode\s*=\s*confirmed", pol) is not None
@@ -1016,7 +1315,11 @@ def factory_tools(repo, reg):
     m = re.search(r"static const occ_tool_def TOOLS\[\] = \{(.*?)\n\};", tc, re.S)
     default = [defines[k] for k in re.findall(r"\{ (OCC_T_\w+),", m.group(1))
                if k in defines] if m else []
-    factory = default + ["config_write_network"]     # 出厂 OCC_NETCFG_TOOLS=1
+    factory = default + list(B4_READ_TOOL_NAMES) + \
+        ["recall", "config_write_network"]
+    # B4：三入口置 OCC_READ_TOOLS=1/OCC_RECALL_TOOL=1。recall 单列（不连带
+    # task；OCC_ORCH_TOOLS 三入口全不置），config_write_network 由
+    # OCC_NETCFG_TOOLS=1 注册。registry 侧仍只有 6 件重名可达。
     reach_reg = sorted(set(occ_reg) & set(factory))
     unreach = [t for t in tools if t["name"] not in reach_reg]
     chan = {}
@@ -1056,6 +1359,12 @@ def eval_path(p, ident, admin_sandbox):
             return False, "perm", "R"
         return True, "ok", "R"
     if kind == "occ:netcfg":
+        return True, "ok", "R"
+    if kind == "occ:typed":
+        # B4 15 件 typed 只读工具（OCC_READ_TOOLS=1 注册）：宿主固定 argv /
+        # 原生读；admin 受宿主权限约束（root_only 同 occ:read 口径）。
+        if p["root_only"] and ident == "admin":
+            return False, "perm", "R"
         return True, "ok", "R"
     if ident == "admin" and admin_sandbox == "no":
         return False, "no-sandbox", "W1"
@@ -1103,7 +1412,7 @@ def eval_object(oid, oldo, ident, admin_sandbox):
         q["reach"], q["state"], q["risk"] = eval_path(q, ident, admin_sandbox)
         paths.append(q)
     reach = [p for p in paths if p["reach"]]
-    declared = o["semantic"]
+    declared = DECLARED_OVERRIDE.get(oid, o["semantic"])
     if not reach:
         level = "none"
     else:
@@ -1125,7 +1434,8 @@ def eval_object(oid, oldo, ident, admin_sandbox):
                        "reach": ok, "state": state})
     wreach = [w for w in writes if w["reach"]]
     return {
-        "id": oid, "name": o["name"], "class": o["class"], "status": o["status"],
+        "id": oid, "name": o["name"], "class": o["class"], "status": obj_status(oid),
+        "old_status": o["status"],
         "gap": o["gap"], "write_na": o["write_na"],
         "old_level": oldo["semantic_level"], "old_read_any": oldo["read_any"],
         "old_read_direct": oldo["read_direct"],
@@ -1229,7 +1539,7 @@ def classify_gaps(oldmap, views):
         rmap = {o["id"]: o for o in views["root"]["objects"]}
         detail, labels, toks = [], [], {}
         for i in ids:
-            if OBJ[i]["status"] == "n/a":
+            if obj_status(i) == "n/a":
                 continue
             r = rmap[i]
             detail.append("%s %s→%s" % (
@@ -1287,6 +1597,8 @@ def mapping_sha():
                        "WRITE_MAP": {k: [list(x) for x in v] for k, v in WRITE_MAP.items()},
                        "SBX": SBX, "AIKCTL_SUBS": AIKCTL_SUBS,
                        "OCC_TOOLS": OCC_TOOLS, "TOP15": TOP15,
+                       "DECLARED_OVERRIDE": DECLARED_OVERRIDE,
+                       "STATUS_OVERRIDE": STATUS_OVERRIDE,
                        "W2_HARD": sorted(W2_HARD)},
                       ensure_ascii=False, sort_keys=True).encode("utf-8")
     return hashlib.sha256(blob).hexdigest()
@@ -2260,8 +2572,9 @@ def render_reach(rep):
         "- 退出码到 occ 文本的映射："
         + "；".join("`%s`=%s" % (k, v) for k, v in OCC_VIEW_DESC)
         + "。采集行的标签是据此推定，AIF-09 记录了 1/2 与包装器故障的歧义。",
-        "- 对象分母取本报告静态目录的 90 个适用对象。每批按与目标对象相符的数据判定，"
-        "可读表示相应数据类型已证，整份输出、全部读面与其他机器运行态另需核验。",
+        "- 对象分母取本报告静态目录的 %d 个适用对象。每批按与目标对象相符的数据判定，"
+        "可读表示相应数据类型已证，整份输出、全部读面与其他机器运行态另需核验。"
+        % rep["views"]["root"]["objects_applicable"],
         "",
     ]
     for label, source in zip(labels, sources):
@@ -2457,17 +2770,22 @@ def render_markdown(rep):
     n_root = rv["root"]["objects_applicable"]
     n_adm = rv["admin"]["objects_applicable"]
 
-    def line(title, k, kp, den):
+    def line(title, k, kp, den_old, den_root, den_admin):
         return ("| %s | %d/%d = %.1f%% | **%d/%d = %.1f%%** | **%d/%d = %.1f%%** |"
-                % (title, ov[k], den, ov[kp], rv["root"][k], den, rv["root"][kp],
-                   rv["admin"][k], den, rv["admin"][kp]))
+                % (title, ov[k], den_old, ov[kp], rv["root"][k], den_root,
+                   rv["root"][kp], rv["admin"][k], den_admin,
+                   rv["admin"][kp]))
 
-    L.append(line("可读对象 read_any", "read_any", "read_any_pct", n_old))
-    L.append(line("免确认读 read_direct", "read_direct", "read_direct_pct", n_old))
+    L.append(line("可读对象 read_any", "read_any", "read_any_pct",
+                  n_old, n_root, n_adm))
+    L.append(line("免确认读 read_direct", "read_direct", "read_direct_pct",
+                  n_old, n_root, n_adm))
     L.append("| 须确认才可达的读面（对象数） | — | %d | %d |"
              % (rv["root"]["read_gated"], rv["admin"]["read_gated"]))
-    L.append(line("带类型语义 semantic", "semantic_high", "semantic_high_pct", n_old))
-    L.append(line("结构化+语义", "semantic_structured", "semantic_structured_pct", n_old))
+    L.append(line("带类型语义 semantic", "semantic_high", "semantic_high_pct",
+                  n_old, n_root, n_adm))
+    L.append(line("结构化+语义", "semantic_structured", "semantic_structured_pct",
+                  n_old, n_root, n_adm))
     L.append("| 原始文本 raw 对象数 | %d | %d | %d |"
              % (len(ov["semantic_raw_objects"]), len(rv["root"]["semantic_raw_objects"]),
                 len(rv["admin"]["semantic_raw_objects"])))
@@ -2478,9 +2796,12 @@ def render_markdown(rep):
              % (len(rv["root"]["read_only_partial"]), len(rv["admin"]["read_only_partial"])))
     L.append("| 仅依赖运行态（cond）对象数 | — | %d | %d |"
              % (len(rv["root"]["read_only_cond"]), len(rv["admin"]["read_only_cond"])))
-    L.append(line("可写对象 write_any", "write_any", "write_any_pct", ov["write_applicable"]))
+    L.append(line("可写对象 write_any", "write_any", "write_any_pct",
+                  ov["write_applicable"], rv["root"]["write_applicable"],
+                  rv["admin"]["write_applicable"]))
     L.append(line("免确认直写 write_direct", "write_direct", "write_direct_pct",
-                  ov["write_applicable"]))
+                  ov["write_applicable"], rv["root"]["write_applicable"],
+                  rv["admin"]["write_applicable"]))
     L.append("| 仅确认后可写的对象数 | — | %d | %d |"
              % (len(rv["root"]["write_gated_only"]), len(rv["admin"]["write_gated_only"])))
     L.append("| 注册表工具可达数 | %d/%d | %d/%d | %d/%d |"
@@ -2488,9 +2809,10 @@ def render_markdown(rep):
                 len(tv["factory_reachable_registry"]), tv["registry_total"],
                 len(tv["factory_reachable_registry"]), tv["registry_total"]))
     L.append("")
-    L.append("- 分母：读面 %d 个适用对象（另 %d 个 n/a 不入分母：%s）；写面 %d 个可写对象。"
-             % (n_old, len(rv["root"]["na_ids"]), "、".join(rv["root"]["na_ids"]),
-                ov["write_applicable"]))
+    L.append("- 分母：旧口径读面 %d 个适用对象；出厂读面 %d 个适用对象"
+             "（另 %d 个 n/a 不入分母：%s）；写面 %d 个可写对象。"
+             % (n_old, n_root, len(rv["root"]["na_ids"]),
+                "、".join(rv["root"]["na_ids"]), ov["write_applicable"]))
     L.append("- 旧口径「同机复算」在本机静态求值（HTTP 探测替身为恒失败），与任务书引用的 11-23 重跑数字"
              "（可读 97.8% / 可直读 94.4% / 可写 91.3% / 带类型 10.0% / 结构化 74.4% / raw 22）可能有个位数出入。")
     L.append("- 出厂 root 不可达对象：%s。" % ("、".join(rv["root"]["read_absent_objects"]) or "无"))
@@ -2510,8 +2832,8 @@ def render_markdown(rep):
     for oid in OBJ:
         o = rmap[oid]
         old = ("读/" + o["old_level"]) if o["old_read_any"] else (
-            "n/a" if o["status"] == "n/a" else "无读面")
-        if o["status"] == "n/a":
+            "n/a" if o["old_status"] == "n/a" else "无读面")
+        if o["old_status"] == "n/a":
             old += "（n/a）"
         L.append("| %s %s | %s | %s | %s | %s |" % (
             oid, cell(o["name"]), old, paths_md(o), paths_md(amap[oid]), writes_md(o)))
@@ -2554,7 +2876,7 @@ def render_markdown(rep):
             g["id"], cell(g["object"]), g["priority"], cell(tk),
             cell("；".join(g["detail"]) or "（无适用读面对象）"), g["class"]))
     L.append("")
-    L.append("## 6. occ 十件工具逐件")
+    L.append("## 6. occ 工具逐件（出厂 %d 件）" % tv["factory_tools_total"])
     L.append("")
     L.append("| 工具 | 风险 | 执行面 | 输出 | 能触达什么 | 确认门 | 依据 |")
     L.append("|---|---|---|---|---|---|---|")
