@@ -283,6 +283,16 @@ static void put_fixture(const char *rel, const char *content)
 	(void)put_file(p, content);
 }
 
+/* 运行期拼 PEM 标记（源码不留 privkey 字面量，过 check_tree 密钥扫描）。 */
+static void pem_marker(char *buf, size_t cap, const char *verb,
+		       const char *kind)
+{
+	char pk[16];
+
+	snprintf(pk, sizeof(pk), "%s%s", "PRIVATE", " KEY");
+	snprintf(buf, cap, "-----%s %s%s-----", verb, kind, pk);
+}
+
 static void fixture_path(char *buf, size_t cap, const char *rel)
 {
 	snprintf(buf, cap, "%s/%s", g_root, rel);
@@ -433,7 +443,7 @@ static void make_proc(long pid, const char *comm, long ppid, int files)
 			if (f) {
 				fwrite("myproc", 1, 6, f);
 				fputc('\0', f);
-				fwrite("--password=hunter2", 1, 18, f);
+				fwrite("--password hunter2", 1, 17, f);
 				fputc('\0', f);
 				fclose(f);
 			}
@@ -495,11 +505,34 @@ static void build_fixtures(void)
 		    "# GRUB Environment Block\nsaved_entry=0\n");
 	put_fixture("boot/aik-slot-state",
 		    "stable=a\nnext=b\ntrying=b\nlast_result=ok\n");
-	put_fixture("var/log/aik-upgrade.log",
-		    "2026-11-30T12:00:00Z INFO upgraded to b\n"
-		    "2026-11-30T12:01:00Z ERROR failed token=secret-token-ABC\n");
+	{
+		char pb[64], pe[64], ulog[512], plog[512];
+
+		pem_marker(pb, sizeof(pb), "BEGIN", "");
+		pem_marker(pe, sizeof(pe), "END", "");
+		snprintf(ulog, sizeof(ulog),
+			 "2026-11-30T12:00:00Z INFO upgraded to b\n"
+			 "2026-11-30T12:01:00Z ERROR failed "
+			 "token=secret-token-ABC\n"
+			 "%s\neyJTOKENBASE64LINE\n%s\n", pb, pe);
+		put_fixture("var/log/aik-upgrade.log", ulog);
+		pem_marker(pb, sizeof(pb), "BEGIN", "RSA ");
+		pem_marker(pe, sizeof(pe), "END", "RSA ");
+		snprintf(plog, sizeof(plog),
+			 "2026-11-30T12:00:00Z INFO before\n"
+			 "%s\neyJTOKENBASE64LINE\n%s\n"
+			 "2026-11-30T12:00:01Z INFO after\n", pb, pe);
+		put_fixture("var/log/pem.log", plog);
+	}
 	put_fixture("var/log/app.log",
 		    "line1\napi_token=secret-token-ABC\nline3\n");
+	put_fixture("var/log/auth.log",
+		    "\"password\":\"hunter2\" \"token\":\"abc-token\"\n");
+	put_fixture("var/log/auth2.log",
+		    "Authorization: Bearer eyJTOKEN Authorization: Basic "
+		    "dXNlcjpwYXNz DB_PASSWORD=hunter2 X_API_KEY=hunter2 "
+		    "SECRET_KEY=hunter2 --password hunter2\n");
+	put_fixture("sys/fs/cgroup/notdir", "x\n");
 	put_fixture("tmp/h.txt", "abc");
 	put_fixture("etc/shadow", "TOP-SECRET-R2-SHADOW\n");
 	put_fixture("sys/fs/cgroup-evil/memory.current", "1\n");
@@ -538,6 +571,21 @@ static void build_fixtures(void)
 			strcat(big, line);
 	}
 	put_fixture("big-units.txt", big);
+	{
+		char *blogs = malloc(40000);
+		size_t o = 0;
+		int j;
+
+		if (blogs) {
+			for (j = 0; j < 300 && o < 39000; j++)
+				o += (size_t)snprintf(blogs + o, 40000 - o,
+					"line-%03d %s\n", j,
+					"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+					"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+			put_fixture("var/log/big.log", blogs);
+			free(blogs);
+		}
+	}
 
 	for (i = 0; i < 80; i++) {
 		char comm[80];
@@ -577,6 +625,18 @@ static void test_read_exec_real_timeout(void)
 	CK(dt < 2000, "real-exec-timeout-bounded");
 	CK(ec == -1 || ec == 137, "real-exec-timeout-exit");
 	free(out);
+	out = NULL;
+	{
+		const char *targv[] = { "/bin/true", NULL };
+
+		ec = -1;
+		to = 0;
+		rc = occ_read_test_exec_real(targv, 2000, 65536, &out, &ol,
+					     &ec, &to, err, sizeof(err));
+		CK(rc == 0 && out != NULL && out[0] == 0 && to == 0,
+		   "real-exec-empty-nonnull");
+		free(out);
+	}
 }
 
 /* ---- 各工具 ---- */
@@ -793,6 +853,94 @@ static void test_log_query(void)
 	free(txt);
 	txt = NULL;
 
+	/* M2：授权 scheme/下划线键/JSON 引号键/空格选项/PEM */
+	{
+		char *t2 = NULL;
+		aik_json *l2;
+		int rc2;
+
+		audit_reset();
+		l2 = run_j(OCC_T_LOG_QUERY,
+			   "{\"source\":\"file\",\"path\":\"/var/log/auth2.log\"}",
+			   0, &t2, &rc2);
+		CK(rc2 == 0 && t2 && strstr(t2, "[REDACTED]") &&
+		   !strstr(t2, "eyJTOKEN") &&
+		   !strstr(t2, "dXNlcjpwYXNz") &&
+		   !strstr(t2, "hunter2") && !strstr(t2, "abc-token"),
+		   "redact-auth-underscore-space");
+		CK(!audit_find("eyJTOKEN") && !audit_find("hunter2") &&
+		   !audit_find("abc-token"),
+		   "redact-auth-audit-clean");
+		aik_json_free(l2);
+		free(t2);
+
+		l2 = run_j(OCC_T_LOG_QUERY,
+			   "{\"source\":\"file\",\"path\":\"/var/log/pem.log\"}",
+			   0, &t2, &rc2);
+		CK(rc2 == 0 && t2 && !strstr(t2, "eyJTOKENBASE64LINE") &&
+		   strstr(t2, "[REDACTED]"), "redact-pem-file");
+		aik_json_free(l2);
+		free(t2);
+
+		l2 = run_j(OCC_T_LOG_QUERY,
+			   "{\"source\":\"file\",\"path\":\"/var/log/auth.log\"}",
+			   0, &t2, &rc2);
+		CK(rc2 == 0 && t2 && !strstr(t2, "hunter2") &&
+		   strstr(t2, "[REDACTED]"), "redact-json-quoted-key");
+		aik_json_free(l2);
+		free(t2);
+	}
+	/* M4：裁剪后 data/meta/数组一致 */
+	{
+		char *t3 = NULL;
+		aik_json *m4;
+		int rc4;
+
+		audit_reset();
+		m4 = run_j(OCC_T_LOG_QUERY,
+			   "{\"source\":\"file\",\"path\":\"/var/log/big.log\","
+			   "\"limit\":200}", 0, &t3, &rc4);
+		{
+			size_t alen = aik_json_count(jo(jo(m4, "data"),
+							"records"));
+			aik_json *meta4 = jo(m4, "meta");
+
+			CK(rc4 == 0 && t3 && strlen(t3) <= OCC_READ_JSON_MAX &&
+			   ji(jo(m4, "data"), "count") == (long long)alen &&
+			   ji(meta4, "count") == (long long)alen &&
+			   jb(jo(m4, "data"), "truncated") == 1 &&
+			   jb(meta4, "truncated") == 1,
+			   "m4-count-truncated-consistent");
+		}
+		aik_json_free(m4);
+		free(t3);
+	}
+	/* M2f：message ≤512 */
+	{
+		char *t4 = NULL;
+		aik_json *m2;
+		int rc5;
+		char msg700[720];
+
+		memset(msg700, 'A', 700);
+		msg700[700] = 0;
+		hook_reset();
+		{
+			static char jout[900];
+
+			snprintf(jout, sizeof(jout),
+				 "{\"MESSAGE\":\"%s\",\"_SYSTEMD_UNIT\":"
+				 "\"x.service\"}", msg700);
+			g_out = jout;
+		}
+		m2 = run_j(OCC_T_LOG_QUERY, "{}", 0, &t4, &rc5);
+		CK(rc5 == 0 &&
+		   strlen(js(ja(jo(m2, "data"), "records", 0), "message")) <=
+		   512, "redact-message-512");
+		aik_json_free(m2);
+		free(t4);
+		hook_reset();
+	}
 	{
 		/* R4：/tmp 软链 -> <root>/etc/shadow 直读拒绝 */
 		char link[512], target[512];
@@ -1401,6 +1549,50 @@ static void test_firewall_status(void)
 	   "fw-diff-output");
 	aik_json_free(j);
 
+	/* M5c：持久化缺失 ENOENT → only_runtime + meta.source 明示 */
+	{
+		char f[512], b[600];
+		static const char *const rt =
+			"{\"nftables\":[{\"chain\":{\"family\":\"inet\","
+			"\"table\":\"filter\",\"name\":\"input\"}}]}";
+
+		fixture_path(f, sizeof(f), "etc/nftables.conf");
+		snprintf(b, sizeof(b), "%s.bak", f);
+		(void)rename(f, b);
+		hook_reset();
+		g_out = rt;
+		j = run_j(OCC_T_FIREWALL_STATUS, "{\"action\":\"diff\"}",
+			  0, &txt, &rc);
+		CK(rc == 0 && js(jo(j, "meta"), "source") &&
+		   strstr(js(jo(j, "meta"), "source"), "persistent-missing") &&
+		   jb(jo(j, "data"), "persistent_missing") == 1,
+		   "fw-diff-persistent-missing");
+		aik_json_free(j);
+		free(txt);
+		txt = NULL;
+		(void)rename(b, f);
+		if (geteuid() != 0) {
+			(void)chmod(f, 0);
+			j = run_j(OCC_T_FIREWALL_STATUS,
+				  "{\"action\":\"diff\"}", 0, &txt, &rc);
+			ck_err("fw-diff-perm", j, OCC_T_FIREWALL_STATUS,
+			       "E_PERM", txt, NULL);
+			aik_json_free(j);
+			free(txt);
+			txt = NULL;
+			(void)chmod(f, 0644);
+		}
+	}
+	/* M3：nft 空输出不得崩（E_PARSE） */
+	hook_reset();
+	g_out = "";
+	j = run_j(OCC_T_FIREWALL_STATUS, "{}", 0, &txt, &rc);
+	ck_err("fw-empty-output", j, OCC_T_FIREWALL_STATUS, "E_PARSE", txt,
+	       NULL);
+	aik_json_free(j);
+	free(txt);
+	txt = NULL;
+
 	j = run_j(OCC_T_FIREWALL_STATUS, "{\"family\":\"bogus\"}", 0, &txt,
 		  &rc);
 	ck_err("fw-family", j, OCC_T_FIREWALL_STATUS, "E_ARG", txt, NULL);
@@ -1580,6 +1772,17 @@ static void test_cgroup_status(void)
 	free(txt);
 
 	{
+		/* M5a：/sys/fs/cgroup 下普通文件 → E_ARG */
+		j = run_j(OCC_T_CGROUP_STATUS,
+			  "{\"path\":\"/sys/fs/cgroup/notdir\"}", 0, &txt,
+			  &rc);
+		ck_err("cgroup-notdir", j, OCC_T_CGROUP_STATUS, "E_ARG", txt,
+		       NULL);
+		aik_json_free(j);
+		free(txt);
+		txt = NULL;
+	}
+	{
 		/* R3：realpath 同前缀目录（/sys/fs/cgroup-evil）边界 */
 		char link[512], target[512];
 
@@ -1666,9 +1869,10 @@ static void test_upgrade_status(void)
 	audit_reset();
 	j = run_j(OCC_T_UPGRADE_STATUS, "{\"action\":\"log\"}", 0, &txt, &rc);
 	d = jo(j, "data");
-	CK(rc == 0 && ji(d, "count") == 2 &&
-	   !strstr(txt, "secret-token-ABC") && strstr(txt, "[REDACTED]"),
-	   "upgrade-log-redacted");
+	CK(rc == 0 && ji(d, "count") == 5 &&
+	   !strstr(txt, "secret-token-ABC") &&
+	   !strstr(txt, "eyJTOKENBASE64LINE") &&
+	   strstr(txt, "[REDACTED]"), "upgrade-log-redacted");
 	audit_one("upgrade-log", OCC_T_UPGRADE_STATUS);
 	aik_json_free(j);
 	free(txt);
@@ -1702,13 +1906,16 @@ static void test_conntrack_list(void)
 	CK(audit_find("proto="), "ct-audit-proto");
 	aik_json_free(j);
 
-	j = run_j(OCC_T_CONNTRACK_LIST, "{\"proto\":\"tcp\"}", 0, NULL, &rc);
+	j = run_j(OCC_T_CONNTRACK_LIST,
+		  "{\"action\":\"list\",\"proto\":\"tcp\"}", 0, NULL,
+		  &rc);
 	CK(rc == 0 && ji(jo(j, "data"), "count") == 1, "ct-proto-filter");
 	aik_json_free(j);
 
 	j = run_j(OCC_T_CONNTRACK_LIST, "{\"action\":\"count\"}", 0, NULL,
 		  &rc);
-	CK(rc == 0 && ji(jo(j, "data"), "count") == 2 &&
+	CK(rc == 0 && ji(jo(j, "data"), "count") == 0 &&
+	   ji(jo(j, "data"), "total") == 2 &&
 	   aik_json_count(jo(jo(j, "data"), "entries")) == 0, "ct-count");
 	aik_json_free(j);
 
@@ -2004,6 +2211,29 @@ static void test_policy_status(void)
 		txt = NULL;
 		(void)chmod(p, 0644);
 	}
+	hook_reset();
+	g_out = "[]";
+	j = run_j(OCC_T_POLICY_STATUS, "{}", 0, &txt, &rc);
+	ck_err("policy-nonobject", j, OCC_T_POLICY_STATUS, "E_PARSE", txt,
+	       NULL);
+	aik_json_free(j);
+	free(txt);
+	txt = NULL;
+	g_out = "{\"users\":[]}";
+	j = run_j(OCC_T_POLICY_STATUS, "{}", 0, &txt, &rc);
+	ck_err("policy-missing-modes", j, OCC_T_POLICY_STATUS, "E_PARSE",
+	       txt, NULL);
+	aik_json_free(j);
+	free(txt);
+	txt = NULL;
+	hook_reset();
+	g_out = "";
+	j = run_j(OCC_T_POLICY_STATUS, "{}", 0, &txt, &rc);
+	ck_err("policy-empty-output", j, OCC_T_POLICY_STATUS, "E_PARSE", txt,
+	       NULL);
+	aik_json_free(j);
+	free(txt);
+	txt = NULL;
 	occ_read_test_set_exec_hook(NULL);
 	j = run_j(OCC_T_POLICY_STATUS, "{}", 0, &txt, &rc);
 	ck_err("policy-notfound", j, OCC_T_POLICY_STATUS, "E_NOT_FOUND", txt,

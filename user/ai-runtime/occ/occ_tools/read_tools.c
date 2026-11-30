@@ -260,57 +260,89 @@ static int rd_redact(const char *in, char *out, size_t cap)
 				continue;
 			}
 		}
-		/* Bearer <token> */
-		if (rd_ci_starts(p, "bearer ")) {
-			const char *q = p + 7;
+		/* Bearer/Basic <token>（独立出现；授权键路径也会吃 scheme） */
+		if (rd_ci_starts(p, "bearer ") || rd_ci_starts(p, "basic ")) {
+			size_t sw = rd_ci_starts(p, "bearer ") ? 7 : 6;
+			const char *q = p + sw;
+			const char *e = q;
 
-			while (*q == ' ' || *q == '\t')
+			while (*q == ' ' || *q == '	')
 				q++;
-			while (*q && !isspace((unsigned char)*q))
+			e = q;
+			while (*e && !isspace((unsigned char)*e))
+				e++;
+			if (e > q) {
+				if (o + 10 < cap) {
+					memcpy(out + o, "[REDACTED]", 10);
+					o += 10;
+				}
+				p = e;
+				count++;
+				continue;
+			}
+		}
+		/* key=value / key: value / "key":"value" / --key value
+		 * 边界只拒字母数字（允许 _ - " 前缀）。 */
+		for (k = 0; keys[k]; k++) {
+			size_t kl = strlen(keys[k]);
+			const char *q;
+			int optform, had_space = 0;
+
+			if (!rd_ci_starts(p, keys[k]))
+				continue;
+			if (p > in && isalnum((unsigned char)p[-1]))
+				continue;
+			q = p + kl;
+			if (*q == ' ' || *q == '	')
+				had_space = 1;
+			while (*q == ' ' || *q == '	')
 				q++;
+			if (*q == '"' || *q == '\'')
+				q++;
+			while (*q == ' ' || *q == '	')
+				q++;
+			optform = (p > in && p[-1] == '-');
+			if (*q == '=' || *q == ':') {
+				q++;
+				while (*q == ' ' || *q == '	' ||
+				       *q == '"' || *q == '\'')
+					q++;
+			} else if (optform && had_space && *q) {
+				if (*q == '=' || *q == ':' ||
+				    *q == '"' || *q == '\'' ||
+				    *q == ',' || *q == ';' || *q == '}' ||
+				    *q == ']')
+					continue;
+			} else {
+				continue;
+			}
+			if (!*q)
+				continue;
+			/* 授权类键值以 scheme 开头时连 scheme+token 一起吃掉 */
+			if (rd_ci_starts(q, "bearer ") ||
+			    rd_ci_starts(q, "basic ")) {
+				size_t sw = rd_ci_starts(q, "bearer ") ? 7 : 6;
+				const char *sch = q + sw;
+
+				while (*sch == ' ' || *sch == '	')
+					sch++;
+				q = sch;
+				while (*q && !isspace((unsigned char)*q))
+					q++;
+			} else {
+				while (*q && !isspace((unsigned char)*q) &&
+				       *q != '"' && *q != '\'' && *q != ',' &&
+				       *q != ';' && *q != '}' && *q != ']')
+					q++;
+			}
 			if (o + 10 < cap) {
 				memcpy(out + o, "[REDACTED]", 10);
 				o += 10;
 			}
 			p = q;
 			count++;
-			continue;
-		}
-		/* key=value / key: value（词边界；值到空白/引号/逗号/分号/}） */
-		for (k = 0; keys[k]; k++) {
-			size_t kl = strlen(keys[k]);
-
-			if (!rd_ci_starts(p, keys[k]))
-				continue;
-			if (p > in && (isalnum((unsigned char)p[-1]) ||
-				       p[-1] == '_'))
-				continue;
-			{
-				const char *q = p + kl;
-
-				while (*q == ' ' || *q == '\t')
-					q++;
-				if (*q != '=' && *q != ':')
-					continue;
-				q++;
-				while (*q == ' ' || *q == '\t' || *q == '"' ||
-				       *q == '\'')
-					q++;
-				if (!*q)
-					continue;
-				while (*q && !isspace((unsigned char)*q) &&
-				       *q != '"' && *q != '\'' && *q != ',' &&
-				       *q != ';' && *q != '}' && *q != ']')
-					q++;
-				if (o + 10 < cap) {
-					memcpy(out + o, "[REDACTED]", 10);
-					o += 10;
-				}
-				p = q;
-				count++;
-				hit = 1;
-				break;
-			}
+			hit = 1;
+			break;
 		}
 		if (hit)
 			continue;
@@ -370,6 +402,24 @@ static void rd_stderr_tail(const char *s, size_t len, char *err, size_t cap)
 	(void)rd_redact(tmp, red, sizeof(red));
 	if (cap)
 		snprintf(err, cap, "%.256s", red);
+}
+
+/* PEM 行状态机：返回 1=本行整体 [REDACTED]（BEGIN/正文/END 都算）。 */
+static int rd_pem_line(const char *line, int *pem)
+{
+	int begin = strstr(line, "BEGIN") && strstr(line, "PRIVATE KEY");
+	int end = strstr(line, "END") && strstr(line, "PRIVATE KEY");
+
+	if (*pem) {
+		if (end)
+			*pem = 0;
+		return 1;
+	}
+	if (begin) {
+		*pem = 1;
+		return 1;
+	}
+	return 0;
 }
 
 static void rd_iso_from_us(long long us, char *buf, size_t cap)
@@ -455,7 +505,7 @@ static int rd_buf_append(char **buf, size_t *len, size_t *cap, const char *src,
 			 size_t n, size_t limit)
 {
 	if (*len + n > limit)
-		return -1;
+		return -1;		/* 超上限 */
 	if (*len + n + 1 > *cap) {
 		size_t nc = *cap ? *cap : 4096;
 		char *nb;
@@ -466,7 +516,7 @@ static int rd_buf_append(char **buf, size_t *len, size_t *cap, const char *src,
 			nc = limit + 1;
 		nb = realloc(*buf, nc);
 		if (!nb)
-			return -1;
+			return -2;	/* 内存不足（不得误报超限） */
 		*buf = nb;
 		*cap = nc;
 	}
@@ -492,7 +542,8 @@ static int read_exec_real(const char *const argv[], long long timeout_ms,
 	size_t blen = 0, bcap = 0;
 	char ebuf[4096];
 	size_t elen = 0;
-	int too_large = 0, timedout = 0;
+	int too_large = 0, timedout = 0, oom = 0, poll_failed = 0;
+	int poll_errno = 0;
 	long long deadline;
 	int status = 0;
 	int rc = 0;
@@ -582,6 +633,9 @@ static int read_exec_real(const char *const argv[], long long timeout_ms,
 			if (pr < 0) {
 				if (errno == EINTR)
 					continue;
+				poll_failed = 1;
+				poll_errno = errno;
+				(void)kill(-pid, SIGKILL);
 				break;
 			}
 			if (pr == 0) {
@@ -613,24 +667,48 @@ static int read_exec_real(const char *const argv[], long long timeout_ms,
 					continue;
 				}
 				if (i == 0) {
-					if (rd_buf_append(&buf, &blen, &bcap,
-							  tmp, (size_t)n,
-							  out_cap) != 0) {
+					int br = rd_buf_append(&buf, &blen,
+							       &bcap, tmp,
+							       (size_t)n,
+							       out_cap);
+
+					if (br == -1) {
 						too_large = 1;
 						(void)kill(-pid, SIGKILL);
 						break;
 					}
+					if (br == -2) {
+						oom = 1;
+						(void)kill(-pid, SIGKILL);
+						break;
+					}
 				} else {
-					size_t take = (size_t)n;
+					/* M6b：环形尾缓冲，保留真实最后
+					 * 4096B（错误消息取真实尾部）。 */
+					size_t n2 = (size_t)n;
 
-					if (elen + take > sizeof(ebuf))
-						take = sizeof(ebuf) - elen;
-					memcpy(ebuf + elen, tmp, take);
-					elen += take;
+					if (n2 >= sizeof(ebuf)) {
+						memcpy(ebuf,
+						       tmp + n2 - sizeof(ebuf),
+						       sizeof(ebuf));
+						elen = sizeof(ebuf);
+					} else {
+						if (elen + n2 > sizeof(ebuf)) {
+							size_t drop = elen +
+								n2 - sizeof(ebuf);
+
+							memmove(ebuf,
+								ebuf + drop,
+								elen - drop);
+							elen -= drop;
+						}
+						memcpy(ebuf + elen, tmp, n2);
+						elen += n2;
+					}
 				}
 			}
 		}
-		if (too_large || timedout) {
+		if (too_large || timedout || oom || poll_failed) {
 			int k;
 
 			(void)kill(-pid, SIGKILL);
@@ -700,6 +778,20 @@ static int read_exec_real(const char *const argv[], long long timeout_ms,
 	}
 	if (timed_out)
 		*timed_out = timedout;
+	if (oom) {
+		free(buf);
+		errno = ENOMEM;
+		if (err && err_cap)
+			snprintf(err, err_cap, "内部错误（内存不足）");
+		return -4;
+	}
+	if (poll_failed) {
+		free(buf);
+		errno = poll_errno;
+		if (err && err_cap)
+			snprintf(err, err_cap, "%s", strerror(poll_errno));
+		return -1;
+	}
 	if (too_large) {
 		free(buf);
 		errno = EFBIG;
@@ -710,7 +802,19 @@ static int read_exec_real(const char *const argv[], long long timeout_ms,
 	}
 	if (elen && err && err_cap)
 		rd_stderr_tail(ebuf, elen, err, err_cap);
-	if (buf && out) {
+	/* M3：成功且零字节输出归一为空串（调用点不得拿到 NULL）。 */
+	if (!buf) {
+		buf = malloc(1);
+		if (!buf) {
+			errno = ENOMEM;
+			if (err && err_cap)
+				snprintf(err, err_cap, "内部错误（内存不足）");
+			return -4;
+		}
+		buf[0] = '\0';
+		blen = 0;
+	}
+	if (out) {
 		*out = buf;
 		if (out_len)
 			*out_len = blen;
@@ -741,7 +845,20 @@ static int read_exec(const char *const argv[], long long timeout_ms,
 		if (hrc == -3) {
 			if (timed_out)
 				*timed_out = 1;
-			return 0;
+			hrc = 0;
+		}
+		if (hrc == 0 && out && !*out) {
+			*out = malloc(1);
+			if (!*out) {
+				errno = ENOMEM;
+				if (err && err_cap)
+					snprintf(err, err_cap,
+						 "内部错误（内存不足）");
+				return -4;
+			}
+			(*out)[0] = '\0';
+			if (out_len)
+				*out_len = 0;
 		}
 		return hrc;
 	}
@@ -1441,12 +1558,23 @@ push:
 		free(r->nested.v);
 		r->nested.v = NULL;
 		r->nested.n = r->nested.cap = 0;
-		if (!trunc) {
-			aik_json *mm = (aik_json *)
-				       aik_json_get(root, "meta");
+	}
+	/* M4：裁剪后 data.count/data.truncated 与数组/meta 同步。 */
+	{
+		size_t emitted = k + (nn ? (trunc ? nk : nn) : 0);
+		aik_json *mm = (aik_json *)aik_json_get(root, "meta");
+		aik_json *dd = (aik_json *)aik_json_get(root, "data");
 
-			rd_meta_fill(mm, e->source, nn, 0, full, dur,
-				     r->redacted);
+		rd_meta_fill(mm, e->source, emitted, trunc, full, dur,
+			     r->redacted);
+		if (dd) {
+			if (aik_json_get(dd, "count"))
+				aik_json_obj_set(dd, "count",
+						 aik_json_new_int(
+							 (long long)emitted));
+			if (aik_json_get(dd, "truncated"))
+				aik_json_obj_set(dd, "truncated",
+						 aik_json_new_bool(trunc));
 		}
 	}
 	pushed = 1;
@@ -1770,6 +1898,10 @@ static int rd_spawn_fail(rd_env *e, int rc, int timed_out, const char *err,
 			     L_("%s 输出超过 256KB 上限"), what);
 		return -1;
 	}
+	if (rc == -4) {
+		(void)rd_err(e, "E_INTERNAL", L_("内部错误（内存不足）"));
+		return -1;
+	}
 	if (rc == -1) {
 		if (errno == ENOENT)
 			(void)rd_err(e, "E_NOT_FOUND", L_("找不到 %s"), what);
@@ -1820,12 +1952,21 @@ static int rd_service_status(rd_env *e, rd_args *a, rd_out *r)
 	const char *action = "list", *unit = NULL, *sv, *bad;
 	long long limit = 50;
 	char exe[RD_MAX_PATH];
-	const char *argv[24];
+	const char *argv[32];
 	int argc = 0;
 	char err[300];
 	char *out = NULL;
 	size_t outlen = 0;
 	int exit_code = 0, timed = 0, rc;
+
+	/* M1：4（exe/动作参数/--no-pager/终止 NULL）+ 2×属性 是 show 上限。 */
+	_Static_assert(sizeof(argv) / sizeof(argv[0]) >=
+		       4 + 2 * (sizeof(SS_PROPS) / sizeof(SS_PROPS[0]) - 1) + 1,
+		       "service_status argv capacity");
+#define SS_ARG(x) do { \
+	if (argc < (int)(sizeof(argv) / sizeof(argv[0])) - 1) \
+		argv[argc++] = (x); \
+} while (0)
 
 	e->source = "host";
 	if (a->bad)
@@ -1872,34 +2013,35 @@ static int rd_service_status(rd_env *e, rd_args *a, rd_out *r)
 	if (!rd_exec_available("/usr/bin/systemctl"))
 		return rd_err(e, "E_NOT_FOUND", L_("找不到 /usr/bin/systemctl"));
 	rd_pref("/usr/bin/systemctl", exe, sizeof(exe));
-	argv[argc++] = exe;
+	SS_ARG(exe);
 	if (!strcmp(action, "list")) {
-		argv[argc++] = "list-units";
-		argv[argc++] = "--type=service";
-		argv[argc++] = "--all";
+		SS_ARG("list-units");
+		SS_ARG("--type=service");
+		SS_ARG("--all");
 	} else if (!strcmp(action, "failed")) {
-		argv[argc++] = "list-units";
-		argv[argc++] = "--failed";
+		SS_ARG("list-units");
+		SS_ARG("--failed");
 	} else if (!strcmp(action, "timers")) {
-		argv[argc++] = "list-timers";
-		argv[argc++] = "--all";
+		SS_ARG("list-timers");
+		SS_ARG("--all");
 	} else {
-		argv[argc++] = "show";
-		argv[argc++] = unit;
+		SS_ARG("show");
+		SS_ARG(unit);
 	}
-	argv[argc++] = "--no-pager";
+	SS_ARG("--no-pager");
 	if (!strcmp(action, "show")) {
 		size_t i;
 
 		for (i = 0; SS_PROPS[i]; i++) {
-			argv[argc++] = "-p";
-			argv[argc++] = SS_PROPS[i];
+			SS_ARG("-p");
+			SS_ARG(SS_PROPS[i]);
 		}
 	} else {
-		argv[argc++] = "--plain";
-		argv[argc++] = "--no-legend";
+		SS_ARG("--plain");
+		SS_ARG("--no-legend");
 	}
 	argv[argc] = NULL;
+#undef SS_ARG
 
 	rc = read_exec(argv, OCC_READ_TIMEOUT_MS, OCC_READ_EXEC_MAX, &out,
 		       &outlen, &exit_code, &timed, err, sizeof(err));
@@ -2071,7 +2213,7 @@ static int rd_journal_record(const char *line, aik_json **out, int *redacted)
 	if (msg) {
 		char iso[64];
 
-		rd_clean_str(msg, cleaned, sizeof(cleaned), 600);
+		rd_clean_str(msg, cleaned, sizeof(cleaned), 512);
 		*redacted += rd_redact(cleaned, red, sizeof(red));
 		o = aik_json_new_obj();
 		if (!o) {
@@ -2314,7 +2456,7 @@ static int rd_log_query(rd_env *e, rd_args *a, rd_out *r)
 				}
 				if (n >= (size_t)limit)
 					continue;
-				rd_clean_str(rest, msg, sizeof(msg), 600);
+				rd_clean_str(rest, msg, sizeof(msg), 512);
 				redacted += rd_redact(msg, red, sizeof(red));
 				o = aik_json_new_obj();
 				if (!o)
@@ -2339,6 +2481,7 @@ static int rd_log_query(rd_env *e, rd_args *a, rd_out *r)
 		char pp[RD_MAX_PATH], real[RD_MAX_PATH];
 		char *buf = NULL;
 		size_t len = 0, total = 0, skip, n = 0;
+		int pem = 0;
 		char *p, *line;
 		struct stat st;
 
@@ -2402,8 +2545,17 @@ static int rd_log_query(rd_env *e, rd_args *a, rd_out *r)
 			}
 			if (n >= (size_t)limit)
 				continue;
-			rd_clean_str(line, msg, sizeof(msg), 600);
-			redacted += rd_redact(msg, red, sizeof(red));
+			if (rd_pem_line(line, &pem)) {
+				snprintf(msg, sizeof(msg), "%s",
+					 "[REDACTED]");
+				snprintf(red, sizeof(red), "%s",
+					 "[REDACTED]");
+				redacted++;
+			} else {
+				rd_clean_str(line, msg, sizeof(msg), 512);
+				redacted += rd_redact(msg, red,
+						      sizeof(red));
+			}
 			o = aik_json_new_obj();
 			if (!o)
 				continue;
@@ -4223,11 +4375,35 @@ static int rd_firewall_status(rd_env *e, rd_args *a, rd_out *r)
 			size_t i, k, outn = 0;
 			char rtkeys[256][160];
 			size_t rn = 0;
+			int prc;
 
 			rd_pref("/etc/nftables.conf", pp, sizeof(pp));
-			(void)rd_read_text(pp, 262144, &ptext, &plen);
-			if (ptext)
-				(void)rd_persist_chains(ptext, pkeys, 256, &pn);
+			prc = rd_read_text(pp, 262144, &ptext, &plen);
+			if (prc != 0) {
+				int se = errno;
+
+				if (se == EACCES || se == EPERM) {
+					free(out);
+					rd_list_free(&chains);
+					aik_json_free(ruleset);
+					return rd_err(e, "E_PERM",
+						      L_("权限不足：无法读取 /etc/nftables.conf"));
+				}
+				if (se != ENOENT) {
+					free(out);
+					rd_list_free(&chains);
+					aik_json_free(ruleset);
+					return rd_err(e, "E_IO",
+						      L_("读取 /etc/nftables.conf 失败：%.160s"),
+						      strerror(se));
+				}
+				/* ENOENT：持久化缺失须在 meta.source 明示 */
+				e->source = "nft+persistent-missing";
+				o_bool(r->data, "persistent_missing", 1);
+			} else {
+				(void)rd_persist_chains(ptext, pkeys, 256,
+							&pn);
+			}
 			free(ptext);
 			for (i = 0; i < chains.n && rn < 256; i++) {
 				const aik_json *ch = chains.v[i];
@@ -4593,6 +4769,18 @@ static int rd_cgroup_status(rd_env *e, rd_args *a, rd_out *r)
 			return rd_err(e, "E_ARG",
 				      L_("path 越界（realpath 不在 /sys/fs/cgroup 下）"));
 	}
+	{
+		struct stat cst;
+
+		if (lstat(real, &cst) != 0)
+			return rd_err(e, errno == EACCES ? "E_PERM" :
+				      "E_NOT_FOUND",
+				      L_("找不到 cgroup 路径 %.300s"),
+				      path);
+		if (!S_ISDIR(cst.st_mode))
+			return rd_err(e, "E_ARG",
+				      L_("path 不是 cgroup 目录"));
+	}
 	r->arr_key = "cgroups";
 	{
 		aik_json *o = aik_json_new_obj();
@@ -4814,10 +5002,14 @@ static int rd_upgrade_status(rd_env *e, rd_args *a, rd_out *r)
 		skip = cnt > (size_t)limit ? cnt - (size_t)limit : 0;
 		r->arr_key = "log_tail";
 		p = buf;
+		{
+		int pem = 0;
+
 		while ((line = rd_next_line(&p)) != NULL) {
 			char ts[80] = "", level[16] = "", msg[600], red[700];
 			const char *rest = line;
 			aik_json *o;
+			int is_pem;
 
 			if (!line[0])
 				continue;
@@ -4825,11 +5017,12 @@ static int rd_upgrade_status(rd_env *e, rd_args *a, rd_out *r)
 				skip--;
 				continue;
 			}
+			is_pem = rd_pem_line(line, &pem);
 			{
 				char t1[80];
 				const char *q = line;
 
-				if (rd_tok(&q, t1, sizeof(t1)) &&
+				if (!is_pem && rd_tok(&q, t1, sizeof(t1)) &&
 				    (strchr(t1, '-') || strchr(t1, ':'))) {
 					snprintf(ts, sizeof(ts), "%.70s", t1);
 					rest = q;
@@ -4855,8 +5048,17 @@ static int rd_upgrade_status(rd_env *e, rd_args *a, rd_out *r)
 					}
 				}
 			}
-			rd_clean_str(rest, msg, sizeof(msg), 600);
-			redacted += rd_redact(msg, red, sizeof(red));
+			if (is_pem) {
+				snprintf(msg, sizeof(msg), "%s", "[REDACTED]");
+				snprintf(red, sizeof(red), "%s", "[REDACTED]");
+				ts[0] = '\0';
+				level[0] = '\0';
+				redacted++;
+			} else {
+				rd_clean_str(rest, msg, sizeof(msg), 512);
+				redacted += rd_redact(msg, red,
+						      sizeof(red));
+			}
 			o = aik_json_new_obj();
 			if (!o)
 				continue;
@@ -4864,6 +5066,7 @@ static int rd_upgrade_status(rd_env *e, rd_args *a, rd_out *r)
 			o_str(o, "level", level);
 			o_str(o, "message", red);
 			rd_list_add(&r->list, o);
+		}
 		}
 		free(buf);
 		o_int(r->data, "count", (long long)r->list.n);
@@ -5313,7 +5516,10 @@ static int rd_policy_status(rd_env *e, rd_args *a, rd_out *r)
 		size_t i, n;
 
 		free(out);
-		if (!root || !modes || !users || !unparsed || !warnings) {
+		if (!root || !modes || !users || !unparsed || !warnings ||
+		    aik_json_typeof(root) != AIK_JSON_OBJ ||
+		    aik_json_typeof(aik_json_get(root, "modes")) !=
+		    AIK_JSON_OBJ) {
 			aik_json_free(root);
 			aik_json_free(modes);
 			aik_json_free(users);
@@ -5774,7 +5980,3 @@ int occ_read_tool_exec(const occ_tool_ctx *ctx, const char *name,
 	}
 	return rc;
 }
-
-
-
-

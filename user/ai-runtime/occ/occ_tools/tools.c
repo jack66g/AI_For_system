@@ -5257,10 +5257,15 @@ static void r_audit_digest(const char *name, const char *args_json, int rc,
 		char tail[R_AUDIT_RESERVE];
 		int tl = snprintf(tail, sizeof(tail), "rc=%d; dur_ms=%lld; "
 				  "bytes=%zu", rc ? 1 : 0, dur_ms, bytes);
+		size_t tln = (tl > 0) ? (size_t)tl : 0;
 
-		if (tl > 0 && n + (size_t)tl + 1 <= cap) {
-			memcpy(out + n, tail, (size_t)tl + 1);
-			n += (size_t)tl;
+		/* M7：snprintf 截断时返回值可能 ≥ sizeof(tail)，先 clamp 再
+		 * memcpy，避免越界读。 */
+		if (tln >= sizeof(tail))
+			tln = sizeof(tail) - 1;
+		if (tln > 0 && n + tln + 1 <= cap) {
+			memcpy(out + n, tail, tln + 1);
+			n += tln;
 		}
 	}
 	if (root)

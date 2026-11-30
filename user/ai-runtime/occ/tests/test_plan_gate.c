@@ -303,6 +303,8 @@ int main(void)
 	occ_w2_gate gate;
 
 	printf("== B2 plan gate (occ_tool_effective_risk / double entry) ==\n");
+	unsetenv("OCC_READ_TOOLS");
+	unsetenv("OCC_RECALL_TOOL");
 
 	snprintf(g_wd, sizeof(g_wd), "/tmp/occ_plan_gate_%d", (int)getpid());
 	snprintf(g_tmp, sizeof(g_tmp), "%.900s/tmp", g_wd);
