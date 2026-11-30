@@ -501,6 +501,24 @@ static void build_fixtures(void)
 	put_fixture("var/log/app.log",
 		    "line1\napi_token=secret-token-ABC\nline3\n");
 	put_fixture("tmp/h.txt", "abc");
+	put_fixture("etc/shadow", "TOP-SECRET-R2-SHADOW\n");
+	put_fixture("sys/fs/cgroup-evil/memory.current", "1\n");
+	{
+		char l[512], t[512];
+
+		fixture_path(l, sizeof(l), "tmp/etclink");
+		fixture_path(t, sizeof(t), "etc");
+		(void)unlink(l);
+		{ int sr = symlink(t, l); (void)sr; }
+		fixture_path(l, sizeof(l), "tmp/leak");
+		fixture_path(t, sizeof(t), "etc/shadow");
+		(void)unlink(l);
+		{ int sr = symlink(t, l); (void)sr; }
+		fixture_path(l, sizeof(l), "sys/fs/cgroup/evil");
+		fixture_path(t, sizeof(t), "sys/fs/cgroup-evil");
+		(void)unlink(l);
+		{ int sr = symlink(t, l); (void)sr; }
+	}
 
 	make_proc(7001, "myproc", 1, 1);
 	make_proc(7002, "other", 1, 0);
@@ -536,6 +554,29 @@ static void build_fixtures(void)
 	}
 	fixture_path(path, sizeof(path), "proc");
 	(void)rel;
+}
+
+/* ---- R1：真 read_exec 超时（子进程先关管道再挂住） ---- */
+
+static void test_read_exec_real_timeout(void)
+{
+	const char *argv[] = { "/bin/sh", "-c",
+			       "exec 1>&-; exec 2>&-; sleep 5", NULL };
+	char *out = NULL;
+	size_t ol = 0;
+	int ec = -1, to = 0, rc;
+	char err[256];
+	long long t0, dt;
+
+	err[0] = '\0';
+	t0 = occ_monotonic_ms();
+	rc = occ_read_test_exec_real(argv, 300, 65536, &out, &ol, &ec, &to,
+				     err, sizeof(err));
+	dt = occ_monotonic_ms() - t0;
+	CK(rc == 0 && to == 1, "real-exec-timeout-flag");
+	CK(dt < 2000, "real-exec-timeout-bounded");
+	CK(ec == -1 || ec == 137, "real-exec-timeout-exit");
+	free(out);
 }
 
 /* ---- 各工具 ---- */
@@ -752,6 +793,29 @@ static void test_log_query(void)
 	free(txt);
 	txt = NULL;
 
+	{
+		/* R4：/tmp 软链 -> <root>/etc/shadow 直读拒绝 */
+		char link[512], target[512];
+
+		fixture_path(link, sizeof(link), "tmp/leak");
+		fixture_path(target, sizeof(target), "etc/shadow");
+		(void)unlink(link);
+		if (symlink(target, link) == 0) {
+			audit_reset();
+			j = run_j(OCC_T_LOG_QUERY,
+				  "{\"source\":\"file\",\"path\":\"/tmp/leak\"}",
+				  0, &txt, &rc);
+			ck_err("log-symlink", j, OCC_T_LOG_QUERY, "E_ARG",
+			       txt, NULL);
+			CK(!(txt && strstr(txt, "TOP-SECRET-R2-SHADOW")),
+			   "log-symlink-no-secret");
+			CK(!audit_find("TOP-SECRET-R2-SHADOW"),
+			   "log-symlink-audit-no-secret");
+			aik_json_free(j);
+			free(txt);
+			txt = NULL;
+		}
+	}
 	j = run_j(OCC_T_LOG_QUERY,
 		  "{\"source\":\"file\",\"path\":\"/etc/shadow\"}", 0, &txt,
 		  &rc);
@@ -1515,6 +1579,24 @@ static void test_cgroup_status(void)
 	aik_json_free(j);
 	free(txt);
 
+	{
+		/* R3：realpath 同前缀目录（/sys/fs/cgroup-evil）边界 */
+		char link[512], target[512];
+
+		fixture_path(link, sizeof(link), "sys/fs/cgroup/evil");
+		fixture_path(target, sizeof(target), "sys/fs/cgroup-evil");
+		(void)unlink(link);
+		if (symlink(target, link) == 0) {
+			j = run_j(OCC_T_CGROUP_STATUS,
+				  "{\"path\":\"/sys/fs/cgroup/evil\"}", 0,
+				  &txt, &rc);
+			ck_err("cgroup-prefix-boundary", j,
+			       OCC_T_CGROUP_STATUS, "E_ARG", txt, NULL);
+			aik_json_free(j);
+			free(txt);
+			txt = NULL;
+		}
+	}
 	if (geteuid() != 0) {
 		char p[512];
 
@@ -1809,6 +1891,27 @@ static void test_file_hash(void)
 			txt = NULL;
 		}
 	}
+	{
+		/* R2：父目录软链绕过（/tmp/etclink -> <root>/etc） */
+		char link[512], target[512];
+
+		fixture_path(link, sizeof(link), "tmp/etclink");
+		fixture_path(target, sizeof(target), "etc");
+		(void)unlink(link);
+		if (symlink(target, link) == 0) {
+			audit_reset();
+			j = run_j(OCC_T_FILE_HASH,
+				  "{\"path\":\"/tmp/etclink/shadow\"}", 0,
+				  &txt, &rc);
+			ck_err("hash-parent-symlink", j, OCC_T_FILE_HASH,
+			       "E_ARG", txt, NULL);
+			CK(!(txt && strstr(txt, "TOP-SECRET-R2-SHADOW")),
+			   "hash-parent-symlink-no-secret");
+			aik_json_free(j);
+			free(txt);
+			txt = NULL;
+		}
+	}
 	if (geteuid() != 0) {
 		fixture_path(p, sizeof(p), "tmp/h.txt");
 		(void)chmod(p, 0);
@@ -2066,6 +2169,46 @@ static void test_capacity(void)
 	CK(n == 24, "cap-restore-read-24");
 }
 
+/* ---- R5：plan_mode=1 时 15 件全放行（各一行 R 审计） ---- */
+
+static void test_plan_all_read_tools(void)
+{
+	static const char *const names[] = {
+		OCC_T_SERVICE_STATUS, OCC_T_LOG_QUERY, OCC_T_PROCESS_LIST,
+		OCC_T_DISK_USAGE, OCC_T_PKG_STATUS, OCC_T_SESSION_LIST,
+		OCC_T_BOOT_STATUS, OCC_T_FIREWALL_STATUS, OCC_T_TIME_STATUS,
+		OCC_T_CGROUP_STATUS, OCC_T_UPGRADE_STATUS,
+		OCC_T_CONNTRACK_LIST, OCC_T_FILE_HASH,
+		OCC_T_POLICY_STATUS, OCC_T_AUDIT_STATUS
+	};
+	size_t i;
+
+	setenv("OCC_READ_TOOLS", "1", 1);
+	unsetenv("OCC_ORCH_TOOLS");
+	for (i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+		char tag[96], args[128] = "{}", msg[160];
+		char *txt = NULL;
+		aik_json *j;
+		int rc;
+
+		if (!strcmp(names[i], OCC_T_FILE_HASH))
+			snprintf(args, sizeof(args),
+				 "{\"path\":\"/tmp/h.txt\"}");
+		hook_reset();
+		audit_reset();
+		j = run_j(names[i], args, 1, &txt, &rc);
+		snprintf(tag, sizeof(tag), "plan-all-%s", names[i]);
+		snprintf(msg, sizeof(msg), "%s:not-denied", tag);
+		CK(!(txt && strstr(txt, "DENIED: plan")), msg);
+		audit_one(tag, names[i]);
+		snprintf(msg, sizeof(msg), "%s:tool-match", tag);
+		CK(j && js(j, "tool") &&
+		   !strcmp(js(j, "tool"), names[i]), msg);
+		aik_json_free(j);
+		free(txt);
+	}
+}
+
 int main(void)
 {
 	hook_reset();
@@ -2095,6 +2238,7 @@ int main(void)
 	g_ctx.snaproot = g_trace;
 
 	printf("== B4 §A: read_tools (15 host read-only tools) ==\n");
+	test_read_exec_real_timeout();
 	test_service_status();
 	test_log_query();
 	test_process_list();
@@ -2111,6 +2255,7 @@ int main(void)
 	test_policy_status();
 	test_audit_status();
 	test_plan_and_audit_failure();
+	test_plan_all_read_tools();
 	test_capacity();
 
 	printf("== %s (%d checks, %d fail) ==\n",

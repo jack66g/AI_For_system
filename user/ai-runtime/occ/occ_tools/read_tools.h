@@ -91,6 +91,12 @@ typedef int (*occ_read_test_exec_hook)(const char *const argv[],
 void occ_read_test_set_exec_hook(occ_read_test_exec_hook h);
 void occ_read_test_set_root_prefix(const char *prefix);
 void occ_read_test_reset(void);
+/* R1：直连真 read_exec（不经 hook；fork/execv/管道/超时/waitpid 全真）。
+ * 仅供 -DOCC_READ_TEST 测试对象，生产二进制不导出。 */
+int occ_read_test_exec_real(const char *const argv[], long long timeout_ms,
+			    size_t out_cap, char **out, size_t *out_len,
+			    int *exit_code, int *timed_out, char *err,
+			    size_t err_cap);
 #endif /* OCC_READ_TEST */
 
 #endif /* OCC_READ_TOOLS_H */

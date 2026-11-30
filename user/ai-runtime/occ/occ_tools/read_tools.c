@@ -482,7 +482,7 @@ static int rd_buf_append(char **buf, size_t *len, size_t *cap, const char *src,
  *      -1=spawn/pipe 失败（errno + err 有效），-2=输出超上限（E_TOO_LARGE）。
  * 超时返回 0 且 *timed_out=1（已 SIGKILL 整进程组并 waitpid）。
  */
-static int read_exec(const char *const argv[], long long timeout_ms,
+static int read_exec_real(const char *const argv[], long long timeout_ms,
 		     size_t out_cap, char **out, size_t *out_len,
 		     int *exit_code, int *timed_out, char *err, size_t err_cap)
 {
@@ -513,25 +513,6 @@ static int read_exec(const char *const argv[], long long timeout_ms,
 			snprintf(err, err_cap, "%s", strerror(EINVAL));
 		return -1;
 	}
-#ifdef OCC_READ_TEST
-	if (g_test_hook) {
-		char eout[512];
-		int hrc;
-
-		eout[0] = '\0';
-		hrc = g_test_hook(argv, timeout_ms, out_cap, out, out_len,
-				  exit_code, timed_out, err, err_cap, eout,
-				  sizeof(eout));
-		if (eout[0] && err && err_cap)
-			rd_stderr_tail(eout, strlen(eout), err, err_cap);
-		if (hrc == -3) {
-			if (timed_out)
-				*timed_out = 1;
-			return 0;
-		}
-		return hrc;
-	}
-#endif
 	if (pipe2(op, O_CLOEXEC) != 0) {
 		if (err && err_cap)
 			snprintf(err, err_cap, "%s", strerror(errno));
@@ -677,9 +658,37 @@ static int read_exec(const char *const argv[], long long timeout_ms,
 	{
 		int st = 0;
 
-		while (waitpid(pid, &st, 0) < 0 && errno == EINTR)
-			;
-		status = st;
+		/* R1：waitpid 也受同一 deadline 约束——子进程关掉 stdout/
+		 * stderr 后仍可能挂住，阻塞 waitpid 会让 10s 硬超时失效。
+		 * WNOHANG 轮询 + 剩余时间 10ms 粒度睡眠；到点
+		 * kill(-pid,SIGKILL) 整组后再 waitpid 收尸。 */
+		for (;;) {
+			pid_t w;
+			long long left;
+
+			w = waitpid(pid, &st, WNOHANG);
+			if (w == pid) {
+				status = st;
+				break;
+			}
+			if (w < 0) {
+				if (errno == EINTR)
+					continue;
+				status = 0;
+				break;
+			}
+			left = deadline - occ_monotonic_ms();
+			if (left <= 0) {
+				timedout = 1;
+				(void)kill(-pid, SIGKILL);
+				while (waitpid(pid, &st, 0) < 0 &&
+				       errno == EINTR)
+					;
+				status = st;
+				break;
+			}
+			usleep(left < 10 ? (useconds_t)(left * 1000) : 10000);
+		}
 	}
 	if (exit_code) {
 		if (WIFEXITED(status))
@@ -712,6 +721,46 @@ static int read_exec(const char *const argv[], long long timeout_ms,
 	}
 	return rc;
 }
+
+/* read_exec：测试钩子优先（仅测试对象）；生产与直连走 read_exec_real。 */
+static int read_exec(const char *const argv[], long long timeout_ms,
+		     size_t out_cap, char **out, size_t *out_len,
+		     int *exit_code, int *timed_out, char *err, size_t err_cap)
+{
+#ifdef OCC_READ_TEST
+	if (g_test_hook) {
+		char eout[512];
+		int hrc;
+
+		eout[0] = '\0';
+		hrc = g_test_hook(argv, timeout_ms, out_cap, out, out_len,
+				  exit_code, timed_out, err, err_cap, eout,
+				  sizeof(eout));
+		if (eout[0] && err && err_cap)
+			rd_stderr_tail(eout, strlen(eout), err, err_cap);
+		if (hrc == -3) {
+			if (timed_out)
+				*timed_out = 1;
+			return 0;
+		}
+		return hrc;
+	}
+#endif
+	return read_exec_real(argv, timeout_ms, out_cap, out, out_len,
+			      exit_code, timed_out, err, err_cap);
+}
+
+#ifdef OCC_READ_TEST
+/* R1 测试接缝：直连真 read_exec（绕过 hook），仅供测试对象。 */
+int occ_read_test_exec_real(const char *const argv[], long long timeout_ms,
+			    size_t out_cap, char **out, size_t *out_len,
+			    int *exit_code, int *timed_out, char *err,
+			    size_t err_cap)
+{
+	return read_exec_real(argv, timeout_ms, out_cap, out, out_len,
+			      exit_code, timed_out, err, err_cap);
+}
+#endif
 
 /* ====================================================================== */
 /* 参数解析/校验                                                          */
@@ -893,6 +942,75 @@ static int rd_path_under(const char *path, const char *const *prefixes)
 			return 1;
 		if (!strncmp(path, prefixes[i], pl) &&
 		    (path[pl] == '\0' || path[pl] == '/'))
+			return 1;
+	}
+	return 0;
+}
+
+/* 逻辑路径去测试根前缀（生产前缀为空=原样）。 */
+static void rd_logical_path(const char *path, char *out, size_t cap)
+{
+	const char *rp = rd_root_prefix();
+	const char *p = path;
+
+	if (rp[0] && path && !strncmp(path, rp, strlen(rp)))
+		p = path + strlen(rp);
+	snprintf(out, cap, "%s", p ? p : "");
+}
+
+/* file_hash 拒绝面（对逻辑路径；realpath 前后各判一次）。1=命中。 */
+static int rd_path_denied(const char *logical)
+{
+	const char *base;
+	const char *home;
+	size_t bl;
+
+	if (!logical || !logical[0])
+		return 1;
+	if ((!strncmp(logical, "/proc", 5) &&
+	     (logical[5] == '\0' || logical[5] == '/')) ||
+	    (!strncmp(logical, "/sys", 4) &&
+	     (logical[4] == '\0' || logical[4] == '/')) ||
+	    (!strncmp(logical, "/dev", 4) &&
+	     (logical[4] == '\0' || logical[4] == '/')))
+		return 1;
+	if (!strcmp(logical, "/etc/shadow") ||
+	    !strcmp(logical, "/etc/gshadow"))
+		return 1;
+	base = strrchr(logical, '/');
+	base = base ? base + 1 : logical;
+	bl = strlen(base);
+	if (!strcmp(base, "id_rsa") || !strcmp(base, "id_ed25519") ||
+	    (bl > 5 && !strcmp(base + bl - 5, "_key")))
+		return 1;
+	home = getenv("HOME");
+	if (home && home[0]) {
+		char occp[RD_MAX_PATH];
+		size_t ol;
+
+		snprintf(occp, sizeof(occp), "%s/.occ", home);
+		ol = strlen(occp);
+		if (!strncmp(logical, occp, ol) &&
+		    (logical[ol] == '\0' || logical[ol] == '/'))
+			return 1;
+	}
+	return 0;
+}
+
+/* 绝对路径是否仍在（测试前缀 + 指定根）之下（带目录边界）。 */
+static int rd_real_under_roots(const char *real, const char *const *roots)
+{
+	char pre[RD_MAX_PATH];
+	const char *rp = rd_root_prefix();
+	size_t i;
+
+	for (i = 0; roots && roots[i]; i++) {
+		size_t pl;
+
+		snprintf(pre, sizeof(pre), "%s%s", rp, roots[i]);
+		pl = strlen(pre);
+		if (!strncmp(real, pre, pl) &&
+		    (real[pl] == '\0' || real[pl] == '/'))
 			return 1;
 	}
 	return 0;
@@ -1405,8 +1523,8 @@ static void o_null(aik_json *o, const char *k)
 }
 
 /* 文件读：整读（≤max）或尾部（tail=1）。返回 0/-1(errno)。 */
-static int rd_read_file(const char *path, size_t max, int tail, char **out,
-			size_t *out_len)
+static int rd_read_file(const char *path, size_t max, int tail, int nofollow,
+			char **out, size_t *out_len)
 {
 	int fd;
 	char *buf;
@@ -1416,7 +1534,8 @@ static int rd_read_file(const char *path, size_t max, int tail, char **out,
 
 	*out = NULL;
 	*out_len = 0;
-	fd = open(path, O_RDONLY | O_CLOEXEC);
+	fd = open(path, O_RDONLY | O_CLOEXEC |
+		  (nofollow ? O_NOFOLLOW : 0));
 	if (fd < 0)
 		return -1;
 	if (fstat(fd, &st) != 0) {
@@ -1475,7 +1594,7 @@ static int rd_read_file(const char *path, size_t max, int tail, char **out,
 /* 读整文件（≤max）为 NUL 结尾文本；缺失/权限错误由调用方映射。 */
 static int rd_read_text(const char *path, size_t max, char **out, size_t *len)
 {
-	return rd_read_file(path, max, 0, out, len);
+	return rd_read_file(path, max, 0, 0, out, len);
 }
 
 /* 下一行（strsep 语义：返回当前行，*pp 前进）。 */
@@ -2217,7 +2336,7 @@ static int rd_log_query(rd_env *e, rd_args *a, rd_out *r)
 	}
 	/* source=file */
 	{
-		char pp[RD_MAX_PATH];
+		char pp[RD_MAX_PATH], real[RD_MAX_PATH];
 		char *buf = NULL;
 		size_t len = 0, total = 0, skip, n = 0;
 		char *p, *line;
@@ -2225,7 +2344,25 @@ static int rd_log_query(rd_env *e, rd_args *a, rd_out *r)
 
 		e->source = "host";
 		rd_pref(path, pp, sizeof(pp));
-		if (stat(pp, &st) != 0)
+		/* R4：先 lstat 拒符号链接，realpath 后复查仍在允许日志根下，
+		 * open 带 O_NOFOLLOW——防 /tmp/x -> /etc/shadow 直读。 */
+		if (lstat(pp, &st) != 0)
+			return rd_err(e, errno == EACCES ? "E_PERM" :
+				      "E_NOT_FOUND",
+				      L_("找不到或无权访问日志文件 %.300s"),
+				      path);
+		if (S_ISLNK(st.st_mode))
+			return rd_err(e, "E_ARG",
+				      L_("path 是符号链接（拒绝）"));
+		if (!realpath(pp, real))
+			return rd_err(e, errno == EACCES ? "E_PERM" :
+				      "E_NOT_FOUND",
+				      L_("找不到或无权访问日志文件 %.300s"),
+				      path);
+		if (!rd_real_under_roots(real, LQ_FILE_ROOTS))
+			return rd_err(e, "E_ARG",
+				      L_("path 解析后不在 /var/log、/run/log、/tmp 之下（拒绝）"));
+		if (lstat(real, &st) != 0)
 			return rd_err(e, errno == EACCES ? "E_PERM" :
 				      "E_NOT_FOUND",
 				      L_("找不到或无权访问日志文件 %.300s"),
@@ -2234,7 +2371,8 @@ static int rd_log_query(rd_env *e, rd_args *a, rd_out *r)
 			return rd_err(e, "E_ARG", L_("path 是目录，不是文件"));
 		if (st.st_size > (off_t)OCC_READ_EXEC_MAX)
 			total = 1;
-		if (rd_read_file(pp, OCC_READ_EXEC_MAX, 1, &buf, &len) != 0)
+		if (rd_read_file(real, OCC_READ_EXEC_MAX, 1, 1, &buf,
+				 &len) != 0)
 			return rd_err(e, errno == EACCES ? "E_PERM" :
 				      "E_NOT_FOUND",
 				      L_("读取日志文件失败：%.200s"),
@@ -4446,9 +4584,12 @@ static int rd_cgroup_status(rd_env *e, rd_args *a, rd_out *r)
 			      L_("找不到 cgroup 路径 %.300s"), path);
 	{
 		char rp[RD_MAX_PATH];
+		size_t rl;
 
 		rd_pref("/sys/fs/cgroup", rp, sizeof(rp));
-		if (strncmp(real, rp, strlen(rp)) != 0)
+		rl = strlen(rp);
+		if (strncmp(real, rp, rl) != 0 ||
+		    (real[rl] != '\0' && real[rl] != '/'))
 			return rd_err(e, "E_ARG",
 				      L_("path 越界（realpath 不在 /sys/fs/cgroup 下）"));
 	}
@@ -4661,7 +4802,7 @@ static int rd_upgrade_status(rd_env *e, rd_args *a, rd_out *r)
 			return rd_err(e, errno == EACCES ? "E_PERM" :
 				      "E_NOT_FOUND",
 				      L_("找不到 /var/log/aik-upgrade.log"));
-		if (rd_read_file(pp, OCC_READ_EXEC_MAX, 1, &buf, &len) != 0)
+		if (rd_read_file(pp, OCC_READ_EXEC_MAX, 1, 1, &buf, &len) != 0)
 			return rd_err(e, errno == EACCES ? "E_PERM" :
 				      "E_NOT_FOUND",
 				      L_("读取升级日志失败"));
@@ -4952,7 +5093,6 @@ static int rd_file_hash(rd_env *e, rd_args *a, rd_out *r)
 	char hex[OCC_SHA256_HEX + 1];
 	long long bytes = 0, mtime = 0;
 	int errkind = 0, redacted = 0;
-	const char *base;
 	char tbuf[64];
 
 	e->source = "host";
@@ -5003,44 +5143,13 @@ static int rd_file_hash(rd_env *e, rd_args *a, rd_out *r)
 		rd_join(pp, sizeof(pp), pp, path);
 	}
 	{
-		/* 逻辑路径（去测试前缀）用于拒绝面判定 */
+		/* 逻辑路径（去测试前缀）拒绝面第一判 */
 		char logical[RD_MAX_PATH];
-		const char *rp = rd_root_prefix();
-		const char *lg = pp;
 
-		if (rp[0] && !strncmp(pp, rp, strlen(rp)))
-			lg = pp + strlen(rp);
-		snprintf(logical, sizeof(logical), "%s", lg);
-		if (!strncmp(logical, "/proc", 5) ||
-		    !strncmp(logical, "/sys", 4) ||
-		    !strncmp(logical, "/dev", 4) ||
-		    !strcmp(logical, "/etc/shadow") ||
-		    !strcmp(logical, "/etc/gshadow")) {
+		rd_logical_path(pp, logical, sizeof(logical));
+		if (rd_path_denied(logical))
 			return rd_err(e, "E_ARG",
-				      L_("path 命中禁止面（/proc、/sys、/dev、/etc/shadow、/etc/gshadow）"));
-		}
-		base = strrchr(logical, '/');
-		base = base ? base + 1 : logical;
-		{
-			size_t bl = strlen(base);
-
-			if (!strcmp(base, "id_rsa") ||
-			    !strcmp(base, "id_ed25519") ||
-			    (bl > 5 && !strcmp(base + bl - 5, "_key")))
-				return rd_err(e, "E_ARG",
-					      L_("path 命中私钥/密钥禁止面"));
-		}
-		{
-			const char *home = getenv("HOME");
-			char occp[RD_MAX_PATH];
-
-			if (home && home[0]) {
-				snprintf(occp, sizeof(occp), "%s/.occ", home);
-				if (!strncmp(logical, occp, strlen(occp)))
-					return rd_err(e, "E_ARG",
-						      L_("path 命中 ~/.occ 禁止面"));
-			}
-		}
+				      L_("path 命中禁止面（/proc、/sys、/dev、/etc/shadow、/etc/gshadow、私钥、~/.occ）"));
 	}
 	{
 		struct stat lst;
@@ -5053,6 +5162,16 @@ static int rd_file_hash(rd_env *e, rd_args *a, rd_out *r)
 		return rd_err(e, errno == EACCES ? "E_PERM" :
 			      errno == ENOENT ? "E_NOT_FOUND" : "E_IO",
 			      L_("找不到路径 %.300s"), path);
+	{
+		/* R2：父目录软链可让逻辑路径合法而 realpath 落到禁止面——
+		 * 对 realpath 结果去前缀后再跑同一拒绝面。 */
+		char logical[RD_MAX_PATH];
+
+		rd_logical_path(real, logical, sizeof(logical));
+		if (rd_path_denied(logical))
+			return rd_err(e, "E_ARG",
+				      L_("path 解析后命中禁止面（符号链接绕行拒绝）"));
+	}
 	{
 		struct stat st;
 
