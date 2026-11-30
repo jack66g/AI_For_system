@@ -42,7 +42,8 @@ TEST_SRCS := $(TEST_DIR)/test_utf8.c $(TEST_DIR)/test_glyphwidth.c \
      $(TEST_DIR)/test_sinkbuf.c $(TEST_DIR)/test_wd.c $(TEST_DIR)/test_exitmarker.c \
      $(TEST_DIR)/test_w2_confirm_pty.c $(TEST_DIR)/test_cmd_tailws.c \
      $(TEST_DIR)/test_undo_cmd.c $(TEST_DIR)/test_shell_pty.c $(TEST_DIR)/test_wd_progress.c \
-     $(TEST_DIR)/test_tilde_pty.c $(TEST_DIR)/test_plan_pty.c
+     $(TEST_DIR)/test_tilde_pty.c $(TEST_DIR)/test_plan_pty.c \
+     $(TEST_DIR)/test_settings_pty.c
 TEST_BINS := $(TEST_SRCS:.c=)
 
 .PHONY: all test clean
