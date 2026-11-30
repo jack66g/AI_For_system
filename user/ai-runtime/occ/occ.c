@@ -59,6 +59,7 @@
 #include "desktop/occ_chat.h"
 #include "desktop/occ_setup.h"
 #include "occ_core/occ_ac.h"
+#include "occ_core/occ_sme.h"		/* B3：/memory status（服务/配额/写回） */
 #include "occ_core/occ_loop.h"
 #include "occ_core/occ_replay.h"
 #include "occ_core/occ_revert.h"
@@ -73,8 +74,21 @@
 #include "tui_view.h"
 #include "tui_gate.h"
 #include "occ_core/occ_lang.h"
+#include "occ_core/occ_settings.h"	/* B3：/autocompact /memory 持久化 */
 #include "policy/ai_user_policy.h"	/* O-10（UX-O §3）：uid→档位 */
 #include "occ_tools/occ_tools.h"	/* O-9（UX-O §2）：occ_w2_gate 面 */
+
+/*
+ * B3 A 路兼容声明：B 路并行实现（occ_ac.h / occ_sme.h），本分支尚未
+ * 定义/声明。原型逐字照 B3 契约；主会话合并 B 路后由其实体定义。
+ * 本分支**不得**定义或加桩（occ 二进制缺这两个定义而链接失败=预期）。
+ */
+extern void occ_ac_set_auto_enabled(int on);
+extern int occ_ac_auto_enabled(void);
+extern int occ_ac_last_auto(long long *ts);
+extern void occ_sme_set_write_enabled(int on);
+extern int occ_sme_write_enabled(void);
+extern int occ_sme_last_write(long long *ts);
 
 /* O-9/O-10（UX-O §2/§3）：occ 面 W2 门 + /su 档位（main 初始化一次；
  * g_w2.tier 主线程写（/su）·worker 读——volatile int 单字，benign） */
@@ -3963,6 +3977,207 @@ static int tui_tilde_dispatch(struct tui_app *a, const char *line)
 	return 0;
 }
 
+/* ---- B3：/autocompact /memory（用户行为开关；PL-3 §4.12–4.14） ---- */
+
+/* epoch → 本地时间；0/失败显示占位 */
+static void app_fmt_local_ts(long long ts, char *buf, size_t cap)
+{
+	struct tm tm;
+	time_t t = (time_t)ts;
+
+	if (ts <= 0 || !localtime_r(&t, &tm) ||
+	    strftime(buf, cap, "%Y-%m-%d %H:%M:%S", &tm) == 0)
+		snprintf(buf, cap, "%s", L_("未知时间"));
+}
+
+/* 最近一次自动换窗/写回结果：0=从未 1=成功@… -1=失败@… */
+static void app_last_result(long long ts, int st, char *buf, size_t cap)
+{
+	char tb[32];
+
+	if (st == 0) {
+		snprintf(buf, cap, "%s", L_("从未"));
+		return;
+	}
+	app_fmt_local_ts(ts, tb, sizeof(tb));
+	snprintf(buf, cap, st > 0 ? L_("成功@%s") : L_("失败@%s"), tb);
+}
+
+/* 当前上下文水位（与 /status 同源：tui_usage_ctx + catalog 分母） */
+static void app_ctx_brief(struct tui_app *a, char *buf, size_t cap)
+{
+	char t1[24], t2[24], pbuf[16], sid[OCC_ID_LEN];
+	long long in, out2, cr, cw, ctx, lim;
+	int est, fb, pct;
+
+	pthread_mutex_lock(&a->mu);
+	in = a->u_in;
+	out2 = a->u_out;
+	cr = a->u_cr;
+	cw = a->u_cw;
+	est = a->u_est;
+	lim = a->ctx_limit;
+	fb = a->ctx_fallback;
+	snprintf(sid, sizeof(sid), "%s", a->session_id);
+	pthread_mutex_unlock(&a->mu);
+	if (!sid[0]) {
+		snprintf(buf, cap, "%s", L_("ctx=n/a（无会话）"));
+		return;
+	}
+	ctx = tui_usage_ctx(in, out2, cr, cw, -1);
+	pct = tui_usage_pct(ctx, lim);
+	if (pct >= 0)
+		snprintf(pbuf, sizeof(pbuf), " (%d%%)", pct);
+	else
+		pbuf[0] = '\0';
+	tui_usage_fmt(ctx, t1, sizeof(t1));
+	tui_usage_fmt(lim, t2, sizeof(t2));
+	snprintf(buf, cap, "ctx=%s%s/%s%s%s", est ? "~" : "", t1, t2,
+		 fb ? "*" : "", pbuf);
+}
+
+static int cmd_autocompact(struct tui_app *a, const char *arg)
+{
+	char err[256], nb[768], ctxp[128], last[128];
+	char lerr[256], lpart[320];
+	const char *env;
+	int action = 0, rc, on;
+	long long ts = 0;
+
+	err[0] = '\0';
+	if (occ_settings_parse_autocompact(arg, &action, err, sizeof(err)) !=
+	    0) {
+		tui_view_notice(a->view,
+				L_("用法：/autocompact [status|on|off]"));
+		return 0;
+	}
+	if (action != 0) {
+		on = action == 1;
+		rc = occ_settings_set(OCC_SETTINGS_AUTOCOMPACT, on,
+				      "/autocompact", err, sizeof(err));
+		if (rc < 0) {
+			snprintf(nb, sizeof(nb),
+				 L_("autocompact: 设置保存失败：%s（旧值保留）"),
+				 err[0] ? err : L_("未知错误"));
+			tui_view_notice(a->view, nb);
+			return 0;
+		}
+		if (rc == 1) {
+			snprintf(nb, sizeof(nb),
+				 L_("autocompact: 已是该值（%s）——无变更"),
+				 on ? "on" : "off");
+			tui_view_notice(a->view, nb);
+			return 0;
+		}
+		occ_ac_set_auto_enabled(on);	/* 落盘成功才生效 */
+		(void)ai_policy_audit(getuid(),
+				      ai_policy_mode_for_uid(getuid()),
+				      "occ-setting",
+				      on ? "autocompact=on" :
+				      "autocompact=off", "ok");
+		tui_view_notice(a->view, on ?
+				L_("autocompact: 已开启自动换窗（手动 /compact 不受影响）") :
+				L_("autocompact: 已关闭自动换窗（手动 /compact 仍可用）"));
+		return 0;
+	}
+	/* status：用户开关/环境总闸/水位/最近自动换窗 */
+	{
+		int st = occ_ac_last_auto(&ts);
+
+		app_last_result(ts, st, last, sizeof(last));
+	}
+	app_ctx_brief(a, ctxp, sizeof(ctxp));
+	if (occ_settings_load_error(lerr, sizeof(lerr)) != 0)
+		snprintf(lpart, sizeof(lpart), L_(" · 设置读取异常：%s"),
+			 lerr);
+	else
+		lpart[0] = '\0';
+	env = getenv("OCC_AC");
+	snprintf(nb, sizeof(nb),
+		 L_("autocompact: 用户开关=%s（缺省 on）· 环境总闸 OCC_AC=%s · %s · 最近自动换窗=%s%s"),
+		 occ_settings_autocompact() ? "on" : "off",
+		 (env && env[0]) ? env : L_("未设"), ctxp, last, lpart);
+	tui_view_notice(a->view, nb);
+	return 0;
+}
+
+static int cmd_memory(struct tui_app *a, const char *arg)
+{
+	char err[256], nb[768], quotap[64], last[128];
+	char sid[OCC_ID_LEN];
+	int action = 0, rc, on, q;
+	long long ts = 0;
+
+	err[0] = '\0';
+	if (occ_settings_parse_memory(arg, &action, err, sizeof(err)) != 0) {
+		tui_view_notice(a->view,
+				L_("用法：/memory [status|write on|write off]"));
+		return 0;
+	}
+	if (action == 3) {
+		/* D8：不提供整体关/开，不暴露 OCC_SME=off；检索/注入始终在 */
+		tui_view_notice(a->view,
+				L_("/memory 不提供整体关/开：检索/注入始终开启；写回请用 /memory write on|off"));
+		return 0;
+	}
+	if (action == 4) {
+		tui_view_notice(a->view,
+				L_("用法：/memory [status|write on|write off]"));
+		return 0;
+	}
+	if (action != 0) {
+		on = action == 1;
+		rc = occ_settings_set(OCC_SETTINGS_MEMORY_WRITE, on, "/memory",
+				      err, sizeof(err));
+		if (rc < 0) {
+			snprintf(nb, sizeof(nb),
+				 L_("memory: 设置保存失败：%s（旧值保留）"),
+				 err[0] ? err : L_("未知错误"));
+			tui_view_notice(a->view, nb);
+			return 0;
+		}
+		if (rc == 1) {
+			snprintf(nb, sizeof(nb),
+				 L_("memory: 已是该值（write %s）——无变更"),
+				 on ? "on" : "off");
+			tui_view_notice(a->view, nb);
+			return 0;
+		}
+		occ_sme_set_write_enabled(on);	/* 落盘成功才生效 */
+		(void)ai_policy_audit(getuid(),
+				      ai_policy_mode_for_uid(getuid()),
+				      "occ-setting",
+				      on ? "memory_write=on" :
+				      "memory_write=off", "ok");
+		tui_view_notice(a->view, on ?
+				L_("memory: 已开启跨会话写回（检索/注入始终开启）") :
+				L_("memory: 已关闭新的跨会话写回（已有记忆仍可检索）"));
+		return 0;
+	}
+	/* status：写回开关/检索始终开/服务健康/本会话配额/最近写回 */
+	pthread_mutex_lock(&a->mu);
+	snprintf(sid, sizeof(sid), "%s", a->session_id);
+	pthread_mutex_unlock(&a->mu);
+	q = sid[0] ? occ_sme_quota_left(sid) : -1;
+	if (q < 0)
+		snprintf(quotap, sizeof(quotap), "%s",
+			 L_("n/a（无会话）"));
+	else
+		snprintf(quotap, sizeof(quotap),
+			 L_("剩余 %d/%d"), q, OCC_SME_SESSION_QUOTA);
+	{
+		int st = occ_sme_last_write(&ts);
+
+		app_last_result(ts, st, last, sizeof(last));
+	}
+	snprintf(nb, sizeof(nb),
+		 L_("memory: 写回=%s · 检索/注入=始终开启 · 服务=%s · 本会话写回配额=%s · 最近写回=%s"),
+		 occ_settings_memory_write() ? "on" : "off",
+		 occ_sme_status(), quotap, last);
+	tui_view_notice(a->view, nb);
+	return 0;
+}
+
 static int tui_app_on_command_impl(void *ud, const char *line)
 {
 	struct tui_app *a = ud;
@@ -4149,6 +4364,13 @@ static int tui_app_on_command_impl(void *ud, const char *line)
 		tui_view_notice(a->view, L_("已切中文档"));
 		return 0;
 	}
+	/* B3（PL-3）：用户行为开关——/autocompact 自动换窗；
+	 * /memory 只允许写回开关（检索/注入始终开启，D8）。 */
+	if (!strcmp(line, "/autocompact") ||
+	    !strncmp(line, "/autocompact ", 13))
+		return cmd_autocompact(a, line + 12);
+	if (!strcmp(line, "/memory") || !strncmp(line, "/memory ", 8))
+		return cmd_memory(a, line + 7);
 	/* B2 §4.3：plan 只读调研（会话级；不落盘，进程重启与 /new 复位）。
 	 * 只约束 AI 工具与 /~ 执行面；人类斜杠命令（/status /help /models
 	 * 等）不受影响。幂等：重复 /plan 仍回显进入态。 */
@@ -5563,6 +5785,17 @@ int main(int argc, char **argv)
 			OCC_W2_TIER_CONFIRMED : OCC_W2_TIER_RESTRICTED;
 		g_w2.tier = g_w2_base_tier;
 		g_w2_ready = 1;
+	}
+	/* B3（PL-3 §4.13）：读用户设置并下发绑定层。优先级=
+	 * 环境总闸（OCC_AC/OCC_SME，绑定层自己判）＞ 用户设置 ＞ 缺省 on。
+	 * 读失败=缺省全开（load_error 可经 /autocompact status 展示），
+	 * 不阻塞启动；缺 B 路定义时链接失败=本分支预期。 */
+	{
+		char serr[192];
+
+		(void)occ_settings_init(serr, sizeof(serr));
+		occ_ac_set_auto_enabled(occ_settings_autocompact());
+		occ_sme_set_write_enabled(occ_settings_memory_write());
 	}
 	/* E3：编排开关开才建运行时（默认关=零开销零行为变化） */
 	if (occ_orch_tools_enabled()) {

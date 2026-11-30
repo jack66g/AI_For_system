@@ -75,10 +75,12 @@ LLM_CALL_OBJ := $(OBJ_DIR)/occ_llm/llm_call.o
 #     E3 起内建文件集互斥+结果文件 env 通道+OCC_ORCH_TOOLS 总闸
 # E4：+ review（ORCH §4 验收环——verdict 机械判解析器/整改词渲染/
 #     rework 计数升级三路驱动；只读消费 E1 task API）
+# B3：+ occ_settings（PL-3 用户行为开关持久化——libc-only，单测
+#     test_settings 只链本对象，不拖 occ 二进制）
 CORE_SRCS := occ_core/session.c occ_core/loop.c occ_core/tokens.c \
 	     occ_core/revert.c occ_core/occ_sme.c occ_core/occ_ac.c \
 	     occ_core/occ_telemetry.c occ_core/replay.c occ_core/task.c \
-	     occ_core/orch.c occ_core/review.c
+	     occ_core/orch.c occ_core/review.c occ_core/occ_settings.c
 CORE_OBJS := $(CORE_SRCS:%.c=$(OBJ_DIR)/%.o)
 
 # T9d 绑定复用对象（只读源码 → 本目录对象；显式规则防模式规则歧义）
@@ -169,7 +171,8 @@ CORE_BINS := tests/test_session tests/test_tokens tests/test_loop \
 	     tests/test_sink tests/test_tui_data tests/test_sme \
 	     tests/test_ac tests/test_telemetry tests/test_replay \
 	     tests/test_task tests/test_orch tests/test_review \
-	     tests/test_cli_rc tests/test_model_tools tests/test_kernel_tools
+	     tests/test_cli_rc tests/test_model_tools tests/test_kernel_tools \
+	     tests/test_settings
 
 BIN_OCC := occ
 
@@ -193,7 +196,7 @@ test: $(PURE_BINS) $(CORE_BINS) tests/test_w2gate tests/test_plan_gate tests/tes
 			  tests/test_orch tests/test_review tests/test_w2gate \
 				  tests/test_plan_gate tests/test_netcfg tests/test_cli_rc tests/test_net_timeout \
 				  tests/test_lang tests/test_lang_tools tests/test_model_tools \
-				  tests/test_kernel_tools; do \
+				  tests/test_kernel_tools tests/test_settings; do \
 		./$$t || exit 1; \
 	done
 	@echo "occ unit tests (a1+a2+a3+b1+b2+c2+c3+d1+debt+e1+e2+e4+uxo+p2a+b2plan+b2model+b2kernel): ALL GREEN"
@@ -653,6 +656,12 @@ tests/test_tui_data: tests/test_tui_data.c $(OBJ_DIR)/occ_tui/tui_data.o \
 		     $(STORE_LIB) $(LANG_OBJ)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ tests/test_tui_data.c \
 		$(OBJ_DIR)/occ_tui/tui_data.o $(STORE_LIB) $(LANG_OBJ) $(LDLIBS)
+
+# B3（PL-3 §4.13）：用户设置持久化单测——只链 occ_settings.o（libc-only，
+# 不链 occ 二进制/DB/SME/ac；HOME 夹具隔离 + OCC_SETTINGS_PATH 覆盖）
+tests/test_settings: tests/test_settings.c $(OBJ_DIR)/occ_core/occ_settings.o
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ tests/test_settings.c \
+		$(OBJ_DIR)/occ_core/occ_settings.o $(LDLIBS)
 
 $(STORE_LIB) $(SQLITE_LIB):
 	@echo "缺 $@：请先在 user/shared/storage 构建（本 Makefile 不重建兄弟目录）"; exit 1
