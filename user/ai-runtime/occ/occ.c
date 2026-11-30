@@ -689,11 +689,6 @@ struct tui_app {
 	pthread_t worker;
 	int worker_live;		/* 双线程：worker 写（尾部），主线程读 */
 	int worker_created;		/* 仅主线程（create/join 配对） */
-	int shell_req;			/* T9e /shell：退屏跑子壳后重建 view */
-	char shell_cmd[2048];		/* O-2：/shell <cmd> 单条形态（空=交互） */
-	int shell_ret_pending;		/* O-2：子壳收口→回屏一行注记（待发） */
-	int shell_ret_code;		/* O-2：子壳退出码（128+N=信号死） */
-	char shell_ret_cwd[4096];	/* O-2：注记用 cwd（收口时 getcwd 快照） */
 	/* PL-1 B1：/~ 系统命令 worker（主线程不阻塞；TERM 事件从本线程
 	 * post——W2 confirm 面板在主线程应答，不成环） */
 	int shell_live;			/* /~ 执行中（mu 保护：worker 尾写） */
@@ -822,7 +817,7 @@ static void app_clip_title(const char *src, char *dst, size_t cap)
 /* k/M 档：已由 tui_usage_fmt 承担（c3 同源化；fmt_tok 退役） */
 
 /* ===================== OCC-DEBT：TUI 历史回放 =====================
- * 偿还 T9C2 裁定 2（转写不回放历史）：进屏（/shell 往返）与 /sessions
+ * 偿还 T9C2 裁定 2（转写不回放历史）：进屏（/theme 重建）与 /sessions
  * 切换时，从 durable SQLite 读当前会话消息 → occ_replay_plan 圈尾部
  * （OCD §1.3 尾部挂载语义；行预算 OCC_REPLAY_LINES 缺省 1000，0=禁）
  * → 逐条 tui_view_post 渲染进 scrollback。事件走既有队列，drain 在
@@ -1089,23 +1084,11 @@ static void tui_app_on_entered(void *ud)
 	sa.sa_flags = 0;
 	sigemptyset(&sa.sa_mask);
 	sigaction(SIGINT, &sa, NULL);
-	/* OCC-DEBT 历史回放：进屏时已有当前会话（/shell 退屏往返）→ 从
+	/* OCC-DEBT 历史回放：进屏时已有当前会话（/theme 重建等）→ 从
 	 * durable SQLite 回放尾部进 scrollback（T9C2 裁定 2 偿还）。
 	 * 首次进屏无会话——保持「首条提交建新会话」（c2 语义不变）。 */
 	if (a->session_id[0])
 		app_replay_session(a, a->session_id, 0);
-	/* O-2：/shell 子壳收口→回屏一行注记（退出码+cwd）。挂在回放
-	 * 之后=时间序在尾部（回放先行、注记殿后）；首次进屏
-	 * shell_ret_pending=0 零输出（语义只属 /shell 往返）。 */
-	if (a->shell_ret_pending) {
-		char nb[4352];
-
-		a->shell_ret_pending = 0;
-		snprintf(nb, sizeof(nb), L_("shell 退出码 %d·cwd=%s"),
-			 a->shell_ret_code, a->shell_ret_cwd);
-		(void)tui_view_post(a->view, TUI_VIEW_NOTICE, nb, 0,
-				    NULL, 0);
-	}
 }
 
 /* sink 回调（worker 线程）→ view 事件环（拷贝后返回） */
@@ -4179,33 +4162,6 @@ static int tui_app_on_command_impl(void *ud, const char *line)
 		}
 		return 0;
 	}
-	if (!strncmp(line, "/shell", 6) &&
-	    (line[6] == '\0' || line[6] == ' ')) {
-		/* T9e：shell 逃逸（plan §1.9 /shell → shell，exit 回 occ）。
-		 * 机制：置 shell_req + 退屏（tui_view_quit）→ run_interactive
-		 * 在 view 销毁、worker join 后 fork/exec 子壳（继承 tty），
-		 * 子壳退出 → 重建 view 续跑。转写区按 c2 裁定 12 从空开始。
-		 * worker 运行中拒绝（不打断 turn；Esc 中断后再进）。
-		 * O-2：无参=交互子壳（$SHELL，缺省 /bin/sh）；带参=单条
-		 * 命令（$SHELL -c …）——两形共用同一条退屏/回屏路。 */
-		int live;
-		const char *args = line + 6;
-
-		pthread_mutex_lock(&a->mu);
-		live = a->worker_live || a->shell_live;
-		pthread_mutex_unlock(&a->mu);
-		if (live) {
-			tui_view_notice(a->view,
-					L_("shell: turn 运行中——Esc 中断或收口后再 /shell"));
-			return 0;
-		}
-		while (*args == ' ')
-			args++;
-		snprintf(a->shell_cmd, sizeof(a->shell_cmd), "%s", args);
-		a->shell_req = 1;
-		tui_view_quit(a->view);
-		return 0;
-	}
 	/* O-25：/undo /redo——TUI 面撤销（此前仅 CLI occ undo/redo，
 	 * unstuck 文案却指引 /undo——本刀补齐闭环） */
 	if (!strcmp(line, "/undo")) {
@@ -5124,8 +5080,9 @@ static int run_interactive(occ_db *db, const char *model_toml,
 	h.on_load_more = tui_app_on_load_more;		/* T2：到顶增量加载 */
 	h.on_tick = tui_app_on_tick;			/* E8：/tasks 面板轮询 */
 
-		/* T9e：view 生命周期循环——/shell 退屏跑 bash 后重建 view 续跑。
-		 * ctx_fallback 提示只在首屏发一次（每轮重发会刷屏）。 */
+		/* view 生命周期循环——B2 起 /shell 产品面已退役，重建 view 的
+		 * 唯一原因只剩 /theme 热重载（重读 theme.ini）。ctx_fallback
+		 * 提示只在首屏发一次（每轮重发会刷屏）。 */
 		{
 			int first_screen = 1;
 
@@ -5141,7 +5098,7 @@ static int run_interactive(occ_db *db, const char *model_toml,
 					return 1;
 				}
 				/* UXAB：assistant 块头标签=当前模型名
-				 *（/shell 往返重建 view 后也要重设） */
+				 *（/theme 重建 view 后也要重设） */
 				tui_view_set_assist_label(a.view, a.p.model);
 				if (first_screen) {
 					/* O-3：坏段诊断首条（model.toml 段
@@ -5212,78 +5169,17 @@ static int run_interactive(occ_db *db, const char *model_toml,
 					break;
 				/* P-41/P-44：rc=72（tui_view_run 输出看门狗/IO
 				 * 自退）随 rc!=0 在此直接 break 到进程退出
-				 * （return rc=72）——/shell/theme 重建环绝不
-				 * 拦截它：72 的语义就是「消费端楔死，重启整
-				 * 链」（aik-console v7 sleep 2 循环自愈），
-				 * 在坏终端上重建 view 只会再挂一次。 */
-				if ((rc != 0 || !a.shell_req) && !g_t4_theme_req)
+				 * （return rc=72）——theme 重建环绝不拦截它：
+				 * 72 的语义就是「消费端楔死，重启整链」
+				 * （aik-console v7 sleep 2 循环自愈），在坏
+				 * 终端上重建 view 只会再挂一次。
+				 * B2：/shell 退屏往返退役后，重建 view 的唯一
+				 * 原因是 /theme；无 theme 请求即收束循环（rc=0
+				 * 的注销语义与 rc!=0 的透传都在循环外判定）。 */
+				if (!g_t4_theme_req)
 					break;
 				/* T4 /theme：热重载=重建 view 重读 theme.ini */
-				if (g_t4_theme_req) {
-					g_t4_theme_req = 0;
-					continue;
-				}
-				/* /shell：fork 子壳（$SHELL，缺省 /bin/sh；继承
-				 * tty，子壳自管 termios），收口→重建 view 续跑
-				 * ——plan §1.9 /shell→shell→occ。O-2：①argv[0]
-				 * 用 shell 基名（各壳保持本形交互面）；②收口
-				 * 抓退出码（信号死=128+N）+cwd 快照 → 回屏注记
-				 * （tui_app_on_entered 在回放后发，时间序在尾） */
-				a.shell_req = 0;
-				{
-					const char *sh = getenv("SHELL");
-					const char *base;
-					pid_t pid;
-
-					if (!sh || !sh[0])
-						sh = "/bin/sh";
-					base = strrchr(sh, '/');
-					base = base ? base + 1 : sh;
-					if (!a.shell_cmd[0]) {
-						/* 交互形态：退屏提示一行
-						 *（带参形态命令输出即反馈，
-						 * 不加噪） */
-						printf("%s\n", L_(
-							"occ: 已退至 shell——exit 返回 occ"));
-						fflush(stdout);
-					}
-					pid = fork();
-					if (pid == 0) {
-						if (a.shell_cmd[0])
-							execl(sh, base, "-c",
-							      a.shell_cmd,
-							      (char *)NULL);
-						execl(sh, base,
-						      (char *)NULL);
-						execl("/bin/sh", "sh",
-						      (char *)NULL);
-						_exit(127);
-					}
-					a.shell_cmd[0] = '\0';
-					if (pid > 0) {
-						int st;
-
-						while (waitpid(pid, &st, 0) <
-						       0 && errno == EINTR)
-							;
-						if (WIFEXITED(st))
-							a.shell_ret_code =
-								WEXITSTATUS(st);
-						else if (WIFSIGNALED(st))
-							a.shell_ret_code =
-								128 + WTERMSIG(st);
-						else
-							a.shell_ret_code = -1;
-					} else {
-						a.shell_ret_code = -1;
-					}
-					if (!getcwd(a.shell_ret_cwd,
-						    sizeof(a.shell_ret_cwd)))
-						snprintf(a.shell_ret_cwd,
-							 sizeof(a.shell_ret_cwd),
-							 "?");
-					a.shell_ret_pending = 1;
-				}
+				g_t4_theme_req = 0;
 			}
 		}
 		free(a.prompt);

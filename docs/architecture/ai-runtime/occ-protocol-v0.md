@@ -181,7 +181,7 @@ B 原型可显式启用同用户纯文本对话。观察桥继续提供只读数
 
 ## 6. 斜杠命令映射与 TUI 回归
 
-控制器识别 20 个命令名，另有 TUI 自管的 `/help` 与 `/exit`（`tui_view.c:459–509`）。旧 `exit`、`quit`、`:q` 同由前端解释。
+控制器识别 19 个命令名（`/shell` 已按 B2/D3 退役），另有 TUI 自管的 `/help` 与 `/exit`（`tui_view.c:459–509`）。旧 `exit`、`quit`、`:q` 同由前端解释。
 
 | 命令 | 前端行为与服务调用 | 源码 |
 |---|---|---|
@@ -198,7 +198,7 @@ B 原型可显式启用同用户纯文本对话。观察桥继续提供只读数
 | /rename [title] | session.rename；无参打开输入框 | `occ.c:3451–3453` |
 | /tools、/sandbox、/trace、/lease | tools.list、sandbox.status、trace.list、lease.list | `occ.c:3454–3461` |
 | /compact | session.compact，依回包切换至新 sid | `occ.c:3462–3528` |
-| /shell [args] | 现役文字前端的本地 TTY 行为。轮忙时同旧态拒绝，PTY 与输入归前端 | `occ.c:3529–3554` |
+| /shell [args] | **B2 已退役（2026-11-30）**：交互/单条 shell 逃逸退出产品面，输入按未知命令处理；`/bin/sh` 保留为系统脚本解释器，系统命令改由 `/~` 在沙箱内执行（租约/W2/审计照常） | —（删除前 `occ.c:3529–3554`） |
 | /undo、/redo | session.undo/redo，回放由 history.changed 驱动 | `occ.c:3556–3565` |
 | /help、/exit | 前端本地帮助与注销。注销关闭连接，撤销席位权限 | `tui_view.c:459–509` |
 

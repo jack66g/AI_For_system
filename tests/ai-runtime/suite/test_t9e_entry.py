@@ -11,6 +11,9 @@
   2) tests/ai-runtime/suite/run_all.sh —— 依赖真 ai 二进制的两个 clarify e2e
      （test_clarify_gate / test_api_clarify_e2e）必须已从口径中退役
      （防静默加回：退役是 T9e 分母换代的一部分）。
+  3) B2 构建面（2026-11-30）——aikernel-shell / ai 不再进 world 产物与
+     默认 all，构建目录软链（build-ai-link / install-ui-link）不再出现；
+     源码级显式目标（make ai / make aikernel-shell）保留供开发。
 
 rootfs 侧的 .profile 实装由 qsmoke contentcheck 断言（T9e D 棒），此处
 只守 repo 正典。退出码 0=全过，1=有 FAIL。
@@ -20,8 +23,11 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 AGENT = os.path.dirname(HERE)                       # agent/ai
+REPO = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 BUILD_ROOTFS = None  # retired to the host archive on 2026-11-30
 RUN_ALL = os.path.join(HERE, "run_all.sh")
+TOP_MAKEFILE = os.path.join(REPO, "Makefile")
+RUNTIME_MAKEFILE = os.path.join(REPO, "user", "ai-runtime", "Makefile")
 
 RESULTS = []
 
@@ -35,6 +41,41 @@ def check(cond, name, detail=""):
 def read(path):
     with open(path, encoding="utf-8") as f:
         return f.read()
+
+
+def make_var_block(text, name):
+    """取 'NAME := ...' 起、反斜杠续行的赋值块（含首行）；找不到返回 ""。"""
+    lines = text.splitlines()
+    out = []
+    started = False
+    for ln in lines:
+        if not started:
+            if ln.strip().startswith(name):
+                started = True
+                out.append(ln)
+            continue
+        out.append(ln)
+        if not ln.rstrip().endswith("\\"):
+            break
+    return "\n".join(out)
+
+
+def make_recipe(text, target):
+    """取目标 target 的配方行（tab 缩进连续段，空行不切断）；无配方返回 ""。"""
+    lines = text.splitlines()
+    out = []
+    started = False
+    for ln in lines:
+        if not started:
+            if ln.startswith(target + ":"):
+                started = True
+            continue
+        if ln.startswith("\t"):
+            out.append(ln)
+        elif ln.strip():
+            break
+        # 空行：配方内允许，继续看后续行
+    return "\n".join(out)
 
 
 def main():
@@ -78,6 +119,45 @@ def main():
               "run-all-kept-mock-clarify")
         check("test_t9e_entry.py" in r,
               "run-all-has-t9e-entry")
+
+    # ---- 3) B2 构建面：旧 shell/ai 不进 world 与默认 all ----
+    if not os.path.exists(TOP_MAKEFILE):
+        check(False, "top-makefile-exists", TOP_MAKEFILE)
+    else:
+        m = read(TOP_MAKEFILE)
+        world_art = make_var_block(m, "WORLD_ARTIFACTS")
+        check(bool(world_art) and "aikernel-shell" not in world_art,
+              "top-world-artifacts-no-aikernel-shell")
+        ai_entries = []
+        for ln in world_art.splitlines()[1:]:
+            tok = ln.strip().rstrip("\\").strip()
+            if tok and (tok.endswith("/ai") or tok in ("ai",
+                                                       "$(TARGET_AI)")):
+                ai_entries.append(tok)
+        check(bool(world_art) and not ai_entries,
+              "top-world-artifacts-no-ai-entry", ai_entries)
+        recipe = make_recipe(m, "world")
+        check(bool(recipe) and "aikernel-shell" not in recipe and
+              "build-ai-link" not in recipe,
+              "top-world-recipe-no-shell-build")
+
+    if not os.path.exists(RUNTIME_MAKEFILE):
+        check(False, "ai-runtime-makefile-exists", RUNTIME_MAKEFILE)
+    else:
+        r = read(RUNTIME_MAKEFILE)
+        all_lines = [ln for ln in r.splitlines()
+                     if ln.startswith("all:")]
+        check(bool(all_lines) and all(
+            "$(TARGET_AI)" not in ln and "$(TARGET_SHELL)" not in ln
+            for ln in all_lines),
+            "ai-runtime-all-no-ai-shell")
+        # 注释里允许出现旧目标名（退役记账）；只禁目标定义行
+        check("install-ui-link:" not in r,
+              "ai-runtime-no-install-ui-link")
+        check("build-ai-link:" not in r,
+              "ai-runtime-no-build-ai-link")
+        check("$(TARGET_AI):" in r and "$(TARGET_SHELL):" in r,
+              "ai-runtime-explicit-targets-kept")
 
     fails = [n for ok, n, _ in RESULTS if not ok]
     print("test_t9e_entry: %d pass, %d fail" %

@@ -1042,14 +1042,15 @@ int main(void)
 		unlink(thpath);
 	}
 
-	/* ---- I. /help 真实语义：/compact 换窗 + /shell bash 文案、占位清零 ----
-	 * （T9 收尾：命令本体已接真——occ_ac_compact_now 换窗 / fork bash
-	 * 重建 view；help 文案必须与实现一致。notice 走 wordwrap 折行：
-	 * 断言取空格围边的短 token，保证不被折断成两段。） */
+	/* ---- I. /help 真实语义：/compact 换窗 + /~ 系统命令文案、占位清零 ----
+	 * （T9 收尾：命令本体已接真——occ_ac_compact_now 换窗；B2 起 /shell
+	 * 退役，help 改指 /~ 系统命令（/~pwd /~cd；其余沙箱 sh -c）。
+	 * notice 走 wordwrap 折行：断言取空格围边的短 token，保证不被折断
+	 * 成两段。） */
 	{
 		const char *needles[] = {
 			"autocondense",		/* /compact 换窗语义 */
-			"bash"			/* /shell bash 逃逸语义 */
+			"/~pwd"			/* /~ 系统命令帮助 token */
 		};
 
 		rc = run_scenario("/help\r", 6, needles, 2, -1, NULL, 0,
@@ -1058,8 +1059,8 @@ int main(void)
 		OK(rc == 0, "I-help-real-semantics");
 		OK(find_bytes(out, out_len, "autocondense") != NULL,
 		   "I-help-compact-window-swap");
-		OK(find_bytes(out, out_len, "bash") != NULL,
-		   "I-help-shell-bash-escape");
+		OK(find_bytes(out, out_len, "/~pwd") != NULL,
+		   "I-help-tilde-escape");
 		/* 假占位归属串必须零残留（T9d/T9e 两型——needle 用字节拼装，
 	 * 源码 grep 零残留口径连测试文件一并成立） */
 		OK(find_bytes(out, out_len, "\xe5\xbd\x92 T9") == NULL,

@@ -76,10 +76,11 @@ obj/%.o: %.c
 # O-25 test_undo_cmd 同样 exec 真 $(OCC_DIR)/occ + tests/mock_w2_llm.py——
 # TUI /undo /redo 端到端（write 落盘→/undo 注记+文件回滚+回填面板→
 # Esc→/redo 文件恢复；S2 无会话 /undo 注记）；未构建时诚实 skip
-# O-2 test_shell_pty 同样 exec 真 $(OCC_DIR)/occ（死端口 fixture）——/shell
-# 往返端到端（退屏提示行→$SHELL 子壳→exit 7→回屏全量重绘锚+
-# 「退出码 N·cwd=…」注记；带参 /shell <cmd> 形态+提示行恰一次+
-# 收尾 rc=71）；未构建时诚实 skip
+# B2 test_shell_pty 同样 exec 真 $(OCC_DIR)/occ（死端口 fixture）——
+# /shell 退役守卫（输入 /shell=unknown command、无退屏/无 bash 逃逸提示）
+# + 单条命令语义迁移到 /~（/~sh -c 'echo …'→输出+块尾 [exit=0）+
+# 收尾 rc=71；S1 交互往返已按 D5 登记由 test_tilde_pty 块头/块尾/exit/cwd
+# 断言承接；未构建时诚实 skip
 # PL-1 B1 test_tilde_pty 同样 exec 真 $(OCC_DIR)/occ + mock LLM——/~ 系统
 # 命令端到端（块头/块尾、/~pwd /~cd cwd 持久、非零/信号分类、200 行与
 # 64KiB 截断、ANSI SGR、TTY 预检拒绝、W2 面板拦截、turn 运行中拒绝+

@@ -15,10 +15,7 @@ if ! make -j1; then
     exit 1
 fi
 
-# The tests default --agent-dir to "."; provide the required ai symlink.
-if [ ! -e "$agent/ai" ]; then
-    ln -sf aikernel-shell "$agent/ai" 2>/dev/null || true
-fi
+# B2：ai 入口已退役，旧 shell 也不在构建面（不再为 --agent-dir 造 ai 软链）。
 
 tests=(
     test_clarify test_lease test_lease_gate

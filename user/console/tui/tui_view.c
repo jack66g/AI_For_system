@@ -393,10 +393,10 @@ static void tv_pull_sessions(tui_view *v)
 /* ---- 命令 ---- */
 
 /* /help 文本（动态：exit 绑定与 leader 取自 keymap——覆盖文件生效后不撒谎；
- * /compact//clear//new//shell 语义与 occ.c 实现对齐：换窗=occ_ac_compact_now
+ * /compact//clear//new 语义与 occ.c 实现对齐：换窗=occ_ac_compact_now
  * （前置门：OCC_AC=on、turn 空闲、已有会话）、/clear=归档+换窗（E1：
  * occ_session_archive——会话标 archived 可找回、窗口回 native 空基线、
- * 下一条消息新会话；turn 运行中拒绝）、/shell=退屏跑 bash 后重建 view；
+ * 下一条消息新会话；turn 运行中拒绝）；B2 起 /shell 退役，系统命令走 /~；
  * B5：mouse 行如实反映 tui_mouse_enable 结果——off 时注明原因，不假交互；
  * E1 三分文案（§2 拍板 6）+ 会话 kind 区分（main 用户/child 任务）） */
 static void tv_help_text(tui_view *v, char *buf, size_t cap)
@@ -420,10 +420,9 @@ static void tv_help_text(tui_view *v, char *buf, size_t cap)
 	snprintf(buf, cap,
 		 L_("commands: /exit /clear /help (built-in) · /new /sessions"
 		    " /status /models /rename /tools /sandbox /trace /lease"
-		    " /compact /shell (live) · /tasks 任务面板\n"
+		    " /compact · /tasks 任务面板\n"
 		    "/~: 系统命令（/~pwd /~cd；其余沙箱 sh -c；单独 /~ 帮助）\n"
 		    "/compact: 手动 autocondense 换窗（OCC_AC=on）\n"
-		    "/shell: 退到 bash，exit 返回（turn 运行中拒绝）\n"
 		    "三分：/compact=摘要进新窗 · /clear=归档+换窗（可找回）"
 		    " · /new=另起会话 · kind main=用户/child=任务会话\n"
 		    "UI: ▌/◆=消息块头（▌你 / ◆ 模型 · 时间 dim）· ├─=工具树"
@@ -1635,7 +1634,7 @@ int tui_view_run(tui_view *v)
 	 * drain（整帧原子批次；消费端健康时整帧一次 write(2)，fbterm 解析
 	 * 器碎片饲喂面同步收敛），配输出看门狗（fbterm 楔死不消费 pty 时
 	 * 15s 内自退，aik-console v7 重启整链）。O_NONBLOCK 只影响本 fd
-	 * 描述；leave 收尾 set_blocking 还原（/shell fork bash 前已回阻塞）。 */
+	 * 描述；leave 收尾 set_blocking 还原。 */
 	if (tui_sink_init_fd_buf(&sink, STDOUT_FILENO) != 0) {
 		tui_term_leave(&v->term);
 		return -1;

@@ -3,6 +3,8 @@
 # AIKernel 架构矩阵：能力 → 检索 → 执行 → 权限 → 追踪
 
 > 状态注记（2026-10-23，alpha.12.0）： 本文为 W68 系统逻辑收口快照（130 工具/7 域/10 通道）。当前注册表 **156 工具/9 域/11 通道**（W76 +desktop 域 20、W77c +clarify、W77d +model 域 5）；工具数与 sha 以 `tools/tools.json` 为准，后续演进见 `~/aikernel-longterm/reports/`。
+>
+> 状态注记（2026-11-30，B2）：旧 shell 产品构建面与 `/shell` 交互入口已退役；`/bin/sh` 保留为系统脚本解释器，系统命令由 OCC 的 `/~` 在沙箱内执行。下文 §1/§2 的 `shell/`、`ai -p` 结构为历史快照；现役产品入口是 `occ`。
 
 状态：W68 系统逻辑收口（2026-10-20），W69B 整理入仓。
 源码基线：`user/ai-runtime/` 用户态 AI Shell；`user/ai-runtime/executor/tools.json` 130 工具（由
@@ -75,7 +77,7 @@ flowchart TD
 
 | 层 | 代码入口 | 职责 | 关键输出 |
 |---|---|---|---|
-| 入口 / REPL | `shell/aikernel_main.c`、`shell/shell.c` | PTY REPL、`ai -p`、粘贴合并、UI | 用户命令、trace 根事件 |
+| 入口 / REPL | `shell/aikernel_main.c`、`shell/shell.c`（B2 已退役；现役入口=occ，系统命令走 `/~`） | PTY REPL、`ai -p`、粘贴合并、UI | 用户命令、trace 根事件 |
 | 命令层 | `shell/commands/cmd_ask.c`、`cmd_*`、`ask_context.c`、`ask_compact.c` | 会话、模型、trace、网络、沙箱、压缩 | provider 调用、工具调用 |
 | Runtime / Provider | `runtime/runtime.c`、`provider/provider_core.c`、`cloud/`、`local/`、`runtime/communication/` | 云端/本地 Provider、流式解析、降级 | model_request / model_response |
 | 检索 / 路由 | `memory/sme_client.c`、`runtime/runtime.c`、`tools/tools.json` | autonomous 初始 7 工具；SME 命中激活集合 | 激活工具子集 |

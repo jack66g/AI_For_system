@@ -1,26 +1,32 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 /*
- * test_shell_pty.c - O-2 /shell 往返端到端（pty 驱动真 occ 二进制）
+ * test_shell_pty.c - B2 /shell 退役守卫 + 单条命令语义迁移到 /~（pty 驱动真 occ）
  *
- * 修向（UX-O：一键切换更顺滑）：/shell 无反馈回屏——收口后无退出码/
- * 无 cwd 注记、无退屏提示行、$SHELL 不认（写死 /bin/bash）、
- * /shell <cmd> 单条形态缺失。本套在真 pty 上 fork+exec ../../../user/ai-runtime/occ/occ（fixture
- * 隔离、死端口模型——往返不过网）验证全链字节流：
- *   S1 交互往返：/shell → 退屏（alt-screen leave）→ 提示行
- *      「occ: 已退至 shell——exit 返回 occ」→ 子壳=强制 SHELL=/bin/sh
- *      （断言 $SHELL 生效）内 echo 标记 → exit 7 → 回屏（alt-screen
- *      re-enter）→ 侧栏/输入框特征字节全量重绘 → 注记
- *      「shell 退出码 7·cwd=<fixture 目录>」在屏。
- *   S2 带参形态：/shell echo O2CMD_RUN → 退屏 → 命令输出字节 →
- *      回屏 → 注记「shell 退出码 0」（成功态）；全程提示行恰一次
- *      （带参形态命令输出即反馈，不加噪）。
- *   S3 收尾：/exit → 退屏 + 子进程 rc=71（O-1 注销语义在两次往返
- *      重建后不被污染）。
- * 手法 test_su_pty/test_exitmarker 同源；断言以匹配位置为界只认其后
- * 字节（leave 与提示行/首帧常并入同一读块——have 快照会漏帧，位置界
- * 抗合块）；子壳侧输入用 \n 收尾并留呼吸（退屏 TCSAFLUSH 与子壳
- * 首读的竞态）。
- * 前置：../../../user/ai-runtime/occ/occ 已构建（occ 顶层 make all）；未构建诚实 skip（exit 0）。
+ * 背景（B2/D3/D5）：/shell 交互逃逸与单条形态随旧 shell 产品面一并退役，
+ * 仅保留 /bin/sh 作为系统脚本解释器（仓内 46 处脚本依赖），系统命令改由
+ * /~ 在沙箱内执行（PL-1，租约/W2/审计照常生效）。本文件保留 pty 启动
+ * occ 的 fixture 与 rc=71 收尾，断言改为退役守卫 + 迁移覆盖。
+ *
+ * 断言去向登记（D5：不删断言变绿，逐条记明迁移或退役等价覆盖）：
+ *   S1 交互往返（/shell → 退屏 → 提示行「occ: 已退至 shell——exit 返回
+ *      occ」→ 子壳存活 → exit 7 → 回屏 → 注记「shell 退出码 7·cwd=…」）
+ *      已随 /shell 产品面退役；等价覆盖：test_tilde_pty.c 的 T1
+ *      （块头 `▌shell $ <cmd>` / 块尾 `[exit=0 · cwd=… · Nms]` / 输出）
+ *      与 T10（/exit → rc=71）逐项承接。D2 另定 v1 不做交互式 TTY
+ *      （/~ 对 vi/top/less 等预检拒绝，不挂死界面）。
+ *   S2 带参形态（/shell <cmd> → 退屏 → 命令输出 → 回屏 → 「退出码 0」）
+ *      迁移为 /~ 系统命令：本套 S2m 断言 /~sh -c 'echo …' 的输出与
+ *      块尾 [exit=0（沙箱执行器同源；test_tilde_pty T1 亦覆盖同形态）。
+ *   现行断言：
+ *   S1r 退役守卫：输入 /shell → TUI unknown command 文案（tui_view.c
+ *      on_command 回退路径），且无「已退至 shell」提示、无退屏。
+ *   S2m 迁移：/~sh -c 'echo B2-NOSHELL-OK' → 输出 B2-NOSHELL-OK +
+ *      块尾 [exit=0（单条命令语义不丢）。
+ *   S3  收尾：/exit → 退屏 + 子进程 rc=71（注销语义不变）。
+ * 手法 test_tilde_pty/test_su_pty 同源；断言以匹配位置为界只认其后字节
+ * （读块常合并——位置界抗合块）。
+ * 前置：../../../user/ai-runtime/occ/occ 已构建（occ 顶层 make all）；
+ * aik-sandbox 与 sudo -n 可用（occ 沙箱执行红线）；未构建诚实 skip（exit 0）。
  */
 #define _XOPEN_SOURCE 700
 #define _DEFAULT_SOURCE 1
@@ -88,23 +94,6 @@ static const char *find_bytes(const char *hay, int len, const char *needle)
 	return NULL;
 }
 
-static int count_bytes(const char *hay, int len, const char *needle)
-{
-	int n = 0;
-	const char *p = hay;
-	int left = len;
-
-	for (;;) {
-		const char *hit = find_bytes(p, left, needle);
-
-		if (!hit)
-			return n;
-		n++;
-		left -= (int)(hit - p) + (int)strlen(needle);
-		p = hit + strlen(needle);
-	}
-}
-
 /* 只认 from 起字节；命中返回匹配起点（后续断言以它为界——抗读块
  * 合并），超时/错误返回 -1 */
 static int wait_new(int fd, char *buf, int cap, int *have, int from,
@@ -162,6 +151,101 @@ static int wait_new(int fd, char *buf, int cap, int *have, int from,
 	}
 }
 
+/* 剥除 ANSI 转义（CSI/OSC/其他 ESC）到 dst；返回剥后长度。全屏重绘会把
+ * 块尾按屏幕序逐段带 SGR 回放，raw 字节里 "[exit=0" 可能被样式码打断。 */
+static int strip_ansi(const char *src, int len, char *dst, int cap)
+{
+	int i = 0, o = 0;
+
+	while (i < len && o < cap - 1) {
+		unsigned char c = (unsigned char)src[i];
+
+		if (c == 0x1b) {
+			if (i + 1 < len && src[i + 1] == '[') {
+				i += 2;
+				while (i < len &&
+				       !(src[i] >= 0x40 && src[i] <= 0x7e))
+					i++;
+				if (i < len)
+					i++;
+				continue;
+			}
+			if (i + 1 < len && src[i + 1] == ']') {
+				i += 2;
+				while (i < len && src[i] != '\a' &&
+				       !(src[i] == 0x1b && i + 1 < len &&
+					 src[i + 1] == '\\'))
+					i++;
+				if (i < len && src[i] == '\a')
+					i++;
+				else
+					i += (i + 1 < len) ? 2 : 1;
+				continue;
+			}
+			i += (i + 1 < len) ? 2 : 1;
+			continue;
+		}
+		dst[o++] = src[i++];
+	}
+	dst[o] = '\0';
+	return o;
+}
+
+/* ANSI-stripped 版 wait_new（footer/输出断言用；全屏重绘可能逐段插
+ * SGR，raw 扫描不可靠）。返回剥后文本内的匹配偏移（>=0 即命中）。 */
+static int wait_new_stripped(int fd, char *buf, int cap, int *have, int from,
+			     const char *needle, int timeout_ms)
+{
+	static char st[OUT_CAP];
+	struct timespec start, now;
+
+	if (clock_gettime(CLOCK_MONOTONIC, &start) != 0)
+		return -1;
+	for (;;) {
+		const char *hit;
+
+		strip_ansi(buf + from, *have - from, st, sizeof(st));
+		hit = find_bytes(st, (int)strlen(st), needle);
+		if (hit)
+			return (int)(hit - st);
+		if (clock_gettime(CLOCK_MONOTONIC, &now) != 0)
+			return -1;
+		{
+			long long remain = timeout_ms -
+				((now.tv_sec - start.tv_sec) * 1000LL +
+				 (now.tv_nsec - start.tv_nsec) / 1000000LL);
+			struct pollfd p;
+			int r;
+			ssize_t n;
+			int slice;
+
+			if (remain <= 0)
+				return -1;
+			slice = remain > 200 ? 200 : (int)remain;
+			p.fd = fd;
+			p.events = POLLIN;
+			p.revents = 0;
+			r = poll(&p, 1, slice);
+			if (r == 0)
+				continue;
+			if (r < 0) {
+				if (errno == EINTR)
+					continue;
+				return -1;
+			}
+			n = read(fd, buf + *have, (size_t)(cap - *have));
+			if (n < 0) {
+				if (errno == EINTR || errno == EAGAIN)
+					continue;
+				return -1;
+			}
+			if (n == 0)
+				return -1;
+			*have += (int)n;
+		}
+	}
+}
+
 static int wait_child(pid_t pid)
 {
 	int st = 0, w;
@@ -185,10 +269,10 @@ static void w_or_die(int fd, const char *s)
 int main(void)
 {
 	static char out[OUT_CAP];
-	int have = 0, pos, enter1, leave1, reenter1, leave2, reenter2;
+	int have = 0, pos, enter1, foot;
 	char tmpl[] = "/tmp/btui-o2-XXXXXX";
 	char *tmp;
-	char toml[512], dbp[512], homep[512], cwdneedle[600], occbin[512];
+	char toml[512], dbp[512], homep[512], occbin[512];
 	struct pty pt;
 	struct winsize ws = { .ws_row = 24, .ws_col = 80 };
 	pid_t pid;
@@ -206,10 +290,13 @@ int main(void)
 		printf("FAIL mkdtemp\n");
 		return 1;
 	}
+	/* mkdtemp 建 0700；/~ 沙箱内 cd <workdir> 以沙箱 uid 视角需要可进入
+	 * （test_tilde_pty 的 mkdir 0755 同面）——否则 footer 是 exit=2
+	 * 「cd: can't cd to …」。fixture 无凭据，0755 安全。 */
+	(void)chmod(tmp, 0755);
 	snprintf(toml, sizeof(toml), "%s/model.toml", tmp);
 	snprintf(dbp, sizeof(dbp), "%s/sessions.db", tmp);
 	snprintf(homep, sizeof(homep), "%s/home", tmp);
-	snprintf(cwdneedle, sizeof(cwdneedle), "cwd=%s", tmp);
 	snprintf(occbin, sizeof(occbin), "%s/occ", tmp);
 	mkdir(homep, 0700);
 	{
@@ -266,7 +353,6 @@ int main(void)
 		setenv("OCC_DB", dbp, 1);
 		setenv("HOME", homep, 1);
 		setenv("TERM", "xterm", 1);
-		setenv("SHELL", "/bin/sh", 1);	/* 断言 $SHELL 生效 */
 		setenv("AIK_CONSOLE_GATE_SKIP", "1", 1);
 		execl(occbin, "occ", (char *)NULL);
 		_exit(127);
@@ -279,67 +365,50 @@ int main(void)
 			  "\x1b[?1049h", 15000);
 	OK(enter1 >= 0, "enter-alt-screen");
 
-	/* ---- S1：交互往返（exit 7 → 注记退出码 7 + cwd） ---- */
+	/* ---- S1r：/shell 退役守卫——unknown command，不逃逸、不退屏 ---- */
+	usleep(250000);
+	pos = have;
 	w_or_die(pt.master, "/shell\r");
-	leave1 = wait_new(pt.master, out, OUT_CAP, &have, enter1,
-			  "\x1b[?1049l", 10000);
-	OK(leave1 >= 0, "s1-leave-alt-screen");
-	/* 提示行在 leave 之后（同一读块也以位置界命中） */
-	pos = wait_new(pt.master, out, OUT_CAP, &have, leave1,
-		       "已退至 shell", 5000);
-	OK(pos >= 0, "s1-pre-shell-hint");
+	foot = wait_new(pt.master, out, OUT_CAP, &have, pos,
+			"unknown command", 10000);
+	OK(foot >= 0, "s1r-unknown-command");
+	OK(find_bytes(out, have, "已退至 shell") == NULL,
+	   "s1r-no-bash-escape-hint");
+	if (enter1 >= 0)
+		OK(find_bytes(out + enter1, have - enter1,
+			      "\x1b[?1049l") == NULL,
+		   "s1r-no-leave-alt-screen");
 
-	/* 子壳就绪呼吸（退屏 TCSAFLUSH 与子壳首读的竞态——\n 收尾） */
-	usleep(400000);
-	w_or_die(pt.master, "echo O2SHELL_IN\n");
-	pos = wait_new(pt.master, out, OUT_CAP, &have, have,
-		       "O2SHELL_IN", 8000);
-	OK(pos >= 0, "s1-child-shell-alive");
+	/* ---- S2m：单条命令语义迁移到 /~（沙箱执行 → 输出 + 块尾 exit=0） ---- */
+	usleep(250000);
+	pos = have;
+	w_or_die(pt.master, "/~sh -c 'echo B2-NOSHELL-OK'\r");
+	foot = wait_new(pt.master, out, OUT_CAP, &have, pos,
+			"shell $ sh -c 'echo B2-NOSHELL-OK'", 15000);
+	OK(foot >= 0, "s2m-block-header");
+	foot = wait_new_stripped(pt.master, out, OUT_CAP, &have, pos,
+				 "B2-NOSHELL-OK", 8000);
+	OK(foot >= 0, "s2m-command-output");
+	/* footer 断言用 ANSI-stripped 文本：全屏重绘会按屏幕序逐段回放
+	 * 并插 SGR，raw 字节扫描不可靠（footer 也可能与重绘合块）。 */
+	foot = wait_new_stripped(pt.master, out, OUT_CAP, &have, pos,
+				 "exit=0", 10000);
+	OK(foot >= 0, "s2m-footer-exit-0");
+	if (foot < 0) {
+		static char dbg[OUT_CAP];
+		int dn = strip_ansi(out, have, dbg, sizeof(dbg));
+		int ds = dn > 1200 ? dn - 1200 : 0;
 
+		printf("  [pty tail stripped] %.*s\n", dn - ds, dbg + ds);
+	}
+
+	/* ---- S3：/exit → 退屏 + rc=71（注销语义不受退役影响） ---- */
 	usleep(300000);
-	w_or_die(pt.master, "exit 7\n");
-	reenter1 = wait_new(pt.master, out, OUT_CAP, &have, have,
-			    "\x1b[?1049h", 10000);
-	OK(reenter1 >= 0, "s1-reenter-alt-screen");
-	/* 注记/重绘锚只认 re-enter 之后字节（首屏同名锚在界前） */
-	pos = wait_new(pt.master, out, OUT_CAP, &have, reenter1,
-		       "shell 退出码 7", 8000);
-	OK(pos >= 0, "s1-note-exit-code-7");
-	pos = wait_new(pt.master, out, OUT_CAP, &have, reenter1,
-		       cwdneedle, 5000);
-	OK(pos >= 0, "s1-note-cwd-fixture");
-	pos = wait_new(pt.master, out, OUT_CAP, &have, reenter1,
-		       "AIKernel", 5000);
-	OK(pos >= 0, "s1-redraw-sidebar-anchor");
-	pos = wait_new(pt.master, out, OUT_CAP, &have, reenter1,
-		       "输入消息", 5000);
-	OK(pos >= 0, "s1-redraw-inputbox-anchor");
-
-	/* ---- S2：带参形态（/shell echo O2CMD_RUN → 注记退出码 0） ---- */
-	w_or_die(pt.master, "/shell echo O2CMD_RUN\r");
-	leave2 = wait_new(pt.master, out, OUT_CAP, &have, reenter1,
-			  "\x1b[?1049l", 10000);
-	OK(leave2 >= 0, "s2-leave-alt-screen");
-	/* 命令输出在 leave 之后（输入框回显里的 O2CMD_RUN 在界前） */
-	pos = wait_new(pt.master, out, OUT_CAP, &have, leave2,
-		       "O2CMD_RUN", 8000);
-	OK(pos >= 0, "s2-command-output-bytes");
-	reenter2 = wait_new(pt.master, out, OUT_CAP, &have, leave2,
-			    "\x1b[?1049h", 10000);
-	OK(reenter2 >= 0, "s2-reenter-alt-screen");
-	pos = wait_new(pt.master, out, OUT_CAP, &have, reenter2,
-		       "shell 退出码 0", 8000);
-	OK(pos >= 0, "s2-note-exit-code-0");
-	/* 提示行全程恰一次：带参形态不加噪 */
-	OK(count_bytes(out, have, "已退至 shell") == 1,
-	   "s2-hint-once-interactive-only");
-
-	/* ---- S3：/exit → rc=71（往返重建不污染注销语义） ---- */
-	usleep(200000);
+	pos = have;
 	w_or_die(pt.master, "/exit\r");
-	pos = wait_new(pt.master, out, OUT_CAP, &have, reenter2,
-		       "\x1b[?1049l", 8000);
-	OK(pos >= 0, "s3-exit-leave");
+	foot = wait_new(pt.master, out, OUT_CAP, &have, pos,
+			"\x1b[?1049l", 8000);
+	OK(foot >= 0, "s3-exit-leave");
 	rc = wait_child(pid);
 	OK(rc == 71, "s3-occ-rc-71");
 
