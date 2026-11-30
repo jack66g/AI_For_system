@@ -325,6 +325,26 @@ static int occ_kernel_tools_enabled(void)
 	return e && e[0] && strcmp(e, "0") != 0;
 }
 
+/* B4 §D：recall 单列开关（OCC_RECALL_TOOL=1/非 "0"）。recall 的注册
+ * 条件 = OCC_ORCH_TOOLS || OCC_RECALL_TOOL；task 仍仅 OCC_ORCH_TOOLS
+ * （task 留 B5）。两者都置时 recall 只追加一次（见 occ_tools_flag_key/
+ * occ_tool_defs）。 */
+static int occ_recall_tool_enabled(void)
+{
+	const char *e = getenv("OCC_RECALL_TOOL");
+
+	return (e && e[0] && strcmp(e, "0") != 0) || occ_orch_tools_enabled();
+}
+
+/* B4 §A：15 件只读系统工具开关（OCC_READ_TOOLS=1/非 "0"；缺省关——
+ * 工具清单/请求字节零变化）。仅开关打开且未容量溢出时进入 known/R。 */
+static int occ_read_tools_enabled(void)
+{
+	const char *e = getenv("OCC_READ_TOOLS");
+
+	return e && e[0] && strcmp(e, "0") != 0;
+}
+
 /* B2 §4.3 路 B：model 生命周期工具 schema（OCC_MODEL_TOOLS=1 注册）。
  * install/remove 恒 W2 且禁会话放行；benchmark W1。 */
 static const char SCHEMA_MODEL_INSTALL[] =
@@ -448,13 +468,19 @@ static void def_netcfg_set(occ_tool_def *d)
 /*
  * B2 §4.3：旗控工具清单的单一组装体（/tools 第一段与 LLM 请求定义面
  * 共用）。默认（四旗全关）仍返回 TOOLS 原数组——请求字节零变化。
- * 顺序固定：基础 9 → netcfg → task/recall → model 3 → netlink_sense。
- * 既有测试索引依赖：model 单独开时 9..11；netcfg+orch 时 9=netcfg。
- * 缓存键=四旗组合（env 切换后重建；默认路径不进缓存）。
+ * 顺序固定：基础 9 → netcfg → task/recall → model 3 → netlink_sense →
+ * read 15（B4 §C.2）。既有测试索引依赖：model 单独开时 9..11；
+ * netcfg+orch 时 9=netcfg；全旗时 read 15 占尾部（30 为最后一件）。
+ * 缓存键=旗组合（env 切换后重建；默认路径不进缓存）。
+ * B4 §C.1：组装前先算 need；超 OCC_TOOL_DYN_MAX fail-closed 回落基础
+ * 9 件（只首次 stderr 警告），不静默截断；追加循环内每项再查上限。
  */
-static occ_tool_def TOOLS_DYN[16];
+static occ_tool_def TOOLS_DYN[OCC_TOOL_DYN_MAX];
 static size_t tools_dyn_n;
 static int tools_dyn_key = -1;
+static int tools_overflow_warned;
+
+#define OCC_TOOLS_BASE_N (sizeof(TOOLS) / sizeof(TOOLS[0]))
 
 static int occ_tools_flag_key(void)
 {
@@ -468,7 +494,44 @@ static int occ_tools_flag_key(void)
 		k |= 4;
 	if (occ_kernel_tools_enabled())
 		k |= 8;
+	/* 16=recall 单列（ORCH 已置时仍置位，但追加公式去重）；
+	 * 32=read 15 件。 */
+	if (getenv("OCC_RECALL_TOOL") && getenv("OCC_RECALL_TOOL")[0] &&
+	    strcmp(getenv("OCC_RECALL_TOOL"), "0") != 0)
+		k |= 16;
+	if (occ_read_tools_enabled())
+		k |= 32;
 	return k;
+}
+
+/* B4 §C.1：need 公式（含 read 工具真实件数；read 执行面未链接时按 0
+ * 计，避免已知面大于定义面）。超限即 fail-closed。 */
+static size_t occ_tools_need(int key)
+{
+	size_t need = OCC_TOOLS_BASE_N;
+
+	if (key & 1)
+		need += 1;			/* netcfg */
+	if (key & 2)
+		need += 2;			/* task+recall */
+	else if (key & 16)
+		need += 1;			/* recall 单列 */
+	if (key & 4)
+		need += 3;			/* model 3 */
+	if (key & 8)
+		need += 1;			/* netlink_sense */
+	if ((key & 32) && occ_read_tool_defs) {
+		size_t rn = 0;
+
+		(void)occ_read_tool_defs(&rn);
+		need += rn;			/* read 15 */
+	}
+	return need;
+}
+
+static int occ_tools_overflow(int key)
+{
+	return occ_tools_need(key) > OCC_TOOL_DYN_MAX;
 }
 
 const occ_tool_def *occ_tool_defs(size_t *n)
@@ -477,56 +540,136 @@ const occ_tool_def *occ_tool_defs(size_t *n)
 
 	if (key == 0) {
 		if (n)
-			*n = sizeof(TOOLS) / sizeof(TOOLS[0]);
+			*n = OCC_TOOLS_BASE_N;
+		return TOOLS;
+	}
+	if (occ_tools_overflow(key)) {
+		/* fail-closed：动态名不进清单（known=0/risk=W2），基础 9
+		 * 件照常可用。只首次警告——每次调用刷 stderr 会污染 TUI。 */
+		if (!tools_overflow_warned) {
+			tools_overflow_warned = 1;
+			fprintf(stderr,
+				L_("occ-tools: 工具面超容量（need=%zu > %d），回落基础 %zu 件\n"),
+				occ_tools_need(key), (int)OCC_TOOL_DYN_MAX,
+				(size_t)OCC_TOOLS_BASE_N);
+		}
+		tools_dyn_n = OCC_TOOLS_BASE_N;
+		tools_dyn_key = -2;		/* 溢出哨兵 */
+		if (n)
+			*n = tools_dyn_n;
 		return TOOLS;
 	}
 	if (key != tools_dyn_key) {
 		size_t i, k = 0;
+		int overflow = 0;
 
-		for (i = 0; i < sizeof(TOOLS) / sizeof(TOOLS[0]); i++)
+		for (i = 0; i < OCC_TOOLS_BASE_N && k < OCC_TOOL_DYN_MAX; i++)
 			TOOLS_DYN[k++] = TOOLS[i];
-		if (key & 1)
-			def_netcfg_set(&TOOLS_DYN[k++]);
+		if (key & 1) {
+			if (k < OCC_TOOL_DYN_MAX)
+				def_netcfg_set(&TOOLS_DYN[k++]);
+			else
+				overflow = 1;
+		}
 		if (key & 2) {
-			def_task_set(&TOOLS_DYN[k++]);
-			def_recall_set(&TOOLS_DYN[k++]);
+			if (k < OCC_TOOL_DYN_MAX)
+				def_task_set(&TOOLS_DYN[k++]);
+			else
+				overflow = 1;
+			if (k < OCC_TOOL_DYN_MAX)
+				def_recall_set(&TOOLS_DYN[k++]);
+			else
+				overflow = 1;
+		} else if (key & 16) {
+			if (k < OCC_TOOL_DYN_MAX)
+				def_recall_set(&TOOLS_DYN[k++]);
+			else
+				overflow = 1;
 		}
 		if (key & 4) {
-			def_model_install_set(&TOOLS_DYN[k++]);
-			def_model_benchmark_set(&TOOLS_DYN[k++]);
-			def_model_remove_set(&TOOLS_DYN[k++]);
+			if (k < OCC_TOOL_DYN_MAX)
+				def_model_install_set(&TOOLS_DYN[k++]);
+			else
+				overflow = 1;
+			if (k < OCC_TOOL_DYN_MAX)
+				def_model_benchmark_set(&TOOLS_DYN[k++]);
+			else
+				overflow = 1;
+			if (k < OCC_TOOL_DYN_MAX)
+				def_model_remove_set(&TOOLS_DYN[k++]);
+			else
+				overflow = 1;
 		}
-		if (key & 8)
-			def_netlink_sense_set(&TOOLS_DYN[k++]);
-		tools_dyn_n = k;
-		tools_dyn_key = key;
+		if (key & 8) {
+			if (k < OCC_TOOL_DYN_MAX)
+				def_netlink_sense_set(&TOOLS_DYN[k++]);
+			else
+				overflow = 1;
+		}
+		if ((key & 32) && occ_read_tool_defs) {
+			size_t rn = 0, j;
+			const occ_tool_def *rd = occ_read_tool_defs(&rn);
+
+			for (j = 0; rd && j < rn; j++) {
+				if (k >= OCC_TOOL_DYN_MAX) {
+					overflow = 1;
+					break;
+				}
+				TOOLS_DYN[k++] = rd[j];
+			}
+		}
+		if (overflow) {
+			if (!tools_overflow_warned) {
+				tools_overflow_warned = 1;
+				fprintf(stderr,
+					L_("occ-tools: 工具面超容量（need=%zu > %d），回落基础 %zu 件\n"),
+					occ_tools_need(key),
+					(int)OCC_TOOL_DYN_MAX,
+					(size_t)OCC_TOOLS_BASE_N);
+			}
+			tools_dyn_n = OCC_TOOLS_BASE_N;
+			tools_dyn_key = -2;
+		} else {
+			tools_dyn_n = k;
+			tools_dyn_key = key;
+		}
 	}
 	if (n)
 		*n = tools_dyn_n;
-	return TOOLS_DYN;
+	return tools_dyn_key == -2 ? TOOLS : TOOLS_DYN;
 }
 
 int occ_tool_is_known(const char *name)
 {
 	size_t i;
+	int key = occ_tools_flag_key();
 
-	for (i = 0; i < sizeof(TOOLS) / sizeof(TOOLS[0]); i++)
+	for (i = 0; i < OCC_TOOLS_BASE_N; i++)
 		if (!strcmp(TOOLS[i].name, name))
 			return 1;
-	if (occ_orch_tools_enabled() && name &&
+	if (!name)
+		return 0;
+	/* B4 §C.1：容量溢出时动态名一律未知（与 occ_tool_defs 回落一致）。
+	 * 溢出与缓存无关——按当前 env 现算，避免 is_known/defs 时序差。 */
+	if (occ_tools_overflow(key))
+		return 0;
+	if (occ_orch_tools_enabled() &&
 	    (!strcmp(OCC_T_TASK, name) || !strcmp(OCC_T_RECALL, name)))
-		return 1;	/* E6：recall 同闸入已知面 */
-	if (occ_netcfg_tools_enabled() && name &&
-	    !strcmp(OCC_T_NETCFG, name))
+		return 1;	/* E3/E6：orch 闸（task+recall） */
+	if (occ_recall_tool_enabled() && !strcmp(OCC_T_RECALL, name))
+		return 1;	/* B4 §D：recall 单列闸 */
+	if (occ_netcfg_tools_enabled() && !strcmp(OCC_T_NETCFG, name))
 		return 1;	/* C-P2a：同闸入已知面 */
-	if (occ_model_tools_enabled() && name &&
+	if (occ_model_tools_enabled() &&
 	    (!strcmp(OCC_T_MODEL_INSTALL, name) ||
 	     !strcmp(OCC_T_MODEL_BENCHMARK, name) ||
 	     !strcmp(OCC_T_MODEL_REMOVE, name)))
 		return 1;	/* B2 路 B：同闸入已知面 */
-	if (occ_kernel_tools_enabled() && name &&
-	    !strcmp(OCC_T_NETLINK_SENSE, name))
+	if (occ_kernel_tools_enabled() && !strcmp(OCC_T_NETLINK_SENSE, name))
 		return 1;	/* B2 路 C：同闸入已知面 */
+	if (occ_read_tools_enabled() && occ_read_tool_known &&
+	    occ_read_tool_known(name))
+		return 1;	/* B4 §A：15 件只读工具（未链接时未知） */
 	return 0;
 }
 
@@ -4279,7 +4422,16 @@ const char *occ_tool_effective_risk(const occ_tool_ctx *ctx,
 	if (!name)
 		return "W2";
 	if (!strcmp(name, OCC_T_READ) || !strcmp(name, OCC_T_GLOB) ||
-	    !strcmp(name, OCC_T_GREP) || !strcmp(name, OCC_T_RECALL))
+	    !strcmp(name, OCC_T_GREP))
+		return "R";
+	/* B4 §D：recall 仅在其开关（ORCH||RECALL）打开时 R；关闭时按未知
+	 * 工具 W2 fail-closed（不默认放行）。 */
+	if (!strcmp(name, OCC_T_RECALL))
+		return occ_recall_tool_enabled() ? "R" : "W2";
+	/* B4 §A：15 件宿主只读工具——开关打开且容量未溢出（known 已含
+	 * 两条件）时 R；关闭/溢出落表尾 W2 fail-closed。 */
+	if (occ_read_tool_known && occ_tool_is_known(name) &&
+	    occ_read_tool_known(name))
 		return "R";
 	if (!strcmp(name, OCC_T_WRITE) || !strcmp(name, OCC_T_EDIT)) {
 		occ_args a;
@@ -4872,6 +5024,286 @@ void occ_console_audit(const char *command, const char *workdir,
 				 danger ? danger : "-", "console");
 }
 
+/* ---- B4 §B：统一 R 审计 ----
+ * 位置：occ_tool_exec 的 w2_done（args 释放）→ t1 之后、trace 之前，
+ * 恰一次。判定=tool_self_audits（仅 netlink_sense，内部 ks_audit 已
+ * 自记，防双行）→ 已注册（occ_tool_is_known）→ 有效风险 R。覆盖既有
+ * read/glob/grep、15 件新 read 工具（OCC_READ_TOOLS）、recall（启用
+ * 时）；W2 路径走 w2_audit（有效风险非 R，本面不触发，不重复）；
+ * task 是 W1 不审计（B4 只要求 R）。
+ * 审计字段：result=OK/ERROR、danger="R"、confirm_source="read-tool"、
+ * lease=NULL；args 是 k=v; 摘要（≤240B，仅 ASCII）：路径/查询/单元/
+ * 会话/包名做 sha256+_len，枚举/数字/布尔原值，绝不落原文/命令/输出；
+ * 末尾固定 rc/dur_ms/bytes（有 meta.count 时先记 count）。审计失败
+ * 忽略返回值、不加 stderr、不改变 rc/text（与 w2_audit 同哲学）。 */
+#define R_AUDIT_MAX 240
+#define R_AUDIT_RESERVE 48		/* 尾部 rc/dur_ms/bytes 预留 */
+
+static int tool_self_audits(const char *name)
+{
+	return name && !strcmp(name, OCC_T_NETLINK_SENSE);
+}
+
+static void r_dig_append(char *out, size_t cap, size_t *n, const char *fmt, ...)
+{
+	char tmp[208];
+	va_list ap;
+	int len;
+
+	va_start(ap, fmt);
+	len = vsnprintf(tmp, sizeof(tmp), fmt, ap);
+	va_end(ap);
+	if (len <= 0 || *n + (size_t)len + R_AUDIT_RESERVE > cap)
+		return;			/* 整字段放不下即弃（保尾部字段） */
+	memcpy(out + *n, tmp, (size_t)len + 1);
+	*n += (size_t)len;
+}
+
+static void r_dig_sha(char *out, size_t cap, size_t *n, const char *key,
+		      const char *val)
+{
+	char hex[OCC_SHA256_HEX + 1];
+
+	if (!val || !val[0]) {
+		r_dig_append(out, cap, n, "%s=-; ", key);
+		return;
+	}
+	if (occ_sha256_hex(val, strlen(val), hex) != 0)
+		memset(hex, '0', OCC_SHA256_HEX), hex[OCC_SHA256_HEX] = '\0';
+	r_dig_append(out, cap, n, "%s_sha256=%s; %s_len=%zu; ", key, hex, key,
+		     strlen(val));
+}
+
+/* 枚举/数字/布尔原值：JSON 值 → ASCII 安全文本（非白名单字符替 '_'；
+ * 缺失/类型不符 → "-"）。 */
+static void r_dig_val(char *out, size_t cap, size_t *n, const char *key,
+		      const aik_json *root)
+{
+	const aik_json *v = root ? aik_json_get(root, key) : NULL;
+	char buf[96];
+	size_t i;
+
+	if (!v) {
+		r_dig_append(out, cap, n, "%s=-; ", key);
+		return;
+	}
+	switch (aik_json_typeof(v)) {
+	case AIK_JSON_BOOL:
+		snprintf(buf, sizeof(buf), "%d", aik_json_bool(v));
+		break;
+	case AIK_JSON_INT:
+		snprintf(buf, sizeof(buf), "%lld", aik_json_int(v));
+		break;
+	case AIK_JSON_STR: {
+		const char *s = aik_json_str(v);
+
+		snprintf(buf, sizeof(buf), "%.80s", s ? s : "");
+		for (i = 0; buf[i]; i++)
+			if (!((buf[i] >= 'a' && buf[i] <= 'z') ||
+			      (buf[i] >= 'A' && buf[i] <= 'Z') ||
+			      (buf[i] >= '0' && buf[i] <= '9') ||
+			      buf[i] == '.' || buf[i] == '_' || buf[i] == '-' ||
+			      buf[i] == ':' || buf[i] == '/'))
+				buf[i] = '_';
+		if (!buf[0])
+			strcpy(buf, "-");
+		break;
+	}
+	default:
+		strcpy(buf, "-");
+		break;
+	}
+	r_dig_append(out, cap, n, "%s=%s; ", key, buf);
+}
+
+/* 输出树里取 JSON 键 key，但审计标签用 label（file_hash 的 bytes →
+ * file_bytes，避开尾部 bytes= 重复）。 */
+static void r_dig_key_as(char *out, size_t cap, size_t *n, const char *label,
+			 const aik_json *root, const char *key)
+{
+	const aik_json *v = root ? aik_json_get(root, key) : NULL;
+
+	if (v && aik_json_typeof(v) == AIK_JSON_INT)
+		r_dig_append(out, cap, n, "%s=%lld; ", label, aik_json_int(v));
+	else if (v && aik_json_typeof(v) == AIK_JSON_BOOL)
+		r_dig_append(out, cap, n, "%s=%d; ", label, aik_json_bool(v));
+	else
+		r_dig_append(out, cap, n, "%s=-; ", label);
+}
+
+static void r_audit_digest(const char *name, const char *args_json, int rc,
+			   long long dur_ms, size_t bytes,
+			   const char *out_text, char *out, size_t cap)
+{
+	aik_json *root = NULL;
+	aik_json *oroot = NULL;
+	const aik_json *ometa = NULL;
+	const aik_json *odata = NULL;
+	const aik_json *ocount = NULL;
+	size_t n = 0;
+
+	out[0] = '\0';
+	if (args_json && args_json[0] && strcmp(args_json, "{}") != 0)
+		root = aik_json_parse(args_json, strlen(args_json), NULL, 0);
+	if (out_text && out_text[0]) {
+		oroot = aik_json_parse(out_text, strlen(out_text), NULL, 0);
+		if (oroot) {
+			ometa = aik_json_get(oroot, "meta");
+			odata = aik_json_get(oroot, "data");
+			ocount = aik_json_get(ometa, "count");
+		}
+	}
+
+	if (!strcmp(name, OCC_T_SERVICE_STATUS)) {
+		r_dig_val(out, cap, &n, "action", root);
+		r_dig_sha(out, cap, &n, "unit", root ?
+			  aik_json_str(aik_json_get(root, "unit")) : NULL);
+		r_dig_val(out, cap, &n, "limit", root);
+	} else if (!strcmp(name, OCC_T_LOG_QUERY)) {
+		r_dig_val(out, cap, &n, "source", root);
+		r_dig_sha(out, cap, &n, "unit", root ?
+			  aik_json_str(aik_json_get(root, "unit")) : NULL);
+		r_dig_val(out, cap, &n, "priority", root);
+		r_dig_sha(out, cap, &n, "since", root ?
+			  aik_json_str(aik_json_get(root, "since")) : NULL);
+		r_dig_val(out, cap, &n, "limit", root);
+		r_dig_val(out, cap, &n, "redacted", ometa);
+	} else if (!strcmp(name, OCC_T_PROCESS_LIST)) {
+		r_dig_val(out, cap, &n, "action", root);
+		r_dig_val(out, cap, &n, "pid", root);
+		r_dig_val(out, cap, &n, "sort", root);
+		r_dig_val(out, cap, &n, "limit", root);
+		r_dig_val(out, cap, &n, "include_cmdline", root);
+	} else if (!strcmp(name, OCC_T_DISK_USAGE)) {
+		r_dig_val(out, cap, &n, "action", root);
+		r_dig_sha(out, cap, &n, "path", root ?
+			  aik_json_str(aik_json_get(root, "path")) : NULL);
+		r_dig_val(out, cap, &n, "depth", root);
+		r_dig_val(out, cap, &n, "limit", root);
+	} else if (!strcmp(name, OCC_T_PKG_STATUS)) {
+		r_dig_val(out, cap, &n, "action", root);
+		r_dig_sha(out, cap, &n, "package", root ?
+			  aik_json_str(aik_json_get(root, "package")) : NULL);
+		r_dig_sha(out, cap, &n, "query", root ?
+			  aik_json_str(aik_json_get(root, "query")) : NULL);
+		r_dig_val(out, cap, &n, "limit", root);
+	} else if (!strcmp(name, OCC_T_SESSION_LIST)) {
+		r_dig_val(out, cap, &n, "action", root);
+		r_dig_sha(out, cap, &n, "session", root ?
+			  aik_json_str(aik_json_get(root, "session")) : NULL);
+		r_dig_val(out, cap, &n, "limit", root);
+	} else if (!strcmp(name, OCC_T_BOOT_STATUS)) {
+		r_dig_val(out, cap, &n, "action", root);
+		r_dig_val(out, cap, &n, "limit", root);
+		r_dig_append(out, cap, &n, "slots_present=%d; ",
+			     aik_json_get(odata, "slots") ? 1 : 0);
+	} else if (!strcmp(name, OCC_T_FIREWALL_STATUS)) {
+		r_dig_val(out, cap, &n, "action", root);
+		r_dig_val(out, cap, &n, "family", root);
+		r_dig_val(out, cap, &n, "limit", root);
+	} else if (!strcmp(name, OCC_T_TIME_STATUS)) {
+		r_dig_val(out, cap, &n, "action", root);
+	} else if (!strcmp(name, OCC_T_CGROUP_STATUS)) {
+		r_dig_val(out, cap, &n, "action", root);
+		r_dig_sha(out, cap, &n, "path", root ?
+			  aik_json_str(aik_json_get(root, "path")) : NULL);
+		r_dig_val(out, cap, &n, "limit", root);
+	} else if (!strcmp(name, OCC_T_UPGRADE_STATUS)) {
+		r_dig_val(out, cap, &n, "action", root);
+		r_dig_val(out, cap, &n, "limit", root);
+	} else if (!strcmp(name, OCC_T_CONNTRACK_LIST)) {
+		r_dig_val(out, cap, &n, "action", root);
+		r_dig_val(out, cap, &n, "proto", root);
+		r_dig_sha(out, cap, &n, "src", root ?
+			  aik_json_str(aik_json_get(root, "src")) : NULL);
+		r_dig_sha(out, cap, &n, "dst", root ?
+			  aik_json_str(aik_json_get(root, "dst")) : NULL);
+		r_dig_val(out, cap, &n, "limit", root);
+	} else if (!strcmp(name, OCC_T_FILE_HASH)) {
+		r_dig_sha(out, cap, &n, "path", root ?
+			  aik_json_str(aik_json_get(root, "path")) : NULL);
+		r_dig_val(out, cap, &n, "algo", root);
+		r_dig_key_as(out, cap, &n, "file_bytes", odata, "bytes");
+		r_dig_val(out, cap, &n, "max_bytes", root);
+		r_dig_val(out, cap, &n, "truncated", odata);
+	} else if (!strcmp(name, OCC_T_POLICY_STATUS)) {
+		r_dig_val(out, cap, &n, "action", root);
+		r_dig_sha(out, cap, &n, "key", root ?
+			  aik_json_str(aik_json_get(root, "key")) : NULL);
+		r_dig_append(out, cap, &n, "users=%zu; ",
+			     aik_json_count(aik_json_get(odata, "users")));
+	} else if (!strcmp(name, OCC_T_AUDIT_STATUS)) {
+		r_dig_val(out, cap, &n, "action", root);
+	} else if (!strcmp(name, OCC_T_RECALL)) {
+		r_dig_sha(out, cap, &n, "query", root ?
+			  aik_json_str(aik_json_get(root, "query")) : NULL);
+		r_dig_val(out, cap, &n, "layer", root);
+	} else if (!strcmp(name, OCC_T_READ)) {
+		r_dig_sha(out, cap, &n, "path", root ?
+			  aik_json_str(aik_json_get(root, "path")) : NULL);
+	} else if (!strcmp(name, OCC_T_GLOB) ||
+		   !strcmp(name, OCC_T_GREP)) {
+		r_dig_sha(out, cap, &n, "pattern", root ?
+			  aik_json_str(aik_json_get(root, "pattern")) : NULL);
+		r_dig_sha(out, cap, &n, "path", root ?
+			  aik_json_str(aik_json_get(root, "path")) : NULL);
+	}
+	/* meta.count（B4 新工具信封有；legacy 非 JSON 输出无） */
+	if (ocount && aik_json_typeof(ocount) == AIK_JSON_INT)
+		r_dig_append(out, cap, &n, "count=%lld; ",
+			     aik_json_int(ocount));
+	/* 尾部固定：rc/dur_ms/bytes（不足保证预留） */
+	{
+		char tail[R_AUDIT_RESERVE];
+		int tl = snprintf(tail, sizeof(tail), "rc=%d; dur_ms=%lld; "
+				  "bytes=%zu", rc ? 1 : 0, dur_ms, bytes);
+
+		if (tl > 0 && n + (size_t)tl + 1 <= cap) {
+			memcpy(out + n, tail, (size_t)tl + 1);
+			n += (size_t)tl;
+		}
+	}
+	if (root)
+		aik_json_free(root);
+	if (oroot)
+		aik_json_free(oroot);
+}
+
+static void r_audit(const char *name, const char *args_json, int rc,
+		    long long dur_ms, size_t bytes, const char *out_text)
+{
+	char digest[R_AUDIT_MAX];
+	enum ai_policy_mode mode = AI_POLICY_MODE_RESTRICTED;
+	uid_t uid;
+
+	if (!ai_policy_audit_ex)
+		return;			/* 未链 policy：跳过 */
+	uid = getuid();
+	if (ai_policy_mode_for_uid)
+		mode = ai_policy_mode_for_uid(uid);
+	r_audit_digest(name, args_json, rc, dur_ms, bytes, out_text, digest,
+		       sizeof(digest));
+	(void)ai_policy_audit_ex(uid, mode, name, digest,
+				 rc ? "ERROR" : "OK", NULL, "R",
+				 "read-tool");
+}
+
+/* 判定一次调用是否落统一 R 审计（§B.1 五条）。 */
+static int tool_r_audit(const occ_tool_ctx *c, const char *name,
+			const char *args_json)
+{
+	const char *risk;
+
+	if (!name)
+		return 0;
+	if (tool_self_audits(name))
+		return 0;
+	if (!occ_tool_is_known(name))
+		return 0;
+	risk = occ_tool_effective_risk(c, name, args_json);
+	return risk && !strcmp(risk, "R");
+}
+
 /* ---- 单入口 ---- */
 
 void occ_tool_result_free(occ_tool_result *r)
@@ -4980,8 +5412,9 @@ int occ_tool_exec(const occ_tool_ctx *ctx, const char *name,
 			rc = tool_task(&c, &a, &o);
 		}
 	} else if (!strcmp(name, OCC_T_RECALL)) {
-		/* E6 第八工具：开关关=未知工具面；开=记忆检索 */
-		if (!occ_orch_tools_enabled()) {
+		/* E6 第八工具 + B4 §D 单列：开关（ORCH||RECALL）关=未知
+		 * 工具面；开=记忆检索。task 仍仅 ORCH（见上）。 */
+		if (!occ_recall_tool_enabled()) {
 			occ_ob_printf(&o, L_("ERROR: 未知工具「%s」（可用：read/write/edit/glob/grep/bash/rm/mv/mkdir）"), name);
 			rc = -1;
 		} else {
@@ -5026,10 +5459,29 @@ int occ_tool_exec(const occ_tool_ctx *ctx, const char *name,
 					free(kt);
 				}
 			}
+		} else if (occ_read_tools_enabled() && occ_read_tool_known &&
+			   occ_read_tool_known(name) &&
+			   !occ_tools_overflow(occ_tools_flag_key())) {
+			/* B4 §A：15 件宿主只读工具（R）。开关关/容量溢出=
+			 * 落到下方未知工具面（fail-closed，不假成功）；执行
+			 * 面未链接=诚实 ERROR（差分红线：绝不空成功）。 */
+			if (!occ_read_tool_exec) {
+				occ_ob_printf(&o, L_("ERROR: %s 执行面未链接（occ_tools/read_tools.o 缺失）"), name);
+				rc = -1;
+			} else {
+				char *rt = NULL;
+
+				rc = occ_read_tool_exec(&c, name, args_json,
+							&rt);
+				if (rt) {
+					occ_ob_puts(&o, rt);
+					free(rt);
+				}
+			}
 		} else {
 			occ_ob_printf(&o, L_("ERROR: 未知工具「%s」（可用：read/write/edit/glob/grep/bash/rm/mv/mkdir%s%s%s%s%s）"), name,
 				      occ_orch_tools_enabled() ? "/task" : "",
-				      occ_orch_tools_enabled() ? "/recall" : "",
+				      occ_recall_tool_enabled() ? "/recall" : "",
 				      occ_netcfg_tools_enabled() ?
 				      "/config_write_network" : "",
 				      occ_model_tools_enabled() ?
@@ -5041,6 +5493,12 @@ int occ_tool_exec(const occ_tool_ctx *ctx, const char *name,
 w2_done:
 	args_free(&a);
 	t1 = occ_monotonic_ms();
+
+	/* B4 §B：统一 R 审计（w2_done 之后、trace 之前，恰一次）。判定=
+	 * 已注册 + 有效风险 R + 非 netlink_sense（其内部 ks_audit 自记）；
+	 * W2 路径有效风险非 R，不会与本行重复。审计失败不改 rc/text。 */
+	if (tool_r_audit(&c, name, args_json))
+		r_audit(name, args_json, rc, t1 - t0, o.total, o.buf);
 
 	if (o.truncated) {
 		/* 截断注记：缓冲已满，直接落尾部 slack（buf 容量

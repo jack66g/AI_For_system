@@ -96,8 +96,41 @@
  * 迁移，登记到 B5 的租约/D3 写面。执行面=occ_tools/kernel_tools.c。 */
 #define OCC_T_NETLINK_SENSE "netlink_sense"
 
+/* ---- B4 §A：15 件宿主只读系统工具（OCC_READ_TOOLS=1 才注册） ----
+ * 全部有效风险 R；统一 JSON 信封 aik-read/1（成功 schema/ok/tool/data/
+ * meta，失败 schema/ok=false/tool/error{code,message}/meta）；实现=
+ * occ_tools/read_tools.c（固定 argv 宿主只读 exec、6000B 内部硬上限、
+ * 脱敏、统一 R 审计见 tools.c）。默认关：工具清单/请求字节零变化；
+ * 关闭时 occ_tool_is_known=0、occ_tool_effective_risk=W2（fail-closed）。
+ * 执行面经 occ_read_tool_exec 弱符号接入——未链接时 dispatch 返回
+ * ERROR，绝不假成功。 */
+#define OCC_T_SERVICE_STATUS "service_status"
+#define OCC_T_LOG_QUERY      "log_query"
+#define OCC_T_PROCESS_LIST   "process_list"
+#define OCC_T_DISK_USAGE     "disk_usage"
+#define OCC_T_PKG_STATUS     "pkg_status"
+#define OCC_T_SESSION_LIST   "session_list"
+#define OCC_T_BOOT_STATUS    "boot_status"
+#define OCC_T_FIREWALL_STATUS "firewall_status"
+#define OCC_T_TIME_STATUS    "time_status"
+#define OCC_T_CGROUP_STATUS  "cgroup_status"
+#define OCC_T_UPGRADE_STATUS "upgrade_status"
+#define OCC_T_CONNTRACK_LIST "conntrack_list"
+#define OCC_T_FILE_HASH      "file_hash"
+#define OCC_T_POLICY_STATUS  "policy_status"
+#define OCC_T_AUDIT_STATUS   "audit_status"
+
 /* 结果文本化截断上限（任务书：8KB） */
 #define OCC_TOOL_OUT_MAX 8192
+
+/*
+ * B4 §C：旗控动态工具数组容量。默认 9 件 + netcfg 1 + task/recall 2 +
+ * model 3 + netlink_sense 1 + read 15 = 全旗 31 件；40 留 9 位余量。
+ * occ_tool_defs() 组装前按 §C.1 公式算 need，超限 fail-closed 回落
+ * 基础 9 件并仅首次 stderr 警告；追加循环内每项再查本上限。
+ * occ.c 的 /tools 目录数组与 test_kernel_tools 的 rows/live 同用本值。
+ */
+#define OCC_TOOL_DYN_MAX 40
 
 /* 每工具默认/上限超时（ms；可配 OCC_TOOL_TIMEOUT_MS） */
 #define OCC_TOOL_TIMEOUT_DEF_MS 60000
@@ -307,6 +340,25 @@ int occ_model_tool_exec(const occ_tool_ctx *ctx, const char *name,
  * 真执行面只在 occ 主程序与 test_kernel_tools 链入）。 */
 int occ_kernel_tool_exec(const occ_tool_ctx *ctx, const char *name,
 			 const char *args_json, char **out_text);
+
+/* ---- B4 §A：15 件宿主只读系统工具执行面（OCC_READ_TOOLS=1 注册） ----
+ * 实现=occ_tools/read_tools.c（接口细节见 read_tools.h：JSON 信封
+ * aik-read/1、6000B 内部硬上限、固定 argv 宿主只读 exec、脱敏、错误码
+ * 表）。本处只做弱声明：tools.c 用弱符号接入，未链接 read_tools.o 的
+ * 测试面 dispatch 诚实报「执行面未链接」，绝不空成功/假成功；occ 主
+ * 程序与 test_kernel_tools 强链 read_tools.o。默认关（OCC_READ_TOOLS
+ * 未置位）时 defs/known/risk 均不受影响（请求字节零变化）。
+ * OCC_READ_TOOLS_IMPL 由 read_tools.c 定义——避免执行面定义吃到本块
+ * 的 weak 属性（定义必须保持强符号）。 */
+#ifndef OCC_READ_TOOLS_IMPL
+extern const occ_tool_def *occ_read_tool_defs(size_t *n)
+	__attribute__((weak));
+extern int occ_read_tool_known(const char *name)
+	__attribute__((weak));
+extern int occ_read_tool_exec(const occ_tool_ctx *ctx, const char *name,
+			      const char *args_json, char **out_text)
+	__attribute__((weak));
+#endif
 
 /* ---- B2 §4.3 路 C：/config 只读快照（人类命令；不做 AI 工具） ----
  * 配置含凭据：本 API 只返回 api_key 的「已配置/未配置 + 长度」，绝不
