@@ -3313,6 +3313,41 @@ static void w2_detail(char *detail, size_t dcap, const char *fmt,
 		snprintf(detail, dcap, fmt, a1);
 }
 
+/* R1（2026-11-30 二轮）：词归一区间——剥词首 `('"` 反引号、词尾
+ * )'"` 反引号 ; , & |，再取最后一个 '/' 之后的基名（/bin/rm →
+ * rm）。返回相对 s 的 [*bp,*ep)。所有命令位比较共用这一套（不再
+ * 另写一份 basename/引号逻辑）。 */
+static void w2_word_span(const char *s, size_t n, size_t *bp, size_t *ep)
+{
+	size_t b = 0, e = n, k;
+
+	while (b < e && strchr("'\"`(", s[b]))
+		b++;
+	while (e > b && strchr(";,&|()\"'`", s[e - 1]))
+		e--;
+	k = e;
+	while (k > b && s[k - 1] != '/')
+		k--;
+	*bp = k;
+	*ep = e;
+}
+
+/* 完整词（到空白为止）归一后截进 tok（31B + NUL）；返回原始词长，
+ * 调用方用 p + 返回值 定位其后参数。 */
+static size_t w2_norm_word(const char *w, size_t wl, char *tok, size_t tcap)
+{
+	size_t b = 0, e = 0, n;
+
+	w2_word_span(w, wl, &b, &e);
+	n = e - b;
+	if (n >= tcap)
+		n = tcap - 1;
+	if (n > 0)
+		memcpy(tok, w + b, n);
+	tok[n] = '\0';
+	return wl;
+}
+
 /* O-21（P-52 刀1）：chmod 语义级命中——替代原「chmod 777」字面 strstr
  * （666/o+w 等全 family 不再漏）。前提=cmd 首个空白分隔 token 是 chmod；
  * 数字模式 [0-7]{3,4} 看 other-write 位（644/755 不命中）；符号模式
@@ -3326,7 +3361,6 @@ static int w2_chmod_hit(const char *cmd, char *detail, size_t dcap)
 	char t120[128];
 	char *tok[40];
 	char *sp, *t;
-	char head[16];
 	const char *p = cmd;
 	const char *m;
 	size_t hn = 0, wi = 0;
@@ -3337,16 +3371,18 @@ static int w2_chmod_hit(const char *cmd, char *detail, size_t dcap)
 		w2_detail(detail, dcap, "chmod 777（世界可写）", NULL);
 		return 1;	/* 廉价兜底：字面命中直走（原 strstr 语义） */
 	}
-	/* 前提：首个空白分隔 token == chmod（跳过前导空白） */
+	/* 前提：首个空白分隔 token 归一后 == chmod（/bin/chmod 同判） */
 	while (*p == ' ' || *p == '\t')
 		p++;
-	while (p[hn] && p[hn] != ' ' && p[hn] != '\t' &&
-	       hn < sizeof(head) - 1)
+	while (p[hn] && p[hn] != ' ' && p[hn] != '\t')
 		hn++;
-	memcpy(head, p, hn);
-	head[hn] = '\0';
-	if (strcmp(head, "chmod") != 0)
-		return 0;
+	{
+		size_t hb = 0, he = 0;
+
+		w2_word_span(p, hn, &hb, &he);
+		if (he - hb != 5 || memcmp(p + hb, "chmod", 5) != 0)
+			return 0;
+	}
 	/* 模式 token = chmod 之后首个非 '-' 开头参数（选项先行的惯序）；
 	 * 继续收齐余下 token——两步绕过检测要对模式之后的文件参数 stat */
 	snprintf(buf, sizeof(buf), "%s", cmd);
@@ -3453,7 +3489,7 @@ static const char *const w2_sc_bad[] = {
  * `sudo` 不进表：w2_bash_hit 仍按整串拦（原口径不动）。 */
 static const char *const w2_wrap_cmds[] = {
 	"env", "command", "exec", "nohup", "time", "nice", "ionice",
-	"stdbuf", "doas", NULL
+	"stdbuf", "doas", "busybox", NULL
 };
 
 /* 包装词里「选项词 + 独立取值」的选项（nice -n 10 / ionice -c 2 /
@@ -3481,24 +3517,22 @@ static const struct {
 	{ NULL, NULL }
 };
 
-/* 词是否等于 word（剥首尾引号/尾随标点、取目录基名——find -exec 与
- * xargs 的参数常带 {} / 引号 / 绝对路径）。 */
+/* 词是否等于 word（归一区间同 w2_word_span：剥首尾标点/取基名——
+ * find -exec 与 xargs 的参数常带 {} / 引号 / 绝对路径）。 */
 static int w2_word_eq(const char *s, size_t n, const char *word)
 {
-	size_t b = 0, e = n, wl = strlen(word);
+	size_t b = 0, e = 0, wl = strlen(word);
 
-	while (b < e && strchr("'\"`(", s[b]))
-		b++;
-	while (e > b && strchr(";,&|()\"'`", s[e - 1]))
-		e--;
-	{
-		size_t k = e;
-
-		while (k > b && s[k - 1] != '/')
-			k--;
-		b = k;			/* basename 起点 */
-	}
+	w2_word_span(s, n, &b, &e);
 	return e > b && e - b == wl && !strncmp(s + b, word, wl);
+}
+
+/* 归一后的词是否是 shell（R3/R4：内层命令提取入口） */
+static int w2_word_is_shell(const char *s, size_t n)
+{
+	return w2_word_eq(s, n, "sh") || w2_word_eq(s, n, "bash") ||
+	       w2_word_eq(s, n, "dash") || w2_word_eq(s, n, "zsh") ||
+	       w2_word_eq(s, n, "ksh");
 }
 
 /* 剥段首前缀到真实命令位：循环跳 NAME=value 赋值词与包装词（含其
@@ -3526,49 +3560,61 @@ static char *w2_skip_prefix(char *p)
 			p += wn;
 			continue;
 		}
-		for (i = 0; w2_wrap_cmds[i]; i++) {
-			if (strlen(w2_wrap_cmds[i]) == wn &&
-			    !strncmp(p, w2_wrap_cmds[i], wn))
-				break;
-		}
-		if (!w2_wrap_cmds[i])
-			return p;
 		{
-			const char *wrap = p;
-			size_t wl = wn;
+			/* 包装词按归一后基名判（/bin/busybox、/usr/bin/env
+			 * 与裸词同判——路径限定不得绕过前缀剥除） */
+			size_t wb = 0, we = 0;
+			int wi;
 
-			p += wn;
-			for (;;) {	/* 跳包装词的选项词（含独立取值） */
-				size_t on = 0, o;
-				int val = 0;
-
-				while (*p == ' ' || *p == '\t')
-					p++;
-				if (*p != '-')
+			w2_word_span(p, wn, &wb, &we);
+			for (wi = 0; w2_wrap_cmds[wi]; wi++) {
+				if (strlen(w2_wrap_cmds[wi]) == we - wb &&
+				    !strncmp(p + wb, w2_wrap_cmds[wi],
+					     we - wb))
 					break;
-				while (p[on] && p[on] != ' ' &&
-				       p[on] != '\t')
-					on++;
-				for (o = 0; w2_wrap_valopts[o].wrap; o++) {
-					if (strlen(w2_wrap_valopts[o].wrap) ==
-						wl &&
-					    !strncmp(wrap,
-						     w2_wrap_valopts[o].wrap,
-						     wl) &&
-					    strlen(w2_wrap_valopts[o].opt) ==
-						on &&
-					    !strncmp(p, w2_wrap_valopts[o].opt,
-						     on)) {
-						val = 1;
-						break;
-					}
-				}
-				p += on;
-				if (val) {
+			}
+			if (!w2_wrap_cmds[wi])
+				return p;
+			p += wn;
+			{
+				const char *wrap = w2_wrap_cmds[wi];
+				size_t wl = strlen(wrap);
+
+				for (;;) {	/* 跳包装词的选项词（含独立取值） */
+					size_t on = 0, o;
+					int val = 0;
+
 					while (*p == ' ' || *p == '\t')
 						p++;
-					while (*p && *p != ' ' && *p != '\t')
-						p++;
+					if (*p != '-')
+						break;
+					while (p[on] && p[on] != ' ' &&
+					       p[on] != '\t')
+						on++;
+					for (o = 0; w2_wrap_valopts[o].wrap;
+					     o++) {
+						if (strlen(w2_wrap_valopts[o].wrap) ==
+							wl &&
+						    !strncmp(wrap,
+							     w2_wrap_valopts[o].wrap,
+							     wl) &&
+						    strlen(w2_wrap_valopts[o].opt) ==
+							on &&
+						    !strncmp(p,
+							     w2_wrap_valopts[o].opt,
+							     on)) {
+							val = 1;
+							break;
+						}
+					}
+					p += on;
+					if (val) {
+						while (*p == ' ' || *p == '\t')
+							p++;
+						while (*p && *p != ' ' &&
+						       *p != '\t')
+							p++;
+					}
 				}
 			}
 		}
@@ -3665,8 +3711,34 @@ static int w2_segments_hit(char *text, char *detail, size_t dcap, int depth)
 	return 0;
 }
 
+/* R3/R4：shell 词后的内层命令——提取、剥引号、递归分段。命中/分配
+ * 失败=1（detail 已填）；无内层命令（sh script.sh 形态）=0。深度到
+ * 上限仍在起内层命令时保守拦截（第 3 层嵌套不得静默放行）。 */
+static int w2_inner_shell_hit(const char *rest, char *detail, size_t dcap,
+			      int depth)
+{
+	int oom = 0;
+	char *inner = w2_shell_inner(rest, &oom);
+	int hit;
+
+	if (oom) {
+		w2_detail(detail, dcap, "内存不足，保守拦截", NULL);
+		return 1;
+	}
+	if (!inner)
+		return 0;
+	if (depth >= 2) {
+		w2_detail(detail, dcap, "内层 shell 嵌套过深，保守拦截", NULL);
+		hit = 1;
+	} else {
+		hit = w2_segments_hit(inner, detail, dcap, depth + 1);
+	}
+	free(inner);
+	return hit;
+}
+
 /* 单段（以命令位开头）查现有 hard/rm/systemctl/chown/curl 表 +
- * find/xargs 删除面；内层 shell 递归分段（depth ≤2）。返回 1=命中。 */
+ * find/xargs 删除面；内层 shell 递归分段（depth ≤2，更深保守拦）。 */
 static int w2_segment_hit(char *p, char *detail, size_t dcap, int depth)
 {
 	char tok[32], tok2[32];
@@ -3676,34 +3748,20 @@ static int w2_segment_hit(char *p, char *detail, size_t dcap, int depth)
 	p = w2_skip_prefix(p);		/* B2：赋值词/包装词前缀 */
 	while (*p == ' ' || *p == '\t')
 		p++;
-	while (p[n] && p[n] != ' ' && p[n] != '\t' &&
-	       n < sizeof(tok) - 1)
+	/* R1：完整词（到空白为止，不受 tok 容量限制）求基名+剥首尾标点，
+	 * 再截 31B——/bin/rm、/bin/systemctl、/usr/bin/curl 与裸词同判；
+	 * n 保持原始词长，其后参数定位仍用 p + n。 */
+	while (p[n] && p[n] != ' ' && p[n] != '\t')
 		n++;
 	if (!n)
 		return 0;
-	memcpy(tok, p, n);
-	tok[n] = '\0';
+	(void)w2_norm_word(p, n, tok, sizeof(tok));
 
-	/* B3：内层 shell（`sh -c 'rm -rf x'`）——剥引号后递归分段 */
-	if ((!strcmp(tok, "sh") || !strcmp(tok, "bash") ||
-	     !strcmp(tok, "dash") || !strcmp(tok, "zsh") ||
-	     !strcmp(tok, "ksh")) && depth < 2) {
-		int oom = 0;
-		char *inner = w2_shell_inner(p + n, &oom);
-
-		if (oom) {
-			w2_detail(detail, dcap, "内存不足，保守拦截", NULL);
-			return 1;
-		}
-		if (inner) {
-			int hit = w2_segments_hit(inner, detail, dcap,
-						  depth + 1);
-
-			free(inner);
-			if (hit)
-				return 1;
-		}
-	}
+	/* B3/R3：内层 shell（`sh -c 'rm -rf x'`）——剥引号后递归分段；
+	 * 深度到上限仍在起内层命令=保守拦截（防第 3 层自嵌套绕过）。 */
+	if (w2_word_is_shell(tok, strlen(tok)) &&
+	    w2_inner_shell_hit(p + n, detail, dcap, depth))
+		return 1;
 	for (i = 0; w2_hard_cmds[i]; i++) {
 		if (!strcmp(tok, w2_hard_cmds[i]) ||
 		    !strncmp(tok, "mkfs.", 5)) {
@@ -3799,6 +3857,10 @@ static int w2_segment_hit(char *p, char *detail, size_t dcap, int depth)
 					  "find -exec 删除命令（%s）", wb);
 				return 1;
 			}
+			/* R4：-exec/-execdir 后是 shell → 内层命令递归分段 */
+			if (w2_word_is_shell(r, wl) &&
+			    w2_inner_shell_hit(r + wl, detail, dcap, depth))
+				return 1;
 			q += 5;
 		}
 		if (strstr(p, "-delete")) {
@@ -3834,6 +3896,10 @@ static int w2_segment_hit(char *p, char *detail, size_t dcap, int depth)
 					  "shred）", NULL);
 				return 1;
 			}
+			/* R4：xargs 后的 shell → 内层命令递归分段 */
+			if (w2_word_is_shell(w, wl) &&
+			    w2_inner_shell_hit(w + wl, detail, dcap, depth))
+				return 1;
 		}
 		return 0;
 	}
