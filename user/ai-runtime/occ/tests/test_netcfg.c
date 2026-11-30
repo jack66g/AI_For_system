@@ -75,6 +75,8 @@ int main(void)
 	/* ---- 面1：旗控（差分红线：默认零变化） ---- */
 	unsetenv("OCC_ORCH_TOOLS");
 	unsetenv("OCC_NETCFG_TOOLS");
+	unsetenv("OCC_READ_TOOLS");
+	unsetenv("OCC_RECALL_TOOL");
 	defs = occ_tool_defs(&n);
 	CK(n == 9, "defs_default_9");	/* O-17 起 base=9（六件+rm/mv/mkdir） */
 	CK(!occ_tool_is_known(OCC_T_NETCFG), "known_off_default");

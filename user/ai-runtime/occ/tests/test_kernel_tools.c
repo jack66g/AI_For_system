@@ -290,6 +290,8 @@ static void test_defs_switches(void)
 	unsetenv("OCC_ORCH_TOOLS");
 	unsetenv("OCC_MODEL_TOOLS");
 	unsetenv("OCC_KERNEL_TOOLS");
+	unsetenv("OCC_READ_TOOLS");
+	unsetenv("OCC_RECALL_TOOL");
 	defs = occ_tool_defs(&n);
 	CK(n == 9, "defs-default-9");
 	CK(defs != NULL && strcmp(defs[0].name, OCC_T_READ) == 0,
@@ -694,8 +696,8 @@ static void test_config(void)
 static void test_tools(void)
 {
 	occ_tool_ctx dc;
-	occ_tool_catalog_row rows[16];
-	tui_data_occ_tool live[16];
+	occ_tool_catalog_row rows[OCC_TOOL_DYN_MAX];
+	tui_data_occ_tool live[OCC_TOOL_DYN_MAX];
 	tui_ov_item *items = NULL;
 	int n = 0;
 	int rc;
@@ -713,7 +715,7 @@ static void test_tools(void)
 	defs = occ_tool_defs(&nn);
 	CK(defs != NULL, "tools-defs");
 	CK(nn == 10, "tools-defs-count-kernel");
-	nn = occ_tool_catalog(&dc, rows, 16);
+	nn = occ_tool_catalog(&dc, rows, sizeof(rows) / sizeof(rows[0]));
 	CK(nn == 10, "tools-catalog-count-eq-defs");
 	CK(strcmp(rows[nn - 1].name, OCC_T_NETLINK_SENSE) == 0 &&
 	   strcmp(rows[nn - 1].risk, "R") == 0 &&
@@ -800,6 +802,87 @@ static void test_tools(void)
 	tui_data_items_free(items);
 }
 
+/* ---- B4 §C：read 15 件容量/接线（全旗 31；defs[30] 最后一件 read） ---- */
+
+static void test_b4_read_capacity(void)
+{
+	const occ_tool_def *defs;
+	occ_tool_ctx dc;
+	occ_tool_catalog_row rows[OCC_TOOL_DYN_MAX];
+	size_t n = 0, nn, i;
+
+	unsetenv("OCC_NETCFG_TOOLS");
+	unsetenv("OCC_ORCH_TOOLS");
+	unsetenv("OCC_MODEL_TOOLS");
+	unsetenv("OCC_KERNEL_TOOLS");
+	unsetenv("OCC_RECALL_TOOL");
+	setenv("OCC_READ_TOOLS", "1", 1);
+	defs = occ_tool_defs(&n);
+	CK(n == 24, "read-flag-defs-24");
+	CK(n == 24 && strcmp(defs[23].name, OCC_T_AUDIT_STATUS) == 0,
+	   "read-flag-last-audit");
+	CK(occ_tool_is_known(OCC_T_SERVICE_STATUS), "read-flag-known");
+	CK(strcmp(occ_tool_effective_risk(NULL, OCC_T_SERVICE_STATUS, "{}"),
+		  "R") == 0, "read-flag-risk-R");
+	setenv("OCC_NETCFG_TOOLS", "1", 1);
+	defs = occ_tool_defs(&n);
+	CK(n == 25, "read-netcfg-25");
+
+	unsetenv("OCC_NETCFG_TOOLS");
+	unsetenv("OCC_READ_TOOLS");
+	setenv("OCC_RECALL_TOOL", "1", 1);
+	defs = occ_tool_defs(&n);
+	CK(n == 10, "recall-only-10");
+	CK(strcmp(defs[9].name, OCC_T_RECALL) == 0, "recall-only-index");
+	CK(!occ_tool_is_known(OCC_T_TASK), "recall-only-task-unknown");
+	CK(strcmp(occ_tool_effective_risk(NULL, OCC_T_RECALL, "{}"), "R") == 0,
+	   "recall-only-R");
+	setenv("OCC_NETCFG_TOOLS", "1", 1);
+	defs = occ_tool_defs(&n);
+	CK(n == 11, "netcfg-recall-11");
+	unsetenv("OCC_NETCFG_TOOLS");
+
+	setenv("OCC_READ_TOOLS", "1", 1);
+	defs = occ_tool_defs(&n);
+	CK(n == 25, "read-recall-25");
+	CK(!occ_tool_is_known(OCC_T_TASK), "read-recall-task-unknown");
+	setenv("OCC_NETCFG_TOOLS", "1", 1);
+	defs = occ_tool_defs(&n);
+	CK(n == 26, "netcfg-read-recall-26");
+	setenv("OCC_MODEL_TOOLS", "1", 1);
+	setenv("OCC_KERNEL_TOOLS", "1", 1);
+	setenv("OCC_ORCH_TOOLS", "1", 1);
+	defs = occ_tool_defs(&n);
+	CK(n == 31, "all-flags-31");
+	CK(n == 31 && strcmp(defs[30].name, OCC_T_AUDIT_STATUS) == 0,
+	   "all-flags-defs30-last-read");
+	{
+		size_t cnt = 0;
+
+		for (i = 0; i < n; i++)
+			if (!strcmp(defs[i].name, OCC_T_RECALL))
+				cnt++;
+		CK(cnt == 1, "all-flags-recall-once");
+	}
+	memset(&dc, 0, sizeof(dc));
+	dc.workdir = "/tmp";
+	nn = occ_tool_catalog(&dc, rows, sizeof(rows) / sizeof(rows[0]));
+	CK(nn == 31, "all-flags-catalog-31");
+	CK(nn == 31 && strcmp(rows[30].name, OCC_T_AUDIT_STATUS) == 0 &&
+	   strcmp(rows[30].risk, "R") == 0 && rows[30].confirm == 0,
+	   "all-flags-catalog-last-R");
+
+	/* 还原内核单开（后续 test_tools 与收尾依赖） */
+	unsetenv("OCC_ORCH_TOOLS");
+	unsetenv("OCC_NETCFG_TOOLS");
+	unsetenv("OCC_MODEL_TOOLS");
+	unsetenv("OCC_READ_TOOLS");
+	unsetenv("OCC_RECALL_TOOL");
+	setenv("OCC_KERNEL_TOOLS", "1", 1);
+	defs = occ_tool_defs(&n);
+	CK(n == 10, "restore-kernel-10");
+}
+
 int main(void)
 {
 	occ_tool_result r;
@@ -821,6 +904,7 @@ int main(void)
 	test_sense_plan();
 	test_config();
 	test_tools();
+	test_b4_read_capacity();
 
 	/* 开关关闭：sense 回到未知工具面（不误触达执行面） */
 	unsetenv("OCC_KERNEL_TOOLS");

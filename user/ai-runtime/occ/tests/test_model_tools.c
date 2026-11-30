@@ -809,6 +809,8 @@ int main(void)
 
 	signal(SIGCHLD, SIG_DFL);
 	env_setup();
+	unsetenv("OCC_READ_TOOLS");
+	unsetenv("OCC_RECALL_TOOL");
 	mock_start();
 	set_ollama_url();
 
