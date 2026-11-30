@@ -303,6 +303,8 @@ int main(void)
 	occ_w2_gate gate;
 
 	printf("== B2 plan gate (occ_tool_effective_risk / double entry) ==\n");
+	unsetenv("OCC_READ_TOOLS");
+	unsetenv("OCC_RECALL_TOOL");
 
 	snprintf(g_wd, sizeof(g_wd), "/tmp/occ_plan_gate_%d", (int)getpid());
 	snprintf(g_tmp, sizeof(g_tmp), "%.900s/tmp", g_wd);
@@ -344,7 +346,12 @@ int main(void)
 	risk_case(OCC_T_READ, "{\"path\":\"r.txt\"}", "R", "risk_read_R");
 	risk_case(OCC_T_GLOB, "{\"pattern\":\"*\"}", "R", "risk_glob_R");
 	risk_case(OCC_T_GREP, "{\"pattern\":\"x\"}", "R", "risk_grep_R");
+	/* B4 §D：recall 仅在 ORCH||RECALL 开关打开时 R；关闭 W2 fail-closed */
+	setenv("OCC_RECALL_TOOL", "1", 1);
 	risk_case(OCC_T_RECALL, "{\"query\":\"x\"}", "R", "risk_recall_R");
+	unsetenv("OCC_RECALL_TOOL");
+	risk_case(OCC_T_RECALL, "{\"query\":\"x\"}", "W2",
+		  "risk_recall_off_W2");
 	risk_case(OCC_T_WRITE, "{\"path\":\"w.txt\",\"content\":\"x\"}",
 		  "W1", "risk_write_w1");
 	risk_case(OCC_T_EDIT, "{\"path\":\"e.txt\"}", "W1",

@@ -2667,8 +2667,8 @@ static int cmd_tools(struct tui_app *a)
 	int n = 0;
 	int have_path;
 	occ_tool_ctx dc;
-	occ_tool_catalog_row rows[16];
-	tui_data_occ_tool occ[16];
+	occ_tool_catalog_row rows[OCC_TOOL_DYN_MAX];
+	tui_data_occ_tool occ[OCC_TOOL_DYN_MAX];
 	size_t nn, i;
 
 	/* B2 §4.3 路 C：第一段单一真源=occ_tool_defs()（随 OCC_* 开关

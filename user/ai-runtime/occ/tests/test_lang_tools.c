@@ -38,6 +38,8 @@ int main(void)
 	size_t n = 0, i;
 	int all_id = 1, all_tr = 1;
 
+	unsetenv("OCC_READ_TOOLS");
+	unsetenv("OCC_RECALL_TOOL");
 	setenv("OCC_ORCH_TOOLS", "1", 1);
 	setenv("OCC_NETCFG_TOOLS", "1", 1);
 	defs = occ_tool_defs(&n);
