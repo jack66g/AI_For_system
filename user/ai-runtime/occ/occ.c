@@ -4240,14 +4240,21 @@ static int tui_app_on_overlay_submit(void *ud, int ov_id, int idx)
 		/* O-9：y=执行（idx 0）/n=取消——唤醒在途 worker；
 		 * O-18：idx 2=s 本会话同类放行——verdict=1 且当前理由键
 		 * 入会话放行表（后续同键免问；广播后入表——下一次同键
-		 * 调用的 decide 必在其后读到） */
+		 * 调用的 decide 必在其后读到）。
+		 * B2 路 B：model_install/model_remove 的 ses_allowable=0
+		 * ——s 不放行本次、也不入表（每次必须显式确认）。 */
+		int ses_ok = idx == 2 && g_w2.ses_allowable;
+
 		pthread_mutex_lock(&a->mu);
-		a->w2_verdict = (idx == 0 || idx == 2);
+		a->w2_verdict = (idx == 0 || ses_ok);
 		a->w2_answered = 1;
 		pthread_cond_broadcast(&a->w2_cond);
 		pthread_mutex_unlock(&a->mu);
 		if (idx == 2)
-			occ_w2_ses_allow_add(&g_w2);
+			(void)occ_w2_ses_allow_add_if_allowed(&g_w2);
+		if (idx == 2 && !ses_ok)
+			tui_view_notice(a->view,
+					L_("该操作不支持会话放行，请每次确认"));
 		tui_view_close_overlay(a->view);
 		return 0;
 	}

@@ -104,9 +104,13 @@ POLICY_REUSE_OBJS := $(REUSE_DIR)/ai_user_policy.o \
 
 # occ_tools（T9b1）：六件套 + aik-sandbox 对接 + trace 审计
 # S-FINDING-01：快照完整性 sha256（libc-only 自含）
+# B2 §4.3 路 B：model_tools 独立对象（OCC_MODEL_TOOLS=1 才注册；默认
+# 零变化）。tools.c 弱引用 occ_model_tool_exec——只链 TOOLS_OBJS 的
+# 既有单测不拖 LLM/provider 闭包；occ 主程序与 test_model_tools 强链。
 TOOLS_SRCS := occ_tools/tools.c occ_tools/sandbox.c occ_tools/trace.c \
 	      occ_tools/sha256.c
 TOOLS_OBJS := $(TOOLS_SRCS:%.c=$(OBJ_DIR)/%.o)
+MODEL_TOOLS_OBJ := $(OBJ_DIR)/occ_tools/model_tools.o
 
 # P-2a：occ 终局退出 marker 路径/写面（per-uid；occ.c tui_exit_marker
 # 收口消费；单测 tests/test_exit_marker_path 直链——纯 libc 零依赖）
@@ -157,7 +161,7 @@ CORE_BINS := tests/test_session tests/test_tokens tests/test_loop \
 	     tests/test_sink tests/test_tui_data tests/test_sme \
 	     tests/test_ac tests/test_telemetry tests/test_replay \
 	     tests/test_task tests/test_orch tests/test_review \
-	     tests/test_cli_rc
+	     tests/test_cli_rc tests/test_model_tools
 
 BIN_OCC := occ
 
@@ -179,11 +183,11 @@ test: $(PURE_BINS) $(CORE_BINS) tests/test_w2gate tests/test_plan_gate tests/tes
 		  tests/test_tui_data tests/test_sme tests/test_ac \
 		  tests/test_telemetry tests/test_replay tests/test_task \
 		  tests/test_orch tests/test_review tests/test_w2gate \
-		  tests/test_plan_gate tests/test_netcfg tests/test_cli_rc tests/test_net_timeout \
-		  tests/test_lang tests/test_lang_tools; do \
+			  tests/test_plan_gate tests/test_netcfg tests/test_cli_rc tests/test_net_timeout \
+			  tests/test_lang tests/test_lang_tools tests/test_model_tools; do \
 		./$$t || exit 1; \
 	done
-	@echo "occ unit tests (a1+a2+a3+b1+b2+c2+c3+d1+debt+e1+e2+e4+uxo+p2a+b2plan): ALL GREEN"
+	@echo "occ unit tests (a1+a2+a3+b1+b2+c2+c3+d1+debt+e1+e2+e4+uxo+p2a+b2plan+b2model): ALL GREEN"
 
 # occ -p 冒烟（本地 mock LLM 回放 SSE；mock 仅测试，明标）
 p-smoke: $(BIN_OCC)
@@ -324,6 +328,24 @@ tests/test_plan_gate: tests/test_plan_gate.c $(TOOLS_OBJS) \
 		  $(OBJ_DIR)/occ_core/occ_sme.o $(SME_REUSE_OBJS) \
 		  $(STORE_LIB) $(SQLITE_LIB) $(LDLIBS) $(LANG_OBJ)
 
+# B2 路 B：model 生命周期工具单测（真 tools.c 链 + model_tools.o +
+# provider/LLM 对象；mock ollama 进程内，零真网）
+tests/test_model_tools: tests/test_model_tools.c $(TOOLS_OBJS) $(MODEL_TOOLS_OBJ) $(LLM_OBJS) \
+		  $(OBJ_DIR)/occ_core/session.o \
+		  $(OBJ_DIR)/occ_core/task.o $(OBJ_DIR)/occ_core/orch.o \
+		  $(OBJ_DIR)/occ_core/review.o \
+		  $(OBJ_DIR)/occ_core/tokens.o \
+		  $(OBJ_DIR)/occ_core/occ_sme.o $(SME_REUSE_OBJS) \
+		  $(STORE_LIB) $(SQLITE_LIB) $(LANG_OBJ)
+	$(CC) $(CFLAGS) $(INCLUDES) $(SQLITE_INC) -o $@ tests/test_model_tools.c \
+		  $(TOOLS_OBJS) $(MODEL_TOOLS_OBJ) $(LLM_OBJS) \
+		  $(OBJ_DIR)/occ_core/session.o \
+		  $(OBJ_DIR)/occ_core/task.o $(OBJ_DIR)/occ_core/orch.o \
+		  $(OBJ_DIR)/occ_core/review.o \
+		  $(OBJ_DIR)/occ_core/tokens.o \
+		  $(OBJ_DIR)/occ_core/occ_sme.o $(SME_REUSE_OBJS) \
+		  $(STORE_LIB) $(SQLITE_LIB) $(LDLIBS) $(LANG_OBJ)
+
 # C-P2a：netcfg 工具单测（与 w2gate 同链接面——走 occ_tool_exec 真链）
 tests/test_netcfg: tests/test_netcfg.c $(TOOLS_OBJS) \
 		  $(OBJ_DIR)/occ_core/session.o \
@@ -343,9 +365,9 @@ tests/test_netcfg: tests/test_netcfg.c $(TOOLS_OBJS) \
 		  $(STORE_LIB) $(SQLITE_LIB) $(LDLIBS) $(LANG_OBJ)
 
 # ---- occ 主程序（T9a3+b1+c2+d1）：headless 一次对话 + 工具环 + 交互 TUI ----
-$(BIN_OCC): occ.c $(OBJ_DIR)/occ_model_setup.o $(CORE_OBJS) $(TOOLS_OBJS) $(TUI_OBJS) $(LANG_OBJ) $(LLM_OBJS) $(LLM_CALL_OBJ) $(HTTP_CLIENT_OBJ) $(SME_REUSE_OBJS) $(PQ_REUSE_OBJS) $(POLICY_REUSE_OBJS) $(EXITMARK_OBJS) $(STORE_LIB) $(SQLITE_LIB)
+$(BIN_OCC): occ.c $(OBJ_DIR)/occ_model_setup.o $(CORE_OBJS) $(TOOLS_OBJS) $(MODEL_TOOLS_OBJ) $(TUI_OBJS) $(LANG_OBJ) $(LLM_OBJS) $(LLM_CALL_OBJ) $(HTTP_CLIENT_OBJ) $(SME_REUSE_OBJS) $(PQ_REUSE_OBJS) $(POLICY_REUSE_OBJS) $(EXITMARK_OBJS) $(STORE_LIB) $(SQLITE_LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) $(SQLITE_INC) -o $@ occ.c $(OBJ_DIR)/occ_model_setup.o $(CORE_OBJS) \
-		$(TOOLS_OBJS) $(TUI_OBJS) $(LANG_OBJ) $(LLM_OBJS) $(LLM_CALL_OBJ) $(HTTP_CLIENT_OBJ) \
+		$(TOOLS_OBJS) $(MODEL_TOOLS_OBJ) $(TUI_OBJS) $(LANG_OBJ) $(LLM_OBJS) $(LLM_CALL_OBJ) $(HTTP_CLIENT_OBJ) \
 		$(SME_REUSE_OBJS) $(PQ_REUSE_OBJS) $(POLICY_REUSE_OBJS) $(EXITMARK_OBJS) \
 		$(STORE_LIB) $(SQLITE_LIB) $(MBEDTLS_LIBS) $(LDLIBS)
 

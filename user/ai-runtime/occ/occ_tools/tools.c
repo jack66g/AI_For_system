@@ -68,6 +68,13 @@ extern int ai_policy_audit_ex(uid_t uid, enum ai_policy_mode mode,
 extern enum ai_policy_mode ai_policy_mode_for_uid(uid_t uid)
 	__attribute__((weak));
 
+/* B2 路 B：model 工具执行面弱引用——只链 occ_tools 的单测不链
+ * model_tools.o，符号缺席时调用点诚实报错（开关关闭时不触达）。occ
+ * 主程序与 test_model_tools 强链 model_tools.o。 */
+extern int occ_model_tool_exec(const occ_tool_ctx *ctx, const char *name,
+			       const char *args_json, char **out_text)
+	__attribute__((weak));
+
 /* ---- 结果缓冲（occ_tools_priv.h 契约实现） ---- */
 
 void occ_ob_put(occ_obuf *o, const char *s, size_t n)
@@ -294,6 +301,72 @@ static int occ_netcfg_tools_enabled(void)
 	return e && e[0] && strcmp(e, "0") != 0;
 }
 
+/* B2 路 B：model 生命周期工具开关（OCC_MODEL_TOOLS=1/非 "0"）。 */
+static int occ_model_tools_enabled(void)
+{
+	const char *e = getenv("OCC_MODEL_TOOLS");
+
+	return e && e[0] && strcmp(e, "0") != 0;
+}
+
+/* B2 §4.3 路 B：model 生命周期工具 schema（OCC_MODEL_TOOLS=1 注册）。
+ * install/remove 恒 W2 且禁会话放行；benchmark W1。 */
+static const char SCHEMA_MODEL_INSTALL[] =
+	"{\"type\":\"object\",\"properties\":{"
+	"\"name\":{\"type\":\"string\",\"description\":\"模型目录中的名称"
+	"（如 qwen3:8b）或 ollama_ref\"},"
+	"\"bench\":{\"type\":\"boolean\",\"description\":\"装后顺带跑一次"
+	"基准（缺省 false）\"}"
+	"},\"required\":[\"name\"]}";
+
+static const char SCHEMA_MODEL_BENCHMARK[] =
+	"{\"type\":\"object\",\"properties\":{"
+	"\"name\":{\"type\":\"string\",\"description\":\"模型名/ollama_ref；"
+	"缺省=最近安装的本地槽位模型\"},"
+	"\"rounds\":{\"type\":\"integer\",\"description\":\"轮数 1-10"
+	"（缺省 3）\",\"minimum\":1,\"maximum\":10}"
+	"}}";
+
+static const char SCHEMA_MODEL_REMOVE[] =
+	"{\"type\":\"object\",\"properties\":{"
+	"\"name\":{\"type\":\"string\",\"description\":\"模型目录中的名称"
+	"或 ollama_ref\"},"
+	"\"confirm_active\":{\"type\":\"boolean\",\"description\":\"待卸载"
+	"模型是当前活动模型时必须置 true（W2 面板之后的第二次显式确认）\"}"
+	"},\"required\":[\"name\"]}";
+
+static void def_model_install_set(occ_tool_def *d)
+{
+	d->name = OCC_T_MODEL_INSTALL;
+	d->description =
+		"安装本地模型（W2，每次确认）：目录/硬件门（RAM/磁盘）"
+		"→ ollama /api/pull 流式下载 → /api/show + 小推理 ping 验证"
+		"→ 失败清理并诚实报错 → 经 provider writer 写入 OCC 可解析的"
+		"openai_compatible 槽位（0600、原子）。持久化失败即失败。";
+	d->parameters = SCHEMA_MODEL_INSTALL;
+}
+
+static void def_model_benchmark_set(occ_tool_def *d)
+{
+	d->name = OCC_T_MODEL_BENCHMARK;
+	d->description =
+		"本地模型基准（W1，免确认但审计）：3 条固定提示 → "
+		"/api/generate 非流式 → p50/p95/tok-s，写 "
+		"~/.aikernel/model-bench.json（0600）；单条超时 180s，"
+		"rounds 钳制 1-10。";
+	d->parameters = SCHEMA_MODEL_BENCHMARK;
+}
+
+static void def_model_remove_set(occ_tool_def *d)
+{
+	d->name = OCC_T_MODEL_REMOVE;
+	d->description =
+		"卸载本地模型（W2，每次确认）：目录校验 → 活动模型须"
+		" confirm_active=true 二次确认 → ollama DELETE（本来不在="
+		"幂等成功）→ 注销 OCC 槽位并切回云端兜底。";
+	d->parameters = SCHEMA_MODEL_REMOVE;
+}
+
 /* def 复用段（TOOLS_ORCH 与 TOOLS_NET 两个旗控组装体共用） */
 static void def_task_set(occ_tool_def *d)
 {
@@ -339,8 +412,37 @@ static occ_tool_def TOOLS_NET[12];
 static int tools_net_init;
 static size_t tools_net_n;
 
+/* B2 路 B：model 旗控组装体（基础 9 + 可选 netcfg + 可选 task/recall
+ * + 3 件 model；上限 15）。OCC_MODEL_TOOLS 未置位时完全不进入本表，
+ * 默认路径仍返回 TOOLS 原数组（请求字节零变化）。 */
+static occ_tool_def TOOLS_MODEL[15];
+static int tools_model_init;
+static size_t tools_model_n;
+
 const occ_tool_def *occ_tool_defs(size_t *n)
 {
+	if (occ_model_tools_enabled()) {
+		if (!tools_model_init) {
+			size_t i, k = 0;
+
+			for (i = 0; i < sizeof(TOOLS) / sizeof(TOOLS[0]); i++)
+				TOOLS_MODEL[k++] = TOOLS[i];
+			if (occ_netcfg_tools_enabled())
+				def_netcfg_set(&TOOLS_MODEL[k++]);
+			if (occ_orch_tools_enabled()) {
+				def_task_set(&TOOLS_MODEL[k++]);
+				def_recall_set(&TOOLS_MODEL[k++]);
+			}
+			def_model_install_set(&TOOLS_MODEL[k++]);
+			def_model_benchmark_set(&TOOLS_MODEL[k++]);
+			def_model_remove_set(&TOOLS_MODEL[k++]);
+			tools_model_n = k;
+			tools_model_init = 1;
+		}
+		if (n)
+			*n = tools_model_n;
+		return TOOLS_MODEL;
+	}
 	if (occ_netcfg_tools_enabled()) {
 		if (!tools_net_init) {
 			size_t i, k = 0;
@@ -391,6 +493,11 @@ int occ_tool_is_known(const char *name)
 	if (occ_netcfg_tools_enabled() && name &&
 	    !strcmp(OCC_T_NETCFG, name))
 		return 1;	/* C-P2a：同闸入已知面 */
+	if (occ_model_tools_enabled() && name &&
+	    (!strcmp(OCC_T_MODEL_INSTALL, name) ||
+	     !strcmp(OCC_T_MODEL_BENCHMARK, name) ||
+	     !strcmp(OCC_T_MODEL_REMOVE, name)))
+		return 1;	/* B2 路 B：同闸入已知面 */
 	return 0;
 }
 
@@ -4108,6 +4215,20 @@ const char *occ_w2_classify(const occ_tool_ctx *ctx, const char *name,
 					 netcfg_dir());
 			r = "W2";
 		}
+	} else if (!strcmp(name, OCC_T_MODEL_INSTALL)) {
+		/* B2 路 B：下载多 GB 模型并写 model.toml——恒 W2 */
+		if (detail && dcap)
+			snprintf(detail, dcap,
+				 "安装本地模型（下载模型文件并写入 model.toml）");
+		r = "W2";
+	} else if (!strcmp(name, OCC_T_MODEL_REMOVE)) {
+		/* B2 路 B：删模型/注销槽位——恒 W2 */
+		if (detail && dcap)
+			snprintf(detail, dcap,
+				 "卸载本地模型（删除模型文件并改 model.toml）");
+		r = "W2";
+	} else if (!strcmp(name, OCC_T_MODEL_BENCHMARK)) {
+		r = "W1";	/* 本地推理基准：免确认，plan 下另拒 */
 	}
 	args_free(&a);
 	return r;
@@ -4153,6 +4274,13 @@ const char *occ_tool_effective_risk(const occ_tool_ctx *ctx,
 	    !strcmp(name, OCC_T_MKDIR) || !strcmp(name, OCC_T_BASH) ||
 	    !strcmp(name, OCC_T_NETCFG))
 		return occ_w2_classify(ctx, name, args_json, NULL, 0);
+	/* B2 §4.3 路 B：model 生命周期——install/remove 恒 W2，benchmark
+	 * W1；plan 下三者全部拒绝（非 R）。 */
+	if (!strcmp(name, OCC_T_MODEL_INSTALL) ||
+	    !strcmp(name, OCC_T_MODEL_REMOVE))
+		return "W2";
+	if (!strcmp(name, OCC_T_MODEL_BENCHMARK))
+		return "W1";
 	if (!strcmp(name, OCC_T_TASK))
 		return "W1";		/* plan 下拒——防子代理绕过 */
 	return "W2";			/* 未知工具 fail-closed */
@@ -4175,6 +4303,10 @@ static void w2_reason_key(char *out, size_t cap, const char *name,
 		snprintf(out, cap, "write-outzone");
 	else if (strstr(d, "网络配置"))
 		snprintf(out, cap, "netcfg-write");
+	else if (strstr(d, "安装本地模型"))
+		snprintf(out, cap, "model-install");
+	else if (strstr(d, "卸载本地模型"))
+		snprintf(out, cap, "model-remove");
 	else if (strstr(d, "出域"))
 		snprintf(out, cap, "%s-outzone", base);
 	else if (strstr(d, "递归删除"))
@@ -4219,6 +4351,17 @@ void occ_w2_ses_allow_add(struct occ_w2_gate *g)
 	}
 }
 
+/* B2 路 B：会话放行入表的可放行判定。model_install/model_remove 每次
+ * 都必须显式 W2 确认（多 GB 下载/删模型），ses_allowable=0 时拒绝入
+ * 表并返回 -1；其余 W2 工具行为不变。occ.c 的 TUI s 应答走本入口。 */
+int occ_w2_ses_allow_add_if_allowed(struct occ_w2_gate *g)
+{
+	if (!g || !g->ses_allowable)
+		return -1;
+	occ_w2_ses_allow_add(g);
+	return 0;
+}
+
 /* ---- P-60/D3（AIF-05a）：W2 裁决审计的参数摘要 ----
  * 审计行 args= 只放「白名单键 + 净化 + 截断」的参数摘要：
  *   - 键白名单（按工具）：bash=command/workdir；write/edit=path/replaceAll；
@@ -4237,6 +4380,7 @@ static const char *const *w2_audit_keys(const char *name)
 	static const char *const K_WEDIT[] = { "path", "replaceAll", NULL };
 	static const char *const K_PATH[] = { "path", NULL };
 	static const char *const K_MV[] = { "src", "dst", NULL };
+	static const char *const K_MODEL[] = { "name", NULL };
 	static const char *const K_NONE[] = { NULL };
 
 	if (!strcmp(name, OCC_T_BASH))
@@ -4247,6 +4391,10 @@ static const char *const *w2_audit_keys(const char *name)
 		return K_PATH;
 	if (!strcmp(name, OCC_T_MV))
 		return K_MV;
+	/* B2 路 B：model 生命周期审计只记 name（不落 URL/key/提示正文） */
+	if (!strcmp(name, OCC_T_MODEL_INSTALL) ||
+	    !strcmp(name, OCC_T_MODEL_REMOVE))
+		return K_MODEL;
 	return K_NONE;
 }
 
@@ -4380,8 +4528,10 @@ static int w2_gate_decide(const occ_tool_ctx *c, const char *name,
 		return 0;
 	}
 	/* O-18：会话放行表命中（本会话同理由键已 s 放行过）→ 直接放行
-	 * 不再问（计数；allow_w2/tier 闸语义零变化；headless 表恒空） */
-	{
+	 * 不再问（计数；allow_w2/tier 闸语义零变化；headless 表恒空）。
+	 * B2 路 B：ses_allowable=0（model_install/model_remove）时不查表
+	 * ——即使表里有人工塞入的键也每次都问/每次拒。 */
+	if (g->ses_allowable) {
 		int i;
 
 		for (i = 0; i < g->ses_allow_n; i++)
@@ -4549,6 +4699,7 @@ int occ_console_bash(const occ_tool_ctx *ctx, const char *command,
 		memset(&o, 0, sizeof(o));
 		w2_reason_key(c.w2->last_key, sizeof(c.w2->last_key),
 			      OCC_T_BASH, why);
+		c.w2->ses_allowable = 1;	/* /~ 人类命令：可 s 同类放行 */
 		/* 审计脱敏：分类用完整 args；W2 审计只落 sha256 命令摘要 +
 		 * workdir（人类命令可能含 token/password）。分配失败传 "{}"
 		 * 也不回落原文。 */
@@ -4674,9 +4825,14 @@ int occ_tool_exec(const occ_tool_ctx *ctx, const char *name,
 	if (c.w2 && strcmp(occ_w2_classify(&c, name, args_json,
 					   wd, sizeof(wd)), "W2") == 0) {
 		/* O-18：归一理由键暂存 gate（decide 查会话放行表与 TUI s
-		 * 应答侧入表共用） */
+		 * 应答侧入表共用）。B2 路 B：model_install/model_remove
+		 * 每次显式确认——ses_allowable=0（decide 跳过放行表、TUI
+		 * s 应答经 occ_w2_ses_allow_add_if_allowed 被拒）。 */
 		w2_reason_key(c.w2->last_key, sizeof(c.w2->last_key),
 			      name, wd);
+		c.w2->ses_allowable =
+			!(strcmp(name, OCC_T_MODEL_INSTALL) == 0 ||
+			  strcmp(name, OCC_T_MODEL_REMOVE) == 0);
 		if (!w2_gate_decide(&c, name, wd, args_json, &o)) {
 			rc = -1;
 			goto w2_done;
@@ -4729,12 +4885,34 @@ int occ_tool_exec(const occ_tool_ctx *ctx, const char *name,
 		} else {
 			rc = tool_recall(&c, &a, &o);
 		}
+	} else if (!strcmp(name, OCC_T_MODEL_INSTALL) ||
+		   !strcmp(name, OCC_T_MODEL_BENCHMARK) ||
+		   !strcmp(name, OCC_T_MODEL_REMOVE)) {
+		/* B2 路 B：model 生命周期工具。开关关=未知工具面（默认
+		 * 清单/请求字节零变化）；开=model_tools.c 真执行面。 */
+		if (!occ_model_tools_enabled()) {
+			occ_ob_printf(&o, L_("ERROR: 未知工具「%s」（可用：read/write/edit/glob/grep/bash/rm/mv/mkdir）"), name);
+			rc = -1;
+		} else if (!occ_model_tool_exec) {
+			occ_ob_printf(&o, L_("ERROR: model 工具执行面未链接（occ_tools/model_tools.o 缺失）"));
+			rc = -1;
+		} else {
+			char *mt = NULL;
+
+			rc = occ_model_tool_exec(&c, name, args_json, &mt);
+			if (mt) {
+				occ_ob_puts(&o, mt);
+				free(mt);
+			}
+		}
 	} else {
-		occ_ob_printf(&o, L_("ERROR: 未知工具「%s」（可用：read/write/edit/glob/grep/bash/rm/mv/mkdir%s%s%s）"), name,
+		occ_ob_printf(&o, L_("ERROR: 未知工具「%s」（可用：read/write/edit/glob/grep/bash/rm/mv/mkdir%s%s%s%s）"), name,
 			      occ_orch_tools_enabled() ? "/task" : "",
 			      occ_orch_tools_enabled() ? "/recall" : "",
 			      occ_netcfg_tools_enabled() ?
-			      "/config_write_network" : "");
+			      "/config_write_network" : "",
+			      occ_model_tools_enabled() ?
+			      "/model_install/model_benchmark/model_remove" : "");
 		rc = -1;
 	}
 w2_done:

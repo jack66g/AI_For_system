@@ -81,6 +81,13 @@
  * 默认工具清单与请求字节零变化；出厂面在 aik-console/api 侧置位） */
 #define OCC_T_NETCFG "config_write_network"
 
+/* B2 §4.3 路 B：本地模型生命周期（OCC_MODEL_TOOLS=1 才注册——差分红线
+ * 同上：默认工具清单与请求字节零变化）。install/remove=W2（禁会话放
+ * 行），benchmark=W1（免确认但审计）。执行面=occ_tools/model_tools.c。 */
+#define OCC_T_MODEL_INSTALL   "model_install"
+#define OCC_T_MODEL_BENCHMARK "model_benchmark"
+#define OCC_T_MODEL_REMOVE    "model_remove"
+
 /* 结果文本化截断上限（任务书：8KB） */
 #define OCC_TOOL_OUT_MAX 8192
 
@@ -138,16 +145,27 @@ typedef struct occ_w2_gate {
 	 * 复用（进程退出即焚）；headless 无面板→表恒空→行为零变化）。
 	 * last_key=最近一次 classify W2 的归一理由键（occ_tool_exec
 	 * decide 前存；TUI s 应答侧经 occ_w2_ses_allow_add 取去入表——
-	 * 主线程写与 worker 读的序由 w2 应答 cond 链定序）。 */
+	 * 主线程写与 worker 读的序由 w2 应答 cond 链定序）。
+	 * ses_allowable=本次 W2 是否允许「s 本会话同类放行」；B2 §4.3
+	 * 路 B：model_install/model_remove 每次都必须显式确认（多 GB
+	 * 下载/删模型），置 0——decide 跳过放行表、TUI s 应答被拒。 */
 	char ses_allow[8][48];
 	int ses_allow_n;
 	int ses_allow_hits;
 	char last_key[48];
+	int ses_allowable;		/* 1=可入会话放行表（缺省不可） */
 } occ_w2_gate;
 
 /* O-18：把最近一次 W2 的归一理由键入会话放行表（TUI 面板 s 应答侧
  * 调；去重；满 8 槽淘汰最老）。 */
 void occ_w2_ses_allow_add(struct occ_w2_gate *g);
+
+/*
+ * B2 路 B：带可放行判定的入表入口——ses_allowable=0（model_install/
+ * model_remove）时拒绝入表并返回 -1；成功 0。occ.c 的 TUI s 应答侧
+ * 必须走本函数（原 occ_w2_ses_allow_add 保留给既有测试/内部去重）。
+ */
+int occ_w2_ses_allow_add_if_allowed(struct occ_w2_gate *g);
 
 /*
  * occ_w2_classify - 判定一次调用的有效风险级（O-9/O-4）
@@ -174,6 +192,8 @@ const char *occ_w2_classify(const struct occ_tool_ctx *ctx,
  *                                           occ_write_target_ok）
  *   bash                                  → W1；w2_bash_hit 命中 = W2
  *   config_write_network                  → show=R；write/remove=W2
+ *   model_install / model_remove          → W2（每次确认；禁会话放行）
+ *   model_benchmark                       → W1（plan 下拒）
  *   task                                  → W1（plan 下拒——防子代理绕过）
  *   未知工具                              → W2（fail-closed）
  * 只读工具清单必须覆盖 occ_tool_defs() 的每一件（新增工具未登记即
@@ -235,6 +255,19 @@ void occ_tool_result_free(occ_tool_result *r);
 int occ_tool_exec(const occ_tool_ctx *ctx, const char *name,
 		  const char *call_id, const char *args_json,
 		  occ_tool_result *out);
+
+/* ---- B2 §4.3 路 B：本地模型生命周期工具（OCC_MODEL_TOOLS=1 注册） ----
+ * occ_model_tool_exec：model_install/model_benchmark/model_remove 执行
+ * 面（tool 名已由调用方校验；成功/失败均返回堆文本，调用方 free；
+ * rc 0=成功，-1=失败）。真实语义见 model_tools.c 头注：install 硬件门
+ * → ollama pull/show/ping → 经 occ_provider_toml_add_slot 写槽位；
+ * remove 目录校验/活动模型二次确认/delete/注销/云端兜底；benchmark
+ * 3 条固定提示 → p50/p95/tok-s → ~/.aikernel/model-bench.json (0600)。
+ * 所有配置写入只走 provider writer；绝不读/打印 api_key。
+ * tools.c 以弱符号接入（未链接 model_tools.o 的单测面不炸；真执行面
+ * 只在 occ 主程序与 test_model_tools 链入）。 */
+int occ_model_tool_exec(const occ_tool_ctx *ctx, const char *name,
+			const char *args_json, char **out_text);
 
 /* ---- 快照（write/edit 共用；单测直接调） ----
  * 成功 0（ret 备注路径到 buf）；原文件不存在 → 0 且落 <mangled>.ABSENT。
