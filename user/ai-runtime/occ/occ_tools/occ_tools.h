@@ -162,6 +162,27 @@ const char *occ_w2_classify(const struct occ_tool_ctx *ctx,
 				    const char *name,
 			    const char *args_json, char *detail, size_t dcap);
 
+/*
+ * occ_tool_effective_risk - plan 只读门的全工具有效风险单一真源（B2 §4.3）
+ * 返回 "R"/"W1"/"W2"：
+ *   read/glob/grep/recall                 → R（只读调研面）
+ *   write/edit                            → W1；目标出写域（复用
+ *                                           occ_write_target_ok：
+ *                                           workdir∪/tmp∪/var/ai∪$HOME，
+ *                                           ~/.occ 恒拒）= W2
+ *   rm/mv/mkdir                           → W1；出域 = W2（同
+ *                                           occ_write_target_ok）
+ *   bash                                  → W1；w2_bash_hit 命中 = W2
+ *   config_write_network                  → show=R；write/remove=W2
+ *   task                                  → W1（plan 下拒——防子代理绕过）
+ *   未知工具                              → W2（fail-closed）
+ * 只读工具清单必须覆盖 occ_tool_defs() 的每一件（新增工具未登记即
+ * 落 W2 拒绝，不是默认放行）。plan 关闭时本函数不影响执行链。
+ */
+const char *occ_tool_effective_risk(const struct occ_tool_ctx *ctx,
+				    const char *name,
+				    const char *args_json);
+
 /* ---- 执行上下文 ---- */
 struct occ_orch;			/* 前向（occ_core/orch.h；避免头环） */
 typedef struct occ_tool_ctx {
@@ -185,6 +206,12 @@ typedef struct occ_tool_ctx {
 						 * 放行越界写（~/.occ 红线
 						 * 不豁免）；occ_tool_exec
 						 * 门后置位，嵌入面恒 0 */
+	int plan_mode;				/* B2 §4.3：plan 只读调研
+						 * （会话级；occ_loop_opts
+						 * 透传，控制台 ctx 同源）。
+						 * 1=非 R 工具在 W2 判定
+						 * 之前硬拒（不弹面板，
+						 * 审计 DENY/plan） */
 } occ_tool_ctx;
 
 /* ---- 执行结果 ---- */
@@ -275,8 +302,9 @@ int occ_sandbox_bash_ex(const occ_tool_ctx *ctx, const char *command,
 			occ_sandbox_exec *res);
 void occ_sandbox_exec_free(occ_sandbox_exec *res);
 
-/* ---- 控制台 /~ 单入口（W2 门 + 大输出沙箱执行） ----
- * 人类在控制台输入的命令与 bash 工具同源：occ_w2_classify 判定 W2 →
+/* ---- 控制台 /~ 单入口（plan 门 + W2 门 + 大输出沙箱执行） ----
+ * 人类在控制台输入的命令与 bash 工具同源：plan 模式先硬拒（非 R 不
+ * 可执行，审计 DENY/plan）→ occ_w2_classify 判定 W2 →
  * w2_gate_decide（allow_w2/tier/confirm 三态；confirm 由 occ.c 接
  * TUI 面板，可在 worker 线程等待主线程应答）→ occ_sandbox_bash_ex。
  * 不落 occ_toolcall / 不进模型上下文（/~ 输出只进终端块；审计另记
@@ -287,6 +315,8 @@ typedef struct occ_console_result {
 	int exit_code;		/* 命令退出码；128+N=信号；-1=未知 */
 	int timed_out;
 	int denied;		/* 1=W2/策略拒绝（未执行） */
+	int plan_denied;	/* 1=plan 只读门拒绝（B2 §4.3：denied 子集，
+				 * 供 TUI 区分 [blocked · plan] 与 W2 面板拒） */
 	int sandbox_fail;	/* 1=组装/沙箱面失败（未完成） */
 	const char *phase;	/* AIF-09 相位；NULL=来源未定 */
 	char msg[320];		/* denied/sandbox_fail 的人话原因 */

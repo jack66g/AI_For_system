@@ -660,6 +660,10 @@ static const struct {
 	{ "登录凭据不可读，无法验证 root 密码——请联系管理员", "Login credentials unreadable, cannot verify the root password -- contact your administrator" },
 	/* ---- CON-01（看门狗判据分面：慢消费文案；手工追加，2026-11-25） ---- */
 	{ "occ-tui: 输出慢消费：%dms 内未排完本帧（对端仍在读，不判楔死）——放弃本帧并退出重启\n", "occ-tui: output slow consumer: frame not drained within %dms (peer still reading, not a wedge) -- drop frame, exit and restart\n" },
+	/* ---- B2 §4.3（plan 只读门：拒绝/进入/退出；手工追加，2026-11-30） ---- */
+	{ "ERROR: DENIED: plan 模式：只读调研，写入已禁用（tool=%s risk=%s）", "ERROR: DENIED: plan mode: read-only research, writes disabled (tool=%s risk=%s)" },
+	{ "已进入 plan 模式：只读调研，写入已禁用（仅本会话，/unplan 退出）", "entered plan mode: read-only research, writes disabled (this session only; /unplan to exit)" },
+	{ "已退出 plan 模式，恢复完整工具权限", "exited plan mode; full tool access restored" },
 };
 
 #endif /* _TUI_LANG_TAB_H */

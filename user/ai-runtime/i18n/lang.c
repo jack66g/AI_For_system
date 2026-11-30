@@ -654,8 +654,7 @@ static const char *const t_zh[TR__COUNT] = {
 					  "写操作已禁用。完成规划后 /unplan 退出。\n",
 	[TR_PLAN_OFF]			= "已退出 plan 模式，恢复完整工具权限。\n",
 	[TR_PLAN_DENY]			= "ERROR: DENIED: plan 模式：只读调研，写入已禁用"
-					  "（工具 %s risk=%s 已拦截）。/unplan 退出"
-					  "后可执行。\n",
+					  "（tool=%s risk=%s）\n",
 	[TR_PLAN_SYS_NOTE]		= "\n当前处于 plan（规划）模式：你只能调研与只读，"
 					  "禁止执行写操作；产出应为计划/分析，不执行变更。\n",
 
@@ -679,7 +678,7 @@ static const char *const t_zh[TR__COUNT] = {
 					  "请基于当前上下文作答]\n",
 
 	/* ---- W43：命令描述中文对 ---- */
-	[TR_CMD_PLAN]			= "进入 plan（规划）只读模式（W1/W2 全拒）",
+	[TR_CMD_PLAN]			= "进入 plan（规划）只读模式：本会话内非只读工具全拒（/unplan 退出）",
 	[TR_CMD_UNPLAN]			= "退出 plan 模式，恢复完整工具权限",
 	[TR_CMD_TOOLS]			= "列出工具面（编号/名/通道/风险/描述，支持过滤）",
 	[TR_CMD_SANDBOX]		= "手动管理隔离区（status/create/destroy）",
@@ -1420,8 +1419,7 @@ static const char *const t_en[TR__COUNT] = {
 					  "disabled. Use /unplan to exit.\n",
 	[TR_PLAN_OFF]			= "Exited plan mode; full tool access restored.\n",
 	[TR_PLAN_DENY]			= "ERROR: DENIED: plan mode: read-only research, writes "
-					  "disabled (tool %s risk=%s blocked). Use /unplan "
-					  "to exit before executing.\n",
+					  "disabled (tool=%s risk=%s)\n",
 	[TR_PLAN_SYS_NOTE]		= "\nYou are in plan (research) mode: research "
 					  "and read-only only, no write actions; produce a "
 					  "plan/analysis, do not make changes.\n",
@@ -1449,7 +1447,7 @@ static const char *const t_en[TR__COUNT] = {
 					  "retrieval this turn; answer from current context]\n",
 
 	/* ---- W43：命令描述（英文模式走注册表原文，此处为完整对照） ---- */
-	[TR_CMD_PLAN]			= "Enter plan (read-only research) mode",
+	[TR_CMD_PLAN]			= "Enter plan (read-only research) mode: non-read-only tools denied this session (/unplan to exit)",
 	[TR_CMD_UNPLAN]			= "Exit plan mode (full tool access restored)",
 	[TR_CMD_TOOLS]			= "List tool registry (filter by channel/keyword)",
 	[TR_CMD_SANDBOX]		= "Manage sandboxes (status/create/destroy)",

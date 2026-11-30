@@ -113,6 +113,10 @@ typedef struct occ_loop_opts {
 	struct occ_w2_gate *w2;		/* O-9（UX-O §2）：W2 确认门
 					 * （NULL=旧行为）；透传
 					 * occ_tool_ctx.w2 */
+	int plan_mode;			/* B2 §4.3：plan 只读调研（会话级；
+					 * 透传 occ_tool_ctx.plan_mode——
+					 * exec_pending 构造 ctx 时写入）；
+					 * task 子代理经 env 继承 */
 	int text_only;			/* 仅此入口拒绝工具、恢复待执行工具和外部绑定 */
 } occ_loop_opts;
 

@@ -292,6 +292,15 @@ static int run_turn(occ_db *db, occ_provider *p, const char *session_id,
 		}
 	}
 	opts.w2 = &g_w2;			/* O-9：W2 门（headless 默认拒） */
+	{
+		/* B2 §4.3：task 子代理继承——orch spawn 的 `occ -p` 子进程
+		 * 经 OCC_PLAN_MODE env 下传 plan（父进程 plan 下 task 工具
+		 * 本身按 W1 被拒，此通道为纵深防御）。普通进程无此 env=
+		 * 缺省关闭；不落盘、重启复位。 */
+		const char *pm = getenv("OCC_PLAN_MODE");
+
+		opts.plan_mode = pm && pm[0] && strcmp(pm, "0") != 0;
+	}
 	sigint_install(&old_int);		/* b2：环内安全点中断 */
 	rc = occ_loop_run(db, p, session_id, &opts, &res, err, sizeof(err));
 	sigaction(SIGINT, &old_int, NULL);	/* 恢复默认（子命令期 Ctrl+C=杀） */
@@ -710,7 +719,11 @@ struct tui_app {
 	char cwd[4096];			/* 启动目录（workdir + 状态行） */
 	int workdir_fb;			/* O-6：cwd 命中沙箱拒绝面→已回退
 					 * /var/ai/work（首屏 notice 用；0=未回退） */
-	pthread_mutex_t mu;		/* session/tokens/prompt/worker_live */
+	int plan_mode;			/* B2 §4.3：plan 只读调研（会话级；
+					 * /plan /unplan；不落盘——进程重启
+					 * 与 /new /clear /delete 新会话复位；
+					 * mu 保护，worker/控制台线程读） */
+	pthread_mutex_t mu;		/* session/tokens/prompt/worker_live/plan_mode */
 	/* O-9：W2 确认应答单槽（worker 问→view 面板应答；mu+w2_cond） */
 	pthread_cond_t w2_cond;
 	int w2_answered;
@@ -1172,6 +1185,7 @@ static void *tui_worker_main(void *arg)
 	pthread_mutex_lock(&a->mu);
 	snprintf(sid, sizeof(sid), "%s", a->session_id);
 	opts.prompt = a->prompt;
+	opts.plan_mode = a->plan_mode;	/* B2 §4.3：本轮 plan 快照 */
 	pthread_mutex_unlock(&a->mu);
 	opts.sink.fn = tui_sink_cb;
 	opts.sink.ud = a->view;
@@ -3644,12 +3658,26 @@ static void *tilde_shell_worker_main(void *ud)
 		ctx.workdir = cwd;
 		ctx.w2 = &g_w2;		/* 恒接 W2 门（!ready 已在上面拒绝） */
 		ctx.timeout_ms = 0;		/* 缺省 60s（OCC_TOOL_TIMEOUT_MS 可调） */
+		pthread_mutex_lock(&a->mu);
+		ctx.plan_mode = a->plan_mode;	/* B2 §4.3：/~ 同门（W2 前硬拒） */
+		pthread_mutex_unlock(&a->mu);
 		memset(&r, 0, sizeof(r));
 		(void)occ_console_bash(&ctx, cmd, cwd, 0, &r);
 		t1 = (uint64_t)occ_monotonic_ms();
 		dur = (long long)(t1 - t0);
 		exit_code = r.exit_code;
-		if (r.denied) {
+		if (r.plan_denied) {
+			/* B2 §4.3：plan 硬拒（非 W2 面板拒）——独立块尾 */
+			if (r.msg[0])
+				(void)tui_view_post(a->view,
+						    TUI_VIEW_TERM_LINE, r.msg,
+						    strlen(r.msg), NULL, 0);
+			snprintf(footer, sizeof(footer),
+				 "[blocked · plan · cwd=%.200s · %lldms]",
+				 cwd, dur);
+			snprintf(result, sizeof(result), "DENY plan");
+			snprintf(danger, sizeof(danger), "plan");
+		} else if (r.denied) {
 			if (r.msg[0])
 				(void)tui_view_post(a->view,
 						    TUI_VIEW_TERM_LINE, r.msg,
@@ -3815,6 +3843,7 @@ static int tui_app_on_command_impl(void *ud, const char *line)
 		a->tokens_total = 0;
 		a->u_in = a->u_out = a->u_cr = a->u_cw = 0;
 		a->u_est = 0;
+		a->plan_mode = 0;		/* B2 §4.3：新会话复位 plan */
 		pthread_mutex_unlock(&a->mu);
 		/* T2：新会话重置增量加载状态（预算回缺省/无更早可加载） */
 		a->replay_budget = app_replay_lines_budget();
@@ -3875,6 +3904,7 @@ static int tui_app_on_command_impl(void *ud, const char *line)
 		a->tokens_total = 0;
 		a->u_in = a->u_out = a->u_cr = a->u_cw = 0;
 		a->u_est = 0;
+		a->plan_mode = 0;		/* B2 §4.3：新窗口复位 plan */
 		pthread_mutex_unlock(&a->mu);
 		a->replay_budget = app_replay_lines_budget();
 		a->replay_earlier = 0;
@@ -3937,6 +3967,7 @@ static int tui_app_on_command_impl(void *ud, const char *line)
 		a->tokens_total = 0;
 		a->u_in = a->u_out = a->u_cr = a->u_cw = 0;
 		a->u_est = 0;
+		a->plan_mode = 0;		/* B2 §4.3：删会话复位 plan */
 		pthread_mutex_unlock(&a->mu);
 		/* T2：删后回到无会话态——增量加载状态清零 */
 		a->replay_budget = app_replay_lines_budget();
@@ -3981,6 +4012,25 @@ static int tui_app_on_command_impl(void *ud, const char *line)
 	if (!strcmp(line, "/lang zh")) {
 		tui_lang_set_en(0);
 		tui_view_notice(a->view, L_("已切中文档"));
+		return 0;
+	}
+	/* B2 §4.3：plan 只读调研（会话级；不落盘，进程重启与 /new 复位）。
+	 * 只约束 AI 工具与 /~ 执行面；人类斜杠命令（/status /help /models
+	 * 等）不受影响。幂等：重复 /plan 仍回显进入态。 */
+	if (!strcmp(line, "/plan")) {
+		pthread_mutex_lock(&a->mu);
+		a->plan_mode = 1;
+		pthread_mutex_unlock(&a->mu);
+		tui_view_notice(a->view,
+				L_("已进入 plan 模式：只读调研，写入已禁用（仅本会话，/unplan 退出）"));
+		return 0;
+	}
+	if (!strcmp(line, "/unplan")) {
+		pthread_mutex_lock(&a->mu);
+		a->plan_mode = 0;
+		pthread_mutex_unlock(&a->mu);
+		tui_view_notice(a->view,
+				L_("已退出 plan 模式，恢复完整工具权限"));
 		return 0;
 	}
 	/* O-10（UX-O §3）：/su gate 密码提权（/su 0 回落；/exit 注销同效）
@@ -4045,10 +4095,10 @@ static int tui_app_on_command_impl(void *ud, const char *line)
 		return 0;
 	}
 	if (!strcmp(line, "/status")) {
-		char buf[640];
+		char buf[704];
 		char t1[24], t2[24], items[96], pbuf[16];
 		long long in, out2, cr, cw, ctx, lim, billed;
-		int est, fb, pct;
+		int est, fb, pct, plan;
 		char sid[OCC_ID_LEN];
 
 		pthread_mutex_lock(&a->mu);
@@ -4060,6 +4110,7 @@ static int tui_app_on_command_impl(void *ud, const char *line)
 		lim = a->ctx_limit;
 		fb = a->ctx_fallback;
 		billed = a->tokens_total;
+		plan = a->plan_mode;
 		snprintf(sid, sizeof(sid), "%s", a->session_id);
 		pthread_mutex_unlock(&a->mu);
 		ctx = tui_usage_ctx(in, out2, cr, cw, -1);
@@ -4073,9 +4124,10 @@ static int tui_app_on_command_impl(void *ud, const char *line)
 		tui_usage_items(items, sizeof(items), in, out2, cr + cw, -1,
 				est);
 		snprintf(buf, sizeof(buf),
-			 "session=%s model=%s ctx=%s%s/%s%s%s · %s"
+			 "session=%s model=%s plan=%s ctx=%s%s/%s%s%s · %s"
 			 " | billed=%lld%s | cwd=%.200s",
 			 sid[0] ? sid : "(new)", a->p.model,
+			 plan ? "on" : "off",
 			 est ? "~" : "", t1, t2, fb ? "*" : "", pbuf, items,
 			 billed, est ? "~" : "", a->cwd);
 		tui_view_notice(a->view, buf);

@@ -1823,6 +1823,18 @@ static aik_json *arr_from_vec(char **v, size_t n)
 
 /* ---- task 动作体 ---- */
 
+/* B2 §4.3：plan 继承——task 子代理是独立 `occ -p` 进程，plan 状态经
+ * env 通道下传（occ.c run_turn 读 OCC_PLAN_MODE 初始化
+ * opts.plan_mode，子 loop 的 exec_pending 再写入 occ_tool_ctx）。
+ * plan 下 task 工具本身按 W1 被拒（防绕过），本通道是纵深防御：
+ * 任何已放行的 spawn 路径都不会让子代理在 plan 中执行写操作。 */
+static const char *const PLAN_CHILD_ENV[] = { "OCC_PLAN_MODE=1", NULL };
+
+static const char *const *task_plan_env(const occ_tool_ctx *ctx)
+{
+	return ctx && ctx->plan_mode ? PLAN_CHILD_ENV : NULL;
+}
+
 /* brief 列表字段（fileset 之外的四个可选清单）取值+任务书渲染共用 */
 static int brief_list(const aik_json *brief, const char *key, char ***out,
 		      size_t *n, const char *label, occ_obuf *o)
@@ -1940,6 +1952,7 @@ static int task_respawn(const occ_tool_ctx *ctx, occ_args *a,
 	so.prompt = prompt.buf;
 	so.task_id = tid;		/* rework 再派：任务面复用 */
 	so.workdir = ctx->workdir;
+	so.env = task_plan_env(ctx);	/* B2 §4.3：plan 子代理继承 */
 	rc = occ_orch_spawn((occ_orch *)ctx->orch, &so, &c, err, sizeof(err));
 	sb_free(&prompt);
 	free(brief_txt);
@@ -2194,6 +2207,7 @@ static int task_spawn(const occ_tool_ctx *ctx, occ_args *a, occ_obuf *o)
 	so.nfileset = nfs;
 	so.timeout_ms = wall_ms;
 	so.workdir = ctx->workdir;
+	so.env = task_plan_env(ctx);	/* B2 §4.3：plan 子代理继承 */
 	so.rework_max = (int)rework_max;	/* R1：brief 覆写透传（缺省
 						 * 2 亦显式传——occ_task
 						 * 行与 brief_json 恒一致） */
@@ -4099,6 +4113,51 @@ const char *occ_w2_classify(const occ_tool_ctx *ctx, const char *name,
 	return r;
 }
 
+/*
+ * B2 §4.3：plan 只读门的全工具有效风险单一真源。
+ * 与 occ_w2_classify 的分工：后者只回答「是否 W2」（W1/R 同面）；
+ * 本函数给出完整 R/W1/W2，供 plan 门在 W2 判定之前硬拒非 R。
+ * write/edit 用 occ_write_target_ok（执行面 write_guard 同域：workdir∪
+ * /tmp∪/var/ai∪$HOME，~/.occ 恒拒）；rm/mv/mkdir/bash/netcfg 直接复用
+ * occ_w2_classify 的命令级/出域判定（零口径漂移）。未知工具 W2
+ * （fail-closed）——新增工具必须显式登记，否则 plan 下默认被拒。
+ */
+const char *occ_tool_effective_risk(const occ_tool_ctx *ctx,
+				    const char *name,
+				    const char *args_json)
+{
+	if (!name)
+		return "W2";
+	if (!strcmp(name, OCC_T_READ) || !strcmp(name, OCC_T_GLOB) ||
+	    !strcmp(name, OCC_T_GREP) || !strcmp(name, OCC_T_RECALL))
+		return "R";
+	if (!strcmp(name, OCC_T_WRITE) || !strcmp(name, OCC_T_EDIT)) {
+		occ_args a;
+		const char *path;
+		char abs[4096];
+		char cwd[4096];
+		const char *cwdp;
+		const char *r = "W1";
+
+		args_init(&a, args_json ? args_json : "{}");
+		path = args_str(&a, "path");
+		cwdp = ctx_cwd(ctx, cwd, sizeof(cwd));
+		if (!path || !path[0] ||
+		    resolve_arg_path(ctx, path, abs, sizeof(abs)) != 0 ||
+		    !occ_write_target_ok(abs, cwdp ? cwdp : ""))
+			r = "W2";
+		args_free(&a);
+		return r;
+	}
+	if (!strcmp(name, OCC_T_RM) || !strcmp(name, OCC_T_MV) ||
+	    !strcmp(name, OCC_T_MKDIR) || !strcmp(name, OCC_T_BASH) ||
+	    !strcmp(name, OCC_T_NETCFG))
+		return occ_w2_classify(ctx, name, args_json, NULL, 0);
+	if (!strcmp(name, OCC_T_TASK))
+		return "W1";		/* plan 下拒——防子代理绕过 */
+	return "W2";			/* 未知工具 fail-closed */
+}
+
 /* O-18：W2 理由键归一——classify 的 detail 人话文本压成稳定短键
  * （同键=同类风险；「s 本会话同类放行」按键聚合，路径/命令字面差
  * 不分裂键）。按 detail 特征子串归类（覆盖各 detail 生产点：chmod
@@ -4460,6 +4519,25 @@ int occ_console_bash(const occ_tool_ctx *ctx, const char *command,
 			 L_("安全策略未接入（W2 门缺失），/~ 拒绝执行"));
 		return 0;
 	}
+	/* B2 §4.3：plan 只读门——与 occ_tool_exec 同判据、同位置（W2
+	 * 之前）。~ 是人类输入，但 plan 是会话只读声明：非 R 命令硬拒，
+	 * 不弹 W2 面板；审计 args 走 console_redacted_args_json（命令
+	 * SHA-256），绝不落命令原文。 */
+	if (c.plan_mode) {
+		const char *risk = occ_tool_effective_risk(&c, OCC_T_BASH,
+							   args_json);
+		char *red = console_redacted_args_json(command, workdir);
+
+		w2_audit(OCC_T_BASH, red ? red : "{}", "DENY", "plan");
+		free(red);
+		free(args_json);
+		out->denied = 1;
+		out->plan_denied = 1;
+		snprintf(out->msg, sizeof(out->msg),
+			 L_("ERROR: DENIED: plan 模式：只读调研，写入已禁用（tool=%s risk=%s）"),
+			 OCC_T_BASH, risk);
+		return 0;
+	}
 	/* 与 occ_tool_exec 同一道 W2 门：分类→allow_w2/tier/confirm。
 	 * confirm 由 occ.c 接 TUI 面板；本函数运行在 shell worker 线程，
 	 * 等待主线程应答不成环（PL-1 设计约束）。 */
@@ -4576,6 +4654,21 @@ int occ_tool_exec(const occ_tool_ctx *ctx, const char *name,
 	}
 	args_init(&a, args_json);
 	t0 = occ_monotonic_ms();
+	/* B2 §4.3：plan 只读门——必须先于 W2 判定（plan 是硬拒，不能先
+	 * 弹确认面板再拒）。全工具风险走 occ_tool_effective_risk 单一真源；
+	 * 审计恰一行 result=DENY confirm=plan，参数经 w2_audit_digest 白名单
+	 * （content/oldString/newString 等正文不入审计）。trace 由下方收口
+	 * 统一记 rc=1。 */
+	if (c.plan_mode) {
+		const char *risk = occ_tool_effective_risk(&c, name, args_json);
+
+		if (strcmp(risk, "R") != 0) {
+			w2_audit(name, args_json, "DENY", "plan");
+			occ_ob_printf(&o, L_("ERROR: DENIED: plan 模式：只读调研，写入已禁用（tool=%s risk=%s）"), name, risk);
+			rc = -1;
+			goto w2_done;
+		}
+	}
 	/* O-9/O-4（UX-O §2）：W2 确认门（ctx->w2==NULL=嵌入/测试面
 	 * 零行为变化；命中→allow_w2/tier/confirm 三态裁决） */
 	if (c.w2 && strcmp(occ_w2_classify(&c, name, args_json,
