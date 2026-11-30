@@ -956,7 +956,12 @@ def source_facts(repo):
     m = re.search(r"static const occ_tool_def TOOLS\[\] = \{(.*?)\n\};", tc, re.S)
     n_tools = len(re.findall(r"\{ OCC_T_\w+,", m.group(1))) if m else -1
     F("F08", "occ 默认工具恰 9 件", n_tools == 9, "TOOLS[] 条目数=%d" % n_tools)
-    hard = set(re.findall(r'"([\w.]+)"', _block(tc, "static const char *hard[]")))
+    # B1（2026-11-30）：W2 硬表由函数内 static hard[] 提为文件级
+    # w2_hard_cmds[]（分段扫描复用）；先认新符号，旧形态回退兼容。
+    hard = set(re.findall(r'"([\w.]+)"',
+                          _block(tc, "static const char *const w2_hard_cmds[]")))
+    if not hard:
+        hard = set(re.findall(r'"([\w.]+)"', _block(tc, "static const char *hard[]")))
     F("F09", "W2 硬表含 nft/kill/mount/dd/reboot",
       {"nft", "kill", "mount", "dd", "reboot"} <= hard)
     if "static int tool_read(" in tc and "/* ---- write ---- */" in tc:
