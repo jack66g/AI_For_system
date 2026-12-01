@@ -49,6 +49,7 @@ unset OCC_DB OCC_MODEL_TOML OCC_PROVIDER_TOML OCC_SESSIONS_DIR OCC_SNAPROOT
 unset OCC_TRACE_DIR OCC_READ_TOOLS OCC_RECALL_TOOL OCC_NETCFG_TOOLS
 unset OCC_ORCH_TOOLS OCC_KERNEL_TOOLS OCC_MODEL_TOOLS AIKERNEL_POLICY
 unset OCC_AC OCC_SME OCC_SANDBOX_BIN
+unset OCC_DESKTOP_CONFIRM OCC_DESKTOP_CONFIRM_TIMEOUT_MS OCC_DESKTOP_SES_ALLOW
 : > "$T/ctrl"
 
 cat > "$HOME/.aikernel/model.toml" <<EOF
@@ -200,6 +201,115 @@ esac
 audit_has 'tool=write .*result=DENY .*confirm=readonly-entry' \
     && ok "B5DESK write=deny privileged-audit" \
     || bad "B5DESK write=deny privileged-audit"
+
+# ---- 5) B5 后半：confirm 模式 P/A/C 帧（y 放行 / n 拒绝） ----------------------
+# 帧协议只在真 occ 子进程里存在：内联 python 驱动发 P → 收 C → 回 A。
+confirm_turn() { # <prompt> <answer> <cfile>
+    python3 -I - "$OCC" "$DB" "$SID" "$ID" "$1" "$2" "$3" <<'PY'
+import subprocess, sys
+occ, db, sid, ident, prompt, answer, cfile = sys.argv[1:8]
+p = subprocess.Popen([occ, "--desktop-chat", db, sid, ident],
+                     stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+data = prompt.encode("utf-8")
+p.stdin.write(b"P" + len(data).to_bytes(2, "big") + data)
+p.stdin.flush()
+buf = b""
+cframes = []
+text = []
+
+
+def next_frame():
+    global buf
+    while len(buf) < 3:
+        ch = p.stdout.read(3 - len(buf))
+        if not ch:
+            return None
+        buf += ch
+    n = (buf[1] << 8) | buf[2]
+    while len(buf) < 3 + n:
+        ch = p.stdout.read(3 + n - len(buf))
+        if not ch:
+            return None
+        buf += ch
+    op = buf[0:1]
+    payload = buf[3:3 + n]
+    buf = buf[3 + n:]
+    return op, payload
+
+
+while True:
+    fr = next_frame()
+    if fr is None:
+        break
+    op, payload = fr
+    if op == b"C":
+        cframes.append(payload)
+        cid = payload.split(b"\t")[0].decode("ascii")
+        reply = (cid + " " + answer).encode("ascii")
+        p.stdin.write(b"A" + len(reply).to_bytes(2, "big") + reply)
+        p.stdin.flush()
+    elif op == b"T":
+        text.append(payload)
+p.stdin.close()
+rc = p.wait()
+with open(cfile, "wb") as f:
+    f.write(b"\n".join(cframes))
+sys.stdout.write(b"".join(text).decode("utf-8", "replace"))
+sys.exit(rc)
+PY
+}
+
+# C 帧恰一条、7 段 TAB、关键字段相符（id=1/write/W1/ses_allow=1/key=write）
+confirm_cfields() {
+    python3 -I - "$1" <<'PY'
+import sys
+rows = open(sys.argv[1], "rb").read().splitlines()
+if len(rows) != 1:
+    sys.exit(1)
+f = rows[0].split(b"\t")
+if len(f) != 7 or f[0] != b"1" or f[1] != b"write" or f[2] != b"W1" \
+        or f[3] != b"1" or f[4] != b"write" or not f[6].startswith(b"path="):
+    sys.exit(1)
+PY
+}
+
+PROBE_Y="$HOME/B5DESK-confirm-y.txt"
+set_ctrl "{\"mode\":\"write\",\"path\":\"$PROBE_Y\",\"content\":\"CONFIRMED\"}"
+rm -f "$PROBE_Y" "$HOME/.aikernel/audit.log"
+TEXTY=$(AIKERNEL_POLICY="$T/restricted.conf" OCC_DESKTOP_CONFIRM=1 \
+    confirm_turn '写文件' 'y' "$T/c1.txt" 2>"$T/e5")
+RC=$?
+[ "$RC" -eq 0 ] && ok "confirm-y rc0" || bad "confirm-y rc=$RC ($(cat "$T/e5"))"
+[ -f "$PROBE_Y" ] && ok "confirm-y file" || bad "confirm-y no-file"
+[ "$(cat "$PROBE_Y" 2>/dev/null)" = CONFIRMED ] && ok "confirm-y content" \
+    || bad "confirm-y content=$(cat "$PROBE_Y" 2>/dev/null)"
+confirm_cfields "$T/c1.txt" && ok "confirm-y cframe" \
+    || bad "confirm-y cframe: $(cat "$T/c1.txt" 2>/dev/null)"
+case "$TEXTY" in
+    *DESKTOP-TOOL-RESULT*) ok "confirm-y tool-result-fed-back" ;;
+    *) bad "confirm-y tool-result-missing: $TEXTY" ;;
+esac
+[ "$(audit_count 'tool=write .*result=CONFIRM=yes .*confirm=desktop')" = 1 ] \
+    && ok "confirm-y audit" \
+    || bad "confirm-y audit: $(cat "$HOME/.aikernel/audit.log" 2>/dev/null)"
+
+PROBE_N="$HOME/B5DESK-confirm-n.txt"
+set_ctrl "{\"mode\":\"write\",\"path\":\"$PROBE_N\",\"content\":\"NO-WRITE\"}"
+rm -f "$PROBE_N" "$HOME/.aikernel/audit.log"
+TEXTN=$(AIKERNEL_POLICY="$T/restricted.conf" OCC_DESKTOP_CONFIRM=1 \
+    confirm_turn '写文件' 'n' "$T/c2.txt" 2>"$T/e6")
+RC=$?
+[ "$RC" -eq 0 ] && ok "confirm-n rc0" || bad "confirm-n rc=$RC ($(cat "$T/e6"))"
+[ ! -e "$PROBE_N" ] && ok "confirm-n no-file" || bad "confirm-n file-written"
+confirm_cfields "$T/c2.txt" && ok "confirm-n cframe" \
+    || bad "confirm-n cframe: $(cat "$T/c2.txt" 2>/dev/null)"
+case "$TEXTN" in
+    *DESKTOP-TOOL-DENIED*) ok "confirm-n denial-fed-back" ;;
+    *) bad "confirm-n denial-missing: $TEXTN" ;;
+esac
+[ "$(audit_count 'tool=write .*result=CONFIRM=no .*confirm=desktop-refused')" = 1 ] \
+    && ok "confirm-n audit" \
+    || bad "confirm-n audit: $(cat "$HOME/.aikernel/audit.log" 2>/dev/null)"
 
 # ---- 4) pending 会话 → BUSY(4) + stderr 含 pending -----------------------------
 DB2="$HOME/.occ/sessions-pending.db"

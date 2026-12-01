@@ -2,6 +2,7 @@
 #define _GNU_SOURCE
 #include "desktop/occ_setup.h"
 #include "occ_llm/occ_provider.h"
+#include "policy/ai_user_policy.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -287,6 +288,58 @@ static int reply_to_desktop(const struct aik_setup_reply *reply)
 	return send(0, reply, sizeof(*reply), MSG_NOSIGNAL) == sizeof(*reply) ? 0 : 1;
 }
 
+/* ---- B5 后半：模型配置审计（APPLY 尝试恰一行） ---- */
+
+enum { MODEL_AUDIT_MAX = 240 };
+
+static const char *setup_result_name(enum aik_setup_result result)
+{
+	switch (result) {
+	case AIK_SETUP_APPLIED:
+		return "applied";
+	case AIK_SETUP_STALE:
+		return "stale";
+	case AIK_SETUP_UNSAFE:
+		return "unsafe";
+	default:
+		return "write-failed";
+	}
+}
+
+/* 净化 + 截断到 cap-1 字节（C0/DEL→空格；模型名/URL 已由 plain/
+ * valid_url 校验为可打印 ASCII，逐字节截断不切多字节）。 */
+static void model_audit_copy(char *out, size_t cap, const char *src)
+{
+	size_t n = 0;
+
+	for (; src && src[n] && n + 1 < cap; n++)
+		out[n] = ((unsigned char)src[n] < 0x20 ||
+			  (unsigned char)src[n] == 0x7f) ? ' ' : src[n];
+	out[n] = '\0';
+}
+
+/* APPLY 收到且 save_model 已调用后写审计一行：
+ * tool=model_configure args=model=<名>;url=<url>;protocol=<openai|
+ * anthropic>（≤240B，绝不含 key） result=applied|stale|write-failed|
+ * unsafe confirm=desktop。此入口在 main 的 policy 初始化之前，
+ * 审计前显式 ai_policy_init（幂等）。 */
+static void model_config_audit(const struct aik_setup_request *request,
+			       enum aik_setup_result result)
+{
+	char digest[MODEL_AUDIT_MAX + 1], raw[MODEL_AUDIT_MAX * 2 + 64];
+	const char *proto = request->protocol == AIK_SETUP_ANTHROPIC ?
+		"anthropic" : "openai";
+
+	snprintf(raw, sizeof(raw), "model=%s;url=%s;protocol=%s",
+		 request->model, request->url, proto);
+	model_audit_copy(digest, sizeof(digest), raw);
+	(void)ai_policy_init(NULL);
+	(void)ai_policy_audit_ex(getuid(), ai_policy_mode_for_uid(getuid()),
+				 "model_configure", digest,
+				 setup_result_name(result), NULL, NULL,
+				 "desktop");
+}
+
 int occ_desktop_model_setup(const char *model, const char *providers)
 {
 	struct aik_setup_request request = {0}, apply = {0};
@@ -338,6 +391,9 @@ int occ_desktop_model_setup(const char *model, const char *providers)
 		    !read_request(&apply) || apply.operation != AIK_SETUP_APPLY)
 			goto cleanup;
 		reply.result = save_model(home, before, &slot);
+		/* B5 后半：APPLY 尝试恰一行审计（args 只含 name/url/
+		 * protocol，绝不落 key；结果如实映射 save_model） */
+		model_config_audit(&request, (enum aik_setup_result)reply.result);
 		if (reply.result == AIK_SETUP_APPLIED) {
 			reply.flags = AIK_SETUP_WRITABLE | AIK_SETUP_CONFIGURED | AIK_SETUP_HAS_KEY;
 			reply.protocol = request.protocol;

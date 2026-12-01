@@ -11,8 +11,9 @@
       {"mode":"read","path":"<abs>"}                    -> read 工具调用
       {"mode":"write","path":"<abs>","content":"..."}   -> write 工具调用
   - 若请求的最后一条消息是 role=tool（模型已看到工具结果），回
-    "DESKTOP-TOOL-RESULT::<工具输出前 240 字符>"——演练据此从 T 帧断言
-    工具真的执行、结果真的回灌。无 ctrl 文件=plain。
+    "DESKTOP-TOOL-RESULT::<工具输出前 240 字符>"；工具输出以 ERROR
+    开头（确认被拒/门拒）时回 "DESKTOP-TOOL-DENIED::..."——演练据此
+    断言工具真的执行/拒绝、结果真的回灌。无 ctrl 文件=plain。
 
 仅测试：本地回放固定 SSE，不触网；不读任何用户配置。
 """
@@ -95,7 +96,9 @@ class Handler(BaseHTTPRequestHandler):
             req = {}
         seen = tool_output(req)
         if seen is not None:
-            out = text_reply("DESKTOP-TOOL-RESULT::" + seen[:240])
+            tag = "DESKTOP-TOOL-DENIED::" if seen.lstrip().startswith("ERROR") \
+                else "DESKTOP-TOOL-RESULT::"
+            out = text_reply(tag + seen[:240])
         else:
             ctrl = read_ctrl()
             mode = ctrl.get("mode", "plain")

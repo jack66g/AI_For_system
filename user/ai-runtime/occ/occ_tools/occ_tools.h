@@ -176,6 +176,10 @@ struct occ_tool_ctx;			/* 前向（本块早于 ctx typedef） */
 #define OCC_W2_TIER_CONFIRMED  1	/* sudo 组：W1 only */
 #define OCC_W2_TIER_RESTRICTED 2	/* 其他用户：W1 only（安全兜底档） */
 
+/* 审计参数摘要上限（W2/W1 裁决与桌面 C 帧 digest 共用；与 policy 层
+ * args 上限 255 留余量） */
+#define W2_AUDIT_MAX 240
+
 typedef struct occ_w2_gate {
 	volatile int tier;	/* 档位（O-10：main 按 policy 初始化；
 				 * /su 成功→PRIVILEGED、/su 0→回落） */
@@ -198,6 +202,14 @@ typedef struct occ_w2_gate {
 	int ses_allow_hits;
 	char last_key[48];
 	int ses_allowable;		/* 1=可入会话放行表（缺省不可） */
+	/* B5 后半（桌面 confirm 模式）：确认面来源（审计 confirm= 与桌面
+	 * C 帧共用；NULL→"tui"=TUI/旧行为）；last_tool/last_risk/
+	 * last_digest=最近一次过确认门的调用展示字段（desktop_confirm_cb
+	 * 发 C 帧用；TUI/headless 不读，零行为变化） */
+	const char *confirm_source;
+	char last_tool[48];
+	char last_risk[8];
+	char last_digest[W2_AUDIT_MAX + 1];
 } occ_w2_gate;
 
 /* O-18：把最近一次 W2 的归一理由键入会话放行表（TUI 面板 s 应答侧
@@ -298,6 +310,11 @@ typedef struct occ_tool_ctx {
 						 * W2 判定之前硬拒（审计
 						 * DENY/readonly-entry）；
 						 * 确认通道是 B5 后半 */
+	int confirm_writes;			/* B5 后半：桌面 confirm 模式
+						 * （OCC_DESKTOP_CONFIRM=1）——
+						 * 门序 plan→read_only→W1
+						 * 确认→W2；0=旧行为（W1
+						 * 直接放行，审计零变化） */
 } occ_tool_ctx;
 
 /* ---- 执行结果 ---- */

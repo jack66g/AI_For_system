@@ -4625,7 +4625,7 @@ int occ_w2_ses_allow_add_if_allowed(struct occ_w2_gate *g)
  *   - 净化：C0/DEL 控制字符（含换行、ESC）替空格——防审计行注入；
  *   - 截断：总长 < policy 层 args 上限 255（本层先截、不切多字节字符，
  *     截断尾标「…」）。 */
-#define W2_AUDIT_MAX 240
+/* W2_AUDIT_MAX 由 occ_tools.h 提供（B5 后半：桌面 C 帧 digest 共用） */
 
 /* 审计键白名单（见上；未知工具=无键——只记工具名） */
 static const char *const *w2_audit_keys(const char *name)
@@ -4770,6 +4770,11 @@ static int w2_gate_decide(const occ_tool_ctx *c, const char *name,
 			  occ_obuf *o)
 {
 	struct occ_w2_gate *g = c->w2;
+	/* B5 后半：确认面来源参数化（NULL/空→"tui"=TUI/旧行为逐字不变；
+	 * 桌面 confirm 模式="desktop"——审计 confirm=desktop[/desktop-refused]） */
+	const char *src = (g->confirm_source && g->confirm_source[0]) ?
+		g->confirm_source : "tui";
+	char refused[64];
 
 	if (g->allow_w2) {
 		w2_audit(name, args_json, "ALLOW", "allow-w2");
@@ -4796,15 +4801,16 @@ static int w2_gate_decide(const occ_tool_ctx *c, const char *name,
 			}
 	}
 	if (g->confirm && g->confirm(g->ud, L_("W2 高危操作确认"), why ? why : "") == 1) {
-		w2_audit(name, args_json, "CONFIRM=yes", "tui");
+		w2_audit(name, args_json, "CONFIRM=yes", src);
 		return 1;
 	}
 	g->denied++;
 	/* 拒绝原因入 confirm=：有确认面=用户在面板上拒了/超时；无确认面
 	 * =headless 无人可确认（executor 同口径 CONFIRM=unattended） */
+	snprintf(refused, sizeof(refused), "%s-refused", src);
 	w2_audit(name, args_json,
 		 g->confirm ? "CONFIRM=no" : "CONFIRM=unattended",
-		 g->confirm ? "tui-refused" : "none");
+		 g->confirm ? refused : "none");
 	occ_ob_printf(o, L_("ERROR: W2 拒绝（%s：%s）——%s"), name, why ? why : "?", g->confirm ? L_("已按您的选择取消") : L_("headless 默认拒绝（occ -p 需 --allow-w2 显式开门）"));
 	return 0;
 }
@@ -5374,6 +5380,63 @@ int occ_tool_exec(const occ_tool_ctx *ctx, const char *name,
 			goto w2_done;
 		}
 	}
+	/* B5 后半（桌面 confirm 模式）：W1 写面人工确认门。门序
+	 * plan→read_only→W1→W2；仅 confirm_writes=1 生效（TUI/-p/plain
+	 * 桌面入口零行为变化）。会话放行表命中→免问（ALLOW/session）；
+	 * 否则 confirm()==1 放行（CONFIRM=yes/<src>），拒绝/无确认面→
+	 * 审计一行并拒。W1 目标在域内，不放 w2_confirmed（域外写本来就
+	 * 是 W2，走下面的 W2 门）。 */
+	if (c.confirm_writes && c.w2) {
+		const char *risk = occ_w2_classify(&c, name, args_json, wd,
+						   sizeof(wd));
+
+		if (strcmp(risk, "W1") == 0) {
+			struct occ_w2_gate *g = c.w2;
+			const char *src = (g->confirm_source &&
+					   g->confirm_source[0]) ?
+				g->confirm_source : "tui";
+			char refused[64];
+			int allowed = 0, i;
+
+			w2_reason_key(g->last_key, sizeof(g->last_key),
+				      name, wd);
+			g->ses_allowable = 1;
+			snprintf(g->last_tool, sizeof(g->last_tool), "%s",
+				 name);
+			snprintf(g->last_risk, sizeof(g->last_risk), "W1");
+			w2_audit_digest(name, args_json, g->last_digest,
+					sizeof(g->last_digest));
+			for (i = 0; i < g->ses_allow_n; i++)
+				if (!strcmp(g->ses_allow[i], g->last_key)) {
+					g->ses_allow_hits++;
+					w2_audit(name, args_json, "ALLOW",
+						 "session");
+					allowed = 1;
+					break;
+				}
+			if (!allowed && g->confirm &&
+			    g->confirm(g->ud, L_("W1 操作确认"), wd) == 1) {
+				w2_audit(name, args_json, "CONFIRM=yes", src);
+				allowed = 1;
+			}
+			if (!allowed) {
+				g->denied++;
+				snprintf(refused, sizeof(refused), "%s-refused",
+					 src);
+				w2_audit(name, args_json,
+					 g->confirm ? "CONFIRM=no" :
+					 "CONFIRM=unattended",
+					 g->confirm ? refused : "none");
+				occ_ob_printf(&o, L_("ERROR: W1 拒绝（%s：%s）——%s"),
+					      name, wd[0] ? wd : "?",
+					      g->confirm ?
+					      L_("已按您的选择取消") :
+					      L_("无人确认，默认拒绝"));
+				rc = -1;
+				goto w2_done;
+			}
+		}
+	}
 	/* O-9/O-4（UX-O §2）：W2 确认门（ctx->w2==NULL=嵌入/测试面
 	 * 零行为变化；命中→allow_w2/tier/confirm 三态裁决） */
 	if (c.w2 && strcmp(occ_w2_classify(&c, name, args_json,
@@ -5387,6 +5450,12 @@ int occ_tool_exec(const occ_tool_ctx *ctx, const char *name,
 		c.w2->ses_allowable =
 			!(strcmp(name, OCC_T_MODEL_INSTALL) == 0 ||
 			  strcmp(name, OCC_T_MODEL_REMOVE) == 0);
+		/* B5 后半：确认面展示字段（桌面 confirm 模式的 C 帧取用；
+		 * TUI/headless 不读——零行为变化） */
+		snprintf(c.w2->last_tool, sizeof(c.w2->last_tool), "%s", name);
+		snprintf(c.w2->last_risk, sizeof(c.w2->last_risk), "W2");
+		w2_audit_digest(name, args_json, c.w2->last_digest,
+				sizeof(c.w2->last_digest));
 		if (!w2_gate_decide(&c, name, wd, args_json, &o)) {
 			rc = -1;
 			goto w2_done;
