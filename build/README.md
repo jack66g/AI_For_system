@@ -92,14 +92,7 @@ python3 packaging/factory/factory_manifest.py --check-installed --root <出厂�
 
 ## 4. 与 BUILD.md / packaging/ 的分工
 
-| 位置 | 职责 |
-|---|---|
-| `BUILD.md` | 日常构建、校验、内核开发构建、出厂前置条件与双版 ISO 的正式步骤 |
-| `packaging/factory/` | `refresh.py` 按清单刷新出厂树；`factory_manifest.py` 维护一方件清单 |
-| `packaging/iso/` | `build.sh` 生成单个 ISO；`build-editions.sh` 生成控制台/桌面双版（桌面版默认前台是回环 Web 桌面，B5 起由席位进程接同一 OCC，详见工程文件树手册 §5）；`grub.cfg` 是引导模板 |
-| `packaging/initramfs/` | initramfs 构建脚本与 init |
-| `packaging/desktop/` | X11 兼容运行件的安装期 staging |
-| `build/` | 版本、发布说明、第三方锁定、出厂对账文档和本文第 3 节的只读工程工具 |
+构建职责与双版 ISO 步骤以 [BUILD.md](../BUILD.md) §5 为单一正本；本节只保留发布顺序。
 
 发布顺序仍是：`make world` → `packaging/factory/refresh.py` →
 `packaging/iso/build.sh`（单版）或 `packaging/iso/build-editions.sh`（双版）。

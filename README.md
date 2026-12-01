@@ -41,17 +41,7 @@ AIKernel 把 Linux 内核当作被管理对象：AI 通过统一能力总线、�
 
 ## 最终目录树
 
-| 目录 | 内容 |
-|---|---|
-| `kernel/` | 内核框架、Linux Agent、overlay、补丁与开发配置；`kernel/apply-overlays.sh` 按清单逐文件复制并校验。 |
-| `user/` | 用户态：`ai-runtime/`（OCC 与运行时）、`services/`（aistreamd、aipd、apic、TLS 网关、aikctl）、`sme/`、`console/`、`desktop/`、`input-method/`、`shared/`。 |
-| `factory/` | 出厂 rootfs 模板、systemd unit、静态资源和按目标路径编排的锚；不含运行时密钥。 |
-| `packaging/` | `factory/` 刷新与清单、`iso/` 双版构建、`initramfs/`、`desktop/` 组件配方。 |
-| `build/` | 版本号、发布说明、第三方锁定、出厂溯源与现役工程工具（SBOM、重编对拍、库存、组件打包）。历史打版代次已移入宿主档案。 |
-| `third_party/` | mbedTLS、SQLite、linenoise 等上游原样源码、许可证与生成文件。 |
-| `tools/` | 树宪章门、能力审计、注册表生成器、可达性探针、mock 模型。 |
-| `tests/` | `catalog.tsv` 域清单、`ai-runtime/suite/` 跨模块回归、控制台/桌面/打包域入口。 |
-| `docs/` | 架构、台账、计划与归档索引。 |
+逐目录职责与文件归属见 [工程文件树手册](docs/architecture/engineering/source-tree-handbook.md)；本文件只保留交付基线与入口。
 
 `kernel/apply-overlays.sh` 从 [overlay 清单](kernel/overlays/MANIFEST.sha256) 逐项复制与校验，
 再把框架与内核 Agent 接入干净 Linux 6.18.66 树。顶层 `MANIFEST.sha256` 由 `git ls-files`
