@@ -26,7 +26,7 @@
         每件装后断言 md5 == 后处理后的仓内件（strip 只在临时副本上做，
         不改仓内产物）。--check 为零写入核对模式；无安装器的件在
         ISO-SNAPSHOT 里逐件记 NO_RECIPE + 出厂 md5。
-内核 B6 升级 6.18.66（bzImage cc6f9f4f…；softdog.ko 同树 0bb563a6…）。"""
+内核 B6 升级 6.18.66（B1 后 bzImage 939943c4…；softdog.ko 同树 0bb563a6…）。"""
 import hashlib
 import os
 import re
@@ -55,7 +55,7 @@ CFG = os.environ.get("AIK_GRUB_CONFIG") or os.path.join(REPO, "packaging/iso/gru
 K2 = os.environ.get("AIK_KERNEL_BUILD") or os.path.join(BUILD_HOME, "linux-k2")
 KREL = "6.18.66"
 SOFTDOG_REL = "/lib/modules/%s/kernel/drivers/watchdog/softdog.ko" % KREL
-BZ_MD5 = "cc6f9f4fbddce5c300b7c7199cb334dc"
+BZ_MD5 = "939943c47c68bbc412e576ce550d3a54"
 SOFTDOG_MD5 = "0bb563a6a620dac265ebed7af575c1e6"
 VERSION_FILE = os.environ.get("AIK_VERSION_FILE") or os.path.join(REPO, "build/VERSION")
 NEW = open(VERSION_FILE, encoding="utf-8").read().strip()
@@ -121,7 +121,7 @@ print("factory tree hygiene: ok")
 
 # 0) P-33 前置门：#82 树一致性
 bz = K2 + "/arch/x86/boot/bzImage"
-assert md5(bz) == BZ_MD5, "kernel bzImage not B6 6.18.66 final (cc6f9f4f)"
+assert md5(bz) == BZ_MD5, "kernel bzImage not B6/B1 6.18.66 build (939943c4)"
 ko = K2 + "/drivers/watchdog/softdog.ko"
 assert md5(ko) == SOFTDOG_MD5, "softdog.ko drifted (expect 0bb563a6)"
 print("P33 gate: bzImage+softdog same-tree B6 6.18.66 verified")

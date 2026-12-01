@@ -1,6 +1,6 @@
 #!/bin/bash
 # W17N: build ISO（sudo 于 L1）——版本号单点=build/VERSION
-# soft 出厂。内核 B6 6.18.66（bzImage cc6f9f4f…；softdog.ko 同树 0bb563a6…）
+# soft 出厂。内核 B6/B1 6.18.66（bzImage 939943c4…；softdog.ko 同树 0bb563a6…）
 set -e
 REPO=${AIK_REPO:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)}
 BUILD_HOME=${AIK_BUILD_HOME:-$HOME}
@@ -34,8 +34,8 @@ tmd5() { tar -xOf "$TAR" "$1" | md5sum | cut -d" " -f1; }
 
 echo "== kernel =="
 md5sum "$BZ"; file "$BZ" | head -1
-[ "$(md5sum "$BZ" | cut -d" " -f1)" = "cc6f9f4fbddce5c300b7c7199cb334dc" ] \
-    || { echo "bzImage not B6 6.18.66 final"; exit 1; }
+[ "$(md5sum "$BZ" | cut -d" " -f1)" = "939943c47c68bbc412e576ce550d3a54" ] \
+    || { echo "bzImage not B6/B1 6.18.66 build"; exit 1; }
 [ "$(md5sum "$KO" | cut -d" " -f1)" = "0bb563a6a620dac265ebed7af575c1e6" ] \
     || { echo "softdog.ko not same-tree 6.18.66 build"; exit 1; }
 grep -q "$VERSION" "$CFG" || { echo "grub cfg not at $VERSION"; exit 1; }
