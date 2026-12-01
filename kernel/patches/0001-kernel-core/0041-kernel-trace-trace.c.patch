@@ -1,0 +1,27 @@
+--- a/kernel/trace/trace.c
++++ b/kernel/trace/trace.c
+@@ -45,6 +45,10 @@
+ #include <linux/fs.h>
+ #include <linux/trace.h>
+ #include <linux/sched/clock.h>
++
++#ifdef CONFIG_AIKERNEL_BPF
++#include "../../AIKernel/subsys/bpf/ai_bpf.h"
++#endif
+ #include <linux/sched/rt.h>
+ #include <linux/fsnotify.h>
+ #include <linux/irq_work.h>
+@@ -4771,6 +4775,13 @@
+ 		event_file_get(file);
+ 	}
+ 
++#ifdef CONFIG_AIKERNEL_BPF
++	/* trace_event_open 遥测：事件名/id/读写模式全量（enable/filter/trigger 等） */
++	ai_telemetry_trace_event_open(file->event_call->event.type,
++				      filp->f_mode,
++				      trace_event_name(file->event_call));
++#endif
++
+ 	filp->private_data = inode->i_private;
+ 
+ 	return 0;

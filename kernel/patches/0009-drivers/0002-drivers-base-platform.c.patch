@@ -1,0 +1,30 @@
+--- a/drivers/base/platform.c
++++ b/drivers/base/platform.c
+@@ -21,6 +21,9 @@
+ #include <linux/memblock.h>
+ #include <linux/err.h>
+ #include <linux/slab.h>
++#ifdef CONFIG_AIKERNEL_TELEMETRY
++#include "../../AIKernel/core/ai_telemetry.h"
++#endif
+ #include <linux/pm_runtime.h>
+ #include <linux/pm_domain.h>
+ #include <linux/idr.h>
+@@ -716,6 +719,17 @@
+ 	if (ret)
+ 		goto failed;
+ 
++#ifdef CONFIG_AIKERNEL_TELEMETRY
++	/* AIKernel 第16类：platform 设备注册事件（零脱敏，默认采样率 1/16） */
++	{
++		u32 nres = 0;
++
++		if (pdev->num_resources)
++			nres = (u32)pdev->num_resources;
++		ai_telemetry_platform_evt(dev_name(dev), pdev->id, nres);
++	}
++#endif
++
+ 	return 0;
+ 
+  failed:

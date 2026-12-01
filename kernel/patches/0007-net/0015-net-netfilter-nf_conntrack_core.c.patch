@@ -1,11 +1,32 @@
 --- a/net/netfilter/nf_conntrack_core.c
 +++ b/net/netfilter/nf_conntrack_core.c
-@@ -52,7 +52,7 @@
+@@ -51,6 +51,9 @@
+ #include <net/netfilter/nf_nat_helper.h>
  #include <net/netns/hash.h>
  #include <net/ip.h>
- #ifdef CONFIG_AIKERNEL_NET
--#include "../../AIKernel/net/ai_net.h"
++#ifdef CONFIG_AIKERNEL_NET
 +#include "../../AIKernel/subsys/net/ai_net.h"
- #endif
++#endif
  
  #include "nf_internals.h"
+ 
+@@ -608,6 +611,9 @@
+ 
+ 	if (ct->master)
+ 		nf_ct_put(ct->master);
++#ifdef CONFIG_AIKERNEL_NET
++	ai_telemetry_nf_conntrack_destroy(ct);
++#endif
+ 
+ 	nf_conntrack_free(ct);
+ }
+@@ -1695,6 +1701,9 @@
+ 	 * this is inserted in any list.
+ 	 */
+ 	refcount_set(&ct->ct_general.use, 0);
++#ifdef CONFIG_AIKERNEL_NET
++	ai_telemetry_nf_conntrack_new(ct);
++#endif
+ 	return ct;
+ out:
+ 	atomic_dec(&cnet->count);

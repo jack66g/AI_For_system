@@ -1,0 +1,69 @@
+--- a/mm/memory.c
++++ b/mm/memory.c
+@@ -77,6 +77,11 @@
+ #include <linux/vmalloc.h>
+ #include <linux/sched/sysctl.h>
+ 
++#ifdef CONFIG_AIKERNEL_MM
++#include "../../AIKernel/subsys/mm/ai_mm.h"
++#endif
++#include <linux/timekeeping.h>
++
+ #include <trace/events/kmem.h>
+ 
+ #include <asm/io.h>
+@@ -5200,6 +5205,15 @@
+ 	int nr_pages = 1;
+ 	pte_t entry;
+ 
++#ifdef CONFIG_AIKERNEL_MM
++	{
++		u8 access = (vmf->flags & FAULT_FLAG_WRITE) ? 2 :
++			    (vmf->flags & FAULT_FLAG_INSTRUCTION) ? 3 : 1;
++
++		ai_mm_emit_page_fault(1, access, 0, vmf->address);
++	}
++#endif
++
+ 	/* File mapping without ->vm_ops ? */
+ 	if (vma->vm_flags & VM_SHARED)
+ 		return VM_FAULT_SIGBUS;
+@@ -5919,6 +5933,16 @@
+ 		pte_free(vm_mm, vmf->prealloc_pte);
+ 		vmf->prealloc_pte = NULL;
+ 	}
++
++#ifdef CONFIG_AIKERNEL_MM
++	{
++		u8 access = (vmf->flags & FAULT_FLAG_WRITE) ? 2 :
++			    (vmf->flags & FAULT_FLAG_INSTRUCTION) ? 3 : 1;
++
++		ai_mm_emit_page_fault(2, access,
++				      !!(ret & VM_FAULT_MAJOR), vmf->address);
++	}
++#endif
+ 	return ret;
+ }
+ 
+@@ -6536,6 +6560,9 @@
+ 	struct mm_struct *mm = vma->vm_mm;
+ 	vm_fault_t ret;
+ 	bool is_droppable;
++#ifdef CONFIG_AIKERNEL_MM
++	u64 ai_fault_start = ktime_get_ns();
++#endif
+ 
+ 	__set_current_state(TASK_RUNNING);
+ 
+@@ -6596,6 +6623,11 @@
+ out:
+ 	mm_account_fault(mm, regs, address, flags, ret);
+ 
++#ifdef CONFIG_AIKERNEL_MM
++	ai_mm_emit_page_fault_latency(ktime_get_ns() - ai_fault_start,
++				      !(ret & VM_FAULT_ERROR));
++#endif
++
+ 	return ret;
+ }
+ EXPORT_SYMBOL_GPL(handle_mm_fault);

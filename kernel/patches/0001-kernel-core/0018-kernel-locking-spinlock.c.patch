@@ -1,0 +1,72 @@
+--- a/kernel/locking/spinlock.c
++++ b/kernel/locking/spinlock.c
+@@ -22,6 +22,10 @@
+ #include <linux/debug_locks.h>
+ #include <linux/export.h>
+ 
++#ifdef CONFIG_AIKERNEL_LOCK
++#include "../../AIKernel/subsys/lock/ai_lock.h"
++#endif
++
+ #ifdef CONFIG_MMIOWB
+ #ifndef arch_mmiowb_state
+ DEFINE_PER_CPU(struct mmiowb_state, __mmiowb_state);
+@@ -151,7 +155,13 @@
+ #ifndef CONFIG_INLINE_SPIN_LOCK
+ noinline void __lockfunc _raw_spin_lock(raw_spinlock_t *lock)
+ {
++#ifdef CONFIG_AIKERNEL_LOCK
++	ai_lock_spin_hook(lock);
++	__raw_spin_lock(lock);
++	ai_lock_spin_hook_done(lock);
++#else
+ 	__raw_spin_lock(lock);
++#endif
+ }
+ EXPORT_SYMBOL(_raw_spin_lock);
+ #endif
+@@ -159,7 +169,16 @@
+ #ifndef CONFIG_INLINE_SPIN_LOCK_IRQSAVE
+ noinline unsigned long __lockfunc _raw_spin_lock_irqsave(raw_spinlock_t *lock)
+ {
++#ifdef CONFIG_AIKERNEL_LOCK
++	unsigned long flags;
++
++	ai_lock_spin_hook(lock);
++	flags = __raw_spin_lock_irqsave(lock);
++	ai_lock_spin_hook_done(lock);
++	return flags;
++#else
+ 	return __raw_spin_lock_irqsave(lock);
++#endif
+ }
+ EXPORT_SYMBOL(_raw_spin_lock_irqsave);
+ #endif
+@@ -167,7 +186,13 @@
+ #ifndef CONFIG_INLINE_SPIN_LOCK_IRQ
+ noinline void __lockfunc _raw_spin_lock_irq(raw_spinlock_t *lock)
+ {
++#ifdef CONFIG_AIKERNEL_LOCK
++	ai_lock_spin_hook(lock);
++	__raw_spin_lock_irq(lock);
++	ai_lock_spin_hook_done(lock);
++#else
+ 	__raw_spin_lock_irq(lock);
++#endif
+ }
+ EXPORT_SYMBOL(_raw_spin_lock_irq);
+ #endif
+@@ -175,7 +200,13 @@
+ #ifndef CONFIG_INLINE_SPIN_LOCK_BH
+ noinline void __lockfunc _raw_spin_lock_bh(raw_spinlock_t *lock)
+ {
++#ifdef CONFIG_AIKERNEL_LOCK
++	ai_lock_spin_hook(lock);
+ 	__raw_spin_lock_bh(lock);
++	ai_lock_spin_hook_done(lock);
++#else
++	__raw_spin_lock_bh(lock);
++#endif
+ }
+ EXPORT_SYMBOL(_raw_spin_lock_bh);
+ #endif

@@ -1,0 +1,36 @@
+--- a/mm/kfence/report.c
++++ b/mm/kfence/report.c
+@@ -23,6 +23,9 @@
+ #include <asm/kfence.h>
+ 
+ #include "kfence.h"
++#ifdef CONFIG_AIKERNEL_MM
++#include "../../AIKernel/subsys/mm/ai_mm.h"
++#endif
+ 
+ /* May be overridden by <asm/kfence.h>. */
+ #ifndef ARCH_FUNC_PREFIX
+@@ -196,6 +199,23 @@
+ 	int num_stack_entries;
+ 	int skipnr = 0;
+ 
++#ifdef CONFIG_AIKERNEL_MM
++	{
++		static const char * const ai_kfence_types[] = {
++			[KFENCE_ERROR_OOB]	= "out-of-bounds",
++			[KFENCE_ERROR_UAF]	= "use-after-free",
++			[KFENCE_ERROR_CORRUPTION] = "memory-corruption",
++			[KFENCE_ERROR_INVALID]	= "invalid-access",
++			[KFENCE_ERROR_INVALID_FREE] = "invalid-free",
++		};
++		const char *bt = (type < ARRAY_SIZE(ai_kfence_types) &&
++				  ai_kfence_types[type]) ?
++				  ai_kfence_types[type] : "unknown";
++
++		ai_mm_emit_kfence_report(address, is_write, bt);
++	}
++#endif
++
+ 	if (regs) {
+ 		num_stack_entries = stack_trace_save_regs(regs, stack_entries, KFENCE_STACK_DEPTH, 0);
+ 	} else {

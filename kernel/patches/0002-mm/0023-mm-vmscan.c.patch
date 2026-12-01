@@ -1,0 +1,154 @@
+--- a/mm/vmscan.c
++++ b/mm/vmscan.c
+@@ -58,6 +58,12 @@
+ #include <linux/random.h>
+ #include <linux/mmu_notifier.h>
+ #include <linux/parser.h>
++#include <linux/timekeeping.h>
++
++#ifdef CONFIG_AIKERNEL_MM
++#include "../../AIKernel/subsys/mm/ai_mm.h"
++#include "../../AIKernel/core/ai_decision.h"
++#endif
+ 
+ #include <asm/tlbflush.h>
+ #include <asm/div64.h>
+@@ -208,6 +214,29 @@
+ 	return mem_cgroup_swappiness(memcg);
+ }
+ 
++#ifdef CONFIG_AIKERNEL_RUNTIME
++#include "../AIKernel/subsys/mm/ai_mm.h"
++/*
++ * AI 决策可控制参数表（Prompt 13）访问器：
++ * ai_control 域 "mm.swappiness" 的 apply/restore 经本接口读写 vm_swappiness。
++ * 66 的 sc_swappiness() 仅用于 proactive reclaim，全局旋钮语义不变。
++ * CONFIG_AIKERNEL_RUNTIME=n 时本段整体剔除（预处理产物与基线一致）。
++ * 声明见 ../AIKernel/mm/ai_mm.h。
++ */
++int ai_vmscan_swappiness_get(void)
++{
++	return READ_ONCE(vm_swappiness);
++}
++EXPORT_SYMBOL_GPL(ai_vmscan_swappiness_get);
++
++int ai_vmscan_swappiness_set(int val)
++{
++	WRITE_ONCE(vm_swappiness, clamp(val, 0, MAX_SWAPPINESS));
++	return 0;
++}
++EXPORT_SYMBOL_GPL(ai_vmscan_swappiness_set);
++#endif /* CONFIG_AIKERNEL_RUNTIME */
++
+ #ifdef CONFIG_MEMCG
+ 
+ /* Returns true for reclaim through cgroup limits or cgroup interfaces. */
+@@ -1562,6 +1591,19 @@
+ 
+ 		folio_unlock(folio);
+ free_it:
++#ifdef CONFIG_AIKERNEL_MM
++		/*
++		 * BUG1 修复（kswapd shrink_folio_list NULL deref）：6.18 的
++		 * 全局 swap_space（mm/swap_state.c）host 字段恒为 NULL（静态
++		 * 初始化只设 a_ops），上游无人访问 swap_space->host。匿名页
++		 * swapcache 回收时 folio_mapping() 返回 &swap_space（非 NULL），
++		 * 旧代码 mapping->host->i_ino 即 NULL 解引用。swapcache 页无
++		 * inode 语义，跳过上报；pagecache 页 host 恒非 NULL，上报不变。
++		 */
++		if (mapping && mapping->host)
++			ai_mm_emit_page_cache_evict(mapping->host->i_ino,
++						    folio->index);
++#endif
+ 		/*
+ 		 * Folio may get swapped out as a whole, need to account
+ 		 * all pages in it.
+@@ -5808,13 +5850,44 @@
+ 	unsigned long nr_to_reclaim = sc->nr_to_reclaim;
+ 	bool proportional_reclaim;
+ 	struct blk_plug plug;
++#ifdef CONFIG_AIKERNEL_MM
++	u8 ai_mode;
++#endif
+ 
+ 	if (lru_gen_enabled() && !root_reclaim(sc)) {
+ 		lru_gen_shrink_lruvec(lruvec, sc);
+ 		return;
+ 	}
+ 
++#ifdef CONFIG_AIKERNEL_MM
++	ai_mode = current_is_kswapd() ? 0 : (cgroup_reclaim(sc) ? 2 : 1);
++#endif
++
++#ifdef CONFIG_AIKERNEL_MM
++	/*
++	 * AI 决策注入（W3 挂点5 回收扫描优先级提示）：按当前任务分类槽给
++	 * 本轮扫描优先级 ±1 档（钳 AI_DEC_RECLAIM_PRIO_MAX=1，每档约 10%
++	 * 扫描量；交互式直接回收 → 轻扫保延迟，批处理 → 重扫快腾存）。
++	 * 仅影响本轮 get_scan_count 的扫描目标计算，sc->priority 即刻还原
++	 * （下游与 kswapd 自身节奏不受影响）。三层开关默认关 = 逐位原生。
++	 */
++	{
++		struct ai_hook_ctx hctx = { .pid = task_pid_nr(current) };
++		s32 prio_bias = ai_decision_query(AI_HOOK_MM_RECLAIM, &hctx);
++		int saved_prio = sc->priority;
++
++		if (prio_bias) {
++			sc->priority = clamp(saved_prio + (int)prio_bias,
++					     1, DEF_PRIORITY);
++			ai_decision_note_effect(AI_HOOK_MM_RECLAIM,
++						saved_prio, sc->priority);
++		}
++		get_scan_count(lruvec, sc, nr);
++		sc->priority = saved_prio;
++	}
++#else
+ 	get_scan_count(lruvec, sc, nr);
++#endif
+ 
+ 	/* Record the original scan target for proportional adjustments later */
+ 	memcpy(targets, nr, sizeof(nr));
+@@ -5914,6 +5987,15 @@
+ 	    inactive_is_low(lruvec, LRU_INACTIVE_ANON))
+ 		shrink_active_list(SWAP_CLUSTER_MAX, lruvec,
+ 				   sc, LRU_ACTIVE_ANON);
++
++#ifdef CONFIG_AIKERNEL_MM
++	ai_mm_emit_shrink_lru(lruvec_pgdat(lruvec)->node_id,
++			      targets[LRU_INACTIVE_ANON] + targets[LRU_ACTIVE_ANON] -
++			      nr[LRU_INACTIVE_ANON] - nr[LRU_ACTIVE_ANON],
++			      targets[LRU_INACTIVE_FILE] + targets[LRU_ACTIVE_FILE] -
++			      nr[LRU_INACTIVE_FILE] - nr[LRU_ACTIVE_FILE],
++			      nr_reclaimed, (u8)sc->priority, ai_mode);
++#endif
+ }
+ 
+ /* Use reclaim/compaction for costly allocs or under memory pressure */
+@@ -6639,7 +6721,17 @@
+ 	set_task_reclaim_state(current, &sc.reclaim_state);
+ 	trace_mm_vmscan_direct_reclaim_begin(order, sc.gfp_mask);
+ 
++#ifdef CONFIG_AIKERNEL_MM
++	{
++		u64 ai_t0 = ktime_get_ns();
++
++		nr_reclaimed = do_try_to_free_pages(zonelist, &sc);
++		ai_mm_emit_direct_reclaim((u8)order, sc.gfp_mask,
++					  ktime_get_ns() - ai_t0);
++	}
++#else
+ 	nr_reclaimed = do_try_to_free_pages(zonelist, &sc);
++#endif
+ 
+ 	trace_mm_vmscan_direct_reclaim_end(nr_reclaimed);
+ 	set_task_reclaim_state(current, NULL);
+@@ -7441,6 +7533,9 @@
+ 
+ 	trace_mm_vmscan_wakeup_kswapd(pgdat->node_id, highest_zoneidx, order,
+ 				      gfp_flags);
++#ifdef CONFIG_AIKERNEL_MM
++	ai_mm_emit_kswapd_wake(pgdat->node_id, (u8)order, (u32)gfp_flags);
++#endif
+ 	wake_up_interruptible(&pgdat->kswapd_wait);
+ }
+ 

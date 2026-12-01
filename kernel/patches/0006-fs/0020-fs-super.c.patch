@@ -1,0 +1,27 @@
+--- a/fs/super.c
++++ b/fs/super.c
+@@ -37,6 +37,11 @@
+ #include <linux/user_namespace.h>
+ #include <linux/fs_context.h>
+ #include <uapi/linux/mount.h>
++
++#ifdef CONFIG_AIKERNEL_VFS
++#include "../AIKernel/subsys/vfs/ai_vfs.h"
++#endif
++
+ #include "internal.h"
+ 
+ static int thaw_super_locked(struct super_block *sb, enum freeze_holder who,
+@@ -1113,6 +1118,12 @@
+ 	if (sb->s_bdev && !sb_rdonly(sb)) {
+ 		struct fs_context *fc;
+ 
++#ifdef CONFIG_AIKERNEL_VFS
++		/* 通用 fs 错误收敛点：文件系统报错触发紧急只读重挂载 */
++		ai_telemetry_fs_error(sb, AI_VFS_FS_ERR_EMERGENCY_REMOUNT,
++				      0, 0);
++#endif
++
+ 		fc = fs_context_for_reconfigure(sb->s_root,
+ 					SB_RDONLY | SB_FORCE, SB_RDONLY);
+ 		if (!IS_ERR(fc)) {

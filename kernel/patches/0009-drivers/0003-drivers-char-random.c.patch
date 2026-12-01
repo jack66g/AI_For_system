@@ -1,0 +1,63 @@
+--- a/drivers/char/random.c
++++ b/drivers/char/random.c
+@@ -25,6 +25,10 @@
+ 
+ #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
+ 
++#ifdef CONFIG_AIKERNEL_IO
++#include "../../AIKernel/subsys/io/ai_char.h"
++#endif
++
+ #include <linux/utsname.h>
+ #include <linux/module.h>
+ #include <linux/kernel.h>
+@@ -653,6 +657,11 @@
+ 
+ 	spin_lock_irqsave(&input_pool.lock, flags);
+ 	_mix_pool_bytes(buf, len);
++#ifdef CONFIG_AIKERNEL_IO
++	/* AI 遥测：熵源质量采样（第3类 3.6 entropy 子事件；
++	 * 自旋锁内调用 —— emit 无锁无分配） */
++	ai_io_emit_entropy("random", len, input_pool.init_bits);
++#endif
+ 	spin_unlock_irqrestore(&input_pool.lock, flags);
+ }
+ 
+@@ -1447,7 +1456,16 @@
+ 
+ static ssize_t random_write_iter(struct kiocb *kiocb, struct iov_iter *iter)
+ {
+-	return write_pool_user(iter);
++	ssize_t ret = write_pool_user(iter);
++
++#ifdef CONFIG_AIKERNEL_IO
++	/* AI 遥测：字符设备写入（第3类 3.6 char_dev_write；
++	 * /dev/random 系 = 熵注入路径） */
++	if (ret > 0)
++		ai_io_emit_char_write(kiocb->ki_filp->f_path.dentry->d_name.name,
++				      (u32)ret);
++#endif
++	return ret;
+ }
+ 
+ static ssize_t urandom_read_iter(struct kiocb *kiocb, struct iov_iter *iter)
+@@ -1486,7 +1504,18 @@
+ 	ret = wait_for_random_bytes();
+ 	if (ret != 0)
+ 		return ret;
+-	return get_random_bytes_user(iter);
++	{
++		ssize_t n = get_random_bytes_user(iter);
++
++#ifdef CONFIG_AIKERNEL_IO
++		/* AI 遥测：字符设备读取（第3类 3.6 char_dev_read） */
++		if (n > 0)
++			ai_io_emit_char_read(
++				kiocb->ki_filp->f_path.dentry->d_name.name,
++				(u32)n);
++#endif
++		return n;
++	}
+ }
+ 
+ static long random_ioctl(struct file *f, unsigned int cmd, unsigned long arg)

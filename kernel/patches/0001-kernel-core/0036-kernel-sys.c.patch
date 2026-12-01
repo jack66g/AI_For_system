@@ -1,0 +1,35 @@
+--- a/kernel/sys.c
++++ b/kernel/sys.c
+@@ -3037,3 +3037,32 @@
+ 	return 0;
+ }
+ #endif /* CONFIG_COMPAT */
++
++
++/* ==================================================================
++ * AIKernel 门控访问器：跨进程 rlimit 软限设置（proc.rlimit 参数）
++ * 语义同 prlimit64：仅改 rlim_cur、保留 rlim_max（不提升硬限，故无
++ * CAP_SYS_RESOURCE 要求；cur > max 时 do_prlimit 返回 -EINVAL）。
++ * 特权边界由 AIKernel 策略安全层（W2 闸门 + ai_policy_safety）约束。
++ * ================================================================== */
++#ifdef CONFIG_AIKERNEL_RUNTIME
++#include <linux/ai_accessors.h>
++
++int ai_sys_prlimit_set(struct task_struct *tsk, unsigned int resource,
++		       unsigned long cur)
++{
++	struct rlimit old, new_rlim;
++	int rc;
++
++	if (!tsk || resource >= RLIM_NLIMITS)
++		return -EINVAL;
++
++	rc = do_prlimit(tsk, resource, NULL, &old);
++	if (rc)
++		return rc;
++
++	new_rlim.rlim_cur = cur;
++	new_rlim.rlim_max = old.rlim_max;
++	return do_prlimit(tsk, resource, &new_rlim, NULL);
++}
++#endif /* CONFIG_AIKERNEL_RUNTIME */

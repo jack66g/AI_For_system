@@ -1,0 +1,13 @@
+--- a/kernel/futex/futex.h
++++ b/kernel/futex/futex.h
+@@ -214,6 +214,10 @@
+ #ifdef CONFIG_PREEMPT_RT
+ 	struct rcuwait requeue_wait;
+ #endif
++#ifdef CONFIG_AIKERNEL_RUNTIME
++	u64 ai_wait_start;		/* futex 等待开始时刻（B 轨 6.7） */
++	u32 ai_val;			/* futex 期望值（B 轨 6.7） */
++#endif
+ } __randomize_layout;
+ 
+ extern const struct futex_q futex_q_init;

@@ -1,0 +1,169 @@
+--- a/kernel/sched/core.c
++++ b/kernel/sched/core.c
+@@ -91,6 +91,10 @@
+ #include "sched.h"
+ #include "stats.h"
+ 
++#ifdef CONFIG_AIKERNEL_SCHED
++#include "../../AIKernel/subsys/sched/ai_sched.h"
++#endif
++
+ #include "autogroup.h"
+ #include "pelt.h"
+ #include "smp.h"
+@@ -2117,6 +2121,28 @@
+ 
+ 	if (sched_core_enabled(rq))
+ 		sched_core_enqueue(rq, p);
++#ifdef CONFIG_AIKERNEL_SCHED
++	{
++		struct ai_sched_latency_payload lt;
++
++		lt.type = AI_SCHED_LATENCY;
++		lt.pid = task_pid_nr(p);
++#ifdef CONFIG_SCHED_INFO
++		lt.run_delay_ns = p->sched_info.run_delay;
++#else
++		lt.run_delay_ns = 0;
++#endif
++#ifdef CONFIG_SCHEDSTATS
++		lt.wait_delay_ns = p->stats.wait_sum;
++#else
++		lt.wait_delay_ns = 0;
++#endif
++		lt.block_reason = 0;
++		lt.wchan = 0;
++		strscpy(lt.comm, p->comm, TASK_COMM_LEN);
++		ai_telemetry_sched_latency(AI_SEV_DEBUG, &lt, sizeof(lt));
++	}
++#endif
+ }
+ 
+ /*
+@@ -2140,6 +2166,21 @@
+ 	 * and mark the task ->sched_delayed.
+ 	 */
+ 	uclamp_rq_dec(rq, p);
++#ifdef CONFIG_AIKERNEL_SCHED
++	if (flags & DEQUEUE_SLEEP) {
++		struct ai_sched_latency_payload bl;
++
++		bl.type = AI_SCHED_BLOCK;
++		bl.pid = task_pid_nr(p);
++		bl.run_delay_ns = 0;
++		bl.wait_delay_ns = 0;
++		bl.block_reason = (u32)READ_ONCE(p->__state);
++		/* wchan 需 pi_lock + 阻塞态才可安全解析，本步存 0（后续步骤补符号） */
++		bl.wchan = 0;
++		strscpy(bl.comm, p->comm, TASK_COMM_LEN);
++		ai_telemetry_sched_latency(AI_SEV_NORMAL, &bl, sizeof(bl));
++	}
++#endif
+ 	return p->sched_class->dequeue_task(rq, p, flags);
+ }
+ 
+@@ -2526,6 +2567,9 @@
+ 	struct rq *rq = this_rq();
+ 	bool complete = false;
+ 	struct rq_flags rf;
++#ifdef CONFIG_AIKERNEL_SCHED
++	int orig_cpu = task_cpu(p);
++#endif
+ 
+ 	/*
+ 	 * The original target CPU might have gone down and we might
+@@ -2568,6 +2612,19 @@
+ 		if (task_on_rq_queued(p)) {
+ 			update_rq_clock(rq);
+ 			rq = __migrate_task(rq, &rf, p, arg->dest_cpu);
++#ifdef CONFIG_AIKERNEL_SCHED
++			if (task_cpu(p) == arg->dest_cpu) {
++				struct ai_sched_migrate_payload mg;
++
++				mg.type = AI_SCHED_CTX_MIGRATE;
++				mg.pid = task_pid_nr(p);
++				mg.orig_cpu = orig_cpu;
++				mg.dest_cpu = arg->dest_cpu;
++				strscpy(mg.comm, p->comm, TASK_COMM_LEN);
++				ai_telemetry_sched_migrate(AI_SEV_NORMAL,
++							   &mg, sizeof(mg));
++			}
++#endif
+ 		} else {
+ 			p->wake_cpu = arg->dest_cpu;
+ 		}
+@@ -4289,6 +4346,19 @@
+ out:
+ 	if (success)
+ 		ttwu_stat(p, task_cpu(p), wake_flags);
++#ifdef CONFIG_AIKERNEL_SCHED
++	{
++		struct ai_sched_wakeup_payload wk;
++
++		wk.type = AI_SCHED_CTX_WAKEUP;
++		wk.pid = task_pid_nr(p);
++		wk.prio = p->prio;
++		wk.target_cpu = task_cpu(p);
++		wk.success = (u8)success;
++		strscpy(wk.comm, p->comm, TASK_COMM_LEN);
++		ai_telemetry_sched_wakeup(AI_SEV_NORMAL, &wk, sizeof(wk));
++	}
++#endif
+ 
+ 	return success;
+ }
+@@ -4842,6 +4912,18 @@
+ 		rq_repin_lock(rq, &rf);
+ 	}
+ 	task_rq_unlock(rq, p, &rf);
++#ifdef CONFIG_AIKERNEL_SCHED
++	{
++		struct ai_sched_wakeup_new_payload wn;
++
++		wn.type = AI_SCHED_CTX_WAKEUP_NEW;
++		wn.pid = task_pid_nr(p);
++		wn.prio = p->prio;
++		wn.target_cpu = task_cpu(p);
++		strscpy(wn.comm, p->comm, TASK_COMM_LEN);
++		ai_telemetry_sched_wakeup_new(AI_SEV_NORMAL, &wn, sizeof(wn));
++	}
++#endif
+ }
+ 
+ #ifdef CONFIG_PREEMPT_NOTIFIERS
+@@ -6918,8 +7000,35 @@
+ 
+ 		trace_sched_switch(preempt, prev, next, prev_state);
+ 
++#ifdef CONFIG_AIKERNEL_SCHED
++		/* AIKernel K2a (K1c-F1 fix, rev2): build the whole payload BEFORE
++		 * context_switch(). After switch_to() returns, this code executes
++		 * in the resumed task's stale frame: `prev` is rebound to `last`
++		 * (the task just switched away from), while `next`, `cpu` and
++		 * `prev_state` are that frame's own stale locals -- `next` may
++		 * point at a task_struct long since RCU-freed (KASAN
++		 * slab-use-after-free; rev1 kept the next_* reads after the
++		 * switch and still tripped on #63). Fill every prev/next field
++		 * here where both tasks are pinned; only the ring emit stays
++		 * after the switch, as before. */
++		struct ai_sched_switch_payload ai_sw;
++
++		ai_sw.type = AI_SCHED_CTX_SWITCH;
++		ai_sw.prev_pid = task_pid_nr(prev);
++		ai_sw.next_pid = task_pid_nr(next);
++		ai_sw.prev_prio = prev->prio;
++		ai_sw.next_prio = next->prio;
++		ai_sw.prev_state = (u32)prev_state;
++		ai_sw.cpu = cpu;
++		strscpy(ai_sw.prev_comm, prev->comm, TASK_COMM_LEN);
++		strscpy(ai_sw.next_comm, next->comm, TASK_COMM_LEN);
++#endif
++
+ 		/* Also unlocks the rq: */
+ 		rq = context_switch(rq, prev, next, &rf);
++#ifdef CONFIG_AIKERNEL_SCHED
++		ai_telemetry_sched_switch(AI_SEV_NORMAL, &ai_sw, sizeof(ai_sw));
++#endif
+ 	} else {
+ 		rq_unpin_lock(rq, &rf);
+ 		__balance_callbacks(rq);

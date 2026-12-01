@@ -1,37 +1,49 @@
 --- a/block/blk-merge.c
 +++ b/block/blk-merge.c
-@@ -18,7 +18,7 @@
+@@ -17,6 +17,10 @@
+ #include "blk-rq-qos.h"
  #include "blk-throttle.h"
  
- #ifdef CONFIG_AIKERNEL_IO
--#include "../../AIKernel/io/ai_block.h"
++#ifdef CONFIG_AIKERNEL_IO
 +#include "../../AIKernel/subsys/io/ai_block.h"
- #endif
- 
++#endif
++
  static inline void bio_get_first_bvec(struct bio *bio, struct bio_vec *bv)
-@@ -573,12 +573,6 @@
+ {
+ 	*bv = mp_bvec_iter_bvec(bio->bi_io_vec, bio->bi_iter);
+@@ -578,7 +582,16 @@
  		return 0;
  	}
  
--#ifdef CONFIG_AIKERNEL_IO
--	/* AI 决策：合并预测（空实现返回 true 放行内核判断；false 阻止合并） */
--	if (!ai_io_merge_hook(req, bio, 1))
--		return 0;
--#endif
--
- 	{
- 		int ret = ll_new_hw_segment(req, bio, nr_segs);
+-	return ll_new_hw_segment(req, bio, nr_segs);
++	{
++		int ret = ll_new_hw_segment(req, bio, nr_segs);
++
++#ifdef CONFIG_AIKERNEL_IO
++		/* AI 遥测：BIO 合并（第3类 3.1 bio_merge，后向） */
++		if (ret)
++			ai_io_emit_bio_merge(req, bio, 1);
++#endif
++		return ret;
++	}
+ }
  
-@@ -607,12 +601,6 @@
+ static int ll_front_merge_fn(struct request *req, struct bio *bio,
+@@ -597,7 +610,16 @@
  		return 0;
  	}
  
--#ifdef CONFIG_AIKERNEL_IO
--	/* AI 决策：合并预测（空实现返回 true 放行内核判断；false 阻止合并） */
--	if (!ai_io_merge_hook(req, bio, 0))
--		return 0;
--#endif
--
- 	{
- 		int ret = ll_new_hw_segment(req, bio, nr_segs);
+-	return ll_new_hw_segment(req, bio, nr_segs);
++	{
++		int ret = ll_new_hw_segment(req, bio, nr_segs);
++
++#ifdef CONFIG_AIKERNEL_IO
++		/* AI 遥测：BIO 合并（第3类 3.1 bio_merge，前向） */
++		if (ret)
++			ai_io_emit_bio_merge(req, bio, 0);
++#endif
++		return ret;
++	}
+ }
  
+ static bool req_attempt_discard_merge(struct request_queue *q, struct request *req,

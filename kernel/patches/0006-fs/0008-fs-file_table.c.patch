@@ -1,11 +1,28 @@
 --- a/fs/file_table.c
 +++ b/fs/file_table.c
-@@ -31,7 +31,7 @@
+@@ -30,6 +30,10 @@
+ 
  #include <linux/atomic.h>
  
- #ifdef CONFIG_AIKERNEL_VFS
--#include "../AIKernel/vfs/ai_vfs.h"
++#ifdef CONFIG_AIKERNEL_VFS
 +#include "../AIKernel/subsys/vfs/ai_vfs.h"
- #endif
- 
++#endif
++
  #include "internal.h"
+ 
+ /* sysctl tunables... */
+@@ -488,6 +492,14 @@
+ 
+ 	might_sleep();
+ 
++#ifdef CONFIG_AIKERNEL_VFS
++	/*
++	 * vfs_close 全量路径事件：d_path 需在 dput/mntput 前（f_path 仍有效）；
++	 * bytes_read/written 来自 per-file 累计表（vfs_read/write 全量累计）。
++	 */
++	ai_telemetry_vfs_close(file);
++#endif
++
+ 	fsnotify_close(file);
+ 	/*
+ 	 * The function eventpoll_release() should be the first called

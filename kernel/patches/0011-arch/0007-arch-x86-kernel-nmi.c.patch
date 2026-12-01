@@ -1,0 +1,30 @@
+--- a/arch/x86/kernel/nmi.c
++++ b/arch/x86/kernel/nmi.c
+@@ -36,6 +36,9 @@
+ #include <asm/microcode.h>
+ #include <asm/sev.h>
+ #include <asm/fred.h>
++#ifdef CONFIG_AIKERNEL_TELEMETRY
++#include "../../AIKernel/core/ai_telemetry.h"
++#endif
+ 
+ #define CREATE_TRACE_POINTS
+ #include <trace/events/nmi.h>
+@@ -350,6 +353,17 @@
+ 	pr_emerg_ratelimited("Uhhuh. NMI received for unknown reason %02x on CPU %d.\n",
+ 			     reason, smp_processor_id());
+ 
++#ifdef CONFIG_AIKERNEL_TELEMETRY
++	/* AIKernel 第16类：unknown NMI 全量入遥测（硬件级事件，零脱敏） */
++	{
++		char msg[48];
++
++		snprintf(msg, sizeof(msg), "unknown NMI reason=0x%02x cpu=%d",
++			 reason, smp_processor_id());
++		ai_telemetry_nmi_evt(0, regs->ip, msg);
++	}
++#endif
++
+ 	if (unknown_nmi_panic || panic_on_unrecovered_nmi)
+ 		nmi_panic(regs, "NMI: Not continuing");
+ 

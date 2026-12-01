@@ -1,0 +1,44 @@
+--- a/security/Kconfig.hardening
++++ b/security/Kconfig.hardening
+@@ -346,11 +346,39 @@
+ config GCC_PLUGIN_RANDSTRUCT
+ 	def_bool GCC_PLUGINS && RANDSTRUCT
+ 	help
+-	  Use GCC plugin to randomize structure layout.
++	  Use GCC plugin to randomize kernel structure layout.
+ 
+ 	  This plugin was ported from grsecurity/PaX. More
+ 	  information at:
+-	   * https://grsecurity.net/
+ 	   * https://pax.grsecurity.net/
+ 
+ endmenu
++
++menu "AIKernel hardening suggestions (AI-assisted)"
++
++config AIKERNEL_HARDENING_SUGGEST
++	bool "AIKernel: enable AI-assisted hardening suggestions (documentation)"
++	depends on AIKERNEL_SECURITY
++	default n
++	help
++	  AIKernel 的 AI 加固建议选项（重构计划 6.7，文档级，本选项不改编译行为）。
++
++	  AIKernel 的 AI 安全大脑（Prompt 07，AIKernel/security/ai_lsm.c）在运行时
++	  基于工作负载给出加固建议，建议来源与面向对象：
++
++	    - 编译时加固：基于构建配置与运行时行为给出建议（例如：工作负载大量
++	      使用非白名单 usercopy 时建议打开 CONFIG_HARDENED_USERCOPY；检测到
++	      频繁的未初始化栈变量时建议 INIT_STACK_ALL_ZERO 或 KSTACK_ERASE；
++	      检测到结构体暴力遍历时建议 RANDSTRUCT）。
++	    - 运行时加固：基于第8类安全事件感知（数据计划 8.7 内存安全检测
++	      kasan/kfence/kmsan/ubsan/kcsan 报告、8.8 内核加固违规
++	      cfi/usercopy/stack_overflow）输出可执行建议。
++
++	  建议输出位置：AI 决策日志（仅特权可读，AI 全量可见——all-ai 边界设计）。
++
++	  本菜单项仅说明 AI 建议机制的存在与语义，不引入任何编译行为变化；
++	  各加固选项本身仍由上方既有 config 控制。
++
++	  If unsure, say N.
++
++endmenu

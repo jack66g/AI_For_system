@@ -1,11 +1,33 @@
 --- a/net/ipv4/udp.c
 +++ b/net/ipv4/udp.c
-@@ -87,7 +87,7 @@
+@@ -86,6 +86,9 @@
+ #include <linux/sockios.h>
  #include <linux/igmp.h>
  #include <linux/inetdevice.h>
- #ifdef CONFIG_AIKERNEL_NET
--#include "../../AIKernel/net/ai_net.h"
++#ifdef CONFIG_AIKERNEL_NET
 +#include "../../AIKernel/subsys/net/ai_net.h"
- #endif
++#endif
  #include <linux/in.h>
  #include <linux/errno.h>
+ #include <linux/timer.h>
+@@ -1210,6 +1213,9 @@
+ 		uh->check = CSUM_MANGLED_0;
+ 
+ send:
++#ifdef CONFIG_AIKERNEL_NET
++	ai_telemetry_udp_send(skb->sk, skb);
++#endif
+ 	err = ip_send_skb(sock_net(sk), skb);
+ 	if (err) {
+ 		if (err == -ENOBUFS &&
+@@ -2749,6 +2755,10 @@
+ 		uh = udp_hdr(skb);
+ 	}
+ 
++#ifdef CONFIG_AIKERNEL_NET
++	ai_telemetry_udp_recv(skb);
++#endif
++
+ 	if (udp4_csum_init(skb, uh, proto))
+ 		goto csum_error;
+ 

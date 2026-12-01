@@ -1,11 +1,39 @@
 --- a/arch/x86/kernel/cfi.c
 +++ b/arch/x86/kernel/cfi.c
-@@ -7,7 +7,7 @@
+@@ -6,6 +6,9 @@
+  */
  #include <linux/string.h>
  #include <linux/cfi.h>
- #ifdef CONFIG_AIKERNEL_SECURITY
--#include "../../../AIKernel/security/ai_lsm.h"
++#ifdef CONFIG_AIKERNEL_SECURITY
 +#include "../../../AIKernel/boundary/ai_lsm.h"
- #endif
++#endif
  #include <asm/insn.h>
  #include <asm/insn-eval.h>
+ 
+@@ -75,8 +78,13 @@
+ 		if (!is_cfi_trap(addr))
+ 			return BUG_TRAP_TYPE_NONE;
+ 
+-		if (!decode_cfi_insn(regs, &target, &type))
++		if (!decode_cfi_insn(regs, &target, &type)) {
++#ifdef CONFIG_AIKERNEL_SECURITY
++			/* B 轨 8.8：cfi_violation（目标未知=0） */
++			ai_telemetry_cfi_violation(0, 0);
++#endif
+ 			return report_cfi_failure_noaddr(regs, addr);
++		}
+ 
+ 		break;
+ 
+@@ -90,6 +98,11 @@
+ 		return BUG_TRAP_TYPE_NONE;
+ 	}
+ 
++#ifdef CONFIG_AIKERNEL_SECURITY
++	/* B 轨 8.8：cfi_violation——目标地址/期望类型全量记录（零脱敏） */
++	ai_telemetry_cfi_violation(target, type);
++#endif
++
+ 	return report_cfi_failure(regs, addr, &target, type);
+ }
+ 

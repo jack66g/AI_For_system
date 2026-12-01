@@ -1,0 +1,47 @@
+--- a/kernel/irq/manage.c
++++ b/kernel/irq/manage.c
+@@ -25,6 +25,10 @@
+ 
+ #include "internals.h"
+ 
++#ifdef CONFIG_AIKERNEL_INTERRUPT
++#include "../../AIKernel/subsys/interrupt/ai_irq.h"
++#endif
++
+ #if defined(CONFIG_IRQ_FORCED_THREADING) && !defined(CONFIG_PREEMPT_RT)
+ DEFINE_STATIC_KEY_FALSE(force_irqthreads_key);
+ 
+@@ -453,12 +457,20 @@
+ 			      bool force)
+ {
+ 	struct irq_desc *desc = irq_to_desc(irq);
++	int ret;
+ 
+ 	if (!desc)
+ 		return -EINVAL;
+ 
+ 	guard(raw_spinlock_irqsave)(&desc->lock);
+-	return irq_set_affinity_locked(irq_desc_get_irq_data(desc), mask, force);
++	ret = irq_set_affinity_locked(irq_desc_get_irq_data(desc), mask, force);
++
++#ifdef CONFIG_AIKERNEL_INTERRUPT
++	/* irq_affinity_change：亲和性调整全量遥测（发射零锁，desc->lock 内安全） */
++	if (!ret)
++		ai_telemetry_irq_affinity_set(irq, mask, force);
++#endif
++	return ret;
+ }
+ 
+ /**
+@@ -1432,6 +1444,11 @@
+ 	 * on which the requesting code placed the interrupt.
+ 	 */
+ 	set_bit(IRQTF_AFFINITY, &new->thread_flags);
++
++#ifdef CONFIG_AIKERNEL_INTERRUPT
++	ai_telemetry_irq_thread(irq, task_pid_nr(t), new->name, secondary,
++				force_irqthreads());
++#endif
+ 	return 0;
+ }
+ 

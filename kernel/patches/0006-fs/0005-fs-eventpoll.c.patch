@@ -1,31 +1,58 @@
 --- a/fs/eventpoll.c
 +++ b/fs/eventpoll.c
-@@ -40,7 +40,7 @@
+@@ -39,6 +39,11 @@
+ #include <linux/rculist.h>
  #include <linux/capability.h>
- 
- #ifdef CONFIG_AIKERNEL_VFS
--#include "../AIKernel/vfs/ai_vfs.h"
+ #include <linux/seqlock.h>
++
++#ifdef CONFIG_AIKERNEL_VFS
 +#include "../AIKernel/subsys/vfs/ai_vfs.h"
- #endif
- 
++#endif
++
  #include <net/busy_poll.h>
-@@ -1793,19 +1793,6 @@
- 	poll_table pt;
- 	int res = 0;
  
--#ifdef CONFIG_AIKERNEL_VFS
--	/*
--	 * AI 事件优先级决策：AI 可调整本轮最大事件数（重排就绪队列为
--	 * 后续 Prompt 的 AI 实现位）。返回 0 = 默认遍历（原逻辑）。
--	 */
--	{
--		int ai_ret = ai_vfs_epoll_hook(ep, maxevents);
--
--		if (ai_ret > 0 && ai_ret < maxevents)
--			maxevents = ai_ret;
--	}
--#endif
--
- 	/*
- 	 * Always short-circuit for fatal signals to allow threads to make a
- 	 * timely exit without the chance of finding more events available and
+ /*
+@@ -2476,6 +2481,9 @@
+ 	}
+ 	ep->file = file;
+ 	fd_install(fd, file);
++#ifdef CONFIG_AIKERNEL_VFS
++	ai_telemetry_epoll_create(flags);
++#endif
+ 	return fd;
+ 
+ out_free_fd:
+@@ -2656,6 +2664,12 @@
+ 	}
+ 	mutex_unlock(&ep->mtx);
+ 
++#ifdef CONFIG_AIKERNEL_VFS
++	if (!error)
++		ai_telemetry_epoll_ctl(epfd, op, fd,
++				       ep_op_has_event(op) ? epds->events : 0);
++#endif
++
+ error_tgt_fput:
+ 	if (full_check) {
+ 		clear_tfile_check_list();
+@@ -2748,8 +2762,19 @@
+ 	 */
+ 	ep = fd_file(f)->private_data;
+ 
++#ifdef CONFIG_AIKERNEL_VFS
++	{
++		u64 ai_t0 = ktime_get_ns();
++
++		ret = ep_poll(ep, events, maxevents, to);
++		ai_telemetry_epoll_wait(epfd, ret > 0 ? ret : 0,
++					div_u64(ktime_get_ns() - ai_t0, 1000));
++	}
++#else
+ 	/* Time to fish for events ... */
+-	return ep_poll(ep, events, maxevents, to);
++	ret = ep_poll(ep, events, maxevents, to);
++#endif
++	return ret;
+ }
+ 
+ SYSCALL_DEFINE4(epoll_wait, int, epfd, struct epoll_event __user *, events,

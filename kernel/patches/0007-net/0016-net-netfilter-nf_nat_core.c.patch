@@ -1,11 +1,22 @@
 --- a/net/netfilter/nf_nat_core.c
 +++ b/net/netfilter/nf_nat_core.c
-@@ -25,7 +25,7 @@
+@@ -24,6 +24,9 @@
+ #include <net/netfilter/nf_nat.h>
  #include <net/netfilter/nf_nat_helper.h>
  #include <uapi/linux/netfilter/nf_nat.h>
- #ifdef CONFIG_AIKERNEL_NET
--#include "../../AIKernel/net/ai_net.h"
++#ifdef CONFIG_AIKERNEL_NET
 +#include "../../AIKernel/subsys/net/ai_net.h"
- #endif
++#endif
  
  #include "nf_internals.h"
+ 
+@@ -826,6 +829,9 @@
+ 		ct->status |= IPS_DST_NAT_DONE;
+ 	else
+ 		ct->status |= IPS_SRC_NAT_DONE;
++#ifdef CONFIG_AIKERNEL_NET
++	ai_telemetry_nf_nat(ct, range, maniptype);
++#endif
+ 
+ 	return NF_ACCEPT;
+ }

@@ -1,11 +1,95 @@
 --- a/kernel/bpf/helpers.c
 +++ b/kernel/bpf/helpers.c
-@@ -30,7 +30,7 @@
+@@ -29,6 +29,10 @@
+ #include <linux/task_work.h>
  #include <linux/irq_work.h>
  
- #ifdef CONFIG_AIKERNEL_BPF
--#include "../../AIKernel/bpf/ai_bpf.h"
++#ifdef CONFIG_AIKERNEL_BPF
 +#include "../../AIKernel/subsys/bpf/ai_bpf.h"
- #endif
- 
++#endif
++
  #include "../../lib/kstrtox.h"
+ 
+ /* If kernel subsystem is allowing eBPF programs to call this function,
+@@ -1939,6 +1943,68 @@
+ const struct bpf_func_proto bpf_get_task_stack_proto __weak;
+ const struct bpf_func_proto bpf_get_branch_snapshot_proto __weak;
+ 
++#ifdef CONFIG_AIKERNEL_BPF
++
++/*
++ * bpf_ai_query() - BPF 程序调用 AI Runtime 做推理（AIKernel，重构计划 模块13.2）
++ *
++ * 参数契约（受验证器保护）：
++ *   @model_id:  目标模型句柄（AI 模型注册表 id，1 起）——ARG_ANYTHING
++ *   @input:     输入数据缓冲——ARG_PTR_TO_MEM
++ *   @input_len: 输入长度——ARG_CONST_SIZE_OR_ZERO（与 input 配对校验）
++ *   @output:    输出缓冲——ARG_PTR_TO_UNINIT_MEM
++ *   @output_len: 输出缓冲容量——ARG_CONST_SIZE_OR_ZERO（与 output 配对校验）
++ *
++ * 返回：>=0 = 成功（写入 output 的实际字节数）；负 errno = 失败。
++ * 核心实现在 AIKernel/bpf/ai_bpf.c（ai_bpf_query：上下文守卫 + 同步推理 +
++ * AI 自我观测遥测 + AI PMU ai_inference 计数）。
++ */
++BPF_CALL_5(bpf_ai_query, u64, model_id, const void *, input, u32, input_len,
++	   void *, output, u32, output_len)
++{
++	return ai_bpf_query(model_id, input, input_len, output, output_len);
++}
++
++const struct bpf_func_proto bpf_ai_query_proto = {
++	.func		= bpf_ai_query,
++	.gpl_only	= true,
++	.ret_type	= RET_INTEGER,
++	.arg1_type	= ARG_ANYTHING,
++	.arg2_type	= ARG_PTR_TO_MEM,
++	.arg3_type	= ARG_CONST_SIZE_OR_ZERO,
++	.arg4_type	= ARG_PTR_TO_UNINIT_MEM,
++	.arg5_type	= ARG_CONST_SIZE_OR_ZERO,
++};
++
++/*
++ * bpf_ai_telemetry() - BPF 程序向 AI Runtime 发送遥测（AIKernel，模块13.3）
++ *
++ *   @category:   大类（1~17，对齐 enum ai_category）——ARG_ANYTHING
++ *   @event_type: 子类（1~101，对齐 enum ai_event_type）——ARG_ANYTHING
++ *   @data:       原始数据缓冲——ARG_PTR_TO_MEM
++ *   @len:        数据长度——ARG_CONST_SIZE_OR_ZERO（与 data 配对校验）
++ *
++ * 返回：0 = 成功；负 errno = 失败。核心实现在 ai_bpf.c（ai_bpf_telemetry：
++ * 走全系统唯一遥测入口 ai_telemetry_emit + AI PMU ai_telemetry_write 计数）。
++ */
++BPF_CALL_4(bpf_ai_telemetry, u32, category, u32, event_type,
++	   const void *, data, u32, len)
++{
++	return ai_bpf_telemetry(category, event_type, data, len);
++}
++
++const struct bpf_func_proto bpf_ai_telemetry_proto = {
++	.func		= bpf_ai_telemetry,
++	.gpl_only	= true,
++	.ret_type	= RET_INTEGER,
++	.arg1_type	= ARG_ANYTHING,
++	.arg2_type	= ARG_ANYTHING,
++	.arg3_type	= ARG_PTR_TO_MEM,
++	.arg4_type	= ARG_CONST_SIZE_OR_ZERO,
++};
++
++#endif /* CONFIG_AIKERNEL_BPF */
++
+ const struct bpf_func_proto *
+ bpf_base_func_proto(enum bpf_func_id func_id, const struct bpf_prog *prog)
+ {
+@@ -2065,6 +2131,12 @@
+ 		if (bpf_prog_check_recur(prog))
+ 			return &bpf_task_storage_delete_recur_proto;
+ 		return &bpf_task_storage_delete_proto;
++#ifdef CONFIG_AIKERNEL_BPF
++	case BPF_FUNC_ai_query:
++		return &bpf_ai_query_proto;
++	case BPF_FUNC_ai_telemetry:
++		return &bpf_ai_telemetry_proto;
++#endif
+ 	default:
+ 		break;
+ 	}

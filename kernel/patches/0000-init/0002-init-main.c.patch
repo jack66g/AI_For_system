@@ -1,0 +1,32 @@
+--- a/init/main.c
++++ b/init/main.c
+@@ -39,6 +39,11 @@
+ #include <linux/vmalloc.h>
+ #include <linux/kernel_stat.h>
+ #include <linux/start_kernel.h>
++
++#ifdef CONFIG_AIKERNEL_RUNTIME
++#include "../AIKernel/core/ai_startup.h"
++#include "../AIKernel/core/ai_runtime.h"
++#endif
+ #include <linux/security.h>
+ #include <linux/smp.h>
+ #include <linux/profile.h>
+@@ -1067,6 +1072,17 @@
+ 	arch_post_acpi_subsys_init();
+ 	kcsan_init();
+ 
++	/*
++	 * AIKernel: AI Runtime 中枢初始化（Prompt 02 接入）。
++	 * ai.* 启动参数已在 parse_early_param/parse_args 阶段解析完毕；
++	 * ai.enabled=0 时跳过初始化（遥测 ring buffer 等资源零占用，
++	 * 行为与原生内核完全一致——零回归）。
++	 */
++#ifdef CONFIG_AIKERNEL_RUNTIME
++	if (ai_startup_get_enabled())
++		ai_runtime_init();
++#endif
++
+ 	/* Do the rest non-__init'ed, we're now alive */
+ 	rest_init();
+ 

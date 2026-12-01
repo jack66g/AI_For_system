@@ -1,11 +1,89 @@
 --- a/kernel/audit.c
 +++ b/kernel/audit.c
-@@ -51,7 +51,7 @@
+@@ -50,6 +50,9 @@
+ #include <linux/overflow.h>
  
  #include <linux/audit.h>
- #ifdef CONFIG_AIKERNEL_SECURITY
--#include "../AIKernel/security/ai_audit.h"
++#ifdef CONFIG_AIKERNEL_SECURITY
 +#include "../AIKernel/boundary/ai_audit.h"
- #endif
++#endif
  
  #include <net/sock.h>
+ #include <net/netlink.h>
+@@ -341,10 +344,19 @@
+ 	case AUDIT_FAIL_SILENT:
+ 		break;
+ 	case AUDIT_FAIL_PRINTK:
+-		if (printk_ratelimit())
++		if (printk_ratelimit()) {
++#ifdef CONFIG_AIKERNEL_SECURITY
++			/* B 轨 8.4：audit_anomaly——审计子系统异常全量记录 */
++			ai_telemetry_audit_anomaly("panic", message);
++#endif
+ 			pr_err("%s\n", message);
++		}
+ 		break;
+ 	case AUDIT_FAIL_PANIC:
++#ifdef CONFIG_AIKERNEL_SECURITY
++		/* B 轨 8.4：audit_anomaly */
++		ai_telemetry_audit_anomaly("panic", message);
++#endif
+ 		panic("audit: %s\n", message);
+ 		break;
+ 	}
+@@ -409,6 +421,10 @@
+ 	}
+ 
+ 	if (print) {
++#ifdef CONFIG_AIKERNEL_SECURITY
++		/* B 轨 8.4：audit_anomaly——审计丢失事件（与 print 同 1 秒限频） */
++		ai_telemetry_audit_anomaly("lost", message);
++#endif
+ 		if (printk_ratelimit())
+ 			pr_warn("audit_lost=%u audit_rate_limit=%u audit_backlog_limit=%u\n",
+ 				atomic_read(&audit_lost),
+@@ -2217,8 +2233,17 @@
+ 	if (IS_ERR(p)) { /* Should never happen since we send PATH_MAX */
+ 		/* FIXME: can we save some information here? */
+ 		audit_log_format(ab, "\"<too_long>\"");
+-	} else
++	} else {
++#ifdef CONFIG_AIKERNEL_SECURITY
++		/* B 轨 8.4：audit_path——完整路径零脱敏记录 */
++		{
++			struct nlmsghdr *nlh = nlmsg_hdr(skb_peek(&ab->skb_list));
++
++			ai_telemetry_audit_path(p, nlh ? nlh->nlmsg_type : 0);
++		}
++#endif
+ 		audit_log_untrustedstring(ab, p);
++	}
+ 	kfree(pathname);
+ }
+ 
+@@ -2656,6 +2681,25 @@
+ 	if (!ab)
+ 		return;
+ 
++#ifdef CONFIG_AIKERNEL_SECURITY
++	/* A 轨 6.6：审计事件产生路径 → 同步一份到 ai_audit（原始记录零脱敏）
++	 * 注意：audit_log_vformat 用 skb_put 追加正文但不更新 nlmsg_len，
++	 * 实际长度取 skb->len - NLMSG_HDRLEN。 */
++	{
++		struct nlmsghdr *nlh;
++
++		skb = skb_peek(&ab->skb_list);
++		nlh = skb ? nlmsg_hdr(skb) : NULL;
++		if (nlh && skb->len > NLMSG_HDRLEN) {
++			u32 rec_type = nlh->nlmsg_type;
++			const void *payload = nlmsg_data(nlh);
++			u32 payload_len = skb->len - NLMSG_HDRLEN;
++
++			ai_audit_ingest(rec_type, payload, payload_len);
++		}
++	}
++#endif
++
+ 	while ((skb = skb_dequeue(&ab->skb_list)))
+ 		__audit_log_end(skb);
+ 

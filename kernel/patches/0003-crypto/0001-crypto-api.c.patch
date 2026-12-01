@@ -1,19 +1,66 @@
 --- a/crypto/api.c
 +++ b/crypto/api.c
-@@ -22,7 +22,7 @@
+@@ -21,6 +21,9 @@
+ #include <linux/slab.h>
  #include <linux/string.h>
  #include <linux/completion.h>
- #ifdef CONFIG_AIKERNEL_SECURITY
--#include "../AIKernel/security/ai_lsm.h"
++#ifdef CONFIG_AIKERNEL_SECURITY
 +#include "../AIKernel/boundary/ai_lsm.h"
- #endif
++#endif
  #include "internal.h"
  
-@@ -649,7 +649,6 @@
- 	{
- 		const char *ai_name = alg_name;
+ LIST_HEAD(crypto_alg_list);
+@@ -470,6 +473,11 @@
+ 	struct crypto_tfm *tfm;
+ 	int err;
  
--		ai_sec_crypto_hook(&ai_name, type, mask);
- 		ai_telemetry_crypto_request(ai_name, type, mask);
- 	}
- #endif
++#ifdef CONFIG_AIKERNEL_SECURITY
++	/* B 轨 8.6：legacy 分配路径同样全量记录 */
++	ai_telemetry_crypto_request(alg_name, type, mask);
++#endif
++
+ 	for (;;) {
+ 		struct crypto_alg *alg;
+ 
+@@ -487,6 +495,12 @@
+ 		err = PTR_ERR(tfm);
+ 
+ err:
++#ifdef CONFIG_AIKERNEL_SECURITY
++		/* B 轨 8.6 crypto_error */
++		ai_telemetry_crypto_error(alg_name, err == -ENOENT ? "noent" :
++					  err == -EAGAIN ? "eagain" :
++					  err == -EINTR ? "eintr" : "error");
++#endif
+ 		if (err != -EAGAIN)
+ 			break;
+ 		if (fatal_signal_pending(current)) {
+@@ -630,6 +644,15 @@
+ 	void *tfm;
+ 	int err;
+ 
++#ifdef CONFIG_AIKERNEL_SECURITY
++	/* A 轨 6.8：AI 按负载选算法（空实现不改算法名）；B 轨 8.6 crypto_request */
++	{
++		const char *ai_name = alg_name;
++
++		ai_telemetry_crypto_request(ai_name, type, mask);
++	}
++#endif
++
+ 	for (;;) {
+ 		struct crypto_alg *alg;
+ 
+@@ -647,6 +670,12 @@
+ 		err = PTR_ERR(tfm);
+ 
+ err:
++#ifdef CONFIG_AIKERNEL_SECURITY
++		/* B 轨 8.6 crypto_error：失败全量记录 */
++		ai_telemetry_crypto_error(alg_name, err == -ENOENT ? "noent" :
++					  err == -EAGAIN ? "eagain" :
++					  err == -EINTR ? "eintr" : "error");
++#endif
+ 		if (err != -EAGAIN)
+ 			break;
+ 		if (fatal_signal_pending(current)) {

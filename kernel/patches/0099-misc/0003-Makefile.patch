@@ -1,0 +1,10 @@
+--- a/Makefile
++++ b/Makefile
+@@ -801,6 +801,7 @@
+ ifeq ($(KBUILD_EXTMOD),)
+ # Objects we will link into vmlinux / subdirs we need to visit
+ core-y		:=
++core-y		+= AIKernel/
+ drivers-y	:=
+ libs-y		:= lib/
+ endif # KBUILD_EXTMOD

@@ -1,11 +1,58 @@
 --- a/fs/locks.c
 +++ b/fs/locks.c
-@@ -55,7 +55,7 @@
+@@ -53,6 +53,10 @@
+ #include <linux/fdtable.h>
+ #include <linux/filelock.h>
  #include <linux/fs.h>
- 
- #ifdef CONFIG_AIKERNEL_VFS
--#include "../AIKernel/vfs/ai_vfs.h"
++
++#ifdef CONFIG_AIKERNEL_VFS
 +#include "../AIKernel/subsys/vfs/ai_vfs.h"
- #endif
++#endif
  #include <linux/init.h>
  #include <linux/security.h>
+ #include <linux/slab.h>
+@@ -1200,6 +1204,13 @@
+ 			}
+ 			if (conflock)
+ 				locks_copy_conflock(conflock, fl);
++#ifdef CONFIG_AIKERNEL_VFS
++			/* 锁冲突遥测：冲突锁持有者 + 请求锁类型（持锁上下文，无锁直写） */
++			if (request->c.flc_file)
++				ai_telemetry_file_lock_conflict(
++					request->c.flc_file, fl->c.flc_pid,
++					request->c.flc_type);
++#endif
+ 			error = -EAGAIN;
+ 			if (!(request->c.flc_flags & FL_SLEEP))
+ 				goto out;
+@@ -2178,6 +2189,12 @@
+ 	else
+ 		error = locks_lock_file_wait(fd_file(f), &fl);
+ 
++#ifdef CONFIG_AIKERNEL_VFS
++	/* flock 型锁设置遥测（无区间语义：start/len=0 表示全文件） */
++	if (!error)
++		ai_telemetry_file_lock_set(fd_file(f), type, 0, 0, can_sleep);
++#endif
++
+ 	locks_release_private(&fl);
+ 	return error;
+ }
+@@ -2477,6 +2494,17 @@
+ 		}
+ 	}
+ out:
++#ifdef CONFIG_AIKERNEL_VFS
++	/* 文件锁设置遥测：type/start/len/blocking 全量（成功路径，
++	 * 含 F_UNLCK 解锁——AI 感知锁生命周期） */
++	if (!error)
++		ai_telemetry_file_lock_set(filp, file_lock->c.flc_type,
++				file_lock->fl_start,
++				file_lock->fl_end == OFFSET_MAX ? 0 :
++					file_lock->fl_end -
++						file_lock->fl_start + 1,
++				!!(file_lock->c.flc_flags & FL_SLEEP));
++#endif
+ 	trace_fcntl_setlk(inode, file_lock, error);
+ 	locks_free_lock(file_lock);
+ 	return error;

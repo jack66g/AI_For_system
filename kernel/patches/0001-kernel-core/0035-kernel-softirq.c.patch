@@ -1,0 +1,30 @@
+--- a/kernel/softirq.c
++++ b/kernel/softirq.c
+@@ -29,6 +29,10 @@
+ #include <linux/wait_bit.h>
+ #include <linux/workqueue.h>
+ 
++#ifdef CONFIG_AIKERNEL_INTERRUPT
++#include "../AIKernel/subsys/interrupt/ai_irq.h"
++#endif
++
+ #include <asm/softirq_stack.h>
+ 
+ #define CREATE_TRACE_POINTS
+@@ -618,9 +622,16 @@
+ 
+ 		kstat_incr_softirqs_this_cpu(vec_nr);
+ 
++#ifdef CONFIG_AIKERNEL_INTERRUPT
++		/* softirq_entry/exit 遥测：per-CPU 槽位计时，原子写无锁 */
++		ai_telemetry_softirq_entry(vec_nr);
++#endif
+ 		trace_softirq_entry(vec_nr);
+ 		h->action();
+ 		trace_softirq_exit(vec_nr);
++#ifdef CONFIG_AIKERNEL_INTERRUPT
++		ai_telemetry_softirq_exit(vec_nr);
++#endif
+ 		if (unlikely(prev_count != preempt_count())) {
+ 			pr_err("huh, entered softirq %u %s %p with preempt_count %08x, exited with %08x?\n",
+ 			       vec_nr, softirq_to_name[vec_nr], h->action,

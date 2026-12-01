@@ -1,0 +1,137 @@
+--- a/mm/huge_memory.c
++++ b/mm/huge_memory.c
+@@ -21,6 +21,9 @@
+ #include <linux/dax.h>
+ #include <linux/mm_types.h>
+ #include <linux/khugepaged.h>
++#ifdef CONFIG_AIKERNEL_MM
++#include "../../AIKernel/subsys/mm/ai_mm.h"
++#endif
+ #include <linux/freezer.h>
+ #include <linux/mman.h>
+ #include <linux/memremap.h>
+@@ -68,6 +71,43 @@
+ 	(1<<TRANSPARENT_HUGEPAGE_DEFRAG_KHUGEPAGED_FLAG)|
+ 	(1<<TRANSPARENT_HUGEPAGE_USE_ZERO_PAGE_FLAG);
+ 
++#if defined(CONFIG_TRANSPARENT_HUGEPAGE) && defined(CONFIG_AIKERNEL_RUNTIME)
++#include "../AIKernel/subsys/mm/ai_mm.h"
++/*
++ * AIKernel 可控制参数 "mm.thp"（数据计划 20.3）访问器（vmscan.c swappiness
++ * 同范式）：value 0/1/2 = never/madvise/always，改写 enabled 位图 ——
++ * TRANSPARENT_HUGEPAGE_FLAG（always）与 TRANSPARENT_HUGEPAGE_REQ_MADV_FLAG
++ * （madvise）互斥，语义与本文件 enabled sysfs store 一致。声明见
++ * ../AIKernel/mm/ai_mm.h；CONFIG_AIKERNEL_RUNTIME=n 时本段整体剔除。
++ */
++int ai_thp_flags_get(void)
++{
++	unsigned long flags = READ_ONCE(transparent_hugepage_flags);
++
++	if (flags & (1UL << TRANSPARENT_HUGEPAGE_FLAG))
++		return AI_THP_MODE_ALWAYS;
++	if (flags & (1UL << TRANSPARENT_HUGEPAGE_REQ_MADV_FLAG))
++		return AI_THP_MODE_MADVISE;
++	return AI_THP_MODE_NEVER;
++}
++EXPORT_SYMBOL_GPL(ai_thp_flags_get);
++
++int ai_thp_flags_set(int mode)
++{
++	clear_bit(TRANSPARENT_HUGEPAGE_FLAG, &transparent_hugepage_flags);
++	clear_bit(TRANSPARENT_HUGEPAGE_REQ_MADV_FLAG,
++		  &transparent_hugepage_flags);
++	if (mode == AI_THP_MODE_ALWAYS)
++		set_bit(TRANSPARENT_HUGEPAGE_FLAG,
++			&transparent_hugepage_flags);
++	else if (mode == AI_THP_MODE_MADVISE)
++		set_bit(TRANSPARENT_HUGEPAGE_REQ_MADV_FLAG,
++			&transparent_hugepage_flags);
++	return 0;
++}
++EXPORT_SYMBOL_GPL(ai_thp_flags_set);
++#endif /* CONFIG_TRANSPARENT_HUGEPAGE && CONFIG_AIKERNEL_RUNTIME */
++
+ static struct shrinker *deferred_split_shrinker;
+ static unsigned long deferred_split_count(struct shrinker *shrink,
+ 					  struct shrink_control *sc);
+@@ -1460,8 +1500,13 @@
+ 	unsigned long haddr = vmf->address & HPAGE_PMD_MASK;
+ 	vm_fault_t ret;
+ 
+-	if (!thp_vma_suitable_order(vma, haddr, PMD_ORDER))
++	if (!thp_vma_suitable_order(vma, haddr, PMD_ORDER)) {
++#ifdef CONFIG_AIKERNEL_MM
++		ai_mm_emit_thp_fault_fallback(current ? current->pid : 0,
++					      vmf->address, PMD_ORDER);
++#endif
+ 		return VM_FAULT_FALLBACK;
++	}
+ 	ret = vmf_anon_prepare(vmf);
+ 	if (ret)
+ 		return ret;
+@@ -1481,6 +1526,11 @@
+ 		if (unlikely(!zero_folio)) {
+ 			pte_free(vma->vm_mm, pgtable);
+ 			count_vm_event(THP_FAULT_FALLBACK);
++#ifdef CONFIG_AIKERNEL_MM
++			ai_mm_emit_thp_fault_fallback(
++				current ? current->pid : 0,
++				vmf->address, PMD_ORDER);
++#endif
+ 			return VM_FAULT_FALLBACK;
+ 		}
+ 		vmf->ptl = pmd_lock(vma->vm_mm, vmf->pmd);
+@@ -1500,6 +1550,11 @@
+ 						   haddr, vmf->pmd, zero_folio);
+ 				update_mmu_cache_pmd(vma, vmf->address, vmf->pmd);
+ 				spin_unlock(vmf->ptl);
++#ifdef CONFIG_AIKERNEL_MM
++				ai_mm_emit_thp_fault_alloc(
++					current ? current->pid : 0,
++					vmf->address);
++#endif
+ 			}
+ 		} else {
+ 			spin_unlock(vmf->ptl);
+@@ -1508,7 +1563,16 @@
+ 		return ret;
+ 	}
+ 
+-	return __do_huge_pmd_anonymous_page(vmf);
++	ret = __do_huge_pmd_anonymous_page(vmf);
++#ifdef CONFIG_AIKERNEL_MM
++	if (ret == 0)
++		ai_mm_emit_thp_fault_alloc(current ? current->pid : 0,
++					   vmf->address);
++	else if (ret & VM_FAULT_FALLBACK)
++		ai_mm_emit_thp_fault_fallback(current ? current->pid : 0,
++					      vmf->address, PMD_ORDER);
++#endif
++	return ret;
+ }
+ 
+ struct folio_or_pfn {
+@@ -4592,13 +4656,21 @@
+ 
+ 		if (in_folio_offset < 0 ||
+ 		    in_folio_offset >= folio_nr_pages(folio)) {
+-			if (!split_folio_to_order(folio, target_order))
++			if (!split_folio_to_order(folio, target_order)) {
+ 				split++;
++#ifdef CONFIG_AIKERNEL_MM
++				ai_mm_emit_thp_split((u32)pid, addr);
++#endif
++			}
+ 		} else {
+ 			struct page *split_at = folio_page(folio,
+ 							   in_folio_offset);
+-			if (!folio_split(folio, target_order, split_at, NULL))
++			if (!folio_split(folio, target_order, split_at, NULL)) {
+ 				split++;
++#ifdef CONFIG_AIKERNEL_MM
++				ai_mm_emit_thp_split((u32)pid, addr);
++#endif
++			}
+ 		}
+ 
+ unlock:

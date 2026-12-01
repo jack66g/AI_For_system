@@ -1,0 +1,86 @@
+--- a/mm/page_alloc.c
++++ b/mm/page_alloc.c
+@@ -56,6 +56,10 @@
+ #include <linux/delayacct.h>
+ #include <linux/cacheinfo.h>
+ #include <linux/pgalloc_tag.h>
++#include <linux/timekeeping.h>
++#ifdef CONFIG_AIKERNEL_MM
++#include "../../AIKernel/subsys/mm/ai_mm.h"
++#endif
+ #include <asm/div64.h>
+ #include "internal.h"
+ #include "shuffle.h"
+@@ -3407,7 +3411,7 @@
+ 	}
+ 
+ 	page = rmqueue_buddy(preferred_zone, zone, order, alloc_flags,
+-							migratetype);
++						migratetype);
+ 
+ out:
+ 	/* Separate test+clear to avoid unnecessary atomics */
+@@ -3417,6 +3421,11 @@
+ 		wakeup_kswapd(zone, 0, 0, zone_idx(zone));
+ 	}
+ 
++#ifdef CONFIG_AIKERNEL_MM
++	if (page)
++		ai_mm_emit_page_alloc((u8)order, gfp_flags, (u8)migratetype);
++#endif
++
+ 	VM_BUG_ON_PAGE(page && bad_range(zone, page), page);
+ 	return page;
+ }
+@@ -4746,7 +4755,7 @@
+ }
+ 
+ static inline struct page *
+-__alloc_pages_slowpath(gfp_t gfp_mask, unsigned int order,
++ __alloc_pages_slowpath(gfp_t gfp_mask, unsigned int order,
+ 						struct alloc_context *ac)
+ {
+ 	const bool costly_order = order > PAGE_ALLOC_COSTLY_ORDER;
+@@ -4763,6 +4772,10 @@
+ 	unsigned int cpuset_mems_cookie;
+ 	unsigned int zonelist_iter_cookie;
+ 	int reserve_flags;
++#ifdef CONFIG_AIKERNEL_MM
++	u64 ai_alloc_t0 = ktime_get_ns();
++#endif
++
+ 
+ 	/*
+ 	 * Costly __GFP_NORETRY callers have a cheap fallback, so don't stall
+@@ -5090,9 +5103,18 @@
+ 		goto retry;
+ 	}
+ fail:
++#ifdef CONFIG_AIKERNEL_MM
++	ai_mm_emit_page_alloc_failure((u8)order, gfp_mask,
++				      (u32)max(no_progress_loops, 0));
++#endif
+ 	warn_alloc(gfp_mask, ac->nodemask,
+ 			"page allocation failure: order:%u", order);
+ got_pg:
++#ifdef CONFIG_AIKERNEL_MM
++	if (order > 0)
++		ai_mm_emit_page_alloc_latency((u8)order, gfp_mask,
++					      ktime_get_ns() - ai_alloc_t0);
++#endif
+ 	return page;
+ }
+ 
+@@ -5475,6 +5497,12 @@
+  */
+ void __free_pages(struct page *page, unsigned int order)
+ {
++#ifdef CONFIG_AIKERNEL_MM
++	if (page)
++		ai_mm_emit_page_free((u8)order,
++				     (u8)get_pfnblock_migratetype(page,
++								 page_to_pfn(page)));
++#endif
+ 	___free_pages(page, order, FPI_NONE);
+ }
+ EXPORT_SYMBOL(__free_pages);

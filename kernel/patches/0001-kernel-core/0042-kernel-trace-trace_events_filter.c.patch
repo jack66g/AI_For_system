@@ -1,0 +1,80 @@
+--- a/kernel/trace/trace_events_filter.c
++++ b/kernel/trace/trace_events_filter.c
+@@ -12,6 +12,10 @@
+ #include <linux/perf_event.h>
+ #include <linux/slab.h>
+ 
++#ifdef CONFIG_AIKERNEL_BPF
++#include "../../AIKernel/subsys/bpf/ai_bpf.h"
++#endif
++
+ #include "trace.h"
+ #include "trace_output.h"
+ 
+@@ -1178,6 +1182,7 @@
+ {
+ 	struct prog_entry *prog;
+ 	int i;
++	bool match;
+ 
+ 	/* no filter is considered a match */
+ 	if (!filter)
+@@ -1194,7 +1199,13 @@
+ 		if (match == prog[i].when_to_branch)
+ 			i = prog[i].target;
+ 	}
+-	return prog[i].target;
++	match = prog[i].target;
++
++#ifdef CONFIG_AIKERNEL_BPF
++	/* AI 聚焦异常 trace 事件：可改 match（空实现不改）；热路径仅 1 inc+分支 */
++	ai_bpf_trace_filter(filter, &match);
++#endif
++	return match;
+ }
+ EXPORT_SYMBOL_GPL(filter_match_preds);
+ 
+@@ -2478,6 +2489,11 @@
+ 
+ 		try_delay_free_filter(filter);
+ 
++#ifdef CONFIG_AIKERNEL_BPF
++		ai_telemetry_trace_filter_change(call->event.type, 0,
++						 call->class->system,
++						 filter_string);
++#endif
+ 		return 0;
+ 	}
+ 
+@@ -2504,6 +2520,10 @@
+ 			try_delay_free_filter(tmp);
+ 	}
+ 
++#ifdef CONFIG_AIKERNEL_BPF
++	ai_telemetry_trace_filter_change(call->event.type, err,
++					 call->class->system, filter_string);
++#endif
+ 	return err;
+ }
+ 
+@@ -2528,6 +2548,10 @@
+ 		system->filter = NULL;
+ 		/* Ensure all filters are no longer used */
+ 		filter_free_subsystem_filters(dir, tr, filter);
++#ifdef CONFIG_AIKERNEL_BPF
++		ai_telemetry_trace_filter_change(0, 0, system->name,
++						 filter_string);
++#endif
+ 		return 0;
+ 	}
+ 
+@@ -2541,6 +2565,9 @@
+ 		system->filter = filter;
+ 	}
+ 
++#ifdef CONFIG_AIKERNEL_BPF
++	ai_telemetry_trace_filter_change(0, err, system->name, filter_string);
++#endif
+ 	return err;
+ }
+ 

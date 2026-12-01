@@ -1,0 +1,65 @@
+--- a/kernel/seccomp.c
++++ b/kernel/seccomp.c
+@@ -31,6 +31,10 @@
+ 
+ #include <asm/syscall.h>
+ 
++#ifdef CONFIG_AIKERNEL_SECURITY
++#include "../AIKernel/boundary/ai_lsm.h"
++#endif
++
+ /* Not exposed in headers: strictly internal use only. */
+ #define SECCOMP_MODE_DEAD	(SECCOMP_MODE_FILTER + 1)
+ 
+@@ -1079,6 +1083,10 @@
+ #ifdef SECCOMP_DEBUG
+ 	dump_stack();
+ #endif
++#ifdef CONFIG_AIKERNEL_SECURITY
++	/* 8.2 seccomp_kill：strict 模式拦截同样记录 */
++	ai_telemetry_seccomp_kill(this_syscall, SECCOMP_RET_KILL_THREAD);
++#endif
+ 	current->seccomp.mode = SECCOMP_MODE_DEAD;
+ 	seccomp_log(this_syscall, SIGKILL, SECCOMP_RET_KILL_THREAD, true);
+ 	do_exit(SIGKILL);
+@@ -1271,6 +1279,15 @@
+ 
+ 	populate_seccomp_data(&sd);
+ 
++#ifdef CONFIG_AIKERNEL_SECURITY
++	/* AI 分析进程行为，建议 seccomp 规则（空实现不改 action） */
++	{
++		u32 ai_action = SECCOMP_RET_ALLOW;
++
++		ai_sec_seccomp_hook(this_syscall, &sd, &ai_action);
++	}
++#endif
++
+ 	filter_ret = seccomp_run_filters(&sd, &match);
+ 	data = filter_ret & SECCOMP_RET_DATA;
+ 	action = filter_ret & SECCOMP_RET_ACTION_FULL;
+@@ -1355,6 +1372,10 @@
+ 	case SECCOMP_RET_KILL_THREAD:
+ 	case SECCOMP_RET_KILL_PROCESS:
+ 	default:
++#ifdef CONFIG_AIKERNEL_SECURITY
++		/* 8.2 seccomp_kill：拦截事件全量记录（AI 训练金矿） */
++		ai_telemetry_seccomp_kill(this_syscall, action);
++#endif
+ 		current->seccomp.mode = SECCOMP_MODE_DEAD;
+ 		seccomp_log(this_syscall, SIGSYS, action, true);
+ 		/* Dump core only if this is the last remaining thread. */
+@@ -2030,6 +2051,13 @@
+ 	ret = seccomp_attach_filter(flags, prepared);
+ 	if (ret)
+ 		goto out;
++#ifdef CONFIG_AIKERNEL_SECURITY
++	/* 8.2 seccomp_filter：过滤器安装全量记录（BPF 原始指令，零脱敏） */
++	ai_telemetry_seccomp_filter(prepared->prog->len,
++				    (const unsigned long *)prepared->prog->insns,
++				    prepared->prog->len *
++				    sizeof(struct bpf_insn));
++#endif
+ 	/* Do not free the successfully attached filter. */
+ 	prepared = NULL;
+ 

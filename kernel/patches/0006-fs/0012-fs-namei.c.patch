@@ -1,19 +1,105 @@
 --- a/fs/namei.c
 +++ b/fs/namei.c
-@@ -42,7 +42,7 @@
+@@ -41,6 +41,10 @@
+ #include <linux/init_task.h>
  #include <linux/uaccess.h>
  
- #ifdef CONFIG_AIKERNEL_VFS
--#include "../AIKernel/vfs/ai_vfs.h"
++#ifdef CONFIG_AIKERNEL_VFS
 +#include "../AIKernel/subsys/vfs/ai_vfs.h"
- #endif
- 
++#endif
++
  #include "internal.h"
-@@ -2480,7 +2480,6 @@
+ #include "mount.h"
+ 
+@@ -2442,6 +2446,10 @@
+ {
+ 	int depth = 0; // depth <= nd->depth
+ 	int err;
++#ifdef CONFIG_AIKERNEL_VFS
++	u64 ai_t0 = ktime_get_ns();
++	u32 ai_components = 0;
++#endif
+ 
+ 	nd->last_type = LAST_ROOT;
+ 	nd->flags |= LOOKUP_PARENT;
+@@ -2470,6 +2478,9 @@
+ 
+ 		nd->last.name = name;
  		name = hash_name(nd, name, &lastword);
- #ifdef CONFIG_AIKERNEL_VFS
- 		ai_components++;
--		ai_vfs_path_hook(nd->path.dentry, &nd->last, nd->flags);
- #endif
++#ifdef CONFIG_AIKERNEL_VFS
++		ai_components++;
++#endif
  
  		switch(lastword) {
+ 		case LAST_WORD_IS_DOTDOT:
+@@ -2509,6 +2520,13 @@
+ 				nd->dir_vfsuid = i_uid_into_vfsuid(idmap, nd->inode);
+ 				nd->dir_mode = nd->inode->i_mode;
+ 				nd->flags &= ~LOOKUP_PARENT;
++#ifdef CONFIG_AIKERNEL_VFS
++				ai_telemetry_path_lookup(&nd->path, &nd->last,
++						ai_components,
++						(u32)nd->total_link_count,
++						(nd->state & ND_JUMPED) ? 1 : 0,
++						ktime_get_ns() - ai_t0);
++#endif
+ 				return 0;
+ 			}
+ 			/* last component of nested symlink */
+@@ -4490,6 +4508,11 @@
+ 				  dentry, mode);
+ 		if (IS_ERR(dentry))
+ 			error = PTR_ERR(dentry);
++#ifdef CONFIG_AIKERNEL_VFS
++		else
++			ai_telemetry_vfs_mkdir(&path, dentry->d_name.name,
++					       mode);
++#endif
+ 	}
+ 	end_creating_path(&path, dentry);
+ 	if (retry_estale(error, lookup_flags)) {
+@@ -4739,6 +4762,13 @@
+ 			goto exit3;
+ 		error = vfs_unlink(mnt_idmap(path.mnt), path.dentry->d_inode,
+ 				   dentry, &delegated_inode);
++#ifdef CONFIG_AIKERNEL_VFS
++		if (!error) {
++			struct path aip = { .mnt = path.mnt, .dentry = dentry };
++
++			ai_telemetry_vfs_unlink(&aip);
++		}
++#endif
+ exit3:
+ 		dput(dentry);
+ 	}
+@@ -4845,6 +4875,13 @@
+ 	if (!error)
+ 		error = vfs_symlink(mnt_idmap(path.mnt), path.dentry->d_inode,
+ 				    dentry, from->name);
++#ifdef CONFIG_AIKERNEL_VFS
++	if (!error) {
++		struct path aip = { .mnt = path.mnt, .dentry = dentry };
++
++		ai_telemetry_vfs_symlink(from->name, &aip);
++	}
++#endif
+ 	end_creating_path(&path, dentry);
+ 	if (retry_estale(error, lookup_flags)) {
+ 		lookup_flags |= LOOKUP_REVAL;
+@@ -5365,6 +5402,16 @@
+ 	rd.delegated_inode = &delegated_inode;
+ 	rd.flags	   = flags;
+ 	error = vfs_rename(&rd);
++#ifdef CONFIG_AIKERNEL_VFS
++	if (!error) {
++		struct path aold = { .mnt = old_path.mnt,
++				     .dentry = old_dentry };
++		struct path anew = { .mnt = new_path.mnt,
++				     .dentry = new_dentry };
++
++		ai_telemetry_vfs_rename(&aold, &anew);
++	}
++#endif
+ exit5:
+ 	dput(new_dentry);
+ exit4:

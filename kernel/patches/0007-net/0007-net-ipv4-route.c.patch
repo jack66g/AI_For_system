@@ -1,11 +1,39 @@
 --- a/net/ipv4/route.c
 +++ b/net/ipv4/route.c
-@@ -105,7 +105,7 @@
+@@ -104,6 +104,9 @@
+ #endif
  #include <net/secure_seq.h>
  #include <net/ip_tunnels.h>
- #ifdef CONFIG_AIKERNEL_NET
--#include "../../AIKernel/net/ai_net.h"
++#ifdef CONFIG_AIKERNEL_NET
 +#include "../../AIKernel/subsys/net/ai_net.h"
- #endif
++#endif
  
  #include "fib_lookup.h"
+ 
+@@ -2575,10 +2578,26 @@
+ 			reason = ip_route_input_mc(skb, daddr, saddr, dscp,
+ 						   dev, our);
+ 		}
++#ifdef CONFIG_AIKERNEL_NET
++		ai_telemetry_ip_route_lookup((u32)daddr, dev->ifindex,
++					     reason);
++#endif
+ 		return reason;
+ 	}
+ 
++#ifdef CONFIG_AIKERNEL_NET
++	{
++		enum skb_drop_reason ai_reason;
++
++		ai_reason = ip_route_input_slow(skb, daddr, saddr, dscp, dev,
++						res);
++		ai_telemetry_ip_route_lookup((u32)daddr, dev->ifindex,
++					     ai_reason);
++		return ai_reason;
++	}
++#else
+ 	return ip_route_input_slow(skb, daddr, saddr, dscp, dev, res);
++#endif
+ }
+ 
+ enum skb_drop_reason ip_route_input_noref(struct sk_buff *skb, __be32 daddr,

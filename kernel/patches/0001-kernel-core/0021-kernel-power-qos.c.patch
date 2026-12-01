@@ -1,0 +1,26 @@
+--- a/kernel/power/qos.c
++++ b/kernel/power/qos.c
+@@ -32,6 +32,10 @@
+ #include <linux/platform_device.h>
+ #include <linux/init.h>
+ #include <linux/kernel.h>
++
++#ifdef CONFIG_AIKERNEL_POWER
++#include "../../AIKernel/subsys/power/ai_power.h"
++#endif
+ #include <linux/debugfs.h>
+ #include <linux/seq_file.h>
+ 
+@@ -136,6 +140,12 @@
+ 
+ 	trace_pm_qos_update_target(action, prev_value, curr_value);
+ 
++#ifdef CONFIG_AIKERNEL_POWER
++	/* qos_constraint 遥测全量（type/action/prev/curr）。
++	 * 位于 pm_qos_lock 外（发射 ring 写无锁）。 */
++	ai_telemetry_qos_constraint(c->type, action, prev_value, curr_value);
++#endif
++
+ 	if (prev_value == curr_value)
+ 		return 0;
+ 

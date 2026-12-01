@@ -1,0 +1,28 @@
+--- a/kernel/time/hrtimer.c
++++ b/kernel/time/hrtimer.c
+@@ -47,6 +47,10 @@
+ 
+ #include <trace/events/timer.h>
+ 
++#ifdef CONFIG_AIKERNEL_TIME
++#include "../../AIKernel/subsys/time/ai_time.h"
++#endif
++
+ #include "tick-internal.h"
+ 
+ /*
+@@ -1809,6 +1813,14 @@
+ 
+ 	WARN_ON_ONCE(base->running != timer);
+ 	base->running = NULL;
++
++#ifdef CONFIG_AIKERNEL_TIME
++	/* hrtimer_latency 遥测：now - softexpires（1/64 采样，采样判定在发射内） */
++	ai_telemetry_hrtimer_latency((unsigned long)timer,
++				     (u64)ktime_to_ns(*now) -
++					hrtimer_get_softexpires_tv64(timer),
++				     restart != HRTIMER_NORESTART);
++#endif
+ }
+ 
+ static void __hrtimer_run_queues(struct hrtimer_cpu_base *cpu_base, ktime_t now,

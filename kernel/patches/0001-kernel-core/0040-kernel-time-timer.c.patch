@@ -1,0 +1,68 @@
+--- a/kernel/time/timer.c
++++ b/kernel/time/timer.c
+@@ -49,6 +49,13 @@
+ #include <linux/uaccess.h>
+ #include <asm/unistd.h>
+ #include <asm/div64.h>
++
++#ifdef CONFIG_AIKERNEL_TIME
++#include "../../AIKernel/subsys/time/ai_time.h"
++#include <linux/timekeeping.h>
++
++static DEFINE_PER_CPU(u32, ai_timer_batch_count);
++#endif
+ #include <asm/timex.h>
+ #include <asm/io.h>
+ 
+@@ -1782,6 +1789,11 @@
+ 		base->running_timer = timer;
+ 		detach_timer(timer, true);
+ 
++#ifdef CONFIG_AIKERNEL_TIME
++		/* 批次计数：每个过期定时器 1 次 per-CPU inc（无锁） */
++		__this_cpu_inc(ai_timer_batch_count);
++#endif
++
+ 		fn = timer->function;
+ 
+ 		if (WARN_ON_ONCE(!fn)) {
+@@ -2345,12 +2357,23 @@
+ {
+ 	struct hlist_head heads[LVL_DEPTH];
+ 	int levels;
++#ifdef CONFIG_AIKERNEL_TIME
++	u32 ai_start_count;
++	u64 ai_start_ns = 0;
++	bool ai_sampled = ai_time_sample_take(32);
++#endif
+ 
+ 	lockdep_assert_held(&base->lock);
+ 
+ 	if (base->running_timer)
+ 		return;
+ 
++#ifdef CONFIG_AIKERNEL_TIME
++	ai_start_count = __this_cpu_read(ai_timer_batch_count);
++	if (ai_sampled)
++		ai_start_ns = ktime_get_ns();
++#endif
++
+ 	while (time_after_eq(jiffies, base->clk) &&
+ 	       time_after_eq(jiffies, base->next_expiry)) {
+ 		levels = collect_expired_timers(base, heads);
+@@ -2373,6 +2396,15 @@
+ 		while (levels--)
+ 			expire_timers(base, heads + levels);
+ 	}
++
++#ifdef CONFIG_AIKERNEL_TIME
++	if (ai_sampled) {
++		/* timer_expire 批量遥测：批次计数 + 处理时长（1/32 采样） */
++		ai_telemetry_timer_expire(__this_cpu_read(ai_timer_batch_count) -
++					  ai_start_count,
++					  ktime_get_ns() - ai_start_ns);
++	}
++#endif
+ }
+ 
+ static void __run_timer_base(struct timer_base *base)

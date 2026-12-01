@@ -1,0 +1,63 @@
+--- a/mm/workingset.c
++++ b/mm/workingset.c
+@@ -16,6 +16,9 @@
+ #include <linux/dax.h>
+ #include <linux/fs.h>
+ #include <linux/mm.h>
++#ifdef CONFIG_AIKERNEL_MM
++#include "../../AIKernel/subsys/mm/ai_mm.h"
++#endif
+ #include "internal.h"
+ 
+ /*
+@@ -563,8 +566,34 @@
+ 
+ 	mod_lruvec_state(lruvec, WORKINGSET_REFAULT_BASE + file, nr);
+ 
++#ifdef CONFIG_AIKERNEL_MM
++	{
++		unsigned long eviction;
++		unsigned long refault;
++		unsigned long distance = 0;
++		int memcgid;
++		struct pglist_data *spgdat;
++		bool wsflag = false;
++		bool recent;
++		struct address_space *mapping = folio_mapping(folio);
++
++		unpack_shadow(shadow, &memcgid, &spgdat, &eviction, &wsflag);
++		eviction <<= bucket_order;
++		refault = atomic_long_read(&lruvec->nonresident_age);
++		distance = (refault - eviction) & EVICTION_MASK;
++
++		recent = workingset_test_recent(shadow, file, &workingset, true);
++		/* w6k: swap_space.host 恒 NULL（同 Bug1），swapcache refault 防御 */
++		ai_mm_emit_workingset_refault((mapping && mapping->host) ? mapping->host->i_ino : 0,
++					      folio->index, distance,
++					      recent ? 1 : 0);
++		if (!recent)
++			return;
++	}
++#else
+ 	if (!workingset_test_recent(shadow, file, &workingset, true))
+ 		return;
++#endif
+ 
+ 	folio_set_active(folio);
+ 	workingset_age_nonresident(lruvec, nr);
+@@ -592,6 +621,15 @@
+ 	 * Filter non-memcg pages here, e.g. unmap can call
+ 	 * mark_page_accessed() on VDSO pages.
+ 	 */
++#ifdef CONFIG_AIKERNEL_MM
++	{
++		struct address_space *mapping = folio_mapping(folio);
++
++		/* w6k: 同上防御，匿名页 activation 路径 folio_mapping 亦可返回 swap_space */
++		ai_mm_emit_workingset_activate((mapping && mapping->host) ? mapping->host->i_ino : 0,
++					      folio->index);
++	}
++#endif
+ 	if (mem_cgroup_disabled() || folio_memcg_charged(folio))
+ 		workingset_age_nonresident(folio_lruvec(folio), folio_nr_pages(folio));
+ }

@@ -1,0 +1,42 @@
+--- a/security/keys/keyctl.c
++++ b/security/keys/keyctl.c
+@@ -22,6 +22,9 @@
+ #include <linux/uio.h>
+ #include <linux/uaccess.h>
+ #include <keys/request_key_auth-type.h>
++#ifdef CONFIG_AIKERNEL_SECURITY
++#include "../../AIKernel/boundary/ai_lsm.h"
++#endif
+ #include "internal.h"
+ 
+ static const unsigned char keyrings_capabilities[2] = {
+@@ -396,8 +399,14 @@
+ 	ret = 0;
+ 	if (test_bit(KEY_FLAG_KEEP, &key->flags))
+ 		ret = -EPERM;
+-	else
++	else {
+ 		key_revoke(key);
++#ifdef CONFIG_AIKERNEL_SECURITY
++		/* B 轨 8.5：key_revoke 全量记录（描述/uid，零脱敏） */
++		ai_telemetry_key_revoke(key->description,
++					from_kuid(&init_user_ns, key->uid));
++#endif
++	}
+ 
+ 	key_ref_put(key_ref);
+ error:
+@@ -924,6 +933,13 @@
+ 	}
+ 	kvfree_sensitive(key_data, key_data_len);
+ 
++#ifdef CONFIG_AIKERNEL_SECURITY
++	/* B 轨 8.5：key_read——密钥读取成功全量记录（描述/uid，零脱敏） */
++	if (ret > 0)
++		ai_telemetry_key_read(key->description,
++				      from_kuid(&init_user_ns, key->uid));
++#endif
++
+ key_put_out:
+ 	key_put(key);
+ out:

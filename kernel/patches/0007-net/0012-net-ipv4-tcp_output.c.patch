@@ -1,11 +1,35 @@
 --- a/net/ipv4/tcp_output.c
 +++ b/net/ipv4/tcp_output.c
-@@ -51,7 +51,7 @@
+@@ -50,6 +50,9 @@
+ #include <linux/skbuff_ref.h>
  
  #include <trace/events/tcp.h>
- #ifdef CONFIG_AIKERNEL_NET
--#include "../../AIKernel/net/ai_net.h"
++#ifdef CONFIG_AIKERNEL_NET
 +#include "../../AIKernel/subsys/net/ai_net.h"
- #endif
++#endif
  
  /* Refresh clocks of a TCP socket,
+  * ensuring monotically increasing values.
+@@ -1630,6 +1633,11 @@
+ 
+ 	tcp_add_tx_delay(skb, tp);
+ 
++#ifdef CONFIG_AIKERNEL_NET
++	ai_telemetry_tcp_packet_raw_tx(sk, skb);
++	ai_net_http_tls_scan(sk, skb, tcp_header_size, true);
++#endif
++
+ 	err = INDIRECT_CALL_INET(icsk->icsk_af_ops->queue_xmit,
+ 				 inet6_csk_xmit, ip_queue_xmit,
+ 				 sk, skb, &inet->cork.fl);
+@@ -3630,6 +3638,10 @@
+ 	if (tp->undo_retrans < 0)
+ 		tp->undo_retrans = 0;
+ 	tp->undo_retrans += tcp_skb_pcount(skb);
++#ifdef CONFIG_AIKERNEL_NET
++	if (err == 0)
++		ai_telemetry_tcp_retransmit(sk, skb, err);
++#endif
+ 	return err;
+ }
+ 

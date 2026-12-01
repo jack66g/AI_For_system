@@ -1,0 +1,33 @@
+--- a/mm/hugetlb.c
++++ b/mm/hugetlb.c
+@@ -22,6 +22,9 @@
+ #include <linux/sysfs.h>
+ #include <linux/slab.h>
+ #include <linux/sched/mm.h>
++#ifdef CONFIG_AIKERNEL_MM
++#include "../../AIKernel/subsys/mm/ai_mm.h"
++#endif
+ #include <linux/mmdebug.h>
+ #include <linux/sched/signal.h>
+ #include <linux/rmap.h>
+@@ -3142,6 +3145,10 @@
+ 		return ERR_PTR(-ENOSPC);
+ 	}
+ 
++#ifdef CONFIG_AIKERNEL_MM
++	ai_mm_emit_hugetlb_alloc(h->name, 1);
++#endif
++
+ 	return folio;
+ 
+ out_uncharge_cgroup:
+@@ -3164,6 +3171,9 @@
+ out_end_reservation:
+ 	if (map_chg != MAP_CHG_ENFORCED)
+ 		vma_end_reservation(h, vma, addr);
++#ifdef CONFIG_AIKERNEL_MM
++	ai_mm_emit_hugetlb_alloc(h->name, 0);
++#endif
+ 	return ERR_PTR(-ENOSPC);
+ }
+ 

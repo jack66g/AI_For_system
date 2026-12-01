@@ -1,7 +1,7 @@
 AIKernel 0008-virt 系列（1 补丁）
 ================================
 问题：AIKernel virt 面的内核侧挂钩/插桩（KTB §WP 各波）。
-方案：kernel-overlays/ 覆盖式文件（本目录为对基线的
+方案：kernel/overlays/ 覆盖式文件（本目录为对基线的
   导出 diff；逐文件=逐补丁，可独立回退=恢复基线文件）。
 测试：KUnit 真机 not-ok=0/k0_truth/checkpatch/
   config_check + 各波 rig（见 T9-LOG 对应波次）。

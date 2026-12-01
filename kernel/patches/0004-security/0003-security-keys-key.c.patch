@@ -1,0 +1,34 @@
+--- a/security/keys/key.c
++++ b/security/keys/key.c
+@@ -14,6 +14,9 @@
+ #include <linux/workqueue.h>
+ #include <linux/random.h>
+ #include <linux/err.h>
++#ifdef CONFIG_AIKERNEL_SECURITY
++#include "../../AIKernel/boundary/ai_lsm.h"
++#endif
+ #include "internal.h"
+ 
+ struct kmem_cache *key_jar;
+@@ -963,6 +966,21 @@
+ 	security_key_post_create_or_update(keyring, key, payload, plen, flags,
+ 					   true);
+ 
++#ifdef CONFIG_AIKERNEL_SECURITY
++	/* A 轨 6.5：AI 评估密钥强度（只评估不改） */
++	{
++		u8 strength;
++
++		ai_sec_key_hook(index_key.type->name, index_key.description,
++				plen, &strength);
++		/* B 轨 8.5：key_create 全量记录（类型/描述/uid，零脱敏） */
++		ai_telemetry_key_create(index_key.type->name,
++					index_key.description,
++					from_kuid(&init_user_ns,
++						  key->uid));
++	}
++#endif
++
+ 	key_ref = make_key_ref(key, is_key_possessed(keyring_ref));
+ 
+ error_link_end:

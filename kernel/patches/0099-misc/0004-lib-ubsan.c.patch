@@ -1,0 +1,25 @@
+--- a/lib/ubsan.c
++++ b/lib/ubsan.c
+@@ -16,6 +16,9 @@
+ #include <linux/uaccess.h>
+ #include <linux/ubsan.h>
+ #include <kunit/test-bug.h>
++#ifdef CONFIG_AIKERNEL_SECURITY
++#include "../AIKernel/boundary/ai_lsm.h"
++#endif
+ 
+ #include "ubsan.h"
+ 
+@@ -222,6 +225,12 @@
+ 
+ 	pr_warn(CUT_HERE);
+ 
++#ifdef CONFIG_AIKERNEL_SECURITY
++	/* B 轨 8.7：ubsan_detect——完整报告（bug_type/文件/行号，训练金矿，零脱敏） */
++	ai_telemetry_ubsan_detect(reason, loc->file_name,
++				  loc->line & LINE_MASK);
++#endif
++
+ 	pr_err("UBSAN: %s in %s:%d:%d\n", reason, loc->file_name,
+ 		loc->line & LINE_MASK, loc->column & COLUMN_MASK);
+ 

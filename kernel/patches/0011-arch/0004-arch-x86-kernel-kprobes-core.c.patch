@@ -1,0 +1,26 @@
+--- a/arch/x86/kernel/kprobes/core.c
++++ b/arch/x86/kernel/kprobes/core.c
+@@ -28,6 +28,9 @@
+  */
+ #include <linux/kprobes.h>
+ #include <linux/ptrace.h>
++#ifdef CONFIG_AIKERNEL_BPF
++#include "../../../../AIKernel/subsys/bpf/ai_bpf.h"
++#endif
+ #include <linux/string.h>
+ #include <linux/slab.h>
+ #include <linux/hardirq.h>
+@@ -1002,6 +1005,13 @@
+ 			set_current_kprobe(p, regs, kcb);
+ 			kcb->kprobe_status = KPROBE_HIT_ACTIVE;
+ 
++#ifdef CONFIG_AIKERNEL_BPF
++			/* kprobe_hit 热点统计（int3 路径：单探针/聚合探针全覆盖，
++			 * 1/64 采样；优化/ftrace 路径在 opt.c/ftrace.c 对应点） */
++			ai_telemetry_kprobe_hit((unsigned long)p->addr,
++						 p->symbol_name);
++#endif
++
+ 			/*
+ 			 * If we have no pre-handler or it returned 0, we
+ 			 * continue with normal processing.  If we have a

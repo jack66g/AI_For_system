@@ -1,11 +1,69 @@
 --- a/arch/x86/entry/syscall_64.c
 +++ b/arch/x86/entry/syscall_64.c
-@@ -9,7 +9,7 @@
+@@ -8,6 +8,9 @@
+ #include <linux/entry-common.h>
  #include <linux/nospec.h>
  #include <asm/syscall.h>
- #ifdef CONFIG_AIKERNEL_RUNTIME
--#include "../../../AIKernel/core/ai_proc.h"
++#ifdef CONFIG_AIKERNEL_RUNTIME
 +#include "../../../AIKernel/senses/ai_proc.h"
- #endif
++#endif
  
  #define __SYSCALL(nr, sym) extern long __x64_##sym(const struct pt_regs *);
+ #define __SYSCALL_NORETURN(nr, sym) extern long __noreturn __x64_##sym(const struct pt_regs *);
+@@ -31,6 +34,15 @@
+ };
+ #undef  __SYSCALL
+ 
++#ifdef CONFIG_AIKERNEL_RUNTIME
++/* AIKernel：syscall 名称表（B 轨 5.4 syscall_entry 的 syscall_name 字段） */
++#define __SYSCALL(nr, sym) [nr] = #sym,
++static const char *const ai_syscall_names[] = {
++#include <asm/syscalls_64.h>
++};
++#undef  __SYSCALL
++#endif
++
+ #define __SYSCALL(nr, sym) case nr: return __x64_##sym(regs);
+ long x64_sys_call(const struct pt_regs *regs, unsigned int nr)
+ {
+@@ -91,10 +103,40 @@
+ 
+ 	instrumentation_begin();
+ 
++#ifdef CONFIG_AIKERNEL_RUNTIME
++	/* B 轨 5.4：syscall 全量参数（默认 1/256 采样，entry/exit 配对；
++	 * 5.4 与 15.3 的频率/序列/错误簇统计在 ai_proc 内完成） */
++	{
++		u64 ai_ts = 0;
++		bool ai_sampled = false;
++
++		if (nr >= 0 && nr < NR_syscalls) {
++			const char *ai_name = ai_syscall_names[nr];
++
++			if (!ai_name)
++				ai_name = "?";
++			ai_sampled = ai_telemetry_syscall_entry(
++					(u32)nr, ai_name,
++					regs->di, regs->si, regs->dx,
++					regs->r10, regs->r8, regs->r9, &ai_ts);
++		}
++
++		if (!do_syscall_x64(regs, nr) && !do_syscall_x32(regs, nr) &&
++		    nr != -1) {
++			/* Invalid system call, but still a system call. */
++			regs->ax = __x64_sys_ni_syscall(regs);
++		}
++
++		if (nr >= 0 && nr < NR_syscalls)
++			ai_telemetry_syscall_exit((u32)nr, regs->ax, ai_ts,
++						  ai_sampled);
++	} 
++#else
+ 	if (!do_syscall_x64(regs, nr) && !do_syscall_x32(regs, nr) && nr != -1) {
+ 		/* Invalid system call, but still a system call. */
+ 		regs->ax = __x64_sys_ni_syscall(regs);
+ 	}
++#endif
+ 
+ 	instrumentation_end();
+ 	syscall_exit_to_user_mode(regs);

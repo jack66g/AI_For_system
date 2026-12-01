@@ -1,0 +1,8 @@
+--- a/samples/Makefile
++++ b/samples/Makefile
+@@ -45,3 +45,5 @@
+ obj-$(CONFIG_SAMPLE_DAMON_MTIER)	+= damon/
+ obj-$(CONFIG_SAMPLE_HUNG_TASK)		+= hung_task/
+ obj-$(CONFIG_SAMPLE_TSM_MR)		+= tsm-mr/
++obj-$(CONFIG_SAMPLE_AI_SCHED_POLICY)	+= ai/
++obj-$(CONFIG_SAMPLE_AI_BPF_HELPER)	+= ai/

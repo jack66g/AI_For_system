@@ -1,11 +1,66 @@
 --- a/fs/open.c
 +++ b/fs/open.c
-@@ -30,7 +30,7 @@
+@@ -28,6 +28,10 @@
+ #include <linux/rcupdate.h>
+ #include <linux/audit.h>
  #include <linux/falloc.h>
- 
- #ifdef CONFIG_AIKERNEL_VFS
--#include "../AIKernel/vfs/ai_vfs.h"
++
++#ifdef CONFIG_AIKERNEL_VFS
 +#include "../AIKernel/subsys/vfs/ai_vfs.h"
- #endif
++#endif
  #include <linux/fs_struct.h>
  #include <linux/dnotify.h>
+ #include <linux/compat.h>
+@@ -634,6 +638,10 @@
+ 	struct inode *delegated_inode = NULL;
+ 	struct iattr newattrs;
+ 	int error;
++#ifdef CONFIG_AIKERNEL_VFS
++	umode_t ai_old_mode = inode->i_mode;
++	umode_t ai_new_mode;
++#endif
+ 
+ 	error = mnt_want_write(path->mnt);
+ 	if (error)
+@@ -658,6 +666,13 @@
+ 	}
+ out_mnt_unlock:
+ 	mnt_drop_write(path->mnt);
++#ifdef CONFIG_AIKERNEL_VFS
++	if (!error) {
++		ai_new_mode = (mode & S_IALLUGO) |
++			      (inode->i_mode & ~S_IALLUGO);
++		ai_telemetry_vfs_chmod(path, ai_old_mode, ai_new_mode);
++	}
++#endif
+ 	return error;
+ }
+ 
+@@ -796,6 +811,12 @@
+ 		if (!error)
+ 			goto retry_deleg;
+ 	}
++#ifdef CONFIG_AIKERNEL_VFS
++	if (!error)
++		ai_telemetry_vfs_chown(path,
++				from_kuid(&init_user_ns, inode->i_uid),
++				user);
++#endif
+ 	return error;
+ }
+ 
+@@ -1102,6 +1123,14 @@
+ 		 * symmetry.
+ 		 */
+ 		fsnotify_open(file);
++#ifdef CONFIG_AIKERNEL_VFS
++		/*
++		 * vfs_open 全量路径事件（字符设备由 chrdev_open() 补记，
++		 * 避免同一 open 双记；见设计文档 2.1）。
++		 */
++		if (!S_ISCHR(file->f_inode->i_mode))
++			ai_telemetry_vfs_open(file);
++#endif
+ 	}
+ 	return ret;
+ }

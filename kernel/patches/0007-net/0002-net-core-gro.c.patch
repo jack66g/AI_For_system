@@ -1,11 +1,24 @@
 --- a/net/core/gro.c
 +++ b/net/core/gro.c
-@@ -6,7 +6,7 @@
+@@ -5,6 +5,9 @@
+ #include <net/busy_poll.h>
  #include <trace/events/net.h>
  #include <linux/skbuff_ref.h>
- #ifdef CONFIG_AIKERNEL_NET
--#include "../../AIKernel/net/ai_net.h"
++#ifdef CONFIG_AIKERNEL_NET
 +#include "../../AIKernel/subsys/net/ai_net.h"
- #endif
++#endif
  
  #define MAX_GRO_SKBS 8
+ 
+@@ -677,6 +680,11 @@
+ 
+ 	ret = gro_skb_finish(gro, skb, dev_gro_receive(gro, skb));
+ 	trace_napi_gro_receive_exit(ret);
++#ifdef CONFIG_AIKERNEL_NET
++	ai_telemetry_gro_receive(skb->dev ? skb->dev->name : "?", ret);
++	if (ret == GRO_MERGED)
++		ai_telemetry_gro_merge(skb->dev ? skb->dev->name : "?", ret);
++#endif
+ 
+ 	return ret;
+ }

@@ -1,0 +1,26 @@
+--- a/mm/compaction.c
++++ b/mm/compaction.c
+@@ -24,6 +24,9 @@
+ #include <linux/page_owner.h>
+ #include <linux/psi.h>
+ #include <linux/cpuset.h>
++#ifdef CONFIG_AIKERNEL_MM
++#include "../../AIKernel/subsys/mm/ai_mm.h"
++#endif
+ #include "internal.h"
+ 
+ #ifdef CONFIG_COMPACTION
+@@ -2772,6 +2775,13 @@
+ 
+ 	trace_mm_compaction_end(cc, start_pfn, end_pfn, sync, ret);
+ 
++#ifdef CONFIG_AIKERNEL_MM
++	ai_mm_emit_compaction(zone_to_nid(cc->zone), (u8)cc->order,
++			      (ret == COMPACT_SUCCESS) ? 1 : 0,
++			      cc->total_migrate_scanned +
++			      cc->total_free_scanned);
++#endif
++
+ 	VM_BUG_ON(!list_empty(&cc->migratepages));
+ 
+ 	return ret;

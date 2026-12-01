@@ -1,0 +1,13 @@
+--- a/kernel/sched/deadline.c
++++ b/kernel/sched/deadline.c
+@@ -22,6 +22,10 @@
+ #include "sched.h"
+ #include "pelt.h"
+ 
++#ifdef CONFIG_AIKERNEL_SCHED
++#include "../../AIKernel/subsys/sched/ai_sched.h"
++#endif
++
+ /*
+  * Default limits for DL period; on the top end we guard against small util
+  * tasks still getting ridiculously long effective runtimes, on the bottom end we

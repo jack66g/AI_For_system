@@ -1,20 +1,53 @@
 --- a/net/ipv4/tcp.c
 +++ b/net/ipv4/tcp.c
-@@ -289,7 +289,7 @@
+@@ -288,6 +288,9 @@
+ #include <net/hotdata.h>
  #include <trace/events/tcp.h>
  #include <net/rps.h>
- #ifdef CONFIG_AIKERNEL_NET
--#include "../../AIKernel/net/ai_net.h"
++#ifdef CONFIG_AIKERNEL_NET
 +#include "../../AIKernel/subsys/net/ai_net.h"
- #endif
++#endif
  
  #include "../core/devmem.h"
-@@ -434,7 +434,7 @@
  
- #if defined(CONFIG_NET) && defined(CONFIG_AIKERNEL_RUNTIME)
- #include <net/net_namespace.h>
--#include "../../AIKernel/net/ai_net.h"
+@@ -429,6 +432,30 @@
+ EXPORT_IPV6_MOD_GPL(tcp_md5_destruct_sock);
+ #endif
+ 
++#if defined(CONFIG_NET) && defined(CONFIG_AIKERNEL_RUNTIME)
++#include <net/net_namespace.h>
 +#include "../../AIKernel/subsys/net/ai_net.h"
- /*
-  * AIKernel 可控制参数 "net.rto"（数据计划 20.3）访问器（vmscan.c swappiness
-  * 同范式）：value 单位毫秒，写 init_net.ipv4.sysctl_tcp_rto_min_us ——
++/*
++ * AIKernel 可控制参数 "net.rto"（数据计划 20.3）访问器（vmscan.c swappiness
++ * 同范式）：value 单位毫秒，写 init_net.ipv4.sysctl_tcp_rto_min_us ——
++ * 本文件 tcp_init_sock()（下行）消费，单位微秒，作用于 init_net 内新建
++ * TCP 连接的 RTO 下限。范围 1~10000ms 由 AIKernel/core/ai_control.c
++ * 注册表 clamp；CONFIG_AIKERNEL_RUNTIME=n 时本段整体剔除。
++ */
++int ai_tcp_rto_min_get(void)
++{
++	return READ_ONCE(init_net.ipv4.sysctl_tcp_rto_min_us);
++}
++EXPORT_SYMBOL_GPL(ai_tcp_rto_min_get);
++
++int ai_tcp_rto_min_set(int ms)
++{
++	WRITE_ONCE(init_net.ipv4.sysctl_tcp_rto_min_us, ms * 1000);
++	return 0;
++}
++EXPORT_SYMBOL_GPL(ai_tcp_rto_min_set);
++#endif /* CONFIG_NET && CONFIG_AIKERNEL_RUNTIME */
++
+ /* Address-family independent initialization for a tcp_sock.
+  *
+  * NOTE: A lot of things set to zero explicitly by call to
+@@ -5123,6 +5150,9 @@
+ 	if (tcp_need_reset(sk->sk_state))
+ 		tcp_send_active_reset(sk, SK_RST_REASON_TCP_STATE);
+ 	tcp_done_with_error(sk, err);
++#ifdef CONFIG_AIKERNEL_NET
++	ai_telemetry_tcp_abort(sk, err);
++#endif
+ 
+ out:
+ 	bh_unlock_sock(sk);

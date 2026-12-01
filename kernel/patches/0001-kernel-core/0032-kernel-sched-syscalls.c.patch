@@ -1,0 +1,62 @@
+--- a/kernel/sched/syscalls.c
++++ b/kernel/sched/syscalls.c
+@@ -16,6 +16,10 @@
+ #include "sched.h"
+ #include "autogroup.h"
+ 
++#ifdef CONFIG_AIKERNEL_SCHED
++#include "../../AIKernel/subsys/sched/ai_sched.h"
++#endif
++
+ static inline int __normal_prio(int policy, int rt_prio, int nice)
+ {
+ 	int prio;
+@@ -1136,6 +1140,9 @@
+ {
+ 	int retval;
+ 	cpumask_var_t cpus_allowed, new_mask;
++#ifdef CONFIG_AIKERNEL_SCHED
++	const struct cpumask *ai_old_cpus;
++#endif
+ 
+ 	if (!alloc_cpumask_var(&cpus_allowed, GFP_KERNEL))
+ 		return -ENOMEM;
+@@ -1151,6 +1158,10 @@
+ 	ctx->new_mask = new_mask;
+ 	ctx->flags |= SCA_CHECK;
+ 
++#ifdef CONFIG_AIKERNEL_SCHED
++	ai_old_cpus = p->cpus_ptr;
++#endif
++
+ 	retval = dl_task_check_affinity(p, new_mask);
+ 	if (retval)
+ 		goto out_free_new_mask;
+@@ -1158,6 +1169,27 @@
+ 	retval = __set_cpus_allowed_ptr(p, ctx);
+ 	if (retval)
+ 		goto out_free_new_mask;
++#ifdef CONFIG_AIKERNEL_SCHED
++	{
++		struct ai_sched_affinity_payload af;
++		unsigned int i, n;
++
++		n = min_t(unsigned int, BITS_TO_LONGS(NR_CPUS),
++			  BITS_TO_LONGS(nr_cpu_ids));
++		af.type = AI_SCHED_AFFINITY_CHANGE;
++		af.pid = task_pid_nr(p);
++		for (i = 0; i < n; i++) {
++			af.old_mask[i] = cpumask_bits(ai_old_cpus)[i];
++			af.new_mask[i] = cpumask_bits(p->cpus_ptr)[i];
++		}
++		for (; i < BITS_TO_LONGS(NR_CPUS); i++) {
++			af.old_mask[i] = 0;
++			af.new_mask[i] = 0;
++		}
++		strscpy(af.comm, p->comm, TASK_COMM_LEN);
++		ai_telemetry_cpu_hotplug(AI_SEV_NORMAL, &af, sizeof(af));
++	}
++#endif
+ 
+ 	cpuset_cpus_allowed(p, cpus_allowed);
+ 	if (!cpumask_subset(new_mask, cpus_allowed)) {

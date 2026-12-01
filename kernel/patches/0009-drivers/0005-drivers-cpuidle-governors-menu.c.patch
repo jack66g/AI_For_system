@@ -1,0 +1,29 @@
+--- a/drivers/cpuidle/governors/menu.c
++++ b/drivers/cpuidle/governors/menu.c
+@@ -17,6 +17,10 @@
+ #include <linux/sched/stat.h>
+ #include <linux/math64.h>
+ 
++#ifdef CONFIG_AIKERNEL_POWER
++#include "../../../../AIKernel/subsys/power/ai_power.h"
++#endif
++
+ #include "gov.h"
+ 
+ #define BUCKETS 6
+@@ -497,6 +501,15 @@
+ 	data->correction_factor[data->bucket] = new_factor;
+ 
+ 	menu_update_intervals(data, ktime_to_us(measured_ns));
++
++#ifdef CONFIG_AIKERNEL_POWER
++	/*
++	 * 第12类 C-state 驻留遥测（1/64 采样，出口侧非决策热路径）：
++	 * state_idx/residency（原始 last_residency_ns）/state_name 全量零脱敏。
++	 */
++	ai_telemetry_cpuidle_state(dev->cpu, last_idx, dev->last_residency_ns,
++				   target->name);
++#endif
+ }
+ 
+ /**

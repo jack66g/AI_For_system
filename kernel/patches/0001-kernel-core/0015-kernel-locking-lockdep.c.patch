@@ -1,0 +1,58 @@
+--- a/kernel/locking/lockdep.c
++++ b/kernel/locking/lockdep.c
+@@ -59,6 +59,10 @@
+ #include <linux/console.h>
+ #include <linux/kasan.h>
+ 
++#ifdef CONFIG_AIKERNEL_LOCK
++#include "../../AIKernel/subsys/lock/ai_lock.h"
++#endif
++
+ #include <asm/sections.h>
+ 
+ #include "lockdep_internals.h"
+@@ -2043,6 +2047,14 @@
+ 	if (!debug_locks_off_graph_unlock() || debug_locks_silent)
+ 		return;
+ 
++#ifdef CONFIG_AIKERNEL_LOCK
++	/* lockdep_deadlock 全量遥测（循环依赖警告路径，AI 死锁预测训练数据） */
++	ai_telemetry_lockdep_deadlock(AI_LOCK_LOCKDEP_CIRCULAR,
++				      (unsigned long)hlock_class(check_src),
++				      (unsigned long)hlock_class(check_tgt),
++				      current->lockdep_depth);
++#endif
++
+ 	this->trace = save_trace();
+ 	if (!this->trace)
+ 		return;
+@@ -2586,6 +2598,14 @@
+ 	if (!debug_locks_off_graph_unlock() || debug_locks_silent)
+ 		return;
+ 
++#ifdef CONFIG_AIKERNEL_LOCK
++	/* lockdep_deadlock 全量遥测（irq 反转警告路径，AI 死锁预测训练数据） */
++	ai_telemetry_lockdep_deadlock(AI_LOCK_LOCKDEP_IRQ_INVERSION,
++				      (unsigned long)hlock_class(prev),
++				      (unsigned long)hlock_class(next),
++				      curr->lockdep_depth);
++#endif
++
+ 	nbcon_cpu_emergency_enter();
+ 
+ 	pr_warn("\n");
+@@ -3043,6 +3063,14 @@
+ 	if (!debug_locks_off_graph_unlock() || debug_locks_silent)
+ 		return;
+ 
++#ifdef CONFIG_AIKERNEL_LOCK
++	/* lockdep_deadlock 全量遥测（递归锁警告路径，AI 死锁预测训练数据） */
++	ai_telemetry_lockdep_deadlock(AI_LOCK_LOCKDEP_RECURSIVE,
++				      (unsigned long)hlock_class(prev),
++				      (unsigned long)hlock_class(next),
++				      curr->lockdep_depth);
++#endif
++
+ 	nbcon_cpu_emergency_enter();
+ 
+ 	pr_warn("\n");

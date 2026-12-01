@@ -1,0 +1,50 @@
+--- a/kernel/fork.c
++++ b/kernel/fork.c
+@@ -97,6 +97,9 @@
+ #include <linux/kasan.h>
+ #include <linux/randomize_kstack.h>
+ #include <linux/scs.h>
++#ifdef CONFIG_AIKERNEL_RUNTIME
++#include "../AIKernel/senses/ai_proc.h"
++#endif
+ #include <linux/io_uring.h>
+ #include <linux/bpf.h>
+ #include <linux/stackprotector.h>
+@@ -2451,6 +2454,37 @@
+ 
+ 	copy_oom_score_adj(clone_flags, p);
+ 
++#ifdef CONFIG_AIKERNEL_RUNTIME
++	/* A 轨 14.1：AI 进程分类标记（写 pid 槽表）
++	 * B 轨 6.1/6.4/6.5：fork/kthread 生命周期、ns_change、cgroup_attach 全量 */
++	{
++		u64 ai_ns_flags = clone_flags & (CLONE_NEWNS | CLONE_NEWPID |
++				   CLONE_NEWUSER | CLONE_NEWNET | CLONE_NEWIPC |
++				   CLONE_NEWUTS | CLONE_NEWCGROUP | CLONE_NEWTIME);
++
++		ai_proc_classify_hook(p, args);
++
++		if (args->kthread) {
++			ai_telemetry_process_kthread(task_pid_nr(p), p->comm);
++		}
++		ai_telemetry_process_fork(task_pid_nr(current),
++					  task_pid_nr(p), clone_flags,
++					  current->comm, p->comm);
++		if (ai_ns_flags)
++			ai_telemetry_ns_change(task_pid_nr(p), ai_ns_flags,
++					       p->comm);
++		if (current->cgroups && current->cgroups->dfl_cgrp) {
++			char ai_cg_path[256];
++
++			if (cgroup_path(current->cgroups->dfl_cgrp,
++					ai_cg_path, sizeof(ai_cg_path)))
++				strscpy(ai_cg_path, "?", sizeof(ai_cg_path));
++			ai_telemetry_cgroup_attach(task_pid_nr(p), p->comm,
++						   ai_cg_path);
++		}
++	}
++#endif
++
+ 	return p;
+ 
+ bad_fork_core_free:

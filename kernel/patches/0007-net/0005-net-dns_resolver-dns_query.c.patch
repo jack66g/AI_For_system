@@ -1,11 +1,23 @@
 --- a/net/dns_resolver/dns_query.c
 +++ b/net/dns_resolver/dns_query.c
-@@ -45,7 +45,7 @@
+@@ -44,6 +44,9 @@
+ 
  #include <keys/dns_resolver-type.h>
  #include <keys/user-type.h>
- #ifdef CONFIG_AIKERNEL_NET
--#include "../../AIKernel/net/ai_net.h"
++#ifdef CONFIG_AIKERNEL_NET
 +#include "../../AIKernel/subsys/net/ai_net.h"
- #endif
++#endif
  
  #include "internal.h"
+ 
+@@ -167,6 +170,10 @@
+ 	key_put(rkey);
+ out:
+ 	kleave(" = %d", ret);
++#ifdef CONFIG_AIKERNEL_NET
++	ai_telemetry_dns_query(name, namelen, type, _result ? *_result : NULL,
++			       ret);
++#endif
+ 	return ret;
+ }
+ EXPORT_SYMBOL(dns_query);

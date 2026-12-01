@@ -1,0 +1,26 @@
+--- a/mm/usercopy.c
++++ b/mm/usercopy.c
+@@ -21,6 +21,9 @@
+ #include <linux/vmalloc.h>
+ #include <linux/atomic.h>
+ #include <linux/jump_label.h>
++#ifdef CONFIG_AIKERNEL_SECURITY
++#include "../AIKernel/boundary/ai_lsm.h"
++#endif
+ #include <asm/sections.h>
+ #include "slab.h"
+ 
+@@ -87,6 +90,13 @@
+ 			       bool to_user, unsigned long offset,
+ 			       unsigned long len)
+ {
++#ifdef CONFIG_AIKERNEL_SECURITY
++	/* B 轨 8.8：usercopy_violation——违规全量记录（偏移=对象内偏移，
++	 * direction 0=to_user 1=from_user，零脱敏） */
++	ai_telemetry_usercopy_violation((u64)offset, (u64)offset, (u64)len,
++					to_user ? 0 : 1, name, detail);
++#endif
++
+ 	pr_emerg("Kernel memory %s attempt detected %s %s%s%s%s (offset %lu, size %lu)!\n",
+ 		 to_user ? "exposure" : "overwrite",
+ 		 to_user ? "from" : "to",

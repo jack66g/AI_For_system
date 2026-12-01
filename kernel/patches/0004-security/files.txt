@@ -1,3 +1,4 @@
-0001-security-commoncap.c.patch	security/commoncap.c
-0002-security-keys-key.c.patch	security/keys/key.c
-0003-security-keys-keyctl.c.patch	security/keys/keyctl.c
+0001-security-Kconfig.hardening.patch	security/Kconfig.hardening
+0002-security-commoncap.c.patch	security/commoncap.c
+0003-security-keys-key.c.patch	security/keys/key.c
+0004-security-keys-keyctl.c.patch	security/keys/keyctl.c

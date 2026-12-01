@@ -1,0 +1,24 @@
+--- a/kernel/time/clocksource.c
++++ b/kernel/time/clocksource.c
+@@ -17,6 +17,10 @@
+ #include <linux/prandom.h>
+ #include <linux/cpu.h>
+ 
++#ifdef CONFIG_AIKERNEL_TIME
++#include "../../AIKernel/subsys/time/ai_time.h"
++#endif
++
+ #include "tick-internal.h"
+ #include "timekeeping_internal.h"
+ 
+@@ -1067,6 +1071,10 @@
+ 
+ found:
+ 	if (curr_clocksource != best && !timekeeping_notify(best)) {
++#ifdef CONFIG_AIKERNEL_TIME
++		/* clocksource_switch 全量遥测（severity=IMPORTANT） */
++		ai_telemetry_clocksource_switch(curr_clocksource, best);
++#endif
+ 		pr_info("Switched to clocksource %s\n", best->name);
+ 		curr_clocksource = best;
+ 	}

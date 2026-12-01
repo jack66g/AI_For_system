@@ -1,0 +1,10 @@
+--- a/include/uapi/linux/netlink.h
++++ b/include/uapi/linux/netlink.h
+@@ -29,6 +29,7 @@
+ #define NETLINK_RDMA		20
+ #define NETLINK_CRYPTO		21	/* Crypto layer */
+ #define NETLINK_SMC		22	/* SMC monitoring */
++#define NETLINK_AI		31	/* AIKernel: AI Runtime 与内核高速指令通道 */
+ 
+ #define NETLINK_INET_DIAG	NETLINK_SOCK_DIAG
+ 

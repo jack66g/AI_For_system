@@ -1,0 +1,43 @@
+--- a/kernel/sched/psi.c
++++ b/kernel/sched/psi.c
+@@ -176,6 +176,40 @@
+ 	.pcpu = &system_group_pcpu,
+ };
+ 
++#ifdef CONFIG_AIKERNEL_TELEMETRY
++#include "../../AIKernel/core/ai_types.h"
++
++/**
++ * ai_psi_read() - PSI some/full 平均值的只读访问器（AIKernel 采样器用）
++ * @resource: 0=io 1=memory 2=cpu（enum psi_res）
++ * @some_avg: 输出 some avg10/60/300（定点值，百分比 = 值*100/2048）
++ * @full_avg: 输出 full avg10/60/300
++ *
++ * READ_ONCE 读取 psi_system.avg（无锁，近似值，符合遥测语义）。
++ * 返回 AI_OK / AI_ERR_INVALID_ARG / AI_ERR_DISABLED。
++ */
++int ai_psi_read(u8 resource, unsigned long some_avg[3],
++		unsigned long full_avg[3])
++{
++	unsigned int some_state, full_state;
++	int i;
++
++	if (resource >= NR_PSI_RESOURCES)
++		return AI_ERR_INVALID_ARG;
++	if (static_branch_unlikely(&psi_disabled))
++		return AI_ERR_DISABLED;
++
++	some_state = PSI_IO_SOME + resource * 2;
++	full_state = some_state + 1;
++	for (i = 0; i < 3; i++) {
++		some_avg[i] = READ_ONCE(psi_system.avg[some_state][i]);
++		full_avg[i] = READ_ONCE(psi_system.avg[full_state][i]);
++	}
++	return AI_OK;
++}
++EXPORT_SYMBOL_GPL(ai_psi_read);
++#endif /* CONFIG_AIKERNEL_TELEMETRY */
++
+ static DEFINE_PER_CPU(seqcount_t, psi_seq) = SEQCNT_ZERO(psi_seq);
+ 
+ static inline void psi_write_begin(int cpu)

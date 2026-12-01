@@ -1,0 +1,2 @@
+0001-init-initramfs.c.patch	init/initramfs.c
+0002-init-main.c.patch	init/main.c

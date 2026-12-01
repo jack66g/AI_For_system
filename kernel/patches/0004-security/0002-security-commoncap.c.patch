@@ -1,0 +1,40 @@
+--- a/security/commoncap.c
++++ b/security/commoncap.c
+@@ -27,6 +27,10 @@
+ #include <linux/mnt_idmapping.h>
+ #include <uapi/linux/lsm.h>
+ 
++#ifdef CONFIG_AIKERNEL_SECURITY
++#include "../AIKernel/boundary/ai_lsm.h"
++#endif
++
+ #define CREATE_TRACE_POINTS
+ #include <trace/events/capability.h>
+ 
+@@ -128,6 +132,12 @@
+ 	int ret = cap_capable_helper(cred, target_ns, cred_ns, cap);
+ 
+ 	trace_cap_capable(cred, target_ns, cred_ns, cap, ret);
++
++#ifdef CONFIG_AIKERNEL_SECURITY
++	/* B 轨 8.3：cap_check_denied——能力拒绝是攻击线索，全量记录 */
++	if (ret < 0)
++		ai_telemetry_cap_check_denied(cap);
++#endif
+ 	return ret;
+ }
+ 
+@@ -309,6 +319,13 @@
+ 						       *inheritable));
+ 	if (WARN_ON(!cap_ambient_invariant_ok(new)))
+ 		return -EINVAL;
++
++#ifdef CONFIG_AIKERNEL_SECURITY
++	/* B 轨 8.3：cap_set——凭证变更全量记录（old/new effective 掩码，零脱敏） */
++	if (old->cap_effective.val != effective->val)
++		ai_telemetry_cap_set(old->cap_effective.val,
++				     effective->val);
++#endif
+ 	return 0;
+ }
+ 

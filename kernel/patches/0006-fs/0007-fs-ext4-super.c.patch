@@ -1,11 +1,28 @@
 --- a/fs/ext4/super.c
 +++ b/fs/ext4/super.c
-@@ -50,7 +50,7 @@
+@@ -49,6 +49,10 @@
+ #include <linux/fs_context.h>
  #include <linux/fs_parser.h>
  
- #ifdef CONFIG_AIKERNEL_VFS
--#include "../../AIKernel/vfs/ai_vfs.h"
++#ifdef CONFIG_AIKERNEL_VFS
 +#include "../../AIKernel/subsys/vfs/ai_vfs.h"
- #endif
- 
++#endif
++
  #include "ext4.h"
+ #include "ext4_extents.h"	/* Needed for trace points definition */
+ #include "ext4_jbd2.h"
+@@ -697,6 +701,14 @@
+ 	if (test_opt(sb, WARN_ON_ERROR))
+ 		WARN_ON_ONCE(1);
+ 
++#ifdef CONFIG_AIKERNEL_VFS
++	/* fs 错误上报点（07.06）：全量 fs_type/dev/ino/error_code；
++	 * EFSCORRUPTED → 追加 fs_corruption 损坏事件 */
++	ai_telemetry_fs_error(sb, AI_VFS_FS_ERR_EXT4, error, ino);
++	if (error == EFSCORRUPTED)
++		ai_telemetry_fs_corruption(sb, ino, AI_VFS_FS_ERR_CORRUPTION);
++#endif
++
+ 	if (!continue_fs && !ext4_emergency_ro(sb) && journal)
+ 		jbd2_journal_abort(journal, -EIO);
+ 

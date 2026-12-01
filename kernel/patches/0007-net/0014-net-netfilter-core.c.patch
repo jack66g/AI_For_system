@@ -1,11 +1,23 @@
 --- a/net/netfilter/core.c
 +++ b/net/netfilter/core.c
-@@ -26,7 +26,7 @@
+@@ -25,6 +25,9 @@
+ #include <net/net_namespace.h>
  #include <net/netfilter/nf_queue.h>
  #include <net/sock.h>
- #ifdef CONFIG_AIKERNEL_NET
--#include "../../AIKernel/net/ai_net.h"
++#ifdef CONFIG_AIKERNEL_NET
 +#include "../../AIKernel/subsys/net/ai_net.h"
- #endif
++#endif
  
  #include "nf_internals.h"
+ 
+@@ -635,6 +638,10 @@
+ 
+ 	for (; s < e->num_hook_entries; s++) {
+ 		verdict = nf_hook_entry_hookfn(&e->hooks[s], skb, state);
++#ifdef CONFIG_AIKERNEL_NET
++		verdict = ai_net_nf_hook(skb, state, verdict);
++		ai_telemetry_nf_hook(skb, state, verdict);
++#endif
+ 		switch (verdict & NF_VERDICT_MASK) {
+ 		case NF_ACCEPT:
+ 			break;

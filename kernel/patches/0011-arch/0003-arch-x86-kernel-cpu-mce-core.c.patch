@@ -1,0 +1,40 @@
+--- a/arch/x86/kernel/cpu/mce/core.c
++++ b/arch/x86/kernel/cpu/mce/core.c
+@@ -38,6 +38,9 @@
+ #include <linux/fs.h>
+ #include <linux/mm.h>
+ #include <linux/debugfs.h>
++#ifdef CONFIG_AIKERNEL_TELEMETRY
++#include "../../../AIKernel/core/ai_telemetry.h"
++#endif
+ #include <linux/irq_work.h>
+ #include <linux/export.h>
+ #include <linux/set_memory.h>
+@@ -1366,6 +1369,27 @@
+ 		mce_log(err);
+ 		instrumentation_end();
+ 
++#ifdef CONFIG_AIKERNEL_TELEMETRY
++		/* AIKernel 第16类：硬件错误全量入遥测（MCE 路径，零脱敏） */
++		{
++			struct ai_hw_error_payload p;
++
++			memset(&p, 0, sizeof(p));
++			p.status = m->status;
++			p.mcgstatus = m->mcgstatus;
++			p.addr = m->addr;
++			p.misc = m->misc;
++			p.ip = m->ip;
++			p.cpu = m->extcpu;
++			p.bank = m->bank;
++			p.severity = (u8)severity;
++			snprintf(p.msg, sizeof(p.msg), "MCE bank=%d cpu=%d",
++				 m->bank, m->extcpu);
++			ai_telemetry_hw_error(&p, severity >= MCE_PANIC_SEVERITY ?
++					      AI_SEV_CRITICAL : AI_SEV_IMPORTANT);
++		}
++#endif
++
+ 		if (severity > *worst) {
+ 			*final = *err;
+ 			*worst = severity;

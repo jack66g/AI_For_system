@@ -1,11 +1,25 @@
 --- a/block/blk-iocost.c
 +++ b/block/blk-iocost.c
-@@ -186,7 +186,7 @@
+@@ -186,6 +186,10 @@
+ #include "blk-wbt.h"
  #include "blk-cgroup.h"
  
- #ifdef CONFIG_AIKERNEL_IO
--#include "../../AIKernel/io/ai_block.h"
++#ifdef CONFIG_AIKERNEL_IO
 +#include "../../AIKernel/subsys/io/ai_block.h"
- #endif
- 
++#endif
++
  #ifdef CONFIG_TRACEPOINTS
+ 
+ /* copied from TRACE_CGROUP_PATH, see cgroup-internal.h */
+@@ -1065,6 +1069,11 @@
+ 	trace_iocost_ioc_vrate_adj(ioc, vrate, missed_ppm, rq_wait_pct,
+ 				   nr_lagging, nr_shortages);
+ 
++#ifdef CONFIG_AIKERNEL_IO
++	/* AI 遥测：I/O 成本模型 vrate（第3类 3.4 blk_iocost） */
++	ai_io_emit_blk_iocost(ioc->rqos.disk->disk_name, vrate);
++#endif
++
+ 	ioc->vtime_base_rate = vrate;
+ 	ioc_refresh_margins(ioc);
+ }

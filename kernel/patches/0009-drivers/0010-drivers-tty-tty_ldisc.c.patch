@@ -1,0 +1,26 @@
+--- a/drivers/tty/tty_ldisc.c
++++ b/drivers/tty/tty_ldisc.c
+@@ -13,6 +13,9 @@
+ #include <linux/poll.h>
+ #include <linux/proc_fs.h>
+ #include <linux/module.h>
++#ifdef CONFIG_AIKERNEL_RUNTIME
++#include "../../AIKernel/senses/ai_proc.h"
++#endif
+ #include <linux/device.h>
+ #include <linux/wait.h>
+ #include <linux/bitops.h>
+@@ -521,6 +524,13 @@
+ 	int retval;
+ 	struct tty_ldisc *old_ldisc, *new_ldisc;
+ 
++#ifdef CONFIG_AIKERNEL_RUNTIME
++	/* B 轨 5.1：tty_line_discipline——线路规程切换（old/new 号全量） */
++	ai_telemetry_tty_line_discipline(tty_name(tty),
++					 tty->ldisc ? tty->ldisc->ops->num : -1,
++					 disc);
++#endif
++
+ 	new_ldisc = tty_ldisc_get(tty, disc);
+ 	if (IS_ERR(new_ldisc))
+ 		return PTR_ERR(new_ldisc);

@@ -1,11 +1,24 @@
 --- a/net/ipv4/tcp_ipv4.c
 +++ b/net/ipv4/tcp_ipv4.c
-@@ -92,7 +92,7 @@
+@@ -91,6 +91,9 @@
+ #include <linux/scatterlist.h>
  
  #include <trace/events/tcp.h>
- #ifdef CONFIG_AIKERNEL_NET
--#include "../../AIKernel/net/ai_net.h"
++#ifdef CONFIG_AIKERNEL_NET
 +#include "../../AIKernel/subsys/net/ai_net.h"
- #endif
++#endif
  
  #ifdef CONFIG_TCP_MD5SIG
+ static int tcp_v4_md5_hash_hdr(char *md5_hash, const struct tcp_md5sig_key *key,
+@@ -2245,6 +2248,11 @@
+ 	if (!pskb_may_pull(skb, th->doff * 4))
+ 		goto discard_it;
+ 
++#ifdef CONFIG_AIKERNEL_NET
++	ai_telemetry_tcp_packet_raw_rx(NULL, skb);
++	ai_net_http_tls_scan(NULL, skb, th->doff * 4, false);
++#endif
++
+ 	/* An explanation is required here, I think.
+ 	 * Packet length and doff are validated by header prediction,
+ 	 * provided case of th->doff==0 is eliminated.

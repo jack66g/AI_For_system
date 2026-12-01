@@ -1,0 +1,28 @@
+--- a/mm/shrinker.c
++++ b/mm/shrinker.c
+@@ -4,6 +4,9 @@
+ #include <linux/shrinker.h>
+ #include <linux/rculist.h>
+ #include <trace/events/vmscan.h>
++#ifdef CONFIG_AIKERNEL_MM
++#include "../../AIKernel/subsys/mm/ai_mm.h"
++#endif
+ 
+ #include "internal.h"
+ 
+@@ -471,6 +474,15 @@
+ 	new_nr = add_nr_deferred(next_deferred, shrinker, shrinkctl);
+ 
+ 	trace_mm_shrink_slab_end(shrinker, shrinkctl->nid, freed, nr, new_nr, total_scan);
++#ifdef CONFIG_AIKERNEL_MM
++	ai_mm_emit_shrink_slab(shrinkctl->nid, freed,
++#ifdef CONFIG_SHRINKER_DEBUG
++			       shrinker->name
++#else
++			       NULL
++#endif
++			       );
++#endif
+ 	return freed;
+ }
+ 

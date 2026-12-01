@@ -1,0 +1,56 @@
+--- a/mm/backing-dev.c
++++ b/mm/backing-dev.c
+@@ -1225,3 +1225,53 @@
+ 	return bdi->dev_name;
+ }
+ EXPORT_SYMBOL_GPL(bdi_dev_name);
++
++
++/* ==================================================================
++ * AIKernel 门控访问器：全局 readahead 页数与写回带宽上限比
++ * （mm.readahead → 全部 bdi->ra_pages，与 /sys/class/bdi/<dev> 下
++ * read_ahead_kb 节点同源；io.bandwidth → bdi max_ratio 写回带宽分摊比，
++ * 与 /sys/class/bdi/<dev> 下 max_ratio 节点同源，bdi_set_max_ratio 为
++ * 上游导出接口）
++ * ================================================================== */
++#ifdef CONFIG_AIKERNEL_RUNTIME
++#include <linux/ai_accessors.h>
++
++int ai_bdi_ra_pages_set(unsigned long read_ahead_kb, unsigned long *out_kb)
++{
++	struct backing_dev_info *bdi;
++	unsigned long pages = read_ahead_kb >> (PAGE_SHIFT - 10);
++
++	spin_lock_bh(&bdi_lock);
++	list_for_each_entry(bdi, &bdi_list, bdi_list)
++		bdi->ra_pages = pages;
++	spin_unlock_bh(&bdi_lock);
++
++	if (out_kb)
++		*out_kb = pages << (PAGE_SHIFT - 10);
++	return 0;
++}
++
++int ai_bdi_max_ratio_set(unsigned int pct, unsigned int *out_pct)
++{
++	struct backing_dev_info *bdi;
++	int rc = 0, r;
++
++	if (pct == 0)
++		pct = 100;   /* value 0 语义映射：恢复无限制 */
++
++	rcu_read_lock();
++	list_for_each_entry_rcu(bdi, &bdi_list, bdi_list) {
++		if (!bdi->dev)
++			continue;   /* 未注册 sysfs 的内部 bdi 不动 */
++		r = bdi_set_max_ratio(bdi, pct);
++		if (r && !rc)
++			rc = r;
++	}
++	rcu_read_unlock();
++
++	if (out_pct)
++		*out_pct = pct;
++	return rc;
++}
++#endif /* CONFIG_AIKERNEL_RUNTIME */

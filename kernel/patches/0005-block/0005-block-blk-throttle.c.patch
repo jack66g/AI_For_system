@@ -1,40 +1,34 @@
 --- a/block/blk-throttle.c
 +++ b/block/blk-throttle.c
-@@ -16,7 +16,7 @@
+@@ -15,6 +15,10 @@
+ #include "blk-stat.h"
  #include "blk-throttle.h"
  
- #ifdef CONFIG_AIKERNEL_IO
--#include "../../AIKernel/io/ai_block.h"
++#ifdef CONFIG_AIKERNEL_IO
 +#include "../../AIKernel/subsys/io/ai_block.h"
- #endif
- 
++#endif
++
  /* Max dispatch from a group in 1 round */
-@@ -772,16 +772,6 @@
- 	int io_allowed;
- 	unsigned long jiffy_elapsed, jiffy_wait, jiffy_elapsed_rnd;
+ #define THROTL_GRP_QUANTUM 8
  
--#ifdef CONFIG_AIKERNEL_IO
--	/* AI 决策：动态调整 I/O 限制（空实现不改 iops_limit） */
--	{
--		unsigned long ai_iops_limit = iops_limit;
--
--		ai_io_throttle_hook(tg, bio, NULL, &ai_iops_limit);
--		iops_limit = (u32)ai_iops_limit;
--	}
--#endif
--
- 	jiffy_elapsed = jiffies - tg->slice_start[rw];
+@@ -839,6 +843,20 @@
+ 	    !bio_flagged(bio, BIO_TG_BPS_THROTTLED)) {
+ 		bio_set_flag(bio, BIO_TG_BPS_THROTTLED);
+ 		tg->bytes_disp[bio_data_dir(bio)] += bio_size;
++#ifdef CONFIG_AIKERNEL_IO
++		/* AI 遥测：cgroup I/O 限制（第3类 3.4 blk_throttle）。
++		 * 节流路径为原子上下文（cgroup_path_ns 需 mutex 不可用），
++		 * cgroup_path 记 "unknown"，字节数据为真实值。 */
++		{
++			struct throtl_data *td = tg->td;
++			const char *dev = td && td->queue && td->queue->disk ?
++					 td->queue->disk->disk_name : "?";
++
++			ai_io_emit_blk_throttle(dev, NULL,
++						tg->bps[bio_data_dir(bio)],
++						tg->bytes_disp[bio_data_dir(bio)]);
++		}
++#endif
+ 	}
+ }
  
- 	/* Round up to the next throttle slice, wait time must be nonzero */
-@@ -807,11 +797,6 @@
- 	unsigned long jiffy_elapsed, jiffy_wait, jiffy_elapsed_rnd;
- 	unsigned int bio_size = throtl_bio_data_size(bio);
- 
--#ifdef CONFIG_AIKERNEL_IO
--	/* AI 决策：动态调整 I/O 限制（空实现不改 bps_limit） */
--	ai_io_throttle_hook(tg, bio, &bps_limit, NULL);
--#endif
--
- 	jiffy_elapsed = jiffy_elapsed_rnd = jiffies - tg->slice_start[rw];
- 
- 	/* Slice has just started. Consider one slice interval */

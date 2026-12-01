@@ -1,0 +1,34 @@
+--- a/fs/read_write.c
++++ b/fs/read_write.c
+@@ -20,6 +20,11 @@
+ #include <linux/compat.h>
+ #include <linux/mount.h>
+ #include <linux/fs.h>
++
++#ifdef CONFIG_AIKERNEL_VFS
++#include "../AIKernel/subsys/vfs/ai_vfs.h"
++#endif
++
+ #include "internal.h"
+ 
+ #include <linux/uaccess.h>
+@@ -577,6 +582,9 @@
+ 	if (ret > 0) {
+ 		fsnotify_access(file);
+ 		add_rchar(current, ret);
++#ifdef CONFIG_AIKERNEL_VFS
++		ai_telemetry_vfs_read(file, pos ? *pos - ret : 0, ret);
++#endif
+ 	}
+ 	inc_syscr(current);
+ 	return ret;
+@@ -691,6 +699,9 @@
+ 	if (ret > 0) {
+ 		fsnotify_modify(file);
+ 		add_wchar(current, ret);
++#ifdef CONFIG_AIKERNEL_VFS
++		ai_telemetry_vfs_write(file, pos ? *pos - ret : 0, ret);
++#endif
+ 	}
+ 	inc_syscw(current);
+ 	file_end_write(file);

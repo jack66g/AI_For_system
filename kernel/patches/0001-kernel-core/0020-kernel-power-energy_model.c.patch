@@ -1,0 +1,39 @@
+--- a/kernel/power/energy_model.c
++++ b/kernel/power/energy_model.c
+@@ -17,6 +17,10 @@
+ #include <linux/sched/topology.h>
+ #include <linux/slab.h>
+ 
++#ifdef CONFIG_AIKERNEL_POWER
++#include "../../AIKernel/subsys/power/ai_power.h"
++#endif
++
+ /*
+  * Mutex serializing the registrations of performance domains and letting
+  * callbacks defined by drivers sleep.
+@@ -328,6 +332,25 @@
+ 	em_table_free(old_table);
+ 
+ 	mutex_unlock(&em_pd_mutex);
++
++#ifdef CONFIG_AIKERNEL_POWER
++	/*
++	 * 第12类 energy_model_update 遥测：dev/nr_states/freq-power 全量表。
++	 * 数据在 em_pd_mutex 内采集（表引用有效），发射在锁外（ring 写无锁）。
++	 */
++	{
++		u32 n = min_t(u32, pd->nr_perf_states,
++			      ARRAY_SIZE(((struct ai_power_energy_model_payload *)0)->freq_khz));
++		u32 freq_khz[8], power_mw[8];
++		u32 i;
++
++		for (i = 0; i < n; i++) {
++			freq_khz[i] = new_table->state[i].frequency;
++			power_mw[i] = new_table->state[i].power;
++		}
++		ai_telemetry_energy_model(dev_name(dev), n, freq_khz, power_mw);
++	}
++#endif
+ 	return 0;
+ }
+ EXPORT_SYMBOL_GPL(em_dev_update_perf_domain);

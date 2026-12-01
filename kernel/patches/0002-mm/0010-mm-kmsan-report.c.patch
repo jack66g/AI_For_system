@@ -1,0 +1,37 @@
+--- a/mm/kmsan/report.c
++++ b/mm/kmsan/report.c
+@@ -13,6 +13,9 @@
+ #include <linux/stackdepot.h>
+ #include <linux/stacktrace.h>
+ #include <linux/uaccess.h>
++#ifdef CONFIG_AIKERNEL_SECURITY
++#include "../../AIKernel/boundary/ai_lsm.h"
++#endif
+ 
+ #include "kmsan.h"
+ 
+@@ -187,6 +190,24 @@
+ 		stack_trace_save(stack_entries, KMSAN_STACK_DEPTH, 1);
+ 	skipnr = get_stack_skipnr(stack_entries, num_stack_entries);
+ 
++#ifdef CONFIG_AIKERNEL_SECURITY
++	/* B 轨 8.7：kmsan_detect——完整报告（bug_type/地址/大小/origin 栈顶帧，
++	 * 训练金矿，零脱敏） */
++	{
++		unsigned long *origin_entries = NULL;
++		unsigned int nr_entries = 0;
++		u64 top_frame = 0;
++
++		if (origin)
++			nr_entries = stack_depot_fetch(origin, &origin_entries);
++		if (nr_entries && origin_entries)
++			top_frame = (u64)origin_entries[0];
++
++		ai_telemetry_kmsan_detect((u64)address, (u32)size, bug_type,
++					  top_frame);
++	}
++#endif
++
+ 	pr_err("BUG: KMSAN: %s in %pSb\n", bug_type,
+ 	       (void *)stack_entries[skipnr]);
+ 	stack_trace_print(stack_entries + skipnr, num_stack_entries - skipnr,

@@ -1,3 +1,8 @@
-0001-include-linux-bpf_types.h.patch	include/linux/bpf_types.h
-0002-include-uapi-linux-ai_netlink.h.patch	include/uapi/linux/ai_netlink.h
-0003-include-uapi-linux-bpf.h.patch	include/uapi/linux/bpf.h
+0001-include-linux-ai_accessors.h.patch	include/linux/ai_accessors.h
+0002-include-linux-bpf_types.h.patch	include/linux/bpf_types.h
+0003-include-linux-cgroup_subsys.h.patch	include/linux/cgroup_subsys.h
+0004-include-linux-filter.h.patch	include/linux/filter.h
+0005-include-linux-lsm_count.h.patch	include/linux/lsm_count.h
+0006-include-uapi-linux-ai_netlink.h.patch	include/uapi/linux/ai_netlink.h
+0007-include-uapi-linux-bpf.h.patch	include/uapi/linux/bpf.h
+0008-include-uapi-linux-netlink.h.patch	include/uapi/linux/netlink.h

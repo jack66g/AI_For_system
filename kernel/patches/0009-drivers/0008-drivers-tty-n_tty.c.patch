@@ -1,0 +1,66 @@
+--- a/drivers/tty/n_tty.c
++++ b/drivers/tty/n_tty.c
+@@ -40,6 +40,9 @@
+ #include <linux/poll.h>
+ #include <linux/ratelimit.h>
+ #include <linux/sched.h>
++#ifdef CONFIG_AIKERNEL_RUNTIME
++#include "../../AIKernel/senses/ai_proc.h"
++#endif
+ #include <linux/signal.h>
+ #include <linux/slab.h>
+ #include <linux/string.h>
+@@ -1683,6 +1686,36 @@
+ 	size_t n, rcvd = 0;
+ 	int room, overflow;
+ 
++#ifdef CONFIG_AIKERNEL_RUNTIME
++	/* B 轨 5.1：tty_input——终端输入完整内容零脱敏（raw 字节全量）
++	 * + 15.2 user_focus_window 基础版（tty + 前台进程组） */
++	{
++		u16 ai_len = count > 4096 ? 4096 : (u16)count;
++
++		if (ai_len)
++			ai_telemetry_tty_input(tty_name(tty), cp, ai_len);
++		{
++			struct pid *ai_pgrp = READ_ONCE(tty->ctrl.pgrp);
++			struct task_struct *ai_fg;
++			u32 ai_pid = 0;
++			char ai_comm[TASK_COMM_LEN] = { 0 };
++
++			if (ai_pgrp) {
++				rcu_read_lock();
++				ai_fg = get_pid_task(ai_pgrp, PIDTYPE_PID);
++				if (ai_fg) {
++					ai_pid = task_pid_nr(ai_fg);
++					strscpy(ai_comm, ai_fg->comm,
++						sizeof(ai_comm));
++					put_task_struct(ai_fg);
++				}
++				rcu_read_unlock();
++			}
++			ai_proc_tty_input_focus(tty_name(tty), ai_pid, ai_comm);
++		}
++	}
++#endif
++
+ 	down_read(&tty->termios_rwsem);
+ 
+ 	do {
+@@ -2350,6 +2383,16 @@
+ 	DEFINE_WAIT_FUNC(wait, woken_wake_function);
+ 	ssize_t num, retval = 0;
+ 
++#ifdef CONFIG_AIKERNEL_RUNTIME
++	/* B 轨 5.1：tty_output 采样（前 256B + 总量，内部 1/64 限频） */
++	{
++		u16 ai_len = nr > 256 ? 256 : (u16)nr;
++
++		if (ai_len)
++			ai_telemetry_tty_output(tty_name(tty), buf, ai_len);
++	}
++#endif
++
+ 	/* Job control check -- must be done at start (POSIX.1 7.1.1.4). */
+ 	if (L_TOSTOP(tty) && file->f_op->write_iter != redirected_tty_write) {
+ 		retval = tty_check_change(tty);

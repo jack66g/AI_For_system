@@ -1,0 +1,13 @@
+--- a/kernel/sched/pelt.c
++++ b/kernel/sched/pelt.c
+@@ -25,6 +25,10 @@
+  */
+ #include "pelt.h"
+ 
++#ifdef CONFIG_AIKERNEL_SCHED
++#include "../../AIKernel/subsys/sched/ai_sched.h"
++#endif
++
+ /*
+  * Approximate:
+  *   val * y^n,    where y^32 ~= 0.5 (~1 scheduling period)

@@ -1,0 +1,20 @@
+--- a/include/uapi/linux/bpf.h
++++ b/include/uapi/linux/bpf.h
+@@ -1026,6 +1026,8 @@
+ 	BPF_MAP_TYPE_USER_RINGBUF,
+ 	BPF_MAP_TYPE_CGRP_STORAGE,
+ 	BPF_MAP_TYPE_ARENA,
++	BPF_MAP_TYPE_AI_MODEL,
++	BPF_MAP_TYPE_AI_FEATURES,
+ 	__MAX_BPF_MAP_TYPE
+ };
+ 
+@@ -6080,6 +6082,8 @@
+ 	FN(user_ringbuf_drain, 209, ##ctx)		\
+ 	FN(cgrp_storage_get, 210, ##ctx)		\
+ 	FN(cgrp_storage_delete, 211, ##ctx)		\
++	FN(ai_query, 212, ##ctx)			\
++	FN(ai_telemetry, 213, ##ctx)			\
+ 	/* This helper list is effectively frozen. If you are trying to	\
+ 	 * add a new helper, you should add a kfunc instead which has	\
+ 	 * less stability guarantees. See Documentation/bpf/kfuncs.rst	\

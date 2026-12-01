@@ -1,11 +1,22 @@
 --- a/net/ipv4/tcp_cong.c
 +++ b/net/ipv4/tcp_cong.c
-@@ -19,7 +19,7 @@
+@@ -18,6 +18,9 @@
+ #include <net/tcp.h>
  #include <net/tcp_ecn.h>
  #include <trace/events/tcp.h>
- #ifdef CONFIG_AIKERNEL_NET
--#include "../../AIKernel/net/ai_net.h"
++#ifdef CONFIG_AIKERNEL_NET
 +#include "../../AIKernel/subsys/net/ai_net.h"
- #endif
++#endif
  
  static DEFINE_SPINLOCK(tcp_cong_list_lock);
+ static LIST_HEAD(tcp_cong_list);
+@@ -44,6 +47,9 @@
+ 	if (icsk->icsk_ca_ops->set_state)
+ 		icsk->icsk_ca_ops->set_state(sk, ca_state);
+ 	icsk->icsk_ca_state = ca_state;
++#ifdef CONFIG_AIKERNEL_NET
++	ai_telemetry_tcp_congestion_state(ca_state, icsk->icsk_ca_ops->name);
++#endif
+ }
+ 
+ /* Must be called with rcu lock held */

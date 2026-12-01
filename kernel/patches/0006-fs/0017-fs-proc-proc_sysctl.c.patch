@@ -1,0 +1,36 @@
+--- a/fs/proc/proc_sysctl.c
++++ b/fs/proc/proc_sysctl.c
+@@ -12,6 +12,9 @@
+ #include <linux/cred.h>
+ #include <linux/namei.h>
+ #include <linux/mm.h>
++#ifdef CONFIG_AIKERNEL_TELEMETRY
++#include "../../AIKernel/core/ai_telemetry.h"
++#endif
+ #include <linux/uio.h>
+ #include <linux/module.h>
+ #include <linux/bpf-cgroup.h>
+@@ -607,6 +610,23 @@
+ 		error = -EFAULT;
+ 		if (copy_to_iter(kbuf, count, iter) < count)
+ 			goto out_free_buf;
++	} else {
++#ifdef CONFIG_AIKERNEL_TELEMETRY
++		/* AIKernel 第17类：sysctl 写入事件（全量零脱敏，写前值+写后值）。
++		 * 写入成功后采集（table->procname 全量，值字符串原样）。 */
++		{
++			const char *name = table->procname ?
++					   table->procname : "<unnamed>";
++			char old_val[32] = { 0 };
++			size_t old_len = sizeof(old_val) - 1;
++			loff_t pos = 0;
++
++			/* 写前值：从原表项读出（失败则留空） */
++			table->proc_handler(table, 0, old_val, &old_len, &pos);
++			old_val[old_len] = '\0';
++			ai_telemetry_sysctl_evt(name, old_val, kbuf);
++		}
++#endif
+ 	}
+ 
+ 	/* the write path consumed at most the original iterator length */

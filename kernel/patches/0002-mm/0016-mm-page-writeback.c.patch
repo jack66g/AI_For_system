@@ -1,0 +1,24 @@
+--- a/mm/page-writeback.c
++++ b/mm/page-writeback.c
+@@ -37,6 +37,9 @@
+ #include <linux/timer.h>
+ #include <linux/sched/rt.h>
+ #include <linux/sched/signal.h>
++#ifdef CONFIG_AIKERNEL_MM
++#include "../../AIKernel/subsys/mm/ai_mm.h"
++#endif
+ #include <linux/mm_inline.h>
+ #include <linux/shmem_fs.h>
+ #include <trace/events/writeback.h>
+@@ -2707,6 +2710,11 @@
+ {
+ 	unsigned long flags;
+ 
++#ifdef CONFIG_AIKERNEL_MM
++	ai_mm_emit_writeback((mapping && mapping->host) ? mapping->host->i_ino : 0,
++				      folio_nr_pages(folio));
++#endif
++
+ 	/*
+ 	 * Shmem writeback relies on swap, and swap writeback is LRU based,
+ 	 * not using the dirty mark.

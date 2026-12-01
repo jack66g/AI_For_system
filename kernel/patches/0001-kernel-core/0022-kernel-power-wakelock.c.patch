@@ -1,0 +1,38 @@
+--- a/kernel/power/wakelock.c
++++ b/kernel/power/wakelock.c
+@@ -20,6 +20,10 @@
+ #include <linux/slab.h>
+ #include <linux/workqueue.h>
+ 
++#ifdef CONFIG_AIKERNEL_POWER
++#include "../../AIKernel/subsys/power/ai_power.h"
++#endif
++
+ #include "power.h"
+ 
+ static DEFINE_MUTEX(wakelocks_lock);
+@@ -246,6 +250,12 @@
+ 
+ 	wakelocks_lru_most_recent(wl);
+ 
++#ifdef CONFIG_AIKERNEL_POWER
++	/* 第12类 wakelock_event 遥测（acquire 成功）：name/pid/timeout 全量 */
++	ai_telemetry_wakelock_event(1, timeout_ns, buf,
++				    strcspn(buf, " \n"));
++#endif
++
+  out:
+ 	mutex_unlock(&wakelocks_lock);
+ 	return ret;
+@@ -282,6 +292,11 @@
+ 	wakelocks_lru_most_recent(wl);
+ 	wakelocks_gc();
+ 
++#ifdef CONFIG_AIKERNEL_POWER
++	/* 第12类 wakelock_event 遥测（release 成功）：name/pid 全量 */
++	ai_telemetry_wakelock_event(2, 0, buf, len);
++#endif
++
+  out:
+ 	mutex_unlock(&wakelocks_lock);
+ 	return ret;

@@ -1,0 +1,38 @@
+--- a/mm/kasan/report.c
++++ b/mm/kasan/report.c
+@@ -34,6 +34,9 @@
+ #include <asm/sections.h>
+ 
+ #include "kasan.h"
++#ifdef CONFIG_AIKERNEL_MM
++#include "../../AIKernel/subsys/mm/ai_mm.h"
++#endif
+ #include "../slab.h"
+ 
+ static unsigned long kasan_flags;
+@@ -554,6 +557,12 @@
+ 
+ 	complete_report_info(&info);
+ 
++#ifdef CONFIG_AIKERNEL_MM
++	ai_mm_emit_kasan_report((unsigned long)info.access_addr, info.ip,
++				(u32)info.access_size, info.is_write,
++				info.bug_type ? info.bug_type : "unknown");
++#endif
++
+ 	print_report(&info);
+ 
+ 	/*
+@@ -592,6 +601,12 @@
+ 
+ 	complete_report_info(&info);
+ 
++#ifdef CONFIG_AIKERNEL_MM
++	ai_mm_emit_kasan_report((unsigned long)info.access_addr, info.ip,
++				(u32)info.access_size, info.is_write,
++				info.bug_type ? info.bug_type : "unknown");
++#endif
++
+ 	print_report(&info);
+ 
+ 	end_report(&irq_flags, (void *)addr, is_write);

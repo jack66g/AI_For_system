@@ -1,0 +1,24 @@
+--- a/kernel/sched/ext.c
++++ b/kernel/sched/ext.c
+@@ -152,6 +152,10 @@
+ #define CREATE_TRACE_POINTS
+ #include <trace/events/sched_ext.h>
+ 
++#ifdef CONFIG_AIKERNEL_SCHED
++#include "../../AIKernel/subsys/sched/ai_sched.h"
++#endif
++
+ static void process_ddsp_deferred_locals(struct rq *rq);
+ static void scx_kick_cpu(struct scx_sched *sch, s32 cpu, u64 flags);
+ static void scx_vexit(struct scx_sched *sch, enum scx_exit_kind kind,
+@@ -5035,6 +5039,10 @@
+ 		pr_err("sched_ext: Not compatible with \"isolcpus=\" domain isolation\n");
+ 		return -EINVAL;
+ 	}
++#ifdef CONFIG_AIKERNEL_SCHED
++	/* sched_ext 调度器可调用 ai_sched_query() 获取 AI 辅助决策 */
++	ai_sched_query(AI_SCHED_QUERY_SCX_READY, NULL, 0, NULL, 0);
++#endif
+ 
+ 	if (!READ_ONCE(helper)) {
+ 		mutex_lock(&helper_mutex);

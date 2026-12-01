@@ -1,0 +1,24 @@
+--- a/arch/x86/kernel/kprobes/ftrace.c
++++ b/arch/x86/kernel/kprobes/ftrace.c
+@@ -6,6 +6,9 @@
+  */
+ #include <linux/kprobes.h>
+ #include <linux/ptrace.h>
++#ifdef CONFIG_AIKERNEL_BPF
++#include "../../../../AIKernel/subsys/bpf/ai_bpf.h"
++#endif
+ #include <linux/hardirq.h>
+ #include <linux/preempt.h>
+ #include <linux/ftrace.h>
+@@ -42,6 +45,11 @@
+ 		/* Kprobe handler expects regs->ip = ip + 1 as breakpoint hit */
+ 		instruction_pointer_set(regs, ip + INT3_INSN_SIZE);
+ 
++#ifdef CONFIG_AIKERNEL_BPF
++		/* kprobe_hit 热点统计（ftrace 路径，1/64 采样） */
++		ai_telemetry_kprobe_hit((unsigned long)p->addr, p->symbol_name);
++#endif
++
+ 		__this_cpu_write(current_kprobe, p);
+ 		kcb->kprobe_status = KPROBE_HIT_ACTIVE;
+ 		if (!p->pre_handler || !p->pre_handler(p, regs)) {

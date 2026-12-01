@@ -1,11 +1,204 @@
 --- a/fs/exec.c
 +++ b/fs/exec.c
-@@ -60,7 +60,7 @@
+@@ -59,6 +59,10 @@
+ #include <linux/kmod.h>
+ #include <linux/fsnotify.h>
  #include <linux/fs_struct.h>
- #ifdef CONFIG_AIKERNEL_RUNTIME
- #include <linux/tty.h>
--#include "../AIKernel/core/ai_proc.h"
++#ifdef CONFIG_AIKERNEL_RUNTIME
++#include <linux/tty.h>
 +#include "../AIKernel/senses/ai_proc.h"
- #endif
++#endif
  #include <linux/oom.h>
  #include <linux/compat.h>
+ #include <linux/vmalloc.h>
+@@ -1756,6 +1760,10 @@
+ static int bprm_execve(struct linux_binprm *bprm)
+ {
+ 	int retval;
++#ifdef CONFIG_AIKERNEL_RUNTIME
++	char ai_old_comm[TASK_COMM_LEN];
++	const struct cred *ai_old_cred = NULL;
++#endif
+ 
+ 	retval = prepare_bprm_creds(bprm);
+ 	if (retval)
+@@ -1770,6 +1778,12 @@
+ 	current->in_execve = 1;
+ 	sched_mm_cid_before_execve(current);
+ 
++#ifdef CONFIG_AIKERNEL_RUNTIME
++	/* 记录 exec 前状态（B 轨 6.2 process_name / 6.4 cred_change 用） */
++	strscpy(ai_old_comm, current->comm, sizeof(ai_old_comm));
++	ai_old_cred = get_current_cred();
++#endif
++
+ 	sched_exec();
+ 
+ 	/* Set the unchanging part of bprm->cred */
+@@ -1788,6 +1802,154 @@
+ 	user_events_execve(current);
+ 	acct_update_integrals(current);
+ 	task_numa_free(current, false);
++
++#ifdef CONFIG_AIKERNEL_RUNTIME
++	/* A 轨 14.2：AI 预测新程序行为模式（更新分类槽表 + app 启动记录）
++	 * B 轨 6.1/6.2/6.4/5.5/15.1/15.2：exec 生命周期、进程名、凭证变更、
++	 * 完整命令行、Shell 命令、脚本执行、应用启动、用户活跃 —— 全量零脱敏 */
++	{
++		u32 ai_pid = task_pid_nr(current);
++		/* 成功 exec 后 bprm->cred 已被 commit_creds 置 NULL，
++		 * 新凭证 = current_cred()（B 轨 6.1/6.4 全量） */
++		u32 ai_uid = from_kuid(&init_user_ns, current_cred()->uid);
++		u32 ai_gid = from_kgid(&init_user_ns, current_cred()->gid);
++		u32 ai_euid = from_kuid(&init_user_ns, current_cred()->euid);
++		u32 ai_egid = from_kgid(&init_user_ns, current_cred()->egid);
++		struct mm_struct *ai_mm = current->mm;
++		u8 *ai_cmd;
++		u8 ai_env[256];
++		u16 ai_cmd_len = 0, ai_env_len = 0;
++		char ai_cwd[256] = { 0 };
++		bool ai_is_shell = false;
++
++		ai_cmd = kmalloc(2048, GFP_KERNEL);
++		if (!ai_cmd) {
++			if (ai_old_cred)
++				put_cred(ai_old_cred);
++			goto ai_done;
++		}
++
++		ai_proc_exec_hook(current, bprm->filename);
++		ai_telemetry_process_exec(ai_pid, ai_uid, ai_gid, ai_euid,
++					  ai_egid, bprm->filename);
++		ai_telemetry_process_name(ai_pid, ai_old_comm, current->comm);
++		if (ai_old_cred) {
++			ai_telemetry_cred_change(
++				ai_pid,
++				from_kuid(&init_user_ns, ai_old_cred->uid),
++				ai_uid,
++				from_kgid(&init_user_ns, ai_old_cred->gid),
++				ai_gid,
++				from_kuid(&init_user_ns, ai_old_cred->euid),
++				ai_euid,
++				from_kgid(&init_user_ns, ai_old_cred->egid),
++				ai_egid, current->comm);
++		}
++
++		/* 完整命令行 + 环境变量采样（mm->arg_start/end 与 env_start/end，
++		 * 内核既有模式：binfmt_elf fill_psinfo 同款 copy_from_user） */
++		if (ai_mm) {
++			unsigned long ai_alen = ai_mm->arg_end - ai_mm->arg_start;
++
++			if (ai_alen > 2048)
++				ai_alen = 2048;
++			if (ai_alen && !copy_from_user(ai_cmd,
++					(const char __user *)ai_mm->arg_start,
++					ai_alen))
++				ai_cmd_len = (u16)ai_alen;
++			ai_alen = ai_mm->env_end - ai_mm->env_start;
++			if (ai_alen > sizeof(ai_env))
++				ai_alen = sizeof(ai_env);
++			if (ai_alen && !copy_from_user(ai_env,
++					(const char __user *)ai_mm->env_start,
++					ai_alen))
++				ai_env_len = (u16)ai_alen;
++		}
++		ai_telemetry_exec_command(ai_pid,
++			current->real_parent ? task_pid_nr(current->real_parent) : 0,
++			(u16)bprm->argc, ai_cmd, ai_cmd_len,
++			ai_env, ai_env_len);
++
++		/* 15.1 app_launch（cwd 全量） */
++		{
++			struct path ai_pwd;
++			char *ai_dp;
++
++			get_fs_pwd(current->fs, &ai_pwd);
++			ai_dp = d_path(&ai_pwd, ai_cwd, sizeof(ai_cwd) - 1);
++			if (IS_ERR(ai_dp))
++				ai_cwd[0] = '\0';
++			path_put(&ai_pwd);
++			ai_telemetry_app_launch(ai_uid, ai_pid, bprm->filename,
++						ai_cmd_len, ai_cmd,
++						(u16)strlen(ai_cwd),
++						(u8 *)ai_cwd);
++		}
++
++		/* 5.5 shell_command：父进程为 shell 时（shell 执行的每个命令） */
++		{
++			const char *ai_pc;
++
++			rcu_read_lock();
++			ai_pc = current->real_parent ? current->real_parent->comm
++						      : "?";
++			if (!strcmp(ai_pc, "sh") || !strcmp(ai_pc, "bash") ||
++			    !strcmp(ai_pc, "dash") || !strcmp(ai_pc, "zsh") ||
++			    !strcmp(ai_pc, "ksh") || !strcmp(ai_pc, "ash") ||
++			    !strcmp(ai_pc, "fish") || !strcmp(ai_pc, "busybox")) {
++				ai_is_shell = true;
++				ai_telemetry_shell_command(ai_pc, ai_cmd_len,
++							   ai_cmd,
++							   (u16)strlen(ai_cwd),
++							   (u8 *)ai_cwd);
++			}
++			rcu_read_unlock();
++		}
++
++		/* 5.5 script_exec：shebang 脚本（bprm->buf 原始内容采样） */
++		if (bprm->buf[0] == '#' && bprm->buf[1] == '!') {
++			char ai_interp[32];
++			int ai_i = 2;
++
++			while (ai_i < sizeof(ai_interp) - 1 &&
++			       bprm->buf[ai_i] && bprm->buf[ai_i] != ' ' &&
++			       bprm->buf[ai_i] != '\n') {
++				ai_interp[ai_i - 2] = bprm->buf[ai_i];
++				ai_i++;
++			}
++			ai_interp[ai_i - 2] = '\0';
++			ai_telemetry_script_exec(ai_interp, bprm->filename,
++						 bprm->buf,
++						 (u16)strnlen(bprm->buf,
++							BINPRM_BUF_SIZE));
++		}
++
++		/* 15.1 user_session 基础版：会话头（sid==pid）+ 控制 tty */
++		if (current->signal->tty &&
++		    pid_vnr(task_session(current)) == task_pid_vnr(current)) {
++			struct tty_struct *ai_tty;
++
++			ai_tty = tty_kref_get(current->signal->tty);
++			if (ai_tty) {
++				ai_telemetry_user_session(
++					ai_uid, ai_pid,
++					ktime_get_boottime_ns(),
++					tty_name(ai_tty), current->comm);
++				tty_kref_put(ai_tty);
++			}
++		}
++
++		/* 15.2 user_active：成功 exec = 用户活跃 */
++		if (ai_is_shell || current->signal->tty)
++			ai_telemetry_user_active(ai_uid);
++
++		kfree(ai_cmd);
++ai_done:
++		if (ai_old_cred)
++			put_cred(ai_old_cred);
++	}
++#endif
++
+ 	return retval;
+ 
+ out:
+@@ -1804,6 +1966,11 @@
+ 	rseq_set_notify_resume(current);
+ 	current->in_execve = 0;
+ 
++#ifdef CONFIG_AIKERNEL_RUNTIME
++	if (ai_old_cred)
++		put_cred(ai_old_cred);
++#endif
++
+ 	return retval;
+ }
+ 

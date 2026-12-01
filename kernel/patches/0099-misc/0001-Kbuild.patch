@@ -1,0 +1,10 @@
+--- a/Kbuild
++++ b/Kbuild
+@@ -101,6 +101,7 @@
+ obj-$(CONFIG_BLOCK)	+= block/
+ obj-$(CONFIG_IO_URING)	+= io_uring/
+ obj-$(CONFIG_RUST)	+= rust/
++obj-$(CONFIG_AI_AGENT)	+= agent/
+ obj-y			+= $(ARCH_LIB)
+ obj-y			+= drivers/
+ obj-y			+= sound/

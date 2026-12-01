@@ -1,0 +1,12 @@
+--- a/mm/ksm.c
++++ b/mm/ksm.c
+@@ -33,6 +33,9 @@
+ #include <linux/rbtree.h>
+ #include <linux/memory.h>
+ #include <linux/mmu_notifier.h>
++#ifdef CONFIG_AIKERNEL_MM
++#include "../../AIKernel/subsys/mm/ai_mm.h"
++#endif
+ #include <linux/swap.h>
+ #include <linux/ksm.h>
+ #include <linux/hashtable.h>

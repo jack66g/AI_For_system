@@ -1,0 +1,64 @@
+--- a/mm/readahead.c
++++ b/mm/readahead.c
+@@ -129,6 +129,10 @@
+ #include <linux/fadvise.h>
+ #include <linux/sched/mm.h>
+ 
++#ifdef CONFIG_AIKERNEL_MM
++#include "../../AIKernel/subsys/mm/ai_mm.h"
++#endif
++
+ #define CREATE_TRACE_POINTS
+ #include <trace/events/readahead.h>
+ 
+@@ -230,6 +234,12 @@
+ 
+ 	trace_page_cache_ra_unbounded(mapping->host, index, nr_to_read,
+ 				      lookahead_size);
++#ifdef CONFIG_AIKERNEL_MM
++	ai_mm_emit_readahead((mapping && mapping->host) ? mapping->host->i_ino : 0,
++			     index, nr_to_read,
++			     !!(lookahead_size));
++	nr_to_read = ai_mm_readahead_hook(ractl, nr_to_read, lookahead_size);
++#endif
+ 	filemap_invalidate_lock_shared(mapping);
+ 	index = mapping_align_index(mapping, index);
+ 
+@@ -253,11 +263,17 @@
+ 	/*
+ 	 * Preallocate as many pages as we will need.
+ 	 */
++#ifdef CONFIG_AIKERNEL_MM
++	unsigned long ai_hit = 0, ai_miss = 0;
++#endif
+ 	while (i < nr_to_read) {
+ 		struct folio *folio = xa_load(&mapping->i_pages, index + i);
+ 		int ret;
+ 
+ 		if (folio && !xa_is_value(folio)) {
++#ifdef CONFIG_AIKERNEL_MM
++			ai_hit++;
++#endif
+ 			/*
+ 			 * Page already present?  Kick off the current batch
+ 			 * of contiguous pages before continuing with the
+@@ -287,12 +303,19 @@
+ 			i = ractl->_index + ractl->_nr_pages - index;
+ 			continue;
+ 		}
++#ifdef CONFIG_AIKERNEL_MM
++		ai_miss++;
++#endif
+ 		if (i == mark)
+ 			folio_set_readahead(folio);
+ 		ractl->_workingset |= folio_test_workingset(folio);
+ 		ractl->_nr_pages += min_nrpages;
+ 		i += min_nrpages;
+ 	}
++#ifdef CONFIG_AIKERNEL_MM
++	ai_mm_emit_readahead_hit((mapping && mapping->host) ? mapping->host->i_ino : 0,
++				 ai_hit, ai_miss);
++#endif
+ 
+ 	/*
+ 	 * Now start the IO.  We ignore I/O errors - if the folio is not

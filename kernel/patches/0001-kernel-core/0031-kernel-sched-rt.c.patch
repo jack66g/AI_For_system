@@ -1,0 +1,13 @@
+--- a/kernel/sched/rt.c
++++ b/kernel/sched/rt.c
+@@ -7,6 +7,10 @@
+ #include "sched.h"
+ #include "pelt.h"
+ 
++#ifdef CONFIG_AIKERNEL_SCHED
++#include "../../AIKernel/subsys/sched/ai_sched.h"
++#endif
++
+ int sched_rr_timeslice = RR_TIMESLICE;
+ /* More than 4 hours if BW_SHIFT equals 20. */
+ static const u64 max_rt_runtime = MAX_BW;

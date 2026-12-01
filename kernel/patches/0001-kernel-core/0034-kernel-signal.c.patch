@@ -1,0 +1,114 @@
+--- a/kernel/signal.c
++++ b/kernel/signal.c
+@@ -20,6 +20,9 @@
+ #include <linux/sched/task.h>
+ #include <linux/sched/task_stack.h>
+ #include <linux/sched/cputime.h>
++#ifdef CONFIG_AIKERNEL_RUNTIME
++#include "../AIKernel/senses/ai_proc.h"
++#endif
+ #include <linux/file.h>
+ #include <linux/fs.h>
+ #include <linux/mm.h>
+@@ -1055,6 +1058,22 @@
+ 	 * The signal is already in the shared-pending queue.
+ 	 * Tell the chosen thread to wake up and dequeue it.
+ 	 */
++#ifdef CONFIG_AIKERNEL_RUNTIME
++	/* B 轨 6.3：signal_deliver——实际投递点（处理类型全量） */
++	{
++		struct k_sigaction *ka = &t->sighand->action[sig - 1];
++		u8 ai_ht;
++
++		if (ka->sa.sa_handler == SIG_IGN)
++			ai_ht = 0;
++		else if (ka->sa.sa_handler == SIG_DFL)
++			ai_ht = 1;
++		else
++			ai_ht = 2;
++		ai_telemetry_signal_deliver(task_tgid_nr(t), sig, ai_ht,
++					    t->comm);
++	}
++#endif
+ 	signal_wake_up(t, sig == SIGKILL);
+ 	return;
+ }
+@@ -1089,6 +1108,20 @@
+ 
+ 	lockdep_assert_held(&t->sighand->siglock);
+ 
++#ifdef CONFIG_AIKERNEL_RUNTIME
++	/* B 轨 6.3：signal_generate 全量（发送方/接收方/信号号/编码） */
++	if (info && !is_si_special(info))
++		ai_telemetry_signal_generate(task_tgid_nr(current),
++					     current->comm,
++					     task_tgid_nr(t), t->comm,
++					     sig, info->si_code);
++	else
++		ai_telemetry_signal_generate(task_tgid_nr(current),
++					     current->comm,
++					     task_tgid_nr(t), t->comm,
++					     sig, SI_USER);
++#endif
++
+ 	result = TRACE_SIGNAL_IGNORED;
+ 
+ 	if (!task_can_queue_signal(t, type))
+@@ -1753,6 +1786,43 @@
+ 	info.si_errno = 0;
+ 	info.si_code  = code;
+ 	info.si_addr  = addr;
++#ifdef CONFIG_AIKERNEL_RUNTIME
++	/* B 轨 6.3 signal_abnormal + 15.1 app_crash：致命异常信号全量
++	 * （fault 地址/信号号/进程路径，零脱敏） */
++	if (sig == SIGSEGV || sig == SIGBUS || sig == SIGILL ||
++	    sig == SIGFPE || sig == SIGABRT || sig == SIGTRAP) {
++		char ai_sig_name[16];
++		struct ai_proc_slot ai_slot;
++		const char *ai_path = NULL;
++
++		ai_telemetry_signal_abnormal(task_tgid_nr(t), sig,
++					     (unsigned long)addr, t->comm);
++		if (ai_proc_slot_get(task_tgid_nr(t), &ai_slot) == AI_OK)
++			ai_path = ai_slot.app_path;
++		if (ai_path && ai_path[0]) {
++			if (sig == SIGSEGV)
++				strscpy(ai_sig_name, "SIGSEGV",
++					sizeof(ai_sig_name));
++			else if (sig == SIGBUS)
++				strscpy(ai_sig_name, "SIGBUS",
++					sizeof(ai_sig_name));
++			else if (sig == SIGILL)
++				strscpy(ai_sig_name, "SIGILL",
++					sizeof(ai_sig_name));
++			else if (sig == SIGFPE)
++				strscpy(ai_sig_name, "SIGFPE",
++					sizeof(ai_sig_name));
++			else if (sig == SIGABRT)
++				strscpy(ai_sig_name, "SIGABRT",
++					sizeof(ai_sig_name));
++			else
++				strscpy(ai_sig_name, "SIGTRAP",
++					sizeof(ai_sig_name));
++			ai_telemetry_app_crash(task_tgid_nr(t), ai_path,
++					       ai_sig_name);
++		}
++	}
++#endif
+ 	return force_sig_info_to_task(&info, t, HANDLER_CURRENT);
+ }
+ 
+@@ -2708,6 +2778,13 @@
+ 		set_special_state(TASK_STOPPED);
+ 		spin_unlock_irq(&current->sighand->siglock);
+ 
++#ifdef CONFIG_AIKERNEL_RUNTIME
++		/* B 轨 6.2：process_state RUNNING → STOPPED（组停止） */
++		ai_telemetry_process_state(task_pid_nr(current),
++					   TASK_RUNNING, TASK_STOPPED,
++					   smp_processor_id(), current->comm);
++#endif
++
+ 		/*
+ 		 * Notify the parent of the group stop completion.  Because
+ 		 * we're not holding either the siglock or tasklist_lock

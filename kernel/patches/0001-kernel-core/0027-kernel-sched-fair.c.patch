@@ -1,0 +1,149 @@
+--- a/kernel/sched/fair.c
++++ b/kernel/sched/fair.c
+@@ -58,6 +58,11 @@
+ #include "stats.h"
+ #include "autogroup.h"
+ 
++#ifdef CONFIG_AIKERNEL_SCHED
++#include "../../AIKernel/subsys/sched/ai_sched.h"
++#include "../../AIKernel/core/ai_decision.h"
++#endif
++
+ /*
+  * The initial- and re-scaling of tunables is configurable
+  *
+@@ -1310,6 +1315,10 @@
+ 	delta_exec = update_se(rq, curr);
+ 	if (unlikely(delta_exec <= 0))
+ 		return;
++#ifdef CONFIG_AIKERNEL_SCHED
++	/* PELT 采样（内部限频 1/64） */
++	ai_telemetry_pelt_se_sample(curr, cfs_rq);
++#endif
+ 
+ 	curr->vruntime += calc_delta_fair(delta_exec, curr);
+ 	resched = update_deadline(cfs_rq, curr);
+@@ -5417,6 +5426,40 @@
+ 	 * EEVDF: vd_i = ve_i + r_i/w_i
+ 	 */
+ 	se->deadline = se->vruntime + vslice;
++
++#ifdef CONFIG_AIKERNEL_SCHED
++	/*
++	 * AI 决策注入（W3 挂点2 vruntime 加权）：交互式减免 / 批处理推迟。
++	 * 偏置 = sgn(bias) * |bias|‰ * |v - V|（V=avg_vruntime，钳
++	 * AI_DEC_SCHED_PCT_MAX=100‰=10%），vruntime 与 deadline 同步平移
++	 * （保持 vd - ve = vslice 的 EEVDF 关系）；减免方向最多行至 V、
++	 * 永不跨越 → 不产生饥饿。三层开关默认关 = 逐位原生；决策源
++	 * （启发式→第二阶段模型）经 ai_decision_query() 同一接口替换。
++	 */
++	if (entity_is_task(se)) {
++		struct ai_hook_ctx hctx = { .pid = task_pid_nr(task_of(se)) };
++		s32 pct = ai_decision_query(AI_HOOK_SCHED_VRUNTIME, &hctx);
++
++		if (pct) {
++			s64 diff = (s64)(se->vruntime - avg_vruntime(cfs_rq));
++			s64 mag, delta;
++
++			mag = diff < 0 ? -diff : diff;
++			delta = div_s64(mag * (s64)(pct < 0 ? -pct : pct), 1000);
++			if (pct < 0)
++				delta = -delta;
++			if (delta) {
++				u64 v0 = se->vruntime;
++
++				se->vruntime += delta;
++				se->deadline += delta;
++				ai_decision_note_effect(AI_HOOK_SCHED_VRUNTIME,
++							(s64)v0,
++							(s64)se->vruntime);
++			}
++		}
++	}
++#endif
+ }
+ 
+ static void check_enqueue_throttle(struct cfs_rq *cfs_rq);
+@@ -9082,6 +9125,24 @@
+ 	}
+ 
+ pick:
++#ifdef CONFIG_AIKERNEL_SCHED
++	/*
++	 * AI 决策注入（W3 挂点3 唤醒抢占提示）：交互式 wakee 被唤醒时取消
++	 * 当前 running 实体（典型为批处理）的片保护（布尔提示，钳
++	 * AI_DEC_WAKEUP_BOOST_MAX=1），令交互式 wakee 只要最 eligible 即可
++	 * 抢占，缩短唤醒→运行延迟。开关关 = 原生；决策源（启发式→
++	 * 第二阶段模型）经 ai_decision_query() 同一接口替换。
++	 */
++	{
++		struct ai_hook_ctx hctx = { .pid = task_pid_nr(p) };
++
++		if (ai_decision_query(AI_HOOK_SCHED_WAKEUP, &hctx) > 0) {
++			cancel_protect_slice(se);
++			ai_decision_note_effect(AI_HOOK_SCHED_WAKEUP,
++						(s64)task_pid_nr(p), 0);
++		}
++	}
++#endif
+ 	nse = pick_next_entity(rq, cfs_rq, preempt_action != PREEMPT_WAKEUP_SHORT);
+ 	/* If @p has become the most eligible task, force preemption */
+ 	if (nse == pse)
+@@ -12103,7 +12164,6 @@
+ 
+ 	env.src_cpu = busiest->cpu;
+ 	env.src_rq = busiest;
+-
+ 	ld_moved = 0;
+ 	/* Clear this flag as soon as we find a pullable task */
+ 	env.flags |= LBF_ALL_PINNED;
+@@ -12327,6 +12387,21 @@
+ out:
+ 	if (need_unlock)
+ 		atomic_set_release(&sched_balance_running, 0);
++#ifdef CONFIG_AIKERNEL_SCHED
++	if (env.src_rq) {
++		struct ai_load_balance_payload lb;
++
++		lb.type = AI_RQ_LOAD_BALANCE;
++		lb.src_cpu = env.src_cpu;
++		lb.dst_cpu = env.dst_cpu;
++		/* env.imbalance 为原始失衡量（load/util 单位），非百分比 */
++		lb.imbalance_pct = (s32)min_t(unsigned long, env.imbalance,
++					      INT_MAX);
++		lb.moved_tasks = ld_moved;
++		lb.failed = ld_moved ? 0 : 1;
++		ai_telemetry_rq_depth(AI_SEV_DEBUG, &lb, sizeof(lb));
++	}
++#endif
+ 
+ 	return ld_moved;
+ }
+@@ -14214,3 +14289,27 @@
+ 	zalloc_cpumask_var(&nohz.idle_cpus_mask, GFP_NOWAIT);
+ #endif
+ }
++
++
++/* ==================================================================
++ * AIKernel 门控访问器：EEVDF 基准切片（sched.timeslice 参数）
++ * EEVDF 无静态 timeslice，本参数映射 sysctl_sched_base_slice（ns，
++ * 与 sched_base_slice_ns 同源同义）：value 单位 0.1ms，1..1000 →
++ * 0.1ms..100ms（注册默认 20 = 2ms；下发前系统保持启动默认）。
++ * ================================================================== */
++#ifdef CONFIG_AIKERNEL_RUNTIME
++#include <linux/ai_accessors.h>
++
++u64 ai_sched_base_slice_get(void)
++{
++	return (u64)READ_ONCE(sysctl_sched_base_slice);
++}
++
++int ai_sched_base_slice_set_ns(u64 ns)
++{
++	if (ns < 100000 || ns > 100000000)   /* 0.1ms .. 100ms */
++		return -EINVAL;
++	WRITE_ONCE(sysctl_sched_base_slice, (unsigned int)ns);
++	return 0;
++}
++#endif /* CONFIG_AIKERNEL_RUNTIME */

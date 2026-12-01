@@ -1,0 +1,41 @@
+--- a/kernel/workqueue.c
++++ b/kernel/workqueue.c
+@@ -57,6 +57,10 @@
+ #include <linux/delay.h>
+ #include <linux/irq_work.h>
+ 
++#ifdef CONFIG_AIKERNEL_INTERRUPT
++#include "../AIKernel/subsys/interrupt/ai_irq.h"
++#endif
++
+ #include "workqueue_internal.h"
+ 
+ enum worker_pool_flags {
+@@ -2860,6 +2864,13 @@
+ 	worker->pool->nr_workers++;
+ 	worker_enter_idle(worker);
+ 
++#ifdef CONFIG_AIKERNEL_INTERRUPT
++	/* workqueue_launch（worker 增加）：值取自 pool->lock 临界区，发射零锁 */
++	ai_telemetry_workqueue_launch(pool->id, pool->cpu, pool->attrs->nice,
++				      pool->nr_workers, pool->nr_idle,
++				      pool->nr_running, 1);
++#endif
++
+ 	/*
+ 	 * @worker is waiting on a completion in kthread() and will trigger hung
+ 	 * check if not woken up soon. As kick_pool() is noop if @pool is empty,
+@@ -2928,6 +2939,13 @@
+ 
+ 	list_move(&worker->entry, list);
+ 
++#ifdef CONFIG_AIKERNEL_INTERRUPT
++	/* workqueue_launch（worker 减少）：值取自 pool->lock 临界区，发射零锁 */
++	ai_telemetry_workqueue_launch(pool->id, pool->cpu, pool->attrs->nice,
++				      pool->nr_workers, pool->nr_idle,
++				      pool->nr_running, 0);
++#endif
++
+ 	/* get an extra task struct reference for later kthread_stop_put() */
+ 	get_task_struct(worker->task);
+ }

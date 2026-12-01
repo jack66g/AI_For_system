@@ -1,0 +1,10 @@
+--- a/Kconfig
++++ b/Kconfig
+@@ -32,3 +32,7 @@
+ source "Documentation/Kconfig"
+ 
+ source "io_uring/Kconfig"
++
++source "agent/Kconfig"
++
++source "AIKernel/Kconfig"

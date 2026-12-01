@@ -1,0 +1,13 @@
+--- a/include/linux/cgroup_subsys.h
++++ b/include/linux/cgroup_subsys.h
+@@ -69,6 +69,10 @@
+ SUBSYS(dmem)
+ #endif
+ 
++#if IS_ENABLED(CONFIG_AIKERNEL_CGROUP)
++SUBSYS(ai)
++#endif
++
+ /*
+  * The following subsystems are not supported on the default hierarchy.
+  */

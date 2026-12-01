@@ -1,0 +1,41 @@
+--- a/kernel/rcu/update.c
++++ b/kernel/rcu/update.c
+@@ -28,6 +28,11 @@
+ #include <linux/torture.h>
+ #include <linux/atomic.h>
+ #include <linux/bitops.h>
++
++#ifdef CONFIG_AIKERNEL_LOCK
++#include "../../AIKernel/subsys/lock/ai_lock.h"
++#include <linux/timekeeping.h>
++#endif
+ #include <linux/percpu.h>
+ #include <linux/notifier.h>
+ #include <linux/cpu.h>
+@@ -413,6 +418,12 @@
+ {
+ 	int i;
+ 	int j;
++#ifdef CONFIG_AIKERNEL_LOCK
++	u64 ai_gp_start;
++	bool ai_expedite = false;
++
++	ai_gp_start = ktime_get_ns();
++#endif
+ 
+ 	/* Initialize and register callbacks for each crcu_array element. */
+ 	for (i = 0; i < n; i++) {
+@@ -444,6 +455,13 @@
+ 			destroy_rcu_head_on_stack(&rs_array[i].head);
+ 		}
+ 	}
++
++#ifdef CONFIG_AIKERNEL_LOCK
++	/* rcu_gp 全量遥测：等待宽限期数量 + 全程时长 */
++	ai_telemetry_rcu_gp(n, ai_expedite, ktime_get_ns() - ai_gp_start);
++	if (ai_expedite)
++		rcu_unexpedite_gp();
++#endif
+ }
+ EXPORT_SYMBOL_GPL(__wait_rcu_gp);
+ 

@@ -1,0 +1,103 @@
+--- a/mm/filemap.c
++++ b/mm/filemap.c
+@@ -47,6 +47,10 @@
+ #include <linux/splice.h>
+ #include <linux/rcupdate_wait.h>
+ #include <linux/sched/mm.h>
++
++#ifdef CONFIG_AIKERNEL_MM
++#include "../../AIKernel/subsys/mm/ai_mm.h"
++#endif
+ #include <linux/sysctl.h>
+ #include <asm/pgalloc.h>
+ #include <asm/tlbflush.h>
+@@ -2631,7 +2635,11 @@
+ }
+ 
+ static int filemap_get_pages(struct kiocb *iocb, size_t count,
+-		struct folio_batch *fbatch, bool need_uptodate)
++		struct folio_batch *fbatch, bool need_uptodate
++#ifdef CONFIG_AIKERNEL_MM
++		, bool *from_cache
++#endif
++		)
+ {
+ 	struct file *filp = iocb->ki_filp;
+ 	struct address_space *mapping = filp->f_mapping;
+@@ -2641,6 +2649,11 @@
+ 	unsigned int flags;
+ 	int err = 0;
+ 
++#ifdef CONFIG_AIKERNEL_MM
++	if (from_cache)
++		*from_cache = false;
++#endif
++
+ 	/* "last_index" is the index of the folio beyond the end of the read */
+ 	last_index = round_up(iocb->ki_pos + count,
+ 			mapping_min_folio_nrbytes(mapping)) >> PAGE_SHIFT;
+@@ -2662,7 +2675,15 @@
+ 		if (iocb->ki_flags & IOCB_NOWAIT)
+ 			memalloc_noio_restore(flags);
+ 		filemap_get_read_batch(mapping, index, last_index - 1, fbatch);
++#ifdef CONFIG_AIKERNEL_MM
++		if (from_cache && folio_batch_count(fbatch))
++			*from_cache = true;
++#endif
+ 	}
++#ifdef CONFIG_AIKERNEL_MM
++	else if (from_cache)
++		*from_cache = true;
++#endif
+ 	if (!folio_batch_count(fbatch)) {
+ 		err = filemap_create_folio(iocb, fbatch);
+ 		if (err == AOP_TRUNCATED_PAGE)
+@@ -2743,6 +2764,10 @@
+ 	bool writably_mapped;
+ 	loff_t isize, end_offset;
+ 	loff_t last_pos = ra->prev_pos;
++#ifdef CONFIG_AIKERNEL_MM
++	bool ai_cache_hit = false;
++	unsigned long ai_start = (unsigned long)(iocb->ki_pos >> PAGE_SHIFT);
++#endif
+ 
+ 	if (unlikely(iocb->ki_pos < 0))
+ 		return -EINVAL;
+@@ -2768,7 +2793,11 @@
+ 		if (unlikely(iocb->ki_pos >= i_size_read(inode)))
+ 			break;
+ 
+-		error = filemap_get_pages(iocb, iter->count, &fbatch, false);
++		error = filemap_get_pages(iocb, iter->count, &fbatch, false
++#ifdef CONFIG_AIKERNEL_MM
++					     , &ai_cache_hit
++#endif
++			);
+ 		if (error < 0)
+ 			break;
+ 
+@@ -2842,6 +2871,11 @@
+ 
+ 	file_accessed(filp);
+ 	ra->prev_pos = last_pos;
++#ifdef CONFIG_AIKERNEL_MM
++	ai_mm_emit_filemap_read(inode->i_ino, ai_start,
++				(unsigned long)already_read,
++				ai_cache_hit ? 1 : 0);
++#endif
+ 	return already_read ? already_read : error;
+ }
+ EXPORT_SYMBOL_GPL(filemap_read);
+@@ -3047,7 +3081,11 @@
+ 			break;
+ 
+ 		iocb.ki_pos = *ppos;
+-		error = filemap_get_pages(&iocb, len, &fbatch, true);
++		error = filemap_get_pages(&iocb, len, &fbatch, true
++#ifdef CONFIG_AIKERNEL_MM
++					     , NULL
++#endif
++			);
+ 		if (error < 0)
+ 			break;
+ 

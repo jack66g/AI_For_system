@@ -1,11 +1,23 @@
 --- a/net/ipv4/ip_input.c
 +++ b/net/ipv4/ip_input.c
-@@ -142,7 +142,7 @@
+@@ -141,6 +141,9 @@
+ #include <linux/mroute.h>
  #include <linux/netlink.h>
  #include <net/dst_metadata.h>
- #ifdef CONFIG_AIKERNEL_NET
--#include "../../AIKernel/net/ai_net.h"
++#ifdef CONFIG_AIKERNEL_NET
 +#include "../../AIKernel/subsys/net/ai_net.h"
- #endif
++#endif
  
  /*
+  *	Process Router Attention IP option (RFC 2113)
+@@ -570,6 +573,10 @@
+ 	if (skb == NULL)
+ 		return NET_RX_DROP;
+ 
++#ifdef CONFIG_AIKERNEL_NET
++	ai_telemetry_ip_packet(skb);
++#endif
++
+ 	return NF_HOOK(NFPROTO_IPV4, NF_INET_PRE_ROUTING,
+ 		       net, NULL, skb, dev, NULL,
+ 		       ip_rcv_finish);

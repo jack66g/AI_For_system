@@ -1,11 +1,32 @@
 --- a/net/core/neighbour.c
 +++ b/net/core/neighbour.c
-@@ -39,7 +39,7 @@
+@@ -38,6 +38,9 @@
+ #include <linux/log2.h>
  #include <linux/inetdevice.h>
  #include <net/addrconf.h>
- #ifdef CONFIG_AIKERNEL_NET
--#include "../../AIKernel/net/ai_net.h"
++#ifdef CONFIG_AIKERNEL_NET
 +#include "../../AIKernel/subsys/net/ai_net.h"
- #endif
++#endif
  
  #include <trace/events/neigh.h>
+ 
+@@ -542,6 +545,9 @@
+ 	INIT_LIST_HEAD(&n->managed_list);
+ 
+ 	atomic_inc(&tbl->entries);
++#ifdef CONFIG_AIKERNEL_NET
++	ai_telemetry_neigh_new(n);
++#endif
+ out:
+ 	return n;
+ 
+@@ -1024,6 +1030,9 @@
+ 			    (state == NUD_FAILED ||
+ 			     !time_in_range_open(jiffies, n->used,
+ 						 n->used + NEIGH_VAR(n->parms, GC_STALETIME)))) {
++#ifdef CONFIG_AIKERNEL_NET
++				ai_telemetry_neigh_expire(n);
++#endif
+ 				hlist_del_rcu(&n->hash);
+ 				hlist_del_rcu(&n->dev_list);
+ 				neigh_mark_dead(n);

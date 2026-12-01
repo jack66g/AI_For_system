@@ -1,0 +1,45 @@
+--- a/drivers/base/dd.c
++++ b/drivers/base/dd.c
+@@ -32,6 +32,9 @@
+ 
+ #include "base.h"
+ #include "power/power.h"
++#ifdef CONFIG_AIKERNEL_TELEMETRY
++#include "../../AIKernel/core/ai_telemetry.h"
++#endif
+ 
+ /*
+  * Deferred Probe infrastructure.
+@@ -769,6 +772,15 @@
+ 	driver_bound(dev);
+ 	dev_dbg(dev, "bus: '%s': %s: bound device to driver %s\n",
+ 		drv->bus->name, __func__, drv->name);
++#ifdef CONFIG_AIKERNEL_TELEMETRY
++	/* AIKernel 第16类：设备 probe 成功事件（全量零脱敏） */
++	{
++		const char *dname = dev_name(dev);
++
++		ai_telemetry_device_evt(0, dname ? dname : "<null>",
++					drv->name);
++	}
++#endif
+ 	goto done;
+ 
+ dev_sysfs_state_synced_failed:
+@@ -1391,6 +1403,16 @@
+ 	if (!drv || drv == dev->driver)
+ 		__device_release_driver(dev, parent);
+ 
++#ifdef CONFIG_AIKERNEL_TELEMETRY
++	/* AIKernel 第16类：设备 remove 事件（全量零脱敏） */
++	{
++		const char *dname = dev_name(dev);
++		const char *drvname = dev->driver ? dev->driver->name : "";
++
++		ai_telemetry_device_evt(1, dname ? dname : "<null>", drvname);
++	}
++#endif
++
+ 	__device_driver_unlock(dev, parent);
+ }
+ 

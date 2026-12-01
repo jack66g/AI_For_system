@@ -1,11 +1,59 @@
 --- a/block/bio.c
 +++ b/block/bio.c
-@@ -25,7 +25,7 @@
+@@ -24,6 +24,10 @@
+ #include "blk-rq-qos.h"
  #include "blk-cgroup.h"
  
- #ifdef CONFIG_AIKERNEL_IO
--#include "../../AIKernel/io/ai_block.h"
++#ifdef CONFIG_AIKERNEL_IO
 +#include "../../AIKernel/subsys/io/ai_block.h"
- #endif
- 
++#endif
++
  #define ALLOC_CACHE_THRESHOLD	16
+ #define ALLOC_CACHE_MAX		256
+ 
+@@ -468,6 +472,10 @@
+ 	else
+ 		bio_init(bio, bdev, NULL, nr_vecs, opf);
+ 	bio->bi_pool = bs;
++#ifdef CONFIG_AIKERNEL_IO
++	/* AI 遥测：BIO 创建事件（per-CPU 缓存分配路径同样埋点） */
++	ai_io_emit_bio_queue(bio, bdev, opf);
++#endif
+ 	return bio;
+ }
+ 
+@@ -588,6 +596,10 @@
+ 	}
+ 
+ 	bio->bi_pool = bs;
++#ifdef CONFIG_AIKERNEL_IO
++	/* AI 遥测：BIO 创建事件（mempool 分配路径） */
++	ai_io_emit_bio_queue(bio, bdev, opf);
++#endif
+ 	return bio;
+ 
+ err_free:
+@@ -1640,6 +1652,11 @@
+ 
+ 	rq_qos_done_bio(bio);
+ 
++#ifdef CONFIG_AIKERNEL_IO
++	/* AI 遥测：BIO 完成（含 alloc→endio 延迟；硬中断上下文安全：无锁无分配） */
++	ai_io_emit_bio_complete(bio);
++#endif
++
+ 	if (bio->bi_bdev && bio_flagged(bio, BIO_TRACE_COMPLETION)) {
+ 		trace_block_bio_complete(bdev_get_queue(bio->bi_bdev), bio);
+ 		bio_clear_flag(bio, BIO_TRACE_COMPLETION);
+@@ -1729,6 +1746,11 @@
+ 	if (bio_flagged(bio, BIO_TRACE_COMPLETION))
+ 		bio_set_flag(split, BIO_TRACE_COMPLETION);
+ 
++#ifdef CONFIG_AIKERNEL_IO
++	/* AI 遥测：BIO 拆分（第3类 3.1 bio_split） */
++	ai_io_emit_bio_split(bio, sectors);
++#endif
++
+ 	return split;
+ }
+ EXPORT_SYMBOL(bio_split);

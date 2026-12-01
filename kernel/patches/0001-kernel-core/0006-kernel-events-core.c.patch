@@ -1,0 +1,202 @@
+--- a/kernel/events/core.c
++++ b/kernel/events/core.c
+@@ -43,6 +43,10 @@
+ #include <linux/mman.h>
+ #include <linux/compat.h>
+ #include <linux/bpf.h>
++
++#ifdef CONFIG_AIKERNEL_BPF
++#include "../../AIKernel/subsys/bpf/ai_bpf.h"
++#endif
+ #include <linux/filter.h>
+ #include <linux/namei.h>
+ #include <linux/parser.h>
+@@ -11152,6 +11156,165 @@
+ 	.read		= perf_swevent_read,
+ };
+ 
++#ifdef CONFIG_AIKERNEL_BPF
++
++/*
++ * AI PMU（AIKernel，重构计划 模块13.6）——性能计数器：
++ *   ai_inference（config=1）：AI 推理次数/耗时（bpf_ai_query 路径）
++ *   ai_decision（config=2）：AI 决策参与次数/决策延迟（ai_bpf_* Hook 路径）
++ *   ai_telemetry_write（config=3）：BPF→AI 遥测写入次数（bpf_ai_telemetry 路径）
++ *
++ * 复用 swevent 机制（perf_swevent_add/del/start/stop/read + 独立 static_key
++ * 门控）：swevent htable 以 (type<<32|event_id) 哈希，AI PMU 匿名注册
++ * （type 动态分配，与 SOFTWARE=1 天然隔离不冲突）。无 perf 监听时发射
++ * 路径仅 static_branch 单分支（≈1ns），零开销。
++ *
++ * sysfs events（Prompt 15）：attr_groups 注册 6 个事件文件到
++ * /sys/bus/event_source/devices/ai/events/：
++ *   inference / decision / telemetry_write（perf 语法 ai/inference/）
++ *   ai_inference / ai_decision / ai_telemetry_write（下划线别名，
++ *   支持 perf stat -e ai_inference 传统写法）
++ */
++
++struct static_key ai_pmu_enabled[AI_PMU_EVENT_MAX];
++static struct pmu ai_pmu;
++
++PMU_EVENT_ATTR_STRING(inference, ai_pmu_ev_inference, "config=1");
++PMU_EVENT_ATTR_STRING(decision, ai_pmu_ev_decision, "config=2");
++PMU_EVENT_ATTR_STRING(telemetry_write, ai_pmu_ev_telemetry_write, "config=3");
++PMU_EVENT_ATTR_STRING(ai_inference, ai_pmu_ev_ai_inference, "config=1");
++PMU_EVENT_ATTR_STRING(ai_decision, ai_pmu_ev_ai_decision, "config=2");
++PMU_EVENT_ATTR_STRING(ai_telemetry_write, ai_pmu_ev_ai_telemetry_write,
++		      "config=3");
++
++static struct attribute *ai_pmu_events_attrs[] = {
++	&ai_pmu_ev_inference.attr.attr,
++	&ai_pmu_ev_decision.attr.attr,
++	&ai_pmu_ev_telemetry_write.attr.attr,
++	&ai_pmu_ev_ai_inference.attr.attr,
++	&ai_pmu_ev_ai_decision.attr.attr,
++	&ai_pmu_ev_ai_telemetry_write.attr.attr,
++	NULL,
++};
++
++static const struct attribute_group ai_pmu_events_group = {
++	.name = "events",
++	.attrs = ai_pmu_events_attrs,
++};
++
++static const struct attribute_group *ai_pmu_attr_groups[] = {
++	&ai_pmu_events_group,
++	NULL,
++};
++
++static void ai_pmu_event_destroy(struct perf_event *event)
++{
++	u64 event_id = event->attr.config;
++
++	WARN_ON(event->parent);
++
++	static_key_slow_dec(&ai_pmu_enabled[event_id]);
++	swevent_hlist_put();
++}
++
++static int ai_pmu_event_init(struct perf_event *event)
++{
++	u64 event_id = event->attr.config;
++
++	if (event->attr.type != ai_pmu.type)
++		return -ENOENT;
++
++	/*
++	 * no branch sampling for software events
++	 */
++	if (has_branch_stack(event))
++		return -EOPNOTSUPP;
++
++	if (event_id < 1 || event_id >= AI_PMU_EVENT_MAX)
++		return -ENOENT;
++
++	if (!event->parent) {
++		int err;
++
++		err = swevent_hlist_get();
++		if (err)
++			return err;
++
++		static_key_slow_inc(&ai_pmu_enabled[event_id]);
++		event->destroy = ai_pmu_event_destroy;
++	}
++
++	return 0;
++}
++
++static struct pmu ai_pmu = {
++	.task_ctx_nr	= perf_sw_context,
++
++	.capabilities	= PERF_PMU_CAP_NO_NMI,
++
++	.attr_groups	= ai_pmu_attr_groups,
++	.event_init	= ai_pmu_event_init,
++	.add		= perf_swevent_add,
++	.del		= perf_swevent_del,
++	.start		= perf_swevent_start,
++	.stop		= perf_swevent_stop,
++	.read		= perf_swevent_read,
++};
++
++static DEFINE_PER_CPU(u32, ai_pmu_sample_cnt);
++
++/**
++ * ai_telemetry_perf_ai() - AI PMU 事件发射（AIKernel，模块13.6）
++ * @event_id:   1=ai_inference 2=ai_decision 3=ai_telemetry_write
++ * @nr:         本次增量
++ * @latency_ns: 推理耗时/决策延迟（PMU 采样 + ai_pmu_sample 遥测共用）
++ *
++ * static_key 门控 perf 计数（无监听时 ≈1ns）；随后 ai_pmu_sample 遥测
++ * （1/64 采样：event_id/nr/latency_ns/total，AI 推理耗时/决策延迟统计）。
++ * 由 AIKernel/bpf/ai_bpf.c 推理/决策/遥测路径调用。零锁零分配。
++ */
++void ai_telemetry_perf_ai(u32 event_id, u64 nr, u64 latency_ns)
++{
++	struct perf_sample_data data;
++	struct pt_regs *regs;
++	struct ai_bpf_pmu_payload p;
++
++	if (event_id < 1 || event_id >= AI_PMU_EVENT_MAX)
++		return;
++
++	/* 运行时索引的 static key 不能用 asm 跳标签路径（"i" 约束），
++	 * 用 static_key_enabled 纯读（无监听时 ≈1ns 单分支） */
++	if (unlikely(static_key_enabled(&ai_pmu_enabled[event_id]))) {
++		int rctx;
++
++		preempt_disable_notrace();
++		rctx = perf_swevent_get_recursion_context();
++		if (likely(rctx >= 0)) {
++			regs = this_cpu_ptr(&__perf_regs[0]);
++			perf_fetch_caller_regs(regs);
++			perf_sample_data_init(&data, 0, 0);
++			do_perf_sw_event(ai_pmu.type, event_id, nr, &data, regs);
++			perf_swevent_put_recursion_context(rctx);
++		}
++		preempt_enable_notrace();
++	}
++
++	if ((__this_cpu_inc_return(ai_pmu_sample_cnt) - 1) % 64 != 0)
++		return;
++
++	memset(&p, 0, sizeof(p));
++	p.type = AI_BPF_PMU_SAMPLE;
++	p.event_id = event_id;
++	p.nr = nr;
++	p.latency_ns = latency_ns;
++	p.total = this_cpu_read(ai_pmu_sample_cnt);
++	ai_telemetry_emit_direct(AI_CAT_BPF, AI_EV_PERF, AI_SEV_NORMAL,
++				 &p, sizeof(p));
++}
++EXPORT_SYMBOL_GPL(ai_telemetry_perf_ai);
++
++#endif /* CONFIG_AIKERNEL_BPF */
++
+ #ifdef CONFIG_EVENT_TRACING
+ 
+ static void tp_perf_event_destroy(struct perf_event *event)
+@@ -13749,6 +13912,12 @@
+ 	if (err)
+ 		return err;
+ 
++#ifdef CONFIG_AIKERNEL_BPF
++	/* perf_event_open 遥测：pid/cpu/type/config/flags 全量 */
++	ai_telemetry_perf_event_open((u32)pid, cpu, attr.type, attr.config,
++				     (u32)flags);
++#endif
++
+ 	/* Do we allow access to perf_event_open(2) ? */
+ 	err = security_perf_event_open(PERF_SECURITY_OPEN);
+ 	if (err)
+@@ -15164,6 +15333,9 @@
+ 	perf_pmu_register(&perf_cpu_clock, "cpu_clock", -1);
+ 	perf_pmu_register(&perf_task_clock, "task_clock", -1);
+ 	perf_tp_register();
++#ifdef CONFIG_AIKERNEL_BPF
++	perf_pmu_register(&ai_pmu, "ai", -1);
++#endif
+ 	perf_event_init_cpu(smp_processor_id());
+ 	register_reboot_notifier(&perf_reboot_notifier);
+ 

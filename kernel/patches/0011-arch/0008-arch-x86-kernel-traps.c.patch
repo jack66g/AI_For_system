@@ -1,0 +1,24 @@
+--- a/arch/x86/kernel/traps.c
++++ b/arch/x86/kernel/traps.c
+@@ -38,6 +38,9 @@
+ #include <linux/mm.h>
+ #include <linux/smp.h>
+ #include <linux/cpu.h>
++#ifdef CONFIG_AIKERNEL_SECURITY
++#include "../../../AIKernel/boundary/ai_lsm.h"
++#endif
+ #include <linux/io.h>
+ #include <linux/hardirq.h>
+ #include <linux/atomic.h>
+@@ -452,6 +455,11 @@
+ {
+ 	const char *name = stack_type_name(info->type);
+ 
++#ifdef CONFIG_AIKERNEL_SECURITY
++	/* B 轨 8.8：stack_overflow——守卫页触碰全量记录（零脱敏） */
++	ai_telemetry_stack_overflow(fault_address, name);
++#endif
++
+ 	printk(KERN_EMERG "BUG: %s stack guard page was hit at %p (stack is %p..%p)\n",
+ 	       name, (void *)fault_address, info->begin, info->end);
+ 

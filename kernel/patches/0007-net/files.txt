@@ -14,5 +14,8 @@
 0014-net-netfilter-core.c.patch	net/netfilter/core.c
 0015-net-netfilter-nf_conntrack_core.c.patch	net/netfilter/nf_conntrack_core.c
 0016-net-netfilter-nf_nat_core.c.patch	net/netfilter/nf_nat_core.c
-0017-net-sched-sch_generic.c.patch	net/sched/sch_generic.c
-0018-net-socket.c.patch	net/socket.c
+0017-net-sched-sch_codel.c.patch	net/sched/sch_codel.c
+0018-net-sched-sch_fq.c.patch	net/sched/sch_fq.c
+0019-net-sched-sch_fq_codel.c.patch	net/sched/sch_fq_codel.c
+0020-net-sched-sch_generic.c.patch	net/sched/sch_generic.c
+0021-net-socket.c.patch	net/socket.c

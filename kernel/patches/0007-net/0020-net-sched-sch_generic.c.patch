@@ -1,0 +1,24 @@
+--- a/net/sched/sch_generic.c
++++ b/net/sched/sch_generic.c
+@@ -29,6 +29,9 @@
+ #include <net/pkt_sched.h>
+ #include <net/dst.h>
+ #include <net/hotdata.h>
++#ifdef CONFIG_AIKERNEL_NET
++#include "../../AIKernel/subsys/net/ai_net.h"
++#endif
+ #include <trace/events/qdisc.h>
+ #include <trace/events/net.h>
+ #include <net/xfrm.h>
+@@ -343,6 +346,11 @@
+ 	}
+ trace:
+ 	trace_qdisc_dequeue(q, txq, *packets, skb);
++#ifdef CONFIG_AIKERNEL_NET
++	if (skb && skb != SKB_XOFF_MAGIC)
++		ai_telemetry_tc_dequeue(qdisc_dev(q)->name, q->ops->id,
++					skb->len);
++#endif
+ 	return skb;
+ }
+ 

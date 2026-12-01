@@ -1,11 +1,92 @@
 --- a/net/core/dev.c
 +++ b/net/core/dev.c
-@@ -106,7 +106,7 @@
+@@ -105,6 +105,9 @@
+ #include <net/dsa.h>
  #include <net/dst.h>
  #include <net/dst_metadata.h>
- #ifdef CONFIG_AIKERNEL_NET
--#include "../../AIKernel/net/ai_net.h"
++#ifdef CONFIG_AIKERNEL_NET
 +#include "../../AIKernel/subsys/net/ai_net.h"
- #endif
++#endif
  #include <net/gro.h>
  #include <net/netdev_queues.h>
+ #include <net/pkt_sched.h>
+@@ -4193,6 +4196,13 @@
+ 	rc = q->enqueue(skb, q, to_free) & NET_XMIT_MASK;
+ 	if (rc == NET_XMIT_SUCCESS)
+ 		trace_qdisc_enqueue(q, txq, skb);
++#ifdef CONFIG_AIKERNEL_NET
++	if (rc == NET_XMIT_SUCCESS)
++		ai_telemetry_tc_enqueue(qdisc_dev(q)->name, q->ops->id,
++					skb->len);
++	else if (rc == NET_XMIT_DROP)
++		ai_telemetry_tc_drop(qdisc_dev(q)->name, q->ops->id, rc);
++#endif
+ 	return rc;
+ }
+ 
+@@ -4763,9 +4773,15 @@
+ 	int cpu, rc = -ENOMEM;
+ 	bool again = false;
+ 	struct Qdisc *q;
++#ifdef CONFIG_AIKERNEL_NET
++	u32 xmit_len;
++#endif
+ 
+ 	skb_reset_mac_header(skb);
+ 	skb_assert_len(skb);
++#ifdef CONFIG_AIKERNEL_NET
++	xmit_len = skb->len;
++#endif
+ 
+ 	if (unlikely(skb_shinfo(skb)->tx_flags &
+ 		     (SKBTX_SCHED_TSTAMP | SKBTX_BPF)))
+@@ -4892,10 +4908,17 @@
+ 	rcu_read_unlock_bh();
+ 
+ 	dev_core_stats_tx_dropped_inc(dev);
++#ifdef CONFIG_AIKERNEL_NET
++	ai_telemetry_netdev_drop(dev ? dev->name : "?", rc);
++#endif
+ 	kfree_skb_list_reason(skb, reason);
+ 	return rc;
+ out:
+ 	rcu_read_unlock_bh();
++#ifdef CONFIG_AIKERNEL_NET
++	if (rc == 0)
++		ai_telemetry_netdev_tx(dev ? dev->name : "?", xmit_len);
++#endif
+ 	return rc;
+ }
+ EXPORT_SYMBOL(__dev_queue_xmit);
+@@ -5977,6 +6000,9 @@
+ 	trace_netif_receive_skb(skb);
+ 
+ 	orig_dev = skb->dev;
++#ifdef CONFIG_AIKERNEL_NET
++	ai_telemetry_netdev_rx(orig_dev ? orig_dev->name : "?", skb->len);
++#endif
+ 
+ 	skb_reset_network_header(skb);
+ #if !defined(CONFIG_DEBUG_NET)
+@@ -6171,6 +6197,10 @@
+ 			dev_core_stats_rx_dropped_inc(skb->dev);
+ 		else
+ 			dev_core_stats_rx_nohandler_inc(skb->dev);
++#ifdef CONFIG_AIKERNEL_NET
++		ai_telemetry_netdev_drop(skb->dev ? skb->dev->name : "?",
++					 drop_reason);
++#endif
+ 
+ 		kfree_skb_reason(skb, drop_reason);
+ 		/* Jamal, now you will not able to escape explaining
+@@ -7768,6 +7798,10 @@
+ 
+ 	*repoll = true;
+ 
++#ifdef CONFIG_AIKERNEL_NET
++	ai_telemetry_napi_poll(n->dev ? n->dev->name : "?", weight, work);
++#endif
++
+ 	return work;
+ }
+ 

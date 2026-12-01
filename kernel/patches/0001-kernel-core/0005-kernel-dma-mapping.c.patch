@@ -1,0 +1,54 @@
+--- a/kernel/dma/mapping.c
++++ b/kernel/dma/mapping.c
+@@ -17,6 +17,9 @@
+ #include <linux/vmalloc.h>
+ #include "debug.h"
+ #include "direct.h"
++#ifdef CONFIG_AIKERNEL_TELEMETRY
++#include "../../AIKernel/core/ai_telemetry.h"
++#endif
+ 
+ #define CREATE_TRACE_POINTS
+ #include <trace/events/dma.h>
+@@ -187,8 +190,18 @@
+ 
+ 	if (!is_mmio)
+ 		kmsan_handle_dma(phys, size, dir);
+-	trace_dma_map_phys(dev, phys, addr, size, dir, attrs);
+-	debug_dma_map_phys(dev, phys, size, dir, addr, attrs);
++ 	trace_dma_map_phys(dev, phys, addr, size, dir, attrs);
++ 	debug_dma_map_phys(dev, phys, size, dir, addr, attrs);
++
++#ifdef CONFIG_AIKERNEL_TELEMETRY
++	/* AIKernel 第16类：DMA 映射事件（默认采样率 1/64，零脱敏） */
++	{
++		const char *dname = dev ? dev_name(dev) : NULL;
++
++		ai_telemetry_dma_evt(0, dname ? dname : "<null>", addr,
++				     (u32)size);
++	}
++#endif
+ 
+ 	return addr;
+ }
+@@ -228,8 +241,18 @@
+ 			ops->unmap_resource(dev, addr, size, dir, attrs);
+ 	} else
+ 		ops->unmap_page(dev, addr, size, dir, attrs);
+-	trace_dma_unmap_phys(dev, addr, size, dir, attrs);
+-	debug_dma_unmap_phys(dev, addr, size, dir);
++ 	trace_dma_unmap_phys(dev, addr, size, dir, attrs);
++ 	debug_dma_unmap_phys(dev, addr, size, dir);
++
++#ifdef CONFIG_AIKERNEL_TELEMETRY
++	/* AIKernel 第16类：DMA 解除映射事件（默认采样率 1/64，零脱敏） */
++	{
++		const char *dname = dev ? dev_name(dev) : NULL;
++
++		ai_telemetry_dma_evt(1, dname ? dname : "<null>", addr,
++				     (u32)size);
++	}
++#endif
+ }
+ EXPORT_SYMBOL_GPL(dma_unmap_phys);
+ 

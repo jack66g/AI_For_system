@@ -1,0 +1,43 @@
+--- a/drivers/tty/tty_io.c
++++ b/drivers/tty/tty_io.c
+@@ -69,6 +69,10 @@
+ #include <linux/major.h>
+ #include <linux/errno.h>
+ #include <linux/signal.h>
++
++#ifdef CONFIG_AIKERNEL_IO
++#include "../../AIKernel/subsys/io/ai_char.h"
++#endif
+ #include <linux/fcntl.h>
+ #include <linux/sched/signal.h>
+ #include <linux/sched/task.h>
+@@ -927,6 +931,12 @@
+ 	if (ret > 0)
+ 		tty_update_time(tty, false);
+ 
++#ifdef CONFIG_AIKERNEL_IO
++	/* AI 遥测：终端输入消费（第3类 3.6 char_dev_read，device_name=tty） */
++	if (ret > 0)
++		ai_io_emit_char_read(tty_name(tty), (u32)ret);
++#endif
++
+ 	return ret;
+ }
+ 
+@@ -1101,7 +1111,15 @@
+  */
+ static ssize_t tty_write(struct kiocb *iocb, struct iov_iter *from)
+ {
+-	return file_tty_write(iocb->ki_filp, iocb, from);
++	ssize_t ret = file_tty_write(iocb->ki_filp, iocb, from);
++
++#ifdef CONFIG_AIKERNEL_IO
++	/* AI 遥测：终端输出（第3类 3.6 char_dev_write，device_name=tty） */
++	if (ret > 0)
++		ai_io_emit_char_write(tty_name(file_tty(iocb->ki_filp)),
++				      (u32)ret);
++#endif
++	return ret;
+ }
+ 
+ ssize_t redirected_tty_write(struct kiocb *iocb, struct iov_iter *iter)

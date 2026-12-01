@@ -1,48 +1,84 @@
 --- a/fs/dcache.c
 +++ b/fs/dcache.c
-@@ -33,7 +33,7 @@
- #include <linux/memblock.h>	/* alloc_large_system_hash/hashdist（6.18 无 lglock.h） */
- 
- #ifdef CONFIG_AIKERNEL_VFS
--#include "../AIKernel/vfs/ai_vfs.h"
+@@ -21,18 +21,22 @@
+ #include <linux/fs.h>
+ #include <linux/fscrypt.h>
+ #include <linux/fsnotify.h>
+-#include <linux/slab.h>
++#include <linux/fs_struct.h>
++#include <linux/sched.h>
+ #include <linux/init.h>
+-#include <linux/hash.h>
+-#include <linux/cache.h>
+-#include <linux/export.h>
++#include <linux/kernel.h>
++#include <linux/mm.h>
++#include <linux/module.h>
++#include <linux/mount.h>
+ #include <linux/security.h>
+-#include <linux/seqlock.h>
+-#include <linux/memblock.h>
+-#include <linux/bit_spinlock.h>
+-#include <linux/rculist_bl.h>
+ #include <linux/list_lru.h>
+ #include <linux/quotaops.h>
++#include <linux/memblock.h>	/* alloc_large_system_hash/hashdist（6.18 无 lglock.h） */
++
++#ifdef CONFIG_AIKERNEL_VFS
 +#include "../AIKernel/subsys/vfs/ai_vfs.h"
- #endif
- 
++#endif
++
  #include "internal.h"
-@@ -670,16 +670,6 @@
- 	struct dentry *parent = NULL;
- 	bool can_free = true;
+ #include "mount.h"
  
--#ifdef CONFIG_AIKERNEL_VFS
--	/*
--	 * shrink 路径 LRU 驱逐观察点：AI 决策仅记录不干预
--	 * （收缩列表内部结构，干预会破坏 shrink 流程；实际保留动作
--	 * 由后续 Prompt 在 shrink_dentry_list 中落地）。
--	 */
--	if (dentry->d_flags & DCACHE_SHRINK_LIST)
--		ai_vfs_dcache_hook(dentry, AI_VFS_EVICT_LRU);
--#endif
--
- 	/*
- 	 * The dentry is now unrecoverably dead to the world.
- 	 */
-@@ -941,19 +931,6 @@
+@@ -75,6 +79,25 @@
+  * arbitrary, since it's serialized on rename_lock
+  */
+ static int sysctl_vfs_cache_pressure __read_mostly = 100;
++
++/* AIKernel 门控访问器：缓存回收倾向读改（mm.reclaim_prio 参数，
++ * 与 /proc/sys/vm/vfs_cache_pressure 同源） */
++#ifdef CONFIG_AIKERNEL_RUNTIME
++#include <linux/ai_accessors.h>
++
++int ai_vfs_cache_pressure_get(void)
++{
++	return READ_ONCE(sysctl_vfs_cache_pressure);
++}
++
++int ai_vfs_cache_pressure_set(int val)
++{
++	if (val < 0 || val > 100)
++		return -EINVAL;
++	WRITE_ONCE(sysctl_vfs_cache_pressure, val);
++	return 0;
++}
++#endif /* CONFIG_AIKERNEL_RUNTIME */
+ static int sysctl_vfs_cache_pressure_denom __read_mostly = 100;
+ 
+ unsigned long vfs_pressure_ratio(unsigned long val)
+@@ -2343,8 +2366,14 @@
+ 		if (dentry_cmp(dentry, str, hashlen_len(hashlen)) != 0)
+ 			continue;
+ 		*seqp = seq;
++#ifdef CONFIG_AIKERNEL_VFS
++		ai_vfs_dcache_lookup(true);
++#endif
+ 		return dentry;
  	}
- 	while (lock_for_kill(dentry)) {
- 		rcu_read_unlock();
--#ifdef CONFIG_AIKERNEL_VFS
--		/*
--		 * AI 驱逐决策：AI 预测该条目未来访问概率高 → 走 retain 路径
--		 * （置 DCACHE_REFERENCED 放回 LRU，不改变 LRU 顺序语义）。
--		 * 空实现返回 true（原逻辑）；retain 不可行（DONTCACHE/submount）
--		 * 时按原逻辑回收，防止 AI 决策造成悬挂。
--		 */
--		if (!ai_vfs_dcache_hook(dentry, AI_VFS_EVICT_DENTRY) &&
--		    retain_dentry(dentry, true)) {
--			spin_unlock(&dentry->d_lock);
--			return;
--		}
--#endif
- 		dentry = __dentry_kill(dentry);
- 		if (!dentry)
- 			return;
++#ifdef CONFIG_AIKERNEL_VFS
++	ai_vfs_dcache_lookup(false);
++#endif
+ 	return NULL;
+ }
+ 
+@@ -2442,6 +2471,9 @@
+  	}
+  	rcu_read_unlock();
+ 
++#ifdef CONFIG_AIKERNEL_VFS
++	ai_vfs_dcache_lookup(found != NULL);
++#endif
+  	return found;
+ }
+ 

@@ -1,0 +1,30 @@
+--- a/init/initramfs.c
++++ b/init/initramfs.c
+@@ -603,6 +603,10 @@
+ #include <linux/initrd.h>
+ #include <linux/kexec.h>
+ 
++#ifdef CONFIG_AIKERNEL_USRIFACE
++#include "../AIKernel/core/ai_startup.h"
++#endif
++
+ static BIN_ATTR(initrd, 0440, sysfs_bin_attr_simple_read, NULL, 0);
+ 
+ void __init reserve_initrd_mem(void)
+@@ -743,6 +747,16 @@
+ 	security_initramfs_populated();
+ 
+ 	/*
++	 * AIKernel: AI 模型预加载（Prompt 02 接入）。
++	 * ai.model_path 指向 initramfs 内模型文件（model.bin）时预加载到
++	 * AI Runtime；无文件则跳过（不报错）。此时 AI Runtime 已在
++	 * start_kernel() 中初始化完毕，rootfs 也已挂载。
++	 */
++#ifdef CONFIG_AIKERNEL_USRIFACE
++	ai_initramfs_model_preload();
++#endif
++
++	/*
+ 	 * If the initrd region is overlapped with crashkernel reserved region,
+ 	 * free only memory that is not part of crashkernel region.
+ 	 */

@@ -1,0 +1,32 @@
+--- a/arch/x86/kvm/vmx/vmx.c
++++ b/arch/x86/kvm/vmx/vmx.c
+@@ -52,6 +52,10 @@
+ 
+ #include <trace/events/ipi.h>
+ 
++#ifdef CONFIG_AIKERNEL_VIRT
++#include "../../../AIKernel/subsys/virt/ai_virt.h"
++#endif
++
+ #include "capabilities.h"
+ #include "common.h"
+ #include "cpuid.h"
+@@ -6468,6 +6472,18 @@
+ 	u32 vectoring_info = vmx->idt_vectoring_info;
+ 	u16 exit_handler_index;
+ 
++#ifdef CONFIG_AIKERNEL_VIRT
++	/*
++	 * 第13类 vcpu_run 遥测（VM Exit 热路径）：先采样判定（1/64，每次仅
++	 * 1 次 per-CPU inc+分支），命中才构建 payload（exit_reason/vcpu_id/
++	 * rip/累计次数全量零脱敏）；emit_direct 原子写，零锁零分配零 printk。
++	 * 次数直接复用 kvm_stat 的 vcpu->stat.exits（已在别处原子累计）。
++	 */
++	if (ai_virt_sample_take(64))
++		ai_telemetry_vcpu_run(vcpu->vcpu_id, exit_reason.basic,
++				      vcpu->stat.exits, kvm_rip_read(vcpu));
++#endif
++
+ 	/*
+ 	 * Flush logged GPAs PML buffer, this will make dirty_bitmap more
+ 	 * updated. Another good is, in kvm_vm_ioctl_get_dirty_log, before

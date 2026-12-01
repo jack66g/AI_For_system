@@ -1,11 +1,25 @@
 --- a/kernel/bpf/verifier.c
 +++ b/kernel/bpf/verifier.c
-@@ -28,7 +28,7 @@
+@@ -27,6 +27,9 @@
+ #include <linux/module.h>
  #include <linux/cpumask.h>
  #include <linux/bpf_mem_alloc.h>
- #ifdef CONFIG_AIKERNEL_BPF
--#include "../../AIKernel/bpf/ai_bpf.h"
++#ifdef CONFIG_AIKERNEL_BPF
 +#include "../../AIKernel/subsys/bpf/ai_bpf.h"
- #endif
++#endif
  #include <net/xdp.h>
  #include <linux/trace_events.h>
+ #include <linux/kallsyms.h>
+@@ -25557,6 +25560,12 @@
+ 	print_verification_stats(env);
+ 	env->prog->aux->verified_insns = env->insn_processed;
+ 
++#ifdef CONFIG_AIKERNEL_BPF
++	/* AI 辅助路径分析（空实现不改 verdict，只计数 + verifier_decision 遥测） */
++	ai_bpf_verifier_hook(env->prog->type, env->prog->len,
++			     env->subprog_cnt, ret, env->verification_time);
++#endif
++
+ 	/* preserve original error even if log finalization is successful */
+ 	err = bpf_vlog_finalize(&env->log, &log_true_size);
+ 	if (err)

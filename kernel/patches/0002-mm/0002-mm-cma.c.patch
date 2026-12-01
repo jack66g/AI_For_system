@@ -1,0 +1,12 @@
+--- a/mm/cma.c
++++ b/mm/cma.c
+@@ -28,6 +28,9 @@
+ #include <linux/highmem.h>
+ #include <linux/io.h>
+ #include <linux/kmemleak.h>
++#ifdef CONFIG_AIKERNEL_MM
++#include "../../AIKernel/subsys/mm/ai_mm.h"
++#endif
+ #include <trace/events/cma.h>
+ 
+ #include "internal.h"

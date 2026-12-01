@@ -1,11 +1,35 @@
 --- a/net/ipv4/tcp_input.c
 +++ b/net/ipv4/tcp_input.c
-@@ -84,7 +84,7 @@
+@@ -83,6 +83,9 @@
+ #include <linux/jump_label_ratelimit.h>
  #include <net/busy_poll.h>
  #include <net/mptcp.h>
- #ifdef CONFIG_AIKERNEL_NET
--#include "../../AIKernel/net/ai_net.h"
++#ifdef CONFIG_AIKERNEL_NET
 +#include "../../AIKernel/subsys/net/ai_net.h"
- #endif
++#endif
  
  int sysctl_tcp_max_orphans __read_mostly = NR_FILE;
+ 
+@@ -1118,6 +1121,10 @@
+ 
+ 		tcp_bpf_rtt(sk, mrtt_us, srtt);
+ 	}
++#ifdef CONFIG_AIKERNEL_NET
++	ai_telemetry_tcp_rtt_update(srtt >> 3, tp->rttvar_us,
++				    jiffies_to_usecs(inet_csk(sk)->icsk_rto));
++#endif
+ 	WRITE_ONCE(tp->srtt_us, max(1U, srtt));
+ }
+ 
+@@ -3317,6 +3324,11 @@
+ 
+ 	icsk->icsk_ca_ops->cong_avoid(sk, ack, acked);
+ 	tcp_sk(sk)->snd_cwnd_stamp = tcp_jiffies32;
++#ifdef CONFIG_AIKERNEL_NET
++	ai_telemetry_tcp_cwnd_update(tcp_snd_cwnd(tcp_sk(sk)),
++				     tcp_sk(sk)->snd_ssthresh,
++				     icsk->icsk_ca_state);
++#endif
+ }
+ 
+ /* Restart timer after forward progress on connection.

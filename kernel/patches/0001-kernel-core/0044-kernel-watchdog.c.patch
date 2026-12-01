@@ -1,0 +1,33 @@
+--- a/kernel/watchdog.c
++++ b/kernel/watchdog.c
+@@ -30,6 +30,10 @@
+ #include <linux/sched/debug.h>
+ #include <linux/sched/isolation.h>
+ 
++#ifdef CONFIG_AIKERNEL_INTERRUPT
++#include "../AIKernel/subsys/interrupt/ai_irq.h"
++#endif
++
+ #include <asm/irq_regs.h>
+ 
+ static DEFINE_MUTEX(watchdog_mutex);
+@@ -809,6 +813,19 @@
+ 	/* Check for a softlockup. */
+ 	touch_ts = __this_cpu_read(watchdog_touch_ts);
+ 	duration = is_softlockup(touch_ts, period_ts, now);
++#ifdef CONFIG_AIKERNEL_INTERRUPT
++	{
++		unsigned long ai_threshold = get_softlockup_thresh();
++
++		/* watchdog_lockup 近事件（≥ 阈值一半）与全量实际触发 */
++		if (unlikely(duration) && ai_threshold > 1)
++			ai_telemetry_watchdog_lockup(
++				(duration >= ai_threshold) ?
++					AI_IRQ_WATCHDOG_LOCKUP :
++					AI_IRQ_WATCHDOG_NEAR,
++				duration, ai_threshold);
++	}
++#endif
+ 	if (unlikely(duration)) {
+ #ifdef CONFIG_SYSFS
+ 		++softlockup_count;

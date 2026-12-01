@@ -1,0 +1,60 @@
+--- a/kernel/locking/rwsem.c
++++ b/kernel/locking/rwsem.c
+@@ -30,6 +30,11 @@
+ #include <linux/hung_task.h>
+ #include <trace/events/lock.h>
+ 
++#ifdef CONFIG_AIKERNEL_LOCK
++#include "../../AIKernel/subsys/lock/ai_lock.h"
++#include <linux/timekeeping.h>
++#endif
++
+ #ifndef CONFIG_PREEMPT_RT
+ #include "lock_events.h"
+ 
+@@ -1054,6 +1059,22 @@
+ 	}
+ 	rwsem_add_waiter(sem, &waiter);
+ 
++#ifdef CONFIG_AIKERNEL_LOCK
++	{
++		u32 ai_r = 0, ai_w = 0;
++		struct rwsem_waiter *ai_lw;
++
++		/* rwsem_bias 全量遥测：队列内读/写 waiter 数快照（wait_lock 持有中） */
++		list_for_each_entry(ai_lw, &sem->wait_list, list) {
++			if (ai_lw->type == RWSEM_WAITING_FOR_READ)
++				ai_r++;
++			else
++				ai_w++;
++		}
++		ai_telemetry_rwsem_bias((unsigned long)sem, 1, ai_r, ai_w);
++	}
++#endif
++
+ 	/* we're now waiting on the lock, but no longer actively locking */
+ 	count = atomic_long_add_return(adjustment, &sem->count);
+ 
+@@ -1131,6 +1152,22 @@
+ 	raw_spin_lock_irq(&sem->wait_lock);
+ 	rwsem_add_waiter(sem, &waiter);
+ 
++#ifdef CONFIG_AIKERNEL_LOCK
++	{
++		u32 ai_r = 0, ai_w = 0;
++		struct rwsem_waiter *ai_lw;
++
++		/* rwsem_bias 全量遥测：队列内读/写 waiter 数快照（wait_lock 持有中） */
++		list_for_each_entry(ai_lw, &sem->wait_list, list) {
++			if (ai_lw->type == RWSEM_WAITING_FOR_READ)
++				ai_r++;
++			else
++				ai_w++;
++		}
++		ai_telemetry_rwsem_bias((unsigned long)sem, 2, ai_r, ai_w);
++	}
++#endif
++
+ 	/* we're now waiting on the lock */
+ 	if (rwsem_first_waiter(sem) != &waiter) {
+ 		rwsem_cond_wake_waiter(sem, atomic_long_read(&sem->count),

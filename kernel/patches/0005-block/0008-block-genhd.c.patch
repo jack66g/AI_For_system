@@ -1,11 +1,27 @@
 --- a/block/genhd.c
 +++ b/block/genhd.c
-@@ -19,7 +19,7 @@
+@@ -17,6 +17,10 @@
+ #include <linux/proc_fs.h>
+ #include <linux/seq_file.h>
  #include <linux/slab.h>
- 
- #ifdef CONFIG_AIKERNEL_IO
--#include "../../AIKernel/io/ai_block.h"
++
++#ifdef CONFIG_AIKERNEL_IO
 +#include "../../AIKernel/subsys/io/ai_block.h"
- #endif
++#endif
  #include <linux/kmod.h>
  #include <linux/major.h>
+ #include <linux/mutex.h>
+@@ -344,6 +348,13 @@
+ 	struct block_device *part;
+ 	unsigned long idx;
+ 
++#ifdef CONFIG_AIKERNEL_IO
++	/* AI 遥测：磁盘级状态/事件（第3类 3.5 disk_error/disk_event；
++	 * 磁盘真实 IO 错误在 6.18 已移至 blk-mq 请求完成路径
++	 * （blk_update_request，blk-mq.c），此处承担 gendisk 级事件） */
++	ai_io_emit_disk_event(disk, action);
++#endif
++
+ 	rcu_read_lock();
+ 	xa_for_each(&disk->part_tbl, idx, part) {
+ 		if (bdev_is_partition(part) && !bdev_nr_sectors(part))

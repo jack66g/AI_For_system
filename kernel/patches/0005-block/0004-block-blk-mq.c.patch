@@ -1,25 +1,57 @@
 --- a/block/blk-mq.c
 +++ b/block/blk-mq.c
-@@ -40,7 +40,7 @@
+@@ -38,6 +38,10 @@
+ #include "blk-mq.h"
+ #include "blk-mq-debugfs.h"
  #include "blk-pm.h"
- 
- #ifdef CONFIG_AIKERNEL_IO
--#include "../../AIKernel/io/ai_block.h"
++
++#ifdef CONFIG_AIKERNEL_IO
 +#include "../../AIKernel/subsys/io/ai_block.h"
- #endif
++#endif
  #include "blk-stat.h"
  #include "blk-mq-sched.h"
-@@ -2133,13 +2133,6 @@
+ #include "blk-rq-qos.h"
+@@ -998,6 +1002,11 @@
+ 	    !test_bit(GD_DEAD, &req->q->disk->state)) {
+ 		blk_print_req_error(req, error);
+ 		trace_block_rq_error(req, error, nr_bytes);
++#ifdef CONFIG_AIKERNEL_IO
++		/* AI 遥测：磁盘 IO 错误（第3类 3.5 disk_error，全量；
++		 * 可能运行在硬中断上下文 —— emit 无锁无分配） */
++		ai_io_emit_disk_error(req, error);
++#endif
+ 	}
+ 
+ 	blk_account_io_completion(req, nr_bytes);
+@@ -1372,6 +1381,11 @@
+  **/
+ void blk_mq_complete_request(struct request *rq)
+ {
++#ifdef CONFIG_AIKERNEL_IO
++	/* AI 遥测：请求完成（第3类 3.2 blk_mq_complete_rq，含 hctx_idx/cpu
++	 * 与 io_start_time_ns→now 延迟；硬中断上下文安全） */
++	ai_io_emit_blk_mq_complete_rq(rq);
++#endif
+ 	if (!blk_mq_complete_request_remote(rq))
+ 		rq->q->mq_ops->complete(rq);
+ }
+@@ -2159,6 +2173,7 @@
+ 		rq = list_first_entry(list, struct request, queuelist);
  
  		WARN_ON_ONCE(hctx != rq->mq_hctx);
- 
--#ifdef CONFIG_AIKERNEL_IO
--		/* AI 决策：请求分发顺序优化（空实现返回 true 放行；
--		 * 返回 false 则本次不分发，留在列表等待下轮） */
--		if (!ai_io_dispatch_hook(hctx, rq))
--			break;
--#endif
--
++
  		prep = blk_mq_prep_dispatch_rq(rq, get_budget);
  		if (prep != PREP_DISPATCH_OK)
  			break;
+@@ -2172,6 +2187,11 @@
+ 		switch (ret) {
+ 		case BLK_STS_OK:
+ 			queued++;
++#ifdef CONFIG_AIKERNEL_IO
++			/* AI 遥测：请求入硬件队列（第3类 3.2 blk_mq_queue_rq） */
++			ai_io_emit_blk_mq_queue_rq(hctx,
++						   list_count_nodes(list));
++#endif
+ 			break;
+ 		case BLK_STS_RESOURCE:
+ 			needs_resource = true;

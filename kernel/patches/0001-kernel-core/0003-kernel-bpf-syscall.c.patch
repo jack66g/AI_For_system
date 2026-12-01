@@ -1,19 +1,54 @@
 --- a/kernel/bpf/syscall.c
 +++ b/kernel/bpf/syscall.c
-@@ -42,7 +42,7 @@
+@@ -41,6 +41,10 @@
+ #include <linux/cookie.h>
  #include <linux/verification.h>
  
- #ifdef CONFIG_AIKERNEL_BPF
--#include "../../AIKernel/bpf/ai_bpf.h"
++#ifdef CONFIG_AIKERNEL_BPF
 +#include "../../AIKernel/subsys/bpf/ai_bpf.h"
- #endif
- 
++#endif
++
  #include <net/netfilter/nf_bpf_link.h>
-@@ -1494,6 +1494,7 @@
+ #include <net/netkit.h>
+ #include <net/tcx.h>
+@@ -1488,6 +1492,10 @@
+ 	case BPF_MAP_TYPE_STRUCT_OPS:
+ 	case BPF_MAP_TYPE_CPUMAP:
  	case BPF_MAP_TYPE_ARENA:
- #ifdef CONFIG_AIKERNEL_BPF
- 	case BPF_MAP_TYPE_AI_MODEL:
++#ifdef CONFIG_AIKERNEL_BPF
++	case BPF_MAP_TYPE_AI_MODEL:
 +	case BPF_MAP_TYPE_AI_FEATURES:
- #endif
++#endif
  		if (!bpf_token_capable(token, CAP_BPF))
  			goto put_token;
+ 		break;
+@@ -3116,6 +3124,10 @@
+ 	perf_event_bpf_event(prog, PERF_BPF_EVENT_PROG_LOAD, 0);
+ 	bpf_audit_prog(prog, BPF_AUDIT_LOAD);
+ 
++#ifdef CONFIG_AIKERNEL_BPF
++	ai_telemetry_bpf_prog_load(prog->type, prog->len, 0, prog->aux->name);
++#endif
++
+ 	err = bpf_prog_new_fd(prog);
+ 	if (err < 0)
+ 		bpf_prog_put(prog);
+@@ -3126,12 +3138,18 @@
+ 	 * period before we can tear down JIT memory since symbols
+ 	 * are already exposed under kallsyms.
+ 	 */
++#ifdef CONFIG_AIKERNEL_BPF
++	ai_telemetry_bpf_prog_load(prog->type, prog->len, err, prog->aux->name);
++#endif
+ 	__bpf_prog_put_noref(prog, prog->aux->real_func_cnt);
+ 	return err;
+ 
+ free_prog_sec:
+ 	security_bpf_prog_free(prog);
+ free_prog:
++#ifdef CONFIG_AIKERNEL_BPF
++	ai_telemetry_bpf_prog_load(prog->type, prog->len, err, prog->aux->name);
++#endif
+ 	free_uid(prog->aux->user);
+ 	if (prog->aux->attach_btf)
+ 		btf_put(prog->aux->attach_btf);

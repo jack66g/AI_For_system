@@ -1,0 +1,32 @@
+--- a/drivers/input/input.c
++++ b/drivers/input/input.c
+@@ -19,6 +19,9 @@
+ #include <linux/major.h>
+ #include <linux/proc_fs.h>
+ #include <linux/sched.h>
++#ifdef CONFIG_AIKERNEL_RUNTIME
++#include "../../AIKernel/senses/ai_proc.h"
++#endif
+ #include <linux/seq_file.h>
+ #include <linux/pm.h>
+ #include <linux/poll.h>
+@@ -367,6 +370,19 @@
+ 		if (type != EV_SYN)
+ 			add_input_randomness(type, code, value);
+ 
++#ifdef CONFIG_AIKERNEL_RUNTIME
++		/* B 轨 5.2/5.3：键盘/鼠标/触摸全量感知（key_event/sequence/combo、
++		 * mouse_move/button/scroll、touch_event；纳秒时间戳；event_lock
++		 * + irq 关闭上下文安全——无锁无睡眠） */
++		if (type == EV_KEY || type == EV_REL || type == EV_ABS) {
++			bool ai_pointer = test_bit(EV_REL, dev->relbit) ||
++					  test_bit(EV_ABS, dev->absbit);
++
++			ai_proc_input_event(dev->name, type, code, value,
++					    ai_pointer);
++		}
++#endif
++
+ 		input_event_dispose(dev, disposition, type, code, value);
+ 	}
+ }

@@ -1,11 +1,34 @@
 --- a/block/elevator.c
 +++ b/block/elevator.c
-@@ -39,7 +39,7 @@
+@@ -38,6 +38,10 @@
+ 
  #include <trace/events/block.h>
  
- #ifdef CONFIG_AIKERNEL_IO
--#include "../../AIKernel/io/ai_block.h"
++#ifdef CONFIG_AIKERNEL_IO
 +#include "../../AIKernel/subsys/io/ai_block.h"
- #endif
- 
++#endif
++
  #include "elevator.h"
+ #include "blk.h"
+ #include "blk-mq-sched.h"
+@@ -818,9 +822,19 @@
+ 		goto out;
+ 	}
+ 	if (!blk_queue_no_elv_switch(q)) {
++#ifdef CONFIG_AIKERNEL_IO
++		const char *old_name = q->elevator ?
++			q->elevator->type->elevator_name : "none";
++#endif
+ 		ret = elevator_change(q, &ctx);
+-		if (!ret)
++		if (!ret) {
++#ifdef CONFIG_AIKERNEL_IO
++			/* AI 遥测：调度器切换（第3类 3.3 io_sched_switch） */
++			ai_io_emit_io_sched_switch(disk->disk_name, old_name,
++						   ctx.name);
++#endif
+ 			ret = count;
++		}
+ 	} else {
+ 		ret = -ENOENT;
+ 	}

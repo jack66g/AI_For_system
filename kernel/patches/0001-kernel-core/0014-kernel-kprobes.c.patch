@@ -1,0 +1,38 @@
+--- a/kernel/kprobes.c
++++ b/kernel/kprobes.c
+@@ -41,6 +41,10 @@
+ #include <linux/execmem.h>
+ #include <linux/cleanup.h>
+ 
++#ifdef CONFIG_AIKERNEL_BPF
++#include "../../AIKernel/subsys/bpf/ai_bpf.h"
++#endif
++
+ #include <asm/sections.h>
+ #include <asm/cacheflush.h>
+ #include <asm/errno.h>
+@@ -1663,6 +1667,11 @@
+ 		return PTR_ERR(addr);
+ 	p->addr = addr;
+ 
++#ifdef CONFIG_AIKERNEL_BPF
++	/* AI 建议关键函数的插桩位置：空实现无操作（决策表就绪后在此评估） */
++	ai_bpf_kprobe_hook(p->symbol_name, p->offset, (unsigned long)p->addr);
++#endif
++
+ 	ret = check_kprobe_rereg(p);
+ 	if (ret)
+ 		return ret;
+@@ -1683,6 +1692,12 @@
+ 	if (probed_mod)
+ 		module_put(probed_mod);
+ 
++#ifdef CONFIG_AIKERNEL_BPF
++	/* kprobe_register 遥测：symbol/offset/addr/结果码全量 */
++	ai_telemetry_kprobe_register(p->symbol_name, p->offset,
++				     (unsigned long)p->addr, ret);
++#endif
++
+ 	return ret;
+ }
+ EXPORT_SYMBOL_GPL(register_kprobe);

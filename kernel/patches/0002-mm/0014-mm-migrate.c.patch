@@ -1,0 +1,24 @@
+--- a/mm/migrate.c
++++ b/mm/migrate.c
+@@ -43,6 +43,9 @@
+ #include <linux/sched/sysctl.h>
+ #include <linux/memory-tiers.h>
+ #include <linux/pagewalk.h>
++#ifdef CONFIG_AIKERNEL_MM
++#include "../../AIKernel/subsys/mm/ai_mm.h"
++#endif
+ 
+ #include <asm/tlbflush.h>
+ 
+@@ -2173,6 +2176,11 @@
+ 			       stats.nr_thp_split, stats.nr_split, mode,
+ 			       reason);
+ 
++#ifdef CONFIG_AIKERNEL_MM
++	ai_mm_emit_page_migrate(numa_node_id(), NUMA_NO_NODE,
++				stats.nr_succeeded);
++#endif
++
+ 	if (ret_succeeded)
+ 		*ret_succeeded = stats.nr_succeeded;
+ 

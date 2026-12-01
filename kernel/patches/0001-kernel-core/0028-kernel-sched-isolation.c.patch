@@ -1,0 +1,13 @@
+--- a/kernel/sched/isolation.c
++++ b/kernel/sched/isolation.c
+@@ -10,6 +10,10 @@
+ #include <linux/sched/isolation.h>
+ #include "sched.h"
+ 
++#ifdef CONFIG_AIKERNEL_SCHED
++#include "../../AIKernel/subsys/sched/ai_sched.h"
++#endif
++
+ enum hk_flags {
+ 	HK_FLAG_DOMAIN		= BIT(HK_TYPE_DOMAIN),
+ 	HK_FLAG_MANAGED_IRQ	= BIT(HK_TYPE_MANAGED_IRQ),

@@ -1,0 +1,26 @@
+--- a/kernel/trace/trace_functions.c
++++ b/kernel/trace/trace_functions.c
+@@ -17,6 +17,10 @@
+ #include <linux/slab.h>
+ #include <linux/fs.h>
+ 
++#ifdef CONFIG_AIKERNEL_BPF
++#include "../../AIKernel/subsys/bpf/ai_bpf.h"
++#endif
++
+ #include "trace.h"
+ 
+ static void tracing_start_function_trace(struct trace_array *tr);
+@@ -215,6 +219,12 @@
+ 	if (unlikely(!tr->function_enabled))
+ 		return;
+ 
++#ifdef CONFIG_AIKERNEL_BPF
++	/* AI 分析函数调用图发现热点：空实现无操作 + ftrace_function 遥测 1/64 */
++	ai_bpf_ftrace_hook(ip, parent_ip, op);
++	ai_telemetry_ftrace_function(ip, parent_ip);
++#endif
++
+ 	bit = ftrace_test_recursion_trylock(ip, parent_ip);
+ 	if (bit < 0)
+ 		return;

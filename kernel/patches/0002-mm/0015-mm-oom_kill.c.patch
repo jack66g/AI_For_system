@@ -1,0 +1,68 @@
+--- a/mm/oom_kill.c
++++ b/mm/oom_kill.c
+@@ -43,6 +43,11 @@
+ #include <linux/kthread.h>
+ #include <linux/init.h>
+ #include <linux/mmu_notifier.h>
++
++#ifdef CONFIG_AIKERNEL_MM
++#include "../../AIKernel/subsys/mm/ai_mm.h"
++#include "../../AIKernel/core/ai_decision.h"
++#endif
+ #include <linux/cred.h>
+ #include <linux/nmi.h>
+ 
+@@ -236,6 +241,30 @@
+ 	adj *= totalpages / 1000;
+ 	points += adj;
+ 
++#ifdef CONFIG_AIKERNEL_MM
++	/*
++	 * AI 决策注入（W3 挂点1 OOM 受害者评分偏置）：按 per-task 分类槽
++	 * 对 badness 加钳制偏置 —— 交互式减 AI_DEC_OOM_BIAS_MAX=-200
++	 * （oom_score 量纲），批处理/AI 负载 +200；换算内核 points 单位
++	 * （points += bias * totalpages/1000，与上面 oom_score_adj 归一化
++	 * 同式）。三层开关默认关 → 恒 bias=0，与原生内核逐位一致；下限
++	 * 钳 1 保持 badness 非负（与 /proc/pid/oom_score 同源可见）。
++	 * 决策源（启发式→第二阶段模型）经 ai_decision_query() 同一接口。
++	 */
++	{
++		struct ai_hook_ctx hctx = { .pid = task_pid_nr(p) };
++		s32 bias = ai_decision_query(AI_HOOK_OOM_BADNESS, &hctx);
++
++		if (bias) {
++			s64 delta = (s64)bias * (s64)(totalpages / 1000);
++
++			points = max_t(long, points + delta, 1);
++			ai_decision_note_effect(AI_HOOK_OOM_BADNESS,
++						points - delta, points);
++		}
++	}
++#endif
++
+ 	return points;
+ }
+ 
+@@ -1056,6 +1085,22 @@
+ 
+ 	__oom_kill_process(victim, message);
+ 
++#ifdef CONFIG_AIKERNEL_MM
++	{
++		long points = oc->chosen_points;
++		s16 oom_score = (points != LONG_MIN) ?
++				(s16)(points / 1000) :
++				victim->signal->oom_score_adj;
++
++		ai_mm_emit_oom_event(task_pid_nr(victim), victim->comm,
++				     victim->mm ?
++				     (victim->mm->total_vm << (PAGE_SHIFT - 10)) : 0,
++				     victim->mm ?
++				     (get_mm_rss_sum(victim->mm) << (PAGE_SHIFT - 10)) : 0,
++				     oom_score, oc->constraint);
++	}
++#endif
++
+ 	/*
+ 	 * If necessary, kill all tasks in the selected memory cgroup.
+ 	 */

@@ -1,0 +1,41 @@
+--- a/kernel/time/tick-sched.c
++++ b/kernel/time/tick-sched.c
+@@ -32,6 +32,10 @@
+ 
+ #include "tick-internal.h"
+ 
++#ifdef CONFIG_AIKERNEL_TIME
++#include "../../AIKernel/subsys/time/ai_time.h"
++#endif
++
+ #include <trace/events/timer.h>
+ 
+ /*
+@@ -1057,6 +1061,13 @@
+ 		ts->last_tick = hrtimer_get_expires(&ts->sched_timer);
+ 		tick_sched_flag_set(ts, TS_FLAG_STOPPED);
+ 		trace_tick_stop(1, TICK_DEP_MASK_NONE);
++
++#ifdef CONFIG_AIKERNEL_TIME
++		/* tick_mode_switch 全量遥测：进入 NOHZ（停止周期 tick） */
++		ai_telemetry_tick_mode(AI_TIME_TICK_STOP,
++				       tick_sched_flag_test(ts, TS_FLAG_DO_TIMER_LAST),
++				       ktime_to_ns(expires));
++#endif
+ 	}
+ 
+ 	ts->next_tick = expires;
+@@ -1114,6 +1125,13 @@
+ 	/* Cancel the scheduled timer and restore the tick: */
+ 	tick_sched_flag_clear(ts, TS_FLAG_STOPPED);
+ 	tick_nohz_restart(ts, now);
++
++#ifdef CONFIG_AIKERNEL_TIME
++	/* tick_mode_switch 全量遥测：恢复周期 tick */
++	ai_telemetry_tick_mode(AI_TIME_TICK_RESTART,
++			       tick_sched_flag_test(ts, TS_FLAG_DO_TIMER_LAST),
++			       0);
++#endif
+ }
+ 
+ static void __tick_nohz_full_update_tick(struct tick_sched *ts,

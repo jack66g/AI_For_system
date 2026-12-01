@@ -1,0 +1,31 @@
+--- a/drivers/cpufreq/cpufreq.c
++++ b/drivers/cpufreq/cpufreq.c
+@@ -32,6 +32,10 @@
+ #include <linux/units.h>
+ #include <trace/events/power.h>
+ 
++#ifdef CONFIG_AIKERNEL_POWER
++#include "../../AIKernel/subsys/power/ai_power.h"
++#endif
++
+ static LIST_HEAD(cpufreq_policy_list);
+ 
+ /* Macros to iterate over CPU policies */
+@@ -2411,6 +2415,17 @@
+ 	    !(cpufreq_driver->flags & CPUFREQ_NEED_UPDATE_LIMITS))
+ 		return 0;
+ 
++#ifdef CONFIG_AIKERNEL_POWER
++	/*
++	 * 第12类 cpufreq_change 遥测：每次真实频率调整（早退已过滤同频请求）。
++	 * cpu/old/new/governor 全量零脱敏；governor 名在 policy 锁内读取稳定。
++	 */
++	ai_telemetry_cpufreq_change(policy->cpu, policy->cur, target_freq,
++				    relation,
++				    policy->governor ? policy->governor->name
++						     : "none");
++#endif
++
+ 	if (cpufreq_driver->target) {
+ 		/*
+ 		 * If the driver hasn't setup a single inefficient frequency,

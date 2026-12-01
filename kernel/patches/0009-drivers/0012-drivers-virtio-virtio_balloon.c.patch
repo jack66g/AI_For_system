@@ -1,0 +1,27 @@
+--- a/drivers/virtio/virtio_balloon.c
++++ b/drivers/virtio/virtio_balloon.c
+@@ -20,6 +20,10 @@
+ #include <linux/mm.h>
+ #include <linux/page_reporting.h>
+ 
++#ifdef CONFIG_AIKERNEL_VIRT
++#include "../../AIKernel/subsys/virt/ai_virt.h"
++#endif
++
+ /*
+  * Balloon device works in 4K page units.  So each page is pointed to by
+  * multiple balloon pages.  All memory counters in this driver are in balloon
+@@ -564,6 +568,13 @@
+ 
+ 	diff = towards_target(vb);
+ 
++#ifdef CONFIG_AIKERNEL_VIRT
++	/* virtio_balloon_adjust 遥测全量（target/num_pages/diff/update_reason）
++	 * ——workqueue 路径非热路径，每轮调整一次。 */
++	ai_telemetry_virtio_balloon(vb->num_pages, vb->num_pages - diff, diff,
++				    0);
++#endif
++
+ 	if (diff) {
+ 		if (diff > 0)
+ 			diff -= fill_balloon(vb, diff);

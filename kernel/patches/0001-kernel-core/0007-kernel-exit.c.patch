@@ -1,0 +1,44 @@
+--- a/kernel/exit.c
++++ b/kernel/exit.c
+@@ -42,6 +42,9 @@
+ #include <linux/signal.h>
+ #include <linux/posix-timers.h>
+ #include <linux/cn_proc.h>
++#ifdef CONFIG_AIKERNEL_RUNTIME
++#include "../AIKernel/senses/ai_proc.h"
++#endif
+ #include <linux/mutex.h>
+ #include <linux/futex.h>
+ #include <linux/pipe_fs_i.h>
+@@ -958,6 +961,31 @@
+ 	unwind_deferred_task_exit(tsk);
+ 	trace_sched_process_exit(tsk, group_dead);
+ 
++#ifdef CONFIG_AIKERNEL_RUNTIME
++	/* B 轨 6.1 process_exit + 15.1 app_lifetime + 6.2 state=DEAD + 槽表删除
++	 * （exit_code/exit_signal/总运行时长全量；app 生命周期 exec→exit 配对） */
++	{
++		int ai_sig = tsk->exit_signal;
++		u64 ai_runtime = tsk->start_boottime ?
++			(ktime_get_boottime_ns() - tsk->start_boottime) : 0;
++		struct ai_proc_slot ai_slot;
++
++		if (ai_proc_slot_get(task_pid_nr(tsk), &ai_slot) == AI_OK &&
++		    ai_slot.app_path[0] && ai_slot.app_start_boot_ns) {
++			ai_telemetry_app_lifetime(ai_slot.app_path,
++				(ktime_get_boottime_ns() -
++				 ai_slot.app_start_boot_ns) / 1000000000ULL,
++				(int)code);
++		}
++		ai_telemetry_process_exit(task_pid_nr(tsk), (int)code,
++					  ai_sig, ai_runtime, tsk->comm);
++		ai_telemetry_process_state(task_pid_nr(tsk), tsk->__state,
++					  TASK_DEAD, smp_processor_id(),
++					  tsk->comm);
++		ai_proc_slot_remove(task_pid_nr(tsk));
++	}
++#endif
++
+ 	/*
+ 	 * Since sampling can touch ->mm, make sure to stop everything before we
+ 	 * tear it down.

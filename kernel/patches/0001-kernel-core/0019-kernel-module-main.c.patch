@@ -1,0 +1,36 @@
+--- a/kernel/module/main.c
++++ b/kernel/module/main.c
+@@ -32,6 +32,9 @@
+ #include <linux/errno.h>
+ #include <linux/err.h>
+ #include <linux/vermagic.h>
++#ifdef CONFIG_AIKERNEL_TELEMETRY
++#include "../../AIKernel/core/ai_telemetry.h"
++#endif
+ #include <linux/notifier.h>
+ #include <linux/sched.h>
+ #include <linux/device.h>
+@@ -1389,6 +1392,11 @@
+ {
+ 	trace_module_free(mod);
+ 
++#ifdef CONFIG_AIKERNEL_TELEMETRY
++	/* AIKernel 第17类：模块卸载事件（全量零脱敏） */
++	ai_telemetry_module_evt(1, mod->name);
++#endif
++
+ 	codetag_unload_module(mod);
+ 
+ 	mod_sysfs_teardown(mod);
+@@ -3072,6 +3080,11 @@
+ 	blocking_notifier_call_chain(&module_notify_list,
+ 				     MODULE_STATE_LIVE, mod);
+ 
++#ifdef CONFIG_AIKERNEL_TELEMETRY
++	/* AIKernel 第17类：模块加载事件（全量零脱敏） */
++	ai_telemetry_module_evt(0, mod->name);
++#endif
++
+ 	/* Delay uevent until module has finished its init routine */
+ 	kobject_uevent(&mod->mkobj.kobj, KOBJ_ADD);
+ 

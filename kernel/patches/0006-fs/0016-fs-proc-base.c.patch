@@ -1,11 +1,52 @@
 --- a/fs/proc/base.c
 +++ b/fs/proc/base.c
-@@ -95,7 +95,7 @@
+@@ -93,6 +93,10 @@
+ #include <linux/sched/debug.h>
+ #include <linux/sched/stat.h>
  #include <linux/posix-timers.h>
- 
- #ifdef CONFIG_AIKERNEL_MM
--#include "../../AIKernel/mm/ai_mm.h"
++
++#ifdef CONFIG_AIKERNEL_MM
 +#include "../../AIKernel/subsys/mm/ai_mm.h"
- #endif
++#endif
  #include <linux/time_namespace.h>
  #include <linux/resctrl.h>
+ #include <linux/cn_proc.h>
+@@ -1260,6 +1264,12 @@
+ 	char buffer[PROC_NUMBUF] = {};
+ 	int oom_score_adj;
+ 	int err;
++#ifdef CONFIG_AIKERNEL_MM
++	struct task_struct *ai_task;
++	s16 ai_old = 0;
++	u32 ai_pid = 0;
++	char ai_comm[TASK_COMM_LEN] = {};
++#endif
+ 
+ 	if (count > sizeof(buffer) - 1)
+ 		count = sizeof(buffer) - 1;
+@@ -1277,7 +1287,25 @@
+ 		goto out;
+ 	}
+ 
++#ifdef CONFIG_AIKERNEL_MM
++	/* 采集旧值/pid/comm（低频频段；失败则跳过遥测） */
++	ai_task = get_proc_task(file_inode(file));
++	if (ai_task) {
++		ai_old = ai_task->signal->oom_score_adj;
++		ai_pid = task_pid_nr(ai_task);
++		strscpy(ai_comm, ai_task->comm, TASK_COMM_LEN);
++	}
++#endif
++
+ 	err = __set_oom_adj(file, oom_score_adj, false);
++
++#ifdef CONFIG_AIKERNEL_MM
++	if (err == 0 && ai_task)
++		ai_mm_emit_oom_score_adj(ai_pid, ai_comm, ai_old,
++					 (s16)oom_score_adj, current->pid);
++	if (ai_task)
++		put_task_struct(ai_task);
++#endif
+ out:
+ 	return err < 0 ? err : count;
+ }

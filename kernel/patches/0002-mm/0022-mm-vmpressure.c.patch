@@ -1,0 +1,23 @@
+--- a/mm/vmpressure.c
++++ b/mm/vmpressure.c
+@@ -20,6 +20,9 @@
+ #include <linux/swap.h>
+ #include <linux/printk.h>
+ #include <linux/vmpressure.h>
++#ifdef CONFIG_AIKERNEL_MM
++#include "../../AIKernel/subsys/mm/ai_mm.h"
++#endif
+ 
+ /*
+  * The window size (vmpressure_win) is the number of scanned pages before
+@@ -208,6 +211,10 @@
+ 
+ 	level = vmpressure_calc_level(scanned, reclaimed);
+ 
++#ifdef CONFIG_AIKERNEL_MM
++	ai_mm_emit_mem_pressure(numa_node_id(), (u8)level);
++#endif
++
+ 	do {
+ 		if (vmpressure_event(vmpr, level, ancestor, signalled))
+ 			signalled = true;

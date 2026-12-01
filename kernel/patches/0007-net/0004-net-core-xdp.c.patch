@@ -1,11 +1,22 @@
 --- a/net/core/xdp.c
 +++ b/net/core/xdp.c
-@@ -16,7 +16,7 @@
+@@ -15,6 +15,9 @@
+ #include <linux/rhashtable.h>
  #include <linux/bug.h>
  #include <net/page_pool/helpers.h>
- #ifdef CONFIG_AIKERNEL_NET
--#include "../../AIKernel/net/ai_net.h"
++#ifdef CONFIG_AIKERNEL_NET
 +#include "../../AIKernel/subsys/net/ai_net.h"
- #endif
++#endif
  
  #include <net/hotdata.h>
+ #include <net/netdev_lock.h>
+@@ -668,6 +671,9 @@
+ 	}
+ 
+ 	skb->protocol = eth_type_trans(skb, rxq->dev);
++#ifdef CONFIG_AIKERNEL_NET
++	ai_telemetry_xdp_rx(xdp, rxq->dev);
++#endif
+ 
+ 	return skb;
+ }

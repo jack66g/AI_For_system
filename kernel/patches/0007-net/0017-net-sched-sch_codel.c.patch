@@ -1,0 +1,11 @@
+--- a/net/sched/sch_codel.c
++++ b/net/sched/sch_codel.c
+@@ -288,7 +288,7 @@
+ 	codel_vars_init(&q->vars);
+ }
+ 
+-static struct Qdisc_ops codel_qdisc_ops __read_mostly = {
++struct Qdisc_ops codel_qdisc_ops __read_mostly = {
+ 	.id		=	"codel",
+ 	.priv_size	=	sizeof(struct codel_sched_data),
+ 

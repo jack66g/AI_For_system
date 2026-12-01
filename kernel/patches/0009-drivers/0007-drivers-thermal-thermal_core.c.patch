@@ -1,0 +1,26 @@
+--- a/drivers/thermal/thermal_core.c
++++ b/drivers/thermal/thermal_core.c
+@@ -21,6 +21,10 @@
+ #include <linux/of.h>
+ #include <linux/suspend.h>
+ 
++#ifdef CONFIG_AIKERNEL_POWER
++#include "../../AIKernel/subsys/power/ai_power.h"
++#endif
++
+ #define CREATE_TRACE_POINTS
+ #include "thermal_trace.h"
+ 
+@@ -641,6 +645,12 @@
+ 
+ 	thermal_genl_sampling_temp(tz->id, temp);
+ 
++#ifdef CONFIG_AIKERNEL_POWER
++	/* 热区采样更新路径（周期监控），遥测 1/16 采样，
++	 * zone/temp/last/trend 全量零脱敏。 */
++	ai_telemetry_thermal_trend(tz->type, temp, tz->last_temperature);
++#endif
++
+ 	tz->notify_event = event;
+ 
+ 	thermal_zone_handle_trips(tz, governor, &low, &high);

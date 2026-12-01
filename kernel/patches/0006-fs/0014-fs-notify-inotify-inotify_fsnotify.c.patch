@@ -1,11 +1,25 @@
 --- a/fs/notify/inotify/inotify_fsnotify.c
 +++ b/fs/notify/inotify/inotify_fsnotify.c
-@@ -25,7 +25,7 @@
+@@ -24,6 +24,10 @@
+ #include <linux/sched/user.h>
  #include <linux/sched/mm.h>
  
- #ifdef CONFIG_AIKERNEL_VFS
--#include "../../../AIKernel/vfs/ai_vfs.h"
++#ifdef CONFIG_AIKERNEL_VFS
 +#include "../../../AIKernel/subsys/vfs/ai_vfs.h"
- #endif
- 
++#endif
++
  #include "inotify.h"
+ 
+ /*
+@@ -114,6 +118,11 @@
+ 	if (mask & (IN_MOVE_SELF | IN_DELETE_SELF))
+ 		mask &= ~IN_ISDIR;
+ 
++#ifdef CONFIG_AIKERNEL_VFS
++	/* inotify 事件遥测：wd/mask/完整路径（dir+name 或文件自身路径） */
++	ai_telemetry_inotify_event(inode, dir, name, wd, mask);
++#endif
++
+ 	fsn_event = &event->fse;
+ 	fsnotify_init_event(fsn_event);
+ 	event->mask = mask;

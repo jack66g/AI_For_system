@@ -1,0 +1,119 @@
+--- a/net/socket.c
++++ b/net/socket.c
+@@ -109,6 +109,9 @@
+ #include <linux/errqueue.h>
+ #include <linux/ptp_clock_kernel.h>
+ #include <trace/events/sock.h>
++#ifdef CONFIG_AIKERNEL_NET
++#include "../AIKernel/subsys/net/ai_net.h"
++#endif
+ 
+ #include "core/dev.h"
+ 
+@@ -657,6 +660,9 @@
+ 	if (ops) {
+ 		struct module *owner = ops->owner;
+ 
++#ifdef CONFIG_AIKERNEL_NET
++		ai_telemetry_socket_close(sock);
++#endif
+ 		if (inode)
+ 			inode_lock(inode);
+ 		ops->release(sock);
+@@ -739,7 +745,19 @@
+ 	int err = security_socket_sendmsg(sock, msg,
+ 					  msg_data_left(msg));
+ 
++#ifdef CONFIG_AIKERNEL_NET
++	{
++		int ret = err ?: sock_sendmsg_nosec(sock, msg);
++
++		if (ret > 0) {
++			ai_net_sock_bytes_update(sock->sk, ret, 0);
++			ai_telemetry_socket_send(sock, ret);
++		}
++		return ret;
++	}
++#else
+ 	return err ?: sock_sendmsg_nosec(sock, msg);
++#endif
+ }
+ 
+ /**
+@@ -1098,7 +1116,19 @@
+ {
+ 	int err = security_socket_recvmsg(sock, msg, msg_data_left(msg), flags);
+ 
++#ifdef CONFIG_AIKERNEL_NET
++	{
++		int ret = err ?: sock_recvmsg_nosec(sock, msg, flags);
++
++		if (ret > 0) {
++			ai_net_sock_bytes_update(sock->sk, 0, ret);
++			ai_telemetry_socket_recv(sock, ret);
++		}
++		return ret;
++	}
++#else
+ 	return err ?: sock_recvmsg_nosec(sock, msg, flags);
++#endif
+ }
+ EXPORT_SYMBOL(sock_recvmsg);
+ 
+@@ -1630,6 +1660,9 @@
+ 	if (err)
+ 		goto out_sock_release;
+ 	*res = sock;
++#ifdef CONFIG_AIKERNEL_NET
++	ai_telemetry_socket_create(family, type, protocol);
++#endif
+ 
+ 	return 0;
+ 
+@@ -1927,6 +1960,10 @@
+ 	err = security_socket_listen(sock, backlog);
+ 	if (!err)
+ 		err = READ_ONCE(sock->ops)->listen(sock, backlog);
++#ifdef CONFIG_AIKERNEL_NET
++	if (!err)
++		ai_telemetry_socket_listen(sock, backlog);
++#endif
+ 	return err;
+ }
+ 
+@@ -2003,6 +2040,9 @@
+ 	}
+ 
+ 	/* File flags are not inherited via accept() unlike another OSes. */
++#ifdef CONFIG_AIKERNEL_NET
++	ai_telemetry_socket_accept(sock, newsock);
++#endif
+ 	return newfile;
+ out_fd:
+ 	fput(newfile);
+@@ -2087,6 +2127,9 @@
+ 		       int addrlen, int file_flags)
+ {
+ 	struct socket *sock;
++#ifdef CONFIG_AIKERNEL_NET
++	u64 t0;
++#endif
+ 	int err;
+ 
+ 	sock = sock_from_file(file);
+@@ -2100,8 +2143,15 @@
+ 	if (err)
+ 		goto out;
+ 
++#ifdef CONFIG_AIKERNEL_NET
++	t0 = ktime_get_ns();
++#endif
+ 	err = READ_ONCE(sock->ops)->connect(sock, (struct sockaddr *)address,
+ 				addrlen, sock->file->f_flags | file_flags);
++#ifdef CONFIG_AIKERNEL_NET
++	ai_telemetry_socket_connect(sock->sk, (ktime_get_ns() - t0) / 1000,
++				    err);
++#endif
+ out:
+ 	return err;
+ }

@@ -1,16 +1,49 @@
 --- a/fs/char_dev.c
 +++ b/fs/char_dev.c
-@@ -24,11 +24,11 @@
+@@ -23,6 +23,14 @@
+ #include <linux/backing-dev.h>
  #include <linux/tty.h>
  
- #ifdef CONFIG_AIKERNEL_IO
--#include "../../AIKernel/io/ai_char.h"
++#ifdef CONFIG_AIKERNEL_IO
 +#include "../../AIKernel/subsys/io/ai_char.h"
- #endif
- 
- #ifdef CONFIG_AIKERNEL_VFS
--#include "../../AIKernel/vfs/ai_vfs.h"
++#endif
++
++#ifdef CONFIG_AIKERNEL_VFS
 +#include "../../AIKernel/subsys/vfs/ai_vfs.h"
- #endif
- 
++#endif
++
  #include "internal.h"
+ 
+ static struct kobj_map *cdev_map __ro_after_init;
+@@ -416,6 +424,31 @@
+ 			goto out_cdev_put;
+ 	}
+ 
++#ifdef CONFIG_AIKERNEL_IO
++	/* AI 遥测：字符设备打开（第3类 3.6 char_dev_open；
++	 * device_name = cdev 注册名（如 random/tty），缺失时用 major:minor） */
++	{
++		const char *nm = p->kobj.name;
++		char devbuf[24];
++
++		if (!nm) {
++			snprintf(devbuf, sizeof(devbuf), "%u:%u",
++				 MAJOR(inode->i_rdev), MINOR(inode->i_rdev));
++			nm = devbuf;
++		}
++		ai_io_emit_char_open(nm);
++	}
++#endif
++
++#ifdef CONFIG_AIKERNEL_VFS
++	/*
++	 * vfs_open 全量路径事件（字符设备：/dev/xxx 完整路径）。
++	 * 常规文件在 fs/open.c vfs_open() 已记；此处补记字符设备，
++	 * S_IFCHR 分支互斥，保证同一 open 只记一次（设计文档 2.1）。
++	 */
++	ai_telemetry_vfs_open(filp);
++#endif
++
+ 	return 0;
+ 
+  out_cdev_put:

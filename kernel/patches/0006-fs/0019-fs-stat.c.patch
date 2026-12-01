@@ -1,0 +1,24 @@
+--- a/fs/stat.c
++++ b/fs/stat.c
+@@ -25,6 +25,10 @@
+ 
+ #include <trace/events/timestamp.h>
+ 
++#ifdef CONFIG_AIKERNEL_VFS
++#include "../AIKernel/subsys/vfs/ai_vfs.h"
++#endif
++
+ #include "internal.h"
+ #include "mount.h"
+ 
+@@ -358,6 +362,10 @@
+ 	if (error)
+ 		return error;
+ 	error = vfs_statx_path(&path, flags, stat, request_mask);
++#ifdef CONFIG_AIKERNEL_VFS
++	if (!error)
++		ai_telemetry_vfs_stat(&path);
++#endif
+ 	path_put(&path);
+ 	if (retry_estale(error, lookup_flags)) {
+ 		lookup_flags |= LOOKUP_REVAL;
