@@ -1,0 +1,1068 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-2.0
+"""B7-2 VGA graphical login card for the desktop edition.
+
+The only caller is aik-console's exec_gate():
+
+    fbterm -- /usr/local/bin/occ
+
+with AIK_CONSOLE_GATE_ONLY=1 and the per-seat gate environment.  The card
+draws on /dev/fb0 and drives the existing occ gate-only TUI over an 80x24
+PTY.  The gate keeps every security decision: password verification, the
+gate file, the per-seat .last file and the /run marker.  This program never
+writes any of them; it only types the user's keystrokes into the gate and
+reads the gate's own result.
+
+The session phase never reaches this file: /usr/local/bin/fbterm (factory
+base, both editions) execs /usr/bin/fbterm when AIK_CONSOLE_GATE_ONLY is
+not 1, so the authenticated session still runs the real fbterm.
+
+Any framebuffer/PTY initialization failure re-execs /usr/bin/fbterm with the
+original argv (text login gate) instead of leaving a half-initialized card.
+
+Only the Python standard library is used.  The two bitmap fonts below are
+embedded; there is no font file dependency at runtime.
+"""
+
+import base64
+import fcntl
+import mmap
+import os
+import pty
+import select
+import signal
+import struct
+import sys
+import termios
+import time
+import tty
+
+GATE_FILE_DEFAULT = "/etc/aikernel/console-gate"
+GATE_LAST_DEFAULT = "/var/lib/aikernel/console-gate.last"
+MARKER_DEFAULT_SEAT = "vga"
+FBTERM_BIN = "/usr/bin/fbterm"
+FB_DEVICE = "/dev/fb0"
+
+GATE_USER_MAX = 32          # < 32 chars, same as tui_gate.h
+GATE_PW_MAX = 63            # < 64 chars, same as tui_gate.h
+GATE_MAX_FAIL = 3
+GATE_COOLDOWN_SEC = 10.0
+GATE_READY_TIMEOUT = 3.0
+GATE_FAIL_WAIT = 4.0
+SETUP_STAGE_DELAY = 0.4
+
+FBIOGET_VSCREENINFO = 0x4600
+FBIOGET_FSCREENINFO = 0x4602
+
+BOX_LINE = 42
+
+LOGIN_TEXT = "AIKernel 登录"
+SETUP_TEXT = "首次使用：设置 admin 密码（≥6 位）"
+
+
+def env_truthy(name):
+    value = os.environ.get(name, "")
+    return bool(value) and value != "0"
+
+
+def test_mode():
+    return env_truthy("AIK_GREETER_TEST")
+
+
+def test_float(name, default):
+    if not test_mode():
+        return default
+    try:
+        value = float(os.environ.get(name, ""))
+    except (TypeError, ValueError):
+        return default
+    return value if value >= 0 else default
+
+
+def valid_user(name):
+    if not isinstance(name, str) or not name or len(name) >= GATE_USER_MAX:
+        return False
+    if name.startswith("#"):
+        return False
+    for char in name:
+        if not (char.isascii() and (char.isalnum() or char in "._-")):
+            return False
+    return True
+
+
+def gate_path():
+    value = os.environ.get("AIK_CONSOLE_GATE", "")
+    return value or GATE_FILE_DEFAULT
+
+
+def last_path():
+    value = os.environ.get("AIK_CONSOLE_GATE_LAST", "")
+    return value or GATE_LAST_DEFAULT
+
+
+def marker_path():
+    if test_mode():
+        value = os.environ.get("AIK_GREETER_TEST_MARKER", "")
+        if value:
+            return value
+    seat = os.environ.get("AIK_CONSOLE_SEAT", "") or MARKER_DEFAULT_SEAT
+    if len(seat) > 16:
+        seat = MARKER_DEFAULT_SEAT
+    for char in seat:
+        if not (char.isascii() and (char.isalnum() or char in "_-")):
+            seat = "serial"
+            break
+    return "/run/aik-console-gate." + seat
+
+
+def gate_entries(text):
+    """Mirror tui_gate.c's line parser; first line per user wins."""
+    entries = {}
+    for raw in text.splitlines():
+        line = raw.rstrip("\r\n")
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split(":")
+        if len(parts) < 3 or len(parts) > 4:
+            continue
+        name, digest = parts[0], parts[1]
+        if not name or not digest.startswith("$6$") or len(digest) >= 128:
+            continue
+        fails = 0
+        if len(parts) == 4:
+            value = parts[3]
+            if not value or not value.isascii() or not value.isdigit():
+                continue
+            fails = int(value)
+            if fails > 9999:
+                continue
+        entries.setdefault(name, fails)
+    return entries
+
+
+def read_gate_text():
+    try:
+        with open(gate_path(), "r", encoding="utf-8", errors="replace") as stream:
+            return stream.read(65536)
+    except FileNotFoundError:
+        return ""
+    except OSError:
+        return None
+
+
+def gate_mode():
+    """'setup' only when the gate file is absent or empty (tui_gate logic).
+
+    An unreadable existing file is treated as login: it must never steer a
+    user into the admin SETUP wizard (P-60/D1).
+    """
+    text = read_gate_text()
+    if text is None:
+        return "login"
+    if not text.strip():
+        return "setup"
+    return "login" if "admin" in gate_entries(text) else "setup"
+
+
+def gate_fails(user):
+    text = read_gate_text()
+    if not text:
+        return 0
+    return gate_entries(text).get(user, 0)
+
+
+def prefill_user():
+    try:
+        with open(last_path(), "r", encoding="utf-8", errors="replace") as stream:
+            name = stream.readline(128).rstrip("\r\n")
+    except OSError:
+        return "admin"
+    return name if valid_user(name) else "admin"
+
+
+def occ_from_args(argv):
+    if "--" not in argv:
+        return None
+    index = argv.index("--")
+    if index + 1 >= len(argv):
+        return None
+    return argv[index + 1]
+
+
+def _extend_ascii(target, value):
+    target += value.encode("ascii") if isinstance(value, str) else bytes(value)
+
+
+def wipe(buffer):
+    """Overwrite a password bytearray before dropping it."""
+    if isinstance(buffer, bytearray):
+        for index in range(len(buffer)):
+            buffer[index] = 0
+        buffer.clear()
+
+
+def login_keys(prefill, user, password):
+    """Type into tui_gate's LOGIN screen.
+
+    Initial focus is the password box (focus_user=0).  The username box is
+    pre-filled from .last by the gate itself; only when the user changed it
+    do we Tab down, erase the old value and type the new one.
+    """
+    sequence = bytearray()
+    if user != prefill:
+        sequence += b"\t"
+        sequence += b"\x7f" * len(prefill.encode("ascii"))
+        sequence += user.encode("ascii")
+        sequence += b"\t"
+    _extend_ascii(sequence, password)
+    sequence += b"\r"
+    return sequence
+
+
+def setup_keys(password, confirm):
+    sequence = bytearray()
+    _extend_ascii(sequence, password)
+    sequence += b"\r"
+    _extend_ascii(sequence, confirm)
+    sequence += b"\r"
+    return sequence
+
+
+def read_marker_user(path):
+    try:
+        with open(path, "rb") as stream:
+            raw = stream.read(256)
+    except OSError:
+        return None
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    fields = text.replace("\r", "").replace("\n", "").split()
+    if len(fields) != 3 or fields[0] != "2" or fields[1] != "0":
+        return None
+    if fields[2] == "-":          # tui_gate's "no authenticated user"
+        return None
+    return fields[2] if valid_user(fields[2]) else None
+
+
+class RunResult(object):
+    def __init__(self, success, marker_user, exit_code, timed_out,
+                 fails_before, fails_after):
+        self.success = success
+        self.marker_user = marker_user
+        self.exit_code = exit_code
+        self.timed_out = timed_out
+        self.fails_before = fails_before
+        self.fails_after = fails_after
+
+    @property
+    def fails(self):
+        return self.fails_after if self.fails_after else self.fails_before
+
+
+class SetupFailure(Exception):
+    pass
+
+
+def _pump(fd, timeout, buffer=None):
+    """Drain one chunk.  False means EOF/error; True means alive (or idle)."""
+    try:
+        readable, _, _ = select.select([fd], [], [], max(0.0, timeout))
+    except (OSError, ValueError):
+        return False
+    if not readable:
+        return True
+    try:
+        chunk = os.read(fd, 65536)
+    except OSError:
+        return False
+    if not chunk:
+        return False
+    if buffer is not None and len(buffer) < 65536:
+        buffer.extend(chunk[:65536 - len(buffer)])
+    return True
+
+
+def _write_all(fd, data):
+    view = memoryview(data)
+    deadline = time.monotonic() + 1.0
+    while view:
+        try:
+            written = os.write(fd, view)
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.01)
+            continue
+        except OSError:
+            return False
+        if written <= 0:
+            return False
+        view = view[written:]
+    return True
+
+
+def _kill(pid):
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    deadline = time.monotonic() + 0.3
+    while time.monotonic() < deadline:
+        try:
+            done, _ = os.waitpid(pid, os.WNOHANG)
+        except ChildProcessError:
+            return
+        if done == pid:
+            return
+        time.sleep(0.02)
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    try:
+        os.waitpid(pid, 0)
+    except ChildProcessError:
+        pass
+
+
+def run_gate(occ, segments, expected, marker, wait=None,
+             cooldown_key=None, cooldown_seconds=0.0, ready_timeout=None):
+    """Start occ in a PTY, type the gate key sequence, read its marker.
+
+    segments: [(delay_after_ready, bytes)].  cooldown_key is a single extra
+    submission typed after cooldown_seconds; the gate itself clears its own
+    file counter on that cooldown-expiry submit.  We never write gate state.
+    """
+    if wait is None:
+        wait = test_float("AIK_GREETER_TEST_WAIT", GATE_FAIL_WAIT)
+    if ready_timeout is None:
+        ready_timeout = test_float("AIK_GREETER_TEST_READY_TIMEOUT",
+                                   GATE_READY_TIMEOUT)
+    cooldown_seconds = test_float("AIK_GREETER_TEST_COOLDOWN",
+                                  cooldown_seconds)
+    pid = None
+    master = None
+    status = None
+    timed_out = False
+    try:
+        try:
+            pid, master = pty.fork()
+        except OSError as error:
+            raise SetupFailure(str(error))
+        if pid == 0:
+            try:
+                fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
+                os.execv(occ, [occ])
+            except BaseException:
+                os._exit(127)
+        flags = fcntl.fcntl(master, fcntl.F_GETFL)
+        fcntl.fcntl(master, fcntl.F_SETFL, flags | os.O_NONBLOCK)
+        seen = bytearray()
+        deadline = time.monotonic() + ready_timeout
+        while time.monotonic() < deadline:
+            if not _pump(master, min(0.05, deadline - time.monotonic()), seen):
+                break
+            if seen:
+                break
+        start = time.monotonic()
+        events = [(start + delay, data) for delay, data in segments]
+        if cooldown_key is not None:
+            events.append((start + cooldown_seconds, cooldown_key))
+        if not events:
+            events.append((start, b""))
+        index = 0
+        final_deadline = None
+        write_failed = False
+        while True:
+            now = time.monotonic()
+            while index < len(events) and now >= events[index][0]:
+                if not _write_all(master, events[index][1]):
+                    write_failed = True
+                    break
+                wipe(events[index][1])
+                index += 1
+                if index == len(events):
+                    final_deadline = time.monotonic() + wait
+            if write_failed:
+                break
+            try:
+                done, child_status = os.waitpid(pid, os.WNOHANG)
+            except ChildProcessError:
+                done, child_status = pid, 0
+            if done == pid:
+                status = child_status
+                break
+            if final_deadline is not None and now >= final_deadline:
+                timed_out = True
+                _kill(pid)
+                try:
+                    _, status = os.waitpid(pid, 0)
+                except ChildProcessError:
+                    status = None
+                break
+            target = (events[index][0] if index < len(events)
+                      else final_deadline)
+            _pump(master, max(0.0, min(0.05, target - time.monotonic())))
+    finally:
+        if master is not None:
+            try:
+                os.close(master)
+            except OSError:
+                pass
+        if pid is not None and status is None and not timed_out:
+            _kill(pid)
+    if status is None:
+        exit_code = None
+    else:
+        try:
+            exit_code = os.waitstatus_to_exitcode(status)
+        except ValueError:
+            exit_code = None
+    user = read_marker_user(marker)
+    success = exit_code == 0 and user == expected
+    return RunResult(success, user, exit_code, timed_out, 0, 0)
+
+
+def run_login(occ, marker, prefill, user, password):
+    fails_before = gate_fails(user)
+    keys = login_keys(prefill, user, password)
+    cooldown_key = None
+    if fails_before >= GATE_MAX_FAIL:
+        cooldown_key = bytearray()
+        _extend_ascii(cooldown_key, password)
+        cooldown_key += b"\r"
+    try:
+        result = run_gate(occ, [(0.05, keys)], user, marker,
+                          cooldown_key=cooldown_key,
+                          cooldown_seconds=GATE_COOLDOWN_SEC)
+    finally:
+        wipe(keys)
+        wipe(cooldown_key)
+    result.fails_before = fails_before
+    result.fails_after = gate_fails(user) if not result.success else 0
+    return result
+
+
+def run_setup(occ, marker, password, confirm):
+    segments = [bytearray(), bytearray()]
+    _extend_ascii(segments[0], password)
+    segments[0] += b"\r"
+    _extend_ascii(segments[1], confirm)
+    segments[1] += b"\r"
+    try:
+        result = run_gate(occ, [(0.05, segments[0]),
+                                (SETUP_STAGE_DELAY, segments[1])],
+                          "admin", marker)
+    finally:
+        wipe(segments[0])
+        wipe(segments[1])
+    result.fails_before = 0
+    result.fails_after = 0
+    return result
+
+
+def read_key():
+    while True:
+        try:
+            data = os.read(0, 1)
+        except OSError:
+            return "quit"
+        if not data:
+            return "quit"
+        byte = data[0]
+        if byte in (0x0d, 0x0a):
+            return "enter"
+        if byte == 0x09:
+            return "tab"
+        if byte in (0x08, 0x7f):
+            return "backspace"
+        if byte in (0x1b, 0x03):
+            return "quit"
+        if 0x20 <= byte < 0x7f:
+            return chr(byte)
+        # Ignore other control bytes and keep reading.
+
+
+def run_ui(fb, occ, mode, prefill, fallback):
+    raw_terminal()
+    status = ""
+    focus = "password"
+    user = prefill
+    password = bytearray()
+    confirm = bytearray()
+    try:
+        while True:
+            if mode == "login":
+                draw_login(fb, user, password, focus, status)
+            else:
+                draw_setup(fb, password, confirm, focus, status)
+            key = read_key()
+            if key == "quit":
+                return 1
+            if key == "tab":
+                if mode == "login":
+                    focus = "user" if focus == "password" else "password"
+                else:
+                    focus = "confirm" if focus == "password" else "password"
+                continue
+            if key == "backspace":
+                if mode == "login":
+                    if focus == "user":
+                        user = user[:-1]
+                    elif password:
+                        password.pop()
+                else:
+                    if focus == "password":
+                        if password:
+                            password.pop()
+                    elif confirm:
+                        confirm.pop()
+                continue
+            if key == "enter":
+                if mode == "login":
+                    if focus == "user":
+                        focus = "password"
+                        continue
+                    if not user:
+                        status = "请输入用户名"
+                        continue
+                    if not password:
+                        status = "请输入密码"
+                        continue
+                    if gate_fails(user) >= GATE_MAX_FAIL:
+                        status = "尝试过多，冷却 10 秒…"
+                    else:
+                        status = "正在登录…"
+                    draw_login(fb, user, password, focus, status)
+                    try:
+                        result = run_login(occ, marker_path(), prefill,
+                                           user, password)
+                    except SetupFailure:
+                        fallback()
+                        return 1
+                    wipe(password)
+                    password = bytearray()
+                    if result.success:
+                        draw_login(fb, user, "", "password", "登录成功")
+                        time.sleep(0.5)
+                        return 0
+                    if result.fails >= GATE_MAX_FAIL:
+                        status = "尝试过多，冷却 10 秒…"
+                    elif result.fails:
+                        status = "登录失败（第 %d 次）" % result.fails
+                    else:
+                        status = "登录失败"
+                    focus = "password"
+                    continue
+                if focus == "password":
+                    if len(password) < 6:
+                        status = "密码至少 6 位"
+                        wipe(password)
+                        password = bytearray()
+                        continue
+                    status = ""
+                    focus = "confirm"
+                    continue
+                if password != confirm:
+                    status = "两次不一致，请重新设置"
+                    wipe(password)
+                    wipe(confirm)
+                    password = bytearray()
+                    confirm = bytearray()
+                    focus = "password"
+                    continue
+                status = "正在创建…"
+                draw_setup(fb, password, confirm, focus, status)
+                try:
+                    result = run_setup(occ, marker_path(), password, confirm)
+                except SetupFailure:
+                    fallback()
+                    return 1
+                wipe(password)
+                wipe(confirm)
+                password = bytearray()
+                confirm = bytearray()
+                if result.success:
+                    draw_setup(fb, "", "", "password", "创建成功")
+                    time.sleep(0.5)
+                    return 0
+                if gate_mode() == "login":
+                    # Another console finished SETUP while this card was
+                    # driving the gate; follow the gate into LOGIN.
+                    mode = "login"
+                    prefill = prefill_user()
+                    user = prefill
+                    focus = "password"
+                    status = "请登录"
+                else:
+                    status = "创建失败，请重试"
+                    focus = "password"
+                continue
+            char = key
+            if mode == "login" and focus == "user":
+                if char in ".:_-" or (char.isascii() and char.isalnum()):
+                    if len(user) < GATE_USER_MAX - 1:
+                        user += char
+                        status = ""
+                continue
+            field = password if (mode == "login" or focus == "password") else confirm
+            if len(field) < GATE_PW_MAX:
+                field.append(ord(char))
+    finally:
+        wipe(password)
+        wipe(confirm)
+        restore_terminal()
+
+
+_term_saved = None
+
+
+def raw_terminal():
+    global _term_saved
+    if _term_saved is not None:
+        return
+    saved = termios.tcgetattr(0)
+    tty.setraw(0)
+    _term_saved = saved
+
+
+def restore_terminal():
+    global _term_saved
+    if _term_saved is None:
+        return
+    try:
+        termios.tcsetattr(0, termios.TCSANOW, _term_saved)
+    except OSError:
+        pass
+    _term_saved = None
+
+
+def _fallback(argv, fb=None):
+    restore_terminal()
+    if fb is not None:
+        fb.close()
+    try:
+        os.execv(FBTERM_BIN, [FBTERM_BIN] + list(argv))
+    except OSError:
+        raise SystemExit(1)
+
+
+# ---------------------------------------------------------------------------
+# Framebuffer drawing
+# ---------------------------------------------------------------------------
+
+class Framebuffer(object):
+    def __init__(self, path=FB_DEVICE):
+        self.fd = os.open(path, os.O_RDWR)
+        self.map = None
+        try:
+            var = fcntl.ioctl(self.fd, FBIOGET_VSCREENINFO, b"\0" * 256)
+            fix = fcntl.ioctl(self.fd, FBIOGET_FSCREENINFO, b"\0" * 128)
+            self.xres = struct.unpack_from("<I", var, 0)[0]
+            self.yres = struct.unpack_from("<I", var, 4)[0]
+            self.bpp = struct.unpack_from("<I", var, 24)[0]
+            self.red = (struct.unpack_from("<I", var, 32)[0],
+                        struct.unpack_from("<I", var, 36)[0])
+            self.green = (struct.unpack_from("<I", var, 44)[0],
+                          struct.unpack_from("<I", var, 48)[0])
+            self.blue = (struct.unpack_from("<I", var, 56)[0],
+                         struct.unpack_from("<I", var, 60)[0])
+            self.line_length = struct.unpack_from("<I", fix, 48)[0]
+            self.smem_len = struct.unpack_from("<I", fix, 24)[0]
+            self.bytes = self.bpp // 8
+            if (self.bpp not in (16, 24, 32) or self.xres == 0 or
+                    self.yres == 0 or self.line_length < self.xres * self.bytes or
+                    self.smem_len < self.line_length * self.yres or
+                    self.smem_len > 256 * 1024 * 1024 or
+                    self.red[1] == 0 or self.green[1] == 0 or self.blue[1] == 0):
+                raise ValueError("unsupported framebuffer layout")
+            self.map = mmap.mmap(self.fd, self.smem_len,
+                                 flags=mmap.MAP_SHARED,
+                                 prot=mmap.PROT_READ | mmap.PROT_WRITE)
+        except BaseException:
+            os.close(self.fd)
+            self.fd = -1
+            raise
+
+    def close(self):
+        if getattr(self, "map", None) is not None:
+            try:
+                self.map.close()
+            except (OSError, ValueError):
+                pass
+            self.map = None
+        if self.fd >= 0:
+            try:
+                os.close(self.fd)
+            except OSError:
+                pass
+            self.fd = -1
+
+    def color(self, red, green, blue):
+        def part(value, field):
+            offset, length = field
+            maximum = (1 << length) - 1
+            return ((value * maximum + 127) // 255) << offset
+        return part(red, self.red) | part(green, self.green) | part(blue, self.blue)
+
+    def fill_rect(self, x, y, width, height, color):
+        x0 = max(0, int(x))
+        y0 = max(0, int(y))
+        x1 = min(self.xres, int(x + width))
+        y1 = min(self.yres, int(y + height))
+        if x1 <= x0 or y1 <= y0:
+            return
+        mask = (1 << (8 * self.bytes)) - 1
+        raw = (color & mask).to_bytes(self.bytes, "little")
+        row = raw * (x1 - x0)
+        for line in range(y0, y1):
+            position = line * self.line_length + x0 * self.bytes
+            self.map[position:position + len(row)] = row
+
+    def clear(self, color):
+        self.fill_rect(0, 0, self.xres, self.yres, color)
+
+    def blit(self, x, y, rows, width, height, scale, color, clip=None):
+        for row in range(height):
+            if width == 8:
+                bits = rows[row]
+            else:
+                bits = (rows[row * 2] << 8) | rows[row * 2 + 1]
+            for col in range(width):
+                if not (bits & (1 << (width - 1 - col))):
+                    continue
+                px = x + col * scale
+                py = y + row * scale
+                if clip is not None:
+                    if px < clip[0] or py < clip[1] or px >= clip[2] or py >= clip[3]:
+                        continue
+                self.fill_rect(px, py, scale, scale, color)
+
+
+def text_width(text, scale):
+    return sum((16 if char in CJK else 8) * scale for char in text)
+
+
+def draw_text(fb, x, y, text, scale, color, clip=None):
+    cursor = x
+    for char in text:
+        if 32 <= ord(char) < 127:
+            offset = (ord(char) - 32) * 16
+            fb.blit(cursor, y, FONT8[offset:offset + 16], 8, 16, scale, color, clip)
+            cursor += 8 * scale
+        elif char in CJK:
+            fb.blit(cursor, y, CJK[char], 16, 16, scale, color, clip)
+            cursor += 16 * scale
+        else:
+            cursor += 8 * scale
+    return cursor
+
+
+def draw_text_center(fb, y, text, scale, color):
+    width = text_width(text, scale)
+    draw_text(fb, max(0, (fb.xres - width) // 2), y, text, scale, color)
+
+
+def pick_scale(fb):
+    if fb.xres >= 1600 and fb.yres >= 1000:
+        return 4
+    if fb.xres >= 1024 and fb.yres >= 700:
+        return 3
+    if fb.xres >= 640 and fb.yres >= 420:
+        return 2
+    return 1
+
+
+def card_geometry(fb):
+    scale = pick_scale(fb)
+    card_width = min(fb.xres - 16 * scale, 900)
+    card_height = min(fb.yres - 16 * scale, 900)
+    return (scale, card_width, card_height,
+            (fb.xres - card_width) // 2, (fb.yres - card_height) // 2)
+
+
+def colors_for(fb):
+    return {
+        "bg": fb.color(8, 10, 14),
+        "card": fb.color(20, 24, 32),
+        "border": fb.color(70, 90, 120),
+        "accent": fb.color(80, 170, 255),
+        "text": fb.color(225, 232, 240),
+        "muted": fb.color(140, 150, 165),
+        "error": fb.color(255, 120, 110),
+        "ok": fb.color(120, 230, 150),
+        "field": fb.color(12, 14, 18),
+    }
+
+
+def draw_card(fb, colors):
+    scale, width, height, x, y = card_geometry(fb)
+    fb.clear(colors["bg"])
+    fb.fill_rect(x, y, width, height, colors["card"])
+    edge = max(1, scale)
+    fb.fill_rect(x, y, width, edge, colors["accent"])
+    fb.fill_rect(x, y + height - edge, width, edge, colors["border"])
+    fb.fill_rect(x, y, edge, height, colors["border"])
+    fb.fill_rect(x + width - edge, y, edge, height, colors["border"])
+    return scale, width, height, x, y
+
+
+def fill_circle(fb, center_x, center_y, radius, color):
+    for dy in range(-radius, radius + 1):
+        span = int((radius * radius - dy * dy) ** 0.5)
+        fb.fill_rect(center_x - span, center_y + dy, span * 2 + 1, 1, color)
+
+
+def draw_field(fb, x, y, width, height, scale, focused, colors,
+               text="", password=False, count=0):
+    fb.fill_rect(x, y, width, height, colors["field"])
+    edge = max(2, 2 * scale) if focused else max(1, scale)
+    border = colors["accent"] if focused else colors["border"]
+    fb.fill_rect(x, y, width, edge, border)
+    fb.fill_rect(x, y + height - edge, width, edge, border)
+    fb.fill_rect(x, y, edge, height, border)
+    fb.fill_rect(x + width - edge, y, edge, height, border)
+    clip = (x + edge, y + edge, x + width - edge, y + height - edge)
+    inner_x = x + 8 * scale
+    inner_width = width - 16 * scale
+    if password:
+        spacing = 10 * scale
+        radius = 3 * scale
+        slots = max(1, inner_width // spacing)
+        shown = min(count, slots)
+        start = inner_x + radius
+        center_y = y + height // 2
+        for index in range(shown):
+            fill_circle(fb, start + index * spacing, center_y, radius, colors["text"])
+        used = shown * spacing
+    else:
+        visible = text
+        if text_width(visible, scale) > inner_width - 8 * scale:
+            while visible and text_width(visible, scale) > inner_width - 8 * scale:
+                visible = visible[1:]
+            visible = ".." + visible
+        used = draw_text(fb, inner_x, y + (height - 16 * scale) // 2,
+                         visible, scale, colors["text"], clip) - inner_x
+    if focused:
+        caret_x = min(inner_x + used + 2 * scale, x + width - edge - 2 * scale)
+        fb.fill_rect(caret_x, y + (height - 16 * scale) // 2, 2 * scale,
+                     16 * scale, colors["accent"])
+
+
+def draw_title(fb, y, subtitle, scale, colors):
+    title_scale = min(5, scale + 1)
+    draw_text_center(fb, y, "AIKernel", title_scale, colors["accent"])
+    subtitle_y = y + 16 * title_scale + 4 * scale
+    draw_text_center(fb, subtitle_y, subtitle, scale, colors["muted"])
+    return subtitle_y + 16 * scale
+
+
+def draw_hint(fb, y, height, status_top, text, scale, colors):
+    hint_top = y + height - 18 * scale
+    if hint_top >= status_top + 16 * scale:
+        draw_text_center(fb, hint_top, text, scale, colors["muted"])
+
+
+def draw_login(fb, user, password, focus, status):
+    colors = colors_for(fb)
+    scale, width, height, x, y = draw_card(fb, colors)
+    pad = 28 * scale
+    inner_x = x + pad
+    inner_width = width - 2 * pad
+    cursor = draw_title(fb, y + 12 * scale, "登录", scale, colors)
+    cursor += 8 * scale
+    draw_text(fb, inner_x, cursor, "用户名", scale, colors["text"])
+    cursor += 16 * scale + 2 * scale
+    draw_field(fb, inner_x, cursor, inner_width, 20 * scale, scale,
+               focus == "user", colors, text=user)
+    cursor += 20 * scale + 6 * scale
+    draw_text(fb, inner_x, cursor, "密码", scale, colors["text"])
+    cursor += 16 * scale + 2 * scale
+    draw_field(fb, inner_x, cursor, inner_width, 20 * scale, scale,
+               focus == "password", colors, password=True, count=len(password))
+    cursor += 20 * scale + 8 * scale
+    color = colors["error"] if status else colors["muted"]
+    draw_text_center(fb, cursor, status, scale, color)
+    draw_hint(fb, y, height, cursor, "Tab 切换  Enter 登录  Esc 退出",
+              scale, colors)
+
+
+def draw_setup(fb, password, confirm, focus, status):
+    colors = colors_for(fb)
+    scale, width, height, x, y = draw_card(fb, colors)
+    pad = 28 * scale
+    inner_x = x + pad
+    inner_width = width - 2 * pad
+    cursor = draw_title(fb, y + 10 * scale, "初始化", scale, colors)
+    hint = "首次使用：设置 admin 密码（≥6 位）"
+    hint_scale = max(1, min(scale - 1, 2))
+    while hint_scale > 1 and text_width(hint, hint_scale) > inner_width:
+        hint_scale -= 1
+    cursor += 6 * scale
+    draw_text_center(fb, cursor, hint, hint_scale, colors["muted"])
+    cursor += 16 * hint_scale + 8 * scale
+    draw_text(fb, inner_x, cursor, "设置密码", scale, colors["text"])
+    cursor += 16 * scale + 2 * scale
+    draw_field(fb, inner_x, cursor, inner_width, 20 * scale, scale,
+               focus == "password", colors, password=True, count=len(password))
+    cursor += 20 * scale + 6 * scale
+    draw_text(fb, inner_x, cursor, "确认密码", scale, colors["text"])
+    cursor += 16 * scale + 2 * scale
+    draw_field(fb, inner_x, cursor, inner_width, 20 * scale, scale,
+               focus == "confirm", colors, password=True, count=len(confirm))
+    cursor += 20 * scale + 4 * scale
+    color = colors["error"] if status else colors["muted"]
+    draw_text_center(fb, cursor, status, scale, color)
+    draw_hint(fb, y, height, cursor, "Tab 切换  Enter 提交  Esc 退出",
+              scale, colors)
+
+
+# ---------------------------------------------------------------------------
+# entry point
+# ---------------------------------------------------------------------------
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if not env_truthy("AIK_CONSOLE_GATE_ONLY"):
+        _fallback(argv)
+    occ = occ_from_args(argv)
+    if not occ or not os.path.isfile(occ) or not os.access(occ, os.X_OK):
+        _fallback(argv)
+    try:
+        fb = Framebuffer()
+    except (OSError, ValueError, struct.error):
+        _fallback(argv)
+    try:
+        mode = gate_mode()
+        prefill = prefill_user()
+        try:
+            stream = sys.stdout.buffer
+            stream.write(("+" + "-" * BOX_LINE + "+\n").encode("utf-8"))
+            text = LOGIN_TEXT if mode == "login" else SETUP_TEXT
+            stream.write(text.encode("utf-8") + b"\n")
+            stream.flush()
+        except (AttributeError, OSError):
+            pass
+        signal.signal(signal.SIGTERM, _terminate)
+        signal.signal(signal.SIGHUP, _terminate)
+        try:
+            raw_terminal()
+        except (OSError, termios.error):
+            _fallback(argv, fb)
+        try:
+            return run_ui(fb, occ, mode, prefill,
+                          lambda: _fallback(argv, fb))
+        except KeyboardInterrupt:
+            return 1
+        except (OSError, ValueError, struct.error):
+            _fallback(argv, fb)
+    finally:
+        restore_terminal()
+        fb.close()
+
+
+def _terminate(signum, frame):
+    raise SystemExit(128 + signum)
+
+
+# Embedded bitmap fonts: 8x16 VGA ASCII (95 glyphs) and a 16x16 CJK
+# subset covering every on-card string.  Generated from the build host's
+# Lat15-Terminus16 PSF and Noto Sans CJK SC; no runtime font dependency.
+FONT8_B64 = (
+    "AAAAAAAAAAAAAAAAAAAAAAAAEBAQEBAQEAAQEAAAAAAAJCQkAAAAAAAAAAAAAAAAAAAkJCR+JCR+"
+    "JCQkAAAAAAAQEHySkJB8EhKSfBAQAAAAAGSUaAgQECAsUkwAAAAAAAAYJCQYMEpEREQ6AAAAAAAQ"
+    "EBAAAAAAAAAAAAAAAAAAAAgQICAgICAgEAgAAAAAAAAgEAgICAgICBAgAAAAAAAAAAAAJBh+GCQA"
+    "AAAAAAAAAAAAABAQfBAQAAAAAAAAAAAAAAAAAAAAABAQIAAAAAAAAAAAAAB+AAAAAAAAAAAAAAAA"
+    "AAAAAAAAEBAAAAAAAAAEBAgIEBAgIEBAAAAAAAAAPEJCRkpSYkJCPAAAAAAAAAgYKAgICAgICD4A"
+    "AAAAAAA8QkICBAgQIEB+AAAAAAAAPEJCAhwCAkJCPAAAAAAAAAIGChIiQn4CAgIAAAAAAAB+QEBA"
+    "fAICAkI8AAAAAAAAHCBAQHxCQkJCPAAAAAAAAH4CAgQECAgQEBAAAAAAAAA8QkJCPEJCQkI8AAAA"
+    "AAAAPEJCQkI+AgIEOAAAAAAAAAAAABAQAAAAEBAAAAAAAAAAAAAQEAAAABAQIAAAAAAAAAQIECBA"
+    "IBAIBAAAAAAAAAAAAH4AAH4AAAAAAAAAAAAAQCAQCAQIECBAAAAAAAAAPEJCQgQICAAICAAAAAAA"
+    "AHyCnqKioqaagH4AAAAAAAA8QkJCQn5CQkJCAAAAAAAAfEJCQnxCQkJCfAAAAAAAADxCQkBAQEBC"
+    "QjwAAAAAAAB4REJCQkJCQkR4AAAAAAAAfkBAQHhAQEBAfgAAAAAAAH5AQEB4QEBAQEAAAAAAAAA8"
+    "QkJAQE5CQkI8AAAAAAAAQkJCQn5CQkJCQgAAAAAAADgQEBAQEBAQEDgAAAAAAAAOBAQEBAQEREQ4"
+    "AAAAAAAAQkRIUGBgUEhEQgAAAAAAAEBAQEBAQEBAQH4AAAAAAACCxqqSkoKCgoKCAAAAAAAAQkJC"
+    "YlJKRkJCQgAAAAAAADxCQkJCQkJCQjwAAAAAAAB8QkJCQnxAQEBAAAAAAAAAPEJCQkJCQkJKPAIA"
+    "AAAAAHxCQkJCfFBIREIAAAAAAAA8QkBAPAICQkI8AAAAAAAA/hAQEBAQEBAQEAAAAAAAAEJCQkJC"
+    "QkJCQjwAAAAAAABCQkJCQiQkJBgYAAAAAAAAgoKCgoKSkqrGggAAAAAAAEJCJCQYGCQkQkIAAAAA"
+    "AACCgkREKBAQEBAQAAAAAAAAfgICBAgQIEBAfgAAAAAAADggICAgICAgIDgAAAAAAABAQCAgEBAI"
+    "CAQEAAAAAAAAOAgICAgICAgIOAAAAAAAEChEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAH4AABAI"
+    "AAAAAAAAAAAAAAAAAAAAAAAAADwCPkJCQj4AAAAAAABAQEB8QkJCQkJ8AAAAAAAAAAAAPEJAQEBC"
+    "PAAAAAAAAAICAj5CQkJCQj4AAAAAAAAAAAA8QkJ+QEA8AAAAAAAADhAQfBAQEBAQEAAAAAAAAAAA"
+    "AD5CQkJCQj4CAjwAAABAQEB8QkJCQkJCAAAAAAAAEBAAMBAQEBAQOAAAAAAAAAQEAAwEBAQEBARE"
+    "RDgAAABAQEBCREhwSERCAAAAAAAAMBAQEBAQEBAQOAAAAAAAAAAAAPySkpKSkpIAAAAAAAAAAAB8"
+    "QkJCQkJCAAAAAAAAAAAAPEJCQkJCPAAAAAAAAAAAAHxCQkJCQnxAQEAAAAAAAAA+QkJCQkI+AgIC"
+    "AAAAAAAAXmBAQEBAQAAAAAAAAAAAAD5AQDwCAnwAAAAAAAAQEBB8EBAQEBAOAAAAAAAAAAAAQkJC"
+    "QkJCPgAAAAAAAAAAAEJCQiQkGBgAAAAAAAAAAACCgpKSkpJ8AAAAAAAAAAAAQkIkGCRCQgAAAAAA"
+    "AAAAAEJCQkJCQj4CAjwAAAAAAAB+BAgQIEB+AAAAAAAADBAQECAQEBAQDAAAAAAAABAQEBAQEBAQ"
+    "EBAAAAAAAAAwCAgIBAgICAgwAAAAAAAAAAAAAGKSjAAAAAAAAAA="
+)
+CJK_GLYPHS = {
+    "…": "AAAAAAAAAAAxjDGMAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    "≥": "AAAwABwAA4AA4AAYADwBwAcEOBwgYAOADAAwAAAAAAA=",
+    "一": "AAAAAAAAAAB//gAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    "不": "f/4AgAGAAYAD4AWwGZwxhmGCAYABgAGAAYABgAAAAAA=",
+    "两": "f/4EYARgBGA//CRkJEQmZCZ0LVQojDmEIAQgBCAcAAA=",
+    "交": "AQABgACAf/4AAAwwGAg0JCQiBmACQAGAA8AGcDgeYAI=",
+    "位": "DEAIIAggE/4wADEMcQhRCBGIEIgQiBCYEJAQEBf+EAA=",
+    "使": "DCAIIB/+ECAwIDP+UiJSIhIiE/4SYBJAEcAQwBM8FAY=",
+    "入": "BAAGAAMAAYABgAHAA0ACYAIgBjAMGBgMMAZgAgAAAAA=",
+    "冷": "AEBAYCDgMZATGAbMDGYAAAP8EAgwGCAwYaBAQEAwABA=",
+    "出": "AYABgDGMMYwxjDGMP/wBgCGEIYQhhCGEIYQhhD/8AAQ=",
+    "切": "EAAR/hBCFkJ8QhBCEEIQQhBCFsY4hiGGAwQGPAAAAAA=",
+    "创": "DAYOJhMmMSZgpn+mISYhJiEmISYmJiCGIIYghh+cAAA=",
+    "初": "EAAJ/gBCfEIERghGGkYcRjxGVsQQhBCEEYQTBBI8AAA=",
+    "功": "ACB+IBAgEf4QYhBiEEIQQhBCHkJ8wmCGAYYDBAY8AAA=",
+    "化": "BMAMwAjAGMYYzDjIeNBY4BjAGcAewBjCGMIYwhh+GAA=",
+    "却": "CAAIfghif2IIYghiCGJ/YghiGmISYjFiL2xx4ABgAGA=",
+    "名": "AwACAAf4GBgwECwgBkADgAcAH/x4DAgMCAwIDA/8CAw=",
+    "在": "AgACAAIAf/4EAAggGCAQIDP8UCAQIBAgECAQIBf+AAA=",
+    "多": "AQADAAf4DDA0YALAA6AOYHj+AwQODAmYAHABwB8AMAA=",
+    "失": "AYAZgBGAH/wxgCGAQYABAH/+AYADwAJABCAcGHAOQAI=",
+    "始": "ECAQIBBAMEh8hCWGJ/4kAkwAafw5BBkEHQQ1BGH8QQQ=",
+    "密": "AQABgH/+QgJDMgToNMwllEYSP/BhgBGMEYwRjB/8AAw=",
+    "少": "AQABAAEAGRgRCDEEIQZhAgEAAQgAMABgAcAeAHAAAAA=",
+    "尝": "AYgZmAmQf/5gBmAGf/4AAAAAf/4GAAQwCBgQOD/8AAQ=",
+    "建": "AEB4QAv8EEQX/iBEe/xIQAhAS/w4QDf+EEAsAGP+QAA=",
+    "录": "P/gACAAIH/gACAAIf/4BgDGMDdAD4A+wOZhhhgcAAAA=",
+    "成": "AEwARD/+IEAgQCBEPkwiaCI4IjAiMi5yYNJBmkEOAAA=",
+    "户": "AQABgACAH/wQDBAMEAwQDB/8EAwwADAAIAAgAGAAQAA=",
+    "按": "ECAT/hICfkISQhBAE/4UjHmIcQgQ2BBwEHgRzHMCAAA=",
+    "换": "EIAR/BMYe/wTJBMkEyQbJHskV/4QYBDQEZgTDHQCAAA=",
+    "提": "EfwRBH38EQQR/BAAEAAb/nggUSARPBMgEqAUfnAAAAA=",
+    "新": "GAAIHn9gIkAiQBRAf34ITAhMf0wITCpMScxIjBmMAAw=",
+    "次": "AYBBAHEAG/4CBgJEBkQESAhgGGAw4CCQYZhDDAYGCAI=",
+    "正": "AAB//gCAAIAAgBCAEPwQgBCAEIAQgBCAEIB//gAAAAA=",
+    "用": "P/wxhDGEMYQ//DGEMYQxhD/8IYQhhCGEIYRBhEG8AAA=",
+    "登": "AAA/2AJwJCYcOB/4cAZf8hgQGBAYEB/wBCAEIH/+AAA=",
+    "码": "EAwwiCCIIIg8iGSIZf5kAiQCJfokBjwEIAQAHAAAAAA=",
+    "确": "fMAQ+BGIIRAj/j8iZSJl/mUiJSIl/iUiPSIiIgYuAAA=",
+    "秒": "ACA+IHggGKQYpH+mGSIZIj0kPiRYLNgIGBAYYBvAGgA=",
+    "第": "EGAQQD9+JNhEiD/8AQQBBB/8MQA//AMEBwQNBDE8IQA=",
+    "置": "AAA//CJEP/wBAH/+AQAf+BAIH/gQCB/4H/gQCH/+AAA=",
+    "至": "f/4GAAwgCDAQGD/8AAQBgAGAP/wBgAGAAYB//gAAAAA=",
+    "致": "ACB/YBBANH4iRH7EQMQJ7AgofygIOAgQCzh/bGHGAAI=",
+    "认": "ACAwIBggCCAAIAAgeCAYIBgwGHAYUBpYHsgZjBEGAgI=",
+    "设": "MPgYiAiIAIgBDnMAEAAT/BEEEYgQ2BRwGHAznAIGAAA=",
+    "试": "ABAwFBgSCBAD/gAQcBAQEBPQEJAQmBCYFKofyjIOAAQ=",
+    "请": "ICAz/hggA/wAIHP+EAAR/BEEEfwRBB38GQQxBAEcAAA=",
+    "败": "ACB+IEJASn5KREqESsRKyEpISihKOBAQFDg2bGLGQII=",
+    "输": "ECAwcHzYIY4j/joAOAJZ6n0qGeoZKj3qeSoZIhkiGW4=",
+    "过": "AAggCDAIF/4ACAAIAghxCBGIEIgQCBAIEHBsAEf+AAA=",
+    "退": "Y/wyDBIME/wCDHP8EgYSbBI4EggTxBIEbABD/gAAAAA=",
+    "重": "ABg/4AGAf/4BgB/8EYwf/BGMEYwf/AGAP/wBgH/+AAA=",
+    "首": "CBAMEAQgf/4BAB/4EAgQCB/4EAgQCB/4EAgQCB/4EAg=",
+    "（": "AAIABAAMAAgAGAAQABAAEAAQABgACAAIAAwABAACAAA=",
+    "）": "QAAgADAAEAAQAAgACAAIAAgAGAAQABAAMAAgAEAAAAA=",
+    "，": "AAAAAAAAAAAYABgACAAIADAAAAAAAAAAAAAAAAAAAAA=",
+    "：": "AAAAABgAGAAAAAAAAAAAAAAAAAAYABgAAAAAAAAAAAA=",
+}
+
+FONT8 = base64.b64decode("".join(FONT8_B64))
+CJK = {key: base64.b64decode(value) for key, value in CJK_GLYPHS.items()}
+
+
+if __name__ == "__main__":
+    sys.exit(main())

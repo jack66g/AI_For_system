@@ -68,6 +68,7 @@ if tar -tf "$TAR" | grep -q 'var/lib/ollama/models/.*blob'; then
     echo "factory tar contains ollama blobs"; exit 1; fi
 # 既有面全量在位断言（17.7~17.10 沿承 + 17.11 新件）
 for f in usr/local/bin/occ usr/local/bin/aikctl usr/local/bin/aik-compat \
+         usr/local/bin/fbterm \
          usr/local/bin/aik-gcm usr/local/sbin/aipd \
          usr/local/bin/aik-console usr/local/sbin/aistreamd \
          usr/local/sbin/aik-upgrade usr/local/sbin/aik-reset \
@@ -116,6 +117,10 @@ tar -xOf "$TAR" ./etc/aikernel/models.d/cloud.toml | \
 [ "$(tmd5 ./usr/local/bin/aik-console)" = \
   "$(md5sum "$REPO/user/console/session/aik-console" | cut -d" " -f1)" ] || {
     echo "aik-console in tar != factory tree"; exit 1; }
+# B7-2：图形登录包装器是两版共有的出厂底座件（桌面 greeter 只在 Web 组件里）。
+[ "$(tmd5 ./usr/local/bin/fbterm)" = \
+  "$(md5sum "$REPO/factory/usr/local/bin/fbterm" | cut -d" " -f1)" ] || {
+    echo "fbterm wrapper in tar != factory tree"; exit 1; }
 [ "$(tmd5 ./usr/local/sbin/aik-upgrade)" = \
   "$(md5sum "$REPO/factory/usr/local/sbin/aik-upgrade" | cut -d" " -f1)" ] || {
     echo "aik-upgrade in tar != factory tree"; exit 1; }
@@ -186,6 +191,11 @@ if [ "$EDITION" = desktop ]; then
             python3 -c 'import json, sys; state = json.load(sys.stdin); sys.exit(not(state["installed"] and not state["pending_cleanup"]))'
     done
     [ -x "$FROOT/usr/bin/Xvfb" ] && [ -x "$FROOT/opt/aikdesktop/desktopd" ] || exit 1
+    # B7-2：桌面版才有图形登录卡；console 版由下面的 TAR_DENY 反向断言。
+    [ -x "$FROOT/usr/local/libexec/aikernel/aik-greeter" ] || {
+        echo "desktop graphical login greeter missing"; exit 1; }
+    [ -x "$FROOT/usr/local/bin/fbterm" ] || {
+        echo "desktop fbterm wrapper missing"; exit 1; }
     [ -f "$FROOT/etc/aikernel/X11-RUNTIME.json" ] || exit 1
     [ -f "$FROOT/etc/systemd/system/aik-desktop.service" ] || exit 1
     [ ! -e "$FROOT/etc/systemd/system/multi-user.target.wants/aik-desktop.service" ] || exit 1
@@ -208,6 +218,9 @@ if [ "$EDITION" = console ]; then
         # B7-1：console 版不带 Web 组件注册目录与系统默认模式文件。
         '^\./var/lib/aikernel/components/aik-desktop-web(/|$)'
         '^\./etc/aikernel/console\.d/default-mode\.conf$'
+        # B7-2：图形登录卡（greeter）只随桌面 Web 组件安装；console 版
+        # 保留底座 fbterm 包装器，它找不到 greeter 时自动回文字门。
+        '^\./usr/local/libexec/aikernel/aik-greeter$'
     )
 fi
 if [ "$EDITION" != legacy ]; then

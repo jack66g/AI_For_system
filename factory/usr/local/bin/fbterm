@@ -1,0 +1,16 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+# B7-2: desktop graphical login wrapper (factory base, both editions).
+#
+# aik-console resolves fbterm through PATH, so this file wins over
+# /usr/bin/fbterm.  Only gate-only invocations (AIK_CONSOLE_GATE_ONLY=1)
+# go to the framebuffer card; the authenticated session phase and the
+# console edition keep exec'ing the real fbterm.  If the greeter was
+# uninstalled with the Web desktop component, the gate falls back to the
+# text fbterm automatically.
+GREETER=/usr/local/libexec/aikernel/aik-greeter
+
+if [ "${AIK_CONSOLE_GATE_ONLY:-}" = 1 ] && [ -x "$GREETER" ]; then
+    exec "$GREETER" "$@"
+fi
+exec /usr/bin/fbterm "$@"

@@ -16,6 +16,8 @@ ROOT = Path(__file__).resolve().parents[1]
 SPEC = runpy.run_path(str(ROOT / "factory/usr/local/libexec/aikernel/desktop-component"))
 WEB_PREFIX = "/opt/aikdesktop"
 WEB_UNIT = "/etc/systemd/system/aik-desktop.service"
+WEB_GREETER = "/usr/local/libexec/aikernel/aik-greeter"
+WEB_GREETER_SOURCE = "user/console/greeter/aik-greeter"
 WEB_LIMIT = 32 * 1024 * 1024
 WEB_EXCLUDE = ("run.sh", "Makefile", "server.py")
 
@@ -57,10 +59,17 @@ def build_web(args):
     require(args.source_dir.is_dir(), f"no such desktop web source directory: {args.source_dir}")
     files = web_assets(args.source_dir)
     files[WEB_UNIT] = web_file(args.unit)
+    greeter = args.greeter if args.greeter is not None else ROOT / WEB_GREETER_SOURCE
+    greeter_data = web_file(greeter)
+    require(greeter_data.startswith(b"#!") and
+            b"python3" in greeter_data.split(b"\n", 1)[0],
+            "aik-greeter is not a Python script")
+    files[WEB_GREETER] = greeter_data
     binary = files[f"{WEB_PREFIX}/desktopd"]
     require(binary[:6] == b"\x7fELF\x02\x01" and binary[18:20] == b"\x3e\x00",
             "desktopd is not a native x86-64 ELF")
-    modes = {name: (0o755 if name == f"{WEB_PREFIX}/desktopd" else 0o644) for name in files}
+    modes = {name: (0o755 if name in (f"{WEB_PREFIX}/desktopd", WEB_GREETER)
+                    else 0o644) for name in files}
     digest = SPEC["sha"](args.occ.read_bytes())
     metadata = {"format": "aikernel.desktop-web.v1", "id": "aik-desktop-web",
                 "arch": "x86_64", "occ_sha256": digest}
@@ -104,6 +113,8 @@ def main():
     modes.add_argument("--web", action="store_true", help="package the Web desktop as an uninstallable component")
     parser.add_argument("--source-dir", type=Path)
     parser.add_argument("--unit", type=Path)
+    parser.add_argument("--greeter", type=Path,
+                        help="override the B7-2 graphical login greeter source")
     args = parser.parse_args()
     if args.web:
         build_web(args)
