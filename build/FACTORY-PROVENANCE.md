@@ -162,7 +162,7 @@
   （对账报 MISSING，刷新前须 `make -C user/services/tls-gateway -j1 all`）。
 - `aikernel-api`：仓内配方产 `aikerneld-api`，无安装步；出厂件是 11-12
   构建（早于 `c79638a` 把 K3 agent 自报 0→`AI_AGENT_APIC(4)`），对 HEAD
-  反汇编可看到这一常量差异。受 #82 内核冻结约束，**不随刷新换装**，
+  反汇编可看到这一常量差异。受 #82 内核冻结约束（B6 已解除），**当时不随刷新换装**，
   记 NO_RECIPE。
 - `/usr/local/share/aikd/static/{app.css,app.js,index.html}`：aikd 的
   `--static-dir` 页面资产。出厂件与仓根**工作区**逐件 md5 相同
@@ -173,9 +173,13 @@
 
 ## 6. NO_RECIPE 欠账清单（留给 ENG-05 / ENG-07）
 
+> B6（2026-12-01）：以下为 B6 前对账快照。B6 已解除 #82 冻结并升级 6.18.66；
+> `aikernel-api` 已在 B4 换为 A1 新件（md5 `02fd18a8…`）。ENG-05/07 需按 6.18.66
+> 重做一次对账，下表数字保留作历史基线。
+
 | 件 | 出厂 md5 | 现状 | 建议 |
 |---|---|---|---|
-| `/usr/local/sbin/aikernel-api` | `fe7cead77e261c5c062c94f55fb98b38` | apic 源码可编，但无安装步；出厂件为 11-12 旧构建 | 补安装步并明确与 #82 内核/K3 agent-id 的配对；换装前须台架验证 |
+| `/usr/local/sbin/aikernel-api` | `fe7cead77e261c5c062c94f55fb98b38` | apic 源码可编，但无安装步；出厂件为 11-12 旧构建 | 补安装步并明确与 6.18.66 内核/K3 agent-id 的配对（B6 后）；换装前须台架验证 |
 | `/usr/bin/aikctl` | `04b609a9e03250a4ddc5854bd2cf60d1` | 旧 C 版 netlink CLI，源码不在本仓 | 决定退役或把源码收回仓内并补配方 |
 
 **recipe-drift（基座链断点，refresh 链不受影响）**：
@@ -212,5 +216,5 @@
 3. **`aikd` 换装时机**：清单/刷新已具备从仓装能力，但记忆层五项须先过
    出厂台架（`/opt/sme/data/sme.config.json` 启动、热重建存盘、
    `/config/reset` 在不可写工作目录下的行为），再由主会话决定真跑。
-4. **`aikernel-api` 与内核配对**：K3 agent-id 改动依赖内核侧枚举；#82
-   冻结期间不换装（H6）。
+4. **`aikernel-api` 与内核配对**：K3 agent-id 改动依赖内核侧枚举；B6 前 #82 冻结期不换装（H6），
+   B6 后按 6.18.66 重评。

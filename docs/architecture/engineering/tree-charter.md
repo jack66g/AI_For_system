@@ -86,7 +86,7 @@
 
 ## 3. 当前真实布局的目录职责表（2026-12-01 实测）
 
-合计 1,968 个被跟踪文件。下表按顶层目录和 `user/` 分域统计；逐目录归属见 [工程文件树手册](source-tree-handbook.md)。
+合计 1,969 个被跟踪文件。下表按顶层目录和 `user/` 分域统计；逐目录归属见 [工程文件树手册](source-tree-handbook.md)。
 
 ### 3.1 根文件与顶层目录
 
@@ -97,8 +97,8 @@
 | `Makefile` | 1 | 顶层构建入口（world/check/test） | 合规 |
 | `README.md` `SECURITY.md` `BUILD.md` | 3 | 总览 / 安全说明 / 构建说明 | 合规（内含环境地址，记在债务基线，ENG-08） |
 | `LICENSE` | 1 | GPL-2.0 | 合规 |
-| `MANIFEST.sha256` | 1 | 顶层哈希清单：2026-12-01 B6/B2 收口由 `git ls-files` 重新生成，1,952 条逐件校验通过（B5 第一项新增 8 件；B5.2 新增 2 件；B5.3 新增 tests/ai-runtime/suite/test_netlink_audit.c、tests/api/test_act_closed.c、tests/packaging/test_factory_wants.sh、user/ai-runtime/occ/tests/test_perms.c 4 件） | 合规（ENG-10 收口） |
-| `kernel/` | 512 | 框架 135、overlay 171、补丁 195、linux-agent 6、配置 4、接入脚本 1 | 合规；overlay 与补丁已按 vanilla 6.18.66 重生成（--check-only 门在位） |
+| `MANIFEST.sha256` | 1 | 顶层哈希清单：2026-12-01 B6/B1–B4/C1 收口由 `git ls-files` 重新生成，1,953 条逐件校验通过（B5 第一项新增 8 件；B5.2 新增 2 件；B5.3 新增 tests/ai-runtime/suite/test_netlink_audit.c、tests/api/test_act_closed.c、tests/packaging/test_factory_wants.sh、user/ai-runtime/occ/tests/test_perms.c 4 件） | 合规（ENG-10 收口） |
+| `kernel/` | 511 | 框架 135、overlay 171、补丁 194、linux-agent 6、配置 4、接入脚本 1 | 合规；overlay 与补丁已按 vanilla 6.18.66 重生成（--check-only 门在位） |
 | `user/` | 690 | 运行时 250、桌面 120、服务 118、共享 106、SME 55、控制台 30、输入法 11 | 合规 |
 | `factory/` | 97 | 出厂配置源：etc 40、usr 55、root 1、README 1 | 部分不合规：预编译件与字典 ENG-07；配置多份 ENG-04 |
 | `packaging/` | 8 | factory 刷新与清单、ISO 双版、initramfs、桌面组件配方 | 合规（ENG-03 收口） |
@@ -106,7 +106,7 @@
 | `third_party/` | 421 | mbedtls、sqlite3、linenoise 上游原样源码与生成文件 | 合规 |
 | `tools/` | 8 | 树宪章门、能力审计、注册表生成器、可达性探针、mock 模型 | 合规 |
 | `tests/` | 177 | 跨模块回归、控制台/桌面/打包域入口、目录清单 | 合规 |
-| `docs/` | 35 | 架构、台账、计划、归档索引 | 合规 |
+| `docs/` | 37 | 架构、台账、计划、归档索引 | 合规 |
 
 ### 3.2 `user/` 分域（690 件）
 

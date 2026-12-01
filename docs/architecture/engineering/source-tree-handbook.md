@@ -15,7 +15,7 @@ AI 运行时是会话、任务、模型和工具控制的入口。内核、系�
 | `kernel/framework/`、`kernel/linux-agent/` | Linux Kbuild 编入内核的框架和 Agent。开发配置在 `kernel/configs/`，叠加和补丁在 `kernel/overlays/` 与 `kernel/patches/`。 |
 | `user/console/` | `session/` 的 VGA/串口启动与身份脚本，`tui/` 的文字界面和 PTY 夹具。`occ` 仍链接 TUI，文字入口保持原命令与席位路径。 |
 | `user/ai-runtime/occ/` | OCC 入口、会话与任务核心、`occ_llm` 模型层、`occ_tools` 工具层、TUI 对象和单测。 |
-| `user/ai-runtime/{runtime,provider,local,cloud,config,trace,policy,shell,i18n}/` | OCC 与旧文字入口共用的运行时、模型提供方、传输、配置、追踪、策略、命令层和语言表。`shell/` 是仍随 `make world` 构建的旧执行器。 |
+| `user/ai-runtime/{runtime,provider,local,cloud,config,trace,policy,shell,i18n}/` | OCC 与旧文字入口共用的运行时、模型提供方、传输、配置、追踪、策略、命令层和语言表。`shell/` 是旧执行器（B2 起退役，不进 `make world`/出厂；显式目标保留供源码级开发）。 |
 | `user/ai-runtime/executor/` | 工具执行器、注册表、按域工具族、`aik-compat`/`aik-gcm` 入口和注册表 JSON。`tools.json` 的正典在 `executor/`，仓内符号链接指向它。 |
 | `user/ai-runtime/sandbox/` | 沙箱程序、QEMU 演练夹具与 guest initramfs 构建脚本。 |
 | `user/ai-runtime/context/`、`user/ai-runtime/observation/` | 自动压缩服务、钩子与协议；OCC 观察桥。压缩适配仍由 OCC 调用。 |

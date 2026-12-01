@@ -87,9 +87,10 @@ make -j3
 
 `kernel/apply-overlays.sh` 会按 `kernel/overlays/MANIFEST.sha256` 逐文件复制并校验，将框架与内核 Agent 装入 Linux 所需的 `AIKernel/` 与 `agent/`。**不要**用 `rsync -a kernel/overlays/` 整目录覆盖：`kernel/overlays/README.md` 与 `MANIFEST.sha256` 是仓库元数据，不属于内核树。
 
-上述命令构建开发内核。仓根 `.config` 与 #82 出厂实配存在差异，#82 实配归档与跨环境
-复现尚待完成。当前 ISO 打包核对的是打版机存档的 #82 `bzImage`（MD5 前缀 `7b35b41f`）
-与同树 `softdog.ko`。开发构建所得 `bzImage` 的校验值还受路径、时间戳与工具链影响。
+上述命令构建开发内核。仓根 `.config` 与出厂实配存在差异，实配归档与跨环境复现尚待
+完成。当前 ISO 打包由 `packaging/iso/build.sh` 核对打版机存档的 6.18.66 `bzImage`
+（B6/B1 后 md5 `939943c4…`）与同树 `softdog.ko`（`0bb563a6…`）。开发构建所得
+`bzImage` 的校验值还受路径、时间戳与工具链影响。
 
 历史参照保留在原发布线记录中。alpha.12.0 的 #59 发布构建时间为
 `Tue Oct 20 20:46:18 CST 2026`，该历史产物的 MD5 为

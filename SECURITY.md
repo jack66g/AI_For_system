@@ -22,8 +22,10 @@ find . -name 'model.toml' -o -name '*.pem' -o -name '*.key' -o -name 'api-token'
 
 ## 运行时授权
 
-- 主 Agent 以 root 运行；危险操作走 W74 租约：D0 只读、D1 低风险、D2 确认、D3 强确认、D4 禁止。
-- 50 场景门禁用 `-y D2`，不发全局 D3 lease；`perm-03` 的 D3 `CONFIRM_REQUIRED` 是预期结果。
+- 主 Agent 以 root 运行；OCC 主入口的写操作走 W1/W2 确认（P/C/A 帧）；旧 shell 的
+  D0–D4 租约面已退役（现状与未来写面见
+  `docs/architecture/ai-runtime/act-lease-write-surface.md` §0）。
+- 50 场景门禁（旧 shell 历史口径）用 `-y D2`，不发全局 D3 lease；`perm-03` 的 D3 `CONFIRM_REQUIRED` 是预期结果。
 - worker 子智能体在沙箱内运行，能力集受限；沙箱 fail-closed。
 - 本地模型与云端模型使用同一套工具、租约和审计，没有“本地=降级/免审计”的特权。
 - API 仅监听 loopback，Bearer 鉴权；`/ask` 与 `/clarify` 使用 `api-` 会话、per-session 锁、`stdin=DEVNULL`，不继承 `confirm/assume` 环境。

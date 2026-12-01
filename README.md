@@ -19,10 +19,10 @@ AIKernel 把 Linux 内核当作被管理对象：AI 通过统一能力总线、�
   双 ISO 与正式制品表随 B7 出齐。
 - **双 ISO**：同一源码提交构建纯控制台版和桌面版，两版共享同一内核、initrd、OCC 与出厂底座。
   **桌面版多出的是前端，不是第二个大脑**：默认启用回环 Web 桌面，另可选安装原生桌面组件；
-  B5 前默认桌面尚未接同一 OCC（自带模型调用、无 OCC 工具面），现状见
-  [工程文件树手册 §5](docs/architecture/engineering/source-tree-handbook.md)。交付件在宿主工作区的
-  `artifacts/17.13.2/`，与 `SHA256SUMS`、`ACCEPTANCE.md`、`RELEASE-NOTES.md`、
-  `edition-payload-comparison.json` 和 `evidence/` 同放。
+  B5 起默认桌面由席位进程接同一 OCC（B5 前的自有 AI 面为历史），现状见
+  [工程文件树手册 §5](docs/architecture/engineering/source-tree-handbook.md)。17.13.2
+  交付件（历史）在宿主工作区的 `artifacts/17.13.2/`，与 `SHA256SUMS`、`ACCEPTANCE.md`、
+  `RELEASE-NOTES.md`、`edition-payload-comparison.json` 和 `evidence/` 同放。
 
 **上一交付（17.13.2，历史）**
 
