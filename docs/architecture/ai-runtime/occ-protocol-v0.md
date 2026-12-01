@@ -351,7 +351,7 @@ rc/耗时/输出字节），两套记录口径独立，都不得缺少。
 |---|---|---|
 | `aik-console` 真执行会话（4 条执行行） | `OCC_READ_TOOLS=1`、`OCC_RECALL_TOOL=1`、`OCC_NETCFG_TOOLS=1` | `OCC_ORCH_TOOLS`（gate-only 行也不加读工具旗） |
 | `aikernel-api.service` | `Environment=OCC_READ_TOOLS=1`、`Environment=OCC_RECALL_TOOL=1`、`Environment=OCC_NETCFG_TOOLS=1` | `OCC_ORCH_TOOLS` |
-| `desktopd` 席位进程（`aik-console` 认证后以席位用户拉起；8091） | spawn `occ --desktop-chat` 时在子进程 env 置 `OCC_READ_TOOLS=1`、`OCC_RECALL_TOOL=1`、`OCC_NETCFG_TOOLS=1`（`user/desktop/web-demo/dtchat.c`） | `OCC_ORCH_TOOLS`；不传 `--allow-w2` |
+| `desktopd` 席位进程（`aik-console` 认证后以席位用户拉起；8091） | spawn `occ --desktop-chat` 时在子进程 env 置 `OCC_READ_TOOLS=1`、`OCC_RECALL_TOOL=1`、`OCC_NETCFG_TOOLS=1`；确认模式下另置 `OCC_DESKTOP_CONFIRM=1`，并按会话置 `OCC_DESKTOP_SES_ALLOW`（`user/desktop/web-demo/dtchat.c`） | `OCC_ORCH_TOOLS`；不传 `--allow-w2` |
 | `aik-desktop.service`（系统静态壳；桌面版不再 enable） | 保留 B4 的两行 `Environment=`（静态壳不做 AI，不 spawn occ） | — |
 
 三入口都**不置** `OCC_ORCH_TOOLS`，因此 `task` 不注册；`recall` 只靠
@@ -367,6 +367,34 @@ spawn `occ --desktop-chat <db_abs> <ses_id> <dev:ino>`——会话库、trace、
 在 plan 门之后、W2 门之前被 `DENY readonly-entry` 拒绝并审计；写面随确认通道留
 B5 后半。桌面首条消息用 `occ --desktop-session-new <db_abs>` 建会话，stdout 输出
 `ses_<32hex>\t<dev:ino>`（与 `--desktop-chat` 的 argv[4] 同口径）。
+
+### 8.5 桌面确认帧与写面（B5.2，2026-12-01）
+
+`--desktop-chat` 在 `OCC_DESKTOP_CONFIRM=1` 时切换为确认帧模式；未设置时
+保持 B5.1 的 plain 行为（stdin 读到 EOF、`read_only=1`、W2 unattended）。
+
+- 输入帧：`P`（prompt，1..4096B，首帧且恰一条）、`A`（`<id> <y|n|s>`，
+  仅在等待确认时读取）。输出帧：`T`/`R` 语义不变，新增 `C`（payload 为
+  7 段 TAB：`id tool risk ses_allow key why digest`，总长 ≤1024B）。
+- 门序 plan → read_only → W1 确认 → W2。R 直接放行；W1（policy 对所有
+  档位为 ALLOW_AUTO）在桌面入口必经人工确认，y/n/s 与 TUI 同义；W2 严格
+  沿用档位：仅 PRIVILEGED 进面板，CONFIRMED/RESTRICTED 在面板前
+  `tier-deny`。`model_install`/`model_remove` 不可 `s`。
+- 审计：允许一次 `result=CONFIRM=yes`/`confirm=desktop`；人拒绝/超时/EOF/
+  坏帧 `result=CONFIRM=no`/`confirm=desktop-refused`；会话放行命中
+  `result=ALLOW`/`confirm=session`；TUI 缺省仍 `confirm=tui`。`args=` 继续
+  用 `w2_audit_digest`（≤240B），`danger=-`、`lease=-`。
+- 确认窗口缺省 100s（`OCC_DESKTOP_CONFIRM_TIMEOUT_MS` 仅测试钩子，
+  desktopd 不传给产品子进程）；超时/EOF/非 A/id 不符=拒。
+  `OCC_DESKTOP_SES_ALLOW` 把上一 turn 人工 `s` 的归一理由键带入新进程
+  （≤8 个，每个 `[A-Za-z0-9_-]{1,47}`），随进程退出即失。
+- 桌面端点：`GET/POST /api/chat/confirm`（pending 查询与 y/n/s 回执；
+  turn token 防串轮）；`POST /api/model/config` 以 `occ --desktop-model`
+  的既有 SEQPACKET 协议 TEST→APPLY，写 `$HOME/.aikernel/model.toml`
+  （0600）并落 `tool=model_configure` 审计（`args` 只含 model/url/
+  protocol，无 key）；key 不进浏览器存储、desktopd 日志或响应。
+- 静态壳（`AIK_DESKTOP_SEAT=none`）对 `/api/chat`、`/api/chat/confirm`、
+  `/api/model/config` 均返回 503 `no seat session`，不 spawn occ。
 
 浏览器侧身份：127.0.0.1 + 每席位 token（`$HOME/.aikernel/desktop/{token,url}`
 均 0600；`?token=` 换 `HttpOnly; SameSite=Strict` Cookie），并校验 Host/Origin。

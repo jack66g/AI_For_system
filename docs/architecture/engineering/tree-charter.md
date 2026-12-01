@@ -84,9 +84,9 @@
 | `tests/` | `tests/` | 聚合回归与域入口 |
 | `docs/` | `docs/` | 架构、台账、计划、归档索引 |
 
-## 3. 当前真实布局的目录职责表（2026-11-30 实测）
+## 3. 当前真实布局的目录职责表（2026-12-01 实测）
 
-合计 1,909 个被跟踪文件。下表按顶层目录和 `user/` 分域统计；逐目录归属见 [工程文件树手册](source-tree-handbook.md)。
+合计 1,934 个被跟踪文件。下表按顶层目录和 `user/` 分域统计；逐目录归属见 [工程文件树手册](source-tree-handbook.md)。
 
 ### 3.1 根文件与顶层目录
 
@@ -94,24 +94,25 @@
 |---|---:|---|---|
 | `.gitignore` | 1 | 忽略规则，全仓唯一一份（嵌套件仅限上游 mbedtls 七件与 smehttp 一件） | 合规 |
 | `.gitattributes` | 1 | 文本归一化（LF）与二进制标记 | 合规 |
+| `Makefile` | 1 | 顶层构建入口（world/check/test） | 合规 |
 | `README.md` `SECURITY.md` `BUILD.md` | 3 | 总览 / 安全说明 / 构建说明 | 合规（内含环境地址，记在债务基线，ENG-08） |
 | `LICENSE` | 1 | GPL-2.0 | 合规 |
-| `MANIFEST.sha256` | 1 | 顶层哈希清单：2026-12-01 B5 第一项收口由 `git ls-files` 重新生成，1,916 条逐件校验通过（B5 新增 8 件：test_desktop.c、desktop_drill.sh、mock_desktop_llm.py、tests/desktop/web-demo/ 的 _seatbox.py 与 4 套台架） | 合规（ENG-10 收口） |
+| `MANIFEST.sha256` | 1 | 顶层哈希清单：2026-12-01 B5 后半收口由 `git ls-files` 重新生成，1,918 条逐件校验通过（B5 第一项新增 8 件；B5.2 新增 tests/desktop/web-demo 的 test_confirm.py、test_model_config.py 2 件） | 合规（ENG-10 收口） |
 | `kernel/` | 482 | 框架 134、overlay 174、补丁 163、linux-agent 6、配置 4、接入脚本 1 | 合规；overlay 与补丁是同一真值的两种表达，再生成一致性门待补 |
-| `user/` | 675 | 运行时 235、桌面 120、服务 118、共享 106、SME 55、控制台 30、输入法 11 | 合规 |
+| `user/` | 689 | 运行时 249、桌面 120、服务 118、共享 106、SME 55、控制台 30、输入法 11 | 合规 |
 | `factory/` | 97 | 出厂配置源：etc 40、usr 55、root 1、README 1 | 部分不合规：预编译件与字典 ENG-07；配置多份 ENG-04 |
 | `packaging/` | 8 | factory 刷新与清单、ISO 双版、initramfs、桌面组件配方 | 合规（ENG-03 收口） |
 | `build/` | 12 | 版本号、发布说明、第三方锁定、出厂溯源、现役工程工具 | 合规（历史世代已归档） |
 | `third_party/` | 421 | mbedtls、sqlite3、linenoise 上游原样源码与生成文件 | 合规 |
 | `tools/` | 8 | 树宪章门、能力审计、注册表生成器、可达性探针、mock 模型 | 合规 |
-| `tests/` | 163 | 跨模块回归、控制台/桌面/打包域入口、目录清单 | 合规 |
+| `tests/` | 174 | 跨模块回归、控制台/桌面/打包域入口、目录清单 | 合规 |
 | `docs/` | 35 | 架构、台账、计划、归档索引 | 合规 |
 
-### 3.2 `user/` 分域（675 件）
+### 3.2 `user/` 分域（689 件）
 
 | 路径 | 文件数 | 职责 |
 |---|---:|---|
-| `ai-runtime/` | 235 | OCC、运行时、provider、上下文压缩、观察桥与旧 shell |
+| `ai-runtime/` | 249 | OCC、运行时、provider、上下文压缩、观察桥与旧 shell |
 | `desktop/` | 120 | 原生操作台、超级画布、Web demo 与桌面工具 |
 | `services/` | 118 | aistreamd、aipd、apic、TLS 网关与 aikctl |
 | `shared/` | 106 | 公共头文件与 JSON/SQLite/快照存储 |

@@ -1,6 +1,6 @@
 {
  "schema": "aik-occ-audit/1",
- "generated_at": "2026-12-01T01:04:14+0800",
+ "generated_at": "2026-12-01T11:56:26+0800",
  "core": {
   "params": {
    "admin_sandbox": "no"
@@ -607,15 +607,21 @@
   },
   {
    "id": "F24",
-   "desc": "三入口置 OCC_READ_TOOLS=1/OCC_RECALL_TOOL=1（console 4 条真执行行；api/desktop 各两行 Environment；desktop 两份逐字一致；gate-only 两行不加）",
+   "desc": "三入口置 OCC_READ_TOOLS=1/OCC_RECALL_TOOL=1（console 4 条真执行行；api 两行 Environment；desktop 入口在 dtchat.c 子进程 env 置位、unit 两份保留且逐字一致；gate-only 两行不加）",
    "ok": true,
-   "detail": "console read=4 recall=4 gate=2；api=True；desktop=True；desktop两份一致=True"
+   "detail": "console read=4 recall=4 gate=2；api=True；unit=True；dtc=True；unit两份一致=True"
   },
   {
    "id": "F25",
    "desc": "读工具默认关：OCC_READ_TOOLS/OCC_RECALL_TOOL 只有 getenv 闸、源码无 setenv 默认开；三入口不置 OCC_ORCH_TOOLS；task 仅在 OCC_ORCH_TOOLS 下注册",
    "ok": true,
    "detail": "read旗=True recall旗=True setenv=False orch(console/api/desktop)=False/False/False task分支=True task调用数=1 recall双分支=True"
+  },
+  {
+   "id": "F26",
+   "desc": "桌面确认通道：confirm 帧/env 仅桌面入口；W1 确认门在 plan/read_only 之后、W2 之前；确认/模型端点存在且静态壳拦截；不传 --allow-w2",
+   "ok": true,
+   "detail": "confirm_writes=True cb=True src=True env(occ)=True/True env(dtc)=True/True routes=True/True static=True allow_w2=False"
   },
   {
    "id": "F14",

@@ -1292,6 +1292,32 @@ def source_facts(repo):
          "OCC_ORCH_TOOLS" in dt1 or "OCC_ORCH_TOOLS" in dt2,
          "def_task_set(" in orch_block, task_calls,
          "def_recall_set(" in orch_block and "def_recall_set(" in recall_block))
+    # B5.2（2026-12-01）：桌面确认通道（P/C/A 帧 + W1 人工确认）与
+    # 模型配置代理（TEST+APPLY，key 不出现在子进程日志/响应）。
+    deskc = read_text(repo, "user/desktop/web-demo/desktopd.c")
+    F("F26", "桌面确认通道：confirm 帧/env 仅桌面入口；W1 确认门在 plan/read_only 之后、"
+             "W2 之前；确认/模型端点存在且静态壳拦截；不传 --allow-w2",
+      "confirm_writes" in th and "confirm_writes" in tc
+      and "desktop_confirm_cb" in oc
+      and 'g_w2.confirm_source = "desktop"' in oc
+      and "OCC_DESKTOP_CONFIRM" in oc
+      and "OCC_DESKTOP_SES_ALLOW" in oc
+      and "OCC_DESKTOP_CONFIRM=1" in dtc
+      and "OCC_DESKTOP_SES_ALLOW" in dtc
+      and "/api/chat/confirm" in deskc
+      and "/api/model/config" in deskc
+      and 'strcmp(req->path, "/api/model/config") == 0' in deskc
+      and '"--allow-w2"' not in dtc,
+      "confirm_writes=%s cb=%s src=%s env(occ)=%s/%s env(dtc)=%s/%s "
+      "routes=%s/%s static=%s allow_w2=%s"
+      % ("confirm_writes" in th and "confirm_writes" in tc,
+         "desktop_confirm_cb" in oc,
+         'g_w2.confirm_source = "desktop"' in oc,
+         "OCC_DESKTOP_CONFIRM" in oc, "OCC_DESKTOP_SES_ALLOW" in oc,
+         "OCC_DESKTOP_CONFIRM=1" in dtc, "OCC_DESKTOP_SES_ALLOW" in dtc,
+         "/api/chat/confirm" in deskc, "/api/model/config" in deskc,
+         'strcmp(req->path, "/api/model/config") == 0' in deskc,
+         '"--allow-w2"' in dtc))
     F("F14", "出厂 policy：root=privileged / wheel=confirmed / default=restricted",
       re.search(r"\[root\]\s*\nmode\s*=\s*privileged", pol) is not None
       and re.search(r"\[wheel\]\s*\nmode\s*=\s*confirmed", pol) is not None
