@@ -1902,7 +1902,7 @@ static int confirm_register_pending(const char *session, const char *turn,
 	field[6] = payload + off;
 	flen[6] = len - off;
 	for (size_t i = 0; i < 7; i++)
-		if (!flen[i])
+		if (i != 5 && !flen[i]) /* why 可为空（W1 域内写无 detail） */
 			return -1;
 	/* id 十进制 1..999999 */
 	if (flen[0] > 6)

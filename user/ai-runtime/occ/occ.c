@@ -526,7 +526,15 @@ static int desktop_confirm_cb(void *ud, const char *title, const char *detail)
 	chat_field(risk, sizeof(risk),
 		   g_w2.last_risk[0] ? g_w2.last_risk : "-", 2);
 	chat_field(key, sizeof(key), g_w2.last_key, 47);
-	chat_field(why, sizeof(why), detail, 200);
+	if (detail && detail[0]) {
+		chat_field(why, sizeof(why), detail, 200);
+	} else {
+		char fallback[256];
+
+		snprintf(fallback, sizeof(fallback),
+			 L_("%s 写操作（详见摘要）"), g_w2.last_tool);
+		chat_field(why, sizeof(why), fallback, 200);
+	}
 	chat_field(digest, sizeof(digest), g_w2.last_digest, W2_AUDIT_MAX);
 	n = snprintf(payload, sizeof(payload), "%d\t%s\t%s\t%d\t%s\t%s\t%s",
 		     id, tool, risk, g_w2.ses_allowable ? 1 : 0, key, why,

@@ -5386,9 +5386,20 @@ int occ_tool_exec(const occ_tool_ctx *ctx, const char *name,
 	 * 否则 confirm()==1 放行（CONFIRM=yes/<src>），拒绝/无确认面→
 	 * 审计一行并拒。W1 目标在域内，不放 w2_confirmed（域外写本来就
 	 * 是 W2，走下面的 W2 门）。 */
-	if (c.confirm_writes && c.w2) {
-		const char *risk = occ_w2_classify(&c, name, args_json, wd,
-						   sizeof(wd));
+	if (c.confirm_writes) {
+		const char *risk;
+
+		if (!c.w2) {
+			/* 配置错误必须 fail-closed：绝不因缺门而免确认写 */
+			w2_audit(name, args_json, "DENY", "confirm-no-gate");
+			occ_ob_printf(&o,
+				      L_("ERROR: DENY: 桌面确认门未初始化（tool=%s）"),
+				      name);
+			rc = -1;
+			goto w2_done;
+		}
+		risk = occ_w2_classify(&c, name, args_json, wd,
+				       sizeof(wd));
 
 		if (strcmp(risk, "W1") == 0) {
 			struct occ_w2_gate *g = c.w2;

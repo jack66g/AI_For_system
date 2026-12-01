@@ -2459,7 +2459,10 @@ int dt_dispatch(struct dt_req *req, struct dt_resp *r)
 		return -1; /* body 为 list/str/数 → .get/.in TypeError → 关连接 */
 	/* 系统静态壳（AIK_DESKTOP_SEAT=none/未设）：没有席位会话。
 	 * 不 spawn occ、不读模型配置；其它 UI/静态接口照旧。 */
-	if (!g_seat_mode && strcmp(req->path, "/api/chat") == 0) {
+	if (!g_seat_mode &&
+	    (strcmp(req->path, "/api/chat") == 0 ||
+	     strcmp(req->path, "/api/chat/confirm") == 0 ||
+	     strcmp(req->path, "/api/model/config") == 0)) {
 		aik_json *o = dt_new_obj();
 
 		if (!o)

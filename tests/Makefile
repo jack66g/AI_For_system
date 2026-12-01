@@ -10,7 +10,7 @@ inventory:
 	@cat "$(ROOT)/tests/catalog.tsv"
 
 console:
-	$(MAKE) -C "$(AI)/occ" -j1 test
+	$(MAKE) -C "$(ROOT)/user/ai-runtime/occ" -j1 test
 	$(MAKE) -C "$(ROOT)/user/console/tui" -j1 test
 
 desktop:
@@ -22,7 +22,7 @@ desktop:
 web-demo:
 	$(MAKE) -C "$(ROOT)/user/desktop/web-demo" -j1 all
 	$(MAKE) -C "$(ROOT)/user/desktop/web-demo" -j1 test
-	@for t in test_occ_contract test_auth test_static_shell test_no_direct_model; do \
+	@for t in test_occ_contract test_auth test_static_shell test_no_direct_model test_confirm test_model_config; do \
 		echo "== $$t =="; python3 "$(ROOT)/tests/desktop/web-demo/$$t.py" || exit 1; \
 	done
 
