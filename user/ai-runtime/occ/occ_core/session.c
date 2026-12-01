@@ -424,15 +424,27 @@ static occ_db *db_open(const char *path, char *err, size_t errlen, int create)
 			return NULL;
 		}
 	}
-	if (sqlite3_open_v2(db->path, &db->h,
+	{
+		/* B5-3 §7：新建库文件 0600（sqlite3_open_v2 按 umask 建
+		 * 0644；只对“本次新建”收紧，既有库权限不动）。umask 窗口
+		 * 同时覆盖首开迁移写出的 journal。 */
+		int existed = access(db->path, F_OK) == 0;
+		mode_t old_umask = umask(0077);
+		int orc = sqlite3_open_v2(db->path, &db->h,
 			    SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX |
-			    (create ? SQLITE_OPEN_CREATE : SQLITE_OPEN_NOFOLLOW), NULL) != SQLITE_OK) {
-		set_err(err, errlen, "occ_db_open: %s",
-			db->h ? sqlite3_errmsg(db->h) : "open failed");
-		if (db->h)
-			sqlite3_close(db->h);
-		free(db);
-		return NULL;
+			    (create ? SQLITE_OPEN_CREATE : SQLITE_OPEN_NOFOLLOW), NULL);
+
+		umask(old_umask);
+		if (orc == SQLITE_OK && !existed)
+			(void)chmod(db->path, 0600);
+		if (orc != SQLITE_OK) {
+			set_err(err, errlen, "occ_db_open: %s",
+				db->h ? sqlite3_errmsg(db->h) : "open failed");
+			if (db->h)
+				sqlite3_close(db->h);
+			free(db);
+			return NULL;
+		}
 	}
 	/* 忙等 5s（T2 约定）+ 外键 + schema + v1→v2→v3→v4 迁移
 	 *（v3=E1：kind 列+occ_task/occ_task_event，见 occ_migrate_v3；

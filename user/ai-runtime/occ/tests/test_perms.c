@@ -138,6 +138,9 @@ int main(void)
 		occ_db_close(db);
 	OK(mode_of(jp(p, sizeof(p), home_a, "/.occ")) == 0700,
 	   "new-home-occ-dir-0700");
+	/* 1a2) session.c：新建库文件 0600（B5-3 主会话补） */
+	OK(mode_of(jp(p, sizeof(p), home_a, "/.occ/sessions.db")) == 0600,
+	   "new-db-file-0600");
 
 	/* 1b) trace.c：目录 0700、jsonl 0600 */
 	OK(occ_trace_tool(NULL, "ses_new", "msg_1", "read", "{}", 0, 1, 2) == 0,

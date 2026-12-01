@@ -2189,7 +2189,7 @@ static aik_json *arr_from_vec(char **v, size_t n)
 
 /* B5.3 §4.4：task 审计入口（定义在 w2_audit 之后；tool_task 先用） */
 static void task_audit_spawn(const occ_tool_ctx *ctx, occ_args *a, int rc,
-			     long long prompt_len);
+			     long long prompt_len, int orch_rc);
 static void task_audit_return(const occ_tool_ctx *ctx, occ_args *a, int rc);
 
 /* B2 §4.3：plan 继承——task 子代理是独立 `occ -p` 进程，plan 状态经
@@ -2280,7 +2280,8 @@ static void spawn_cleanup(char **forb, size_t nforb, char **deliv,
  * 不再强制 goal/fileset——回炉的授权面沿原任务）。
  */
 static int task_respawn(const occ_tool_ctx *ctx, occ_args *a,
-			const char *tid, occ_obuf *o, long long *prompt_len)
+			const char *tid, occ_obuf *o, long long *prompt_len,
+			int *orch_rc)
 {
 	const aik_json *brief;
 	occ_task_row trow;
@@ -2294,6 +2295,8 @@ static int task_respawn(const occ_tool_ctx *ctx, occ_args *a,
 
 	if (prompt_len)
 		*prompt_len = 0;
+	if (orch_rc)
+		*orch_rc = 0;
 
 	if (occ_task_get(ctx->db, tid, &trow, dbuf, sizeof(dbuf)) != 1)
 		return jerr(o, NULL, L_("再派任务 %s 不存在（任务库无此 id）"), tid);
@@ -2330,8 +2333,11 @@ static int task_respawn(const occ_tool_ctx *ctx, occ_args *a,
 	rc = occ_orch_spawn((occ_orch *)ctx->orch, &so, &c, err, sizeof(err));
 	sb_free(&prompt);
 	free(brief_txt);
-	if (rc != OCC_ORCH_OK)
+	if (rc != OCC_ORCH_OK) {
+		if (orch_rc)
+			*orch_rc = rc;
 		return jerr(o, spawn_code(rc), "%s", err);
+	}
 	{
 		aik_json *robj = aik_json_new_obj();
 		int okk = robj &&
@@ -2364,7 +2370,7 @@ static int task_respawn(const occ_tool_ctx *ctx, occ_args *a,
 }
 
 static int task_spawn(const occ_tool_ctx *ctx, occ_args *a, occ_obuf *o,
-		      long long *prompt_len)
+		      long long *prompt_len, int *orch_rc)
 {
 	const aik_json *brief, *fsj, *budget;
 	const char *goal, *auth_note, *context, *s;
@@ -2384,6 +2390,8 @@ static int task_spawn(const occ_tool_ctx *ctx, occ_args *a, occ_obuf *o,
 
 	if (prompt_len)
 		*prompt_len = 0;
+	if (orch_rc)
+		*orch_rc = 0;
 
 	/* E10④：spawn+task_id=对回炉任务再派（独立路——原 spawn 新建
 	 * 路零变化）；未带 task_id 走下方原路 */
@@ -2394,7 +2402,7 @@ static int task_spawn(const occ_tool_ctx *ctx, occ_args *a, occ_obuf *o,
 			return jerr(o, NULL, L_("编排未启用（occ_tool_ctx.orch 为空或 OCC_ORCH_TOOLS 未开）——task 工具不可用"));
 		if (!ctx->db)
 			return jerr(o, NULL, L_("编排未启用（库缺失）——task 工具不可用"));
-		return task_respawn(ctx, a, rtid, o, prompt_len);
+		return task_respawn(ctx, a, rtid, o, prompt_len, orch_rc);
 	}
 	brief = a->root ? aik_json_get(a->root, "brief") : NULL;
 	if (!brief || aik_json_typeof(brief) != AIK_JSON_OBJ)
@@ -2595,6 +2603,8 @@ static int task_spawn(const occ_tool_ctx *ctx, occ_args *a, occ_obuf *o,
 	rc = occ_orch_spawn((occ_orch *)ctx->orch, &so, &c, err, sizeof(err));
 	sb_free(&prompt);
 	if (rc != OCC_ORCH_OK) {
+		if (orch_rc)
+			*orch_rc = rc;
 		spawn_cleanup(forb, nforb, deliv, ndeliv, acc, nacc,
 			      selfc, nselfc, fs_abs, nfs, budget_txt,
 			      brief_txt);
@@ -3176,10 +3186,11 @@ static int tool_task(const occ_tool_ctx *ctx, occ_args *a, occ_obuf *o)
 		return jerr(o, NULL, L_("task 缺少参数 action（spawn/status/wait/read_result/return）"));
 	if (!strcmp(action, "spawn")) {
 		long long plen = 0;
-		int rc = task_spawn(ctx, a, o, &plen);
+		int orc = 0;
+		int rc = task_spawn(ctx, a, o, &plen, &orc);
 
 		/* B5.3 §4.4：每次派发落一行 task 审计（ALLOW/DENY+reason） */
-		task_audit_spawn(ctx, a, rc, plen);
+		task_audit_spawn(ctx, a, rc, plen, orc);
 		return rc;
 	}
 	if (!strcmp(action, "status"))
@@ -4941,7 +4952,7 @@ static void task_audit_kv(char *out, size_t cap, size_t *n, const char *key,
 }
 
 static void task_audit_spawn(const occ_tool_ctx *ctx, occ_args *a, int rc,
-			     long long prompt_len)
+			     long long prompt_len, int orch_rc)
 {
 	const aik_json *brief = a->root ? aik_json_get(a->root, "brief") : NULL;
 	const aik_json *fsj = brief ? aik_json_get(brief, "fileset") : NULL;
@@ -4955,9 +4966,9 @@ static void task_audit_spawn(const occ_tool_ctx *ctx, occ_args *a, int rc,
 	       aik_json_at(fsj, nfs))
 		nfs++;
 	if (rc != 0) {
-		if (rc == OCC_ORCH_ELIMIT || rc == OCC_ORCH_EBACKOFF)
+		if (orch_rc == OCC_ORCH_ELIMIT || orch_rc == OCC_ORCH_EBACKOFF)
 			reason = "ebusy";
-		else if (rc == OCC_ORCH_EDEPTH)
+		else if (orch_rc == OCC_ORCH_EDEPTH)
 			reason = "depth";
 		else if (tid && tid[0])
 			reason = "eargs";	/* 再派路：任务态/参数拒绝 */
