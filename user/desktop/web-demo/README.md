@@ -38,6 +38,57 @@ errors as `{"error": …}`); `source` is now `"occ"` instead of
 `"forwarder"`/`"direct"`/`"demo"`. `?fallback=` still returns the built-in
 demo responder on request.
 
+## Confirmation channel (B5.2)
+
+In confirm mode desktopd writes a `P` frame (opcode + 2-byte big-endian
+length + prompt) and does **not** close its write side; `occ` answers with
+`T`/`R` text frames plus `C` frames, and blocks until an `A` frame arrives
+(`user/shared/include/desktop/occ_chat.h`). The child gets
+`OCC_DESKTOP_CONFIRM=1` and, when the session has allowed keys, a comma
+separated `OCC_DESKTOP_SES_ALLOW=k1,k2` (never
+`OCC_DESKTOP_CONFIRM_TIMEOUT_MS`; plain mode — no `OCC_DESKTOP_CONFIRM` — is
+unchanged). Half a frame at EOF is a protocol error (`502`), never silently
+truncated.
+
+One turn per browser chat session (max 8 concurrent turns, process-wide
+mutex). Each turn has a 16-hex token from `/dev/urandom`:
+
+```text
+GET  /api/chat/confirm?session=<s>   -> {"pending": null}
+                                        or {"pending": {"turn","id","tool","risk",
+                                            "why","digest","ses_allow"}}
+POST /api/chat/confirm
+     {"session","turn","id","answer":"y|n|s"} -> {"ok": true}
+```
+
+`no pending` / stale turn / wrong id → `409 {"ok":false,"error":"no_pending"}`;
+`answer` outside `y|n|s` → `400`; `s` with `ses_allow=0` →
+`409 {"ok":false,"error":"s_not_allowed"}`. `s` stores the OCC reason key in a
+desktopd-memory-only table (≤8 per session, deduplicated,
+`[A-Za-z0-9_-]{1,47}`), which is replayed as `OCC_DESKTOP_SES_ALLOW` on the
+next spawn; it disappears when desktopd exits. Both endpoints go through the
+same browser auth gate (token/Host/Origin).
+
+The web UI polls `GET /api/chat/confirm` every 400 ms while a chat request is
+in flight and renders the pending request as a card (allow / deny / allow this
+session). Every server-provided string is rendered with `textContent`.
+
+## Model configuration (B5.2)
+
+`POST /api/model/config` `{"protocol":"openai|anthropic","model","url",
+"api_key"}` spawns `occ --desktop-model` over a same-uid
+`AF_UNIX`+`SOCK_SEQPACKET` socket, sends the `aik_setup_request` TEST packet
+(45 s), then an empty APPLY packet (10 s). Results map to
+`applied|probe_failed|invalid|stale|write_failed|unsafe`; the response is
+`{"ok":true,"result":"applied","model":…}` or
+`{"ok":false,"result":…,"error":…}`. The helper writes the seat user's
+`$HOME/.aikernel/model.toml` atomically with mode 0600. desktopd never logs
+bodies (only `method path -> status`), never echoes the key, and zeroes both
+the parsed key and the request body before returning. The settings panel
+(settings → “AI 模型（OCC）”) offers protocol, model, Base URL and a
+`type=password` API key; the key field is cleared on submit and is never
+written to localStorage/sessionStorage.
+
 ## Seat mode vs. static shell
 
 `AIK_DESKTOP_SEAT`:
@@ -106,7 +157,12 @@ mode **0600**.
 
 The OCC child gets `OCC_READ_TOOLS=1 OCC_RECALL_TOOL=1 OCC_NETCFG_TOOLS=1`
 plus the inherited environment, with `OCC_ORCH_TOOLS` removed and **no**
-`--allow-w2` (write tools stay fail-closed).
+`--allow-w2` (write tools stay fail-closed). `--desktop-chat` children also
+get `OCC_DESKTOP_CONFIRM=1` (and `OCC_DESKTOP_SES_ALLOW` when the session has
+allowed keys); `OCC_DESKTOP_CONFIRM_TIMEOUT_MS` is never forwarded.
+`--desktop-model` children additionally drop `OCC_MODEL_TOML`,
+`OCC_PROVIDER_TOML`, `OCC_DB` and every `OCC_DESKTOP_*` so the helper writes
+the real `$HOME/.aikernel/model.toml`.
 
 ## Health / invocation
 
@@ -133,7 +189,14 @@ python3 tests/desktop/web-demo/test_occ_contract.py    # OCC argv/env/frames/exi
 python3 tests/desktop/web-demo/test_auth.py            # Host / Origin / token / cookie
 python3 tests/desktop/web-demo/test_static_shell.py    # AIK_DESKTOP_SEAT=none → 503, no spawn
 python3 tests/desktop/web-demo/test_no_direct_model.py # no endpoint, model.toml not read
+python3 tests/desktop/web-demo/test_confirm.py         # C/A frames, pending registry, y/n/s
+python3 tests/desktop/web-demo/test_model_config.py    # TEST+APPLY → 0600 model.toml
 ```
+
+The confirm harness (`_seatbox.py`) understands the `P`/`C`/`A` frames; set
+`AIK_TEST_REAL_OCC=1` to run it against `user/ai-runtime/occ/occ` instead of
+the stub. `test_model_config.py` always uses the work-tree `occ` plus a local
+loopback mock model and never leaves the temporary `HOME`.
 
 ## Uninstall
 
