@@ -219,7 +219,7 @@ def main():
     m = re.search(r"config_hash: ([0-9a-f]{16})", out or "")
     phase("P2 strong boot+三件套",
           out is not None and "MDONE2" in out
-          and "kernel_ver: 6.18.39" in out
+          and "kernel_ver: 6.18.66" in out
           and "abi_ver: 1" in out
           and "config_hash: %s" % STRONG_HASH in out,
           "（实测 %s）" % (m.group(1) if m else "无"))

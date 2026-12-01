@@ -247,7 +247,7 @@ def main():
 
     phase("A5 三件套一致（bash 精确）", bash is not None
           and "config_hash: 6a36fe4a68743a2f" in bash
-          and "kernel_ver: 6.18.39" in bash
+          and "kernel_ver: 6.18.66" in bash
           and "abi_ver: 1" in bash
           and "OBDONE2" in bash)
 

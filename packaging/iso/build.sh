@@ -1,6 +1,6 @@
 #!/bin/bash
 # W17N: build ISO（sudo 于 L1）——版本号单点=build/VERSION
-# soft 出厂。内核沿用 #82（bzImage 7b35b41f…；softdog.ko 同树 9e50cb73…）
+# soft 出厂。内核 B6 6.18.66（bzImage cc6f9f4f…；softdog.ko 同树 0bb563a6…）
 set -e
 REPO=${AIK_REPO:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)}
 BUILD_HOME=${AIK_BUILD_HOME:-$HOME}
@@ -34,10 +34,10 @@ tmd5() { tar -xOf "$TAR" "$1" | md5sum | cut -d" " -f1; }
 
 echo "== kernel =="
 md5sum "$BZ"; file "$BZ" | head -1
-[ "$(md5sum "$BZ" | cut -d" " -f1)" = "7b35b41fb86f2c1c20e1fd57053e3d5e" ] \
-    || { echo "bzImage not #82 final"; exit 1; }
-[ "$(md5sum "$KO" | cut -d" " -f1)" = "9e50cb73434ab8ba363127682646fa63" ] \
-    || { echo "softdog.ko not same-tree #82 build"; exit 1; }
+[ "$(md5sum "$BZ" | cut -d" " -f1)" = "cc6f9f4fbddce5c300b7c7199cb334dc" ] \
+    || { echo "bzImage not B6 6.18.66 final"; exit 1; }
+[ "$(md5sum "$KO" | cut -d" " -f1)" = "0bb563a6a620dac265ebed7af575c1e6" ] \
+    || { echo "softdog.ko not same-tree 6.18.66 build"; exit 1; }
 grep -q "$VERSION" "$CFG" || { echo "grub cfg not at $VERSION"; exit 1; }
 [ -f "$INITRD" ] || { echo "initrd missing"; exit 1; }
 
@@ -82,7 +82,7 @@ for f in usr/local/bin/occ usr/local/bin/aikctl usr/local/bin/aik-compat \
          usr/local/sbin/aik-backup usr/local/sbin/aikernel-health.sh \
          etc/systemd/system/aikernel-api.service \
          root/.aikernel/model.toml \
-         usr/lib/modules/6.18.39/kernel/drivers/watchdog/softdog.ko; do
+         usr/lib/modules/6.18.66/kernel/drivers/watchdog/softdog.ko; do
     tar -tf "$TAR" | grep -q "$f" || { echo "missing in tar: $f"; exit 1; }
 done
 # P-60 预建三目录（tar 目录件）+ 系统层共享槽
@@ -126,9 +126,9 @@ tar -xOf "$TAR" ./usr/local/sbin/aistreamd | strings 2>/dev/null | \
     grep -q PARQUET_RETENTION_DAYS || {
     echo "P-32: aistreamd binary unaware of new conf key"; exit 1; }
 # P-33 断言：softdog 同树件
-[ "$(tmd5 ./usr/lib/modules/6.18.39/kernel/drivers/watchdog/softdog.ko)" = \
-   "9e50cb73434ab8ba363127682646fa63" ] || {
-    echo "P-33: softdog.ko in tar not same-tree #82"; exit 1; }
+[ "$(tmd5 ./usr/lib/modules/6.18.66/kernel/drivers/watchdog/softdog.ko)" = \
+   "0bb563a6a620dac265ebed7af575c1e6" ] || {
+    echo "P-33: softdog.ko in tar not same-tree 6.18.66"; exit 1; }
 # 17.9 新面断言（P-55/O-8/P-56/O-20）
 for f in usr/local/bin/aik-ime \
          usr/local/lib/aik-ime/libleveldb.so.1d \

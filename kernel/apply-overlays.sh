@@ -1,10 +1,10 @@
 #!/bin/sh
 # Apply and verify the AIKernel kernel overlay set on a clean Linux tree.
-# Usage: kernel/apply-overlays.sh /path/to/linux-6.18.39
+# Usage: kernel/apply-overlays.sh /path/to/linux-6.18.66
 set -eu
 
 here=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-target=${1:?usage: $0 /path/to/linux-6.18.39}
+target=${1:?usage: $0 /path/to/linux-6.18.66}
 manifest="$here/kernel/overlays/MANIFEST.sha256"
 
 [ -f "$manifest" ] || { echo "missing $manifest" >&2; exit 1; }

@@ -3,8 +3,8 @@
 """k10_patch_series.py — K10.3 补丁系列生成器（KERNEL-K10A-DESIGN 续）。
 
 用法: k10_patch_series.py [--base DIR] [--check-only]
-  --base   对照基线（默认 ~/linux-6.18.39 = alpha-11 出厂基线，非
-           vanilla；vanilla 上游系列=登记尾账，tarball 到位后 --base 换指）
+  --base   对照基线（默认 $AIK_BASE_TREE 或 ~/linux-6.18.66-vanilla；
+           必须是 vanilla 上游树，不能用含 AI 的构建树）
   产物: 仓库根 kernel/patches/<系列>/NNNN-<名>.patch + 每系列 cover-letter +
         SERIES.md 总目 + integrity 报告（overlay↔树逐字节一致核对）。
   --check-only: 只跑 integrity（不写 patches/，门禁用）。
@@ -49,7 +49,8 @@ def series_of(rel):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--base", default=os.path.expanduser("~/linux-6.18.39"))
+    ap.add_argument("--base", default=os.environ.get("AIK_BASE_TREE") or
+                    os.path.expanduser("~/linux-6.18.66-vanilla"))
     ap.add_argument("--check-only", action="store_true")
     args = ap.parse_args()
     base = args.base
@@ -114,8 +115,7 @@ def main():
     total = 0
     with open(os.path.join(OUT, "SERIES.md"), "w", encoding="utf-8") as top:
         top.write("# AIKernel K 轨补丁系列（K10.3 生成物）\n\n"
-                  "- 基线：`%s`（alpha-11 出厂基线，**非 vanilla**；\n"
-                  "  vanilla 上游系列=登记尾账，tarball 到位后 --base 换指再生）\n"
+                  "- 基线：`%s`（vanilla 上游树；构建树不可作 base）\n"
                   "- 源：kernel/overlays/（%d 文件；与基线同内容 %d 不入系）\n"
                   "- 再生：`python3 kernel/framework/scripts/k10_patch_series.py`\n"
                   "- integrity：overlay↔构建树逐字节一致（--check-only 门禁位）\n\n"

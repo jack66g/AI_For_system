@@ -1,7 +1,6 @@
 # AIKernel K 轨补丁系列（K10.3 生成物）
 
-- 基线：`linux-6.18.66-vanilla`（alpha-11 出厂基线，**非 vanilla**；
-  vanilla 上游系列=登记尾账，tarball 到位后 --base 换指再生）
+- 基线：`linux-6.18.66-vanilla`（vanilla 上游树；构建树不可作 base）
 - 源：kernel/overlays/（170 文件；与基线同内容 2 不入系）
 - 再生：`python3 kernel/framework/scripts/k10_patch_series.py`
 - integrity：overlay↔构建树逐字节一致（--check-only 门禁位）

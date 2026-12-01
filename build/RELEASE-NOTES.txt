@@ -1,1 +1,2 @@
 17.13.2: keep the full common AI system and preserve the desktop app catalog runtime. The desktop edition includes native, X11 and loopback Web desktops, with their installed-guest regression checks. The console edition keeps all common AI and system services.
+17.14.0: B6 kernel upgrade 6.18.39 (#82) -> 6.18.66 (27 stable releases, 15,017 upstream commits); AI overlay rebased with 157 automatic + 6 mechanical merges, no AI semantic rewrite; factory modules, vermagic and guards moved to 6.18.66.
