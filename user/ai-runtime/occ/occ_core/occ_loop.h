@@ -125,6 +125,9 @@ typedef struct occ_loop_opts {
 					 * 非 R 工具在 W2 判定之前硬拒（审计
 					 * DENY/readonly-entry）；写/执行面的
 					 * 确认通道是 B5 后半。缺省 0=旧行为 */
+	int confirm_writes;		/* B5 后半（桌面 confirm 模式）：透传
+					 * occ_tool_ctx.confirm_writes——W1 写面
+					 * 经人确认/会话放行；0=旧行为 */
 } occ_loop_opts;
 
 typedef struct occ_loop_result {

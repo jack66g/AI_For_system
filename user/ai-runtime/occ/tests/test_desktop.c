@@ -215,6 +215,7 @@ static void sse_tool_then_text(const char *tool, const char *args_json,
 
 static char tmpdir[256];
 static char g_dbp[320];
+static char g_audit_file[320];
 
 /* 只读计数（验证工具真的落库执行过；开新连接读同库） */
 static int db_count(const char *sql)
@@ -303,6 +304,571 @@ static int make_pending(const char *path)
 	return 0;
 }
 
+/* ---- B5 后半：confirm 模式帧协议台架（起真 ./occ 子进程） ----
+ *
+ * 单测面覆盖门语义（confirm_writes + 回调/stub）；帧面必须打真 occ
+ * 二进制（occ.c 不链进本单测），故本文件内置一个最小回环 SSE mock
+ * 与子进程驱动：P 帧输入 → C 帧 → A 帧 y/n/s/坏帧/超时/EOF。全程
+ * HOME/DB/POLICY 隔离，不触网（127.0.0.1 mock）、不碰用户资产。 */
+
+#include <errno.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <pthread.h>
+#include <signal.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
+#include <time.h>
+
+static int g_confirm_stub_calls;
+
+static int gate_confirm_yes(void *ud, const char *title, const char *detail)
+{
+	(void)ud;
+	(void)title;
+	(void)detail;
+	g_confirm_stub_calls++;
+	return 1;
+}
+
+static int gate_confirm_no(void *ud, const char *title, const char *detail)
+{
+	(void)ud;
+	(void)title;
+	(void)detail;
+	g_confirm_stub_calls++;
+	return 0;
+}
+
+/* TUI s 语义桩：ud=gate；入表成功=放行，不可放行=拒 */
+static int gate_confirm_s(void *ud, const char *title, const char *detail)
+{
+	occ_w2_gate *g = ud;
+
+	(void)title;
+	(void)detail;
+	g_confirm_stub_calls++;
+	return occ_w2_ses_allow_add_if_allowed(g) == 0;
+}
+
+struct mock_llm {
+	int listen_fd;
+	int port;
+	pthread_t thread;
+	char path[320];
+	volatile int stop;
+};
+
+static struct mock_llm g_mock = { .listen_fd = -1 };
+
+static long long now_ms(void)
+{
+	struct timespec ts;
+
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000L;
+}
+
+static int fd_write_all(int fd, const void *buf, size_t len)
+{
+	const char *p = buf;
+
+	while (len) {
+		ssize_t n = write(fd, p, len);
+
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n <= 0)
+			return -1;
+		p += n;
+		len -= (size_t)n;
+	}
+	return 0;
+}
+
+static int fd_read_full(int fd, void *buf, size_t len)
+{
+	unsigned char *p = buf;
+
+	while (len) {
+		ssize_t n = read(fd, p, len);
+
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n <= 0)
+			return -1;
+		p += n;
+		len -= (size_t)n;
+	}
+	return 0;
+}
+
+static void mock_reply(int fd, const char *body)
+{
+	char head[256];
+	int n = snprintf(head, sizeof(head),
+			 "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
+			 "Content-Length: %zu\r\nConnection: close\r\n\r\n",
+			 strlen(body));
+
+	fd_write_all(fd, head, (size_t)n);
+	fd_write_all(fd, body, strlen(body));
+}
+
+/* 请求体最后一条消息的 role 是否 tool（=模型已看到工具结果）。只看
+ * 最后出现的 "role" 键——历史里旧 tool_call_id 不得误判本轮。 */
+static int body_last_role_is_tool(const char *body)
+{
+	const char *p = body, *last = NULL;
+
+	while ((p = strstr(p, "\"role\"")) != NULL) {
+		last = p;
+		p += 6;
+	}
+	if (!last)
+		return 0;
+	last += 6;
+	while (*last == ' ' || *last == '\t' || *last == '\r' ||
+	       *last == '\n')
+		last++;
+	if (*last != ':')
+		return 0;
+	last++;
+	while (*last == ' ' || *last == '\t' || *last == '\r' ||
+	       *last == '\n')
+		last++;
+	return strncmp(last, "\"tool\"", 6) == 0;
+}
+
+static void *mock_loop(void *arg)
+{
+	struct mock_llm *m = arg;
+
+	while (!m->stop) {
+		int fd = accept(m->listen_fd, NULL, NULL);
+		char req[32768];
+		size_t used = 0, header = 0, need = 0;
+		char *end;
+
+		if (fd < 0) {
+			if (errno == EINTR)
+				continue;
+			break;
+		}
+		while (used < sizeof(req) - 1) {
+			ssize_t n = read(fd, req + used,
+					 sizeof(req) - 1 - used);
+
+			if (n < 0 && errno == EINTR)
+				continue;
+			if (n <= 0)
+				break;
+			used += (size_t)n;
+			req[used] = '\0';
+			end = strstr(req, "\r\n\r\n");
+			if (end) {
+				header = (size_t)(end - req) + 4;
+				break;
+			}
+		}
+		req[used] = '\0';
+		if (header) {
+			char *cl = strstr(req, "Content-Length:");
+
+			if (cl)
+				need = header +
+				       (size_t)strtoul(cl + 15, NULL, 10);
+			while (used < need && used < sizeof(req) - 1) {
+				ssize_t n = read(fd, req + used,
+						 sizeof(req) - 1 - used);
+
+				if (n <= 0)
+					break;
+				used += (size_t)n;
+			}
+			req[used] = '\0';
+		}
+		/* 工具结果回投（最后一条 role=tool）→ 收口文本；否则发
+		 * write toolCall（目标=g_mock.path，演练侧先设好）。 */
+		if (header && body_last_role_is_tool(req + header)) {
+			mock_reply(fd,
+				   "data: {\"choices\":[{\"delta\":{\"role\":"
+				   "\"assistant\",\"content\":"
+				   "\"CONFIRM-TURN-DONE\"}}]}\n\n"
+				   "data: {\"choices\":[{\"delta\":{},"
+				   "\"finish_reason\":\"stop\"}]}\n\n"
+				   "data: [DONE]\n\n");
+		} else if (header) {
+			char args[640], escaped[1400], body[2048];
+			size_t i, j = 0;
+
+			snprintf(args, sizeof(args),
+				 "{\"path\":\"%s\",\"content\":\"P/A-WRITE\"}",
+				 m->path);
+			for (i = 0; args[i] && j + 3 < sizeof(escaped); i++) {
+				if (args[i] == '"' || args[i] == '\\')
+					escaped[j++] = '\\';
+				escaped[j++] = args[i];
+			}
+			escaped[j] = '\0';
+			snprintf(body, sizeof(body),
+				 "data: {\"choices\":[{\"delta\":{\"role\":"
+				 "\"assistant\",\"tool_calls\":[{\"index\":0,"
+				 "\"id\":\"call_c1\",\"type\":\"function\","
+				 "\"function\":{\"name\":\"write\","
+				 "\"arguments\":\"%s\"}}]}}]}\n\n"
+				 "data: {\"choices\":[{\"delta\":{},"
+				 "\"finish_reason\":\"tool_calls\"}]}\n\n"
+				 "data: [DONE]\n\n", escaped);
+			mock_reply(fd, body);
+		}
+		close(fd);
+	}
+	return NULL;
+}
+
+static int mock_start(const char *path)
+{
+	struct sockaddr_in addr;
+	socklen_t len = sizeof(addr);
+
+	snprintf(g_mock.path, sizeof(g_mock.path), "%s", path);
+	g_mock.listen_fd = socket(AF_INET, SOCK_STREAM, 0);
+	if (g_mock.listen_fd < 0)
+		return -1;
+	memset(&addr, 0, sizeof(addr));
+	addr.sin_family = AF_INET;
+	addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	addr.sin_port = 0;
+	if (bind(g_mock.listen_fd, (struct sockaddr *)&addr, sizeof(addr)) ||
+	    listen(g_mock.listen_fd, 16) ||
+	    getsockname(g_mock.listen_fd, (struct sockaddr *)&addr, &len)) {
+		close(g_mock.listen_fd);
+		g_mock.listen_fd = -1;
+		return -1;
+	}
+	g_mock.port = ntohs(addr.sin_port);
+	if (pthread_create(&g_mock.thread, NULL, mock_loop, &g_mock)) {
+		close(g_mock.listen_fd);
+		g_mock.listen_fd = -1;
+		return -1;
+	}
+	return 0;
+}
+
+static void mock_stop(void)
+{
+	struct sockaddr_in addr;
+
+	if (g_mock.listen_fd < 0)
+		return;
+	g_mock.stop = 1;
+	memset(&addr, 0, sizeof(addr));
+	addr.sin_family = AF_INET;
+	addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	addr.sin_port = htons((uint16_t)g_mock.port);
+	{
+		int fd = socket(AF_INET, SOCK_STREAM, 0);
+
+		if (fd >= 0) {
+			(void)connect(fd, (struct sockaddr *)&addr,
+				      sizeof(addr));
+			close(fd);
+		}
+	}
+	pthread_join(g_mock.thread, NULL);
+	close(g_mock.listen_fd);
+	g_mock.listen_fd = -1;
+}
+
+struct turn_child {
+	pid_t pid;
+	int in_fd;
+	int out_fd;
+};
+
+static int occ_binary_path(char *out, size_t cap)
+{
+	char exe[512];
+	ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
+	char *slash;
+
+	if (n <= 0 || (size_t)n >= sizeof(exe))
+		return -1;
+	exe[n] = '\0';
+	slash = strrchr(exe, '/');
+	if (!slash)
+		return -1;
+	*slash = '\0';			/* …/occ/tests */
+	slash = strrchr(exe, '/');
+	if (!slash)
+		return -1;
+	*slash = '\0';			/* …/occ */
+	if (strlen(exe) + 5 > cap)
+		return -1;
+	memcpy(out, exe, strlen(exe));
+	memcpy(out + strlen(exe), "/occ", 4);
+	out[strlen(exe) + 4] = '\0';
+	return access(out, X_OK);
+}
+
+static int send_frame(int fd, char opcode, const char *payload, size_t len)
+{
+	unsigned char header[3] = { (unsigned char)opcode,
+				    (unsigned char)(len >> 8),
+				    (unsigned char)len };
+
+	return fd_write_all(fd, header, sizeof(header)) ||
+	       fd_write_all(fd, payload, len) ? -1 : 0;
+}
+
+static int turn_start(struct turn_child *t, const char *db, const char *sid,
+		      const char *ident, const char *prompt, int confirm,
+		      const char *ses_allow, const char *timeout_ms,
+		      const char *policy)
+{
+	int to_child[2], from_child[2];
+	char exe[512];
+
+	memset(t, 0, sizeof(*t));
+	t->in_fd = t->out_fd = -1;
+	if (occ_binary_path(exe, sizeof(exe)) || pipe(to_child) ||
+	    pipe(from_child))
+		return -1;
+	t->pid = fork();
+	if (t->pid < 0)
+		return -1;
+	if (t->pid == 0) {
+		int nullfd = open("/dev/null", O_WRONLY);
+
+		dup2(to_child[0], STDIN_FILENO);
+		dup2(from_child[1], STDOUT_FILENO);
+		if (nullfd >= 0)
+			dup2(nullfd, STDERR_FILENO);
+		close(to_child[0]);
+		close(to_child[1]);
+		close(from_child[0]);
+		close(from_child[1]);
+		if (confirm) {
+			setenv("OCC_DESKTOP_CONFIRM", "1", 1);
+			if (ses_allow)
+				setenv("OCC_DESKTOP_SES_ALLOW", ses_allow, 1);
+			else
+				unsetenv("OCC_DESKTOP_SES_ALLOW");
+		} else {
+			unsetenv("OCC_DESKTOP_CONFIRM");
+			unsetenv("OCC_DESKTOP_SES_ALLOW");
+		}
+		if (timeout_ms)
+			setenv("OCC_DESKTOP_CONFIRM_TIMEOUT_MS", timeout_ms,
+			       1);
+		else
+			unsetenv("OCC_DESKTOP_CONFIRM_TIMEOUT_MS");
+		if (policy)
+			setenv("AIKERNEL_POLICY", policy, 1);
+		else
+			unsetenv("AIKERNEL_POLICY");
+		execl(exe, exe, "--desktop-chat", db, sid, ident,
+		      (char *)NULL);
+		_exit(127);
+	}
+	close(to_child[0]);
+	close(from_child[1]);
+	t->in_fd = to_child[1];
+	t->out_fd = from_child[0];
+	if (confirm)
+		return send_frame(t->in_fd, 'P', prompt, strlen(prompt));
+	if (fd_write_all(t->in_fd, prompt, strlen(prompt)))
+		return -1;
+	close(t->in_fd);		/* plain：读到 EOF */
+	t->in_fd = -1;
+	return 0;
+}
+
+/* 0=ok，1=超时，2=EOF/错 */
+static int turn_read_frame(struct turn_child *t, int timeout_ms, char *op,
+			   char *payload, size_t cap, size_t *len)
+{
+	struct pollfd pfd = { .fd = t->out_fd, .events = POLLIN };
+	unsigned char header[3];
+	int rc;
+
+	if (timeout_ms < 0)
+		timeout_ms = 0;
+	rc = poll(&pfd, 1, timeout_ms);
+	if (rc == 0)
+		return 1;
+	if (rc < 0)
+		return 2;
+	if (fd_read_full(t->out_fd, header, sizeof(header)))
+		return 2;
+	*len = ((size_t)header[1] << 8) | header[2];
+	if (*len > cap)
+		return 2;
+	if (fd_read_full(t->out_fd, payload, *len))
+		return 2;
+	*op = (char)header[0];
+	return 0;
+}
+
+/* 读到 C 帧（*got_c=1）或 EOF/超时（*got_c=0）；T 文本累积。 */
+static void turn_read_until(struct turn_child *t, int timeout_ms,
+			    char *text, size_t tcap, size_t *tlen,
+			    char *cframe, size_t ccap, int *got_c)
+{
+	long long deadline = now_ms() + timeout_ms;
+	char payload[2048], op;
+	size_t len;
+
+	*got_c = 0;
+	if (cframe && ccap)
+		cframe[0] = '\0';
+	for (;;) {
+		long long remain = deadline - now_ms();
+		int rc;
+
+		if (remain <= 0)
+			return;
+		rc = turn_read_frame(t, (int)remain, &op, payload,
+				     sizeof(payload), &len);
+		if (rc)
+			return;
+		if (op == 'T') {
+			if (*tlen + len < tcap) {
+				memcpy(text + *tlen, payload, len);
+				*tlen += len;
+				text[*tlen] = '\0';
+			}
+		} else if (op == 'C') {
+			if (cframe && len < ccap) {
+				memcpy(cframe, payload, len);
+				cframe[len] = '\0';
+			}
+			*got_c = 1;
+			return;
+		}
+	}
+}
+
+static void turn_drain(struct turn_child *t, int timeout_ms,
+		       char *text, size_t tcap, size_t *tlen)
+{
+	long long deadline = now_ms() + timeout_ms;
+	char payload[2048], op;
+	size_t len;
+
+	for (;;) {
+		long long remain = deadline - now_ms();
+
+		if (remain <= 0)
+			return;
+		if (turn_read_frame(t, (int)remain, &op, payload,
+				    sizeof(payload), &len))
+			return;
+		if (op == 'T' && *tlen + len < tcap) {
+			memcpy(text + *tlen, payload, len);
+			*tlen += len;
+			text[*tlen] = '\0';
+		}
+	}
+}
+
+static int turn_finish(struct turn_child *t, int *child_rc)
+{
+	int st = 0, waited = 0;
+
+	if (t->in_fd >= 0) {
+		close(t->in_fd);
+		t->in_fd = -1;
+	}
+	if (t->out_fd >= 0) {
+		close(t->out_fd);
+		t->out_fd = -1;
+	}
+	while (waitpid(t->pid, &st, WNOHANG) == 0) {
+		struct timespec nap = { .tv_sec = 0, .tv_nsec = 20000000L };
+
+		if (waited >= 10000) {
+			kill(t->pid, SIGKILL);
+			waitpid(t->pid, &st, 0);
+			break;
+		}
+		nanosleep(&nap, NULL);
+		waited += 20;
+	}
+	*child_rc = WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+	return 0;
+}
+
+static void turn_abort(struct turn_child *t)
+{
+	if (t->in_fd >= 0)
+		close(t->in_fd);
+	if (t->out_fd >= 0)
+		close(t->out_fd);
+	t->in_fd = t->out_fd = -1;
+	if (t->pid > 0) {
+		kill(t->pid, SIGKILL);
+		waitpid(t->pid, NULL, 0);
+	}
+	t->pid = 0;
+}
+
+enum { ANSWER_SEND, ANSWER_SILENT, ANSWER_EOF };
+
+/* 一轮 confirm 模式对话（真 occ 子进程）：发 P，等 C，按 mode 应答，
+ * 收尾。返回 0=完整跑完；-1=台架失败（已 kill 子进程）。 */
+static int confirm_turn(const char *db, const char *sid, const char *ident,
+			const char *prompt, const char *answer, int answer_mode,
+			const char *ses_allow, const char *timeout_ms,
+			const char *policy, char *text, size_t tcap,
+			char *cframe, size_t ccap, int *got_c, int *child_rc,
+			long long *elapsed_ms)
+{
+	struct turn_child t;
+	size_t tlen = 0;
+	long long t0 = now_ms();
+	int rc;
+
+	text[0] = '\0';
+	if (turn_start(&t, db, sid, ident, prompt, 1, ses_allow, timeout_ms,
+		       policy)) {
+		turn_abort(&t);
+		return -1;
+	}
+	turn_read_until(&t, 20000, text, tcap, &tlen, cframe, ccap, got_c);
+	if (*got_c && answer_mode == ANSWER_SEND) {
+		if (send_frame(t.in_fd, 'A', answer, strlen(answer))) {
+			turn_abort(&t);
+			return -1;
+		}
+	} else if (*got_c && answer_mode == ANSWER_EOF) {
+		close(t.in_fd);
+		t.in_fd = -1;
+	}
+	turn_drain(&t, 30000, text, tcap, &tlen);
+	rc = turn_finish(&t, child_rc);
+	*elapsed_ms = now_ms() - t0;
+	return rc;
+}
+
+static int audit_file_count(const char *needle)
+{
+	FILE *f = fopen(g_audit_file, "rb");
+	char line[2048];
+	int count = 0;
+
+	if (!f)
+		return 0;
+	while (fgets(line, sizeof(line), f))
+		if (strstr(line, needle))
+			count++;
+	fclose(f);
+	return count;
+}
+
+
 int main(int argc, char **argv)
 {
 	char err[512] = "";
@@ -324,6 +890,14 @@ int main(int argc, char **argv)
 		 (int)getpid());
 	mkdir(tmpdir, 0700);
 	setenv("HOME", tmpdir, 1);
+	snprintf(g_audit_file, sizeof(g_audit_file), "%s/.aikernel/audit.log",
+		 tmpdir);
+	{
+		char kdir[320];
+
+		snprintf(kdir, sizeof(kdir), "%s/.aikernel", tmpdir);
+		mkdir(kdir, 0700);
+	}
 	snprintf(sessions, sizeof(sessions), "%s/sessions", tmpdir);
 	snprintf(snaps, sizeof(snaps), "%s/snaps", tmpdir);
 	snprintf(traces, sizeof(traces), "%s/trace", tmpdir);
@@ -676,6 +1250,410 @@ int main(int argc, char **argv)
 		unsetenv("OCC_READ_TOOLS");
 		unsetenv("OCC_RECALL_TOOL");
 		unsetenv("OCC_NETCFG_TOOLS");
+	}
+
+	/* ---- 面9（B5 后半）：confirm_writes=1 的 W1 确认门 ----
+	 * y→文件落盘、审计恰一行 CONFIRM=yes/desktop；n→不落盘、
+	 * CONFIRM=no/desktop-refused；无回调→CONFIRM=unattended/none；
+	 * s→入会话表，第二次同键免问 ALLOW/session。W1 门不放
+	 * w2_confirmed 是代码结构保证（W1 分支不写该位）；可观察面=
+	 * W1 放行/拒绝与审计，域外写仍归 W2 门（面4/5）。 */
+	{
+		char target[320], args[512];
+
+		/* y */
+		snprintf(target, sizeof(target), "%s/w1-yes-probe.txt", tmpdir);
+		snprintf(args, sizeof(args),
+			 "{\"path\":\"%s\",\"content\":\"W1-YES\"}", target);
+		unlink(target);
+		sse_tool_then_text("write", args, "W1-YES-DONE");
+		memset(&gate, 0, sizeof(gate));
+		gate.tier = OCC_W2_TIER_RESTRICTED;
+		gate.confirm = gate_confirm_yes;
+		gate.confirm_source = "desktop";
+		g_confirm_stub_calls = 0;
+		audit_reset();
+		opts_base(&opts, &gate, "写文件");
+		opts.confirm_writes = 1;
+		memset(&res, 0, sizeof(res));
+		rc = occ_loop_run(db, &p, NULL, &opts, &res, err, sizeof(err));
+		OK(rc == OCC_LOOP_OK, "desk9-w1-yes-rc-ok");
+		OK(access(target, F_OK) == 0, "desk9-w1-yes-file");
+		OK(g_confirm_stub_calls == 1, "desk9-w1-yes-confirm-called");
+		OK(g_audit_n == 1, "desk9-w1-yes-audit-one");
+		OK(audit_has("tool=write") && audit_has("result=CONFIRM=yes") &&
+		   audit_has("confirm=desktop"), "desk9-w1-yes-audit");
+		OK(strcmp(gate.last_key, "write") == 0, "desk9-w1-key");
+		OK(!strcmp(gate.last_tool, "write") &&
+		   !strcmp(gate.last_risk, "W1"), "desk9-w1-last-fields");
+		OK(strstr(gate.last_digest, "path=") != NULL, "desk9-w1-digest");
+		fclose(opts.stream_out);
+		occ_loop_result_free(&res);
+
+		/* n */
+		snprintf(target, sizeof(target), "%s/w1-no-probe.txt", tmpdir);
+		snprintf(args, sizeof(args),
+			 "{\"path\":\"%s\",\"content\":\"W1-NO\"}", target);
+		unlink(target);
+		sse_tool_then_text("write", args, "W1-NO-DONE");
+		gate.confirm = gate_confirm_no;
+		g_confirm_stub_calls = 0;
+		audit_reset();
+		opts_base(&opts, &gate, "写文件");
+		opts.confirm_writes = 1;
+		memset(&res, 0, sizeof(res));
+		rc = occ_loop_run(db, &p, NULL, &opts, &res, err, sizeof(err));
+		OK(rc == OCC_LOOP_OK, "desk9-w1-no-rc-ok");
+		OK(access(target, F_OK) != 0, "desk9-w1-no-file");
+		OK(g_confirm_stub_calls == 1, "desk9-w1-no-confirm-called");
+		OK(strstr(g_req_dump, "ERROR: W1") != NULL,
+		   "desk9-w1-no-error-fed-back");
+		OK(g_audit_n == 1 && audit_has("result=CONFIRM=no") &&
+		   audit_has("confirm=desktop-refused"), "desk9-w1-no-audit");
+		fclose(opts.stream_out);
+		occ_loop_result_free(&res);
+
+		/* 无确认面 → unattended/none */
+		snprintf(target, sizeof(target), "%s/w1-unatt-probe.txt", tmpdir);
+		snprintf(args, sizeof(args),
+			 "{\"path\":\"%s\",\"content\":\"W1-UNATT\"}", target);
+		unlink(target);
+		sse_tool_then_text("write", args, "W1-UNATT-DONE");
+		gate.confirm = NULL;
+		gate.confirm_source = NULL;
+		audit_reset();
+		opts_base(&opts, &gate, "写文件");
+		opts.confirm_writes = 1;
+		memset(&res, 0, sizeof(res));
+		rc = occ_loop_run(db, &p, NULL, &opts, &res, err, sizeof(err));
+		OK(access(target, F_OK) != 0, "desk9-w1-unatt-no-file");
+		OK(g_audit_n == 1 &&
+		   audit_has("result=CONFIRM=unattended") &&
+		   audit_has("confirm=none"), "desk9-w1-unatt-audit");
+		fclose(opts.stream_out);
+		occ_loop_result_free(&res);
+
+		/* s：首次入表放行；第二次同键免问 ALLOW/session */
+		snprintf(target, sizeof(target), "%s/w1-s1-probe.txt", tmpdir);
+		snprintf(args, sizeof(args),
+			 "{\"path\":\"%s\",\"content\":\"W1-S1\"}", target);
+		unlink(target);
+		sse_tool_then_text("write", args, "W1-S1-DONE");
+		gate.confirm = gate_confirm_s;
+		gate.ud = &gate;
+		gate.confirm_source = "desktop";
+		g_confirm_stub_calls = 0;
+		audit_reset();
+		opts_base(&opts, &gate, "写文件");
+		opts.confirm_writes = 1;
+		memset(&res, 0, sizeof(res));
+		rc = occ_loop_run(db, &p, NULL, &opts, &res, err, sizeof(err));
+		OK(rc == OCC_LOOP_OK && access(target, F_OK) == 0,
+		   "desk9-w1-s-pass");
+		OK(gate.ses_allow_n == 1 && !strcmp(gate.last_key, "write"),
+		   "desk9-w1-s-table");
+		OK(g_audit_n == 1 && audit_has("result=CONFIRM=yes") &&
+		   audit_has("confirm=desktop"), "desk9-w1-s-audit");
+		fclose(opts.stream_out);
+		occ_loop_result_free(&res);
+
+		snprintf(target, sizeof(target), "%s/w1-s2-probe.txt", tmpdir);
+		snprintf(args, sizeof(args),
+			 "{\"path\":\"%s\",\"content\":\"W1-S2\"}", target);
+		unlink(target);
+		sse_tool_then_text("write", args, "W1-S2-DONE");
+		gate.confirm = gate_confirm_yes;	/* 不应被调 */
+		g_confirm_stub_calls = 0;
+		audit_reset();
+		opts_base(&opts, &gate, "写文件");
+		opts.confirm_writes = 1;
+		memset(&res, 0, sizeof(res));
+		rc = occ_loop_run(db, &p, NULL, &opts, &res, err, sizeof(err));
+		OK(rc == OCC_LOOP_OK && access(target, F_OK) == 0,
+		   "desk9-w1-s2-pass");
+		OK(g_confirm_stub_calls == 0, "desk9-w1-s2-no-ask");
+		OK(gate.ses_allow_hits == 1, "desk9-w1-s2-hit");
+		OK(g_audit_n == 1 && audit_has("result=ALLOW") &&
+		   audit_has("confirm=session"), "desk9-w1-s2-audit");
+		fclose(opts.stream_out);
+		occ_loop_result_free(&res);
+
+		/* 门关（confirm_writes=0）：同 W1 调用不弹确认（旧行为） */
+		snprintf(target, sizeof(target), "%s/w1-off-probe.txt", tmpdir);
+		snprintf(args, sizeof(args),
+			 "{\"path\":\"%s\",\"content\":\"W1-OFF\"}", target);
+		unlink(target);
+		sse_tool_then_text("write", args, "W1-OFF-DONE");
+		memset(&gate, 0, sizeof(gate));
+		gate.tier = OCC_W2_TIER_RESTRICTED;
+		gate.confirm = gate_confirm_yes;
+		g_confirm_stub_calls = 0;
+		audit_reset();
+		opts_base(&opts, &gate, "写文件");
+		memset(&res, 0, sizeof(res));
+		rc = occ_loop_run(db, &p, NULL, &opts, &res, err, sizeof(err));
+		OK(rc == OCC_LOOP_OK && access(target, F_OK) == 0,
+		   "desk9-w1-off-pass");
+		OK(g_confirm_stub_calls == 0, "desk9-w1-off-no-confirm");
+		fclose(opts.stream_out);
+		occ_loop_result_free(&res);
+	}
+
+	/* ---- 面10+（B5 后半）：confirm 模式帧协议（真 occ 子进程） ----
+	 * P/A/C 帧、y/n/s、超时（1500ms）、EOF、坏帧、id 不符、
+	 * OCC_DESKTOP_SES_ALLOW 预载（命中/非法项忽略）、plain 零变化。 */
+	{
+		char sid[64], ident[64], policy[320];
+		char model_toml[320], mt[1024], textbuf[8192], cframe[2048];
+		struct stat st;
+		occ_session_row srow;
+		int got_c = 0, child_rc = -1;
+		long long elapsed = 0;
+
+		snprintf(g_mock.path, sizeof(g_mock.path),
+			 "%s/confirm-probe.txt", tmpdir);
+		OK(mock_start(g_mock.path) == 0 && g_mock.listen_fd >= 0,
+		   "desk10-mock-up");
+		snprintf(model_toml, sizeof(model_toml),
+			 "%s/.aikernel/model.toml", tmpdir);
+		snprintf(mt, sizeof(mt),
+			 "[models.cloud]\nprovider_type = \"openai_compatible\"\n"
+			 "model_name = \"mock-desktop\"\n"
+			 "base_url = \"http://127.0.0.1:%d/v1\"\n"
+			 "api_key = \"mock-key-not-real\"\n", g_mock.port);
+		write_file(model_toml, mt);
+		snprintf(policy, sizeof(policy), "%s/policy-restricted.conf",
+			 tmpdir);
+		write_file(policy, "[default]\nmode = restricted\n");
+		OK(occ_session_create(db, "confirm-frames", &srow, err,
+				      sizeof(err)) == 0, "desk10-session");
+		snprintf(sid, sizeof(sid), "%s", srow.id);
+		snprintf(ident, sizeof(ident), "%jx:%jx", (uintmax_t)0,
+			 (uintmax_t)0);
+		if (!stat(g_dbp, &st))
+			snprintf(ident, sizeof(ident), "%jx:%jx",
+				 (uintmax_t)st.st_dev, (uintmax_t)st.st_ino);
+		if (g_mock.listen_fd < 0) {
+			OK(0, "desk10-mock-unavailable");
+		} else {
+			/* y：C 帧 7 段 + 文件落盘 + CONFIRM=yes/desktop */
+			snprintf(g_mock.path, sizeof(g_mock.path),
+				 "%s/confirm-y.txt", tmpdir);
+			unlink(g_mock.path);
+			unlink(g_audit_file);
+			rc = confirm_turn(g_dbp, sid, ident, "write confirm y",
+					  "1 y", ANSWER_SEND, NULL, NULL,
+					  policy, textbuf, sizeof(textbuf),
+					  cframe, sizeof(cframe), &got_c,
+					  &child_rc, &elapsed);
+			OK(rc == 0 && got_c == 1, "desk10-y-c-frame");
+			OK(child_rc == 0, "desk10-y-rc0");
+			OK(access(g_mock.path, F_OK) == 0, "desk10-y-file");
+			OK(audit_file_count("tool=write") == 1 &&
+			   audit_file_count("result=CONFIRM=yes") == 1 &&
+			   audit_file_count("confirm=desktop") == 1,
+			   "desk10-y-audit");
+			OK(strstr(textbuf, "CONFIRM-TURN-DONE") != NULL,
+			   "desk10-y-text");
+			{
+				char *fields[7];
+				int nf = 0;
+				char *q = cframe;
+
+				while (nf < 7 && q) {
+					fields[nf++] = q;
+					q = strchr(q, '\t');
+					if (q)
+						*q++ = '\0';
+				}
+				OK(nf == 7, "desk10-y-7-fields");
+				if (nf == 7) {
+					OK(!strcmp(fields[0], "1"),
+					   "desk10-y-id");
+					OK(!strcmp(fields[1], "write"),
+					   "desk10-y-tool");
+					OK(!strcmp(fields[2], "W1"),
+					   "desk10-y-risk");
+					OK(!strcmp(fields[3], "1"),
+					   "desk10-y-ses-allow");
+					OK(!strcmp(fields[4], "write"),
+					   "desk10-y-key");
+					OK(strstr(fields[6], "path=") != NULL,
+					   "desk10-y-digest");
+				}
+			}
+
+			/* n：不落盘 + desktop-refused */
+			snprintf(g_mock.path, sizeof(g_mock.path),
+				 "%s/confirm-n.txt", tmpdir);
+			unlink(g_mock.path);
+			unlink(g_audit_file);
+			rc = confirm_turn(g_dbp, sid, ident, "write confirm n",
+					  "1 n", ANSWER_SEND, NULL, NULL,
+					  policy, textbuf, sizeof(textbuf),
+					  cframe, sizeof(cframe), &got_c,
+					  &child_rc, &elapsed);
+			OK(rc == 0 && got_c == 1 && child_rc == 0,
+			   "desk10-n-run");
+			OK(access(g_mock.path, F_OK) != 0, "desk10-n-no-file");
+			OK(audit_file_count("result=CONFIRM=no") == 1 &&
+			   audit_file_count("confirm=desktop-refused") == 1,
+			   "desk10-n-audit");
+
+			/* s：本轮放行；下一进程 OCC_DESKTOP_SES_ALLOW 预载
+			 * 同键 → 不再出 C 帧，审计 ALLOW/session */
+			snprintf(g_mock.path, sizeof(g_mock.path),
+				 "%s/confirm-s.txt", tmpdir);
+			unlink(g_mock.path);
+			unlink(g_audit_file);
+			rc = confirm_turn(g_dbp, sid, ident, "write confirm s",
+					  "1 s", ANSWER_SEND, NULL, NULL,
+					  policy, textbuf, sizeof(textbuf),
+					  cframe, sizeof(cframe), &got_c,
+					  &child_rc, &elapsed);
+			OK(rc == 0 && got_c == 1 && child_rc == 0,
+			   "desk10-s-run");
+			OK(access(g_mock.path, F_OK) == 0, "desk10-s-file");
+			OK(audit_file_count("result=CONFIRM=yes") == 1 &&
+			   audit_file_count("confirm=desktop") == 1,
+			   "desk10-s-audit");
+			snprintf(g_mock.path, sizeof(g_mock.path),
+				 "%s/confirm-s2.txt", tmpdir);
+			unlink(g_mock.path);
+			unlink(g_audit_file);
+			rc = confirm_turn(g_dbp, sid, ident, "write confirm s2",
+					  NULL, ANSWER_SILENT, "write", NULL,
+					  policy, textbuf, sizeof(textbuf),
+					  cframe, sizeof(cframe), &got_c,
+					  &child_rc, &elapsed);
+			OK(rc == 0 && got_c == 0 && child_rc == 0,
+			   "desk10-preload-no-c");
+			OK(access(g_mock.path, F_OK) == 0,
+			   "desk10-preload-file");
+			OK(audit_file_count("result=ALLOW") == 1 &&
+			   audit_file_count("confirm=session") == 1,
+			   "desk10-preload-audit");
+
+			/* 预载非法项忽略：只有非法键 → 仍要确认 */
+			snprintf(g_mock.path, sizeof(g_mock.path),
+				 "%s/confirm-badkey.txt", tmpdir);
+			unlink(g_mock.path);
+			unlink(g_audit_file);
+			rc = confirm_turn(g_dbp, sid, ident, "write confirm bad",
+					  "1 n", ANSWER_SEND,
+					  "bad!key,../x,bad key,, ", NULL,
+					  policy, textbuf, sizeof(textbuf),
+					  cframe, sizeof(cframe), &got_c,
+					  &child_rc, &elapsed);
+			OK(rc == 0 && got_c == 1, "desk10-badkey-still-asks");
+			OK(access(g_mock.path, F_OK) != 0,
+			   "desk10-badkey-no-file");
+
+			/* 超时：1500ms 未应答 → 拒（CONFIRM=no） */
+			snprintf(g_mock.path, sizeof(g_mock.path),
+				 "%s/confirm-timeout.txt", tmpdir);
+			unlink(g_mock.path);
+			unlink(g_audit_file);
+			rc = confirm_turn(g_dbp, sid, ident, "write timeout",
+					  NULL, ANSWER_SILENT, NULL, "1500",
+					  policy, textbuf, sizeof(textbuf),
+					  cframe, sizeof(cframe), &got_c,
+					  &child_rc, &elapsed);
+			OK(rc == 0 && got_c == 1 && child_rc == 0,
+			   "desk10-timeout-run");
+			OK(elapsed >= 1400 && elapsed < 15000,
+			   "desk10-timeout-window");
+			OK(access(g_mock.path, F_OK) != 0,
+			   "desk10-timeout-no-file");
+			OK(audit_file_count("result=CONFIRM=no") == 1 &&
+			   audit_file_count("confirm=desktop-refused") == 1,
+			   "desk10-timeout-audit");
+
+			/* EOF（关 stdin）= 拒 */
+			snprintf(g_mock.path, sizeof(g_mock.path),
+				 "%s/confirm-eof.txt", tmpdir);
+			unlink(g_mock.path);
+			unlink(g_audit_file);
+			rc = confirm_turn(g_dbp, sid, ident, "write eof", NULL,
+					  ANSWER_EOF, NULL, NULL, policy,
+					  textbuf, sizeof(textbuf), cframe,
+					  sizeof(cframe), &got_c, &child_rc,
+					  &elapsed);
+			OK(rc == 0 && got_c == 1 && child_rc == 0,
+			   "desk10-eof-run");
+			OK(access(g_mock.path, F_OK) != 0, "desk10-eof-no-file");
+			OK(audit_file_count("result=CONFIRM=no") == 1,
+			   "desk10-eof-audit");
+
+			/* 坏 payload（答案非 y/n/s）= 拒 */
+			snprintf(g_mock.path, sizeof(g_mock.path),
+				 "%s/confirm-bad.txt", tmpdir);
+			unlink(g_mock.path);
+			unlink(g_audit_file);
+			rc = confirm_turn(g_dbp, sid, ident, "write bad", "1 x",
+					  ANSWER_SEND, NULL, NULL, policy,
+					  textbuf, sizeof(textbuf), cframe,
+					  sizeof(cframe), &got_c, &child_rc,
+					  &elapsed);
+			OK(rc == 0 && got_c == 1 && child_rc == 0,
+			   "desk10-bad-run");
+			OK(access(g_mock.path, F_OK) != 0, "desk10-bad-no-file");
+			OK(audit_file_count("result=CONFIRM=no") == 1,
+			   "desk10-bad-audit");
+
+			/* id 不符 = 拒 */
+			snprintf(g_mock.path, sizeof(g_mock.path),
+				 "%s/confirm-id.txt", tmpdir);
+			unlink(g_mock.path);
+			unlink(g_audit_file);
+			rc = confirm_turn(g_dbp, sid, ident, "write id", "99 y",
+					  ANSWER_SEND, NULL, NULL, policy,
+					  textbuf, sizeof(textbuf), cframe,
+					  sizeof(cframe), &got_c, &child_rc,
+					  &elapsed);
+			OK(rc == 0 && got_c == 1 && child_rc == 0,
+			   "desk10-id-run");
+			OK(access(g_mock.path, F_OK) != 0, "desk10-id-no-file");
+			OK(audit_file_count("result=CONFIRM=no") == 1,
+			   "desk10-id-audit");
+
+			/* plain（不设 OCC_DESKTOP_CONFIRM）零变化：
+			 * 无 C 帧、write 被 read_only 拒、审计
+			 * DENY/readonly-entry */
+			{
+				struct turn_child t;
+				char tbuf[8192];
+				size_t tlen = 0;
+				int plain_c = 0;
+
+				snprintf(g_mock.path, sizeof(g_mock.path),
+					 "%s/confirm-plain.txt", tmpdir);
+				unlink(g_mock.path);
+				unlink(g_audit_file);
+				if (turn_start(&t, g_dbp, sid, ident,
+					       "plain write", 0, NULL, NULL,
+					       policy) == 0) {
+					turn_read_until(&t, 20000, tbuf,
+							sizeof(tbuf), &tlen,
+							NULL, 0, &plain_c);
+					turn_drain(&t, 30000, tbuf,
+						   sizeof(tbuf), &tlen);
+					turn_finish(&t, &child_rc);
+					OK(!plain_c && child_rc == 0,
+					   "desk10-plain-run");
+					OK(access(g_mock.path, F_OK) != 0,
+					   "desk10-plain-no-file");
+					OK(audit_file_count(
+						   "confirm=readonly-entry") ==
+					   1, "desk10-plain-readonly");
+					OK(strstr(tbuf, "CONFIRM-TURN-DONE") !=
+					   NULL, "desk10-plain-text");
+				} else {
+					OK(0, "desk10-plain-start");
+				}
+			}
+			mock_stop();
+		}
 	}
 
 	occ_db_close(db);

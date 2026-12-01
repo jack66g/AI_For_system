@@ -205,6 +205,23 @@ static void run_tool(const char *tool, const char *args, occ_w2_gate *g,
 	occ_tool_exec(&c, tool, "call_w2", args, r);
 }
 
+/* B5 后半：同上 + confirm_writes（W1 确认门） */
+static void run_tool_ext(const char *tool, const char *args, occ_w2_gate *g,
+			 int confirm_writes, occ_tool_result *r)
+{
+	occ_tool_ctx c;
+
+	memset(&c, 0, sizeof(c));
+	c.workdir = "/tmp";
+	c.session_id = "ses_test_w2";
+	c.trace_dir = "/tmp/uxo_w2_trace";
+	c.snaproot = "/tmp/uxo_w2_snap";
+	c.w2 = g;
+	c.confirm_writes = confirm_writes;
+	memset(r, 0, sizeof(*r));
+	occ_tool_exec(&c, tool, "call_w2", args, r);
+}
+
 /* 矩阵：want_pass=1 → 断言过闸（无 W2 拒文）；0 → 断言被 W2 拒 */
 static void matrix_case(const char *tag, const char *tool, const char *args,
 			occ_w2_gate *g, int want_pass)
@@ -937,6 +954,155 @@ int main(void)
 		occ_tool_result_free(&r);
 		audit_case("aud_path_sanitized", "rm", "path=/etc/h osts",
 			   "CONFIRM=no", "tui-refused");
+
+		/* 11) B5 后半：confirm_source="desktop"（W2 路径审计来源
+		 * 参数化；TUI 缺省 NULL→tui 的既有行已由上面覆盖） */
+		memset(&ag, 0, sizeof(ag));
+		ag.tier = OCC_W2_TIER_PRIVILEGED;
+		ag.confirm = stub_yes;
+		ag.confirm_source = "desktop";
+		g_audit_n = 0;
+		run_tool("write", W_ARGS("/var/tmp/uxo_w2_aud_desk_yes.txt"),
+			 &ag, &r);
+		CK(r.text && strstr(r.text, "ERROR: W2") == NULL,
+		   "aud_desktop_w2_yes_verdict");
+		occ_tool_result_free(&r);
+		audit_case("aud_desktop_w2_yes_row", "write",
+			   "path=/var/tmp/uxo_w2_aud_desk_yes.txt",
+			   "CONFIRM=yes", "desktop");
+		unlink("/var/tmp/uxo_w2_aud_desk_yes.txt");
+
+		memset(&ag, 0, sizeof(ag));
+		ag.tier = OCC_W2_TIER_PRIVILEGED;
+		ag.confirm = stub_no;
+		ag.confirm_source = "desktop";
+		g_audit_n = 0;
+		run_tool("write", W_ARGS("/var/tmp/uxo_w2_aud_desk_no.txt"),
+			 &ag, &r);
+		CK(r.text && strstr(r.text, "ERROR: W2") != NULL,
+		   "aud_desktop_w2_no_verdict");
+		occ_tool_result_free(&r);
+		audit_case("aud_desktop_w2_no_row", "write",
+			   "path=/var/tmp/uxo_w2_aud_desk_no.txt",
+			   "CONFIRM=no", "desktop-refused");
+
+		/* 显式 "tui" 与缺省 NULL 同值（TUI 逐字不变） */
+		memset(&ag, 0, sizeof(ag));
+		ag.tier = OCC_W2_TIER_PRIVILEGED;
+		ag.confirm = stub_yes;
+		ag.confirm_source = "tui";
+		g_audit_n = 0;
+		run_tool("write", W_ARGS("/var/tmp/uxo_w2_aud_tui.txt"), &ag,
+			 &r);
+		occ_tool_result_free(&r);
+		audit_case("aud_tui_explicit_row", "write",
+			   "path=/var/tmp/uxo_w2_aud_tui.txt", "CONFIRM=yes",
+			   "tui");
+		unlink("/var/tmp/uxo_w2_aud_tui.txt");
+	}
+
+	/* ---- 面5（B5 后半）：W1 确认门（confirm_writes=1）----
+	 * 门序 plan→read_only→W1→W2；W1 与档位无关（所有档位人工确认），
+	 * 会话放行表命中免问。W1 门不放 w2_confirmed 是代码结构保证：
+	 * 本面只断言放行/拒绝/审计与 last_* 展示字段；域外写仍归 W2 门
+	 * （面2 的 tier-deny 回归不动）。 */
+	{
+		occ_w2_gate wg;
+		occ_tool_result r;
+		char target[160];
+
+		/* y：W1 write（/tmp 域内）→ 确认放行 + CONFIRM=yes/desktop */
+		memset(&wg, 0, sizeof(wg));
+		wg.tier = OCC_W2_TIER_RESTRICTED;
+		wg.confirm = stub_yes_counted;
+		wg.confirm_source = "desktop";
+		g_confirm_calls = 0;
+		g_audit_n = 0;
+		run_tool_ext("write", W_ARGS("/tmp/uxo_w1_conf_yes.txt"), &wg,
+			     1, &r);
+		CK(r.text && strstr(r.text, "ERROR: W1") == NULL,
+		   "w1_confirm_yes_pass");
+		occ_tool_result_free(&r);
+		CK(g_confirm_calls == 1, "w1_confirm_yes_asked");
+		CK(strcmp(wg.last_key, "write") == 0, "w1_key_normalized");
+		CK(!strcmp(wg.last_tool, "write") &&
+		   !strcmp(wg.last_risk, "W1"), "w1_last_fields");
+		CK(strstr(wg.last_digest, "path=") != NULL, "w1_digest");
+		audit_case("w1_confirm_yes_row", "write",
+			   "path=/tmp/uxo_w1_conf_yes.txt", "CONFIRM=yes",
+			   "desktop");
+		unlink("/tmp/uxo_w1_conf_yes.txt");
+
+		/* n：拒绝 + ERROR: W1 + CONFIRM=no/desktop-refused */
+		memset(&wg, 0, sizeof(wg));
+		wg.tier = OCC_W2_TIER_RESTRICTED;
+		wg.confirm = stub_no;
+		wg.confirm_source = "desktop";
+		g_audit_n = 0;
+		run_tool_ext("write", W_ARGS("/tmp/uxo_w1_conf_no.txt"), &wg,
+			     1, &r);
+		CK(r.text && strstr(r.text, "ERROR: W1") != NULL,
+		   "w1_confirm_no_denied");
+		occ_tool_result_free(&r);
+		audit_case("w1_confirm_no_row", "write",
+			   "path=/tmp/uxo_w1_conf_no.txt", "CONFIRM=no",
+			   "desktop-refused");
+		CK(access("/tmp/uxo_w1_conf_no.txt", F_OK) != 0,
+		   "w1_confirm_no_no_file");
+
+		/* 无确认面 → unattended/none */
+		memset(&wg, 0, sizeof(wg));
+		wg.tier = OCC_W2_TIER_RESTRICTED;
+		wg.confirm_source = "desktop";
+		g_audit_n = 0;
+		run_tool_ext("write", W_ARGS("/tmp/uxo_w1_conf_unatt.txt"),
+			     &wg, 1, &r);
+		CK(r.text && strstr(r.text, "ERROR: W1") != NULL,
+		   "w1_unatt_denied");
+		occ_tool_result_free(&r);
+		audit_case("w1_unatt_row", "write",
+			   "path=/tmp/uxo_w1_conf_unatt.txt",
+			   "CONFIRM=unattended", "none");
+
+		/* 会话放行：首问后同键免问 ALLOW/session */
+		memset(&wg, 0, sizeof(wg));
+		wg.tier = OCC_W2_TIER_RESTRICTED;
+		wg.confirm = stub_yes_counted;
+		wg.confirm_source = "desktop";
+		g_confirm_calls = 0;
+		run_tool_ext("write", W_ARGS("/tmp/uxo_w1_conf_s1.txt"), &wg,
+			     1, &r);
+		CK(g_confirm_calls == 1 && r.rc == 0, "w1_ses_first_ask");
+		occ_tool_result_free(&r);
+		CK(strcmp(wg.last_key, "write") == 0, "w1_ses_key");
+		occ_w2_ses_allow_add(&wg);
+		CK(wg.ses_allow_n == 1, "w1_ses_added");
+		g_confirm_calls = 0;
+		g_audit_n = 0;
+		run_tool_ext("write", W_ARGS("/tmp/uxo_w1_conf_s2.txt"), &wg,
+			     1, &r);
+		CK(r.text && strstr(r.text, "ERROR: W1") == NULL &&
+		   g_confirm_calls == 0, "w1_ses_samekey_no_ask");
+		CK(wg.ses_allow_hits == 1, "w1_ses_hit");
+		occ_tool_result_free(&r);
+		audit_case("w1_ses_row", "write",
+			   "path=/tmp/uxo_w1_conf_s2.txt", "ALLOW",
+			   "session");
+		unlink("/tmp/uxo_w1_conf_s1.txt");
+		unlink("/tmp/uxo_w1_conf_s2.txt");
+
+		/* 门关（confirm_writes=0）→ 不弹确认（旧行为零变化） */
+		memset(&wg, 0, sizeof(wg));
+		wg.tier = OCC_W2_TIER_RESTRICTED;
+		wg.confirm = stub_yes_counted;
+		g_confirm_calls = 0;
+		snprintf(target, sizeof(target), "/tmp/uxo_w1_conf_off.txt");
+		run_tool_ext("write", W_ARGS("/tmp/uxo_w1_conf_off.txt"), &wg,
+			     0, &r);
+		CK(r.text && strstr(r.text, "ERROR: W1") == NULL &&
+		   g_confirm_calls == 0, "w1_gate_off_old_behavior");
+		occ_tool_result_free(&r);
+		unlink(target);
 	}
 
 	if (fails) {

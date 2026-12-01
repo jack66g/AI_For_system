@@ -41,6 +41,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
+#include <limits.h>
 #include <locale.h>
 #include <wchar.h>
 #include <poll.h>
@@ -352,6 +353,260 @@ static int chat_frame(unsigned type, const char *text, size_t size)
 	       (size && fwrite(text, 1, size, stdout) != size) || fflush(stdout);
 }
 
+/* ---- B5 后半：桌面 confirm 模式（OCC_DESKTOP_CONFIRM=1） ----
+ * 帧输入（P/A）+ 确认请求（C）输出；缺省（未设/0）完全保持 B5.1
+ * plain 行为。协议见 user/shared/include/desktop/occ_chat.h。 */
+
+static int desktop_confirm_enabled(void)
+{
+	const char *env = getenv("OCC_DESKTOP_CONFIRM");
+
+	return env && env[0] && strcmp(env, "0") != 0;
+}
+
+static long long chat_now_ms(void)
+{
+	struct timespec ts;
+
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000L;
+}
+
+/* 读满 size 字节；deadline==LLONG_MAX 为阻塞读（P 帧），否则每个
+ * 阻塞点先用 poll 等到期（A 帧：超时/EOF=拒）。返回 0=成功，-1=错。 */
+static int chat_read_full(int fd, void *buf, size_t size, long long deadline)
+{
+	unsigned char *p = buf;
+
+	while (size) {
+		ssize_t got;
+
+		if (deadline != LLONG_MAX) {
+			struct pollfd pfd = { .fd = fd, .events = POLLIN };
+			long long remain = deadline - chat_now_ms();
+			int rc;
+
+			if (remain <= 0)
+				return -1;
+			do {
+				rc = poll(&pfd, 1, (int)remain);
+			} while (rc < 0 && errno == EINTR &&
+				 chat_now_ms() < deadline);
+			if (rc <= 0)
+				return -1;
+		}
+		got = read(fd, p, size);
+		if (got < 0 && errno == EINTR)
+			continue;
+		if (got <= 0)
+			return -1;
+		p += got;
+		size -= (size_t)got;
+	}
+	return 0;
+}
+
+/* 读一帧（1B opcode + 2B 大端长度 + payload；payload 1..cap）。
+ * 返回 0=成功，-1=EOF/超时/非期望 opcode/超长/读错。 */
+static int chat_read_frame(int fd, char opcode, char *payload, size_t cap,
+			   size_t *length, long long deadline)
+{
+	unsigned char header[3];
+	size_t size;
+
+	if (chat_read_full(fd, header, sizeof(header), deadline))
+		return -1;
+	size = ((size_t)header[1] << 8) | header[2];
+	if ((char)header[0] != opcode || size == 0 || size > cap)
+		return -1;
+	if (chat_read_full(fd, payload, size, deadline))
+		return -1;
+	*length = size;
+	return 0;
+}
+
+/* 确认等待毫秒：缺省 100000，OCC_DESKTOP_CONFIRM_TIMEOUT_MS 覆盖，
+ * 夹取 [1000,300000]（测试钩子；desktopd 不传）。 */
+static long long desktop_confirm_timeout_ms(void)
+{
+	const char *env = getenv("OCC_DESKTOP_CONFIRM_TIMEOUT_MS");
+	long long value = 100000;
+
+	if (env && env[0]) {
+		char *end = NULL;
+		long long parsed = strtoll(env, &end, 10);
+
+		if (end && *end == '\0' && parsed > 0)
+			value = parsed;
+	}
+	if (value < 1000)
+		value = 1000;
+	if (value > 300000)
+		value = 300000;
+	return value;
+}
+
+/* C 帧字段净化：TAB/CR/LF/C0/DEL→空格；按 UTF-8 整字符截断到 max 字节
+ * （不切多字节序列），保证 payload 是合法 UTF-8 且单行。 */
+static void chat_field(char *out, size_t cap, const char *src, size_t max)
+{
+	const unsigned char *p = (const unsigned char *)(src ? src : "");
+	size_t n = 0;
+
+	while (*p && n < max) {
+		size_t len = *p < 0x80 ? 1 : *p < 0xE0 ? 2 : *p < 0xF0 ? 3 : 4;
+		size_t k;
+
+		if (n + len > max || n + len >= cap)
+			break;
+		if (len == 1) {
+			out[n++] = (*p < 0x20 || *p == 0x7f) ? ' ' :
+				   (char)*p;
+			p++;
+			continue;
+		}
+		for (k = 1; k < len && (p[k] & 0xC0) == 0x80; k++)
+			;
+		if (k < len)
+			break;			/* 截断/坏序列：止于此 */
+		memcpy(out + n, p, len);
+		n += len;
+		p += len;
+	}
+	out[n] = '\0';
+}
+
+/* A 帧 payload 严格解析：<十进制 id> <单空格> <y|n|s>，无尾随。
+ * 返回 0=合法。 */
+static int chat_parse_answer(const char *s, size_t length, int *id,
+			     char *answer)
+{
+	size_t i = 0;
+	int value = 0;
+
+	while (i < length && s[i] >= '0' && s[i] <= '9' && i < 6) {
+		value = value * 10 + (s[i] - '0');
+		i++;
+	}
+	if (i == 0 || i > 6 || value < 1 || value > 999999)
+		return -1;
+	if (i >= length || s[i] != ' ')
+		return -1;
+	i++;
+	if (i + 1 != length ||
+	    (s[i] != 'y' && s[i] != 'n' && s[i] != 's'))
+		return -1;
+	*id = value;
+	*answer = s[i];
+	return 0;
+}
+
+/* 进程内确认请求序号（每个 C 帧 +1，从 1 起；与 A 的 id 必须相等） */
+static int desktop_confirm_seq;
+
+/* B5 后半：桌面确认回调——发 C 帧（7 段 TAB）→ 等 A 帧 → 裁决。
+ * y→1；n→0；s→仅当 ses_allowable 且入表成功时 1（与 TUI s 语义一致：
+ * 不可会话放行时 s 等于拒）。超时/EOF/非 A/id 不符/坏 payload/发帧
+ * 或写 stdout 失败→0。 */
+static int desktop_confirm_cb(void *ud, const char *title, const char *detail)
+{
+	char payload[AIK_CHAT_CHUNK_BYTES];
+	char tool[48], risk[8], key[48], why[201];
+	char digest[W2_AUDIT_MAX + 1];
+	char ans[17];
+	size_t length = 0;
+	long long deadline;
+	int id, n, rid;
+	char answer;
+
+	(void)ud;
+	(void)title;
+	id = ++desktop_confirm_seq;
+	chat_field(tool, sizeof(tool), g_w2.last_tool, 47);
+	chat_field(risk, sizeof(risk),
+		   g_w2.last_risk[0] ? g_w2.last_risk : "-", 2);
+	chat_field(key, sizeof(key), g_w2.last_key, 47);
+	chat_field(why, sizeof(why), detail, 200);
+	chat_field(digest, sizeof(digest), g_w2.last_digest, W2_AUDIT_MAX);
+	n = snprintf(payload, sizeof(payload), "%d\t%s\t%s\t%d\t%s\t%s\t%s",
+		     id, tool, risk, g_w2.ses_allowable ? 1 : 0, key, why,
+		     digest);
+	if (n < 0 || (size_t)n >= sizeof(payload))
+		return 0;		/* 字段上限合计 <1024；防御性兜底 */
+	if (chat_frame(AIK_CHAT_CONFIRM, payload, (size_t)n))
+		return 0;		/* 发帧/写 stdout 失败=拒 */
+	deadline = chat_now_ms() + desktop_confirm_timeout_ms();
+	if (chat_read_frame(STDIN_FILENO, AIK_CHAT_ANSWER, ans, sizeof(ans) - 1,
+			    &length, deadline) || length < 3 || length > 16)
+		return 0;		/* 超时/EOF/非 A/坏帧=拒 */
+	ans[length] = '\0';
+	if (chat_parse_answer(ans, length, &rid, &answer) || rid != id)
+		return 0;		/* id 不符/坏 payload=拒 */
+	if (answer == 'y')
+		return 1;
+	if (answer == 'n')
+		return 0;
+	if (answer == 's')
+		return g_w2.ses_allowable &&
+		       occ_w2_ses_allow_add_if_allowed(&g_w2) == 0;
+	return 0;
+}
+
+/* B5 后半：OCC_DESKTOP_SES_ALLOW 预载（仅 confirm 模式）。逗号分隔，
+ * 每项 [A-Za-z0-9_-]{1,47}；去重，满 8 淘汰最老；非法项忽略
+ * （fail-closed 到不入表）。 */
+static int desktop_ses_allow_key(const char *s, size_t len)
+{
+	size_t i;
+
+	if (len < 1 || len > 47)
+		return 0;
+	for (i = 0; i < len; i++)
+		if (!isalnum((unsigned char)s[i]) && s[i] != '_' &&
+		    s[i] != '-')
+			return 0;
+	return 1;
+}
+
+static void desktop_ses_allow_add(const char *key, size_t len)
+{
+	int slots = (int)(sizeof(g_w2.ses_allow) / sizeof(g_w2.ses_allow[0]));
+	int i;
+
+	for (i = 0; i < g_w2.ses_allow_n; i++)
+		if (strlen(g_w2.ses_allow[i]) == len &&
+		    !memcmp(g_w2.ses_allow[i], key, len))
+			return;			/* 已在表（幂等） */
+	if (g_w2.ses_allow_n < slots) {
+		memcpy(g_w2.ses_allow[g_w2.ses_allow_n], key, len);
+		g_w2.ses_allow[g_w2.ses_allow_n][len] = '\0';
+		g_w2.ses_allow_n++;
+	} else {
+		memmove(g_w2.ses_allow[0], g_w2.ses_allow[1],
+			sizeof(g_w2.ses_allow) - sizeof(g_w2.ses_allow[0]));
+		memcpy(g_w2.ses_allow[slots - 1], key, len);
+		g_w2.ses_allow[slots - 1][len] = '\0';
+	}
+}
+
+static void desktop_ses_allow_preload(void)
+{
+	const char *p = getenv("OCC_DESKTOP_SES_ALLOW");
+
+	if (!p || !p[0])
+		return;
+	while (*p) {
+		const char *comma = strchr(p, ',');
+		size_t len = comma ? (size_t)(comma - p) : strlen(p);
+
+		if (desktop_ses_allow_key(p, len))
+			desktop_ses_allow_add(p, len);
+		if (!comma)
+			break;
+		p = comma + 1;
+	}
+}
+
 static void desktop_chat_sink(void *context, const occ_sink_ev *event)
 {
 	int *failed = context;
@@ -393,6 +648,8 @@ static int desktop_chat(const char *model_toml, const char *provider_toml,
 	occ_loop_result result;
 	occ_db *db;
 	int failed = 0, rc;
+	int confirm_mode = desktop_confirm_enabled();
+	size_t size = 0;
 	occ_loop_opts options = {
 		.prompt = prompt, .text_only = 0, .no_pending = 1, .read_only = 1,
 		.w2 = &g_w2,
@@ -403,9 +660,32 @@ static int desktop_chat(const char *model_toml, const char *provider_toml,
 	    strlen(sid) != 36 || strncmp(sid, "ses_", 4) ||
 	    strspn(sid + 4, "0123456789abcdef") != 32 || !chat_database(path, identity))
 		return 2;
-	size_t size = fread(prompt, 1, sizeof(prompt), stdin);
+	if (confirm_mode) {
+		/* B5 后半：确认模式先读恰一条 P 帧（opcode+2B BE len，
+		 * 1..4096B）；随后 loop 运行期间按需读 A 帧。 */
+		size_t frame_len = 0;
 
-	if (!size || size > AIK_CHAT_PROMPT_BYTES || ferror(stdin) || memchr(prompt, 0, size))
+		if (chat_read_frame(STDIN_FILENO, AIK_CHAT_PROMPT, prompt,
+				    AIK_CHAT_PROMPT_BYTES, &frame_len,
+				    LLONG_MAX)) {
+			fputs(L_("occ: --desktop-chat: 无效的 P 帧\n"),
+			      stderr);
+			return 2;
+		}
+		prompt[frame_len] = 0;
+		size = frame_len;
+		options.read_only = 0;
+		options.confirm_writes = 1;
+		g_w2.confirm = desktop_confirm_cb;
+		g_w2.confirm_source = "desktop";
+		desktop_ses_allow_preload();
+	} else {
+		/* B5.1 plain 行为逐字不变：stdin 读到 EOF。 */
+		size = fread(prompt, 1, sizeof(prompt), stdin);
+	}
+
+	if (!size || size > AIK_CHAT_PROMPT_BYTES ||
+	    (!confirm_mode && ferror(stdin)) || memchr(prompt, 0, size))
 		return 2;
 	prompt[size] = 0;
 	if (!setlocale(LC_CTYPE, "C.UTF-8") || mbstowcs(NULL, prompt, 0) == (size_t)-1 ||
