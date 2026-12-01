@@ -363,7 +363,7 @@ static int occ_default_db_path(char *buf, size_t buflen)
 	return 0;
 }
 
-static int mkdirs(const char *path)
+static int mkdirs_mode(const char *path, mode_t mode)
 {
 	char tmp[512];
 	char *p;
@@ -372,13 +372,20 @@ static int mkdirs(const char *path)
 	for (p = tmp + 1; *p; p++) {
 		if (*p == '/') {
 			*p = '\0';
-			if (mkdir(tmp, 0755) && errno != EEXIST)
+			if (mkdir(tmp, mode) && errno != EEXIST)
 				return -1;
 			*p = '/';
 		}
 	}
 	/* 最终目录本身（循环只覆盖到倒数第二层） */
-	return mkdir(tmp, 0755) && errno != EEXIST ? -1 : 0;
+	return mkdir(tmp, mode) && errno != EEXIST ? -1 : 0;
+}
+
+/* B5 §4.3：新建 ~/.occ 及库父目录用 0700（只改创建模式；既有目录
+ * 不动）。需要 0755 的其它面继续用 mkdirs_mode(path, 0755)。 */
+static int mkdirs_private(const char *path)
+{
+	return mkdirs_mode(path, 0700);
 }
 
 static occ_db *db_open(const char *path, char *err, size_t errlen, int create)
@@ -410,7 +417,7 @@ static occ_db *db_open(const char *path, char *err, size_t errlen, int create)
 	slash = strrchr(dir, '/');
 	if (create && slash && slash != dir) {
 		*slash = '\0';
-		if (mkdirs(dir) && errno != EEXIST) {
+		if (mkdirs_private(dir) && errno != EEXIST) {
 			set_err(err, errlen, "occ_db_open: mkdir %s: %s",
 				dir, strerror(errno));
 			free(db);
@@ -2663,9 +2670,9 @@ const char *occ_sessions_dir(void)
 		slash = strrchr(parent, '/');
 		if (slash && slash != parent) {
 			*slash = '\0';
-			(void)mkdir(parent, 0755);
+			(void)mkdir(parent, 0700);
 		}
 	}
-	(void)mkdir(dir, 0755);
+	(void)mkdir(dir, 0700);
 	return dir;
 }

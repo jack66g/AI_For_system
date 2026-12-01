@@ -118,6 +118,9 @@ typedef struct occ_loop_opts {
 					 * exec_pending 构造 ctx 时写入）；
 					 * task 子代理经 env 继承 */
 	int text_only;			/* 仅此入口拒绝工具、恢复待执行工具和外部绑定 */
+	int no_pending;			/* 拒绝恢复/执行待执行工具、拒绝外部绑定，
+					 * 但保留工具面（桌面入口：工具可用，
+					 * 不续跑控制台/上一进程留下的 pending） */
 } occ_loop_opts;
 
 typedef struct occ_loop_result {

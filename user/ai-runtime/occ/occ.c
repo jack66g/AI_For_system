@@ -394,7 +394,8 @@ static int desktop_chat(const char *model_toml, const char *provider_toml,
 	occ_db *db;
 	int failed = 0, rc;
 	occ_loop_opts options = {
-		.prompt = prompt, .text_only = 1, .sink = { desktop_chat_sink, &failed },
+		.prompt = prompt, .text_only = 0, .no_pending = 1, .w2 = &g_w2,
+		.sink = { desktop_chat_sink, &failed },
 	};
 
 	if (isatty(STDIN_FILENO) || isatty(STDOUT_FILENO) ||
@@ -420,6 +421,8 @@ static int desktop_chat(const char *model_toml, const char *provider_toml,
 	sigint_install(&old_int);
 	rc = occ_loop_run(db, &provider, sid, &options, &result, error, sizeof(error));
 	sigaction(SIGINT, &old_int, NULL);
+	if (rc != OCC_LOOP_OK && error[0])
+		fprintf(stderr, "occ: %s\n", error);
 	if (result.interrupted)
 		rc = 130;
 	else if (rc == OCC_LOOP_EBUSY)
@@ -5674,6 +5677,86 @@ static void console_gate_mark(int ok, const char *user)
 		(void)unlink(path);
 }
 
+/*
+ * B5 §4.3：policy 档位初始化（AIKERNEL_POLICY → /etc/aikernel/policy.conf；
+ * 解析失败安全回落 restricted）。抽成函数供桌面入口在 --desktop-chat
+ * 之前调用——桌面不再「档位恒 0」（反授权），工具面按同一 policy 判定。
+ */
+static void policy_tier_init(void)
+{
+	enum ai_policy_mode m;
+
+	(void)ai_policy_init(NULL);
+	m = ai_policy_mode_for_uid(getuid());
+	g_w2_base_tier = (m == AI_POLICY_MODE_PRIVILEGED) ?
+		OCC_W2_TIER_PRIVILEGED :
+		(m == AI_POLICY_MODE_CONFIRMED) ?
+		OCC_W2_TIER_CONFIRMED : OCC_W2_TIER_RESTRICTED;
+	g_w2.tier = g_w2_base_tier;
+	g_w2_ready = 1;
+}
+
+/*
+ * B5 §4.2：桌面首条消息建会话。以当前用户身份打开/创建 <db_abs>
+ * （occ_db_open 的 create 路径），新建主会话并输出
+ * ses_<32hex> + TAB + <dev:ino>（与 chat_database() 同口径），供前端
+ * 随 --desktop-chat 续接。模型名只取 OCC_SESSION_MODEL（缺省空串）——
+ * 不解析 provider、不读 model.toml。
+ */
+static int desktop_session_new(const char *path)
+{
+	char err[512];
+	const char *model = getenv("OCC_SESSION_MODEL");
+	occ_session_row sess;
+	struct stat info;
+	occ_db *db;
+
+	if (!model)
+		model = "";
+	if (!path || path[0] != '/') {
+		fputs(L_("occ: --desktop-session-new 需要绝对路径 <db_abs>\n"),
+		      stderr);
+		return 2;
+	}
+	if (getuid() != geteuid()) {
+		fputs(L_("occ: --desktop-session-new 拒绝 uid!=euid 的提权身份\n"),
+		      stderr);
+		return 2;
+	}
+	/* 既有路径必须是当前用户的普通文件（与 chat_database 同口径：
+	 * 换库/符号链接不得借本命令建会话） */
+	if (!lstat(path, &info) && (!S_ISREG(info.st_mode) ||
+				    info.st_uid != getuid())) {
+		fprintf(stderr, L_("occ: %s 不是当前用户的普通文件——拒绝打开\n"),
+			path);
+		return 2;
+	}
+	db = occ_db_open(path, err, sizeof(err));
+	if (!db) {
+		fprintf(stderr, "occ: %s\n", err);
+		return 1;
+	}
+	if (occ_session_create(db, model, &sess, err, sizeof(err))) {
+		fprintf(stderr, "occ: %s\n", err);
+		occ_db_close(db);
+		return 1;
+	}
+	if (stat(path, &info)) {
+		fprintf(stderr, L_("occ: stat %s: %s\n"), path,
+			strerror(errno));
+		occ_db_close(db);
+		return 1;
+	}
+	printf("%s\t%jx:%jx\n", sess.id, (uintmax_t)info.st_dev,
+	       (uintmax_t)info.st_ino);
+	if (fflush(stdout) != 0) {
+		occ_db_close(db);
+		return 1;
+	}
+	occ_db_close(db);
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
 	const char *model_toml, *provider_toml, *db_path;
@@ -5752,6 +5835,10 @@ int main(int argc, char **argv)
 		occ_ac_set_auto_enabled(occ_settings_autocompact());
 		occ_sme_set_write_enabled(occ_settings_memory_write());
 	}
+	/* B5 §4.3：桌面入口也必须有档位（此前 g_w2.tier 恒 0=反授权） */
+	policy_tier_init();
+	if (argc == 3 && !strcmp(argv[1], "--desktop-session-new"))
+		return desktop_session_new(argv[2]);
 	if (argc >= 2 && !strcmp(argv[1], "--desktop-chat")) {
 		if (argc != 5)
 			return 2;
@@ -5765,19 +5852,10 @@ int main(int argc, char **argv)
 		return 1;
 	}
 	/* O-10（UX-O §3）：policy 档位初始化（AIKERNEL_POLICY/
-	 * /etc/aikernel/policy.conf；解析失败安全回落 restricted） */
-	{
-		enum ai_policy_mode m;
-
-		(void)ai_policy_init(NULL);
-		m = ai_policy_mode_for_uid(getuid());
-		g_w2_base_tier = (m == AI_POLICY_MODE_PRIVILEGED) ?
-			OCC_W2_TIER_PRIVILEGED :
-			(m == AI_POLICY_MODE_CONFIRMED) ?
-			OCC_W2_TIER_CONFIRMED : OCC_W2_TIER_RESTRICTED;
-		g_w2.tier = g_w2_base_tier;
-		g_w2_ready = 1;
-	}
+	 * /etc/aikernel/policy.conf；解析失败安全回落 restricted）。
+	 * B5 §4.3：实现抽到 policy_tier_init()（桌面入口同源）；此处保留
+	 * 原调用点——幂等重载，行为不变。 */
+	policy_tier_init();
 	/* E3：编排开关开才建运行时（默认关=零开销零行为变化） */
 	if (occ_orch_tools_enabled()) {
 		g_orch = occ_orch_new(db);
