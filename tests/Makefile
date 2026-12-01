@@ -25,7 +25,7 @@ desktop:
 web-demo:
 	$(MAKE) -C "$(ROOT)/user/desktop/web-demo" -j1 all
 	$(MAKE) -C "$(ROOT)/user/desktop/web-demo" -j1 test
-	@for t in test_occ_contract test_auth test_static_shell test_no_direct_model test_confirm test_model_config; do \
+	@for t in test_occ_contract test_auth test_static_shell test_no_direct_model test_confirm test_model_config test_mode_file; do \
 		echo "== $$t =="; python3 "$(ROOT)/tests/desktop/web-demo/$$t.py" || exit 1; \
 	done
 
@@ -37,6 +37,7 @@ packaging:
 	python3 "$(ROOT)/build/factory_tree_inventory.py" --selftest
 	bash "$(ROOT)/tests/packaging/test_factory_wants.sh"
 	python3 "$(ROOT)/tests/packaging/test_compare_rootfs.py"
+	python3 "$(ROOT)/tests/packaging/test_desktop_extra_component.py"
 
 # B5-3：netlink 人类写面（固定面/审计/非 tty/EACCES）+ 既有 batch 编码。
 # 新套件直接链 cmd_netlink.c 的 NL_CTRL_PARSE_ONLY 纯函数面，无需 AI 内核。

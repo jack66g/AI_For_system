@@ -2536,6 +2536,75 @@ static void usage(void)
 	exit(2);
 }
 
+/* B7-1：系统默认模式门。读模式文件首行（去首尾空白）：
+ * desktop → 继续；其它值 → 关闭桌面席位并以 rc=0 退出（文字回退）；
+ * 文件不存在 → 继续（17.15.0 之前的镜像没有这个文件）；读错误 → rc=1
+ * fail-closed。路径可用 AIK_DESKTOP_MODE_FILE 覆盖（台架/测试用）。 */
+#define AIK_DEFAULT_MODE_FILE "/etc/aikernel/console.d/default-mode.conf"
+#define MODE_PROCEED 0
+#define MODE_DISABLED 2
+#define MODE_ERROR 1
+
+static char *mode_trim(char *text)
+{
+	char *start = text;
+	char *end;
+
+	while (*start == ' ' || *start == '\t' ||
+	       *start == '\r' || *start == '\n')
+		start++;
+	end = start + strlen(start);
+	while (end > start) {
+		char last = end[-1];
+
+		if (last != ' ' && last != '\t' &&
+		    last != '\r' && last != '\n')
+			break;
+		end--;
+	}
+	*end = '\0';
+	return start;
+}
+
+static int desktop_mode_gate(void)
+{
+	const char *path = getenv("AIK_DESKTOP_MODE_FILE");
+	FILE *file;
+	char line[128];
+	char *mode;
+
+	if (path == NULL || path[0] == '\0')
+		path = AIK_DEFAULT_MODE_FILE;
+	file = fopen(path, "r");
+	if (file == NULL) {
+		if (errno == ENOENT)
+			return MODE_PROCEED;
+		fprintf(stderr, "desktopd: cannot read mode file %s: %s\n",
+			path, strerror(errno));
+		return MODE_ERROR;
+	}
+	if (fgets(line, sizeof(line), file) == NULL) {
+		if (ferror(file)) {
+			int err = errno;
+
+			fclose(file);
+			fprintf(stderr,
+				"desktopd: cannot read mode file %s: %s\n",
+				path, strerror(err));
+			return MODE_ERROR;
+		}
+		line[0] = '\0';
+	}
+	fclose(file);
+	mode = mode_trim(line);
+	if (strcmp(mode, "desktop") != 0) {
+		fprintf(stderr,
+			"desktopd: mode=%s; desktop seat disabled\n", mode);
+		return MODE_DISABLED;
+	}
+	return MODE_PROCEED;
+}
+
 int main(int argc, char **argv)
 {
 	long long frozen_now = -1;
@@ -2549,6 +2618,16 @@ int main(int argc, char **argv)
 		} else {
 			usage();
 		}
+	}
+
+	/* B7-1：参数解析后、任何席位/状态初始化前先看系统默认模式。 */
+	switch (desktop_mode_gate()) {
+	case MODE_DISABLED:
+		return 0;
+	case MODE_ERROR:
+		return 1;
+	default:
+		break;
 	}
 
 	/* B5/W2：席位模式先定 HOME/状态根（缺省 $HOME/.aikernel/desktop） */

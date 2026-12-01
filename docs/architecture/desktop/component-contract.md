@@ -67,7 +67,7 @@
 
 ## 4. 恢复到普通桌面
 
-`/etc/aikernel/console.d/default-mode.conf` 由核心/控制台接口写入，为系统默认模式 `console/desktop/canvas`，出厂是 `console`。每 UID 持久选择置入控制台自己的用户状态，经可信 UI 确认修改。席位监督器登录后按“本次临时选择 → 已安装且允许的个人选择 → 系统缺省 → console”解析。串口始终提供文字入口。卸载、版本不符、启动失败、心跳连续丢失、进程结束或 VT 接管失败时释放图形资源、停止相应 scope，再进既有文字客户端。连续失败记录本次席位回退锁，避免重启环；用户可以从文字链确认后重试启用。所有回退按实际认证 UID 建连接，保留当前会话与历史。
+`/etc/aikernel/console.d/default-mode.conf` 由核心/控制台接口写入，为系统默认模式 `console/desktop/canvas`，出厂是 `console`。17.15.0 的 ISO 里由 `packaging/iso/build-editions.sh` 写：桌面版 `desktop`，console 版不带该文件；组件卸载时回到 `console`。每 UID 持久选择置入控制台自己的用户状态，经可信 UI 确认修改。席位监督器登录后按“本次临时选择 → 已安装且允许的个人选择 → 系统缺省 → console”解析。串口始终提供文字入口。卸载、版本不符、启动失败、心跳连续丢失、进程结束或 VT 接管失败时释放图形资源、停止相应 scope，再进既有文字客户端。连续失败记录本次席位回退锁，避免重启环；用户可以从文字链确认后重试启用。所有回退按实际认证 UID 建连接，保留当前会话与历史。
 
 回退成功须同时满足：文字登录及两个语言档可用、VGA 和串口入口可访问、旧的会话和审计仍在、核心守护及协议监听正常、无可选包 unit 进程或启动链接、没有当前选中已卸载包的有效模式。静态显示能回到文字仅是第一个观测点。
 
@@ -118,6 +118,40 @@ L1 的 `test-systemd` 隔离门只临时链接唯一测试单位、启动测试 
 手动运行图形客户端时可用 `--bridge` 在同一 UID 下开一条私有观察连接，退出回收帮助进程。
 预览包无开机服务与默认模式切换。出厂 tar 检查拒绝该包目录、未清理事务和组件锁，
 安装管理脚本按出厂清单校验。正式签名、认证席位托管、选择性复位、画布包和 142 验收仍按对应任务走。
+
+### B7-1 双 ISO 与完整卸载实装切片（17.15.0）
+
+`packaging/iso/build-editions.sh` 在同一出厂副本上先出 console 再改桌面：两个 ISO 的
+`/etc/aikernel/edition` 分别为 `console\n`、`desktop\n`；桌面版另写
+`/etc/aikernel/console.d/default-mode.conf`=`desktop\n`。console 版在打包前删掉该模式文件，
+`packaging/iso/build.sh` 的 TAR_DENY 再拒绝 `opt/aikdesktop`、`aik-desktop.service`（含 wants
+链接）、`usr/bin/Xvfb`、`var/lib/aikernel/components/aik-desktop-web` 与
+`etc/aikernel/console.d/default-mode.conf`。桌面分支在 `build.sh` 里断言 edition 标记、
+`aik-desktop`/`aik-desktop-x11`/`aik-desktop-web` 三个组件 installed 且无待清理、Xvfb 与
+Web `desktopd` 可执行、`X11-RUNTIME.json` 与 unit 在位、wants 链接不在、默认模式为 `desktop`。
+
+Web 桌面不再从出厂种子复制：`build/desktop_component_pkg.py --web --source-dir <仓内
+web-demo> --unit <unit 文件> --occ <出厂 occ>` 产出 `aik-desktop-web` 包，再以
+`aik-upgrade install userland --component aik-desktop-web <包> <sha256>` 装入；卸载为
+`aik-upgrade uninstall component aik-desktop-web`，组件状态用 `aik-upgrade status components`。
+X11 运行时 `aik-desktop-x11-runtime` 由 `packaging/desktop/stage_x11_runtime.py` 铺设，
+卸载命令为 `aik-upgrade uninstall component aik-desktop-x11-runtime`，恢复用
+`aik-upgrade install userland --component aik-desktop-x11-runtime`（无包参数，按出厂件恢复）。
+完整移除顺序为 native → x11 → x11-runtime → web；重装先恢复 x11-runtime，再 native/x11/web。
+
+`user/desktop/web-demo/desktopd.c` 在参数解析后、任何席位/状态初始化前读模式文件
+（`AIK_DESKTOP_MODE_FILE` 可覆盖，缺省 `/etc/aikernel/console.d/default-mode.conf`）：首行去
+首尾空白等于 `desktop` 才继续；其它值向 stderr 打一行 `desktopd: mode=<x>; desktop seat
+disabled` 并以 0 退出（文字回退）；文件不存在（ENOENT）按存量镜像兼容继续；其它读错误以 1
+退出（fail-closed）。`tests/desktop/web-demo/test_mode_file.py` 覆盖 console/canvas 拒绝、
+缺省文件继续和读错误三类。
+
+`tests/packaging/edition_acceptance.py` 新增必填 `--edition {console,desktop}`；桌面版另需
+`--desktop-web-package` 并新增主机侧生命周期章：逐文件 sha256 快照
+`/home/admin/.occ`、`/home/admin/.aikernel`、`/home/admin/.autocondense` 与 `/opt/sme/data`；
+按上述顺序卸载四个组件并断言状态、件、unit、模式与快照不变；独立 tag 起一轮文字机验
+session-start 且无 desktop-start；再从挂载盘 `var/tmp` 重装并断言桌面件、unit、`desktop`
+模式回来且用户状态不变，打 `DESKTOP_FULL_UNINSTALL`/`DESKTOP_FULL_REINSTALL`。
 
 ## 未决问题
 
