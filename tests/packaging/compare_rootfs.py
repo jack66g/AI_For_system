@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0
+"""Compare the shared factory rootfs between console and desktop ISOs.
+
+B7-1 gate: console/desktop images must share an identical factory base.
+Differences in shared members, console-only members, or unexpected
+desktop-only members are fail-closed (exit 1). Expected desktop-only
+prefixes are passed explicitly and recorded in the JSON report.
+
+Inputs are either two ISOs (rootfs-factory.tar extracted with xorriso) or
+two already-extracted tar files (for host self-tests).
+"""
+import argparse
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import tarfile
+from pathlib import Path
+
+FIELDS = ("type", "mode", "uid", "gid", "link", "size", "sha256")
+
+
+def extract_iso(iso, target):
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if target.exists():
+        return target
+    subprocess.run(
+        ["xorriso", "-osirrox", "on", "-indev", str(iso),
+         "-extract", "/rootfs-factory.tar", str(target)],
+        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return target
+
+
+def scan(tar_path):
+    records = {}
+    with tarfile.open(tar_path, "r") as tar:
+        for member in tar:
+            name = member.name.lstrip("./")
+            if not name:
+                continue
+            digest = ""
+            if member.isfile():
+                stream = tar.extractfile(member)
+                h = hashlib.sha256()
+                while True:
+                    chunk = stream.read(1 << 20)
+                    if not chunk:
+                        break
+                    h.update(chunk)
+                digest = h.hexdigest()
+            records[name] = {
+                "type": ("file" if member.isfile() else
+                         "dir" if member.isdir() else
+                         "symlink" if member.issym() else
+                         "hardlink" if member.islnk() else "other"),
+                "mode": member.mode, "uid": member.uid, "gid": member.gid,
+                "size": member.size, "link": member.linkname,
+                "sha256": digest,
+            }
+    return records
+
+
+def is_allowed(path, prefixes):
+    return any(path == p or path.startswith(p.rstrip("/") + "/")
+               for p in prefixes)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--console",
+                    help="console ISO containing /rootfs-factory.tar")
+    ap.add_argument("--desktop",
+                    help="desktop ISO containing /rootfs-factory.tar")
+    ap.add_argument("--console-tar", help="already-extracted console tar")
+    ap.add_argument("--desktop-tar", help="already-extracted desktop tar")
+    ap.add_argument("--work", default="/tmp/compare-rootfs",
+                    help="scratch directory for ISO extraction")
+    ap.add_argument("--out", default="edition-payload-comparison.json")
+    ap.add_argument("--allow-desktop-prefix", action="append", default=[],
+                    help="expected desktop-only path prefix (repeatable)")
+    args = ap.parse_args()
+
+    if bool(args.console) != bool(args.desktop):
+        ap.error("--console and --desktop must be used together")
+    if bool(args.console_tar) != bool(args.desktop_tar):
+        ap.error("--console-tar and --desktop-tar must be used together")
+    if not (args.console or args.console_tar):
+        ap.error("provide ISOs or extracted tars")
+
+    work = Path(args.work)
+    if args.console_tar:
+        console_tar = Path(args.console_tar)
+        desktop_tar = Path(args.desktop_tar)
+    else:
+        console_tar = extract_iso(Path(args.console),
+                                  work / "console-rootfs.tar")
+        desktop_tar = extract_iso(Path(args.desktop),
+                                  work / "desktop-rootfs.tar")
+
+    console = scan(console_tar)
+    desktop = scan(desktop_tar)
+    shared = sorted(set(console) & set(desktop))
+    diffs = []
+    for name in shared:
+        a, b = console[name], desktop[name]
+        for field in FIELDS:
+            if a[field] != b[field]:
+                diffs.append({"path": name, "field": field,
+                              "console": a[field], "desktop": b[field]})
+                break
+
+    console_only = sorted(set(console) - set(desktop))
+    desktop_only = sorted(set(desktop) - set(console))
+    unexpected = [p for p in desktop_only
+                  if not is_allowed(p, args.allow_desktop_prefix)]
+    by_prefix = {}
+    for path in desktop_only:
+        top = path.split("/", 1)[0] + (
+            "/" + path.split("/", 1)[1].split("/", 1)[0]
+            if "/" in path and len(path.split("/")) > 1 else "")
+        by_prefix[top] = by_prefix.get(top, 0) + 1
+
+    report = {
+        "console_iso": str(args.console or ""),
+        "desktop_iso": str(args.desktop or ""),
+        "console_tar": str(console_tar),
+        "desktop_tar": str(desktop_tar),
+        "console_records": len(console),
+        "desktop_records": len(desktop),
+        "shared_records": len(shared),
+        "differences": diffs,
+        "console_only": console_only,
+        "desktop_only_count": len(desktop_only),
+        "desktop_only_sample": desktop_only[:200],
+        "desktop_only_by_top": dict(sorted(by_prefix.items())),
+        "allowed_desktop_prefixes": args.allow_desktop_prefix,
+        "unexpected_desktop_only": unexpected,
+    }
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n",
+                   encoding="utf-8")
+
+    print("console=%d desktop=%d shared=%d diffs=%d console_only=%d "
+          "desktop_only=%d unexpected=%d"
+          % (len(console), len(desktop), len(shared), len(diffs),
+             len(console_only), len(desktop_only), len(unexpected)))
+    if diffs:
+        for item in diffs[:10]:
+            print("DIFF %s %s console=%r desktop=%r"
+                  % (item["path"], item["field"], item["console"],
+                     item["desktop"]))
+    if console_only:
+        for path in console_only[:10]:
+            print("CONSOLE_ONLY %s" % path)
+    if unexpected:
+        for path in unexpected[:10]:
+            print("UNEXPECTED_DESKTOP_ONLY %s" % path)
+    return 1 if (diffs or console_only or unexpected) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
