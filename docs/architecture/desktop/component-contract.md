@@ -177,7 +177,9 @@ session-start 且无 desktop-start；再从挂载盘 `var/tmp` 重装并断言�
   ≥3 时等冷却结束再向同一 occ 重发一次密码，让 gate 自己清计数并验密。
 - 进程/PTY/映射任一初始化失败都 `exec /usr/bin/fbterm "$@"` 回文字门；画卡前向 stdout
   打印并 flush `+------------------------------------------+` 与 `AIKernel 登录` 或
-  `首次使用：设置 admin 密码（≥6 位）` 供串口台架识别。
+  `首次使用：设置 admin 密码（≥6 位）`。这两行走 VGA tty1，串口席位不经过 fbterm，
+  串口日志看不到；VGA 台架用 QEMU `screendump` 取证（`greeter-setup/login.ppm`，
+  见 `~/k10-evidence/b7-1201/greeter-probe-v4/`）。
 - 构建与验收：`build/desktop_component_pkg.py --web` 只多打包 greeter 一件（0755，
   `--greeter` 可覆盖源路径），32MiB 上限与确定性不变；`desktop-extra-component` 的
   allowed/required 只加 greeter，卸载 Web 组件先切回 console 模式再逐件删除，包装器留在
