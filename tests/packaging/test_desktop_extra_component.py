@@ -404,10 +404,16 @@ def test_rollback(base, package, package_sha):
 
 def make_x11_root(base):
     root = make_root(base, "x11root")
+    # merged-usr root: /lib is a symlink to usr/lib, like the factory image.
+    (root / "usr/lib/x86_64-linux-gnu").mkdir(parents=True, exist_ok=True,
+                                               mode=0o755)
+    (root / "lib").symlink_to("usr/lib")
     entries = (
         ("/usr/bin/Xvfb", "xvfb 2:21.1.12-1ubuntu1", b"xvfb fixture\n"),
         ("/usr/lib/x86_64-linux-gnu/libfixture.so.0", "builder package library",
          b"library fixture\n"),
+        ("/lib/x86_64-linux-gnu/libmerged.so.0", "builder package library",
+         b"merged fixture\n"),
         ("/usr/share/fonts/X11/misc/fixture.pcf.gz", "factory base", b"font fixture\n"),
     )
     files = {}
@@ -431,7 +437,8 @@ def test_x11(base):
     record = root / "var/lib/aikernel/components/aik-desktop-x11-runtime/backup.json"
     manifest_path = root / "etc/aikernel/X11-RUNTIME.json"
     builder_paths = {"/usr/bin/Xvfb": b"xvfb fixture\n",
-                     "/usr/lib/x86_64-linux-gnu/libfixture.so.0": b"library fixture\n"}
+                     "/usr/lib/x86_64-linux-gnu/libfixture.so.0": b"library fixture\n",
+                     "/lib/x86_64-linux-gnu/libmerged.so.0": b"merged fixture\n"}
     factory_path = "/usr/share/fonts/X11/misc/fixture.pcf.gz"
 
     fresh = run_upgrade(root, "status", "components", "aik-desktop-x11-runtime")
@@ -508,6 +515,31 @@ def test_x11(base):
           "X11 restore without a backup is refused")
 
 
+def test_x11_escape(base):
+    root = make_root(base, "x11escape")
+    outside = base / "outside"
+    outside.mkdir(mode=0o755)
+    payload = b"outside fixture\n"
+    (outside / "x.so").write_bytes(payload)
+    (root / "bad").symlink_to(outside)
+    files = {"/bad/x.so": {"origin": "builder package library",
+                           "sha256": digest(payload)}}
+    manifest = {"xvfb_package_sha256": "0" * 64, "files": files}
+    manifest_path = root / "etc/aikernel/X11-RUNTIME.json"
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    manifest_path.write_text(json.dumps(manifest, sort_keys=True) + "\n",
+                             encoding="utf-8")
+    refused = run_upgrade(root, "uninstall", "component",
+                          "aik-desktop-x11-runtime")
+    check(refused.returncode == 1 and "escapes the root" in refused.stderr,
+          "X11 uninstall refuses a directory symlink outside the root")
+    check((outside / "x.so").read_bytes() == payload
+          and manifest_path.is_file()
+          and not (root / "var/lib/aikernel/components/"
+                          "aik-desktop-x11-runtime/backup").exists(),
+          "refused symlinked-parent uninstall moves nothing")
+
+
 def contains(path):
     return os.path.lexists(path)
 
@@ -523,6 +555,7 @@ def main():
         test_web(base, source, unit, root, package, package_sha)
         test_rollback(base, package, package_sha)
         test_x11(base)
+        test_x11_escape(base)
 
 
 if __name__ == "__main__":
