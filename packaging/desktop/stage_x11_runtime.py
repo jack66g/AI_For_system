@@ -86,7 +86,9 @@ def stage(root, xvfb_deb):
         path = Path(directory)
         origin = run("dpkg-query", "-S", path)
         for source in sorted(path.rglob("*")):
-            if source.is_file():
+            # fontconfig writes a per-directory .uuid marker at boot; it is
+            # volatile and must not enter the uninstall/restore set.
+            if source.is_file() and not source.name.startswith("."):
                 install(source, str(source), origin)
 
     for path in ("/usr/bin/Xvfb", WORKER, CATALOG_LIBRARY, *("/usr/bin/" + p for p in HOST_PROGRAMS)):
