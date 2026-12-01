@@ -488,7 +488,7 @@ def install_round():
 
 
 def boot_round(tag, drive_cmd, marker, wait_cmd, pre_sleep=25,
-               wizard=False, attempts=8, done_marker=None):
+               wizard=False, attempts=8, done_marker=None, done_timeout=600):
     """起盘→（首启向导：密码×2 / 常规：gate 预填 .last 用户，密码即登录）
     →ttyS1 发一条载荷命令→marker 从 ttyS0 读（载荷自重定向）。
 
@@ -607,7 +607,7 @@ def boot_round(tag, drive_cmd, marker, wait_cmd, pre_sleep=25,
         print("gate frame / main TUI [%s]:" % tag, frame, main_tui)
         fin = wait_done.get(tag) if done_marker is None else done_marker
         if fin:
-            wait_after(ser, b1_mark, fin, 600)
+            wait_after(ser, b1_mark, fin, done_timeout)
         phase("done[%s]" % tag)
         out = ANSI.sub(b"", ser.buf[b1_mark:]).replace(
             b"\r", b"").decode("utf-8", "replace")

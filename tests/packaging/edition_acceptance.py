@@ -275,8 +275,9 @@ def battery(expect_desktop=False, expect_x11=False):
     disable_bench_watchdog()
     add_service_checks()
     install_battery_payload()
-    out, _, reached = bench.boot_round("root", bench.ROOT_DRIVE, b"==B1==", 90,
-                                       pre_sleep=15, attempts=2)
+    out, _, reached = bench.boot_round(
+        "root", bench.ROOT_DRIVE, b"==B1==", 90, pre_sleep=15, attempts=2,
+        done_timeout=1800 if expect_desktop else 600)
     (Path(bench.EVD) / "w17o-battery.txt").write_text(out)
     b5 = bench.blk(out, "==B5==", "==B7==")
     b7 = bench.blk(out, "==B7==", "==B8==")
