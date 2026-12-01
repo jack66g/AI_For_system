@@ -278,8 +278,10 @@ done
             )
             checks["Legacy gate normalized from 0600"] = "was uid=0 gid=0 mode=600" in normalization
             checks["Legacy gate group and mode"] = mode.strip() == "640 0 942"
-        slog = mounted_path("root/aik-console.log")
-        seat_launch = bench.run("sudo -n grep -F 'desktop-start' " + slog)
+        logs = (mounted_path("var/log/aik-console") + " " +
+                mounted_path("root/aik-console.log"))
+        seat_launch = bench.run("sudo -n grep -rF 'desktop-start' " + logs +
+                                " 2>/dev/null || true")
         checks["Seat desktop launched by console"] = "desktop-start" in seat_launch
 
     bench.with_disk(inspect)
