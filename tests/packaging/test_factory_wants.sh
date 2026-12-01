@@ -5,7 +5,8 @@
 #   1) aikernel-api.service unit 在出厂树；
 #   2) unit 不写 AIK_API_ALLOW_WRITE（/act 出厂默认关，开启须 drop-in）；
 #   3) unit 声明 WantedBy=multi-user.target（服务随 boot 起，读面不减）；
-#   4) SEED_ROOT 给出时：装进 seed 的 aikernel-api 二进制含写面闸
+#   4) 桌面 unit 在、ConditionPathExists 正确、wants 不在（B5 席位模型）；
+#   5) SEED_ROOT 给出时：装进 seed 的 aikernel-api 二进制含写面闸
 #      （B5-3 收口从“不启用”改为“启用但写面默认 403”，因为
 #       boot_acceptance 断言 aikernel-api 必须 active）。
 #
@@ -65,6 +66,13 @@ check "factory unit does not set AIK_API_ALLOW_WRITE" \
 	! unit_sets_allow_write
 check "factory unit still WantedBy=multi-user.target" \
 	grep -q "^WantedBy=multi-user.target$" "$factory/$unit_rel"
+
+desktop_unit="etc/systemd/system/aik-desktop.service"
+desktop_wants="etc/systemd/system/multi-user.target.wants/aik-desktop.service"
+check "factory desktop unit exists" test -f "$factory/$desktop_unit"
+check "factory desktop unit ConditionPathExists" grep -q "^ConditionPathExists=/opt/aikdesktop/desktopd$" "$factory/$desktop_unit"
+check "factory desktop unit WantedBy=multi-user.target" grep -q "^WantedBy=multi-user.target$" "$factory/$desktop_unit"
+check "factory desktop wants link absent" ! test -e "$factory/$desktop_wants"
 
 seed_bin="$seed/usr/local/sbin/aikernel-api"
 bin_has() { grep -a -q -F -e "$1" "$seed_bin"; }

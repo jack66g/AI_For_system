@@ -91,12 +91,30 @@ done
 install -m 0755 "$repo/user/desktop/web-demo/desktopd" "$root/opt/aikdesktop/desktopd"
 cmp -- "$repo/user/desktop/web-demo/desktopd" "$root/opt/aikdesktop/desktopd"
 
+check_component_occ() {
+    local component=$1 archive=$2 pkg_occ root_occ
+    pkg_occ=$(tar -xOf "$archive" component.json 2>/dev/null |
+        python3 -c 'import json,sys; print(json.load(sys.stdin).get("occ_sha256",""))' 2>/dev/null || true)
+    if [[ -z "$pkg_occ" ]]; then
+        pkg_occ=$(tar -xOf "$archive" ./component.json 2>/dev/null |
+            python3 -c 'import json,sys; print(json.load(sys.stdin).get("occ_sha256",""))' 2>/dev/null || true)
+    fi
+    root_occ=$(sha256sum "$root/usr/local/bin/occ" | cut -d ' ' -f 1)
+    if [[ -z "$pkg_occ" || "$pkg_occ" != "$root_occ" ]]; then
+        echo "$component occ_sha256 mismatch: package=${pkg_occ:-missing} root=$root_occ" >&2
+        echo "repack desktop components against the current occ (build/desktop_component_pkg.py --occ ...)" >&2
+        return 1
+    fi
+}
+
 install_component() {
     local component=$1 archive=$2 digest
     digest=$(sha256sum "$archive" | cut -d ' ' -f 1)
     AIK_UPGRADE_ROOT="$root" "$root/usr/local/sbin/aik-upgrade" \
         install userland --component "$component" "$archive" "$digest"
 }
+check_component_occ aik-desktop "$package"
+check_component_occ aik-desktop-x11 "$x11_package"
 install_component aik-desktop "$package"
 install_component aik-desktop-x11 "$x11_package"
 python3 "$repo/packaging/desktop/stage_x11_runtime.py" "$root" "$xvfb_deb"
