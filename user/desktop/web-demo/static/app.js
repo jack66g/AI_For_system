@@ -499,8 +499,137 @@ function probeVM() {
 function srcLabel(src) {
   if (src === "forwarder") { return "AIKernel 转发器 · DeepSeek"; }
   if (src === "direct") { return "DeepSeek 直连"; }
+  if (src === "occ") { return "OCC 大脑"; }
   if (src === "demo") { return "演示应答器(云端不可达)"; }
   return "";
+}
+
+/* ---------------- B5.2 确认卡(只做呈现,全部 textContent) ---------------- */
+var confirmState = {
+  timer: null, session: null, card: null, pending: null, handled: false
+};
+
+function addConfirmRow(parent, label, value) {
+  var row = document.createElement("div");
+  row.className = "confirm-row";
+  var k = document.createElement("span");
+  k.className = "confirm-k";
+  k.textContent = label;
+  var v = document.createElement("span");
+  v.className = "confirm-v";
+  v.textContent = (value === null || value === undefined) ? "" : String(value);
+  row.appendChild(k);
+  row.appendChild(v);
+  parent.appendChild(row);
+}
+
+function mkConfirmBtn(text, cls) {
+  var b = document.createElement("button");
+  b.type = "button";
+  b.className = "confirm-btn " + cls;
+  b.textContent = text;
+  return b;
+}
+
+function closeConfirmCard() {
+  if (confirmState.card && confirmState.card.parentNode) {
+    confirmState.card.parentNode.removeChild(confirmState.card);
+  }
+  confirmState.card = null;
+  confirmState.pending = null;
+  confirmState.handled = false;
+}
+
+function renderConfirmCard(p) {
+  closeConfirmCard();
+  var card = document.createElement("div");
+  card.className = "confirm-card";
+  var head = document.createElement("div");
+  head.className = "confirm-head";
+  head.textContent = "需要你的确认";
+  var meta = document.createElement("div");
+  meta.className = "confirm-meta";
+  addConfirmRow(meta, "工具", p.tool);
+  addConfirmRow(meta, "风险", p.risk);
+  addConfirmRow(meta, "理由", p.why);
+  addConfirmRow(meta, "摘要", p.digest);
+  var btns = document.createElement("div");
+  btns.className = "confirm-btns";
+  var by = mkConfirmBtn("允许", "primary");
+  var bn = mkConfirmBtn("拒绝", "danger");
+  var bs = p.ses_allow ? mkConfirmBtn("本会话同类放行", "session") : null;
+  var status = document.createElement("div");
+  status.className = "confirm-status";
+  var all = bs ? [by, bn, bs] : [by, bn];
+  function submit(answer) {
+    all.forEach(function (b) { b.disabled = true; });
+    fetch("/api/chat/confirm", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        session: confirmState.session, turn: p.turn, id: p.id, answer: answer
+      })
+    }).then(function (r) {
+      return r.json().then(function (j) { return { s: r.status, j: j }; });
+    }).then(function (o) {
+      if (o.s === 200 && o.j && o.j.ok) {
+        status.textContent = "已处理";
+        confirmState.handled = true;
+      } else {
+        status.textContent = "未处理:" +
+          ((o.j && o.j.error) || ("HTTP " + o.s));
+        all.forEach(function (b) { b.disabled = false; });
+      }
+    }).catch(function () {
+      status.textContent = "请求失败:本地服务不可达";
+      all.forEach(function (b) { b.disabled = false; });
+    });
+  }
+  by.addEventListener("click", function () { submit("y"); });
+  bn.addEventListener("click", function () { submit("n"); });
+  if (bs) { bs.addEventListener("click", function () { submit("s"); }); }
+  btns.appendChild(by);
+  btns.appendChild(bn);
+  if (bs) { btns.appendChild(bs); }
+  card.appendChild(head);
+  card.appendChild(meta);
+  card.appendChild(btns);
+  card.appendChild(status);
+  $("chat-scroll").appendChild(card);
+  $("chat-scroll").scrollTop = $("chat-scroll").scrollHeight;
+  confirmState.card = card;
+  confirmState.pending = p;
+  confirmState.handled = false;
+}
+
+function pollConfirm() {
+  if (!confirmState.timer) { return; }
+  fetch("/api/chat/confirm?session=" + encodeURIComponent(confirmState.session))
+    .then(function (r) { return r.json(); })
+    .then(function (j) {
+      if (!confirmState.timer) { return; }
+      var p = j && j.pending;
+      if (!p) {
+        if (confirmState.card && !confirmState.handled) { closeConfirmCard(); }
+        return;
+      }
+      if (confirmState.pending && confirmState.pending.turn === p.turn &&
+          confirmState.pending.id === p.id) { return; }
+      renderConfirmCard(p);
+    }).catch(function () {});
+}
+
+function startConfirmPolling(session) {
+  stopConfirmPolling();
+  confirmState.session = session;
+  confirmState.timer = setInterval(pollConfirm, 400);
+}
+
+function stopConfirmPolling() {
+  if (confirmState.timer) {
+    clearInterval(confirmState.timer);
+    confirmState.timer = null;
+  }
+  closeConfirmCard();
 }
 
 function sendChat(text) {
@@ -508,14 +637,17 @@ function sendChat(text) {
   if (!text || state.busy) { return; }
   state.busy = true;
   $("btn-send").disabled = true;
+  var session = state.session;
   addMsg("user", text, null, false);
   showTyping();
+  startConfirmPolling(session);
   var t0 = Date.now();
   fetch("/api/chat", {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ message: text, session: state.session })
+    body: JSON.stringify({ message: text, session: session })
   }).then(function (r) { return r.json(); })
     .then(function (j) {
+      stopConfirmPolling();
       hideTyping();
       var took = ((Date.now() - t0) / 1000).toFixed(1);
       var label = srcLabel(j.source);
@@ -535,6 +667,7 @@ function sendChat(text) {
       state.history.push({ role: "assistant", content: j.reply || "" });
     })
     .catch(function () {
+      stopConfirmPolling();
       hideTyping();
       addMsg("ai", "网络错误:无法连接 AIKernel 本地服务(8091)。", null, false);
     })
@@ -593,7 +726,10 @@ function refreshStats() {
 
 function updateAiBadge() {
   var b = $("badge-ai");
-  if (state.aiSource === "demo") {
+  if (state.aiSource === "occ") {
+    b.textContent = "AI:OCC 在线";
+    b.classList.add("ok");
+  } else if (state.aiSource === "demo") {
     b.textContent = "AI:演示模式";
     b.classList.remove("ok");
   } else if (state.aiSource) {
@@ -604,6 +740,13 @@ function updateAiBadge() {
 
 function probeModel() {
   fetch("/api/model").then(function (r) { return r.json(); }).then(function (m) {
+    if (m.backend === "occ") {
+      if (!state.aiSource) {
+        $("badge-ai").textContent = "AI:OCC 已接入";
+        $("badge-ai").classList.add("ok");
+      }
+      return;
+    }
     if (!state.aiSource) {
       $("badge-ai").textContent = m.key_loaded ? "AI:云端已配置" : "AI:无密钥";
     }
@@ -981,6 +1124,43 @@ function applyCustomTheme() {
     }).catch(function () { toast("自定义主题请求失败"); });
 }
 
+/* ---------------- AI 模型（OCC）配置：只转发，不落浏览器存储 ---------------- */
+function saveModelConfig() {
+  var protocol = $("model-protocol").value;
+  var model = $("model-name").value.trim();
+  var url = $("model-url").value.trim();
+  var key = $("model-key").value;
+  $("model-key").value = "";  /* 提交即清空 */
+  if (!model || !url || !key) {
+    $("model-status").textContent = "请填写模型名、Base URL 与 API Key";
+    return;
+  }
+  $("model-status").textContent = "正在测试并保存…";
+  $("model-save").disabled = true;
+  fetch("/api/model/config", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      protocol: protocol, model: model, url: url, api_key: key
+    })
+  }).then(function (r) {
+    return r.json().then(function (j) { return { s: r.status, j: j }; });
+  }).then(function (o) {
+    var j = o.j || {};
+    if (j.ok) {
+      $("model-status").textContent = "已保存:模型 " + (j.model || model);
+      toast("模型配置已测试并保存");
+      notify("AI 模型", "OCC 模型配置已更新", "settings");
+    } else {
+      $("model-status").textContent = "失败:" +
+        (j.error || j.result || ("HTTP " + o.s));
+    }
+  }).catch(function () {
+    $("model-status").textContent = "请求失败:本地服务不可达";
+  }).then(function () {
+    $("model-save").disabled = false;
+  });
+}
+
 function openAbout() {
   fetch("/api/health").then(function (r) { return r.json(); })
     .then(function (j) {
@@ -1195,6 +1375,7 @@ function bind() {
   $("about-close").addEventListener("click", function () {
     $("about-modal").classList.remove("open");
   });
+  $("model-save").addEventListener("click", saveModelConfig);
   [["settings", "settings"], ["about-modal", "about"]].forEach(function (p) {
     $(p[0]).addEventListener("click", function (e) {
       if (e.target === $(p[0])) { $(p[0]).classList.remove("open"); }

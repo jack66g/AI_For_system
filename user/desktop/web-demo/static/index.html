@@ -174,6 +174,26 @@
         <p class="set-note" id="pin-status">PIN 状态加载中…</p>
         <p class="set-note">任选主色即刻全系统生效(聊天/任务栏/壁纸/气泡),
           并持久化到 theme.json 的 custom 主题。PIN 仅存 hash,错误 3 次锁 30 秒。</p>
+        <div class="set-sec">
+          <b class="set-sec-title">AI 模型（OCC）</b>
+          <label class="set-row">协议
+            <select id="model-protocol">
+              <option value="openai">openai</option>
+              <option value="anthropic">anthropic</option>
+            </select></label>
+          <label class="set-row">模型名
+            <input type="text" id="model-name" maxlength="95"
+              placeholder="模型名" autocomplete="off"></label>
+          <label class="set-row">Base URL
+            <input type="text" id="model-url" maxlength="255"
+              placeholder="https://…/v1" autocomplete="off"></label>
+          <label class="set-row">API Key
+            <input type="password" id="model-key" maxlength="767"
+              placeholder="sk-…" autocomplete="new-password"></label>
+          <button id="model-save" class="send-btn-wide">测试并保存</button>
+          <p class="set-note" id="model-status">密钥只随本次请求转发给 OCC
+            (0600 写入 ~/.aikernel/model.toml),不写入浏览器存储。</p>
+        </div>
       </div>
       <div class="modal-foot">
         <button id="settings-apply" class="send-btn-wide">应用并保存</button>

@@ -5,6 +5,15 @@
 隔离约定（照 tests/console/tui/test_readtools_pty.py:130-149 的先 pop 再 set）：
 HOME、AIK_DESKTOP_ROOT、端口、occ 全部落在本台架的临时目录里；任何 OCC_*/
 AIK_DESKTOP_* 都先从环境里 pop 掉再显式设置，绝不读写真实 ~/.occ、~/.aikernel。
+
+B5.2 起 STUB_SRC 支持 confirm 模式（OCC_DESKTOP_CONFIRM=1）：
+  P 帧读 prompt → C 帧 7 段（id/tool/risk/ses_allow/key/why/digest）→ 读 A 帧
+  → 按 y/n/s 产生文件并回 T 帧。STUB_MODE 取值：
+    ok（plain）/ confirm-y / confirm-n / confirm-s / confirm-w2 /
+    confirm-timeout / garbage-c / half-frame / confirm-exit4。
+
+AIK_TEST_REAL_OCC=1（或 Seat(real_occ=True)）时不用 stub，直接
+REPO/user/ai-runtime/occ/occ；基线 occ 没有 A 帧模式，confirm 用例预期失败。
 """
 import http.client
 import json
@@ -21,11 +30,15 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 WEB = os.path.join(REPO, "user", "desktop", "web-demo")
 DESKTOPD = os.path.join(WEB, "desktopd")
+REAL_OCC = os.path.join(REPO, "user", "ai-runtime", "occ", "occ")
+REAL_OCC_ENV = os.environ.get("AIK_TEST_REAL_OCC") == "1"
 
 OCC_ENV_KEYS = (
     "OCC_READ_TOOLS", "OCC_RECALL_TOOL", "OCC_NETCFG_TOOLS", "OCC_ORCH_TOOLS",
     "OCC_MODEL_TOOLS", "OCC_KERNEL_TOOLS", "OCC_TRACE_DIR", "OCC_DB",
     "OCC_MODEL_TOML", "OCC_PROVIDER_TOML",
+    "OCC_DESKTOP_CONFIRM", "OCC_DESKTOP_SES_ALLOW",
+    "OCC_DESKTOP_CONFIRM_TIMEOUT_MS",
 )
 DESK_ENV_KEYS = (
     "AIK_DESKTOP_ROOT", "AIK_DESKTOP_SEAT", "AIK_DESKTOP_OCC",
@@ -65,6 +78,12 @@ def ensure_built():
         sys.exit(1)
 
 
+def ensure_real_occ():
+    if not (os.path.isfile(REAL_OCC) and os.access(REAL_OCC, os.X_OK)):
+        print("真 occ 未构建：先 make -C user/ai-runtime/occ all", file=sys.stderr)
+        sys.exit(1)
+
+
 def free_port():
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     s.bind(("127.0.0.1", 0))
@@ -76,19 +95,48 @@ def free_port():
 STUB_SRC = r'''#!/usr/bin/env python3
 import json, os, sys, time
 
+CONFIRM_KEY = "write-outzone"
+
+
 def record(kind, extra):
     path = os.environ.get("STUB_LOG")
     if not path:
         return
     env = {k: os.environ.get(k) for k in (
         "OCC_READ_TOOLS", "OCC_RECALL_TOOL", "OCC_NETCFG_TOOLS",
-        "OCC_ORCH_TOOLS", "AIK_DESKTOP_SEAT", "HOME")}
+        "OCC_ORCH_TOOLS", "OCC_DESKTOP_CONFIRM", "OCC_DESKTOP_SES_ALLOW",
+        "OCC_DESKTOP_CONFIRM_TIMEOUT_MS", "AIK_DESKTOP_SEAT", "HOME")}
     with open(path, "a", encoding="utf-8") as fh:
         fh.write(json.dumps({"kind": kind, "argv": sys.argv[1:], "env": env,
                              "extra": extra}, ensure_ascii=False) + "\n")
 
+
 def frame(op, payload):
     return op + bytes([len(payload) >> 8, len(payload) & 0xFF]) + payload
+
+
+def read_frame(stream):
+    hdr = stream.read(3)
+    if not hdr or len(hdr) < 3:
+        return None, None
+    op = hdr[0:1]
+    n = (hdr[1] << 8) | hdr[2]
+    data = stream.read(n) if n else b""
+    if data is None or len(data) < n:
+        return None, None
+    return op, data
+
+
+def effect_path(tag):
+    log = os.environ.get("STUB_LOG")
+    base = os.path.dirname(log) if log else os.getcwd()
+    return os.path.join(base, "stub-effect-" + tag + ".txt")
+
+
+def make_effect(tag):
+    with open(effect_path(tag), "w", encoding="utf-8") as fh:
+        fh.write("written by stub " + tag + "\n")
+
 
 mode = os.environ.get("STUB_MODE", "ok")
 
@@ -113,9 +161,49 @@ if len(sys.argv) == 3 and sys.argv[1] == "--desktop-session-new":
 
 if len(sys.argv) == 5 and sys.argv[1] == "--desktop-chat":
     db, sid, ident = sys.argv[2], sys.argv[3], sys.argv[4]
-    prompt = sys.stdin.buffer.read()
-    record("chat", {"db": db, "sid": sid, "ident": ident,
-                    "prompt": prompt.decode("utf-8", "replace")})
+    confirm = os.environ.get("OCC_DESKTOP_CONFIRM") == "1"
+
+    if not confirm:
+        # B5.1 plain：stdin 读到 EOF 的裸 prompt
+        prompt = sys.stdin.buffer.read()
+        record("chat", {"db": db, "sid": sid, "ident": ident,
+                        "prompt": prompt.decode("utf-8", "replace"),
+                        "confirm": False})
+        if mode == "exit3":
+            sys.stderr.write("unconfigured model\n")
+            sys.exit(3)
+        if mode == "exit4":
+            sys.exit(4)
+        if mode == "exit1":
+            sys.stderr.write("boom\n")
+            sys.exit(1)
+        if mode == "garbage":
+            sys.stdout.buffer.write(b"Z" + b"\x00\x04junk")
+            sys.stdout.buffer.flush()
+            sys.exit(0)
+        if mode == "slow":
+            time.sleep(30)
+            sys.exit(0)
+        text = ("echo:" + prompt.decode("utf-8")).encode("utf-8")
+        # 先吐一段会被 R 丢弃的文本，再吐完整回复：验证 R = 重置已收文本
+        out = frame(b"T", "即将重置".encode("utf-8")) + frame(b"R", b"") + frame(b"T", text)
+        sys.stdout.buffer.write(out)
+        sys.stdout.buffer.flush()
+        sys.exit(0)
+
+    # confirm 模式：P 帧 → C 帧 → 等 A 帧 → T 帧
+    inp = sys.stdin.buffer
+    out = sys.stdout.buffer
+    op, data = read_frame(inp)
+    if op != b"P" or data is None:
+        record("chat", {"db": db, "sid": sid, "ident": ident,
+                        "confirm": True, "error": "no-p-frame"})
+        sys.exit(2)
+    prompt = data.decode("utf-8", "replace")
+    allow = os.environ.get("OCC_DESKTOP_SES_ALLOW", "")
+    record("chat", {"db": db, "sid": sid, "ident": ident, "prompt": prompt,
+                    "confirm": True})
+    # 非确认专用模式：保持 B5.1 台架的语义（供四套旧台架继续跑）
     if mode == "exit3":
         sys.stderr.write("unconfigured model\n")
         sys.exit(3)
@@ -125,17 +213,61 @@ if len(sys.argv) == 5 and sys.argv[1] == "--desktop-chat":
         sys.stderr.write("boom\n")
         sys.exit(1)
     if mode == "garbage":
-        sys.stdout.buffer.write(b"Z" + b"\x00\x04junk")
-        sys.stdout.flush()
+        out.write(b"Z" + b"\x00\x04junk")
+        out.flush()
         sys.exit(0)
     if mode == "slow":
         time.sleep(30)
         sys.exit(0)
-    text = ("echo:" + prompt.decode("utf-8")).encode("utf-8")
-    # 先吐一段会被 R 丢弃的文本，再吐完整回复：验证 R = 重置已收文本
-    out = frame(b"T", "即将重置".encode("utf-8")) + frame(b"R", b"") + frame(b"T", text)
-    sys.stdout.buffer.write(out)
-    sys.stdout.flush()
+    if mode == "ok":
+        out.write(frame(b"T", ("echo:" + prompt).encode("utf-8")))
+        out.flush()
+        sys.exit(0)
+    if mode == "confirm-exit4":
+        sys.exit(4)
+    if mode == "half-frame":
+        out.write(b"T\x00")
+        out.flush()
+        sys.exit(0)
+    if mode == "confirm-s" and CONFIRM_KEY in allow.split(","):
+        # 上一 turn 人工 s 的键已预载：本次不再问（审计 ALLOW/session 语义）
+        out.write(frame(b"T", ("session-allow:" + prompt).encode("utf-8")))
+        out.flush()
+        sys.exit(0)
+    if mode == "garbage-c":
+        # 6 段（少 1 段）的坏 C 帧：desktopd 必须 502 而不是静默
+        out.write(frame(b"C", b"1\twrite\tW1\t1\tkey"))
+        out.flush()
+        sys.exit(0)
+    ses_allow = "0" if mode == "confirm-w2" else "1"
+    cpayload = "\t".join([
+        "1", "write", "W1", ses_allow, CONFIRM_KEY,
+        "写入演示文件（测试桩）", "path=/tmp/demo;bytes=8",
+    ]).encode("utf-8")
+    out.write(frame(b"C", cpayload))
+    out.flush()
+    if mode == "confirm-timeout":
+        # 不读 A：稍后自行退出，验证 turn 结束即清 pending
+        time.sleep(0.3)
+        out.write(frame(b"T", "confirm-timeout".encode("utf-8")))
+        out.flush()
+        sys.exit(0)
+    op, data = read_frame(inp)
+    if op != b"A" or data is None:
+        sys.exit(0)
+    try:
+        aid, ans = data.decode("ascii").split(" ")
+    except Exception:
+        sys.exit(0)
+    if aid != "1" or ans not in ("y", "n", "s"):
+        sys.exit(0)
+    if ans in ("y", "s"):
+        make_effect(ans)
+        text = "confirm:%s:created:%s" % (ans, prompt)
+    else:
+        text = "confirm:n:refused:%s" % prompt
+    out.write(frame(b"T", text.encode("utf-8")))
+    out.flush()
     sys.exit(0)
 
 sys.stderr.write("unsupported argv\n")
@@ -162,12 +294,17 @@ class Seat:
     """起一个 desktopd（席位/静态壳），用完即删临时目录。"""
 
     def __init__(self, seat="vga", root=None, stub_mode="ok", use_stub=True,
-                 extra_env=None, apps_dir="/nonexistent-applications"):
+                 extra_env=None, apps_dir="/nonexistent-applications",
+                 real_occ=None, home=None):
         self.tmp = tempfile.mkdtemp(prefix="b5w2-")
-        self.home = os.path.join(self.tmp, "home")
-        os.makedirs(self.home, mode=0o700)
+        self.home = home or os.path.join(self.tmp, "home")
+        os.makedirs(self.home, mode=0o700, exist_ok=True)
         self.stub_log_path = os.path.join(self.tmp, "stub.log")
-        self.stub = write_stub(self.tmp) if use_stub else None
+        self.real_occ = REAL_OCC_ENV if real_occ is None else bool(real_occ)
+        self.use_stub = use_stub and not self.real_occ
+        self.stub = write_stub(self.tmp) if self.use_stub else None
+        if self.real_occ:
+            ensure_real_occ()
         self.port = free_port()
         if root == "tmp":
             self.root = os.path.join(self.tmp, "root")
@@ -186,10 +323,15 @@ class Seat:
         env["AIK_DESKTOP_APPS_DIR"] = apps_dir
         if root:
             env["AIK_DESKTOP_ROOT"] = self.root
-        if use_stub:
+        if self.use_stub:
             env["AIK_DESKTOP_OCC"] = self.stub
             env["STUB_LOG"] = self.stub_log_path
             env["STUB_MODE"] = stub_mode
+        elif self.real_occ:
+            env["AIK_DESKTOP_OCC"] = REAL_OCC
+            if "AIK_DESKTOP_CHAT_TIMEOUT" not in (extra_env or {}):
+                # 基线 occ 没有 confirm 帧模式：给个短超时，别让预期失败等 120s
+                env["AIK_DESKTOP_CHAT_TIMEOUT"] = "10"
         if extra_env:
             env.update(extra_env)
 
@@ -272,13 +414,23 @@ class Seat:
         except OSError:
             return []
 
+    def model_toml(self):
+        return os.path.join(self.home, ".aikernel", "model.toml")
+
     def identity(self):
         st = os.stat(self.db_path())
         return "%x:%x" % (st.st_dev, st.st_ino)
 
+    def effect_paths(self):
+        return [p for p in (
+            os.path.join(self.tmp, "stub-effect-y.txt"),
+            os.path.join(self.tmp, "stub-effect-s.txt"),
+        ) if os.path.exists(p)]
+
     # ---- HTTP ----
-    def request(self, method, path, body=None, headers=None, host=None):
-        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=25)
+    def request(self, method, path, body=None, headers=None, host=None,
+                timeout=25):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)
         hdrs = {"Host": host if host is not None
                 else "127.0.0.1:%d" % self.port}
         if headers:
@@ -300,10 +452,34 @@ class Seat:
     def cookie_headers(self):
         return {"Cookie": "aik_seat=%s" % self.token()}
 
-    def chat(self, message, sid="default"):
+    def chat(self, message, sid="default", timeout=25):
         return self.request("POST", "/api/chat",
                             {"message": message, "session": sid},
-                            self.cookie_headers())
+                            self.cookie_headers(), timeout=timeout)
+
+    # ---- B5.2 确认端点 ----
+    def confirm_get(self, sid="default", headers=None):
+        st, hdr, body = self.request(
+            "GET", "/api/chat/confirm?session=" + sid,
+            headers=headers if headers is not None else self.cookie_headers())
+        return st, jbody(body)
+
+    def confirm_post(self, sid, turn, cid, answer, headers=None):
+        st, hdr, body = self.request(
+            "POST", "/api/chat/confirm",
+            {"session": sid, "turn": turn, "id": cid, "answer": answer},
+            headers if headers is not None else self.cookie_headers())
+        return st, jbody(body)
+
+    def wait_pending(self, sid="default", timeout=10.0):
+        """轮询 GET /api/chat/confirm 直到有 pending；返回 dict 或 None。"""
+        end = time.time() + timeout
+        while time.time() < end:
+            st, j = self.confirm_get(sid)
+            if st == 200 and isinstance(j.get("pending"), dict):
+                return j["pending"]
+            time.sleep(0.05)
+        return None
 
 
 def jbody(data):

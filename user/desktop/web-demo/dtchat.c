@@ -17,6 +17,7 @@
  * read_proc_stats/read_model_conf 自 desktopd.c 移入(T6b 向量锁定;
  * mem_used_pct 修正为 round 后的 NUM,原先 INT 被 stats 归一掩蔽)。
  */
+#define _DEFAULT_SOURCE
 #define _POSIX_C_SOURCE 200809L
 
 #include <errno.h>
@@ -44,6 +45,7 @@
 #include "desktop/dtstate.h"
 #include "desktop/dtvm.h"
 #include "desktop/occ_chat.h"
+#include "desktop/occ_setup.h"
 
 /* ---------------------------------------------------------------- 码点正则底座 */
 
@@ -1554,13 +1556,33 @@ static int occ_db_identity(const char *db, char out[64])
 	return 0;
 }
 
-/* 子进程 env：继承其余变量，显式置三个 R 工具开关；删掉编排总闸，
- * 也绝不追加 --allow-w2（写面保持 fail-closed）。 */
+/* 子进程 env：继承其余变量，显式置三个 R 工具开关；删掉编排总闸与
+ * confirm 旗的继承值（本进程按入口显式决定），绝不追加 --allow-w2
+ * （写面保持 fail-closed）。OCC_DESKTOP_CONFIRM_TIMEOUT_MS 只给测试钩子，
+ * 永不进入产品子进程。
+ *
+ * model_setup：再剔除 OCC_MODEL_TOML/OCC_PROVIDER_TOML/OCC_DB/OCC_DESKTOP_*，
+ * 让 `occ --desktop-model` 按 $HOME/.aikernel 走真实落盘路径（带这些
+ * 覆盖时它的 TEST 直接 UNSAFE）。 */
 static int occ_env_skip(const char *entry)
 {
 	static const char *const keys[] = {
 		"OCC_READ_TOOLS=", "OCC_RECALL_TOOL=", "OCC_NETCFG_TOOLS=",
-		"OCC_ORCH_TOOLS=",
+		"OCC_ORCH_TOOLS=", "OCC_DESKTOP_CONFIRM=",
+		"OCC_DESKTOP_SES_ALLOW=", "OCC_DESKTOP_CONFIRM_TIMEOUT_MS=",
+	};
+
+	for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++)
+		if (!strncmp(entry, keys[i], strlen(keys[i])))
+			return 1;
+	return 0;
+}
+
+static int occ_env_skip_model(const char *entry)
+{
+	static const char *const keys[] = {
+		"OCC_MODEL_TOML=", "OCC_PROVIDER_TOML=", "OCC_DB=",
+		"OCC_DESKTOP_",
 	};
 
 	for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++)
@@ -1578,22 +1600,36 @@ static void occ_env_free(char **env)
 	free(env);
 }
 
-static char **occ_env_build(void)
+struct occ_env_opts {
+	int confirm;            /* 追加 OCC_DESKTOP_CONFIRM=1 */
+	const char *ses_allow;  /* 非空时追加 OCC_DESKTOP_SES_ALLOW=<它> */
+	int model_setup;        /* 剔除模型/DB/桌面覆盖，供 --desktop-model */
+};
+
+static char **occ_env_build(const struct occ_env_opts *opts)
 {
 	extern char **environ;
 	static const char *const add[] = {
 		"OCC_READ_TOOLS=1", "OCC_RECALL_TOOL=1", "OCC_NETCFG_TOOLS=1",
 	};
 	size_t n = 0, k = 0;
+	size_t extra = 3;
 	char **env;
 
+	if (opts && opts->confirm)
+		extra++;
+	if (opts && opts->ses_allow && opts->ses_allow[0])
+		extra++;
 	while (environ && environ[n])
 		n++;
-	env = calloc(n + 4, sizeof(*env));
+	env = calloc(n + extra + 1, sizeof(*env));
 	if (!env)
 		return NULL;
 	for (size_t i = 0; i < n; i++) {
 		if (occ_env_skip(environ[i]))
+			continue;
+		if (opts && opts->model_setup &&
+		    occ_env_skip_model(environ[i]))
 			continue;
 		env[k] = strdup(environ[i]);
 		if (!env[k])
@@ -1606,6 +1642,25 @@ static char **occ_env_build(void)
 			goto fail;
 		k++;
 	}
+	if (opts && opts->confirm) {
+		env[k] = strdup("OCC_DESKTOP_CONFIRM=1");
+		if (!env[k])
+			goto fail;
+		k++;
+	}
+	if (opts && opts->ses_allow && opts->ses_allow[0]) {
+		char *one;
+		size_t len = strlen("OCC_DESKTOP_SES_ALLOW=") +
+			     strlen(opts->ses_allow) + 1;
+
+		one = malloc(len);
+		if (!one)
+			goto fail;
+		snprintf(one, len, "OCC_DESKTOP_SES_ALLOW=%s",
+			 opts->ses_allow);
+		env[k] = one;
+		k++;
+	}
 	env[k] = NULL;
 	return env;
 fail:
@@ -1613,9 +1668,434 @@ fail:
 	return NULL;
 }
 
+/* ---------------------------------------------------------------- 确认注册表 */
+
+/* 每 session 一个在飞 turn（≤8 槽）；C 帧登记 pending，POST 回 A 帧。
+ * allow 表按 session 保留（进程内存 only；desktopd 退出即失）。 */
+#define DT_CONFIRM_SLOTS 8
+#define DT_CONFIRM_TURN_HEX 16
+#define DT_CONFIRM_SESSION_MAX 64
+#define DT_CONFIRM_KEY_MAX 47
+#define DT_CONFIRM_ALLOW_MAX 8
+
+struct dt_confirm_turn {
+	int used;
+	char session[DT_CONFIRM_SESSION_MAX + 1];
+	char turn[DT_CONFIRM_TURN_HEX + 1];
+	int fd; /* occ stdin/stdout（=-1 = 未绑定/已收） */
+	int pending;
+	int id;
+	int ses_allow;
+	char tool[48];
+	char risk[8];
+	char why[201];
+	char digest[241];
+	char key[DT_CONFIRM_KEY_MAX + 1];
+};
+
+struct dt_confirm_allow {
+	int used;
+	char session[DT_CONFIRM_SESSION_MAX + 1];
+	char keys[DT_CONFIRM_ALLOW_MAX][DT_CONFIRM_KEY_MAX + 1];
+	int n;
+};
+
+static struct dt_confirm_turn g_confirm_turns[DT_CONFIRM_SLOTS];
+static struct dt_confirm_allow g_confirm_allow[DT_CONFIRM_SLOTS];
+static pthread_mutex_t g_confirm_lock = PTHREAD_MUTEX_INITIALIZER;
+
+/* 严格 [A-Za-z0-9_-]{1,64}（query 参数不受 dt_regex_session 的尾 \n 宽容） */
+static int confirm_session_valid(const char *s)
+{
+	size_t n;
+
+	if (!s)
+		return 0;
+	n = strlen(s);
+	if (n < 1 || n > DT_CONFIRM_SESSION_MAX)
+		return 0;
+	for (size_t i = 0; i < n; i++) {
+		char c = s[i];
+
+		if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+		      (c >= '0' && c <= '9') || c == '_' || c == '-'))
+			return 0;
+	}
+	return 1;
+}
+
+/* 会话放行键：[A-Za-z0-9_-]{1,47}（与 occ w2_reason_key 输出同口径） */
+static int confirm_key_valid(const char *k)
+{
+	size_t n;
+
+	if (!k)
+		return 0;
+	n = strlen(k);
+	if (n < 1 || n > DT_CONFIRM_KEY_MAX)
+		return 0;
+	for (size_t i = 0; i < n; i++) {
+		char c = k[i];
+
+		if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+		      (c >= '0' && c <= '9') || c == '_' || c == '-'))
+			return 0;
+	}
+	return 1;
+}
+
+static int confirm_turn_token(char out[DT_CONFIRM_TURN_HEX + 1])
+{
+	static const char hex[] = "0123456789abcdef";
+	unsigned char rnd[DT_CONFIRM_TURN_HEX / 2];
+	int fd;
+	size_t off = 0;
+
+	fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		return -1;
+	while (off < sizeof(rnd)) {
+		ssize_t n = read(fd, rnd + off, sizeof(rnd) - off);
+
+		if (n > 0) {
+			off += (size_t)n;
+			continue;
+		}
+		if (n < 0 && errno == EINTR)
+			continue;
+		close(fd);
+		return -1;
+	}
+	close(fd);
+	for (size_t i = 0; i < sizeof(rnd); i++) {
+		out[2 * i] = hex[rnd[i] >> 4];
+		out[2 * i + 1] = hex[rnd[i] & 0x0f];
+	}
+	out[DT_CONFIRM_TURN_HEX] = '\0';
+	return 0;
+}
+
+static struct dt_confirm_turn *confirm_find_locked(const char *session)
+{
+	for (size_t i = 0; i < DT_CONFIRM_SLOTS; i++)
+		if (g_confirm_turns[i].used &&
+		    strcmp(g_confirm_turns[i].session, session) == 0)
+			return &g_confirm_turns[i];
+	return NULL;
+}
+
+static struct dt_confirm_allow *confirm_allow_find_locked(const char *session)
+{
+	for (size_t i = 0; i < DT_CONFIRM_SLOTS; i++)
+		if (g_confirm_allow[i].used &&
+		    strcmp(g_confirm_allow[i].session, session) == 0)
+			return &g_confirm_allow[i];
+	return NULL;
+}
+
+/* 开始一个 turn；-2 = 同 session 已有在飞 turn，-3 = 槽满，-1 = 取随机失败 */
+static int confirm_turn_begin(const char *session, char turn[DT_CONFIRM_TURN_HEX + 1],
+			      char *err, size_t errcap)
+{
+	struct dt_confirm_turn *slot = NULL;
+
+	pthread_mutex_lock(&g_confirm_lock);
+	if (confirm_find_locked(session)) {
+		pthread_mutex_unlock(&g_confirm_lock);
+		snprintf(err, errcap, "会话繁忙：该会话已有进行中的 OCC 回合");
+		return -2;
+	}
+	for (size_t i = 0; i < DT_CONFIRM_SLOTS; i++)
+		if (!g_confirm_turns[i].used) {
+			slot = &g_confirm_turns[i];
+			break;
+		}
+	if (!slot) {
+		pthread_mutex_unlock(&g_confirm_lock);
+		snprintf(err, errcap, "并发确认回合已满（%d）",
+			 DT_CONFIRM_SLOTS);
+		return -3;
+	}
+	if (confirm_turn_token(turn) != 0) {
+		pthread_mutex_unlock(&g_confirm_lock);
+		snprintf(err, errcap, "无法生成确认回合令牌（/dev/urandom）");
+		return -1;
+	}
+	memset(slot, 0, sizeof(*slot));
+	slot->used = 1;
+	slot->fd = -1;
+	snprintf(slot->session, sizeof(slot->session), "%s", session);
+	snprintf(slot->turn, sizeof(slot->turn), "%s", turn);
+	pthread_mutex_unlock(&g_confirm_lock);
+	return 0;
+}
+
+/* spawn 后把 occ fd 挂进槽（POST 线程据此写 A 帧） */
+static void confirm_turn_bind(const char *session, const char *turn, int fd)
+{
+	pthread_mutex_lock(&g_confirm_lock);
+	{
+		struct dt_confirm_turn *slot = confirm_find_locked(session);
+
+		if (slot && strcmp(slot->turn, turn) == 0)
+			slot->fd = fd;
+	}
+	pthread_mutex_unlock(&g_confirm_lock);
+}
+
+/* turn 结束：清槽（allow 表保留）；fd 在这里统一关，避免 POST 写到复用号 */
+static void confirm_turn_release(const char *session, const char *turn, int fd)
+{
+	int slot_fd = -1;
+
+	pthread_mutex_lock(&g_confirm_lock);
+	{
+		struct dt_confirm_turn *slot = confirm_find_locked(session);
+
+		if (slot && strcmp(slot->turn, turn) == 0) {
+			slot_fd = slot->fd;
+			slot->fd = -1;
+			slot->pending = 0;
+			slot->used = 0;
+			explicit_bzero(slot, sizeof(*slot));
+		}
+	}
+	pthread_mutex_unlock(&g_confirm_lock);
+	if (slot_fd >= 0)
+		close(slot_fd);
+	if (fd >= 0 && fd != slot_fd)
+		close(fd);
+}
+
+static void confirm_clear_pending_locked(struct dt_confirm_turn *slot)
+{
+	slot->pending = 0;
+	slot->id = 0;
+	explicit_bzero(slot->key, sizeof(slot->key));
+}
+
+/* C 帧 7 段：id\ttool\trisk\tses_allow\tkey\twhy\tdigest */
+static int confirm_register_pending(const char *session, const char *turn,
+				    const char *payload, size_t len)
+{
+	const char *field[7];
+	size_t flen[7];
+	size_t off = 0, fidx = 0;
+	struct dt_confirm_turn in;
+	int id = 0;
+	long idv = 0;
+
+	if (!len || memchr(payload, '\0', len))
+		return -1;
+	for (size_t i = 0; i < len; i++) {
+		if (payload[i] != '\t')
+			continue;
+		if (fidx >= 6)
+			return -1;
+		field[fidx] = payload + off;
+		flen[fidx] = i - off;
+		fidx++;
+		off = i + 1;
+	}
+	if (fidx != 6)
+		return -1;
+	field[6] = payload + off;
+	flen[6] = len - off;
+	for (size_t i = 0; i < 7; i++)
+		if (!flen[i])
+			return -1;
+	/* id 十进制 1..999999 */
+	if (flen[0] > 6)
+		return -1;
+	for (size_t i = 0; i < flen[0]; i++) {
+		if (field[0][i] < '0' || field[0][i] > '9')
+			return -1;
+		idv = idv * 10 + (field[0][i] - '0');
+	}
+	if (idv < 1 || idv > 999999)
+		return -1;
+	id = (int)idv;
+	if (flen[1] > 47 || flen[3] > 1 || flen[4] > DT_CONFIRM_KEY_MAX ||
+	    flen[5] > 200 || flen[6] > 240)
+		return -1;
+	memset(&in, 0, sizeof(in));
+	if ((flen[2] != 2) ||
+	    !((field[2][0] == 'W') && (field[2][1] == '1' || field[2][1] == '2')))
+		return -1;
+	if (!(flen[3] == 1 && (field[3][0] == '0' || field[3][0] == '1')))
+		return -1;
+	for (size_t i = 0; i < flen[1]; i++)
+		if ((unsigned char)field[1][i] < 33 ||
+		    (unsigned char)field[1][i] > 126)
+			return -1;
+	{
+		char key[DT_CONFIRM_KEY_MAX + 1];
+
+		memcpy(key, field[4], flen[4]);
+		key[flen[4]] = '\0';
+		if (!confirm_key_valid(key))
+			return -1;
+		snprintf(in.key, sizeof(in.key), "%s", key);
+	}
+	memcpy(in.tool, field[1], flen[1]);
+	in.tool[flen[1]] = '\0';
+	in.risk[0] = 'W';
+	in.risk[1] = field[2][1];
+	in.risk[2] = '\0';
+	in.ses_allow = field[3][0] == '1';
+	in.id = id;
+	/* why/digest：C0/CR/LF 已由 occ 净化；这里再兜一层并拒绝 NUL */
+	for (size_t f = 5; f < 7; f++) {
+		char *dst = f == 5 ? in.why : in.digest;
+		size_t cap = f == 5 ? sizeof(in.why) : sizeof(in.digest);
+
+		if (flen[f] >= cap)
+			return -1;
+		for (size_t i = 0; i < flen[f]; i++) {
+			unsigned char c = (unsigned char)field[f][i];
+
+			dst[i] = (c < 0x20 || c == 0x7f) ? ' ' : (char)c;
+		}
+		dst[flen[f]] = '\0';
+	}
+	pthread_mutex_lock(&g_confirm_lock);
+	{
+		struct dt_confirm_turn *slot = confirm_find_locked(session);
+
+		if (!slot || strcmp(slot->turn, turn) != 0) {
+			pthread_mutex_unlock(&g_confirm_lock);
+			return -1;
+		}
+		slot->pending = 1;
+		slot->id = in.id;
+		slot->ses_allow = in.ses_allow;
+		snprintf(slot->tool, sizeof(slot->tool), "%s", in.tool);
+		snprintf(slot->risk, sizeof(slot->risk), "%s", in.risk);
+		snprintf(slot->why, sizeof(slot->why), "%s", in.why);
+		snprintf(slot->digest, sizeof(slot->digest), "%s", in.digest);
+		snprintf(slot->key, sizeof(slot->key), "%s", in.key);
+	}
+	pthread_mutex_unlock(&g_confirm_lock);
+	return 0;
+}
+
+/* allow 表是否还能收入 key（已存在也算可收；用于先写 A 再入库） */
+static int confirm_allow_has_room_locked(const char *session, const char *key)
+{
+	struct dt_confirm_allow *a = confirm_allow_find_locked(session);
+
+	if (a) {
+		for (int i = 0; i < a->n; i++)
+			if (strcmp(a->keys[i], key) == 0)
+				return 1;
+		return a->n < DT_CONFIRM_ALLOW_MAX;
+	}
+	for (size_t i = 0; i < DT_CONFIRM_SLOTS; i++)
+		if (!g_confirm_allow[i].used)
+			return 1;
+	return 0;
+}
+
+/* allow 表：去重、≤8；返回 0 = 已入表（或已存在），-1 = 非法/已满 */
+static int confirm_allow_add_locked(const char *session, const char *key)
+{
+	struct dt_confirm_allow *a = confirm_allow_find_locked(session);
+
+	if (!a) {
+		for (size_t i = 0; i < DT_CONFIRM_SLOTS; i++)
+			if (!g_confirm_allow[i].used) {
+				a = &g_confirm_allow[i];
+				break;
+			}
+		if (!a)
+			return -1;
+		memset(a, 0, sizeof(*a));
+		a->used = 1;
+		snprintf(a->session, sizeof(a->session), "%s", session);
+	}
+	for (int i = 0; i < a->n; i++)
+		if (strcmp(a->keys[i], key) == 0)
+			return 0;
+	if (a->n >= DT_CONFIRM_ALLOW_MAX)
+		return -1;
+	snprintf(a->keys[a->n], sizeof(a->keys[a->n]), "%s", key);
+	a->n++;
+	return 0;
+}
+
+/* 给下次 spawn 的 OCC_DESKTOP_SES_ALLOW=k1,k2（无表则空串） */
+static void confirm_allow_env(const char *session, char *out, size_t cap)
+{
+	size_t k = 0;
+
+	out[0] = '\0';
+	pthread_mutex_lock(&g_confirm_lock);
+	{
+		struct dt_confirm_allow *a = confirm_allow_find_locked(session);
+
+		if (a) {
+			for (int i = 0; i < a->n && k + 1 < cap; i++) {
+				int n = snprintf(out + k, cap - k, "%s%s",
+						 i ? "," : "", a->keys[i]);
+
+				if (n < 0)
+					break;
+				k += (size_t)n;
+				if (k >= cap) {
+					k = cap - 1;
+					break;
+				}
+			}
+			out[k] = '\0';
+		}
+	}
+	pthread_mutex_unlock(&g_confirm_lock);
+}
+
+/* 写全：socket 上用 send 抑制 SIGPIPE；任何错误交给调用方清槽 */
+static int confirm_write_all(int fd, const void *buf, size_t n)
+{
+	const char *p = buf;
+
+	while (n) {
+		ssize_t w = send(fd, p, n, MSG_NOSIGNAL);
+
+		if (w > 0) {
+			p += w;
+			n -= (size_t)w;
+			continue;
+		}
+		if (w < 0 && errno == EINTR)
+			continue;
+		return -1;
+	}
+	return 0;
+}
+
+/* A 帧：opcode + 2B BE len + "<id> <y|n|s>" */
+static int confirm_write_answer(int fd, int id, char answer)
+{
+	char pkt[3 + 16];
+	char payload[16];
+	int n = snprintf(payload, sizeof(payload), "%d %c", id, answer);
+
+	if (n < 3 || n >= (int)sizeof(payload))
+		return -1;
+	pkt[0] = AIK_CHAT_ANSWER;
+	pkt[1] = (char)((n >> 8) & 0xff);
+	pkt[2] = (char)(n & 0xff);
+	memcpy(pkt + 3, payload, (size_t)n);
+	return confirm_write_all(fd, pkt, 3 + (size_t)n);
+}
+
+
 struct dt_occ_io {
-	char *out; /* 原始 stdout 帧流 */
+	char *out; /* 原始 stdout 帧流（plain 模式） */
 	size_t out_len;
+	struct dt_sbuf text; /* confirm 模式：增量 T/R 结果 */
+	char tail[3 + AIK_CHAT_CHUNK_BYTES]; /* confirm 模式：不完整尾帧 */
+	size_t tail_len;
+	int proto_err; /* confirm 模式：坏帧 / EOF 残留半帧 */
 	char err[DT_OCC_ERR_MAX + 1]; /* 有界 stderr，错误提示用 */
 	size_t err_len;
 	int exit_code; /* WEXITSTATUS（wait 成功且正常退出时有效） */
@@ -1623,6 +2103,78 @@ struct dt_occ_io {
 	int timed_out;
 	int too_big;
 };
+
+struct occ_run_mode {
+	int confirm;           /* 1 = 发 P 帧、不 shutdown、增量解析 */
+	const char *session;   /* C 帧归属的桌面会话 */
+	const char *turn;      /* 本轮 turn token */
+};
+
+/* 单帧派发：T 追加（≤256KB）、R 清空、C 登记 pending；其余 = 协议错 */
+static int confirm_frame(struct dt_occ_io *st, unsigned char op,
+			 const char *payload, size_t len, const char *session,
+			 const char *turn)
+{
+	switch (op) {
+	case AIK_CHAT_RESET:
+		if (len)
+			return -1;
+		st->text.n = 0;
+		return 0;
+	case AIK_CHAT_TEXT:
+		if (!len)
+			return -1;
+		if (st->text.n + len > DT_OCC_REPLY_MAX) {
+			st->too_big = 1;
+			return -1;
+		}
+		dt_sb_puts(&st->text, payload, len);
+		return st->text.bad ? -1 : 0;
+	case AIK_CHAT_CONFIRM:
+		return confirm_register_pending(session, turn, payload, len);
+	default:
+		return -1;
+	}
+}
+
+/* 增量解析：完整帧即时消费，不完整尾部留在 st->tail；坏尾 = -1 */
+static int confirm_feed(struct dt_occ_io *st, const char *p, size_t n,
+			const char *session, const char *turn)
+{
+	while (n) {
+		size_t room = sizeof(st->tail) - st->tail_len;
+		size_t take = n < room ? n : room;
+
+		if (take == 0)
+			return -1;
+		memcpy(st->tail + st->tail_len, p, take);
+		st->tail_len += take;
+		p += take;
+		n -= take;
+		for (;;) {
+			unsigned char op;
+			size_t len;
+
+			if (st->tail_len < 3)
+				break;
+			op = (unsigned char)st->tail[0];
+			len = ((size_t)(unsigned char)st->tail[1] << 8) |
+			      (unsigned char)st->tail[2];
+			if (len > AIK_CHAT_CHUNK_BYTES)
+				return -1;
+			if (st->tail_len < 3 + len)
+				break;
+			if (confirm_frame(st, op, st->tail + 3, len,
+					  session, turn) != 0)
+				return -1;
+			memmove(st->tail, st->tail + 3 + len,
+				st->tail_len - 3 - len);
+			st->tail_len -= 3 + len;
+		}
+	}
+	return 0;
+}
+
 
 static long long occ_now_ms(void)
 {
@@ -1717,18 +2269,30 @@ out:
 	return -1;
 }
 
-/* 跑一次子进程。返回 -1 = spawn/环境失败；0 = 已收（看 exit/signal/timeout）。 */
+/* 跑一次子进程。返回 -1 = spawn/环境失败；0 = 已收（看 exit/signal/timeout）。
+ * confirm 模式：写 P 帧且不 shutdown；stdout 增量解析，C 帧登记 pending。 */
 static int dt_occ_run(char *const argv[], const char *input, size_t input_len,
-		      struct dt_occ_io *st)
+		      struct dt_occ_io *st, const struct occ_run_mode *mode)
 {
-	char **envp = occ_env_build();
+	char allow[DT_CONFIRM_SLOTS * (DT_CONFIRM_KEY_MAX + 1) +
+		   DT_CONFIRM_SLOTS];
+	struct occ_env_opts eopts;
+	char **envp;
 	pid_t pid = -1;
 	int fd = -1, efd = -1, open_r = 1, open_e = 1, status = 0;
+	int confirm = mode && mode->confirm;
 	long long deadline;
 	size_t cap = 0;
 	char buf[4096];
 
 	memset(st, 0, sizeof(*st));
+	memset(&eopts, 0, sizeof(eopts));
+	if (confirm) {
+		confirm_allow_env(mode->session, allow, sizeof(allow));
+		eopts.confirm = 1;
+		eopts.ses_allow = allow[0] ? allow : NULL;
+	}
+	envp = occ_env_build(&eopts);
 	if (!envp)
 		return -1;
 	if (occ_spawn(argv, envp, &pid, &fd, &efd) != 0) {
@@ -1736,22 +2300,36 @@ static int dt_occ_run(char *const argv[], const char *input, size_t input_len,
 		return -1;
 	}
 	occ_env_free(envp);
+	if (confirm)
+		confirm_turn_bind(mode->session, mode->turn, fd);
 	if (input && input_len) {
-		size_t off = 0;
+		if (confirm) {
+			unsigned char hdr[3];
 
-		while (off < input_len) {
-			ssize_t n = write(fd, input + off, input_len - off);
+			hdr[0] = AIK_CHAT_PROMPT;
+			hdr[1] = (unsigned char)((input_len >> 8) & 0xff);
+			hdr[2] = (unsigned char)(input_len & 0xff);
+			if (confirm_write_all(fd, hdr, 3) == 0)
+				(void)confirm_write_all(fd, input, input_len);
+		} else {
+			size_t off = 0;
 
-			if (n > 0) {
-				off += (size_t)n;
-				continue;
+			while (off < input_len) {
+				ssize_t n = write(fd, input + off,
+						  input_len - off);
+
+				if (n > 0) {
+					off += (size_t)n;
+					continue;
+				}
+				if (n < 0 && errno == EINTR)
+					continue;
+				break; /* EPIPE：子进程提前退出，退出码另行映射 */
 			}
-			if (n < 0 && errno == EINTR)
-				continue;
-			break; /* EPIPE：子进程提前退出，退出码另行映射 */
 		}
 	}
-	shutdown(fd, SHUT_WR);
+	if (!confirm)
+		shutdown(fd, SHUT_WR);
 	deadline = occ_now_ms() + (long long)occ_timeout_s() * 1000;
 	while ((open_r || open_e) && !st->timed_out && !st->too_big) {
 		struct pollfd p[2];
@@ -1780,6 +2358,15 @@ static int dt_occ_run(char *const argv[], const char *input, size_t input_len,
 			ssize_t n = read(fd, buf, sizeof(buf));
 
 			if (n > 0) {
+				if (confirm) {
+					if (confirm_feed(st, buf, (size_t)n,
+							 mode->session,
+							 mode->turn) != 0) {
+						st->proto_err = 1;
+						break;
+					}
+					continue;
+				}
 				if (st->out_len + (size_t)n > DT_OCC_REPLY_MAX) {
 					st->too_big = 1;
 					break;
@@ -1824,9 +2411,18 @@ static int dt_occ_run(char *const argv[], const char *input, size_t input_len,
 			}
 		}
 	}
-	close(fd);
+	/* confirm 模式 EOF 时残留半帧 = 协议错（不静默截断） */
+	if (confirm && !st->timed_out && !st->too_big && !st->proto_err &&
+	    st->tail_len)
+		st->proto_err = 1;
+	if (confirm) {
+		confirm_turn_release(mode->session, mode->turn, fd);
+		fd = -1;
+	} else {
+		close(fd);
+	}
 	close(efd);
-	if (st->out)
+	if (!confirm && st->out)
 		st->out[st->out_len] = '\0';
 	if (st->timed_out || st->too_big) {
 		kill(pid, SIGTERM);
@@ -1867,41 +2463,6 @@ static void occ_err_tail(const struct dt_occ_io *st, char *out, size_t cap)
 	out[k] = '\0';
 }
 
-/* T/R 帧解码：R 重置已收文本，T 追加；任何越界/未知 opcode = 协议错误。
- * 调用者持有已分配的输出缓冲。 */
-static int occ_frames_decode(const char *buf, size_t n, struct dt_sbuf *text)
-{
-	size_t off = 0;
-
-	while (off < n) {
-		unsigned char op;
-		size_t len;
-
-		if (n - off < 3)
-			return -1;
-		op = (unsigned char)buf[off];
-		len = ((size_t)(unsigned char)buf[off + 1] << 8) |
-		      (unsigned char)buf[off + 2];
-		if (len > AIK_CHAT_CHUNK_BYTES)
-			return -1;
-		if (op == AIK_CHAT_RESET) {
-			if (len)
-				return -1;
-			text->n = 0;
-		} else if (op == AIK_CHAT_TEXT) {
-			if (!len || n - off - 3 < len)
-				return -1;
-			dt_sb_puts(text, buf + off + 3, len);
-			if (text->bad)
-				return -1;
-		} else {
-			return -1;
-		}
-		off += 3 + len;
-	}
-	return 0;
-}
-
 /* 首次聊天：occ --desktop-session-new <db> → stdout "sid<TAB>dev:ino" */
 static int occ_session_new(const char *db, char sid[40], char ident[64],
 			   char *err, size_t errcap)
@@ -1914,7 +2475,7 @@ static int occ_session_new(const char *db, char sid[40], char ident[64],
 	char tail[512];
 	int rc;
 
-	if (dt_occ_run(argv, NULL, 0, &st) != 0) {
+	if (dt_occ_run(argv, NULL, 0, &st, NULL) != 0) {
 		snprintf(err, errcap,
 			 "无法启动 occ（%.300s）：请设置 AIK_DESKTOP_OCC 指向可执行文件",
 			 occ_binary());
@@ -1968,23 +2529,29 @@ static int occ_session_new(const char *db, char sid[40], char ident[64],
 	return rc;
 }
 
-/* 跑一轮 --desktop-chat；成功返回 0 并把文本放进 text（malloc）。 */
-static int occ_chat_turn(const char *sid, const char *message,
-			 struct dt_sbuf *text, int *status, char *err,
-			 size_t errcap)
+/* 跑一轮 --desktop-chat（confirm 模式）；成功返回 0 并把文本放进 text。
+ * dsid = 浏览器侧会话 id（确认卡按它归属），sid = OCC 的 ses_ 会话。 */
+static int occ_chat_turn(const char *sid, const char *dsid,
+			 const char *message, struct dt_sbuf *text, int *status,
+			 char *err, size_t errcap)
 {
 	char db[DT_CFG_PATH];
 	char ident[64];
+	char turn[DT_CONFIRM_TURN_HEX + 1];
 	char *argv[6];
+	struct occ_run_mode mode;
 	struct dt_occ_io st;
 	char tail[512];
 	size_t len = strlen(message);
+	int brc;
 
 	*status = 502;
 	if (!occ_sid_valid(sid)) {
 		snprintf(err, errcap, "内部错误：非法 OCC 会话 id");
 		return -1;
 	}
+	if (!confirm_session_valid(dsid))
+		dsid = "default";
 	if (len == 0) {
 		*status = 400;
 		snprintf(err, errcap, "empty message");
@@ -2014,13 +2581,24 @@ static int occ_chat_turn(const char *sid, const char *message,
 			 occ_binary());
 		return -1;
 	}
+	/* 同 session 单 turn：这里先占槽，第二个 /api/chat 直接 409 */
+	brc = confirm_turn_begin(dsid, turn, err, errcap);
+	if (brc != 0) {
+		*status = (brc == -2 || brc == -3) ? 409 : 502;
+		return -1;
+	}
 	argv[0] = (char *)occ_binary();
 	argv[1] = "--desktop-chat";
 	argv[2] = db;
 	argv[3] = (char *)sid;
 	argv[4] = ident;
 	argv[5] = NULL;
-	if (dt_occ_run(argv, message, len, &st) != 0) {
+	memset(&mode, 0, sizeof(mode));
+	mode.confirm = 1;
+	mode.session = dsid;
+	mode.turn = turn;
+	if (dt_occ_run(argv, message, len, &st, &mode) != 0) {
+		confirm_turn_release(dsid, turn, -1);
 		*status = 503;
 		snprintf(err, errcap,
 			 "desktop AI 后端不可用：无法启动 occ（%.300s）",
@@ -2031,20 +2609,26 @@ static int occ_chat_turn(const char *sid, const char *message,
 	if (st.timed_out) {
 		*status = 504;
 		snprintf(err, errcap, "occ 超时（%ds）未返回", occ_timeout_s());
-		free(st.out);
+		free(st.text.p);
 		return -1;
 	}
 	if (st.too_big) {
 		*status = 502;
 		snprintf(err, errcap, "occ 回复超过 %d 字节上限", DT_OCC_REPLY_MAX);
-		free(st.out);
+		free(st.text.p);
+		return -1;
+	}
+	if (st.proto_err) {
+		*status = 502;
+		snprintf(err, errcap, "OCC 输出帧协议错误");
+		free(st.text.p);
 		return -1;
 	}
 	if (st.term_sig) {
 		*status = 502;
 		snprintf(err, errcap, "occ 被信号 %d 终止%s%.400s", st.term_sig,
 			 tail[0] ? "：" : "", tail);
-		free(st.out);
+		free(st.text.p);
 		return -1;
 	}
 	switch (st.exit_code) {
@@ -2056,48 +2640,48 @@ static int occ_chat_turn(const char *sid, const char *message,
 			 "未配置模型：当前席位用户没有可用的模型配置（occ 退出码 3）；"
 			 "请配置 ~/.aikernel/model.toml%s%.240s",
 			 tail[0] ? "：" : "", tail);
-		free(st.out);
+		free(st.text.p);
 		return -1;
 	case 4:
 		*status = 409;
 		snprintf(err, errcap,
 			 "会话繁忙：该 OCC 会话有正在进行的回合（occ 退出码 4），请稍后重试");
-		free(st.out);
+		free(st.text.p);
 		return -1;
 	case 130:
 		*status = 502;
 		snprintf(err, errcap, "本轮被中断（occ 退出码 130）");
-		free(st.out);
+		free(st.text.p);
 		return -1;
 	case 1:
 		*status = 502;
 		snprintf(err, errcap, "OCC 执行失败（退出码 1）%s%.400s",
 			 tail[0] ? "：" : "", tail);
-		free(st.out);
+		free(st.text.p);
 		return -1;
 	case 2:
 		*status = 502;
 		snprintf(err, errcap, "OCC 协议/参数错误（退出码 2）%s%.400s",
 			 tail[0] ? "：" : "", tail);
-		free(st.out);
+		free(st.text.p);
 		return -1;
 	default:
 		*status = 502;
 		snprintf(err, errcap, "OCC 异常退出（退出码 %d）%s%.400s",
 			 st.exit_code, tail[0] ? "：" : "", tail);
-		free(st.out);
+		free(st.text.p);
 		return -1;
 	}
-	if (!st.out || occ_frames_decode(st.out, st.out_len, text) != 0) {
-		*status = 502;
-		snprintf(err, errcap, "OCC 输出帧协议错误");
-		free(st.out);
-		return -1;
-	}
-	free(st.out);
+	/* confirm 模式的 T/R 已在读循环里增量拼接 */
+	*text = st.text;
+	memset(&st.text, 0, sizeof(st.text));
 	if (!text->p || text->n == 0) {
 		*status = 502;
 		snprintf(err, errcap, "OCC 未返回文本");
+		free(text->p);
+		text->p = NULL;
+		text->n = 0;
+		text->cap = 0;
 		return -1;
 	}
 	*status = 200;
@@ -2229,12 +2813,14 @@ static int chat_error(struct dt_resp *r, int status, const char *msg)
 }
 
 /* 公开入口（dtchat.h 既有签名不动）：入参是本轮的
- * {"session": <occ sid>, "message": <用户原文>}；成功返回
- * {"text", "source":"occ"}，失败返回 {"error", "status"}。 */
+ * {"session": <occ sid>, "message": <用户原文>, 可选 "desktop_session": <浏览器会话>}；
+ * 成功返回 {"text", "source":"occ"}，失败返回 {"error", "status"}。 */
 aik_json *dt_call_llm(const aik_json *request)
 {
 	const aik_json *sv = request ? dt_get(request, "session") : NULL;
 	const aik_json *mv = request ? dt_get(request, "message") : NULL;
+	const aik_json *dv = request ? dt_get(request, "desktop_session") : NULL;
+	const char *dsid;
 	char err[512];
 	int status = 502;
 	struct dt_sbuf text;
@@ -2249,9 +2835,11 @@ aik_json *dt_call_llm(const aik_json *request)
 		}
 		return out;
 	}
+	dsid = (dv && aik_json_typeof(dv) == AIK_JSON_STR) ? aik_json_str(dv)
+							  : aik_json_str(sv);
 	dt_sb_init(&text);
-	if (occ_chat_turn(aik_json_str(sv), aik_json_str(mv), &text, &status,
-			  err, sizeof(err)) != 0) {
+	if (occ_chat_turn(aik_json_str(sv), dsid, aik_json_str(mv), &text,
+			  &status, err, sizeof(err)) != 0) {
 		char msg[600];
 
 		free(text.p);
@@ -2974,6 +3562,7 @@ int dt_route_chat_post(struct dt_req *req, struct dt_resp *r)
 		}
 		dt_put_str(creq, "session", occ_sid);
 		dt_put_str(creq, "message", message);
+		dt_put_str(creq, "desktop_session", sid);
 		lr = dt_call_llm(creq);
 		aik_json_free(creq);
 		if (!lr) {
@@ -3160,5 +3749,470 @@ int dt_route_chat_fallback(struct dt_req *req, struct dt_resp *r)
 	dt_resp_json(r, 200, o);
 	aik_json_free(o);
 	free(reply);
+	return 0;
+}
+
+/* ---------------------------------------------------------------- B5.2 确认端点 */
+
+static int confirm_resp_error(struct dt_resp *r, int status, const char *err)
+{
+	aik_json *o = dt_new_obj();
+
+	if (!o)
+		return -1;
+	dt_put_bool(o, "ok", 0);
+	dt_put_str(o, "error", err);
+	dt_resp_json(r, status, o);
+	aik_json_free(o);
+	return 0;
+}
+
+/* GET /api/chat/confirm?session=<s> → {"pending":null|{…}} */
+int dt_route_chat_confirm_get(struct dt_req *req, struct dt_resp *r)
+{
+	char *session = q_val(req->query, "session");
+	struct dt_confirm_turn snap;
+	int have = 0;
+	aik_json *o;
+
+	if (!session || !confirm_session_valid(session)) {
+		free(session);
+		return confirm_resp_error(r, 400, "bad_session");
+	}
+	pthread_mutex_lock(&g_confirm_lock);
+	{
+		struct dt_confirm_turn *slot = confirm_find_locked(session);
+
+		if (slot && slot->pending) {
+			snap = *slot;
+			have = 1;
+		}
+	}
+	pthread_mutex_unlock(&g_confirm_lock);
+	free(session);
+	o = dt_new_obj();
+	if (!o)
+		return -1;
+	if (!have) {
+		dt_put_null(o, "pending");
+	} else {
+		aik_json *p = dt_new_obj();
+
+		if (!p) {
+			aik_json_free(o);
+			return -1;
+		}
+		dt_put_str(p, "turn", snap.turn);
+		dt_put_int(p, "id", snap.id);
+		dt_put_str(p, "tool", snap.tool);
+		dt_put_str(p, "risk", snap.risk);
+		dt_put_str(p, "why", snap.why);
+		dt_put_str(p, "digest", snap.digest);
+		dt_put_bool(p, "ses_allow", snap.ses_allow);
+		if (aik_json_obj_put(o, "pending", p) != 0) {
+			aik_json_free(p);
+			aik_json_free(o);
+			return -1;
+		}
+	}
+	dt_resp_json(r, 200, o);
+	aik_json_free(o);
+	return 0;
+}
+
+/* POST /api/chat/confirm {"session","turn","id","answer":"y|n|s"} */
+int dt_route_chat_confirm_post(struct dt_req *req, struct dt_resp *r)
+{
+	const aik_json *sv = req->json ? dt_get(req->json, "session") : NULL;
+	const aik_json *tv = req->json ? dt_get(req->json, "turn") : NULL;
+	const aik_json *iv = req->json ? dt_get(req->json, "id") : NULL;
+	const aik_json *av = req->json ? dt_get(req->json, "answer") : NULL;
+	const char *session, *turn, *answer;
+	long long id;
+	const char *err = NULL;
+	int status = 409;
+	aik_json *o;
+
+	if (!sv || aik_json_typeof(sv) != AIK_JSON_STR ||
+	    !tv || aik_json_typeof(tv) != AIK_JSON_STR ||
+	    !iv || aik_json_typeof(iv) != AIK_JSON_INT ||
+	    !av || aik_json_typeof(av) != AIK_JSON_STR)
+		return confirm_resp_error(r, 400, "bad_request");
+	session = aik_json_str(sv);
+	turn = aik_json_str(tv);
+	answer = aik_json_str(av);
+	id = aik_json_int(iv);
+	if (!confirm_session_valid(session) || strlen(turn) != DT_CONFIRM_TURN_HEX ||
+	    id < 1 || id > 999999)
+		return confirm_resp_error(r, 400, "bad_request");
+	for (size_t i = 0; i < DT_CONFIRM_TURN_HEX; i++)
+		if (!((turn[i] >= '0' && turn[i] <= '9') ||
+		      (turn[i] >= 'a' && turn[i] <= 'f')))
+			return confirm_resp_error(r, 400, "bad_request");
+	if (strlen(answer) != 1 || !strchr("yns", answer[0]))
+		return confirm_resp_error(r, 400, "bad_answer");
+
+	pthread_mutex_lock(&g_confirm_lock);
+	{
+		struct dt_confirm_turn *slot = confirm_find_locked(session);
+		int fd;
+
+		if (!slot || strcmp(slot->turn, turn) != 0 || !slot->pending ||
+		    slot->id != (int)id) {
+			err = "no_pending";
+			goto unlock;
+		}
+		if (answer[0] == 's') {
+			if (!slot->ses_allow || !confirm_key_valid(slot->key) ||
+			    !confirm_allow_has_room_locked(session, slot->key)) {
+				err = "s_not_allowed";
+				goto unlock;
+			}
+		}
+		fd = slot->fd;
+		if (fd < 0 || confirm_write_answer(fd, (int)id, answer[0]) != 0) {
+			confirm_clear_pending_locked(slot);
+			err = "no_pending";
+			goto unlock;
+		}
+		/* 写成功后同一临界区入库：A 帧先到，放行键才生效 */
+		if (answer[0] == 's' &&
+		    confirm_allow_add_locked(session, slot->key) != 0) {
+			confirm_clear_pending_locked(slot);
+			err = "s_not_allowed";
+			goto unlock;
+		}
+		confirm_clear_pending_locked(slot);
+	}
+unlock:
+	pthread_mutex_unlock(&g_confirm_lock);
+	if (err)
+		return confirm_resp_error(r, status, err);
+	o = dt_new_obj();
+	if (!o)
+		return -1;
+	dt_put_bool(o, "ok", 1);
+	dt_resp_json(r, 200, o);
+	aik_json_free(o);
+	return 0;
+}
+
+/* ---------------------------------------------------------------- 模型配置代理 */
+
+static int model_field_plain(const char *s, size_t max)
+{
+	size_t n;
+
+	if (!s)
+		return 0;
+	n = strlen(s);
+	if (n < 1 || n >= max)
+		return 0;
+	for (const unsigned char *p = (const unsigned char *)s; *p; p++)
+		if (*p < 33 || *p > 126)
+			return 0;
+	return 1;
+}
+
+static const char *model_result_name(unsigned result)
+{
+	switch (result) {
+	case AIK_SETUP_APPLIED:
+		return "applied";
+	case AIK_SETUP_TESTED:
+		return "tested";
+	case AIK_SETUP_PROBE_FAILED:
+		return "probe_failed";
+	case AIK_SETUP_STALE:
+		return "stale";
+	case AIK_SETUP_UNSAFE:
+		return "unsafe";
+	case AIK_SETUP_WRITE_FAILED:
+		return "write_failed";
+	case AIK_SETUP_INVALID:
+	default:
+		return "invalid";
+	}
+}
+
+static const char *model_result_text(unsigned result)
+{
+	switch (result) {
+	case AIK_SETUP_INVALID:
+		return "模型配置参数不合法（只允许可见 ASCII，且不得超长）";
+	case AIK_SETUP_PROBE_FAILED:
+		return "模型连通性测试失败：请检查 Base URL、模型名与 API Key";
+	case AIK_SETUP_STALE:
+		return "配置文件在测试期间被其他程序改动，请重试";
+	case AIK_SETUP_WRITE_FAILED:
+		return "写入 model.toml 失败（权限或磁盘）";
+	case AIK_SETUP_UNSAFE:
+		return "配置目录不安全：$HOME/.aikernel 必须属于当前用户且不可被他人写入";
+	default:
+		return "模型配置助手返回未知结果";
+	}
+}
+
+static int model_result_status(unsigned result)
+{
+	switch (result) {
+	case AIK_SETUP_INVALID:
+		return 400;
+	case AIK_SETUP_STALE:
+		return 409;
+	case AIK_SETUP_WRITE_FAILED:
+		return 500;
+	case AIK_SETUP_UNSAFE:
+		return 503;
+	case AIK_SETUP_PROBE_FAILED:
+	default:
+		return 502;
+	}
+}
+
+/* OCC_DESKTOP_* 的 TEST 只接受同 UID 的 AF_UNIX+SOCK_SEQPACKET 于 fd0 */
+static int model_setup_spawn(char *const argv[], char **envp, pid_t *pid,
+			     int *fd_out)
+{
+	int fds[2] = { -1, -1 };
+	posix_spawn_file_actions_t fa;
+	int fa_ready = 0;
+	int rc = -1;
+
+	if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, fds) != 0)
+		return -1;
+	if (fds[0] < 3 || fds[1] < 3)
+		goto out;
+	if (posix_spawn_file_actions_init(&fa) != 0)
+		goto out;
+	fa_ready = 1;
+	if (posix_spawn_file_actions_adddup2(&fa, fds[1], STDIN_FILENO) ||
+	    posix_spawn_file_actions_addopen(&fa, STDOUT_FILENO, "/dev/null",
+					     O_WRONLY, 0) ||
+	    posix_spawn_file_actions_addopen(&fa, STDERR_FILENO, "/dev/null",
+					     O_WRONLY, 0) ||
+	    posix_spawn_file_actions_addclose(&fa, fds[0]) ||
+	    posix_spawn_file_actions_addclose(&fa, fds[1]))
+		goto out;
+	if (posix_spawn(pid, argv[0], &fa, NULL, argv, envp) != 0)
+		goto out;
+	close(fds[1]);
+	fds[1] = -1;
+	*fd_out = fds[0];
+	fds[0] = -1;
+	rc = 0;
+out:
+	if (fa_ready)
+		posix_spawn_file_actions_destroy(&fa);
+	if (fds[0] >= 0)
+		close(fds[0]);
+	if (fds[1] >= 0)
+		close(fds[1]);
+	return rc;
+}
+
+static int model_setup_reply(int fd, struct aik_setup_reply *reply, int ms)
+{
+	long long deadline = occ_now_ms() + ms;
+
+	for (;;) {
+		struct pollfd p = { fd, POLLIN, 0 };
+		long long remain = deadline - occ_now_ms();
+		ssize_t n;
+		int rc;
+
+		if (remain <= 0)
+			return -1;
+		rc = poll(&p, 1, remain < 1000 ? (int)remain : 1000);
+		if (rc < 0) {
+			if (errno == EINTR)
+				continue;
+			return -1;
+		}
+		if (rc == 0)
+			continue;
+		n = recv(fd, reply, sizeof(*reply), MSG_TRUNC);
+		if (n != (ssize_t)sizeof(*reply))
+			return -1;
+		if (reply->version != AIK_SETUP_VERSION)
+			return -1;
+		if (reply->result < AIK_SETUP_VIEW ||
+		    reply->result > AIK_SETUP_WRITE_FAILED)
+			return -1;
+		if (!memchr(reply->model, 0, sizeof(reply->model)))
+			return -1;
+		return 0;
+	}
+}
+
+static void model_setup_reap(pid_t pid)
+{
+	int status;
+
+	if (occ_wait(pid, &status, 2000) == 1)
+		return;
+	kill(pid, SIGTERM);
+	if (occ_wait(pid, &status, 2000) == 1)
+		return;
+	kill(pid, SIGKILL);
+	(void)occ_wait(pid, &status, 2000);
+}
+
+static int model_resp_error(struct dt_resp *r, int status, const char *result,
+			    const char *err)
+{
+	aik_json *o = dt_new_obj();
+
+	if (!o)
+		return -1;
+	dt_put_bool(o, "ok", 0);
+	dt_put_str(o, "result", result);
+	dt_put_str(o, "error", err);
+	dt_resp_json(r, status, o);
+	aik_json_free(o);
+	return 0;
+}
+
+/* POST /api/model/config {"protocol","model","url","api_key"} */
+int dt_route_model_config(struct dt_req *req, struct dt_resp *r)
+{
+	const aik_json *pv = req->json ? dt_get(req->json, "protocol") : NULL;
+	const aik_json *mv = req->json ? dt_get(req->json, "model") : NULL;
+	const aik_json *uv = req->json ? dt_get(req->json, "url") : NULL;
+	const aik_json *kv = req->json ? dt_get(req->json, "api_key") : NULL;
+	const char *protocol;
+	char *argv[3];
+	char **envp = NULL;
+	struct occ_env_opts eopts;
+	struct aik_setup_request sreq;
+	struct aik_setup_request apply;
+	struct aik_setup_reply reply;
+	const char *errmsg = NULL;
+	unsigned result = AIK_SETUP_INVALID;
+	char model_out[AIK_SETUP_MODEL_MAX];
+	pid_t pid = -1;
+	int fd = -1;
+	int ok = 0;
+	int status = 502;
+	aik_json *o;
+
+	memset(&sreq, 0, sizeof(sreq));
+	memset(&apply, 0, sizeof(apply));
+	memset(model_out, 0, sizeof(model_out));
+	if (!pv || aik_json_typeof(pv) != AIK_JSON_STR ||
+	    !mv || aik_json_typeof(mv) != AIK_JSON_STR ||
+	    !uv || aik_json_typeof(uv) != AIK_JSON_STR ||
+	    !kv || aik_json_typeof(kv) != AIK_JSON_STR)
+		return model_resp_error(r, 400, "invalid", "bad_request");
+	protocol = aik_json_str(pv);
+	if (!strcmp(protocol, "openai"))
+		sreq.protocol = AIK_SETUP_OPENAI;
+	else if (!strcmp(protocol, "anthropic"))
+		sreq.protocol = AIK_SETUP_ANTHROPIC;
+	else
+		return model_resp_error(r, 400, "invalid",
+					"protocol 必须是 openai 或 anthropic");
+	if (!model_field_plain(aik_json_str(mv), AIK_SETUP_MODEL_MAX) ||
+	    !model_field_plain(aik_json_str(uv), AIK_SETUP_URL_MAX) ||
+	    !model_field_plain(aik_json_str(kv), AIK_SETUP_KEY_MAX))
+		return model_resp_error(
+			r, 400, "invalid",
+			"model/url/api_key 必须是可见 ASCII 且不超长（96/256/768）");
+	sreq.version = AIK_SETUP_VERSION;
+	sreq.operation = AIK_SETUP_TEST;
+	snprintf(sreq.model, sizeof(sreq.model), "%s", aik_json_str(mv));
+	snprintf(sreq.url, sizeof(sreq.url), "%s", aik_json_str(uv));
+	snprintf(sreq.key, sizeof(sreq.key), "%s", aik_json_str(kv));
+
+	/* key 只活在本函数：DOM 里的副本与原始 body 都就地清零 */
+	explicit_bzero((char *)aik_json_str(kv), aik_json_strlen(kv));
+	if (req->body)
+		explicit_bzero(req->body, req->body_len);
+
+	if (access(occ_binary(), X_OK) != 0) {
+		result = AIK_SETUP_UNSAFE;
+		errmsg = "desktop 模型配置助手不可用：occ 不可执行";
+		goto respond;
+	}
+	memset(&eopts, 0, sizeof(eopts));
+	eopts.model_setup = 1;
+	envp = occ_env_build(&eopts);
+	if (!envp) {
+		result = AIK_SETUP_UNSAFE;
+		errmsg = "无法构造模型配置助手的环境";
+		goto respond;
+	}
+	argv[0] = (char *)occ_binary();
+	argv[1] = "--desktop-model";
+	argv[2] = NULL;
+	if (model_setup_spawn(argv, envp, &pid, &fd) != 0) {
+		result = AIK_SETUP_UNSAFE;
+		errmsg = "desktop 模型配置助手不可用（occ --desktop-model）";
+		goto respond;
+	}
+	if (send(fd, &sreq, sizeof(sreq), MSG_NOSIGNAL) !=
+	    (ssize_t)sizeof(sreq)) {
+		result = AIK_SETUP_UNSAFE;
+		errmsg = "无法向模型配置助手发送请求";
+		goto respond;
+	}
+	if (model_setup_reply(fd, &reply, 45000) != 0) {
+		result = AIK_SETUP_PROBE_FAILED;
+		errmsg = "模型连通性测试超时（45s）";
+		goto respond;
+	}
+	if (reply.result != AIK_SETUP_TESTED) {
+		result = reply.result;
+		errmsg = model_result_text(result);
+		goto respond;
+	}
+	/* TESTED → 空 APPLY（version + operation=APPLY） */
+	apply.version = AIK_SETUP_VERSION;
+	apply.operation = AIK_SETUP_APPLY;
+	if (send(fd, &apply, sizeof(apply), MSG_NOSIGNAL) !=
+	    (ssize_t)sizeof(apply)) {
+		result = AIK_SETUP_WRITE_FAILED;
+		errmsg = "模型配置助手连接中断";
+		goto respond;
+	}
+	if (model_setup_reply(fd, &reply, 10000) != 0) {
+		result = AIK_SETUP_WRITE_FAILED;
+		errmsg = "写入配置超时（10s）";
+		goto respond;
+	}
+	result = reply.result;
+	if (result == AIK_SETUP_APPLIED) {
+		ok = 1;
+		snprintf(model_out, sizeof(model_out), "%s", reply.model);
+	} else {
+		errmsg = model_result_text(result);
+	}
+respond:
+	if (fd >= 0)
+		close(fd);
+	if (pid > 0)
+		model_setup_reap(pid);
+	occ_env_free(envp);
+	explicit_bzero(&sreq, sizeof(sreq));
+	explicit_bzero(&apply, sizeof(apply));
+	explicit_bzero(&reply, sizeof(reply));
+	o = dt_new_obj();
+	if (!o)
+		return -1;
+	if (ok) {
+		status = 200;
+		dt_put_bool(o, "ok", 1);
+		dt_put_str(o, "result", "applied");
+		dt_put_str(o, "model", model_out);
+	} else {
+		status = model_result_status(result);
+		dt_put_bool(o, "ok", 0);
+		dt_put_str(o, "result", model_result_name(result));
+		dt_put_str(o, "error",
+			   errmsg ? errmsg : model_result_text(result));
+	}
+	dt_log("%s %s -> %d", req->method, req->path, status);
+	dt_resp_json(r, status, o);
+	aik_json_free(o);
 	return 0;
 }

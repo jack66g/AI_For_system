@@ -86,4 +86,9 @@ const char *dt_chat_sys_prompt(void);
 int dt_route_chat_post(struct dt_req *req, struct dt_resp *r);
 int dt_route_chat_fallback(struct dt_req *req, struct dt_resp *r);
 
+/* B5.2：确认卡端点（GET 查 pending / POST 回 y|n|s）与模型配置代理 */
+int dt_route_chat_confirm_get(struct dt_req *req, struct dt_resp *r);
+int dt_route_chat_confirm_post(struct dt_req *req, struct dt_resp *r);
+int dt_route_model_config(struct dt_req *req, struct dt_resp *r);
+
 #endif /* _AIK_DESKTOP_DTCHAT_H */

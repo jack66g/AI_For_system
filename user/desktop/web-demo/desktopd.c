@@ -676,6 +676,8 @@ static int route_get(struct dt_req *req, struct dt_resp *r)
 		dt_resp_json404(r);
 		return 0;
 	}
+	if (strcmp(path, "/api/chat/confirm") == 0)
+		return dt_route_chat_confirm_get(req, r);
 	dt_resp_json404(r);
 	return 0;
 }
@@ -2060,6 +2062,10 @@ static int route_post(struct dt_req *req, struct dt_resp *r)
 		return post_chat_new(req, r);
 	if (strcmp(path, "/api/chat") == 0)
 		return dt_route_chat_post(req, r);
+	if (strcmp(path, "/api/chat/confirm") == 0)
+		return dt_route_chat_confirm_post(req, r);
+	if (strcmp(path, "/api/model/config") == 0)
+		return dt_route_model_config(req, r);
 	if (strcmp(path, "/api/vm/act") == 0)
 		return post_vm_act(req, r);
 	if (strcmp(path, "/api/apps/launch") == 0)
