@@ -12,6 +12,8 @@
  *     write-disabled；绝不含 token；
  *  5. 开启后越过门：缺 confirm → 409 NEED_CONFIRM；confirm=true →
  *     内核通道（测试用 --wrap=api_nl_act 模拟）成功/诚实 EACCES。
+ *  6. B6-A1 fail-closed：审计落盘失败时写请求 503 audit_unavailable 且
+ *     不调用内核；ATTEMPT 行先于内核调用；读路径（/health）不受影响。
  *
  * 测试手段（不改生产代码）：链接器 --wrap 重定向 open（把
  * /proc/ai/control 与 /var/log/ai-audit.log 指到临时夹具）、
@@ -51,6 +53,11 @@ static char g_control_path[512];
 static char g_audit_path[512];
 static const char *g_body = "{}";
 static int g_nl_fail;
+static int g_audit_fail;
+static int g_nl_calls;
+static int g_attempt_seen_at_nl;
+
+static char *read_text(const char *path);
 
 int __real_open(const char *path, int flags, ...);
 
@@ -67,6 +74,10 @@ static int wrap_open_common(const char *path, int flags, va_list ap)
 {
 	mode_t mode = 0;
 
+	if (g_audit_fail && strcmp(path, API_AUDIT_LOG) == 0) {
+		errno = EACCES;
+		return -1;
+	}
 	if (flags & (O_CREAT | O_TMPFILE)) {
 		mode = (mode_t)va_arg(ap, int);
 	}
@@ -116,9 +127,17 @@ char *__wrap_api_http_read_body(struct api_http_req *req, size_t *out_len,
 int __wrap_api_nl_act(const char *param, long long value, long long pid,
 		      aik_json **ack_out, char **err_out)
 {
+	char *snap;
+
 	(void)param;
 	(void)value;
 	(void)pid;
+	g_nl_calls++;
+	/* B6-A1 顺序证据：内核调用发生时 ATTEMPT 必须已在审计文件里 */
+	snap = read_text(g_audit_path);
+	if (snap && strstr(snap, "result=ATTEMPT") != NULL)
+		g_attempt_seen_at_nl = 1;
+	free(snap);
 	*ack_out = NULL;
 	*err_out = NULL;
 	if (g_nl_fail) {
@@ -331,7 +350,7 @@ int main(void)
 	CHECK(body && strstr(body, "unknown_param") != NULL);
 	free(body);
 
-	/* 8) confirm=true + 内核成功 → 200，审计 ALLOW/self */
+	/* 8) confirm=true + 内核成功 → 200，审计 ATTEMPT→ALLOW（各一行） */
 	lines_before = file_line_count(audit_copy);
 	CHECK(post_act("b5c-test-token-0123456789",
 		       "{\"param\":\"llm.top_k\",\"value\":50,"
@@ -339,11 +358,17 @@ int main(void)
 	CHECK(status == 200);
 	CHECK(body && strstr(body, "\"ok\": true") != NULL);
 	free(body);
-	CHECK(file_line_count(audit_copy) == lines_before + 1);
+	CHECK(file_line_count(audit_copy) == lines_before + 2);
+	CHECK(g_attempt_seen_at_nl == 1);
 	audit = read_text(audit_copy);
 	CHECK(audit != NULL);
 	if (audit) {
-		CHECK(strstr(audit, "result=ALLOW") != NULL);
+		const char *pa = strstr(audit, "result=ATTEMPT");
+		const char *pl = strstr(audit, "result=ALLOW");
+
+		CHECK(pa != NULL);
+		CHECK(pl != NULL);
+		CHECK(pa && pl && pa < pl);
 		CHECK(strstr(audit, "\"confirm\": \"self\"") != NULL);
 		CHECK(strstr(audit, "\"param\": \"llm.top_k\"") != NULL);
 		CHECK(strstr(audit, "\"domain\": 6") != NULL);
@@ -370,7 +395,48 @@ int main(void)
 	}
 	g_nl_fail = 0;
 
-	/* 10) 审计文件 0600（root 服务同口径） */
+	/* 10) B6-A1：审计落盘失败 → 写请求 503 且不调用内核（fail-closed） */
+	{
+		int calls_before = g_nl_calls;
+		int lines0 = file_line_count(audit_copy);
+
+		g_audit_fail = 1;
+		CHECK(post_act("b5c-test-token-0123456789",
+			       "{\"param\":\"llm.top_k\",\"value\":50,"
+			       "\"confirm\":true}", &status, &body) == 0);
+		CHECK(status == 503);
+		CHECK(body && strstr(body, "\"audit_unavailable\"") != NULL);
+		free(body);
+		CHECK(g_nl_calls == calls_before);
+		/* batch 同样 fail-closed（403 门已在 #4 验过，这里走写路径） */
+		CHECK(post_act("b5c-test-token-0123456789",
+			       "{\"ops\":[{\"param\":\"llm.top_k\","
+			       "\"value\":50}],\"confirm\":true}",
+			       &status, &body) == 0);
+		CHECK(status == 503);
+		CHECK(body && strstr(body, "\"audit_unavailable\"") != NULL);
+		free(body);
+		CHECK(g_nl_calls == calls_before);
+		/* 读路径不受影响：/health 在审计失败时仍 200（只丢行） */
+		{
+			struct api_http_req req;
+			struct api_http_resp resp;
+
+			memset(&req, 0, sizeof(req));
+			memset(&resp, 0, sizeof(resp));
+			req.method = "GET";
+			req.target = "/health";
+			req.path = "/health";
+			req.query = "";
+			api_do_health(&req, &resp);
+			CHECK(resp.status == 200);
+			free(resp.body);
+		}
+		CHECK(file_line_count(audit_copy) == lines0);
+		g_audit_fail = 0;
+	}
+
+	/* 11) 审计文件 0600（root 服务同口径） */
 	{
 		struct stat st;
 

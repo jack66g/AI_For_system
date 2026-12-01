@@ -583,11 +583,13 @@ int api_is_task_param(const char *name)
  * B5-3：审计头改为真实 uid/user（此前硬编码 user=root）。
  * user 用 getpwuid_r(getuid()) 解析；失败写 uid:<n>。args 由调用方给
  * JSON（/act 记 sub/param/domain/n/confirm=self|none），绝不含 token。
- * 保持既有行为：审计写失败只丢弃本行，不改变端点响应（见 B5-3 汇报
- * 的规格冲突登记）。
+ *
+ * B6-A1：返回落盘结果（0 成功 / -1 失败）。open、整行写满、fsync 任一
+ * 失败都算失败。读路径调用点可忽略返回值（行为不变）；/act 写路径必须
+ * 在发送内核请求前检查（失败即 503 audit_unavailable，见 apiv2.c）。
  */
-void api_audit_line(const char *tool, const aik_json *args,
-		    const char *result)
+int api_audit_line(const char *tool, const aik_json *args,
+		   const char *result)
 {
 	time_t t = (time_t)api_time();
 	struct tm tm;
@@ -595,6 +597,7 @@ void api_audit_line(const char *tool, const aik_json *args,
 	char user[96];
 	char *args_json;
 	int fd;
+	int ok = 0;
 
 	gmtime_r(&t, &tm);
 	strftime(ts, sizeof(ts), "%Y-%m-%dT%H:%M:%S+0000", &tm);
@@ -611,28 +614,39 @@ void api_audit_line(const char *tool, const aik_json *args,
 	}
 	args_json = args ? dt_json_dump_default(args) : strdup("{}");
 	if (!args_json)
-		args_json = strdup("{}");
+		return -1;
 	fd = open(API_AUDIT_LOG, O_WRONLY | O_APPEND | O_CREAT, 0600);
 	if (fd >= 0) {
 		char header[256];
 		int n;
+		size_t len;
 
 		n = snprintf(header, sizeof(header),
 			     "%s uid=%d user=%s mode=api tool=%s args=",
 			     ts, (int)getuid(), user, tool);
-		if (n > 0) {
-			(void)api_write_discard(fd, header, (size_t)n);
-			(void)api_write_discard(fd, args_json,
-						strlen(args_json));
-			n = snprintf(header, sizeof(header), " result=%s\n",
-				     result);
-			if (n > 0)
-				(void)api_write_discard(fd, header,
-							(size_t)n);
-		}
-		close(fd);
+		if (n <= 0 || (size_t)n >= sizeof(header))
+			goto out;
+		len = (size_t)n;
+		if (api_write_discard(fd, header, len) != (ssize_t)len)
+			goto out;
+		len = strlen(args_json);
+		if (api_write_discard(fd, args_json, len) != (ssize_t)len)
+			goto out;
+		n = snprintf(header, sizeof(header), " result=%s\n", result);
+		if (n <= 0 || (size_t)n >= sizeof(header))
+			goto out;
+		len = (size_t)n;
+		if (api_write_discard(fd, header, len) != (ssize_t)len)
+			goto out;
+		if (fsync(fd) != 0)
+			goto out;
+		ok = 1;
+out:
+		if (close(fd) != 0)
+			ok = 0;
 	}
 	free(args_json);
+	return ok ? 0 : -1;
 }
 
 /* ---------------- 响应构造 ---------------- */

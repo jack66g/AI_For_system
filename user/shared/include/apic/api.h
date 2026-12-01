@@ -159,8 +159,9 @@ void api_resp_json(struct api_http_resp *r, int status,
 struct aik_json *api_err_body(const char *err, const char *message);
 
 /* ---------------- 审计(aikapi.c) ---------------- */
-void api_audit_line(const char *tool, const aik_json *args,
-		    const char *result);
+/* B6-A1：0=已落盘 / -1=失败（读路径可忽略；/act 写路径须 fail-closed） */
+int api_audit_line(const char *tool, const aik_json *args,
+		   const char *result);
 
 /* ---------------- TOML [api](aikapi.c) ---------------- */
 /* 解析 [api] 段;aik_json OBJ(字符串/布尔/整数,键序=出现序) */

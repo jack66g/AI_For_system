@@ -1016,6 +1016,16 @@ static int api_do_act_batch(struct api_http_req *req,
 		dt_put_int(args, "auto_rollback_ms", auto_rollback_ms);
 		if (tokenv && confirm_token > 0)
 			dt_put_int(args, "confirm_token", confirm_token);
+		/* B6-A1：写意图先落审计；失败即 fail-closed，不发内核请求 */
+		if (api_audit_line("api_act", args, "ATTEMPT") != 0) {
+			out = api_err_body("audit_unavailable",
+					   "审计落盘失败，写请求被拒绝"
+					   "（fail-closed）");
+			api_resp_json(resp, 503, out);
+			aik_json_free(out);
+			aik_json_free(args);
+			goto out_free;
+		}
 		if (api_nl_act_batch(ops, nops, auto_rollback_ms,
 				     (unsigned long long)confirm_token,
 				     &ack, &nlerr) != 0 || !ack) {
@@ -1148,7 +1158,22 @@ static int api_do_act_batch(struct api_http_req *req,
 				}
 			}
 			dt_put_copy(args, "current_after", after_arr);
-			api_audit_line("api_act", args, "ALLOW");
+			if (api_audit_line("api_act", args, "ALLOW") != 0) {
+				/* 写已执行且意图已预审计；不谎报成功 */
+				out = api_err_body(
+					"audit_finalize_failed",
+					"写已执行（ATTEMPT 已落盘），但结果"
+					"审计失败；勿重复提交");
+				dt_put_bool(out, "executed", 1);
+				api_resp_json(resp, 500, out);
+				aik_json_free(out);
+				aik_json_free(items);
+				aik_json_free(after_arr);
+				aik_json_free(arr2);
+				aik_json_free(args);
+				aik_json_free(ack);
+				goto out_free;
+			}
 			out = dt_new_obj();
 			dt_put_bool(out, "ok", 1);
 			dt_put_int(out, "decision_id", (long long)did);
@@ -1550,6 +1575,19 @@ int api_do_act(struct api_http_req *req, struct api_http_resp *resp)
 		else
 			dt_put_null(args, "pid");
 		dt_put_str(args, "confirm", "self");
+		/* B6-A1：写意图先落审计；失败即 fail-closed，不发内核请求 */
+		if (api_audit_line("api_act", args, "ATTEMPT") != 0) {
+			out = api_err_body("audit_unavailable",
+					   "审计落盘失败，写请求被拒绝"
+					   "（fail-closed）");
+			api_resp_json(resp, 503, out);
+			aik_json_free(out);
+			aik_json_free(args);
+			aik_json_free(arr);
+			aik_json_free(body_json);
+			aik_json_free(value_copy);
+			return 0;
+		}
 		if (api_nl_act(param, value_i,
 			       (have_pid && !pid_keep) ? pid_i : 0,
 			       &ack, &nlerr) != 0 || !ack) {
@@ -1619,7 +1657,25 @@ int api_do_act(struct api_http_req *req, struct api_http_resp *resp)
 				}
 			}
 			dt_put_copy(args, "current_after", after);
-			api_audit_line("api_act", args, "ALLOW");
+			if (api_audit_line("api_act", args, "ALLOW") != 0) {
+				/* 写已执行且意图已预审计；不谎报成功 */
+				out = api_err_body(
+					"audit_finalize_failed",
+					"写已执行（ATTEMPT 已落盘），但结果"
+					"审计失败；勿重复提交");
+				dt_put_bool(out, "executed", 1);
+				dt_put_str(out, "param", param);
+				dt_put_copy(out, "current_after", after);
+				api_resp_json(resp, 500, out);
+				aik_json_free(out);
+				aik_json_free(arr2);
+				aik_json_free(args);
+				aik_json_free(ack);
+				aik_json_free(arr);
+				aik_json_free(body_json);
+				aik_json_free(value_copy);
+				return 0;
+			}
 			out = dt_new_obj();
 			dt_put_bool(out, "ok", 1);
 			dt_put_str(out, "param", param);
