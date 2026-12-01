@@ -18,8 +18,8 @@ fail=0
 [ -f "$C" ] || { echo "FAIL: 树 config 缺失 $C"; exit 2; }
 
 tmp=$(mktemp)
-grep "^CONFIG_AIKERNEL" "$C" | sort > "$tmp.tree"
-grep -E "^CONFIG_AIKERNEL" "$P" | sort > "$tmp.profile"
+grep -E "^CONFIG_AIKERNEL|^CONFIG_AI_AGENT" "$C" | sort > "$tmp.tree"
+grep -E "^CONFIG_AIKERNEL|^CONFIG_AI_AGENT" "$P" | sort > "$tmp.profile"
 if ! diff -q "$tmp.tree" "$tmp.profile" > /dev/null; then
 	echo "FAIL: profile 与树 config 漂移："
 	diff "$tmp.tree" "$tmp.profile" | head -10
@@ -32,12 +32,13 @@ while read -r line; do
 	sym="${line%%=*}"
 	on="${line##*=}"
 	if ! grep -q "config ${sym#CONFIG_}" "$R/kernel/framework/Kconfig" \
+	   "$R/kernel/linux-agent/Kconfig" \
 	   "$R/kernel/linux-agent/ai/Kconfig" 2>/dev/null; then
 		echo "FAIL: $sym 无 Kconfig 定义"
 		fail=1
 	fi
 	[ "$on" = "y" ] || continue
-	if grep -rq -- "$sym" "$R/kernel/framework" --include="*.c" --include="Makefile" 2>/dev/null; then
+	if grep -rq -- "$sym" "$R/kernel/framework" "$R/kernel/linux-agent" --include="*.c" --include="Makefile" 2>/dev/null; then
 		continue
 	fi
 	echo "FAIL: $sym =y 但 AIKernel/ 内零行为证据（开着没用）"
