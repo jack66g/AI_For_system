@@ -1159,6 +1159,8 @@ def source_facts(repo):
     unit = read_text(repo, P_UNIT)
     dt1 = read_text(repo, P_UNIT_DT)
     dt2 = read_text(repo, P_UNIT_DTW)
+    # B5：桌面入口 env 真正生效处是 desktopd spawn occ 的子进程 env。
+    dtc = read_text(repo, "user/desktop/web-demo/dtchat.c")
     pol = read_text(repo, P_POLICY)
     facts = []
 
@@ -1230,7 +1232,8 @@ def source_facts(repo):
                   if "AIK_CONSOLE_GATE_ONLY=1" in ln and "echo" not in ln
                   and not ln.lstrip().startswith("#")]
     F("F24", "三入口置 OCC_READ_TOOLS=1/OCC_RECALL_TOOL=1（console 4 条真执行行；"
-             "api/desktop 各两行 Environment；desktop 两份逐字一致；gate-only 两行不加）",
+             "api 两行 Environment；desktop 入口在 dtchat.c 子进程 env 置位、"
+             "unit 两份保留且逐字一致；gate-only 两行不加）",
       con.count("OCC_READ_TOOLS=1") == 4
       and con.count("OCC_RECALL_TOOL=1") == 4
       and len(gate_lines) == 2
@@ -1240,14 +1243,18 @@ def source_facts(repo):
       and "Environment=OCC_RECALL_TOOL=1" in unit
       and "Environment=OCC_READ_TOOLS=1" in dt1
       and "Environment=OCC_RECALL_TOOL=1" in dt1
-      and dt1 == dt2,
-      "console read=%d recall=%d gate=%d；api=%s；desktop=%s；desktop两份一致=%s"
+      and dt1 == dt2
+      and "OCC_READ_TOOLS=1" in dtc
+      and "OCC_RECALL_TOOL=1" in dtc
+      and "OCC_NETCFG_TOOLS=1" in dtc,
+      "console read=%d recall=%d gate=%d；api=%s；unit=%s；dtc=%s；unit两份一致=%s"
       % (con.count("OCC_READ_TOOLS=1"), con.count("OCC_RECALL_TOOL=1"),
          len(gate_lines),
          "Environment=OCC_READ_TOOLS=1" in unit
          and "Environment=OCC_RECALL_TOOL=1" in unit,
-         "Environment=OCC_READ_TOOLS=1" in dt1
-         and "Environment=OCC_RECALL_TOOL=1" in dt1, dt1 == dt2))
+         "Environment=OCC_READ_TOOLS=1" in dt1,
+         "OCC_READ_TOOLS=1" in dtc and "OCC_RECALL_TOOL=1" in dtc
+         and "OCC_NETCFG_TOOLS=1" in dtc, dt1 == dt2))
     # B4 §C.1：A 路实现带容量守卫（if (k < OCC_TOOL_DYN_MAX) def_task_set...），
     # 不能按单行形态匹配；按花括号块提取证明 task 只在 key&2 分支、recall
     # 在 key&2 与 key&16 两个分支各一次。task 误进 recall 单列分支时

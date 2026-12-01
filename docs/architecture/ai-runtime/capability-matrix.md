@@ -26,8 +26,10 @@ B4 typed 只读工具（全部 R，统一 `aik-read/1` JSON 信封，单次 ≤6
 `service_status`、`log_query`、`process_list`、`disk_usage`、`pkg_status`、`session_list`、
 `boot_status`、`firewall_status`、`time_status`、`cgroup_status`、`upgrade_status`、
 `conntrack_list`、`file_hash`、`policy_status`、`audit_status`。二进制默认不注册；
-`aik-console`/`aikernel-api.service`/`aik-desktop.service` 三入口置 `OCC_READ_TOOLS=1`，
-`recall` 由 `OCC_RECALL_TOOL=1` 单列，三者都不置 `OCC_ORCH_TOOLS`（`task` 不注册）。
+`aik-console`/`aikernel-api.service`/`aik-desktop.service` 三入口置 `OCC_READ_TOOLS=1`
+（B5 起桌面入口改为席位进程：`desktopd` spawn `occ --desktop-chat` 时在子进程 env
+置位，系统 unit 桌面版不 enable），`recall` 由 `OCC_RECALL_TOOL=1` 单列，三者都不置
+`OCC_ORCH_TOOLS`（`task` 不注册）。桌面入口只开 R 面（`read_only` 门）。
 
 > 状态注记（2026-10-23，alpha.12.0）： 本文为 W68 系统逻辑收口快照（130 工具/7 域/10 通道）。该快照时注册表记为 **156 工具/9 域/11 通道**（W76 +desktop 域 20、W77c +clarify、W77d +model 域 5）；工具数与 sha 以 `tools/tools.json` 为准，后续演进见 `~/aikernel-longterm/reports/`。（**已过期/历史对照**：现役 237 工具/27 通道，见文首 2026-11-30 状态注记）
 >

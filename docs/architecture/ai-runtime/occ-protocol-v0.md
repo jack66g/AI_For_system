@@ -351,11 +351,24 @@ rc/耗时/输出字节），两套记录口径独立，都不得缺少。
 |---|---|---|
 | `aik-console` 真执行会话（4 条执行行） | `OCC_READ_TOOLS=1`、`OCC_RECALL_TOOL=1`、`OCC_NETCFG_TOOLS=1` | `OCC_ORCH_TOOLS`（gate-only 行也不加读工具旗） |
 | `aikernel-api.service` | `Environment=OCC_READ_TOOLS=1`、`Environment=OCC_RECALL_TOOL=1`、`Environment=OCC_NETCFG_TOOLS=1` | `OCC_ORCH_TOOLS` |
-| `aik-desktop.service`（出厂与 web-demo 两份逐字一致） | 同 api 的两行 `Environment=`（另有既有 `AIK_DESKTOP_*`） | `OCC_ORCH_TOOLS` |
+| `desktopd` 席位进程（`aik-console` 认证后以席位用户拉起；8091） | spawn `occ --desktop-chat` 时在子进程 env 置 `OCC_READ_TOOLS=1`、`OCC_RECALL_TOOL=1`、`OCC_NETCFG_TOOLS=1`（`user/desktop/web-demo/dtchat.c`） | `OCC_ORCH_TOOLS`；不传 `--allow-w2` |
+| `aik-desktop.service`（系统静态壳；桌面版不再 enable） | 保留 B4 的两行 `Environment=`（静态壳不做 AI，不 spawn occ） | — |
 
 三入口都**不置** `OCC_ORCH_TOOLS`，因此 `task` 不注册；`recall` 只靠
-`OCC_RECALL_TOOL` 单列。桌面入口仍以 `aikdesk` 普通用户和既有 systemd 沙箱运行：
-`NoNewPrivileges`、空 `CapabilityBoundingSet`、`ProtectSystem=strict`、`ProtectHome`、
-`PrivateTmp`、`RestrictAddressFamilies` 均不放松。桌面侧若触发读工具，权限/节点/服务
-不足时必须返回 `ok=false` + `E_PERM`/`E_NOT_FOUND`/`E_UNAVAILABLE`；B4 不承诺桌面 15 件
-全可达，三入口能力对齐留 B5。
+`OCC_RECALL_TOOL` 单列。B5 第一项起桌面 AI 走「席位进程 + 同一 OCC」：
+`aik-console` 认证后以席位用户身份（`setpriv --reuid/--regid/--init-groups
+--inh-caps=-all` 同款降权链）拉起 `desktopd`，其 `/api/chat` 再以同一用户身份
+spawn `occ --desktop-chat <db_abs> <ses_id> <dev:ino>`——会话库、trace、审计
+（`$HOME/.aikernel/audit.log`）与工具面都与文字控制台同源；模型配置只在席位用户
+自己的 `$HOME/.aikernel/model.toml`，desktopd 不读 key、不再直连模型。
+
+`--desktop-chat` 置 `no_pending=1`（不续跑控制台/上一进程留下的待执行工具）与
+`read_only=1`：非 `R` 工具（含域内判 W1 的 `write`/`edit`/`bash`/`rm`/`mv`/`mkdir`）
+在 plan 门之后、W2 门之前被 `DENY readonly-entry` 拒绝并审计；写面随确认通道留
+B5 后半。桌面首条消息用 `occ --desktop-session-new <db_abs>` 建会话，stdout 输出
+`ses_<32hex>\t<dev:ino>`（与 `--desktop-chat` 的 argv[4] 同口径）。
+
+浏览器侧身份：127.0.0.1 + 每席位 token（`$HOME/.aikernel/desktop/{token,url}`
+均 0600；`?token=` 换 `HttpOnly; SameSite=Strict` Cookie），并校验 Host/Origin。
+系统 `aik-desktop.service` 保留但桌面版不 enable；手工启用时是静态壳，
+`/api/chat` 返回 503 `no seat session`，不 spawn occ。

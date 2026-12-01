@@ -44,7 +44,7 @@
 ├──────────────────────────────────────────────────────────────────────┤
 │ 服务面  systemd（出厂 rootfs）                                        │
 │   aikernel-api 8761（Bearer）· aikernel-memory 8000（SME REST）·      │
-│   ollama 11434 · aik-desktop 8091（Web Demo）                        │
+│   ollama 11434 · aik-desktop 8091（席位进程，登录后）                 │
 │   autocondensed 8762（上下文压缩判官 REST）· aistreamd（事件流）·     │
 │   aik-tls-gateway 8443→8761（mTLS，出厂 disabled）                   │
 └──────────────────────────────────────────────────────────────────────┘
@@ -53,7 +53,7 @@
 > 注：图中 `aikernel-shell`（及其旧 shell 注册表/租约面）为退役前架构事实；B2 构建面退役后，
 > `aikernel-shell`/`ai` 已不进 `make world`、不进出厂，`shell/` 源码与显式开发目标仍保留在树内。
 >
-> 注：图中 `aik-desktop 8091` 是出厂默认启用的回环 Web 桌面（`aik-desktop.service`）。它自带模型调用与会话存储，直接读该用户 `$HOME/.aikernel/model.toml` 调 OpenAI 兼容端点，**不经 OCC、无工具面**；B5 前与文字控制台不是同一大脑。原生桌面组件 `aik-desktop-graphics` 经 `occ --desktop-chat` 接同一 OCC。
+> 注：图中 `aik-desktop 8091` 在 B5 起是**席位进程**：`aik-console` 认证后以席位用户身份拉起 `desktopd`，聊天经 `occ --desktop-chat` 走同一 OCC（同一会话库/trace/审计，只读面；模型配置在席位用户自己的 `model.toml`）。系统 `aik-desktop.service` 桌面版不再 enable，手工启用只是静态壳（`/api/chat` 503）。原生桌面组件 `aik-desktop-graphics` 同样经 `occ --desktop-chat` 接同一 OCC。
 
 三层职责一句话：**第 1 层采集与放行，第 2 层汇聚与钳制，第 3 层智能与授权。**
 
@@ -125,7 +125,7 @@
 | autocondense（autocondensed） | 8762 | 上下文压缩判官 REST（/health /check /judge /begin /commit 等 12 端点；T9d 起改号 8762，8761 让给 aikernel-api） | enabled |
 | aistreamd（aikernel-streams） | — | 常驻事件流→SME 记忆（telemetry parquet 落盘） | enabled |
 | ollama | 11434 | 本地推理引擎（不预装模型） | enabled |
-| aik-desktop | 8091 | 桌面 Web Demo（非完整桌面） | enabled |
+| aik-desktop（席位进程） | 8091 | Web 桌面 demo（登录席位以用户身份拉起；系统 unit 桌面版不 enable） | 登录后 |
 | aik-tls-gateway | 8443→8761 | mTLS 入站网关（证书就位才启动） | disabled |
 
 （另有 aik-cron、aik-log-trim+timer、aikernel-health+timer、aikernel-backup+timer、
@@ -155,7 +155,7 @@ D4 在符合身份条件时仍要求精确确认短语。
   环境而非装机盘配置，恒真；已记入缺陷账本。
 - **MCE 埋点在 noinstr 路径调 snprintf**（B-104）：`do_machine_check` 是 `noinstr`，
   objtool 报警；属既有债，待改为延迟发射。
-- **W76 桌面是 Web Demo**：8091 是浏览器演示面，不是完整桌面环境，真实 GUI 控制面未做。
+- **W76 桌面是 Web Demo**：8091 是浏览器演示面，不是完整桌面环境，真实 GUI 控制面未做。B5 起它由登录席位以用户身份承载，AI 走同一 OCC 的只读面。
 - **旧登记覆盖率**（B-036）属于旧 shell 的静态对象统计。出厂 occ 的对象可达性及实测日志按 §3.3 的能力基线核对。
 - **AI LSM 规则接口**已在内核源码中提供（B-117）。可用范围取决于运行内核和用户态权限。
 - **加密私钥 PEM 解析被裁剪**：明文 EC/RSA 私钥可解析，加密容器不支持。

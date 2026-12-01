@@ -330,7 +330,7 @@ factory/etc/...      -> guest /etc/...
 factory/usr/...      -> guest /usr/...
 ```
 
-`user/desktop/web-demo/` 是 Web 桌面 demo 源码；安装到 `/opt/aikdesktop`，unit 在 `factory/etc/systemd/system/aik-desktop.service`。
+`user/desktop/web-demo/` 是 Web 桌面 demo 源码；安装到 `/opt/aikdesktop`，unit 在 `factory/etc/systemd/system/aik-desktop.service`。B5 起由 `aik-console` 认证后以席位用户拉起（AI 走同一 OCC），桌面版不再 enable 系统 unit。
 
 现役 ISO 打包和 GRUB 配置在 `packaging/iso/`，安装器与 initramfs 构建在
 `packaging/initramfs/`，出厂清单在 `packaging/factory/`。历史打版世代已移入
@@ -398,7 +398,7 @@ sudo env AIK_BUILD_HOME="$HOME" bash packaging/iso/build-editions.sh \
 
 `desktop_build_dir` 为仓外绝对路径，`desktop_package`、`x11_package` 为已构建的组件包路径，
 `image_output_dir` 为已存在的输出目录。脚本将刷新隔离的出厂副本，
-生成 `-console.iso`、`-desktop.iso` 和 `SHA256SUMS`。桌面版通过 W-7 装入原生和 X11 两个可卸载组件，随版保留回环 Web 桌面。注意：出厂默认启用的桌面服务是回环 Web 桌面（`aik-desktop.service`），它有自己的模型调用与存储、不经 OCC、无工具面；原生桌面组件需手动打开。B5 统一后默认桌面才与文字控制台同大脑。`xvfb_deb` 指 L1 已核验的 amd64 Ubuntu Xvfb 包。X11 加载库、应用列表动态加载的 GIO、键盘与字体数据自动对账，在镜像内的 `/etc/aikernel/X11-RUNTIME.json` 留痕。
+生成 `-console.iso`、`-desktop.iso` 和 `SHA256SUMS`。桌面版通过 W-7 装入原生和 X11 两个可卸载组件，随版保留回环 Web 桌面。B5 起 web 桌面是席位进程：登录后由 `aik-console` 以席位用户拉起，AI 经 `occ --desktop-chat` 走同一 OCC（只读面，模型配置在用户自己的 `model.toml`）；系统 `aik-desktop.service` 桌面版不 enable；原生桌面组件需手动打开。`xvfb_deb` 指 L1 已核验的 amd64 Ubuntu Xvfb 包。X11 加载库、应用列表动态加载的 GIO、键盘与字体数据自动对账，在镜像内的 `/etc/aikernel/X11-RUNTIME.json` 留痕。
 原生图形席位和可选 X11 组件见 [组件契约](docs/architecture/desktop/component-contract.md)。
 
 分别指定 `AIK_ISO_INPUT`、`AIK_BOOT_EVIDENCE` 和全新的 `AIK_BOOT_STATE`，

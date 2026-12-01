@@ -19,7 +19,7 @@
 |---|---|---|---|
 | `aik-core` 必需 | 现有 `/usr/local/bin/occ`（当前合一程序）、`aikctl`、`aik-sandbox`、`aik-pqdump`，`/usr/local/sbin/{aistreamd,aipd,aikd,aikernel-api,autocondensed,aik-upgrade,aik-reset}`；`/etc/aikernel` 的 policy、模型层、streams 与 aipd 配置；内核 AI 面随内核槽走 | `aikernel-streams.service`、`aikernel-aipd.service`、`aikernel-memory.service`、`aikernel-api.service`、`autocondense.service`；备份、健康、升级提交、日志修整和盘检为核心维护单元 | `~/.occ/sessions.db`、快照、会话回放材料，系统审计、模型配置、SME 数据、W-7 事务历史。占位路径在 `user/ai-runtime/occ/occ.c:26–33`、`user/ai-runtime/occ/occ_tools/occ_tools.h:19,43`、`factory/etc/systemd/system/aikernel-memory.service:8`、`factory/usr/local/sbin/aik-upgrade:615–620`。已刷件与权限见 `packaging/factory/factory_manifest.py` 的清单条目与 `packaging/factory/refresh.py`，服务入口见相应 unit 的 ExecStart（streams:11、aipd:12、API:13、autocondense:13），维护单元见 `factory/README.md:9–21,77–80` |
 | `aik-console` 必需 | `/usr/local/bin/aik-console`、发行版 fbterm、`/root/.fbtermrc` 模板、`/usr/local/bin/aik-ime`、`/usr/local/lib/aik-ime/`、`/usr/share/rime-data/`、`/etc/ld.so.conf.d/aik-ime.conf`、字体及控制台静音配置 | getty/登录席位 → aik-console；tty1 等进 fbterm 链，`ttyS*` 直接进 occ | UI 视图字号、偏好、`/var/log/aik-console`、登录提示状态。登录凭据和认证审计单列为共享保护资产。证据 `user/console/session/aik-console:85–106,244–255,313–331`、`factory/root/.fbtermrc:1–3`、`packaging/factory/refresh.py`、`packaging/iso/build-editions.sh` |
-| 冻结 Web 演示 | `/opt/aikdesktop` 下运行件与静态数据；`/etc/systemd/system/aik-desktop.service` | 旧 unit 以独立账户监听回环，`/api/windows` 为 Web 界面数据 | `/var/lib/aikdesktop`。已核旧安装器落运行件、unit、状态目录与启用链接（旧安装器已归档；现役组件打包见 `build/desktop_component_pkg.py`），以及 `factory/etc/systemd/system/aik-desktop.service:1–29`、`user/desktop/web-demo/desktopd.c:566`、`factory/README.md:64,77–79`。不归入新桌面，现役镜像中的完整成员需 DSK-07 从 tar 实测。**该冻结演示自己读 `$HOME/.aikernel/model.toml` 调模型、不经 OCC**，故在 B5 前它是独立的一套 AI 面，不属于 `aik-core` 工具链 |
+| 冻结 Web 演示 | `/opt/aikdesktop` 下运行件与静态数据；`/etc/systemd/system/aik-desktop.service` | 旧 unit 以独立账户监听回环，`/api/windows` 为 Web 界面数据 | `/var/lib/aikdesktop`。已核旧安装器落运行件、unit、状态目录与启用链接（旧安装器已归档；现役组件打包见 `build/desktop_component_pkg.py`），以及 `factory/etc/systemd/system/aik-desktop.service:1–29`、`user/desktop/web-demo/desktopd.c:566`、`factory/README.md:64,77–79`。不归入新桌面，现役镜像中的完整成员需 DSK-07 从 tar 实测。B5 起该演示由 `aik-console` 以席位用户拉起，聊天经 `occ --desktop-chat` 走同一 OCC（只读面），不再自读模型配置/直连模型；系统 unit 桌面版不 enable |
 | `aik-desktop` 可选 | 桌面一，目前无新组件安装件。**注意同名撞车**：现役 W-7 组件 ID `aik-desktop` 装的是原生图形（`aik-desktop-graphics`），不是本行所指的新固定客户端；本行是拆分后的目标归属 | 新固定客户端，消费 occ 协议 | 界面布局呈现和窗口位置等私有状态；核心会话主权归 `aik-core` |
 | `aik-canvas` 可选 | 桌面二，目前无新组件安装件 | 新画布渲染与用户侧订阅代理 | 用户模板、绑定、显式授权记录、画布设置与固定状态；核心审计归 `aik-core` |
 
@@ -41,7 +41,7 @@
 - `occ` 当前合一二进制在拆出服务前由核心单独拥有；文本前端分离后单独入 `aik-console`。`~/.occ` 内未知文件逐项验明归属后才迁移，初期原目录整体按核心保护资产看待。
 - `console-gate.last` 当前全局，按 CON-11 的席位修复迁成受保护的分席位提示状态。根账号门、认证审计交给核心或已认可的登录辅助进程，组件复位均保护这些文件。基线定义见 `user/console/session/aik-console:93–96`。
 - 底层 getty 配置、字体包及 fbterm 的包管理归属须对 ISO 和基础系统的正式清单完成对账，发现共享件则由基础层拥有，组件只能声明运行依赖。【未核】整包内逐件 dpkg 所属。
-- 17.11.1 从 `b436d06` 打版后，洁净换装实测 `/opt/aikdesktop/desktopd` 可执行，`/var/lib/aikdesktop/` 与旧单元均在，`aik-desktop.service` 已启用且运行。现有卫生门只拦其中一份旧 service 副本（`packaging/iso/build-editions.sh`）。归档内的完整成员及启用链接形态待 DSK-07 对照 tar。
+- 17.11.1 从 `b436d06` 打版后，洁净换装实测 `/opt/aikdesktop/desktopd` 可执行，`/var/lib/aikdesktop/` 与旧单元均在，`aik-desktop.service` 已启用且运行。现有卫生门只拦其中一份旧 service 副本（`packaging/iso/build-editions.sh`）。B5 起桌面版不再建该系统 unit 的启用链接（web 桌面改为席位进程），归档内的完整成员及启用链接形态待 DSK-07 对照 tar。
 
 ## 2. 制品与安装
 
