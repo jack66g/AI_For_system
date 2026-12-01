@@ -79,6 +79,43 @@ def is_allowed(path, prefixes):
                for p in prefixes)
 
 
+def merged_usr(path):
+    """Map /lib, /bin, /lib64, /sbin entries to their merged-usr tar paths."""
+    for source, target in (("lib64/", "usr/lib64/"), ("lib/", "usr/lib/"),
+                           ("bin/", "usr/bin/"), ("sbin/", "usr/sbin/")):
+        if path.startswith(source):
+            return target + path[len(source):]
+    return path
+
+
+def x11_staged_paths(desktop_tar, rel):
+    """Return the tar paths recorded as non-factory-base X11 runtime files."""
+    data = None
+    with tarfile.open(desktop_tar, "r") as tar:
+        for candidate in (rel, "./" + rel):
+            try:
+                stream = tar.extractfile(candidate)
+            except KeyError:
+                continue
+            if stream is not None:
+                data = json.loads(stream.read())
+                break
+    if not isinstance(data, dict) or not isinstance(data.get("files"), dict):
+        raise ValueError("invalid X11 runtime manifest: %s" % rel)
+    staged = set()
+    for name, entry in data["files"].items():
+        if not isinstance(name, str) or not isinstance(entry, dict):
+            raise ValueError("invalid X11 runtime manifest entry")
+        if entry.get("origin") == "factory base":
+            continue
+        if not name.startswith("/"):
+            raise ValueError("X11 runtime manifest path is not absolute: %r"
+                             % name)
+        staged.add(merged_usr(name.lstrip("/")))
+    staged.add(rel)
+    return staged
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--console",
@@ -96,6 +133,11 @@ def main():
                     help="path expected to hold 'console' in the console tar "
                          "and 'desktop' in the desktop tar; verified and "
                          "excluded from the shared-difference list")
+    ap.add_argument("--allow-desktop-x11-manifest",
+                    help="path of the X11-RUNTIME.json manifest inside the "
+                         "desktop tar; every non-'factory base' entry (plus "
+                         "the manifest itself and its parent directories) is "
+                         "accepted as an expected desktop-only member")
     args = ap.parse_args()
 
     if bool(args.console) != bool(args.desktop):
@@ -144,8 +186,28 @@ def main():
 
     console_only = sorted(set(console) - set(desktop))
     desktop_only = sorted(set(desktop) - set(console))
+    x11_info = None
+    x11_allowed = set()
+    x11_missing = []
+    if args.allow_desktop_x11_manifest:
+        rel = args.allow_desktop_x11_manifest.lstrip("./")
+        staged = x11_staged_paths(desktop_tar, rel)
+        present = set(desktop)
+        x11_missing = sorted(path for path in staged if path not in present)
+        desktop_only_set = set(desktop_only)
+        for path in staged:
+            x11_allowed.add(path)
+            parts = path.split("/")
+            for index in range(1, len(parts)):
+                ancestor = "/".join(parts[:index])
+                if ancestor in desktop_only_set:
+                    x11_allowed.add(ancestor)
+        x11_info = {"path": rel, "staged_files": len(staged),
+                    "allowed_paths": len(x11_allowed),
+                    "missing": x11_missing}
     unexpected = [p for p in desktop_only
-                  if not is_allowed(p, args.allow_desktop_prefix)]
+                  if not is_allowed(p, args.allow_desktop_prefix)
+                  and p not in x11_allowed]
     by_prefix = {}
     for path in desktop_only:
         top = path.split("/", 1)[0] + (
@@ -169,6 +231,7 @@ def main():
         "allowed_desktop_prefixes": args.allow_desktop_prefix,
         "unexpected_desktop_only": unexpected,
         "edition_marker": marker_info,
+        "x11_manifest": x11_info,
     }
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -193,7 +256,14 @@ def main():
     if marker and not marker_ok:
         print("EDITION_MARKER_MISMATCH %s console=%r desktop=%r"
               % (marker, marker_info["console"], marker_info["desktop"]))
-    return 1 if (diffs or console_only or unexpected or
+    if x11_missing:
+        for path in x11_missing[:10]:
+            print("X11_MANIFEST_FILE_MISSING %s" % path)
+    if x11_info:
+        print("x11_manifest=%s staged=%d allowed=%d missing=%d"
+              % (x11_info["path"], x11_info["staged_files"],
+                 x11_info["allowed_paths"], len(x11_missing)))
+    return 1 if (diffs or console_only or unexpected or x11_missing or
                  (marker and not marker_ok)) else 0
 
 

@@ -35,7 +35,8 @@ def make_tar(path, files):
             tar.addfile(info, io.BytesIO(raw))
 
 
-def run(tmp, console_files, desktop_files, allow, marker=None):
+def run(tmp, console_files, desktop_files, allow, marker=None,
+        x11_manifest=None):
     ctar = tmp / "console.tar"
     dtar = tmp / "desktop.tar"
     out = tmp / "report.json"
@@ -48,6 +49,8 @@ def run(tmp, console_files, desktop_files, allow, marker=None):
         cmd += ["--allow-desktop-prefix", prefix]
     if marker:
         cmd += ["--edition-marker", marker]
+    if x11_manifest:
+        cmd += ["--allow-desktop-x11-manifest", x11_manifest]
     proc = subprocess.run(cmd, capture_output=True, text=True)
     report = json.loads(out.read_text(encoding="utf-8")) if out.exists() else {}
     return proc, report
@@ -116,6 +119,35 @@ with tempfile.TemporaryDirectory() as td:
                     {"etc/base": "same\n", "etc/edition": "desktop\n"},
                     [])
     check(proc.returncode == 1, "marker no opt-in rc=%d" % proc.returncode)
+
+    # 8) X11 runtime manifest entries (with /lib -> /usr/lib mapping) pass
+    manifest = json.dumps({"files": {
+        "/lib/x.so": {"origin": "xvfb fixture", "sha256": "a" * 64},
+        "/usr/share/X11/locale/C/x": {"origin": "dpkg fixture",
+                                      "sha256": "b" * 64},
+        "/usr/bin/shared": {"origin": "factory base", "sha256": "c" * 64},
+    }})
+    base = {"etc/base": "same\n", "etc/aikernel/X11-RUNTIME.json": manifest}
+    proc, rep = run(tmp,
+                    {"etc/base": "same\n"},
+                    dict(base, **{"usr/lib/x.so": "x\n",
+                                  "usr/share/X11/locale/C/x": "y\n"}),
+                    [], x11_manifest="etc/aikernel/X11-RUNTIME.json")
+    check(proc.returncode == 0, "x11 manifest rc=%d" % proc.returncode)
+    check(rep.get("unexpected_desktop_only") == [], "x11 manifest unexpected")
+    check((rep.get("x11_manifest") or {}).get("missing") == [],
+          "x11 manifest missing")
+
+    # 9) a desktop-only file outside the manifest still fails
+    proc, rep = run(tmp,
+                    {"etc/base": "same\n"},
+                    dict(base, **{"usr/lib/x.so": "x\n",
+                                  "usr/share/X11/locale/C/x": "y\n",
+                                  "usr/bin/tool": "z\n"}),
+                    [], x11_manifest="etc/aikernel/X11-RUNTIME.json")
+    check(proc.returncode == 1, "x11 manifest extra rc=%d" % proc.returncode)
+    check(rep.get("unexpected_desktop_only") == ["usr/bin/tool"],
+          "x11 manifest extra reported")
 
 print("test_compare_rootfs: %d checks, %s"
       % (checks, "FAIL" if fails else "all pass"))
