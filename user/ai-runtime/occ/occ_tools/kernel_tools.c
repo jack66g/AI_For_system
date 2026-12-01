@@ -24,9 +24,11 @@
  *   也会被 8KB 截断）。审计只记 cpu/count/format/bytes，绝不记记录
  *   正文（遥测可能含命令行/路径）。
  *
- * act/act2/act2batch/confirm/reg：B2 不迁移为 AI 工具。旧 AI 面是
- *   D3+租约写面（executor.c:5888-5892、ai_lease.c:1381-1385）；降成
- *   W2 y/N 就是把 D3 降级。登记到 B5（租约/D3 写面）后接。
+ * act/act2/act2batch/confirm/reg：B5-3 决定——**人类写面，不迁移为 AI
+ *   工具**（AI 侧只有 netlink_sense；本文件头注即能力基线登记）。旧 AI 面
+ *   是 D3+ 租约写面（executor.c:5888-5892、ai_lease.c:1381-1385），降成
+ *   W2 y/N 就是把 D3 降级。人类写面的固定面校验与发送前审计在 shell 侧
+ *   （cmd_netlink.c：/proc/ai/control 命中 + $HOME/.aikernel/audit.log）。
  *
  * /config（人类斜杠命令；不做 AI 工具——配置含凭据）
  *   occ_kernel_config_probe 只读 model.toml（occ_provider_load_all），
@@ -313,6 +315,11 @@ static void ks_errmsg(int rc, int kern_err, char *buf, size_t cap)
 	if (e == EPROTONOSUPPORT || e == EAFNOSUPPORT) {
 		snprintf(buf, cap, "%s",
 			 L_("内核未提供 NETLINK_AI（协议族 31 未注册）——AIKernel 内核未启用或未加载"));
+		return;
+	}
+	if (e == EACCES) {
+		snprintf(buf, cap, "%s",
+			 L_("需要 CAP_SYS_ADMIN（root）；非 root 无法执行 netlink sense，未做任何修改"));
 		return;
 	}
 	if (ai_nl_errno_hint && e)

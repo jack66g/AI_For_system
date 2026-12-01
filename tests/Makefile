@@ -4,8 +4,11 @@
 ROOT := $(abspath ..)
 AI := $(ROOT)/agent/ai
 XVFB ?= /usr/bin/Xvfb
+CC ?= cc
+AI_SUITE := $(ROOT)/tests/ai-runtime/suite
+STORAGE_LIB := $(ROOT)/user/shared/storage/libaikstore.a
 
-.PHONY: inventory console desktop web-demo x11 packaging
+.PHONY: inventory console desktop web-demo x11 packaging ai-runtime api-act
 inventory:
 	@cat "$(ROOT)/tests/catalog.tsv"
 
@@ -32,3 +35,39 @@ x11:
 packaging:
 	python3 "$(ROOT)/packaging/factory/factory_manifest.py" --selftest
 	python3 "$(ROOT)/build/factory_tree_inventory.py" --selftest
+	bash "$(ROOT)/tests/packaging/test_factory_wants.sh"
+
+# B5-3：netlink 人类写面（固定面/审计/非 tty/EACCES）+ 既有 batch 编码。
+# 新套件直接链 cmd_netlink.c 的 NL_CTRL_PARSE_ONLY 纯函数面，无需 AI 内核。
+ai-runtime:
+	$(MAKE) -C "$(AI_SUITE)" -j1 test_netlink_batch
+	$(CC) -Wall -Wextra -std=c11 -O2 -I"$(ROOT)/user/shared/include" \
+		-DNL_CTRL_PARSE_ONLY -o "$(AI_SUITE)/test_netlink_audit" \
+		"$(AI_SUITE)/test_netlink_audit.c" \
+		"$(ROOT)/user/ai-runtime/shell/commands/cmd_netlink.c"
+	"$(AI_SUITE)/test_netlink_batch"
+	"$(AI_SUITE)/test_netlink_audit"
+
+# B5-3：/act 默认 403 write_disabled + 审计诚实 + 越过门后内核诚实失败。
+# API 源码就地编译（user/services/api/Makefile 的 ../desktop 复用路径在
+# 本树为 ../desktop/web-demo，历史遗留；本目标不依赖该 Makefile）。
+API_SRCS := $(ROOT)/user/services/api/aikapi.c \
+	    $(ROOT)/user/services/api/apiask.c \
+	    $(ROOT)/user/services/api/apihttp.c \
+	    $(ROOT)/user/services/api/apinl.c \
+	    $(ROOT)/user/services/api/apiredact.c \
+	    $(ROOT)/user/services/api/apiv2.c
+API_REUSE := $(ROOT)/user/desktop/web-demo/dtcore.c \
+	     $(ROOT)/user/desktop/web-demo/dtjson.c
+
+$(STORAGE_LIB):
+	$(MAKE) -C "$(ROOT)/user/shared/storage" -j1 all
+
+api-act: $(STORAGE_LIB)
+	$(CC) -Wall -Wextra -std=c11 -O2 -I"$(ROOT)/user/shared/include" \
+		-o "$(ROOT)/tests/api/test_act_closed" \
+		"$(ROOT)/tests/api/test_act_closed.c" $(API_SRCS) $(API_REUSE) \
+		"$(STORAGE_LIB)" -lpthread -lm -lz \
+		-Wl,--wrap=open -Wl,--wrap=open64 \
+		-Wl,--wrap=api_http_read_body -Wl,--wrap=api_nl_act
+	"$(ROOT)/tests/api/test_act_closed"

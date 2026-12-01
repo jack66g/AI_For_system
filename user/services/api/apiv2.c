@@ -791,6 +791,11 @@ static int api_do_act_batch(struct api_http_req *req,
 		return 0;
 	}
 	opsv = dt_get(body_json, "ops");
+	/*
+	 * B5-3 语义钉死：body 的 "confirm": true 是**调用方预授权声明**
+	 * （caller self-assertion），不是人工确认——HTTP 层没有 TTY、没有
+	 * 二次确认环节。字段名/类型保持不变（兼容既有调用方）。
+	 */
 	confirmv = dt_get(body_json, "confirm");
 	confirm = (confirmv &&
 		   aik_json_typeof(confirmv) == AIK_JSON_BOOL &&
@@ -983,7 +988,11 @@ static int api_do_act_batch(struct api_http_req *req,
 		dt_put_copy(out, "ops", ops_echo);
 		dt_put_int(out, "auto_rollback_ms", auto_rollback_ms);
 		dt_put_copy(args, "ops", ops_echo);
-		dt_put_bool(args, "confirm", 0);
+		dt_put_str(args, "sub", "act-batch");
+		dt_put_str(args, "param", nops ? ops[0].param : "-");
+		dt_put_int(args, "domain", -1);
+		dt_put_int(args, "n", (long long)nops);
+		dt_put_str(args, "confirm", "none");
 		dt_put_int(args, "auto_rollback_ms", auto_rollback_ms);
 		api_audit_line("api_act", args, "NEED_CONFIRM");
 		aik_json_free(args);
@@ -999,18 +1008,18 @@ static int api_do_act_batch(struct api_http_req *req,
 		long long ai_err;
 
 		dt_put_copy(args, "ops", ops_echo);
-		dt_put_bool(args, "confirm", 1);
+		dt_put_str(args, "sub", "act-batch");
+		dt_put_str(args, "param", nops ? ops[0].param : "-");
+		dt_put_int(args, "domain", -1);
+		dt_put_int(args, "n", (long long)nops);
+		dt_put_str(args, "confirm", "self");
 		dt_put_int(args, "auto_rollback_ms", auto_rollback_ms);
 		if (tokenv && confirm_token > 0)
 			dt_put_int(args, "confirm_token", confirm_token);
 		if (api_nl_act_batch(ops, nops, auto_rollback_ms,
 				     (unsigned long long)confirm_token,
 				     &ack, &nlerr) != 0 || !ack) {
-			char m[512];
-
-			snprintf(m, sizeof(m), "ERR: %s",
-				 nlerr ? nlerr : "?");
-			api_audit_line("api_act", args, m);
+			api_audit_line("api_act", args, "DENY");
 			out = api_err_body("kernel_rejected",
 					   nlerr ? nlerr : "");
 			api_resp_json(resp, 502, out);
@@ -1024,7 +1033,6 @@ static int api_do_act_batch(struct api_http_req *req,
 		if (ai_err == -EAGAIN &&
 		    aik_json_int(dt_get(ack, "token")) != 0) {
 			char m[256];
-			char res[96];
 			int have_thr = 0;
 			long long thr;
 			long long radius = aik_json_int(dt_get(ack,
@@ -1034,9 +1042,7 @@ static int api_do_act_batch(struct api_http_req *req,
 			snprintf(m, sizeof(m),
 				 "影响面（blast radius=%lld）超过阈值：确认后"
 				 "重发并带 \"confirm_token\"", radius);
-			snprintf(res, sizeof(res), "BLAST_RADIUS radius=%lld",
-				 radius);
-			api_audit_line("api_act", args, res);
+			api_audit_line("api_act", args, "NEED_CONFIRM");
 			out = dt_new_obj();
 			dt_put_str(out, "error", "BLAST_RADIUS");
 			dt_put_str(out, "message", m);
@@ -1053,14 +1059,11 @@ static int api_do_act_batch(struct api_http_req *req,
 		}
 		if (ai_err != 0) {
 			char m[128];
-			char res[96];
 
 			snprintf(m, sizeof(m),
 				 "内核 ai_err=%lld（批量事务失败，未提交）",
 				 ai_err);
-			snprintf(res, sizeof(res), "ERR: ai_err=%lld",
-				 ai_err);
-			api_audit_line("api_act", args, res);
+			api_audit_line("api_act", args, "DENY");
 			out = api_err_body("kernel_rejected", m);
 			dt_put_copy(out, "executed", dt_get(ack, "executed"));
 			dt_put_int(out, "first_fail",
@@ -1074,7 +1077,7 @@ static int api_do_act_batch(struct api_http_req *req,
 			goto out_free;
 		}
 		if (aik_json_int(dt_get(ack, "executed")) == 0) {
-			api_audit_line("api_act", args, "NOT_APPLIED");
+			api_audit_line("api_act", args, "DENY");
 			out = api_err_body(
 				"not_applied",
 				"策略未命中（0 条执行）：参数未注册或被安全"
@@ -1145,7 +1148,7 @@ static int api_do_act_batch(struct api_http_req *req,
 				}
 			}
 			dt_put_copy(args, "current_after", after_arr);
-			api_audit_line("api_act", args, "OK");
+			api_audit_line("api_act", args, "ALLOW");
 			out = dt_new_obj();
 			dt_put_bool(out, "ok", 1);
 			dt_put_int(out, "decision_id", (long long)did);
@@ -1237,6 +1240,18 @@ bad_ops:
 }
 
 /* ---------------- /act ---------------- */
+/*
+ * B5-3：/act 出厂默认关。只有环境变量 AIK_API_ALLOW_WRITE 恰为 "1"
+ * 才放行写面（unit 不设置该变量；人工开启需写 systemd drop-in）。
+ * 非 static 以便 tests/api/test_act_closed.c 直接验证精确语义。
+ */
+int api_write_allowed(void)
+{
+	const char *v = getenv("AIK_API_ALLOW_WRITE");
+
+	return v && strcmp(v, "1") == 0;
+}
+
 int api_do_act(struct api_http_req *req, struct api_http_resp *resp)
 {
 	size_t n = 0;
@@ -1260,6 +1275,30 @@ int api_do_act(struct api_http_req *req, struct api_http_resp *resp)
 
 	if (api_auth_check(req, resp) != 0)
 		return 0;
+
+	/*
+	 * 写面总闸：Bearer 校验之后、参数解析之前。batch 同样在此被拦
+	 * （/act 的 ops 形态也走本函数）。审计写失败不改变 403（仍然拒绝，
+	 * 即 fail-closed）。
+	 */
+	if (!api_write_allowed()) {
+		aik_json *args = dt_new_obj();
+
+		dt_put_str(args, "sub", "act");
+		dt_put_str(args, "param", "-");
+		dt_put_int(args, "domain", -1);
+		dt_put_int(args, "n", 0);
+		dt_put_str(args, "confirm", "none");
+		api_audit_line("api_act", args, "write-disabled");
+		aik_json_free(args);
+		out = dt_new_obj();
+		dt_put_str(out, "error", "write_disabled");
+		dt_put_str(out, "hint",
+			   "set AIK_API_ALLOW_WRITE=1 in a service drop-in");
+		api_resp_json(resp, 403, out);
+		aik_json_free(out);
+		return 0;
+	}
 	{
 		aik_json *b = NULL;
 		char *raw2 = NULL;
@@ -1378,6 +1417,11 @@ int api_do_act(struct api_http_req *req, struct api_http_resp *resp)
 	} else {
 		pid_keep = pidv;
 	}
+	/*
+	 * B5-3 语义钉死：body 的 "confirm": true 是**调用方预授权声明**
+	 * （caller self-assertion），不是人工确认——HTTP 层没有 TTY、没有
+	 * 二次确认环节。字段名/类型保持不变（兼容既有调用方）。
+	 */
 	confirmv = dt_get(body_json, "confirm");
 	confirm = (confirmv && aik_json_typeof(confirmv) == AIK_JSON_BOOL &&
 		   aik_json_bool(confirmv));
@@ -1466,7 +1510,11 @@ int api_do_act(struct api_http_req *req, struct api_http_resp *resp)
 		dt_put_copy(out, "max", dt_get(pdef, "max"));
 		dt_put_copy(out, "default", dt_get(pdef, "default"));
 		dt_put_copy(out, "task_scoped", dt_get(pdef, "task_scoped"));
+		dt_put_str(args, "sub", "act");
 		dt_put_str(args, "param", param);
+		dt_put_int(args, "domain",
+			   aik_json_int(dt_get(pdef, "domain")));
+		dt_put_int(args, "n", 1);
 		dt_put_int(args, "value", value_i);
 		if (have_pid && !pid_keep)
 			dt_put_int(args, "pid", pid_i);
@@ -1474,7 +1522,7 @@ int api_do_act(struct api_http_req *req, struct api_http_resp *resp)
 			dt_put_copy(args, "pid", pid_keep);
 		else
 			dt_put_null(args, "pid");
-		dt_put_bool(args, "confirm", 0);
+		dt_put_str(args, "confirm", "none");
 		api_audit_line("api_act", args, "NEED_CONFIRM");
 		aik_json_free(args);
 		api_resp_json(resp, 409, out);
@@ -1489,7 +1537,11 @@ int api_do_act(struct api_http_req *req, struct api_http_resp *resp)
 		char *nlerr = NULL;
 		aik_json *args = dt_new_obj();
 
+		dt_put_str(args, "sub", "act");
 		dt_put_str(args, "param", param);
+		dt_put_int(args, "domain",
+			   aik_json_int(dt_get(pdef, "domain")));
+		dt_put_int(args, "n", 1);
 		dt_put_int(args, "value", value_i);
 		if (have_pid && !pid_keep)
 			dt_put_int(args, "pid", pid_i);
@@ -1497,15 +1549,11 @@ int api_do_act(struct api_http_req *req, struct api_http_resp *resp)
 			dt_put_copy(args, "pid", pid_keep);
 		else
 			dt_put_null(args, "pid");
-		dt_put_bool(args, "confirm", 1);
+		dt_put_str(args, "confirm", "self");
 		if (api_nl_act(param, value_i,
 			       (have_pid && !pid_keep) ? pid_i : 0,
 			       &ack, &nlerr) != 0 || !ack) {
-			char m[512];
-
-			snprintf(m, sizeof(m), "ERR: %s",
-				 nlerr ? nlerr : "?");
-			api_audit_line("api_act", args, m);
+			api_audit_line("api_act", args, "DENY");
 			out = api_err_body("kernel_rejected",
 					   nlerr ? nlerr : "");
 			api_resp_json(resp, 502, out);
@@ -1520,14 +1568,11 @@ int api_do_act(struct api_http_req *req, struct api_http_resp *resp)
 		}
 		if (aik_json_int(dt_get(ack, "ai_err")) != 0) {
 			char m[96];
-			char res[96];
 
 			snprintf(m, sizeof(m), "内核 ai_err=%lld"
 					  "（策略未执行）",
 				 aik_json_int(dt_get(ack, "ai_err")));
-			snprintf(res, sizeof(res), "ERR: ai_err=%lld",
-				 aik_json_int(dt_get(ack, "ai_err")));
-			api_audit_line("api_act", args, res);
+			api_audit_line("api_act", args, "DENY");
 			out = api_err_body("kernel_rejected", m);
 			dt_put_copy(out, "executed", dt_get(ack, "executed"));
 			dt_put_copy(out, "hit", dt_get(ack, "hit"));
@@ -1541,7 +1586,7 @@ int api_do_act(struct api_http_req *req, struct api_http_resp *resp)
 			return 0;
 		}
 		if (aik_json_int(dt_get(ack, "executed")) == 0) {
-			api_audit_line("api_act", args, "NOT_APPLIED");
+			api_audit_line("api_act", args, "DENY");
 			out = api_err_body(
 				"not_applied",
 				"策略未命中（0 条执行）：参数未注册或被安全"
@@ -1574,7 +1619,7 @@ int api_do_act(struct api_http_req *req, struct api_http_resp *resp)
 				}
 			}
 			dt_put_copy(args, "current_after", after);
-			api_audit_line("api_act", args, "OK");
+			api_audit_line("api_act", args, "ALLOW");
 			out = dt_new_obj();
 			dt_put_bool(out, "ok", 1);
 			dt_put_str(out, "param", param);
