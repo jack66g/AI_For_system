@@ -75,8 +75,10 @@ PY
 pack console "$console"
 
 # Keep the existing loopback-only Web desktop and let systemd make fresh state.
-for relative in opt/aikdesktop etc/systemd/system/aik-desktop.service \
-    etc/systemd/system/multi-user.target.wants/aik-desktop.service; do
+# B5：web 桌面改为「席位进程」——由 aik-console 在登录后以席位用户身份拉起
+# （AI 走同一用户的 occ）。系统 unit 不再 enable（不建 wants 软链）：无席位
+# 登录就没有桌面 AI，这是身份模型的结果；unit 文件保留供管理员显式启动静态壳。
+for relative in opt/aikdesktop etc/systemd/system/aik-desktop.service; do
     cp -a -- "$seed/$relative" "$root/$relative"
 done
 install -m 0755 "$repo/user/desktop/web-demo/desktopd" "$root/opt/aikdesktop/desktopd"
