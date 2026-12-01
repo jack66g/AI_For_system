@@ -19,6 +19,7 @@
 #include "../core/ai_telemetry.h"
 #include "../core/ai_decision.h"
 #include "../boundary/ai_chain.h"
+#include "ai_test_env.h"
 
 static int perf_u64_cmp(const void *x, const void *y)
 {
@@ -39,6 +40,7 @@ static void perf_run(struct kunit *test, const char *name, unsigned int n,
 {
 	u64 *lat, t0, t1;
 	unsigned int i;
+	bool qemu = ai_test_on_qemu();
 
 	lat = kvmalloc_array(n, sizeof(*lat), GFP_KERNEL);
 	KUNIT_ASSERT_NOT_ERR_OR_NULL(test, lat);
@@ -52,7 +54,13 @@ static void perf_run(struct kunit *test, const char *name, unsigned int n,
 	pr_info("AIKernel KUnit: PERF name=%s n=%u p50=%llu p99=%llu p999=%llu ci_bound_ns=%llu verdict=%s\n",
 		name, n, perf_pct(lat, n, 50), perf_pct(lat, n, 99),
 		lat[n * 999 / 1000], ci_bound,
-		perf_pct(lat, n, 99) < ci_bound ? "PASS" : "FAIL");
+		qemu ? "SKIP"
+		     : (perf_pct(lat, n, 99) < ci_bound ? "PASS" : "FAIL"));
+	if (qemu) {
+		kvfree(lat);
+		kunit_skip(test, "QEMU/TCG 台架不判 HW 性能预算"
+			   "（K9：tcg 直测无意义）");
+	}
 	KUNIT_EXPECT_LT(test, perf_pct(lat, n, 99), ci_bound);
 	kvfree(lat);
 }

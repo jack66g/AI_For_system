@@ -161,7 +161,9 @@ void ai_effect_tick(void)
 		if (!deadline || !READ_ONCE(w->used))
 			continue;   /* 纯事件窗 / 无在途窗 */
 		open_ns = READ_ONCE(w->open_ns);
-		if (likely(now >= open_ns) && now - open_ns >= deadline)
+		/* 有符号差：ktime 单调不回退；测试回拨在 uptime 小于窗长时
+		 * 会使 open_ns 下溢为“未来”值，now >= open_ns 会漏结算。 */
+		if ((s64)(now - open_ns) >= (s64)deadline)
 			ai_effect_settle((unsigned int)hook, w,
 					 ai_effect_tick_outcome[hook], 0);
 	}

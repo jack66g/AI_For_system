@@ -34,6 +34,8 @@
  * 故正向路径用 >=、不做「不变」等值硬断言（W63 偶发教训）。
  */
 #include <kunit/test.h>
+#include <linux/fs.h>
+#include <linux/magic.h>
 #include <linux/sched.h>
 #include <linux/sched/task.h>
 #include <linux/sched/rt.h>
@@ -477,8 +479,16 @@ static void sysfs_stats_outlets_test(struct kunit *test)
 	 * 存在性由台架轮（K3 rig 六轮已证 /sys/kernel/ai/stats 可读）承载；
 	 * 本用例仅在 /sys 已挂载的环境（如未来 sysfs 挂载后注入的跑法）
 	 * 才做路径断言，否则 SKIP（环境条件化，非期望放水）。 */
-	rc = kern_path("/sys", LOOKUP_DIRECTORY, &p);
-	if (rc) {
+	/* B6-B1：原先只查 /sys 目录存在——initramfs 有目录但未挂 sysfs，
+	 * kern_path 仍成功，随后节点 ENOENT 被误判为失败。改为
+	 * /sys/kernel + SYSFS_MAGIC 判真挂载。启动期（KUnit 早于
+	 * init）必然 SKIP；lib/kunit/test.c 的 debugfs 重跑不执行已
+	 * SKIP 的用例，故 post-init 补跑此用例不可行；节点存在性由
+	 * K3 rig 六轮与 boot 验收承载。 */
+	rc = kern_path("/sys/kernel", LOOKUP_DIRECTORY, &p);
+	if (rc || p.dentry->d_sb->s_magic != SYSFS_MAGIC) {
+		if (!rc)
+			path_put(&p);
 		kunit_skip(test, "sysfs 未挂载（KUnit 早于用户态 init）");
 		return;
 	}

@@ -114,7 +114,7 @@ def main():
     args = ap.parse_args()
     os.makedirs(EVD, exist_ok=True)
     budgets = json.load(open(args.budgets, encoding="utf-8"))
-    ok = fail = 0
+    ok = fail = skip = 0
     fails = []
 
     inject_python()
@@ -145,6 +145,10 @@ def main():
                 p99 = "?" if not m else "?"
             if m and m.group(m.lastindex) == "PASS":
                 ok += 1
+            elif m and m.group(m.lastindex) == "SKIP":
+                skip += 1
+                print("[k9] %s 台架 SKIP（QEMU/TCG 不判 HW 预算，"
+                      "观测值见 kunit-perf.txt）" % row["name"])
             elif m:
                 fail += 1
                 fails.append("%s verdict=FAIL p99=%s" % (row["name"], p99))
@@ -249,8 +253,9 @@ def main():
         json.dump(budgets, open(args.budgets, "w", encoding="utf-8"),
                   ensure_ascii=False, indent=2)
         print("[k9] 基线已回填 %s" % args.budgets)
-    print("K9_PERF_SUMMARY ok=%d fail=%d%s"
-          % (ok, fail, (" " + ";".join(fails)) if fails else ""))
+    print("K9_PERF_SUMMARY ok=%d fail=%d skip=%d%s"
+          % (ok, fail, skip,
+             (" " + ";".join(fails)) if fails else ""))
     sys.exit(1 if fail else 0)
 
 

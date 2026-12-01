@@ -27,6 +27,7 @@
 #include "../core/ai_telemetry.h"
 #include <linux/ai_accessors.h>	/* K2a ⑤：vm_swappiness 真值读 */
 #include <linux/sched/stat.h>	/* K2a ③：nr_threads（radius 断言） */
+#include "ai_test_env.h"
 
 #ifdef CONFIG_AIKERNEL_RUNTIME
 
@@ -833,6 +834,11 @@ static void policy_record_write_p99_test(struct kunit *test)
 	p999 = lat[n * 999 / 1000];
 	pr_info("AIKernel KUnit: rec_write n=%u p50=%llu p99=%llu p999=%llu ns\n",
 		n, p50, p99, p999);
+	if (ai_test_on_qemu()) {
+		kvfree(lat);
+		kunit_skip(test, "QEMU/TCG 台架不判 HW p99 预算"
+			   "（K9：tcg 直测无意义；真机 K1c ~1µs）");
+	}
 	KUNIT_EXPECT_LT(test, p99, 5000ULL);
 	kvfree(lat);
 }
