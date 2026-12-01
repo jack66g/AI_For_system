@@ -22,6 +22,8 @@
 #include "store/store_json.h"
 #include "occ_core/occ_lang.h"	/* O-20 A3：err 人话随档（协议/AI 面零字节） */
 
+#include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -198,7 +200,7 @@ int occ_ac_transcript(const char *session_id, const char *role,
 	char path[600], *line;
 	size_t cap, used = 0;
 	struct timeval tv;
-	FILE *f;
+	FILE *f = NULL;
 
 	if (!dir || !session_id || !role)
 		return -1;
@@ -251,7 +253,20 @@ int occ_ac_transcript(const char *session_id, const char *role,
 		free(line);
 		return -1;
 	}
-	f = fopen(path, "ab");
+	/* B5-3 §7：新建 transcript 0600；既有文件权限不动
+	 *（O_EXCL 判新建，EEXIST 才回落到 fopen("ab")）。 */
+	{
+		int tfd = open(path, O_WRONLY | O_APPEND | O_CREAT |
+			       O_EXCL | O_CLOEXEC, 0600);
+
+		if (tfd >= 0) {
+			f = fdopen(tfd, "ab");
+			if (!f)
+				close(tfd);
+		} else if (errno == EEXIST) {
+			f = fopen(path, "ab");
+		}
+	}
 	if (!f) {
 		free(line);
 		return -1;
