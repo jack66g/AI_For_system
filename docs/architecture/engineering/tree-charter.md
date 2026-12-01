@@ -148,7 +148,7 @@
 
 | # | 违规 | 实测证据 | 归属 |
 |---|---|---|---|
-| 5.1 | 出厂 rootfs 权威树在仓外 | `packaging/iso/build-editions.sh:18` 的 `AIK_FACTORY_SEED` 与 `packaging/factory/refresh.py:38` 的 `AIK_FACTORY_ROOT` 都指向构建机上的仓外目录；镜像 `etc/` + `usr/local/` 可读文件 276 个，仓内 `factory/` 只跟踪 97 个；项目件 `etc/ai/*.bin`、`ISO-SNAPSHOT-*`、`sysctl.d/99-aikernel.conf`、`modules-load.d/aik-softdog.conf` 在树里没有出处 | ENG-05 |
+| 5.1 | 出厂 rootfs 权威树在仓外 | `packaging/iso/build-editions.sh:16` 的 `AIK_FACTORY_SEED` 与 `packaging/factory/refresh.py:38` 的 `AIK_FACTORY_ROOT` 都指向构建机上的仓外目录；镜像 `etc/` + `usr/local/` 可读文件 276 个，仓内 `factory/` 只跟踪 97 个；项目件 `etc/ai/*.bin`、`ISO-SNAPSHOT-*`、`sysctl.d/99-aikernel.conf`、`modules-load.d/aik-softdog.conf` 在树里没有出处 | ENG-05 |
 | 5.2 | factory 预编译第三方件与字典入库 | 11 个 ELF 共 40.0 MiB（`usr/local/bin/aik-ime`、`busybox`、`usr/local/lib/aik-ime/` 9 个 `.so`）；`usr/share/rime-data` 18 件约 20 MiB | ENG-07 |
 | 5.3 | build/ 世代脚本 | **已收口（2026-11-30）**：历史 `refresh` / `build_iso` / `boot` / `install2` 世代移入宿主档案；`build/` 只留现役工程工具、版本与锁定清单 | 已毕（ENG-03） |
 | 5.4 | 两份同名 `aistreamd.conf` 取值相反 | `user/services/event-stream/aistreamd.conf` 对 `factory/etc/aikernel/aistreamd.conf`：`HOTPLUG_ENABLED` 0 对 1、`PARQUET_ENABLED` 0 对 1；共有键 34 个，另有 16 键只在源码侧、2 键只在出厂侧 | ENG-04 |

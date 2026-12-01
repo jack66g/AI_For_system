@@ -61,7 +61,7 @@
 
 ## 桌面
 
-`desktop/` 是回环 Web 桌面源码；**出厂默认启用（见下方 wants 清单），它自带模型调用与会话存储、不经 OCC、无 OCC 工具面**。安装到 `/opt/aikdesktop`，unit 为 `factory/etc/systemd/system/aik-desktop.service`。apps-catalog.json 等四件（apps-catalog/desktop/notifs/pin.json）为静态种子数据，随仓库 `desktop/data/` 收编（T7e 起）；运行时可写态由服务在 StateDirectory 生成。
+`desktop/` 是回环 Web 桌面源码；**B5 起不 enable（unit 在、wants 不在，`build.sh` 断言）；席位桌面由 `aik-console` 以席位用户拉起，经 `occ --desktop-chat` 走同一 OCC（只读面）**。安装到 `/opt/aikdesktop`，unit 为 `factory/etc/systemd/system/aik-desktop.service`。apps-catalog.json 等四件（apps-catalog/desktop/notifs/pin.json）为静态种子数据，随仓库 `desktop/data/` 收编（T7e 起）；运行时可写态由服务在 StateDirectory 生成。
 
 ## 秘密与安全
 
