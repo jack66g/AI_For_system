@@ -170,7 +170,15 @@ static const char OCC_ORCH_PROMPT_EN[] =
  * O-20 A 部：en 档换 en 判级段（zh 缺省面零变化）。 */
 static const char *orch_prompt_segment(void)
 {
+	const char *cm;
+
 	if (!occ_orch_tools_enabled())
+		return NULL;
+	/* B5.3 §4.2 S3：子代理工具表里没有 task——不再注入编排段，
+	 * 避免模型去调一个不存在的工具（OCC_CHILD_MODE 由 orch 注入，
+	 * 定义见 occ_core/orch.h 的 OCC_ORCH_CHILD_ENV）。 */
+	cm = getenv("OCC_CHILD_MODE");
+	if (cm && cm[0] && strcmp(cm, "0") != 0)
 		return NULL;
 	return tui_lang_is_en() ? OCC_ORCH_PROMPT_EN : OCC_ORCH_PROMPT;
 }

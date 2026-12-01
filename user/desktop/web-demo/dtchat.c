@@ -1609,11 +1609,15 @@ struct occ_env_opts {
 static char **occ_env_build(const struct occ_env_opts *opts)
 {
 	extern char **environ;
+	/* B5.3 §4.2：桌面必须显式关 task——OCC_ORCH_TOOLS 缺省开后，
+	 * 只剔除继承值不够，否则桌面工具表会“看见”一个桌面执行不了的
+	 * task（--desktop-chat 无 .orch）。 */
 	static const char *const add[] = {
 		"OCC_READ_TOOLS=1", "OCC_RECALL_TOOL=1", "OCC_NETCFG_TOOLS=1",
+		"OCC_ORCH_TOOLS=0",
 	};
 	size_t n = 0, k = 0;
-	size_t extra = 3;
+	size_t extra = 4;
 	char **env;
 
 	if (opts && opts->confirm)

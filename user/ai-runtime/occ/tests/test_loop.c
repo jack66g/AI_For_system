@@ -426,6 +426,29 @@ int main(void)
 		occ_loop_result_free(&res);
 	}
 
+	/* ---- 用例 1c（B5.3）：子代理模式（OCC_CHILD_MODE=1）不注入
+	 * 编排段、工具表无 bash：9 基础 - bash = 8，外加 recall
+	 * （recall 随 OCC_ORCH_TOOLS 缺省开）= 9 件；read 15 件未开。
+	 * ---- */
+	setenv("OCC_CHILD_MODE", "1", 1);
+	sse_set(SSE_NORMAL);
+	memset(&opts, 0, sizeof(opts));
+	opts.prompt = "sub-agent task";
+	opts.llm_call = fake_llm_call;
+	opts.stream_out = tmpfile();
+	{
+		int rc = occ_loop_run(db, &p, NULL, &opts, &res, err,
+				      sizeof(err));
+
+		OK(rc == OCC_LOOP_OK, "loop1c-rc-ok");
+		OK(g_req_system && strcmp(g_req_system, OCC_SYSTEM_PROMPT) == 0,
+		   "loop1c-child-no-orch-prompt");
+		OK(g_req_ntools == 9, "loop1c-child-nine-tools");
+		fclose(opts.stream_out);
+		occ_loop_result_free(&res);
+	}
+	unsetenv("OCC_CHILD_MODE");
+
 	/* ---- 用例 1b（B1）：OutputLimit 续跑（finish=length 且有正文，
 	 * 至多 OCC_LOOP_MAX_LEN_CONT 次）——mock 层断言完整链路：
 	 * 轮 1 截断（length+正文）→ 轮 2 续跑（stop），两轮 assistant
