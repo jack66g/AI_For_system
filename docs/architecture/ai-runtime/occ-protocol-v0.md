@@ -426,3 +426,34 @@ TUI/`-p` 是同一个大脑，默认可用 `task`。桌面 `--desktop-chat` 的�
 均 0600；`?token=` 换 `HttpOnly; SameSite=Strict` Cookie），并校验 Host/Origin。
 系统 `aik-desktop.service` 保留但桌面版不 enable；手工启用时是静态壳，
 `/api/chat` 返回 503 `no seat session`，不 spawn occ。
+
+### 8.7 通用工具进度帧 D/G（B7-4a，2026-12-01）
+
+`--desktop-chat` 在确认帧模式（`OCC_DESKTOP_CONFIRM=1`）下另有**纯增量、
+默认关闭**的工具进度通道。只有同时满足 `OCC_DESKTOP_EVENTS=1`（显式
+opt-in）才可能写出 D/G 字节；plain 模式、未设开关、旧客户端一律零 D/G，
+`T`/`R`/`C` 的顺序、内容、确认门序与退出码均不变。
+
+- `D`（tool descriptor）：payload 为 5 段 TAB `id state kind title detail`。
+  `state ∈ running|done|failed`，`kind=tool`，`title` 只放工具名（≤64B），
+  `detail` 只放结果摘要（4a 恒空，≤240B），总长 ≤1024B。
+- `G`（progress）：payload 为 5 段 TAB `id current total unit note`。
+  `current/total` 为十进制，`total=0` 表示未知；`unit ∈ items|bytes|percent`；
+  `note` 只放 rc/结果摘要（≤240B，4a 形如 `rc=0`），总长 ≤512B。
+- 发送量：`OCC_RP_TOOL_START` → 一条 D（state=running）；`OCC_RP_TOOL_END`
+  → 一条 G（current=1 total=1 unit=items note=rc=<n>）。每个工具恰两条，
+  **不逐 token**，因此 4a 不做限频/合帧；同一 id 的 G 只会在收尾出现一次。
+  `id` 是本轮进程内的工具调用序号（1..999999，从 1 递增），D/G 成对。
+- 字段净化：TAB/CR/LF 与其它 C0/DEL 一律替换为空格；超长按 UTF-8 字符
+  边界截断；坏/半截多字节序列止于该处。工具参数全文、prompt 正文与工具
+  结果正文绝不进入 D/G。发送失败只停发后续事件，不改变主帧、会话与审计。
+- 接收（桌面服务）：D/G 按 5 段/枚举/长度严格校验，坏帧、多余段、非
+  UTF-8、控制字符、孤儿 G（无同 id 的 D）与超过帧上限均按现有协议错处理
+  （`OCC 输出帧协议错误` 502，不静默）。同一 `id` 的 D/G 合并为一条事件
+  （running→done/failed：G 无 state 字段，`note=rc=0` 判 done，其余 rc
+  判 failed）；每会话保留最近 8 条。
+- 对外呈现：`GET /api/chat/confirm` 在存在事件时追加
+  `events:[{id,state,kind,title,detail,current,total,unit,note}]`；没有事件
+  时该字段不出现，旧响应逐字节不变。事件在 turn 结束后保留到同一会话下
+  一轮开始，供客户端在回复后再取一次终态。Web 端只渲染一行工具名 + 状态 +
+  rc 摘要，不新增大面板。

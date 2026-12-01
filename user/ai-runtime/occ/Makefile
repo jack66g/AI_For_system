@@ -180,7 +180,8 @@ CORE_BINS := tests/test_session tests/test_tokens tests/test_loop \
 	     tests/test_ac tests/test_telemetry tests/test_replay \
 	     tests/test_task tests/test_orch tests/test_review \
 	     tests/test_cli_rc tests/test_model_tools tests/test_kernel_tools \
-	     tests/test_settings tests/test_read_tools tests/test_desktop tests/test_perms
+	     tests/test_settings tests/test_read_tools tests/test_desktop tests/test_perms \
+	     tests/test_events
 
 BIN_OCC := occ
 
@@ -205,7 +206,7 @@ test: $(BIN_OCC) $(PURE_BINS) $(CORE_BINS) tests/test_w2gate tests/test_plan_gat
 				  tests/test_plan_gate tests/test_netcfg tests/test_cli_rc tests/test_net_timeout \
 				  tests/test_lang tests/test_lang_tools tests/test_model_tools \
 				  tests/test_kernel_tools tests/test_read_tools tests/test_settings \
-				  tests/test_desktop tests/test_perms; do \
+				  tests/test_desktop tests/test_perms tests/test_events; do \
 		./$$t || exit 1; \
 	done
 	@bash tests/desktop_drill.sh
@@ -671,6 +672,10 @@ tests/test_cli_rc: tests/test_cli_rc.c
 
 tests/test_zoomrc: tests/test_zoomrc.c $(OBJ_DIR)/occ_zoomrc.o $(LANG_OBJ)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ tests/test_zoomrc.c $(OBJ_DIR)/occ_zoomrc.o $(LANG_OBJ)
+
+# B7-4a：D/G 工具进度帧净化/截断/组帧/开关（header-only，零链接依赖）
+tests/test_events: tests/test_events.c occ_events.h ../../../user/shared/include/desktop/occ_chat.h
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ tests/test_events.c
 
 tests/test_revert: tests/test_revert.c $(OBJ_DIR)/occ_core/revert.o \
 		   $(TOOLS_OBJS) $(OBJ_DIR)/occ_core/session.o \

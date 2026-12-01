@@ -12,6 +12,12 @@ B5.2 起 STUB_SRC 支持 confirm 模式（OCC_DESKTOP_CONFIRM=1）：
     ok（plain）/ confirm-y / confirm-n / confirm-s / confirm-w2 /
     confirm-timeout / garbage-c / half-frame / confirm-exit4。
 
+B7-4a 起 STUB_MODE 另支持 D/G 工具进度帧（confirm 分支）：
+  dg-ok / dg-fail / dg-slow（只在 OCC_DESKTOP_EVENTS=1 时发好帧；未 opt-in
+  时只回文本），以及坏帧模式 dg-bad-fields / dg-bad-state / dg-bad-title /
+  dg-bad-utf8 / dg-tab-title / dg-ctrl-title / dg-bad-unit / dg-orphan-g /
+  dg-long-note / dg-over-frame（desktopd 一律按协议错 502）。
+
 AIK_TEST_REAL_OCC=1（或 Seat(real_occ=True)）时不用 stub，直接
 REPO/user/ai-runtime/occ/occ；基线 occ 没有 A 帧模式，confirm 用例预期失败。
 """
@@ -38,7 +44,7 @@ OCC_ENV_KEYS = (
     "OCC_MODEL_TOOLS", "OCC_KERNEL_TOOLS", "OCC_TRACE_DIR", "OCC_DB",
     "OCC_MODEL_TOML", "OCC_PROVIDER_TOML",
     "OCC_DESKTOP_CONFIRM", "OCC_DESKTOP_SES_ALLOW",
-    "OCC_DESKTOP_CONFIRM_TIMEOUT_MS",
+    "OCC_DESKTOP_CONFIRM_TIMEOUT_MS", "OCC_DESKTOP_EVENTS",
 )
 DESK_ENV_KEYS = (
     "AIK_DESKTOP_ROOT", "AIK_DESKTOP_SEAT", "AIK_DESKTOP_OCC",
@@ -105,7 +111,8 @@ def record(kind, extra):
     env = {k: os.environ.get(k) for k in (
         "OCC_READ_TOOLS", "OCC_RECALL_TOOL", "OCC_NETCFG_TOOLS",
         "OCC_ORCH_TOOLS", "OCC_DESKTOP_CONFIRM", "OCC_DESKTOP_SES_ALLOW",
-        "OCC_DESKTOP_CONFIRM_TIMEOUT_MS", "AIK_DESKTOP_SEAT", "HOME")}
+        "OCC_DESKTOP_CONFIRM_TIMEOUT_MS", "OCC_DESKTOP_EVENTS",
+        "AIK_DESKTOP_SEAT", "HOME")}
     with open(path, "a", encoding="utf-8") as fh:
         fh.write(json.dumps({"kind": kind, "argv": sys.argv[1:], "env": env,
                              "extra": extra}, ensure_ascii=False) + "\n")
@@ -203,6 +210,56 @@ if len(sys.argv) == 5 and sys.argv[1] == "--desktop-chat":
     allow = os.environ.get("OCC_DESKTOP_SES_ALLOW", "")
     record("chat", {"db": db, "sid": sid, "ident": ident, "prompt": prompt,
                     "confirm": True})
+    # B7-4a：D/G 工具进度帧桩（只在 OCC_DESKTOP_EVENTS=1 时发好帧）
+    if mode.startswith("dg-"):
+        kind = mode[3:]
+        events = os.environ.get("OCC_DESKTOP_EVENTS") == "1"
+
+        def send(op, payload):
+            out.write(frame(op, payload))
+            out.flush()
+
+        def send_text(text):
+            send(b"T", text.encode("utf-8"))
+
+        if kind in ("ok", "fail", "slow"):
+            if events:
+                d, g, tail = {
+                    "ok": (b"1\trunning\ttool\tread_file\t",
+                           b"1\t1\t1\titems\trc=0", "dg:echo:"),
+                    "fail": (b"1\trunning\ttool\twrite_file\t",
+                             b"1\t1\t1\titems\trc=1", "dg:fail:"),
+                    "slow": (b"1\trunning\ttool\tread_file\t",
+                             b"1\t1\t1\titems\trc=0", "dg:slow:"),
+                }[kind]
+                send(b"D", d)
+                if kind == "slow":
+                    time.sleep(0.8)
+                send(b"G", g)
+            else:
+                tail = {"ok": "dg:echo:", "fail": "dg:fail:",
+                        "slow": "dg:slow:"}[kind]
+            send_text(tail + prompt)
+            sys.exit(0)
+        # 坏帧：desktopd 一律按现有协议错 502（不静默）
+        bad = {
+            "bad-fields": (b"D", b"1\trunning\ttool\tread_file"),
+            "bad-state": (b"D", b"1\tRUNNING\ttool\tread_file\t"),
+            "bad-title": (b"D", b"1\trunning\ttool\t" + b"a" * 65 + b"\t"),
+            "bad-utf8": (b"D", b"1\trunning\ttool\t\xff\t"),
+            "tab-title": (b"D", b"1\trunning\ttool\ta\tb\t"),
+            "ctrl-title": (b"D", b"1\trunning\ttool\ta\x01b\t"),
+            "bad-unit": (b"G", b"1\t1\t1\twidgets\trc=0"),
+            "orphan-g": (b"G", b"1\t1\t1\titems\trc=0"),
+            "long-note": (b"G", b"1\t1\t1\titems\t" + b"n" * 241),
+            "over-frame": (b"D", b"1\trunning\ttool\t" + b"a" * 1200 + b"\t"),
+        }
+        if kind in bad:
+            op, payload = bad[kind]
+            send(op, payload)
+            sys.exit(0)
+        sys.stderr.write("unknown dg mode\n")
+        sys.exit(2)
     # 非确认专用模式：保持 B5.1 台架的语义（供四套旧台架继续跑）
     if mode == "exit3":
         sys.stderr.write("unconfigured model\n")

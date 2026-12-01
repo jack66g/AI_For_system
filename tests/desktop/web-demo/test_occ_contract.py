@@ -172,6 +172,87 @@ def test_bad_occ_binary(c):
         c.check("no-occ-no-demo", j.get("reply") is None, j.get("reply"))
 
 
+def test_dg_frames(c):
+    """B7-4a：D/G 工具进度帧接收契约。
+
+    好帧：D(running) + G(rc=0) 按 id 合并 → GET /api/chat/confirm 的
+    events 为 5 段字段（id/state/kind/title/detail + current/total/unit/
+    note），长度与字段上限内。坏帧（段数/state/unit/标题超长/非 UTF-8/
+    控制字符/孤儿 G/超帧长）一律按现有协议错 502，不静默。
+    """
+    with Seat(seat="vga", stub_mode="dg-ok",
+              extra_env={"OCC_DESKTOP_EVENTS": "1"}) as box:
+        st, _, body = box.chat("看看工具")
+        j = jbody(body)
+        c.check("dg-chat-200", st == 200, (st, body[:200]))
+        c.check("dg-reply", j.get("reply") == "dg:echo:看看工具",
+                j.get("reply"))
+        st, j = box.confirm_get()
+        evs = j.get("events")
+        c.check("dg-events-list", isinstance(evs, list) and len(evs) == 1,
+                evs)
+        if isinstance(evs, list) and evs:
+            e = evs[0]
+            c.check("dg-id", e.get("id") == 1, e.get("id"))
+            c.check("dg-state", e.get("state") == "done", e.get("state"))
+            c.check("dg-kind", e.get("kind") == "tool", e.get("kind"))
+            c.check("dg-title", e.get("title") == "read_file",
+                    e.get("title"))
+            c.check("dg-detail", e.get("detail") == "", e.get("detail"))
+            c.check("dg-progress",
+                    (e.get("current"), e.get("total"), e.get("unit")) ==
+                    (1, 1, "items"), e)
+            c.check("dg-note", e.get("note") == "rc=0", e.get("note"))
+            c.check("dg-no-key-field",
+                    "key" not in e and "args" not in e, sorted(e))
+        recs = [r for r in box.stub_records() if r["kind"] == "chat"]
+        c.check("dg-env-passed",
+                bool(recs) and
+                recs[0]["env"].get("OCC_DESKTOP_EVENTS") == "1",
+                recs[0]["env"] if recs else None)
+
+    # 失败工具：G note=rc=1 → failed
+    with Seat(seat="vga", stub_mode="dg-fail",
+              extra_env={"OCC_DESKTOP_EVENTS": "1"}) as box:
+        st, _, body = box.chat("写")
+        c.check("dg-fail-200", st == 200, (st, body[:200]))
+        st, j = box.confirm_get()
+        evs = j.get("events")
+        c.check("dg-fail-state",
+                isinstance(evs, list) and evs and
+                evs[0].get("state") == "failed",
+                evs)
+        if isinstance(evs, list) and evs:
+            c.check("dg-fail-note", evs[0].get("note") == "rc=1", evs[0])
+
+    # 未 opt-in：零 D/G（桩只回文本，响应无 events 字段）
+    with Seat(seat="vga", stub_mode="dg-ok") as box:
+        st, _, body = box.chat("不带开关")
+        j = jbody(body)
+        c.check("dg-off-200", st == 200, (st, body[:200]))
+        c.check("dg-off-reply", j.get("reply") == "dg:echo:不带开关",
+                j.get("reply"))
+        st, j = box.confirm_get()
+        c.check("dg-off-no-events", "events" not in j, sorted(j))
+        recs = [r for r in box.stub_records() if r["kind"] == "chat"]
+        c.check("dg-off-env-unset",
+                bool(recs) and
+                recs[0]["env"].get("OCC_DESKTOP_EVENTS") is None,
+                recs[0]["env"] if recs else None)
+
+    # 坏帧：段数/state/unit/超长/非 UTF-8/控制字符/孤儿 G/超帧长 → 502
+    for kind in ("bad-fields", "bad-state", "bad-title", "bad-utf8",
+                 "tab-title", "ctrl-title", "bad-unit", "orphan-g",
+                 "long-note", "over-frame"):
+        with Seat(seat="vga", stub_mode="dg-" + kind,
+                  extra_env={"OCC_DESKTOP_EVENTS": "1"}) as box:
+            st, _, body = box.chat("坏帧")
+            j = jbody(body)
+            c.check("dg-" + kind + "-502", st == 502, (st, body[:200]))
+            c.check("dg-" + kind + "-human",
+                    "帧协议" in (j.get("error") or ""), j.get("error"))
+
+
 def main():
     ensure_built()
     c = Case("test_occ_contract")
@@ -179,6 +260,7 @@ def main():
     test_limits(c)
     test_exit_codes(c)
     test_bad_occ_binary(c)
+    test_dg_frames(c)
     return c.done()
 
 

@@ -607,6 +607,7 @@ function pollConfirm() {
     .then(function (r) { return r.json(); })
     .then(function (j) {
       if (!confirmState.timer) { return; }
+      renderToolProgress(j && j.events);
       var p = j && j.pending;
       if (!p) {
         if (confirmState.card && !confirmState.handled) { closeConfirmCard(); }
@@ -632,6 +633,40 @@ function stopConfirmPolling() {
   closeConfirmCard();
 }
 
+/* ---------------- B7-4a 工具进度一行（D/G 帧，opt-in） ----------------
+ * 只在 /api/chat/confirm 回包带 events 时出现；纯 textContent，
+ * 不拼 HTML、不含工具参数与 prompt 正文。 */
+function toolStateLabel(s) {
+  if (s === "done") { return "完成"; }
+  if (s === "failed") { return "失败"; }
+  return "运行中";
+}
+
+function renderToolProgress(events) {
+  var el = $("tool-progress");
+  if (!el || !events || !events.length) { return; }
+  var e = events[events.length - 1];
+  if (!e || !e.title) { return; }
+  var text = "工具 " + e.title + " · " + toolStateLabel(e.state);
+  if (e.note) { text += "（" + e.note + "）"; }
+  el.textContent = text;
+  el.hidden = false;
+}
+
+function clearToolProgress() {
+  var el = $("tool-progress");
+  if (el) { el.textContent = ""; el.hidden = true; }
+}
+
+/* 回复落定后补取一次终态（turn 槽已释放，事件槽保留到下一轮） */
+function refreshToolProgress() {
+  if (!confirmState.session) { return; }
+  fetch("/api/chat/confirm?session=" + encodeURIComponent(confirmState.session))
+    .then(function (r) { return r.json(); })
+    .then(function (j) { renderToolProgress(j && j.events); })
+    .catch(function () {});
+}
+
 function sendChat(text) {
   text = (text || "").trim();
   if (!text || state.busy) { return; }
@@ -640,6 +675,7 @@ function sendChat(text) {
   var session = state.session;
   addMsg("user", text, null, false);
   showTyping();
+  clearToolProgress();
   startConfirmPolling(session);
   var t0 = Date.now();
   fetch("/api/chat", {
@@ -647,6 +683,7 @@ function sendChat(text) {
     body: JSON.stringify({ message: text, session: session })
   }).then(function (r) { return r.json(); })
     .then(function (j) {
+      refreshToolProgress();
       stopConfirmPolling();
       hideTyping();
       var took = ((Date.now() - t0) / 1000).toFixed(1);

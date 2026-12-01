@@ -62,6 +62,7 @@
 #include "occ_core/occ_ac.h"
 #include "occ_core/occ_sme.h"		/* B3：/memory status（服务/配额/写回） */
 #include "occ_core/occ_loop.h"
+#include "occ_events.h"			/* B7-4a：D/G 工具进度帧 */
 #include "occ_core/occ_replay.h"
 #include "occ_core/occ_revert.h"
 #include "occ_core/orch.h"			/* E3：编排运行时挂载 */
@@ -615,6 +616,50 @@ static void desktop_ses_allow_preload(void)
 	}
 }
 
+/* B7-4a：通用工具进度帧（D/G）。纯增量、双重显式开关（confirm 通道 +
+ * OCC_DESKTOP_EVENTS=1）；写失败只停发事件本身，绝不改主帧的 *failed、
+ * 会话内容或审计。 */
+static int g_events_on;		/* 启动时按 confirm+env 定死 */
+static int g_events_stop;	/* 一次写失败即停发（不影响主帧） */
+static unsigned g_event_seq;	/* 本进程（单轮）工具调用序号 */
+
+static void desktop_event_frame(unsigned type, const char *payload,
+				size_t size)
+{
+	if (chat_frame(type, payload, size))
+		g_events_stop = 1;
+}
+
+static void desktop_event_desc(unsigned id, const char *tool)
+{
+	char payload[AIK_CHAT_TOOL_DESC_BYTES];
+	int n;
+
+	if (!g_events_on || g_events_stop)
+		return;
+	n = occ_event_desc(payload, sizeof(payload), id, "running", tool);
+	if (n < 0) {
+		g_events_stop = 1;	/* 组帧失败防御性兜底：不发半帧 */
+		return;
+	}
+	desktop_event_frame(AIK_CHAT_TOOL_DESC, payload, (size_t)n);
+}
+
+static void desktop_event_progress(unsigned id, int rc)
+{
+	char payload[AIK_CHAT_PROGRESS_BYTES];
+	int n;
+
+	if (!g_events_on || g_events_stop)
+		return;
+	n = occ_event_progress_rc(payload, sizeof(payload), id, rc);
+	if (n < 0) {
+		g_events_stop = 1;
+		return;
+	}
+	desktop_event_frame(AIK_CHAT_PROGRESS, payload, (size_t)n);
+}
+
 static void desktop_chat_sink(void *context, const occ_sink_ev *event)
 {
 	int *failed = context;
@@ -623,6 +668,18 @@ static void desktop_chat_sink(void *context, const occ_sink_ev *event)
 		return;
 	if (event->kind == OCC_SINK_RESET)
 		*failed = chat_frame(AIK_CHAT_RESET, NULL, 0);
+	/* B7-4a：每个工具开始一条 D、结束一条 G；不逐 token、不碰参数/
+	 * prompt/结果正文。事件关闭时这里零发送（plain/旧客户端）。 */
+	if (event->kind == OCC_SINK_TOOL_START) {
+		desktop_event_desc(++g_event_seq,
+				   event->text ? event->text : "");
+		return;
+	}
+	if (event->kind == OCC_SINK_TOOL_END) {
+		desktop_event_progress(g_event_seq ? g_event_seq : 1,
+				       event->rc);
+		return;
+	}
 	if (event->kind != OCC_SINK_TEXT || !event->text)
 		return;
 	for (size_t offset = 0; offset < event->len && !*failed;) {
@@ -663,6 +720,10 @@ static int desktop_chat(const char *model_toml, const char *provider_toml,
 		.w2 = &g_w2,
 		.sink = { desktop_chat_sink, &failed },
 	};
+
+	/* B7-4a：D/G 只在 confirm 通道且 OCC_DESKTOP_EVENTS=1 时开；plain 恒关 */
+	g_events_on = occ_events_enabled(confirm_mode,
+					 getenv("OCC_DESKTOP_EVENTS"));
 
 	if (isatty(STDIN_FILENO) || isatty(STDOUT_FILENO) ||
 	    strlen(sid) != 36 || strncmp(sid, "ses_", 4) ||

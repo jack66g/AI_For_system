@@ -1708,6 +1708,67 @@ static struct dt_confirm_turn g_confirm_turns[DT_CONFIRM_SLOTS];
 static struct dt_confirm_allow g_confirm_allow[DT_CONFIRM_SLOTS];
 static pthread_mutex_t g_confirm_lock = PTHREAD_MUTEX_INITIALIZER;
 
+/* ---- B7-4a：D/G 工具进度事件（每会话一槽，按 id 合并） ----
+ * turn 结束不清事件（安全键仍在 turn 槽里清）：回复落定后客户端还能再取
+ * 一次终态；同一会话下一轮开始时重置。事件里只有工具名与 rc 摘要，绝不
+ * 保存工具参数或 prompt。 */
+#define DT_TOOL_EV_MAX 8
+#define DT_TOOL_STATE_MAX 7
+#define DT_TOOL_UNIT_MAX 7
+#define DT_TOOL_TITLE_MAX 64
+#define DT_TOOL_DETAIL_MAX 240
+#define DT_TOOL_NOTE_MAX 240
+
+struct dt_tool_ev {
+	int id;
+	char state[DT_TOOL_STATE_MAX + 1];
+	char title[DT_TOOL_TITLE_MAX + 1];
+	char detail[DT_TOOL_DETAIL_MAX + 1];
+	int current;
+	int total;
+	char unit[DT_TOOL_UNIT_MAX + 1];
+	char note[DT_TOOL_NOTE_MAX + 1];
+};
+
+struct dt_tool_evs {
+	int used;
+	char session[DT_CONFIRM_SESSION_MAX + 1];
+	char turn[DT_CONFIRM_TURN_HEX + 1];
+	int n;
+	struct dt_tool_ev ev[DT_TOOL_EV_MAX];
+};
+
+static struct dt_tool_evs g_tool_evs[DT_CONFIRM_SLOTS];
+
+static struct dt_tool_evs *tool_evs_find_locked(const char *session)
+{
+	for (size_t i = 0; i < DT_CONFIRM_SLOTS; i++)
+		if (g_tool_evs[i].used &&
+		    strcmp(g_tool_evs[i].session, session) == 0)
+			return &g_tool_evs[i];
+	return NULL;
+}
+
+/* turn 开始：本会话事件归零并绑定新 turn（旧 turn 的 G 不再接受） */
+static void tool_evs_reset_locked(const char *session, const char *turn)
+{
+	struct dt_tool_evs *e = tool_evs_find_locked(session);
+
+	if (!e) {
+		for (size_t i = 0; i < DT_CONFIRM_SLOTS; i++)
+			if (!g_tool_evs[i].used) {
+				e = &g_tool_evs[i];
+				break;
+			}
+	}
+	if (!e)
+		return;			/* 槽满：事件面降级为零，不影响会话 */
+	memset(e, 0, sizeof(*e));
+	e->used = 1;
+	snprintf(e->session, sizeof(e->session), "%s", session);
+	snprintf(e->turn, sizeof(e->turn), "%s", turn);
+}
+
 /* 严格 [A-Za-z0-9_-]{1,64}（query 参数不受 dt_regex_session 的尾 \n 宽容） */
 static int confirm_session_valid(const char *s)
 {
@@ -1830,6 +1891,7 @@ static int confirm_turn_begin(const char *session, char turn[DT_CONFIRM_TURN_HEX
 	slot->fd = -1;
 	snprintf(slot->session, sizeof(slot->session), "%s", session);
 	snprintf(slot->turn, sizeof(slot->turn), "%s", turn);
+	tool_evs_reset_locked(session, turn);	/* B7-4a：新一轮清旧事件 */
 	pthread_mutex_unlock(&g_confirm_lock);
 	return 0;
 }
@@ -2056,6 +2118,221 @@ static void confirm_allow_env(const char *session, char *out, size_t cap)
 	pthread_mutex_unlock(&g_confirm_lock);
 }
 
+/* ---- B7-4a：D/G 帧解析（严格，坏帧=协议错 → 502） ---- */
+
+/* 十进制：1..max_digits 位，无符号/前导零不限，值 ≤ INT_MAX */
+static int tool_dec(const char *s, size_t n, int max_digits, int *out)
+{
+	long v = 0;
+
+	if (n < 1 || n > (size_t)max_digits)
+		return -1;
+	for (size_t i = 0; i < n; i++) {
+		if (s[i] < '0' || s[i] > '9')
+			return -1;
+		v = v * 10 + (s[i] - '0');
+		if (v > 0x7fffffff)
+			return -1;
+	}
+	*out = (int)v;
+	return 0;
+}
+
+/* 严格 UTF-8：拒裸续字节/overlong/代理区/超界/截断 */
+static int tool_utf8_valid(const char *s, size_t n)
+{
+	size_t i = 0;
+
+	while (i < n) {
+		unsigned char c = (unsigned char)s[i];
+		size_t need, k;
+
+		if (c < 0x80) {
+			i++;
+			continue;
+		}
+		if (c >= 0xC2 && c <= 0xDF)
+			need = 2;
+		else if (c >= 0xE0 && c <= 0xEF)
+			need = 3;
+		else if (c >= 0xF0 && c <= 0xF4)
+			need = 4;
+		else
+			return 0;
+		if (i + need > n)
+			return 0;
+		for (k = 1; k < need; k++) {
+			unsigned char cc = (unsigned char)s[i + k];
+
+			if ((cc & 0xC0) != 0x80)
+				return 0;
+			if ((c == 0xE0 && k == 1 && cc < 0xA0) ||
+			    (c == 0xED && k == 1 && cc > 0x9F) ||
+			    (c == 0xF0 && k == 1 && cc < 0x90) ||
+			    (c == 0xF4 && k == 1 && cc > 0x8F))
+				return 0;
+		}
+		i += need;
+	}
+	return 1;
+}
+
+/* 文本字段：无 C0/DEL（TAB 已作分隔符）、合法 UTF-8 */
+static int tool_text_ok(const char *s, size_t n)
+{
+	for (size_t i = 0; i < n; i++) {
+		unsigned char c = (unsigned char)s[i];
+
+		if (c < 0x20 || c == 0x7f)
+			return 0;
+	}
+	return tool_utf8_valid(s, n);
+}
+
+/* 恰 5 段 TAB、无 NUL；字段可空 */
+static int tool_split5(const char *p, size_t len, const char **f, size_t *fl)
+{
+	size_t off = 0;
+	int idx = 0;
+
+	if (!len || memchr(p, '\0', len))
+		return -1;
+	f[0] = p;
+	for (size_t i = 0; i < len; i++) {
+		if (p[i] != '\t')
+			continue;
+		if (idx >= 4)
+			return -1;
+		fl[idx] = i - off;
+		f[++idx] = p + i + 1;
+		off = i + 1;
+	}
+	fl[idx] = len - off;
+	return idx == 4 ? 0 : -1;
+}
+
+static int tool_state_valid(const char *s, size_t n)
+{
+	return (n == 7 && !memcmp(s, "running", 7)) ||
+	       (n == 4 && !memcmp(s, "done", 4)) ||
+	       (n == 6 && !memcmp(s, "failed", 6));
+}
+
+static int tool_unit_valid(const char *s, size_t n)
+{
+	return (n == 5 && !memcmp(s, "items", 5)) ||
+	       (n == 5 && !memcmp(s, "bytes", 5)) ||
+	       (n == 7 && !memcmp(s, "percent", 7));
+}
+
+/* G 的 note 约定 rc=<int>：0=done，其余=failed（G 无 state 字段） */
+static int tool_note_rc(const char *s, size_t n, int *rc)
+{
+	long v = 0;
+	size_t i = 3;
+	int neg = 0;
+
+	if (n < 4 || memcmp(s, "rc=", 3) != 0)
+		return 0;
+	if (s[i] == '-') {
+		neg = 1;
+		i++;
+	}
+	if (i >= n)
+		return 0;
+	for (; i < n; i++) {
+		if (s[i] < '0' || s[i] > '9')
+			return 0;
+		v = v * 10 + (s[i] - '0');
+		if (v > 100000000)
+			return 0;
+	}
+	*rc = (int)(neg ? -v : v);
+	return 1;
+}
+
+/* D/G 共同入口：校验 + 按 id 合并进本会话事件槽。
+ * 0=成功；-1=坏帧/无在飞 turn/G 无同 id D（调用方按协议错处理）。 */
+static int tool_event_apply(const char *session, const char *turn,
+			    const char *payload, size_t len, int desc)
+{
+	const char *f[5];
+	size_t fl[5];
+	struct dt_tool_evs *es;
+	struct dt_tool_ev *ev = NULL;
+	int id, cur = 0, tot = 0, rc = 0;
+
+	if (tool_split5(payload, len, f, fl) != 0)
+		return -1;
+	if (tool_dec(f[0], fl[0], 6, &id) != 0 || id < 1)
+		return -1;
+	if (desc) {
+		if (!tool_state_valid(f[1], fl[1]))
+			return -1;
+		if (fl[2] != 4 || memcmp(f[2], "tool", 4) != 0)
+			return -1;
+		if (fl[3] < 1 || fl[3] > DT_TOOL_TITLE_MAX ||
+		    fl[4] > DT_TOOL_DETAIL_MAX)
+			return -1;
+		if (!tool_text_ok(f[3], fl[3]) ||
+		    !tool_text_ok(f[4], fl[4]))
+			return -1;
+	} else {
+		if (tool_dec(f[1], fl[1], 10, &cur) != 0 ||
+		    tool_dec(f[2], fl[2], 10, &tot) != 0)
+			return -1;
+		if (!tool_unit_valid(f[3], fl[3]) ||
+		    fl[4] > DT_TOOL_NOTE_MAX)
+			return -1;
+		if (!tool_text_ok(f[4], fl[4]))
+			return -1;
+	}
+
+	pthread_mutex_lock(&g_confirm_lock);
+	es = tool_evs_find_locked(session);
+	if (!es || strcmp(es->turn, turn) != 0) {
+		pthread_mutex_unlock(&g_confirm_lock);
+		return -1;
+	}
+	for (int i = 0; i < es->n; i++)
+		if (es->ev[i].id == id) {
+			ev = &es->ev[i];
+			break;
+		}
+	if (!ev && !desc) {
+		pthread_mutex_unlock(&g_confirm_lock);
+		return -1;		/* G 必须先有同 id 的 D */
+	}
+	if (!ev) {
+		if (es->n >= DT_TOOL_EV_MAX) {
+			memmove(&es->ev[0], &es->ev[1],
+				sizeof(es->ev) - sizeof(es->ev[0]));
+			es->n = DT_TOOL_EV_MAX - 1;
+		}
+		ev = &es->ev[es->n++];
+		memset(ev, 0, sizeof(*ev));
+		ev->id = id;
+	}
+	if (desc) {
+		snprintf(ev->state, sizeof(ev->state), "%.*s", (int)fl[1],
+			 f[1]);
+		snprintf(ev->title, sizeof(ev->title), "%.*s", (int)fl[3],
+			 f[3]);
+		snprintf(ev->detail, sizeof(ev->detail), "%.*s", (int)fl[4],
+			 f[4]);
+	} else {
+		ev->current = cur;
+		ev->total = tot;
+		snprintf(ev->unit, sizeof(ev->unit), "%.*s", (int)fl[3], f[3]);
+		snprintf(ev->note, sizeof(ev->note), "%.*s", (int)fl[4], f[4]);
+		if (tool_note_rc(f[4], fl[4], &rc))
+			snprintf(ev->state, sizeof(ev->state), "%s",
+				 rc == 0 ? "done" : "failed");
+	}
+	pthread_mutex_unlock(&g_confirm_lock);
+	return 0;
+}
+
 /* 写全：socket 上用 send 抑制 SIGPIPE；任何错误交给调用方清槽 */
 static int confirm_write_all(int fd, const void *buf, size_t n)
 {
@@ -2136,6 +2413,11 @@ static int confirm_frame(struct dt_occ_io *st, unsigned char op,
 		return st->text.bad ? -1 : 0;
 	case AIK_CHAT_CONFIRM:
 		return confirm_register_pending(session, turn, payload, len);
+	/* B7-4a：D/G 增量帧——坏负载/坏长度按协议错（-1 → 502） */
+	case AIK_CHAT_TOOL_DESC:
+		return tool_event_apply(session, turn, payload, len, 1);
+	case AIK_CHAT_PROGRESS:
+		return tool_event_apply(session, turn, payload, len, 0);
 	default:
 		return -1;
 	}
@@ -3771,12 +4053,15 @@ static int confirm_resp_error(struct dt_resp *r, int status, const char *err)
 	return 0;
 }
 
-/* GET /api/chat/confirm?session=<s> → {"pending":null|{…}} */
+/* GET /api/chat/confirm?session=<s> → {"pending":null|{…}}
+ * B7-4a：本轮（或刚结束的上一轮）有 D/G 工具事件时再带 "events":[…]
+ * （纯增量；没有事件时该字段不出现，旧响应逐字节不变）。 */
 int dt_route_chat_confirm_get(struct dt_req *req, struct dt_resp *r)
 {
 	char *session = q_val(req->query, "session");
 	struct dt_confirm_turn snap;
-	int have = 0;
+	struct dt_tool_evs evs;
+	int have = 0, have_ev = 0;
 	aik_json *o;
 
 	if (!session || !confirm_session_valid(session)) {
@@ -3786,10 +4071,15 @@ int dt_route_chat_confirm_get(struct dt_req *req, struct dt_resp *r)
 	pthread_mutex_lock(&g_confirm_lock);
 	{
 		struct dt_confirm_turn *slot = confirm_find_locked(session);
+		struct dt_tool_evs *es = tool_evs_find_locked(session);
 
 		if (slot && slot->pending) {
 			snap = *slot;
 			have = 1;
+		}
+		if (es && es->n > 0) {
+			evs = *es;
+			have_ev = 1;
 		}
 	}
 	pthread_mutex_unlock(&g_confirm_lock);
@@ -3815,6 +4105,40 @@ int dt_route_chat_confirm_get(struct dt_req *req, struct dt_resp *r)
 		dt_put_bool(p, "ses_allow", snap.ses_allow);
 		if (aik_json_obj_put(o, "pending", p) != 0) {
 			aik_json_free(p);
+			aik_json_free(o);
+			return -1;
+		}
+	}
+	if (have_ev) {
+		aik_json *arr = dt_new_arr();
+		int ok = arr != NULL;
+
+		for (int i = 0; ok && i < evs.n; i++) {
+			const struct dt_tool_ev *e = &evs.ev[i];
+			aik_json *eo = dt_new_obj();
+
+			if (!eo) {
+				ok = 0;
+				break;
+			}
+			dt_put_int(eo, "id", e->id);
+			dt_put_str(eo, "state", e->state);
+			dt_put_str(eo, "kind", "tool");
+			dt_put_str(eo, "title", e->title);
+			dt_put_str(eo, "detail", e->detail);
+			dt_put_int(eo, "current", e->current);
+			dt_put_int(eo, "total", e->total);
+			dt_put_str(eo, "unit", e->unit);
+			dt_put_str(eo, "note", e->note);
+			if (aik_json_arr_push(arr, eo) != 0) {
+				aik_json_free(eo);
+				ok = 0;
+			}
+		}
+		if (ok && aik_json_obj_put(o, "events", arr) != 0)
+			ok = 0;
+		if (!ok) {
+			aik_json_free(arr);
 			aik_json_free(o);
 			return -1;
 		}

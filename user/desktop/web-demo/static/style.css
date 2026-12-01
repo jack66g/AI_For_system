@@ -160,6 +160,13 @@ body[data-mode="desktop"] .desktop-view { opacity: 1; pointer-events: auto; tran
 .send-btn:hover { transform: scale(1.06); }
 .send-btn:disabled { opacity: 0.5; cursor: wait; }
 .chat-meta { text-align: center; font-size: 11px; color: var(--text_dim); padding-top: 7px; }
+/* B7-4a 工具进度一行（D/G 帧，opt-in；默认 hidden） */
+.tool-progress {
+  margin-top: 6px; padding: 5px 10px; border-radius: 8px;
+  background: rgba(120, 170, 255, 0.08);
+  color: var(--text_dim); font-size: 11.5px; line-height: 1.4;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 
 /* 聊天内终端块 */
 .bubble .term {

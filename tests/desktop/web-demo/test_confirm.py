@@ -21,6 +21,7 @@ import os
 import re
 import sys
 import threading
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -277,6 +278,74 @@ def test_timeout_garbage(c):
         c.check("cexit4-human", "繁忙" in (j.get("error") or ""), j.get("error"))
 
 
+def test_events_optin(c):
+    """B7-4a：OCC_DESKTOP_EVENTS=1 时 D/G 进入 confirm 轮询响应。
+
+    D(running) 在工具开始即出现；G(rc=0) 收尾后同一 id 合并为 done。
+    """
+    with Seat(seat="vga", stub_mode="dg-slow",
+              extra_env={"OCC_DESKTOP_EVENTS": "1"}) as box:
+        thread, out = start_chat(box, "跑个工具")
+        running = None
+        end = time.time() + 10
+        while time.time() < end:
+            st, j = box.confirm_get()
+            evs = j.get("events") if isinstance(j, dict) else None
+            if isinstance(evs, list) and evs and \
+                    evs[0].get("state") == "running":
+                running = evs[0]
+                break
+            time.sleep(0.05)
+        c.check("ev-running", isinstance(running, dict), running)
+        if isinstance(running, dict):
+            c.check("ev-running-title",
+                    running.get("title") == "read_file",
+                    running.get("title"))
+            c.check("ev-running-kind", running.get("kind") == "tool",
+                    running.get("kind"))
+        thread.join(30)
+        c.check("ev-chat-done", not thread.is_alive(), "chat still running")
+        r = out.get("r")
+        c.check("ev-chat-200", r is not None and r[0] == 200,
+                out.get("e") or (r and (r[0], r[2][:200])))
+        if r:
+            c.check("ev-reply",
+                    jbody(r[2]).get("reply") == "dg:slow:跑个工具",
+                    jbody(r[2]).get("reply"))
+        st, j = box.confirm_get()
+        evs = j.get("events")
+        c.check("ev-done", isinstance(evs, list) and bool(evs) and
+                evs[0].get("state") == "done", evs)
+        if isinstance(evs, list) and evs:
+            c.check("ev-done-note", evs[0].get("note") == "rc=0", evs[0])
+            c.check("ev-done-progress",
+                    (evs[0].get("current"), evs[0].get("total")) == (1, 1),
+                    evs[0])
+        c.check("ev-pending-null", j.get("pending") is None,
+                j.get("pending"))
+
+
+def test_events_off(c):
+    """未设 OCC_DESKTOP_EVENTS：plain/默认路径零 D/G。
+
+    响应不带 events，子进程 env 也不带开关。occ 侧 plain 门（confirm 未开
+    时即使 EVENTS=1 也零发送）另由 tests/test_events.c 的开关单测钉死。
+    """
+    with Seat(seat="vga", stub_mode="dg-ok") as box:
+        st, _, body = box.chat("默认零事件")
+        j = jbody(body)
+        c.check("ev-off-200", st == 200, (st, body[:200]))
+        c.check("ev-off-reply", j.get("reply") == "dg:echo:默认零事件",
+                j.get("reply"))
+        st, j = box.confirm_get()
+        c.check("ev-off-no-events", "events" not in j, sorted(j))
+        recs = [x for x in box.stub_records() if x["kind"] == "chat"]
+        c.check("ev-off-env-unset",
+                bool(recs) and
+                recs[0]["env"].get("OCC_DESKTOP_EVENTS") is None,
+                recs[0]["env"] if recs else None)
+
+
 def _func_body(src, name):
     """粗取 function <name>( … ) { … } 的文本（配平到行首前的大括号）。"""
     start = src.find("function " + name)
@@ -325,6 +394,18 @@ def test_ui_source(c):
     c.check("ui-src-no-key-storage",
             not re.search(r'localStorage\.setItem\([^)]*api_key', app))
 
+    # B7-4a：工具进度一行（D/G，opt-in；一行文本，无大面板）
+    c.check("ui-html-tool-progress", 'id="tool-progress"' in html)
+    prog = _func_body(app, "renderToolProgress")
+    c.check("ui-src-tool-progress-fn", bool(prog),
+            "renderToolProgress missing")
+    if prog:
+        c.check("ui-src-tool-progress-textcontent", "textContent" in prog)
+        c.check("ui-src-tool-progress-no-innerhtml", "innerHTML" not in prog,
+                prog[:160])
+    c.check("ui-src-tool-states", "完成" in app and "失败" in app)
+    c.check("ui-src-tool-events-poll", "renderToolProgress(j && j.events)" in app)
+
     c.check("ui-html-model-section", "AI 模型（OCC）" in html)
     c.check("ui-html-model-protocol", 'id="model-protocol"' in html)
     c.check("ui-html-model-name", 'id="model-name"' in html)
@@ -346,6 +427,8 @@ def main():
     test_concurrency_and_errors(c)
     test_s_not_allowed(c)
     test_timeout_garbage(c)
+    test_events_optin(c)
+    test_events_off(c)
     return c.done()
 
 
