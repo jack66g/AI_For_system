@@ -29,9 +29,46 @@
 #include "occ_core/occ_session.h"
 #include "occ_tools/occ_tools.h"
 #include "occ_utf8.h"		/* E10②：UTF-8 校验/净化共用件单测 */
+#include "policy/ai_user_policy.h"	/* B5.3 §4.4：task 审计桩签名 */
 
 static int n_fail;
 static int n_ok;
+
+/* ---- B5.3 §4.4：统一审计桩 ----
+ * 强定义压过 tools.c 弱引用（本二进制不链 policy 对象）；截获
+ * task/task-return 行供字段断言。返回 0=模拟写成功。 */
+static char g_audit[48][800];
+static int g_audit_n;
+
+int ai_policy_audit_ex(uid_t uid, enum ai_policy_mode mode, const char *tool,
+		       const char *args, const char *result,
+		       const char *lease_id, const char *danger,
+		       const char *confirm_source)
+{
+	if (g_audit_n < (int)(sizeof(g_audit) / sizeof(g_audit[0]))) {
+		snprintf(g_audit[g_audit_n], sizeof(g_audit[0]),
+			 "uid=%u mode=%d tool=%s args=%s result=%s "
+			 "lease=%s danger=%s confirm=%s",
+			 (unsigned)uid, (int)mode,
+			 tool ? tool : "(null)", args ? args : "(null)",
+			 result ? result : "(null)",
+			 lease_id ? lease_id : "(null)",
+			 danger ? danger : "(null)",
+			 confirm_source ? confirm_source : "(null)");
+		g_audit_n++;
+	}
+	return 0;
+}
+
+static int audit_find(const char *needle)
+{
+	int i;
+
+	for (i = 0; i < g_audit_n; i++)
+		if (strstr(g_audit[i], needle))
+			return 1;
+	return 0;
+}
 
 #define OK(cond, name) do { \
 	if (cond) { n_ok++; printf("ok %s\n", name); } \
@@ -468,9 +505,12 @@ int main(void)
 	/* ======== 工具定义（9 件=六件套+O-17 文件管理三件、名字/schema 非空） ======== */
 	{
 		size_t n = 0;
-		const occ_tool_def *d = occ_tool_defs(&n);
+		const occ_tool_def *d;
 		int schema_ok = 1;
 
+		/* B5.3 §4.1：OCC_ORCH_TOOLS 缺省开——本面要基础 9 件，显式关 */
+		setenv("OCC_ORCH_TOOLS", "0", 1);
+		d = occ_tool_defs(&n);
 		OK(n == 9, "defs-nine");
 		OK(!strcmp(d[0].name, "read") &&
 		   !strcmp(d[1].name, "write") &&
@@ -491,6 +531,7 @@ int main(void)
 		OK(occ_tool_is_known("edit") && occ_tool_is_known("rm") &&
 		   occ_tool_is_known("mv") && occ_tool_is_known("mkdir"),
 		   "defs-known");
+		unsetenv("OCC_ORCH_TOOLS");	/* 复位缺省（开） */
 	}
 
 	/* ======== read：行窗 ======== */
@@ -1121,14 +1162,22 @@ int main(void)
 		size_t n = 0;
 		const occ_tool_def *d;
 
-		/* 默认关：未知+九件（O-17 起 base=9；task 面默认关不变） */
-		OK(occ_tool_defs(&n) && n == 9 && !occ_tool_is_known("task"),
-		   "task-default-off");
+		/* B5.3 §4.1：OCC_ORCH_TOOLS 缺省开——未置位即 11 件（task+
+		 * recall），task 已知；显式 "0" 才回基础 9 件。 */
+		unsetenv("OCC_ORCH_TOOLS");
+		d = occ_tool_defs(&n);
+		OK(n == 11 && d && !strcmp(d[9].name, "task") &&
+		   occ_tool_is_known("task"), "task-default-on");
 		s = (char *)exec_tool("task",
 				      "{\"action\":\"status\",\"task_id\":\"tsk_x\"}");
-		OK(exec_rc() != 0 && s && strstr(s, "未知工具"),
-		   "task-default-unknown");
-		/* 开关开：九件+task+recall=11（E6 起 task/recall 旗控尾部追加） */
+		OK(exec_rc() != 0 && s && strstr(s, "编排未启用"),
+		   "task-default-no-orch");
+		/* 非法取值（非 0/1 首字符）→ 按缺省开（stderr 提示一次） */
+		setenv("OCC_ORCH_TOOLS", "bogus", 1);
+		d = occ_tool_defs(&n);
+		OK(n == 11 && occ_tool_is_known("task"),
+		   "task-invalid-value-default-on");
+		/* 显式 =1 兼容：九件+task+recall=11（旗控尾部追加不变） */
 		setenv("OCC_ORCH_TOOLS", "1", 1);
 		d = occ_tool_defs(&n);
 		OK(n == 11 && d && !strcmp(d[9].name, "task") &&
@@ -1213,10 +1262,57 @@ int main(void)
 				      "{\"action\":\"return\",\"task_id\":\"tsk_x\"}");
 		OK(exec_rc() != 0 && s && strstr(s, "verdict"),
 		   "task-return-no-verdict");
-		/* 关回去：零变化 */
-		unsetenv("OCC_ORCH_TOOLS");
+		/* 显式关（OCC_ORCH_TOOLS=0）：回基础 9 件，task 未知 */
+		setenv("OCC_ORCH_TOOLS", "0", 1);
 		OK(occ_tool_defs(&n) && n == 9 && !occ_tool_is_known("task"),
-		   "task-off-again");
+		   "task-off-explicit-0");
+		s = (char *)exec_tool("task",
+				      "{\"action\":\"status\",\"task_id\":\"tsk_x\"}");
+		OK(exec_rc() != 0 && s && strstr(s, "未知工具"),
+		   "task-off-unknown");
+		unsetenv("OCC_ORCH_TOOLS");
+	}
+
+	/* ======== B5.3 §4.4：task 审计行（DENY/字段/无 prompt；ALLOW 全链
+	 * 与 task-return ALLOW 在 test_orch 真 spawn 面断言） ======== */
+	{
+		g_audit_n = 0;
+		s = (char *)exec_tool("task",
+				      "{\"action\":\"spawn\",\"brief\":"
+				      "{\"goal\":\"审计探针目标\",\"fileset\":[]}}");
+		OK(exec_rc() != 0 && s != NULL,
+		   "task-audit-empty-fileset-fails");
+		OK(g_audit_n == 1 && audit_find("tool=task args=") &&
+		   audit_find("action=spawn") && audit_find("fileset=0") &&
+		   audit_find("session=-") && audit_find("prompt_len=0") &&
+		   audit_find("reason=nofileset") &&
+		   audit_find("result=DENY") && audit_find("danger=W1") &&
+		   audit_find("confirm=orch"), "task-audit-nofileset-fields");
+		OK(audit_find("id=-"), "task-audit-no-id-dash");
+		OK(!audit_find("审计探针目标"), "task-audit-no-prompt-text");
+		/* 无 session 上下文（参数齐）→ reason=eargs */
+		g_audit_n = 0;
+		s = (char *)exec_tool("task",
+				      "{\"action\":\"spawn\",\"brief\":"
+				      "{\"goal\":\"审计探针目标\","
+				      "\"fileset\":[\"a.c\"]}}");
+		OK(exec_rc() != 0 && audit_find("tool=task args=") &&
+		   audit_find("reason=eargs") &&
+		   audit_find("fileset=1"), "task-audit-eargs");
+		/* task-return：不存在的任务 → 单独一行 DENY（status=-） */
+		g_audit_n = 0;
+		s = (char *)exec_tool("task",
+				      "{\"action\":\"return\","
+				      "\"task_id\":\"tsk_none\","
+				      "\"verdict\":\"认可\"}");
+		OK(exec_rc() != 0 && g_audit_n == 1,
+		   "task-return-audit-one-row");
+		OK(audit_find("tool=task-return args=") &&
+		   audit_find("action=return") && audit_find("id=tsk_none") &&
+		   audit_find("status=-") && audit_find("result=DENY") &&
+		   audit_find("danger=W1") && audit_find("confirm=orch"),
+		   "task-return-audit-fields");
+		OK(!audit_find("认可"), "task-return-audit-no-verdict-text");
 	}
 
 	/* ======== O-17：rm/mv/mkdir 端到端（宿主面；w2=NULL 嵌入面——

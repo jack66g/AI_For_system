@@ -13,6 +13,7 @@
  * /var/ai，故放行断言=「过闸」（无 W2 拒文）；真实执行证据走 bash
  * `kill -0 1`（W2 表命中 + aik-sandbox 内无害）。
  */
+#define _POSIX_C_SOURCE 200809L		/* B5.3：setenv/unsetenv（矩阵） */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -514,6 +515,69 @@ int main(void)
 		 "cls_mv_tmp2etc");
 	cls_case("mv", "{\"src\":\"/etc/a\",\"dst\":\"/tmp/b\"}", "W2",
 		 "cls_mv_etc2tmp");
+
+	/* ---- 面1b（B5.3 §4.3）：task 风险口径统一 + classify/effective
+	 * 一致性矩阵（task 旧口径落 R，与 effective W1 分叉——本批归 W1）。
+	 * 矩阵断言：classify 与 effective_risk 在所有显式工具上同档。 */
+	cls_case("task", "{\"action\":\"status\"}", "W1", "cls_task_w1");
+	cls_case("task", "{}", "W1", "cls_task_empty_w1");
+	{
+		static const struct {
+			const char *name;
+			const char *args;
+			const char *want;
+			const char *tag;
+		} mat[] = {
+			{ "task", "{\"action\":\"spawn\"}", "W1",
+			  "mat_task" },
+			{ "write", "{\"path\":\"/tmp/w2mat.txt\"}", "W1",
+			  "mat_write_in" },
+			{ "write", "{\"path\":\"/etc/w2mat\"}", "W2",
+			  "mat_write_out" },
+			{ "edit", "{\"path\":\"/tmp/w2mat.txt\"}", "W1",
+			  "mat_edit_in" },
+			{ "bash", "{\"command\":\"echo hi\"}", "W1",
+			  "mat_bash_benign" },
+			{ "bash", "{\"command\":\"mkfs.ext4 /dev/sda1\"}", "W2",
+			  "mat_bash_mkfs" },
+			{ "rm", "{\"path\":\"/tmp/w2mat.txt\"}", "W1",
+			  "mat_rm_in" },
+			{ "rm", "{\"path\":\"/etc/w2mat\"}", "W2",
+			  "mat_rm_out" },
+			{ "mkdir", "{\"path\":\"/tmp/w2matd\"}", "W1",
+			  "mat_mkdir_in" },
+			{ "config_write_network", "{\"action\":\"show\"}", "R",
+			  "mat_netcfg_show" },
+			{ "config_write_network", "{\"action\":\"write\"}", "W2",
+			  "mat_netcfg_write" },
+			{ "model_install", "{\"name\":\"x\"}", "W2",
+			  "mat_model_install" },
+			{ "model_benchmark", "{\"name\":\"x\"}", "W1",
+			  "mat_model_benchmark" },
+			{ "recall", "{\"query\":\"x\"}", "R", "mat_recall" }
+		};
+		occ_tool_ctx mc;
+		size_t mi;
+
+		memset(&mc, 0, sizeof(mc));
+		mc.workdir = "/tmp";
+		setenv("OCC_RECALL_TOOL", "1", 1);
+		for (mi = 0; mi < sizeof(mat) / sizeof(mat[0]); mi++) {
+			const char *cr = occ_w2_classify(&mc, mat[mi].name,
+							 mat[mi].args, NULL, 0);
+			const char *er = occ_tool_effective_risk(&mc,
+								 mat[mi].name,
+								 mat[mi].args);
+
+			CK(strcmp(cr, mat[mi].want) == 0 &&
+			   strcmp(er, mat[mi].want) == 0, mat[mi].tag);
+		}
+		unsetenv("OCC_RECALL_TOOL");
+		/* 未知工具：effective_risk fail-closed=W2（classify 未登记名
+		 * 仍按历史口径 R——不参与一致性矩阵，plan 门只看 effective）。 */
+		CK(strcmp(occ_tool_effective_risk(&mc, "bogus", "{}"),
+			  "W2") == 0, "mat_unknown_effective_w2");
+	}
 
 	/* ---- 面2：三态裁决矩阵 ----
 	 * write 探针=/var/tmp（W2 区外写）；bash 探针=kill -0 1
@@ -1103,6 +1167,51 @@ int main(void)
 		   g_confirm_calls == 0, "w1_gate_off_old_behavior");
 		occ_tool_result_free(&r);
 		unlink(target);
+
+		/* ---- B5.3 §4.3：task 进 W1 确认门（旧 classify 口径 R 漏确认） */
+		memset(&wg, 0, sizeof(wg));
+		wg.tier = OCC_W2_TIER_RESTRICTED;
+		wg.confirm = stub_yes_counted;
+		wg.confirm_source = "desktop";
+		g_confirm_calls = 0;
+		g_audit_n = 0;
+		run_tool_ext("task",
+			     "{\"action\":\"status\",\"task_id\":\"tsk_audit\"}",
+			     &wg, 1, &r);
+		CK(g_confirm_calls == 1, "w1_task_confirm_asked");
+		CK(!strcmp(wg.last_tool, "task") &&
+		   !strcmp(wg.last_risk, "W1"), "w1_task_last_fields");
+		occ_tool_result_free(&r);
+		audit_case("w1_task_confirm_yes_row", "task", "-",
+			   "CONFIRM=yes", "desktop");
+
+		/* n：拒绝 → 门内即停（不会走到 task 执行面） */
+		memset(&wg, 0, sizeof(wg));
+		wg.tier = OCC_W2_TIER_RESTRICTED;
+		wg.confirm = stub_no;
+		wg.confirm_source = "desktop";
+		g_audit_n = 0;
+		run_tool_ext("task",
+			     "{\"action\":\"status\",\"task_id\":\"tsk_audit\"}",
+			     &wg, 1, &r);
+		CK(r.text && strstr(r.text, "ERROR: W1"),
+		   "w1_task_confirm_no_denied");
+		occ_tool_result_free(&r);
+		audit_case("w1_task_confirm_no_row", "task", "-",
+			   "CONFIRM=no", "desktop-refused");
+
+		/* 无确认面 → unattended/none */
+		memset(&wg, 0, sizeof(wg));
+		wg.tier = OCC_W2_TIER_RESTRICTED;
+		wg.confirm_source = "desktop";
+		g_audit_n = 0;
+		run_tool_ext("task",
+			     "{\"action\":\"status\",\"task_id\":\"tsk_audit\"}",
+			     &wg, 1, &r);
+		CK(r.text && strstr(r.text, "ERROR: W1"), "w1_task_unatt_denied");
+		occ_tool_result_free(&r);
+		audit_case("w1_task_unatt_row", "task", "-",
+			   "CONFIRM=unattended", "none");
 	}
 
 	if (fails) {

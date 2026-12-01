@@ -811,6 +811,8 @@ int main(void)
 	env_setup();
 	unsetenv("OCC_READ_TOOLS");
 	unsetenv("OCC_RECALL_TOOL");
+	/* B5.3 §4.1：OCC_ORCH_TOOLS 缺省开——本面要基础 9 件，显式关 */
+	setenv("OCC_ORCH_TOOLS", "0", 1);
 	mock_start();
 	set_ollama_url();
 

@@ -33,6 +33,10 @@
 
 static int fails;
 
+/* B5.3 §4.3：plan 白名单单一函数（occ_tools.h 未列声明——本地 extern） */
+int occ_tool_plan_allows(const occ_tool_ctx *ctx, const char *name,
+			 const char *args_json);
+
 #define CK(cond, name) do { \
 	if (cond) { printf("ok %s\n", name); } \
 	else { printf("FAIL %s\n", name); fails++; } \
@@ -348,10 +352,12 @@ int main(void)
 	risk_case(OCC_T_GREP, "{\"pattern\":\"x\"}", "R", "risk_grep_R");
 	/* B4 §D：recall 仅在 ORCH||RECALL 开关打开时 R；关闭 W2 fail-closed */
 	setenv("OCC_RECALL_TOOL", "1", 1);
+	setenv("OCC_ORCH_TOOLS", "0", 1);	/* 隔离 ORCH 对 recall 的联开 */
 	risk_case(OCC_T_RECALL, "{\"query\":\"x\"}", "R", "risk_recall_R");
 	unsetenv("OCC_RECALL_TOOL");
 	risk_case(OCC_T_RECALL, "{\"query\":\"x\"}", "W2",
 		  "risk_recall_off_W2");
+	unsetenv("OCC_ORCH_TOOLS");		/* 复位缺省（开） */
 	risk_case(OCC_T_WRITE, "{\"path\":\"w.txt\",\"content\":\"x\"}",
 		  "W1", "risk_write_w1");
 	risk_case(OCC_T_EDIT, "{\"path\":\"e.txt\"}", "W1",
@@ -397,7 +403,9 @@ int main(void)
 	}
 
 	/* ---- 面2：occ_tool_defs 全覆盖 + plan 关闭清单零变化 ---- */
-	unsetenv("OCC_ORCH_TOOLS");
+	/* B5.3 §4.1：OCC_ORCH_TOOLS 缺省开——本面要「基础 9 件」基线，
+	 * 显式置 0（旧断言用的是 unsetenv=缺省关，新语义下缺省=开）。 */
+	setenv("OCC_ORCH_TOOLS", "0", 1);
 	unsetenv("OCC_NETCFG_TOOLS");
 	defs = occ_tool_defs(&n);
 	CK(n == 9, "defs-default-9");
@@ -441,6 +449,84 @@ int main(void)
 			deny_case(tag, defs[i].name, args);
 		}
 	}
+
+	/* ---- 面2b（B5.3 §4.3）：plan 白名单全量遍历——26+ 工具矩阵：
+	 * R 件放行（read/glob/grep/recall/15 件 read/netcfg-show/
+	 * netlink_sense），非 R 全拒（含 task=W1 与 bash），未知
+	 * fail-closed；bash 的 "~" 旁路双入口全拒；child+plan 双条件。 ---- */
+	setenv("OCC_READ_TOOLS", "1", 1);
+	setenv("OCC_RECALL_TOOL", "1", 1);
+	setenv("OCC_KERNEL_TOOLS", "1", 1);
+	{
+		size_t nall = 0;
+		const occ_tool_def *ad = occ_tool_defs(&nall);
+
+		CK(nall == 28, "defs-all-flags-28");
+		for (i = 0; i < nall; i++) {
+			occ_tool_ctx c = g_ctx;
+			const char *risk;
+
+			c.plan_mode = 1;
+			args_for(ad[i].name, args, sizeof(args));
+			risk = occ_tool_effective_risk(&c, ad[i].name, args);
+			CK(risk != NULL && (!strcmp(risk, "R") ||
+					    !strcmp(risk, "W1") ||
+					    !strcmp(risk, "W2")),
+			   "plan-matrix-risk");
+			rc = run_tool(1, ad[i].name, args, &r);
+			if (risk && !strcmp(risk, "R"))
+				CK(!is_plan_deny(&r), "plan-matrix-R-allowed");
+			else
+				CK(is_plan_deny(&r), "plan-matrix-nonR-denied");
+			occ_tool_result_free(&r);
+		}
+	}
+	/* netcfg show 单列：R + plan 放行（args_for 缺省是 write=W2） */
+	risk_case(OCC_T_NETCFG, "{\"action\":\"show\"}", "R",
+		  "risk_netcfg_show_plan_r");
+	audit_reset();
+	rc = run_tool(1, OCC_T_NETCFG, "{\"action\":\"show\"}", &r);
+	CK(!is_plan_deny(&r), "plan-netcfg-show-allowed");
+	occ_tool_result_free(&r);
+	/* bash 全拒（含 "~" 旁路）：exec 与 console 双入口 */
+	{
+		occ_tool_ctx c = g_ctx;
+		occ_console_result cr;
+
+		c.plan_mode = 1;
+		c.w2 = &gate;
+		audit_reset();
+		rc = run_tool(1, OCC_T_BASH, "{\"command\":\"~\"}", &r);
+		CK(rc == 1 && is_plan_deny(&r), "plan-bash-tilde-denied");
+		occ_tool_result_free(&r);
+		memset(&cr, 0, sizeof(cr));
+		audit_reset();
+		(void)occ_console_bash(&c, "~", g_wd, 0, &cr);
+		CK(cr.denied && cr.plan_denied, "plan-console-tilde-denied");
+		occ_console_result_free(&cr);
+	}
+	/* child+plan 双条件：只读面 ∩ child 最小表 */
+	setenv("OCC_CHILD_MODE", "1", 1);
+	{
+		occ_tool_ctx c = g_ctx;
+
+		c.plan_mode = 1;
+		CK(occ_tool_plan_allows(&c, OCC_T_READ,
+					"{\"path\":\"r.txt\"}"),
+		   "plan-child-read-allowed");
+		CK(!occ_tool_plan_allows(&c, OCC_T_BASH,
+					 "{\"command\":\"ls\"}"),
+		   "plan-child-bash-denied");
+		CK(!occ_tool_plan_allows(&c, OCC_T_TASK,
+					 "{\"action\":\"status\"}"),
+		   "plan-child-task-denied");
+		CK(!occ_tool_plan_allows(&c, "bogus", "{}"),
+		   "plan-child-unknown-denied");
+	}
+	unsetenv("OCC_CHILD_MODE");
+	unsetenv("OCC_READ_TOOLS");
+	unsetenv("OCC_RECALL_TOOL");
+	unsetenv("OCC_KERNEL_TOOLS");
 
 	/* ---- 面3：副作用断言 + 负对照（plan 关闭立即成功） ---- */
 	/* write：被拒文件不存在；unplan 后写入生效 */
@@ -677,7 +763,7 @@ int main(void)
 	{
 		size_t nn = 0;
 
-		unsetenv("OCC_ORCH_TOOLS");
+		setenv("OCC_ORCH_TOOLS", "0", 1);
 		unsetenv("OCC_NETCFG_TOOLS");
 		setenv("OCC_KERNEL_TOOLS", "1", 1);
 		(void)occ_tool_defs(&nn);

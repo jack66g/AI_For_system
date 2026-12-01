@@ -646,6 +646,50 @@ int main(void)
 			   "SELECT COUNT(*) FROM occ_task_event") ==
 		   evs_before, "v3-reopen-events-unchanged");
 	}
+
+	/* ---- B5.3 §4.4/§4.5：DB 父子会话关联 + brief.fileset 持久化 ----
+	 * task 工具派发的父子关联真源=occ_task.parent_session/child_session
+	 * （审计行 args 里的 id 靠它关联）；fileset 落在 brief_json。 */
+	{
+		occ_session_row ps, cs;
+		occ_task_row bt;
+		char kb[256], kb2[256], bk[256];
+		char sq1[320], sq2[320];
+		const char *fsp = "/tmp/b53-parent-child.c";
+
+		OK(occ_session_create(db, "glm-5.3", &ps, err, sizeof(err)) == 0,
+		   "b53-parent-session");
+		OK(occ_session_create_kind(db, "glm-5.3", OCC_SK_CHILD, &cs,
+					   err, sizeof(err)) == 0,
+		   "b53-child-session");
+		snprintf(bk, sizeof(bk),
+			 "{\"goal\":\"B5.3 parent/child\",\"fileset\":[\"%s\"]}",
+			 fsp);
+		OK(occ_task_create(db, ps.id, "B5.3 父子关联", bk, 0, &bt,
+				   err, sizeof(err)) == 0, "b53-task-create");
+		OK(!strcmp(bt.parent_session, ps.id), "b53-create-parent");
+		OK(occ_task_dispatch(db, bt.id, cs.id, err, sizeof(err)) == 0,
+		   "b53-dispatch");
+		OK(occ_task_get(db, bt.id, &t2, err, sizeof(err)) == 1 &&
+		   !strcmp(t2.parent_session, ps.id) &&
+		   !strcmp(t2.child_session, cs.id), "b53-db-parent-child");
+		OK(t2.brief_json && strstr(t2.brief_json, fsp) != NULL,
+		   "b53-db-brief-fileset");
+		occ_task_row_free(&t2);
+		/* 独立连接直查（产物对任意 sqlite 工具可见） */
+		snprintf(sq1, sizeof(sq1),
+			 "SELECT parent_session FROM occ_task WHERE id='%s'",
+			 bt.id);
+		snprintf(sq2, sizeof(sq2),
+			 "SELECT child_session FROM occ_task WHERE id='%s'",
+			 bt.id);
+		OK(sql_str(dbpath_of("v2.db"), sq1, kb, sizeof(kb)) == 0 &&
+		   !strcmp(kb, ps.id), "b53-sql-parent");
+		OK(sql_str(dbpath_of("v2.db"), sq2, kb2, sizeof(kb2)) == 0 &&
+		   !strcmp(kb2, cs.id), "b53-sql-child");
+		occ_task_row_free(&bt);
+	}
+
 	occ_db_close(db);
 
 	{

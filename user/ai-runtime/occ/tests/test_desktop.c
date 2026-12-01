@@ -904,11 +904,13 @@ int main(int argc, char **argv)
 	setenv("OCC_SESSIONS_DIR", sessions, 1);
 	setenv("OCC_SNAPROOT", snaps, 1);
 	setenv("OCC_TRACE_DIR", traces, 1);
-	/* 工具清单固定为基础 9 件（环境外的开关不得改变断言面） */
+	/* 工具清单固定为基础 9 件（环境外的开关不得改变断言面）。
+	 * B5.3 §4.1：OCC_ORCH_TOOLS 缺省开——桌面语义务必显式 0
+	 * （dtchat 只剔除继承值；真实桌面入口待主会话补 0，见交接）。 */
 	unsetenv("OCC_READ_TOOLS");
 	unsetenv("OCC_RECALL_TOOL");
 	unsetenv("OCC_NETCFG_TOOLS");
-	unsetenv("OCC_ORCH_TOOLS");
+	setenv("OCC_ORCH_TOOLS", "0", 1);
 	unsetenv("OCC_KERNEL_TOOLS");
 	unsetenv("OCC_MODEL_TOOLS");
 

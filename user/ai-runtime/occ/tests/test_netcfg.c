@@ -73,7 +73,9 @@ int main(void)
 	char detail[200];
 
 	/* ---- 面1：旗控（差分红线：默认零变化） ---- */
-	unsetenv("OCC_ORCH_TOOLS");
+	/* B5.3 §4.1：OCC_ORCH_TOOLS 缺省开——本面要「默认零变化」基线，
+	 * 显式置 0（旧断言用 unsetenv=缺省关）。 */
+	setenv("OCC_ORCH_TOOLS", "0", 1);
 	unsetenv("OCC_NETCFG_TOOLS");
 	unsetenv("OCC_READ_TOOLS");
 	unsetenv("OCC_RECALL_TOOL");

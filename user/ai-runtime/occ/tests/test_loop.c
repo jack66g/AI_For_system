@@ -387,10 +387,15 @@ int main(void)
 		OK(res.session_id[0] != '\0', "loop1-session-created");
 		OK(msgs_of(res.session_id) == 2, "loop1-two-msgs");
 		OK(status_is(res.session_id, "active"), "loop1-status-active");
-		OK(g_req_ntools == 9, "loop1-req-nine-tools");
+		/* B5.3 §4.1：OCC_ORCH_TOOLS 缺省开——默认请求=9 基础+task/
+		 * recall=11 件，系统提示=基底+编排段（基底前缀恒等）。 */
+		OK(g_req_ntools == 11, "loop1-req-eleven-tools");
 		OK(g_req_nmsgs == 1, "loop1-req-nmsgs-1");
-		OK(g_req_system == OCC_SYSTEM_PROMPT,
-		   "loop1-system-prompt-const");
+		OK(g_req_system &&
+		   !strncmp(g_req_system, OCC_SYSTEM_PROMPT,
+			    strlen(OCC_SYSTEM_PROMPT)) &&
+		   strstr(g_req_system, "主从编排") != NULL,
+		   "loop1-system-prompt-orch-default");
 		/* usage 落库 + tokens_total（55+6=61） */
 		OK(ll_of("SELECT tokens_total FROM occ_session WHERE id=?1",
 			 res.session_id) == 61, "loop1-tokens-61");
