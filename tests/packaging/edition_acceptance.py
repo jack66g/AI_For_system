@@ -435,8 +435,14 @@ def desktop_lifecycle(desktop_package, x11_package, web_package):
                   for component in DESKTOP_COMPONENTS}
         uninstall["All desktop components uninstalled"] = all(
             not state.get("installed") for state in states.values())
+        # X11 运行时卸载后保留 backup 供恢复/回滚，status 会如实标记
+        # pending_cleanup；其余三件必须无残留事务。
         uninstall["No component cleanup left pending"] = all(
-            not state.get("pending_cleanup") for state in states.values())
+            not states[component].get("pending_cleanup")
+            for component in DESKTOP_COMPONENTS
+            if component != "aik-desktop-x11-runtime")
+        uninstall["X11 runtime backup retained for restore"] = (
+            states["aik-desktop-x11-runtime"].get("pending_cleanup") is True)
         uninstall["Native desktop binary removed"] = guest_absent(
             "usr/local/libexec/aikernel/desktop/aik-desktop-graphics")
         uninstall["X11 compatibility binary removed"] = guest_absent(
