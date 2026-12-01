@@ -97,15 +97,15 @@
 | `Makefile` | 1 | 顶层构建入口（world/check/test） | 合规 |
 | `README.md` `SECURITY.md` `BUILD.md` | 3 | 总览 / 安全说明 / 构建说明 | 合规（内含环境地址，记在债务基线，ENG-08） |
 | `LICENSE` | 1 | GPL-2.0 | 合规 |
-| `MANIFEST.sha256` | 1 | 顶层哈希清单：2026-12-01 B6/B1–B4/C1/B7-1pre 收口由 `git ls-files` 重新生成，1,955 条逐件校验通过（B5 第一项新增 8 件；B5.2 新增 2 件；B5.3 新增 tests/ai-runtime/suite/test_netlink_audit.c、tests/api/test_act_closed.c、tests/packaging/test_factory_wants.sh、user/ai-runtime/occ/tests/test_perms.c 4 件） | 合规（ENG-10 收口） |
+| `MANIFEST.sha256` | 1 | 顶层哈希清单：2026-12-01 B6/B1–B4/C1/B7-1 收口由 `git ls-files` 重新生成，1,958 条逐件校验通过（B5 第一项新增 8 件；B5.2 新增 2 件；B5.3 新增 tests/ai-runtime/suite/test_netlink_audit.c、tests/api/test_act_closed.c、tests/packaging/test_factory_wants.sh、user/ai-runtime/occ/tests/test_perms.c 4 件；B7-1 新增 factory/usr/local/libexec/aikernel/desktop-extra-component、tests/packaging/test_desktop_extra_component.py、tests/desktop/web-demo/test_mode_file.py 3 件） | 合规（ENG-10 收口） |
 | `kernel/` | 511 | 框架 135、overlay 171、补丁 194、linux-agent 6、配置 4、接入脚本 1 | 合规；overlay 与补丁已按 vanilla 6.18.66 重生成（--check-only 门在位） |
 | `user/` | 690 | 运行时 250、桌面 120、服务 118、共享 106、SME 55、控制台 30、输入法 11 | 合规 |
-| `factory/` | 97 | 出厂配置源：etc 40、usr 55、root 1、README 1 | 部分不合规：预编译件与字典 ENG-07；配置多份 ENG-04 |
+| `factory/` | 98 | 出厂配置源：etc 40、usr 56、root 1、README 1 | 部分不合规：预编译件与字典 ENG-07；配置多份 ENG-04 |
 | `packaging/` | 8 | factory 刷新与清单、ISO 双版、initramfs、桌面组件配方 | 合规（ENG-03 收口） |
 | `build/` | 12 | 版本号、发布说明、第三方锁定、出厂溯源、现役工程工具 | 合规（历史世代已归档） |
 | `third_party/` | 421 | mbedtls、sqlite3、linenoise 上游原样源码与生成文件 | 合规 |
 | `tools/` | 8 | 树宪章门、能力审计、注册表生成器、可达性探针、mock 模型 | 合规 |
-| `tests/` | 179 | 跨模块回归、控制台/桌面/打包域入口、目录清单 | 合规 |
+| `tests/` | 181 | 跨模块回归、控制台/桌面/打包域入口、目录清单 | 合规 |
 | `docs/` | 37 | 架构、台账、计划、归档索引 | 合规 |
 
 ### 3.2 `user/` 分域（690 件）

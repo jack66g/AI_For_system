@@ -1,7 +1,7 @@
 # 构建与验证
 
 本指南覆盖用户态构建、校验、Linux 6.18.66 开发内核构建和出厂打版。当前基线是
-**0.1.0-alpha.17.14.0**（内核 6.18.66，B6），具体见 [README.md](README.md) 和
+**0.1.0-alpha.17.15.0**（内核 6.18.66，B7 双 ISO 与桌面可卸），具体见 [README.md](README.md) 和
 [该版发布说明](build/RELEASE-NOTES.txt)。第 5 节描述当前分支的打包入口。
 
 ## 0. 一条命令（日常口径）
@@ -357,9 +357,11 @@ sudo make iso
   `--edition console|desktop` 必填并断言 `/etc/aikernel/edition`，桌面版另需
   `--desktop-web-package`。桌面版还跑主机侧完整卸载/恢复章：native、X11、X11 运行时、
   Web 四个组件逐个卸掉，验文字回退与用户状态哈希不变，再从挂载盘重装并验桌面件/默认模式回来。
-  台架结论随具体镜像登记；17.13.2 的两版通过记录见宿主工作区 `artifacts/17.13.2/ACCEPTANCE.md`（历史）。
-  17.14.0 的单 ISO 验收（W17O_PASS / B5C_ROUND_PASS / EDITION_BOOT_PASS）见
-  `docs/ledger/daily/2026/2026-12-01.md`。
+  台架结论随具体镜像登记；17.13.2 的两版通过记录见宿主工作区
+  `artifacts/17.13.2/ACCEPTANCE.md`（历史）。17.15.0 双 ISO 验收
+  （console 65 checks / desktop 106 checks，各 `EDITION_BOOT_PASS`，桌面含
+  完整卸载/文字回退/重装）与 17.14.0 单 ISO 验收（W17O_PASS /
+  B5C_ROUND_PASS / EDITION_BOOT_PASS）见 `docs/ledger/daily/2026/2026-12-01.md`。
 - 用户态组件升级走 `aik-upgrade install userland --component <组件> <tar.gz> <sha256>`
   （`factory/usr/local/sbin/aik-upgrade`）。升级器校验 SHA-256、备份现值并支持回滚。
 
