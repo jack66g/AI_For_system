@@ -481,7 +481,7 @@ with open(snap, "w", encoding="utf-8") as fh:
     fh.write(
         "version=%s-w82-%s\n"
         "kernel=6.18.66 B6 %s (%d bytes)\n"
-        "softdog.ko=%s (same-tree linux-k2 #82; vermagic \"%s\")\n"
+        "softdog.ko=%s (same-tree 6.18.66; vermagic \"%s\")\n"
         "refresh_commit=main@%s\n"
         "manifest=packaging/factory/factory_manifest.py entries=%d refresh=%d "
         "norecipe=%d\n"
