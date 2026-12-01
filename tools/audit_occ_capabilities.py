@@ -1270,7 +1270,8 @@ def source_facts(repo):
                     and "def_recall_set(" in orch_block
                     and "def_recall_set(" in recall_block)
     F("F25", "读工具默认关：OCC_READ_TOOLS/OCC_RECALL_TOOL 只有 getenv 闸、源码无 setenv "
-             "默认开；三入口不置 OCC_ORCH_TOOLS；task 仅在 OCC_ORCH_TOOLS 下注册",
+             "默认开；三入口 env 不置 OCC_ORCH_TOOLS（桌面 dtchat 显式置 0，见 F27）；"
+             "task 由 occ_orch_tools_enabled 闸（B5.3 起缺省开）注册",
       ('getenv("OCC_READ_TOOLS")' in tc or "occ_read_tools_enabled" in tc)
       and ('getenv("OCC_RECALL_TOOL")' in tc or "occ_recall_tool_enabled" in tc)
       and 'setenv("OCC_READ_TOOLS"' not in tc + oc
@@ -1318,6 +1319,44 @@ def source_facts(repo):
          "/api/chat/confirm" in deskc, "/api/model/config" in deskc,
          'strcmp(req->path, "/api/model/config") == 0' in deskc,
          '"--allow-w2"' in dtc))
+    # B5.3（2026-12-01）：task 缺省开放 + 子代理隔离 + plan v2 单源；
+    # netlink 人类写面固定面/审计；/act 出厂写面闸；~/.occ 新建 0700/0600。
+    orchc = read_text(repo, "user/ai-runtime/occ/occ_core/orch.c")
+    orchh = read_text(repo, "user/ai-runtime/occ/occ_core/orch.h")
+    loopc = read_text(repo, "user/ai-runtime/occ/occ_core/loop.c")
+    apiv2c = read_text(repo, "user/services/api/apiv2.c")
+    cmdnlc = read_text(repo, "user/ai-runtime/shell/commands/cmd_netlink.c")
+    buildsh = read_text(repo, "packaging/iso/build.sh")
+    tracec = read_text(repo, "user/ai-runtime/occ/occ_tools/trace.c")
+    acc = read_text(repo, "user/ai-runtime/occ/occ_core/occ_ac.c")
+    telec = read_text(repo, "user/ai-runtime/occ/occ_core/occ_telemetry.c")
+    sessc = read_text(repo, "user/ai-runtime/occ/occ_core/session.c")
+    f27 = {
+        "orch_env_keep": "ORCH_ENV_KEEP" in orchc,
+        "pdeathsig": "PR_SET_PDEATHSIG" in orchc,
+        "depth": "OCC_ORCH_EDEPTH" in orchh and "OCC_ORCH_DEPTH_ENV" in orchh,
+        "child_prompt": 'getenv("OCC_CHILD_MODE")' in loopc,
+        "plan_src": "occ_tool_plan_allows" in tc,
+        "child_table": "occ_child_tool_allowed" in tc,
+        "task_w1": "OCC_T_TASK)) {\n\t\t/* B5.3" in tc,
+        "nl_fixed": "nl_control_parse" in cmdnlc,
+        "nl_audit": "nl_audit_write" in cmdnlc,
+        "nl_cap": "nl_cap_hint" in cmdnlc,
+        "api_gate": "api_write_allowed" in apiv2c,
+        "api_403": "write_disabled" in apiv2c,
+        "build_assert": "AIK_API_ALLOW_WRITE" in buildsh,
+        "desk_off": '"OCC_ORCH_TOOLS=0"' in dtc,
+        "perm_trace": "mkdir(dir, 0700)" in tracec,
+        "perm_tr_file": "O_CLOEXEC, 0600" in tracec,
+        "perm_ac": "O_EXCL | O_CLOEXEC, 0600" in acc,
+        "perm_tele": "umask(0077)" in telec,
+        "perm_db": "chmod(db->path, 0600)" in sessc,
+    }
+    F("F27", "B5.3：task 缺省开 + 子代理 env 白名单/深度闸/PDEATHSIG/最小"
+             "工具表；plan 白名单单源；netlink 五命令固定面+发送前审计；"
+             "/act 出厂 403 write_disabled 且构建期断言二进制含闸；"
+             "~/.occ 新建 0700/0600（含 sessions.db）",
+      all(f27.values()), str(sorted(k for k, v in f27.items() if not v)))
     F("F14", "出厂 policy：root=privileged / wheel=confirmed / default=restricted",
       re.search(r"\[root\]\s*\nmode\s*=\s*privileged", pol) is not None
       and re.search(r"\[wheel\]\s*\nmode\s*=\s*confirmed", pol) is not None

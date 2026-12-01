@@ -28,8 +28,11 @@ B4 typed 只读工具（全部 R，统一 `aik-read/1` JSON 信封，单次 ≤6
 `conntrack_list`、`file_hash`、`policy_status`、`audit_status`。二进制默认不注册；
 `aik-console`/`aikernel-api.service`/`aik-desktop.service` 三入口置 `OCC_READ_TOOLS=1`
 （B5 起桌面入口改为席位进程：`desktopd` spawn `occ --desktop-chat` 时在子进程 env
-置位，系统 unit 桌面版不 enable），`recall` 由 `OCC_RECALL_TOOL=1` 单列，三者都不置
-`OCC_ORCH_TOOLS`（`task` 不注册）。桌面入口按确认模式开写面（B5.2）：
+置位，系统 unit 桌面版不 enable），`recall` 由 `OCC_RECALL_TOOL=1` 单列。B5.3 起 `task` 缺省开
+（`OCC_ORCH_TOOLS=0` 显式关），控制台/TUI/`-p` 同一个大脑可用；桌面入口
+显式置 0（工具表不出现 `task`）；子代理（`OCC_CHILD_MODE=1`）最小表=
+read/glob/grep/recall+15 件 read+write/edit/rm/mv/mkdir（无 bash/task/
+netcfg/model/netlink）。桌面入口按确认模式开写面（B5.2）：
 W1 经人工确认（y/n/s），W2 仅 PRIVILEGED 确认后放行、其余 tier-deny；
 plain 模式仍只开 R 面（`read_only` 门）。
 

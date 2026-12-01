@@ -489,7 +489,8 @@
 | F22 | model.toml/provider.toml 被拷入沙箱 /root/.aikernel | 成立 |
 | F23 | W2 档位取自 policy（按 uid）；headless 须显式 --allow-w2 | 成立 |
 | F24 | 三入口置 OCC_READ_TOOLS=1/OCC_RECALL_TOOL=1（console 4 条真执行行；api/desktop 各两行 Environment；desktop 两份逐字一致；gate-only 两行不加） | 成立 |
-| F25 | 读工具默认关：OCC_READ_TOOLS/OCC_RECALL_TOOL 只有 getenv 闸、源码无 setenv 默认开；三入口不置 OCC_ORCH_TOOLS；task 仅在 OCC_ORCH_TOOLS 下注册 | 成立 |
+| F25 | 读工具默认关：OCC_READ_TOOLS/OCC_RECALL_TOOL 只有 getenv 闸、源码无 setenv 默认开；三入口 env 不置 OCC_ORCH_TOOLS（桌面 dtchat 显式置 0，见 F27）；task 由 occ_orch_tools_enabled 闸（B5.3 起缺省开）注册 | 成立 |
+| F27 | B5.3：task 缺省开 + 子代理 env 白名单/深度闸/PDEATHSIG/最小工具表；plan 白名单单源；netlink 五命令固定面+发送前审计；/act 出厂 403 write_disabled 且构建期断言二进制含闸；~/.occ 新建 0700/0600（含 sessions.db） | 成立 |
 | F26 | 桌面确认通道：confirm 帧/env 仅桌面入口；W1 确认门在 plan/read_only 之后、W2 之前；确认/模型端点存在且静态壳拦截；不传 --allow-w2 | 成立 |
 
 ## 13. 实测层

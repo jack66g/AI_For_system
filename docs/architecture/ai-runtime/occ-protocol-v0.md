@@ -396,6 +396,32 @@ B5 后半。桌面首条消息用 `occ --desktop-session-new <db_abs>` 建会话
 - 静态壳（`AIK_DESKTOP_SEAT=none`）对 `/api/chat`、`/api/chat/confirm`、
   `/api/model/config` 均返回 503 `no seat session`，不 spawn occ。
 
+### 8.6 task 开放与子代理隔离（B5.3，2026-12-01）
+
+`OCC_ORCH_TOOLS` 自 B5.3 起**缺省开**（显式 `=0` 关，`=1` 兼容）；控制台/
+TUI/`-p` 是同一个大脑，默认可用 `task`。桌面 `--desktop-chat` 的子进程由
+`dtchat` 显式置 `OCC_ORCH_TOOLS=0`（工具表不出现桌面执行不了的 task）。
+
+- 子代理隔离：子进程 env 只继承白名单（HOME/USER/LOGNAME/SHELL/PATH/TERM/
+  LANG/LC_ALL/LC_CTYPE/LC_NUMERIC/TZ/TMPDIR/OCC_MODEL_TOML/
+  OCC_PROVIDER_TOML），另注入 `OCC_DB`、`OCC_TASK_ID`、`OCC_TASK_FILESET`、
+  `OCC_TASK_RESULT_FILE`、`OCC_CHILD_MODE=1`、`OCC_ORCH_DEPTH=<父+1>`、
+  `OCC_READ_TOOLS=1`、`OCC_RECALL_TOOL=1`（plan 时加 `OCC_PLAN_MODE=1`）。
+  其余 environ 全剔（含 `OCC_ORCH_TOOLS`/`OCC_DESKTOP_*`/`*_API_KEY`）。
+- 深度闸：只有 `OCC_ORCH_DEPTH=0` 的父代理可 spawn；子代理再派发返回
+  `OCC_ORCH_EDEPTH`（审计 `reason=depth`）。fork 后 execve 前
+  `PR_SET_PDEATHSIG(SIGKILL)` + `getppid` 竞态复查（父死子死，不留孤儿）。
+- 子代理工具表：read/glob/grep/recall + 15 件读工具 + write/edit/rm/mv/mkdir
+  （fileset 强制）；**无** bash/task/netcfg/model 四件/netlink_sense；
+  请求这些名字=「未知工具 (child)」，系统提示不注入编排段。
+- 审计：spawn/return 各一行 `ai_policy_audit_ex`（`tool=task|task-return`、
+  `danger=W1`、`confirm=orch`；args 只含 action/id/session/fileset 件数/
+  prompt_len/status/exit/reason，≤240B，不含 prompt 正文）。
+- plan v2：`occ_tool_plan_allows` 为唯一白名单判定（有效风险 R 才放行：
+  read/glob/grep/recall/15 件 read/netcfg show/netlink_sense）；bash 全拒
+  （含 `/~`）；未知 fail-closed。`occ_w2_classify(task)=W1`，桌面 W1
+  确认门改用 `occ_tool_effective_risk`（不再有 classify/effective 分叉）。
+
 浏览器侧身份：127.0.0.1 + 每席位 token（`$HOME/.aikernel/desktop/{token,url}`
 均 0600；`?token=` 换 `HttpOnly; SameSite=Strict` Cookie），并校验 Host/Origin。
 系统 `aik-desktop.service` 保留但桌面版不 enable；手工启用时是静态壳，
