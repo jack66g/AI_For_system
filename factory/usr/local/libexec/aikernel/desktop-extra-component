@@ -1,0 +1,560 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-2.0
+"""Install/uninstall the optional Web desktop and X11 runtime components.
+
+The Web component packages the frozen /opt/aikdesktop runtime plus its
+systemd unit.  The X11 runtime component moves the builder-installed
+entries of /etc/aikernel/X11-RUNTIME.json aside and restores them later.
+Every change is digest-pinned and rolled back on the first failure.
+"""
+
+import gzip
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import platform
+import posixpath
+import re
+import stat
+import sys
+import tarfile
+import tempfile
+
+WEB = "aik-desktop-web"
+X11 = "aik-desktop-x11-runtime"
+WEB_FORMAT = "aikernel.desktop-web.v1"
+WEB_ID = "aik-desktop-web"
+UNIT = "/etc/systemd/system/aik-desktop.service"
+DESKTOPD = "/opt/aikdesktop/desktopd"
+PREFIX = "/opt/aikdesktop/"
+REGISTRY = "var/lib/aikernel/components"
+WEB_RECEIPT = f"{REGISTRY}/{WEB}/install.json"
+X11_BACKUP = f"{REGISTRY}/{X11}/backup"
+X11_RECORD = f"{REGISTRY}/{X11}/backup.json"
+X11_MANIFEST = "etc/aikernel/X11-RUNTIME.json"
+DEFAULT_MODE = "etc/aikernel/console.d/default-mode.conf"
+CORE = "usr/local/bin/occ"
+CONSOLE = "usr/local/bin/aik-console"
+LIMIT = 32 * 1024 * 1024
+PROGRAM = "desktop-extra-component"
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def digest_text(value):
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value)
+
+
+def describe(occ_digest):
+    return {"format": WEB_FORMAT, "id": WEB_ID, "arch": "x86_64", "occ_sha256": occ_digest}
+
+
+def normalize(path):
+    return (isinstance(path, str) and path.startswith("/") and path != "/" and
+            posixpath.normpath(path) == path)
+
+
+def allowed(path):
+    return path == UNIT or path.startswith(PREFIX)
+
+
+def read_limit(path):
+    with path.open("rb") as stream:
+        return stream.read(LIMIT + 1)
+
+
+def parse_manifest(data):
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise ValueError("manifest.tsv is not valid UTF-8")
+    require(text.endswith("\n") and text, "manifest.tsv is not newline terminated")
+    rows = []
+    for line in text.splitlines():
+        fields = line.split("\t")
+        require(len(fields) == 5, "manifest.tsv line has an invalid column count")
+        digest, mode, owner, kind, path = fields
+        require(digest_text(digest), "manifest.tsv sha256 is invalid")
+        require(mode in ("0644", "0755"), "manifest.tsv mode is unsupported")
+        require(owner == "root:root", "manifest.tsv owner is unsupported")
+        require(kind == "f", "manifest.tsv member type is unsupported")
+        require(normalize(path), f"manifest.tsv path is not normalized: {path!r}")
+        require(allowed(path), f"manifest.tsv path is outside the component: {path}")
+        rows.append((digest, int(mode, 8), path))
+    require(rows, "manifest.tsv is empty")
+    paths = [row[2] for row in rows]
+    require(len(set(paths)) == len(paths), "manifest.tsv paths are duplicated")
+    require(paths == sorted(paths), "manifest.tsv paths are not sorted")
+    return rows
+
+
+def read_package(path, expected):
+    require(digest_text(expected), "supply the expected package SHA-256 from a trusted source")
+    archive = read_limit(path)
+    require(len(archive) <= LIMIT and sha(archive) == expected, "package size or SHA-256 mismatch")
+    with gzip.GzipFile(fileobj=io.BytesIO(archive)) as stream:
+        raw = stream.read(LIMIT + 1)
+    require(len(raw) <= LIMIT, "unpacked package is too large")
+    entries, modes = {}, {}
+    with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as tar:
+        for member in tar:
+            require(member.isreg() and member.name not in entries,
+                    "unexpected, duplicate or nonregular component package member")
+            entries[member.name] = tar.extractfile(member).read()
+            modes[member.name] = stat.S_IMODE(member.mode)
+    require({"component.json", "manifest.tsv"} <= set(entries), "package metadata is incomplete")
+    meta = json.loads(entries["component.json"])
+    require(isinstance(meta, dict) and digest_text(meta.get("occ_sha256")) and
+            meta == describe(meta["occ_sha256"]) and platform.machine() == meta["arch"],
+            "unsupported component, architecture or dependency")
+    rows = parse_manifest(entries["manifest.tsv"])
+    names = {"component.json", "manifest.tsv", *("files" + row[2] for row in rows)}
+    require(set(entries) == names, "package members do not match the manifest")
+    files = {}
+    for digest, mode, name in rows:
+        member = "files" + name
+        require(modes[member] == mode, f"package member mode differs from the manifest: {name}")
+        require(sha(entries[member]) == digest, f"package member digest mismatch: {name}")
+        files[name] = (entries[member], mode)
+    require(DESKTOPD in files and UNIT in files, "package is missing the desktop runtime or unit")
+    binary = files[DESKTOPD][0]
+    require(binary[:6] == b"\x7fELF\x02\x01" and binary[18:20] == b"\x3e\x00",
+            "desktop runtime is not a native x86-64 ELF")
+    require(files[DESKTOPD][1] == 0o755, "desktop runtime mode is not 0755")
+    require(files[UNIT][1] == 0o644, "desktop unit mode is not 0644")
+    return meta, files
+
+
+def directory(path, owner):
+    info = path.lstat()
+    require(stat.S_ISDIR(info.st_mode) and info.st_uid == owner and not info.st_mode & 0o022,
+            f"unsafe component directory: {path}")
+    return path
+
+
+def path_exists(path):
+    return os.path.lexists(path)
+
+
+def directory_chain(root, relative, owner):
+    path = root
+    for name in relative.split("/"):
+        path = path / name
+        directory(path, owner)
+    return path
+
+
+def ensure_directory(root, absolute, owner, created):
+    require(normalize(absolute), f"unsafe component directory path: {absolute!r}")
+    path = root
+    parts = absolute.strip("/").split("/")
+    for index, name in enumerate(parts):
+        path = path / name
+        if not path_exists(path):
+            try:
+                path.mkdir(mode=0o755)
+                created.append("/" + "/".join(parts[:index + 1]))
+                flush_directory(path.parent)
+            except FileExistsError:
+                pass
+        directory(path, owner)
+    return path
+
+
+def regular(path, owner, mode=None):
+    info = path.lstat()
+    require(stat.S_ISREG(info.st_mode) and info.st_uid == owner and not info.st_mode & 0o022 and
+            (mode is None or stat.S_IMODE(info.st_mode) == mode), f"unexpected file or mode: {path}")
+
+
+def flush_directory(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def write_file(path, contents, mode, created=None):
+    with path.open("xb") as stream:
+        if created is not None:
+            created.append(path)
+        os.fchmod(stream.fileno(), mode)
+        stream.write(contents)
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def replace_file(path, contents, owner):
+    if path_exists(path):
+        regular(path, owner)
+    fd, name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            os.fchmod(stream.fileno(), 0o644)
+            stream.write(contents)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(name, path)
+        flush_directory(path.parent)
+    finally:
+        if path_exists(name):
+            os.unlink(name)
+
+
+def prune_dirs(root, names):
+    for name in sorted(set(names), key=lambda item: item.count("/"), reverse=True):
+        if name == PREFIX.rstrip("/"):
+            continue
+        target = root / name.lstrip("/")
+        try:
+            os.rmdir(target)
+            flush_directory(target.parent)
+        except OSError:
+            pass
+
+
+def rollback_install(root, owner, prior, created_files, created_dirs):
+    try:
+        if prior is None:
+            target = root / DEFAULT_MODE
+            if path_exists(target):
+                target.unlink()
+                flush_directory(target.parent)
+        else:
+            replace_file(root / DEFAULT_MODE, prior, owner)
+    except OSError:
+        pass
+    for target in reversed(created_files):
+        try:
+            if path_exists(target):
+                target.unlink()
+                flush_directory(target.parent)
+        except OSError:
+            pass
+    prune_dirs(root, created_dirs)
+
+
+def snapshot_mode(root, owner):
+    target = root / DEFAULT_MODE
+    if not path_exists(target):
+        return None
+    regular(target, owner)
+    return read_limit(target)
+
+
+def check_console(root, owner):
+    directory_chain(root, "usr/local/bin", owner)
+    for name in (CORE, CONSOLE):
+        target = root / name
+        regular(target, owner)
+        require(target.stat().st_mode & 0o111, f"missing executable for text recovery: /{name}")
+
+
+def inspect_receipt(root, owner):
+    path = root / WEB_RECEIPT
+    regular(path, owner, 0o644)
+    receipt = json.loads(read_limit(path))
+    require(isinstance(receipt, dict) and
+            set(receipt) == {"package_sha256", "metadata", "files", "dirs"},
+            "invalid desktop web receipt")
+    require(digest_text(receipt["package_sha256"]), "invalid desktop web receipt")
+    metadata = receipt["metadata"]
+    require(isinstance(metadata, dict) and digest_text(metadata.get("occ_sha256")) and
+            metadata == describe(metadata["occ_sha256"]), "invalid desktop web receipt")
+    files = receipt["files"]
+    require(isinstance(files, dict) and files, "invalid desktop web receipt")
+    for name, digest in files.items():
+        require(normalize(name) and allowed(name) and digest_text(digest),
+                "invalid desktop web receipt")
+        target = root / name.lstrip("/")
+        regular(target, owner)
+        require(sha(read_limit(target)) == digest, f"desktop web file changed: {name}")
+    dirs = receipt["dirs"]
+    require(isinstance(dirs, list) and all(normalize(name) for name in dirs) and
+            dirs == sorted(set(dirs)), "invalid desktop web receipt")
+    return receipt
+
+
+def web_status(root, owner):
+    state = {"id": WEB, "installed": False, "pending_cleanup": False}
+    if path_exists(root / WEB_RECEIPT):
+        state.update(installed=True, **inspect_receipt(root, owner))
+    else:
+        state["pending_cleanup"] = path_exists(root / REGISTRY / WEB)
+    print(json.dumps(state, sort_keys=True))
+
+
+def install_web(root, owner, args):
+    require(len(args) == 4 and args[1] == WEB,
+            "usage: desktop-extra-component install aik-desktop-web PACKAGE SHA256")
+    meta, files = read_package(Path(args[2]), args[3])
+    check_console(root, owner)
+    require(sha(read_limit(root / CORE)) == meta["occ_sha256"],
+            "installed occ does not match this desktop web package")
+    require(not path_exists(root / WEB_RECEIPT), "desktop web component already installed")
+    for name in sorted(files):
+        require(not path_exists(root / name.lstrip("/")), f"component target already exists: {name}")
+    prior = snapshot_mode(root, owner)
+    created_files, created_dirs = [], []
+    try:
+        for name in sorted(files):
+            data, mode = files[name]
+            ensure_directory(root, posixpath.dirname(name), owner, created_dirs)
+            target = root / name.lstrip("/")
+            write_file(target, data, mode, created_files)
+        ensure_directory(root, "/etc/aikernel/console.d", owner, created_dirs)
+        replace_file(root / DEFAULT_MODE, b"desktop\n", owner)
+        ensure_directory(root, posixpath.dirname("/" + WEB_RECEIPT), owner, created_dirs)
+        receipt = {"package_sha256": args[3], "metadata": meta,
+                   "files": {name: sha(files[name][0]) for name in sorted(files)},
+                   "dirs": sorted(set(created_dirs))}
+        receipt_path = root / WEB_RECEIPT
+        write_file(receipt_path, json.dumps(receipt, sort_keys=True).encode() + b"\n", 0o644,
+                   created_files)
+        inspect_receipt(root, owner)
+        flush_directory(receipt_path.parent)
+    except BaseException:
+        rollback_install(root, owner, prior, created_files, created_dirs)
+        raise
+    web_status(root, owner)
+
+
+def uninstall_web(root, owner, args):
+    require(args == ["uninstall", WEB], "usage: desktop-extra-component uninstall aik-desktop-web")
+    if not path_exists(root / WEB_RECEIPT):
+        web_status(root, owner)
+        return
+    receipt = inspect_receipt(root, owner)
+    created = []
+    ensure_directory(root, "/etc/aikernel/console.d", owner, created)
+    replace_file(root / DEFAULT_MODE, b"console\n", owner)
+    for name in sorted(receipt["files"]):
+        target = root / name.lstrip("/")
+        regular(target, owner)
+        target.unlink()
+        flush_directory(target.parent)
+    receipt_path = root / WEB_RECEIPT
+    receipt_path.unlink()
+    flush_directory(receipt_path.parent)
+    prune_dirs(root, receipt["dirs"])
+    web_status(root, owner)
+
+
+def valid_x11_manifest(data):
+    require(isinstance(data, dict) and isinstance(data.get("files"), dict),
+            "invalid X11 runtime manifest")
+    for name, entry in data["files"].items():
+        require(normalize(name) and isinstance(entry, dict) and
+                isinstance(entry.get("origin"), str) and digest_text(entry.get("sha256")),
+                f"invalid X11 runtime manifest entry: {name}")
+    return data
+
+
+def read_x11_manifest(root, owner):
+    path = root / X11_MANIFEST
+    regular(path, owner)
+    return valid_x11_manifest(json.loads(read_limit(path)))
+
+
+def x11_selected(manifest):
+    return {name: entry for name, entry in manifest["files"].items()
+            if entry["origin"] != "factory base"}
+
+
+def check_parents(root, absolute, owner, cache):
+    parent = posixpath.dirname(absolute)
+    if parent in cache:
+        return
+    if parent != "/":
+        directory_chain(root, parent.strip("/"), owner)
+    cache[parent] = True
+
+
+def x11_status(root, owner):
+    state = {"id": X11, "installed": False,
+             "pending_cleanup": (path_exists(root / X11_RECORD) or path_exists(root / X11_BACKUP))}
+    if path_exists(root / X11_MANIFEST):
+        manifest = read_x11_manifest(root, owner)
+        state.update(installed=True, files=len(manifest["files"]))
+    print(json.dumps(state, sort_keys=True))
+
+
+def uninstall_x11(root, owner, args):
+    require(args == ["uninstall", X11],
+            "usage: desktop-extra-component uninstall aik-desktop-x11-runtime")
+    require(not path_exists(root / X11_RECORD) and not path_exists(root / X11_BACKUP),
+            "X11 runtime backup already present; restore it before uninstalling again")
+    if not path_exists(root / X11_MANIFEST):
+        x11_status(root, owner)
+        return
+    manifest = read_x11_manifest(root, owner)
+    selected = x11_selected(manifest)
+    cache = {}
+    for name in sorted(selected):
+        target = root / name.lstrip("/")
+        check_parents(root, name, owner, cache)
+        regular(target, owner)
+        require(sha(read_limit(target)) == selected[name]["sha256"],
+                f"X11 runtime file changed: {name}")
+    backup_base = "/" + X11_BACKUP
+    created_dirs, moved = [], []
+    record_path = root / X11_RECORD
+    try:
+        for name in sorted(selected):
+            source = root / name.lstrip("/")
+            destination_path = posixpath.join(backup_base, name.lstrip("/"))
+            ensure_directory(root, posixpath.dirname(destination_path), owner, created_dirs)
+            destination = root / destination_path.lstrip("/")
+            os.replace(source, destination)
+            moved.append((source, destination))
+            flush_directory(destination.parent)
+            flush_directory(source.parent)
+        manifest_path = posixpath.join(backup_base, X11_MANIFEST)
+        ensure_directory(root, posixpath.dirname(manifest_path), owner, created_dirs)
+        source_manifest = root / X11_MANIFEST
+        destination_manifest = root / manifest_path.lstrip("/")
+        os.replace(source_manifest, destination_manifest)
+        moved.append((source_manifest, destination_manifest))
+        flush_directory(destination_manifest.parent)
+        flush_directory(source_manifest.parent)
+        record = {"manifest": manifest,
+                  "files": {name: selected[name]["sha256"] for name in sorted(selected)}}
+        write_file(record_path, json.dumps(record, sort_keys=True).encode() + b"\n", 0o644)
+    except BaseException:
+        try:
+            if path_exists(record_path):
+                record_path.unlink()
+        except OSError:
+            pass
+        for source, destination in reversed(moved):
+            try:
+                os.replace(destination, source)
+                flush_directory(source.parent)
+            except OSError:
+                pass
+        prune_dirs(root, created_dirs)
+        raise
+    x11_status(root, owner)
+
+
+def prune_backup(root, owner):
+    backup = root / X11_BACKUP
+    if not path_exists(backup):
+        return
+    for current, _, _ in os.walk(backup, topdown=False):
+        try:
+            os.rmdir(current)
+            flush_directory(Path(current).parent)
+        except OSError:
+            pass
+    try:
+        os.rmdir(backup.parent)
+        flush_directory(backup.parent.parent)
+    except OSError:
+        pass
+
+
+def restore_x11(root, owner, args):
+    require(len(args) == 2 and args[0] == "install" and args[1] == X11,
+            "usage: desktop-extra-component install aik-desktop-x11-runtime")
+    record_path = root / X11_RECORD
+    require(path_exists(record_path), "no X11 runtime backup to restore")
+    regular(record_path, owner, 0o644)
+    record = json.loads(read_limit(record_path))
+    require(isinstance(record, dict) and set(record) == {"manifest", "files"},
+            "invalid X11 runtime backup record")
+    manifest = valid_x11_manifest(record["manifest"])
+    selected = x11_selected(manifest)
+    digests = record["files"]
+    require(isinstance(digests, dict) and set(digests) == set(selected) and
+            all(digest_text(value) for value in digests.values()),
+            "invalid X11 runtime backup record")
+    require(not path_exists(root / X11_MANIFEST), "X11 runtime manifest already present")
+    backup_base = root / X11_BACKUP
+    backup_manifest = backup_base / X11_MANIFEST.lstrip("/")
+    regular(backup_manifest, owner)
+    cache = {}
+    for name in sorted(selected):
+        source = backup_base / name.lstrip("/")
+        regular(source, owner)
+        require(sha(read_limit(source)) == digests[name],
+                f"X11 runtime backup file changed: {name}")
+        require(not path_exists(root / name.lstrip("/")),
+                f"X11 runtime restore target already exists: {name}")
+        check_parents(root, name, owner, cache)
+    moved = []
+    try:
+        for name in sorted(selected):
+            source = backup_base / name.lstrip("/")
+            target = root / name.lstrip("/")
+            os.replace(source, target)
+            moved.append((target, source))
+            flush_directory(target.parent)
+            flush_directory(source.parent)
+        os.replace(backup_manifest, root / X11_MANIFEST)
+        moved.append((root / X11_MANIFEST, backup_manifest))
+        flush_directory((root / X11_MANIFEST).parent)
+        flush_directory(backup_manifest.parent)
+    except BaseException:
+        for target, source in reversed(moved):
+            try:
+                os.replace(target, source)
+                flush_directory(source.parent)
+            except OSError:
+                pass
+        raise
+    record_path.unlink()
+    flush_directory(record_path.parent)
+    prune_backup(root, owner)
+    x11_status(root, owner)
+
+
+def main(args):
+    root_arg = os.environ.get("AIK_UPGRADE_ROOT", "/")
+    root = Path(root_arg)
+    require(root.is_absolute() and root.resolve(strict=True) == root, "invalid component root")
+    owner = root.stat().st_uid
+    directory(root, owner)
+    require(root != Path("/") or owner == 0, "invalid system component root owner")
+    if args and args[0] == "status":
+        require(len(args) <= 2, "usage: aik-upgrade status components [COMPONENT]")
+        component = args[1] if len(args) == 2 else WEB
+        require(component in (WEB, X11), "unsupported component")
+        if component == WEB:
+            web_status(root, owner)
+        else:
+            x11_status(root, owner)
+        return
+    require(len(args) >= 2 and args[0] in ("install", "uninstall"),
+            "unsupported component command")
+    require(os.geteuid() == owner, "component changes require the system administrator")
+    component = args[1]
+    require(component in (WEB, X11), "unsupported component")
+    if component == WEB:
+        if args[0] == "install":
+            install_web(root, owner, args)
+        else:
+            uninstall_web(root, owner, args)
+    else:
+        if args[0] == "install":
+            restore_x11(root, owner, args)
+        else:
+            uninstall_x11(root, owner, args)
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except (OSError, ValueError, RuntimeError, tarfile.TarError, EOFError) as error:
+        print(f"{PROGRAM}: {error}", file=sys.stderr)
+        sys.exit(1)

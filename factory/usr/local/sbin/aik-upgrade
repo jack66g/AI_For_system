@@ -960,16 +960,24 @@ cmd_userland_rollback() {
 }
 
 component_action() {
-    local action="$1" here rc
+    local action="$1" here rc tool label
     here="$(dirname -- "$(readlink -f -- "$0")")"
-    if AIK_UPGRADE_ROOT="$AIK_UPGRADE_ROOT" "$here/../libexec/aikernel/desktop-component" "$@"; then
+    case "${2:-}" in
+        aik-desktop-web|aik-desktop-x11-runtime)
+            tool="$here/../libexec/aikernel/desktop-extra-component"
+            label=desktop-extra-component ;;
+        *)
+            tool="$here/../libexec/aikernel/desktop-component"
+            label=desktop-component ;;
+    esac
+    if AIK_UPGRADE_ROOT="$AIK_UPGRADE_ROOT" "$tool" "$@"; then
         if [ "$action" != status ]; then
-            audit desktop-component "operation=$action phase=done"
+            audit "$label" "operation=$action phase=done"
         fi
     else
         rc=$?
         if [ "$action" != status ]; then
-            AUDIT_RC="$rc" audit desktop-component "operation=$action phase=failed"
+            AUDIT_RC="$rc" audit "$label" "operation=$action phase=failed"
         fi
         return "$rc"
     fi
