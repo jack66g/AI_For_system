@@ -769,6 +769,7 @@ static size_t exec_pending(occ_db *db, const char *sess_id,
 	tc.orch = opts ? opts->orch : NULL;	/* E3：task 工具执行面 */
 	tc.w2 = opts ? opts->w2 : NULL;	/* O-9：W2 确认门透传（UX-O §2） */
 	tc.plan_mode = opts ? opts->plan_mode : 0;	/* B2 §4.3：plan 门透传 */
+	tc.read_only = opts ? opts->read_only : 0;	/* B5 §4.3：桌面只读门透传 */
 	if (opts && opts->workdir && opts->workdir[0]) {
 		tc.workdir = opts->workdir;
 	} else if (getcwd(cwd, sizeof(cwd))) {
@@ -884,6 +885,7 @@ int occ_loop_run(occ_db *db, const occ_provider *p, const char *session_id,
 	occ_llm_call_fn call_fn;
 	char *llm_err = NULL;
 	char mid[OCC_ID_LEN];
+	char own_mid[OCC_ID_LEN] = "";	/* B5：本轮最后落库的 assistant */
 	char dbuf_err[160];
 	int steps = 0, len_conts = 0, total_calls = 0;
 	int rc = OCC_LOOP_OK, lock = -1;
@@ -912,7 +914,7 @@ int occ_loop_run(occ_db *db, const occ_provider *p, const char *session_id,
 		memset(&def_opts, 0, sizeof(def_opts));
 		opts = &def_opts;
 	}
-	bind = !opts->text_only && occ_bind_active(opts);
+	bind = !opts->text_only && !opts->no_pending && occ_bind_active(opts);
 	tdefs = opts->text_only ? NULL : occ_tool_defs(&ntools);
 
 	/* 1) 会话：新建或续接 */
@@ -940,7 +942,7 @@ int occ_loop_run(occ_db *db, const occ_provider *p, const char *session_id,
 		rc = lock == -2 ? OCC_LOOP_EBUSY : OCC_LOOP_EARGS;
 		goto out;
 	}
-	if (opts->text_only) {
+	if (opts->text_only || opts->no_pending) {
 		occ_toolcall_part *pending = NULL;
 		size_t count = 0;
 
@@ -1189,7 +1191,15 @@ int occ_loop_run(occ_db *db, const occ_provider *p, const char *session_id,
 			goto out;
 		}
 		if (npend > 0) {
-			if (opts->text_only) {
+			/* B5 §4.3：no_pending 只拒绝**非本轮**的待执行工具（控制台/
+			 * 上一进程留下的）；本轮模型刚落的 toolCall 必须执行——
+			 * 否则桌面永无工具面（与 §4.3「R 工具直接可用」冲突）。
+			 * asst_id == own_mid ⇒ 该批调用是本轮自己落的。 */
+			int foreign = own_mid[0] &&
+				      !strcmp(asst_id, own_mid) ? 0 : 1;
+
+			if (opts->text_only ||
+			    (opts->no_pending && foreign)) {
 				pend_free(pend, npend);
 				set_err(err, errlen, "Pending tools require the console");
 				rc = OCC_LOOP_EARGS;
@@ -1386,6 +1396,7 @@ int occ_loop_run(occ_db *db, const occ_provider *p, const char *session_id,
 				rc = OCC_LOOP_EARGS;
 				goto out;
 			}
+			snprintf(own_mid, sizeof(own_mid), "%s", mid);
 				if (res) {
 					res->usage = u;
 					occ_tokens_set_usage(&res->tokens, &u);

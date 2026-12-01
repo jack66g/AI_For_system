@@ -293,6 +293,11 @@ typedef struct occ_tool_ctx {
 						 * 1=非 R 工具在 W2 判定
 						 * 之前硬拒（不弹面板，
 						 * 审计 DENY/plan） */
+	int read_only;				/* B5 §4.3（W1）：桌面入口
+						 * 只开 R 面——非 R 工具在
+						 * W2 判定之前硬拒（审计
+						 * DENY/readonly-entry）；
+						 * 确认通道是 B5 后半 */
 } occ_tool_ctx;
 
 /* ---- 执行结果 ---- */
