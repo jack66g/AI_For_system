@@ -395,7 +395,8 @@ make -C user/desktop/web-demo -j1 all test
 python3 build/desktop_component_pkg.py "$desktop_package" --build-dir "$desktop_build_dir"
 make -C user/desktop/native BUILD_DIR="$desktop_build_dir" x11
 python3 build/desktop_component_pkg.py "$x11_package" --x11 --build-dir "$desktop_build_dir"
-sudo env AIK_BUILD_HOME="$HOME" bash packaging/iso/build-editions.sh \
+sudo env AIK_BUILD_HOME="$HOME" AIK_KERNEL_BUILD="$HOME/linux-6.18.66" \
+    bash packaging/iso/build-editions.sh \
     "$image_output_dir" "$desktop_package" "$x11_package" "$xvfb_deb"
 ```
 

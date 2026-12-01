@@ -13,6 +13,12 @@ if (( EUID != 0 )); then
 fi
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 build_home=${AIK_BUILD_HOME:?set AIK_BUILD_HOME to the builder home directory}
+kernel_build=${AIK_KERNEL_BUILD:-}
+if [[ -z "$kernel_build" || ! -f "$kernel_build/arch/x86/boot/bzImage" ]]; then
+    echo "set AIK_KERNEL_BUILD to the 6.18.66 build tree (e.g. $build_home/linux-6.18.66)" >&2
+    exit 2
+fi
+kernel_build=$(realpath -- "$kernel_build")
 seed=$(realpath -- "${AIK_FACTORY_SEED:-$build_home/w7i-rootfs}")
 out=$(realpath -- "$1")
 package=$(realpath -- "$2")
@@ -49,6 +55,7 @@ tar -C "$seed" \
     -cf - . | tar -C "$root" -xpf -
 
 export AIK_REPO="$repo" AIK_BUILD_HOME="$build_home" AIK_FACTORY_ROOT="$root"
+export AIK_KERNEL_BUILD="$kernel_build"
 export AIK_VERSION_FILE="$version_file"
 export AIK_GRUB_CONFIG="$work/grub.cfg"
 export AIK_INITRD="$work/initrd.img"
