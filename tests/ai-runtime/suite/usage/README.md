@@ -18,7 +18,7 @@ key).
 
 ```bash
 # on L1
-cd /home/jack66g/linux-6.18.39/tests/ai-runtime/suite/usage
+cd /home/jack66g/linux-6.18.66/tests/ai-runtime/suite/usage
 python3 run_usage.py --list                 # list scenarios
 python3 run_usage.py --self-test            # local mock, no VM/API
 python3 run_usage.py                        # all 50 against the VM

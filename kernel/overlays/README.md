@@ -1,4 +1,4 @@
-# kernel-overlays — AIKernel 对干净 Linux 6.18.39 的全部改动
+# kernel-overlays — AIKernel 对干净 Linux 6.18.66 的全部改动
 
 本目录是内核侧的**完整侵入面**（alpha.11.0 建立；alpha.12.0 内核未变，仍 #59），不是旧的 10 文件清单。共 **169 个 payload 条目**（另有 MANIFEST.sha256 与 README.md；B6 已把全部 payload 三方合并到 6.18.66），保持与内核源码树相同的相对路径：
 
@@ -26,8 +26,8 @@
 ## 应用
 
 ```bash
-bash ../build/apply-overlays.sh /path/to/linux-6.18.39
-cp ../.config /path/to/linux-6.18.39/.config
+bash ../build/apply-overlays.sh /path/to/linux-6.18.66
+cp ../.config /path/to/linux-6.18.66/.config
 ```
 
 脚本按 `MANIFEST.sha256` 逐个复制并校验；**不要**用 `rsync -a` 整目录覆盖，`README.md`/`MANIFEST.sha256` 不是内核文件。
@@ -42,7 +42,7 @@ sha256sum -c MANIFEST.sha256
 ## 说明
 
 - 所有挂点默认“计数+放行”，决策注入总开关默认关闭（`/sys/kernel/ai/decision_inject`），不改变原生内核行为。
-- 基础版本固定为 Linux 6.18.39；升级内核时不要直接套用本目录，需按钩子逐个移植。
+- 基础版本固定为 Linux 6.18.66（B6 起）；升级内核时不要直接套用本目录，需按钩子逐个移植。
 - GPL-2.0；文件头保留 SPDX。
 
 ## active / dormant 状态（W78，2026-10-26）

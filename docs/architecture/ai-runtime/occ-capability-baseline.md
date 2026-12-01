@@ -1,5 +1,8 @@
 # 出厂 AI 真实视角能力基线（OCC-CAPABILITY-BASELINE）
 
+> B6（2026-12-01）：出厂内核已升 6.18.66；本文所有 `6.18.39` 版本串、文件行号与采集时间均为 B6 前口径，未随升级重测。
+
+
 > 由 `user/ai-runtime/executor/audit_occ_capabilities.py --markdown` 生成，不手填；对象目录与缺口登记 import 自旧审计 `audit_capabilities.py`。
 > §1–§12 是静态推断（求值规则见 §1）；§13 起是出厂机实测层（静态规则已按实测更正 5 条，见 §15.7）。
 

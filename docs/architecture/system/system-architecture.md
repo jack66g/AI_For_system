@@ -1,7 +1,7 @@
 # AIKernel 全系统总架构
 
-> 当前源码基线 **0.1.0-alpha.17.13.2**，出厂内核 **Linux 6.18.39 #82**。
-> 架构按 2026-11-30 的源码提交 `21619dc` 核对；产品镜像构建于 `e1d4f2e`。已出厂制品与验收状态见 [README.md](../../../README.md)。
+> 当前源码基线 **0.1.0-alpha.17.14.0**，出厂内核 **Linux 6.18.66**（B6）。
+> 架构按 2026-12-01 B6 后源码核对；已出厂制品与验收状态见 [README.md](../../../README.md)。
 >
 > 阅读顺序为 [构建与验证](../../../BUILD.md)、[安全模型](../../../SECURITY.md)、
 > [内核架构](../../../kernel/framework/ARCHITECTURE.md) 和 [OCC 能力基线](../ai-runtime/occ-capability-baseline.md)。
@@ -61,11 +61,11 @@
 
 ### 3.1 第 1 层：kernel/overlays（仓库 `kernel/overlays/`）
 
-- **做什么**：在干净 Linux 6.18.39 主线文件体内插 1–3 行 `ai_*` 调用（遥测发射为主），
+- **做什么**：在干净 Linux 6.18.66 主线文件体内插 1–3 行 `ai_*` 调用（遥测发射为主），
   另有少量门控行为修改与 `include/linux/ai_accessors.h` 门控访问器。
   默认"计数 + 放行"；决策注入总闸关闭时**不改变原生行为**。
 - **可复现性**：`kernel/apply-overlays.sh <clean-tree>` 会把 overlay 复制进干净源码并逐文件校验
-  `kernel/overlays/MANIFEST.sha256`。`76a922e` 的 172 条 overlay 校验全部通过。
+  `kernel/overlays/MANIFEST.sha256`。B6/B2 后 **169** 条 payload 逐文件校验全部通过。
   alpha.14.0 当时的 169 条校验和干净重建对账属于历史记录。
 - **验证**：`cd kernel/overlays && sha256sum -c MANIFEST.sha256`。
 

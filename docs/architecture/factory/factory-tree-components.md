@@ -188,15 +188,15 @@ d 排在 e 之前是有意的：发行版的 conffile 被项目改写后在 `fac
 
 每一类回答两个问题：**树内有没有能重建它的配方**（给 `文件:行号`），还是**只能靠锁定制品**。
 
-### 5.1 第 1 类：冻结内核 #82（29 件，8,701,611 字节）
+### 5.1 第 1 类：冻结内核 6.18.66（B6 后）
 
-- 内容：`/usr/lib/modules/6.18.39/` 下 16 个 `.ko`（11 个 netfilter、`x86_pkg_temp_thermal`、`softdog`、
-  3 个 AI sample）加 13 个索引与清单文件。`/boot` 是空目录，没有 `/usr/lib/firmware`。
-- 证据：16 个 `.ko` 的 vermagic 都是 `6.18.39 SMP preempt mod_unload`；树内快照记着内核
-  `6.18.39 #82` 与 `softdog.ko` 的 md5。`.ko` 没有 srcversion，仅凭树内证据无法证明它们与 #82 的 bzImage 同树。
-- 配方：**只有 `softdog.ko` 有**（`packaging/factory/refresh.py:241-278`，源在仓外的内核树）。其余 15 个 `.ko`
-  既没有配方也没有哈希锁定。仓内 `.config` 把其中 15 个配成 `=m`，但 `xt_mark.ko` 与 `.config:1323`
-  （`CONFIG_NETFILTER_XT_TARGET_MARK` not set）矛盾。
+- 内容：`/usr/lib/modules/6.18.66/` 下 15 个 `.ko`（11 个 netfilter、`x86_pkg_temp_thermal`、`softdog` 等）
+  加 13 个索引与清单文件。`/boot` 是空目录，没有 `/usr/lib/firmware`。
+- 证据：15 个 `.ko` 的 vermagic 都是 `6.18.66 SMP preempt mod_unload`；树内快照记着内核
+  `6.18.66` 与 `softdog.ko` 的 md5。`.ko` 没有 srcversion，仅凭树内证据无法证明它们与 6.18.66 的 bzImage 同树。
+- 配方：**只有 `softdog.ko` 有**（`packaging/factory/refresh.py:241-278`，源在仓外的内核树）。其余 14 个 `.ko`
+  既没有配方也没有哈希锁定。仓内 `.config` 覆盖 netfilter 等模块，但 `xt_mark.ko` 与
+  `.config:1323`（`CONFIG_NETFILTER_XT_TARGET_MARK` not set）矛盾。
 - 结论：只能靠锁定制品，而现有锁定只覆盖 `softdog.ko` 一件的 md5（`packaging/iso/build.sh:110`）。重建内核属 ENG-09。
 
 ### 5.2 第 2 类：发行版基座

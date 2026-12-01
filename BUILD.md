@@ -1,7 +1,7 @@
 # 构建与验证
 
-本指南覆盖用户态构建、校验、Linux 6.18.39 开发内核构建和出厂打版。当前基线是
-**0.1.0-alpha.17.13.2**（源码 `21619dc`，内核 #82），具体见 [README.md](README.md) 和
+本指南覆盖用户态构建、校验、Linux 6.18.66 开发内核构建和出厂打版。当前基线是
+**0.1.0-alpha.17.14.0**（内核 6.18.66，B6），具体见 [README.md](README.md) 和
 [该版发布说明](build/RELEASE-NOTES.txt)。第 5 节描述当前分支的打包入口。
 
 ## 0. 一条命令（日常口径）
@@ -72,16 +72,16 @@ user/input-method/aikime/aik-ime（条件件，见下）
 - `grub-mkrescue`（ISO）、QEMU（装机/盘引导冒烟，可选）
 - 建议 8 vCPU / 8 GiB 内存 / ≥10 GiB 空闲磁盘
 
-Linux 内核 6.18.39 从 <https://cdn.kernel.org/pub/linux/kernel/v6.x/> 获取。不要使用发行版内核源码替换。
+Linux 内核 6.18.66 从 <https://cdn.kernel.org/pub/linux/kernel/v6.x/> 获取。不要使用发行版内核源码替换。
 
 ## 2. 内核
 
 ```bash
-tar -xf linux-6.18.39.tar.xz
-bash kernel/apply-overlays.sh "$PWD/linux-6.18.39"
-cp kernel/configs/development.config linux-6.18.39/.config
+tar -xf linux-6.18.66.tar.xz
+bash kernel/apply-overlays.sh "$PWD/linux-6.18.66"
+cp kernel/configs/development.config linux-6.18.66/.config
 
-cd linux-6.18.39
+cd linux-6.18.66
 make -j3
 ```
 
@@ -349,11 +349,13 @@ sudo make iso
 版本号从 `build/VERSION` 读取，版本说明在 `build/RELEASE-NOTES.txt`。
 `make iso` 生成单个控制台 ISO；同源双版交付使用下节的 `build-editions.sh`。
 
-- `packaging/factory/factory_manifest.py` 维护一方件出厂清单。17.13.2 刷新按清单装 29 项：
+- `packaging/factory/factory_manifest.py` 维护一方件出厂清单。17.13.2 刷新（历史）按清单装 29 项：
   `MATCH=16`、`SCRIPT=11`、`NO_RECIPE=2`。打包前 `--audit` 拒绝漂移和缺件，
   `--check-installed` 报告非白名单的清单外一方件。[出厂对账说明](build/FACTORY-PROVENANCE.md)
 - `tests/packaging/edition_acceptance.py` 验证真实首启、root 电池、管理员二次开机和存量机。台架结论随
-  具体镜像登记；17.13.2 的两版通过记录见宿主工作区 `artifacts/17.13.2/ACCEPTANCE.md`。
+  具体镜像登记；17.13.2 的两版通过记录见宿主工作区 `artifacts/17.13.2/ACCEPTANCE.md`（历史）。
+  17.14.0 的单 ISO 验收（W17O_PASS / B5C_ROUND_PASS / EDITION_BOOT_PASS）见
+  `docs/ledger/daily/2026/2026-12-01.md`。
 - 用户态组件升级走 `aik-upgrade install userland --component <组件> <tar.gz> <sha256>`
   （`factory/usr/local/sbin/aik-upgrade`）。升级器校验 SHA-256、备份现值并支持回滚。
 

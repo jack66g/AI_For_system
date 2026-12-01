@@ -8,7 +8,7 @@
 
 | 文件 | 作用 | 读取方 |
 |---|---|---|
-| `VERSION` | 发布版本唯一读取点；当前为 `0.1.0-alpha.17.13.2` | 顶层 `Makefile` 的 `VERSION_FILE`；`packaging/iso/build.sh`、`packaging/iso/build-editions.sh` |
+| `VERSION` | 发布版本唯一读取点；当前为 `0.1.0-alpha.17.14.0` | 顶层 `Makefile` 的 `VERSION_FILE`；`packaging/iso/build.sh`、`packaging/iso/build-editions.sh` |
 | `RELEASE-NOTES.txt` | 当前版本的一句话发布说明 | `README.md`、`BUILD.md` 与发布记录引用 |
 
 发布版本的唯一读取点是 `VERSION`；镜像 motd、GRUB 显示串与清单版本仍需按

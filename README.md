@@ -1,7 +1,7 @@
 # AIKernel — AI 主体接管 Linux 的控制系统
 
 [项目文档](docs/README.md) · [文档规范](docs/documentation-standard.md)
-> 当前源码基线 **0.1.0-alpha.17.13.2**（2026-11-30）· 源码提交 **`21619dc`** · 出厂内核 **Linux 6.18.39 #82**（GPL-2.0）
+> 当前源码基线 **0.1.0-alpha.17.14.0**（2026-12-01，B6 内核升级后）· 出厂内核 **Linux 6.18.66**（GPL-2.0）· 提交以仓库 HEAD 为准
 > 仓库用于审计与构建，保存源码、配方及少量历史同源锚；ISO、完整 rootfs、现场证据与私有凭据由宿主工作区管理。
 
 AIKernel 把 Linux 内核当作被管理对象：AI 通过统一能力总线、租约/确认/审计，
@@ -13,8 +13,10 @@ AIKernel 把 Linux 内核当作被管理对象：AI 通过统一能力总线、�
 
 ## 当前基线
 
-- **版本与提交**：`build/VERSION` 为 `0.1.0-alpha.17.13.2`。两版镜像由 `e1d4f2e` 构建；
-  其后 `21619dc` 只重生成顶层清单并校订树宪章，不改变镜像字节。
+- **版本与内核**：`build/VERSION` 为 `0.1.0-alpha.17.14.0`；出厂内核 Linux 6.18.66
+  （B6：27 个 stable / 15,017 提交；overlay 三方合并、patch 167/13 重生成）。
+  17.13.2 的双 ISO 是上一交付基线（历史见表）；17.14.0 当前为控制台单 ISO，
+  双 ISO 与正式制品表随 B7 出齐。
 - **双 ISO**：同一源码提交构建纯控制台版和桌面版，两版共享同一内核、initrd、OCC 与出厂底座。
   **桌面版多出的是前端，不是第二个大脑**：默认启用回环 Web 桌面，另可选安装原生桌面组件；
   B5 前默认桌面尚未接同一 OCC（自带模型调用、无 OCC 工具面），现状见
@@ -22,17 +24,20 @@ AIKernel 把 Linux 内核当作被管理对象：AI 通过统一能力总线、�
   `artifacts/17.13.2/`，与 `SHA256SUMS`、`ACCEPTANCE.md`、`RELEASE-NOTES.md`、
   `edition-payload-comparison.json` 和 `evidence/` 同放。
 
+**上一交付（17.13.2，历史）**
+
 | 版本 | 大小（字节） | SHA-256 |
 |---|---:|---|
 | `AIKernel-0.1.0-alpha.17.13.2-x86_64-console.iso` | 477,687,808 | `6d52ce4d1673492d6c488a2d93eaf77da8a16d7fa3c2e72c63f932d0c787aa2d` |
 | `AIKernel-0.1.0-alpha.17.13.2-x86_64-desktop.iso` | 530,128,896 | `d3cd29cca3f15d216d8b20ff884f21a3d85ed9b144e5e008b20c1f0b25e7e519` |
 
-- **验收**：两版均从空盘安装并以 `EDITION_BOOT_PASS` 结束；控制台版 61 项、桌面版
+- **17.13.2 历史验收**：两版均从空盘安装并以 `EDITION_BOOT_PASS` 结束；控制台版 61 项、桌面版
   66 项断言通过；共享底座逐条比对 7,432 条，差异 0，桌面版独有 1,114 条。
-- **门禁**：该版发布记录为 `make world` 17/17、`make check` 9/0 + `OCC CHECK PASS`、
+- **17.13.2 历史门禁**：该版发布记录为 `make world` 17/17、`make check` 9/0 + `OCC CHECK PASS`、
   `make test` 8/0（内含 `run_all` 71/0）；顶层 `MANIFEST.sha256` 1,893 条逐件校验 0 失败。
-- **内核**：Linux 6.18.39 #82。打版脚本按已知 MD5 核对 `bzImage` 与同树 `softdog.ko`；
-  #82 的字节级可复现构建待补。开发构建使用 `kernel/configs/development.config`。
+- **内核**：Linux 6.18.66（B6，27 stable / 15,017 提交）。打版脚本按已知 MD5 核对
+  `bzImage` 与同树 `softdog.ko`（当前守卫值见 `packaging/factory/refresh.py` 与
+  `packaging/iso/build.sh`）。开发构建使用 `kernel/configs/development.config`。
 
 ## 最终目录树
 
@@ -49,7 +54,7 @@ AIKernel 把 Linux 内核当作被管理对象：AI 通过统一能力总线、�
 | `docs/` | 架构、台账、计划与归档索引。 |
 
 `kernel/apply-overlays.sh` 从 [overlay 清单](kernel/overlays/MANIFEST.sha256) 逐项复制与校验，
-再把框架与内核 Agent 接入干净 Linux 6.18.39 树。顶层 `MANIFEST.sha256` 由 `git ls-files`
+再把框架与内核 Agent 接入干净 Linux 6.18.66 树。顶层 `MANIFEST.sha256` 由 `git ls-files`
 对全部普通文件逐件生成，`sha256sum -c` 零失败；`SOURCE-MANIFEST.json` 已退役，
 版本、发布说明与这套顶层清单是权威口径。
 
@@ -91,7 +96,7 @@ make test     # run_all + 六套记忆门禁 + 能力审计，统一汇总
 
 ## 许可证与来源
 
-- 基础内核：[Linux 6.18.39](https://www.kernel.org/)，GPL-2.0。
+- 基础内核：[Linux 6.18.66](https://www.kernel.org/)，GPL-2.0。
 - `kernel/`、`user/`、`factory/`、`packaging/` 和 `tests/` 为项目原创代码，
   延续 GPL-2.0，文件头保留 SPDX 标识。
 - 第三方 `third_party/mbedtls` 保留上游许可证与目录结构。
@@ -106,4 +111,5 @@ VM 备份、ISO、证据目录与 trace 都不入库。安全模型与红线见 
 alpha.10 及更早的发布记录、门禁证据与缺陷账本保存在宿主工作区（不随源码仓库提交）。
 本仓库自 alpha.11.0 起作为源码基线；alpha.11.0 / 12.0 / 13.0 三个 tag 已随一次历史清洗
 重新指向（见 SECURITY.md 的凭据处理说明）。alpha.17.4 → 17.5 → 17.6 → 17.7 → 17.8 → 17.8.1
-为 2026-11 的早期出厂标签链；17.13.2 是当前交付基线。各版制品按相应发布记录及校验值核对。
+为 2026-11 的早期出厂标签链；17.13.2 是上一交付基线；当前源码基线 17.14.0（B6），
+其正式制品随 B7 双 ISO 出齐。各版制品按相应发布记录及校验值核对。
