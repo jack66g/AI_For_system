@@ -67,6 +67,8 @@ B7-1（17.15.0）起：Web 运行件不再从出厂种子复制，而由 `build/
 
 B7-2（17.15.0）起：`usr/local/bin/fbterm` 是本目录的底座包装器（两版都随 refresh 安装）。`aik-console` 的门阶段带 `AIK_CONSOLE_GATE_ONLY=1`，包装器在 `/usr/local/libexec/aikernel/aik-greeter` 可执行时转给图形登录卡；该 greeter 只驱动同一 occ gate-only，会话阶段（无 gate 标记）仍 `exec /usr/bin/fbterm`。greeter 只在 `aik-desktop-web` 组件包里，console 版没有；卸载 Web 组件即回文字门。`packaging/iso/build.sh` 对两版都断言包装器在位，桌面版另断言 greeter 可执行，console 版由 TAR_DENY 拒绝 greeter。
 
+B7-3（17.15.0）起：会话阶段（无 `AIK_CONSOLE_GATE_ONLY`）的包装器先播 ≤0.6s ASCII 动画，首次会话再打印 `etc/aikernel/first-boot-guide.txt` 一屏（任意键跳过，最多 1.2s），清屏后 `exec /usr/bin/fbterm`；门分支与串口席位不变。指南由 `build/gen_first_boot_guide.py` 从 `docs/architecture/ai-runtime/occ-capability-baseline.md` 的 26 件运行时口径生成（不用 tools.json 的 237 件注册表），漂移由 `tests/packaging/test_first_boot_guide.py` 拦截。`/root/README.md` 与指南随 refresh 安装，README 的 `@VERSION@` 由 refresh 的版本串循环替换。
+
 ## 秘密与安全
 
 - 本目录不含 `model.toml`、API token、SSH host key 或任何私钥。`aik-token` 在安装/运维时生成。

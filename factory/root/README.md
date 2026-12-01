@@ -1,0 +1,167 @@
+# AIKernel @VERSION@ —— AI 即系统
+
+这是一台 AI 优先的 Linux。默认入口是文字 AI 控制台（OCC TUI）：用自然语言
+管理整机；读文件、跑命令、看服务与日志、查网络与升级状态都由 AI 调用
+26 件运行时工具完成，危险动作走 W2 确认并留审计。
+
+## 两个版本
+
+| 版本 | 内容 |
+|---|---|
+| console | 文字控制台；不带桌面组件，也不带图形登录卡 |
+| desktop | 同一文字控制台，另带图形登录卡和可卸载的桌面组件（native / X11 / Web） |
+
+两版都从同一个 AI 控制台启动。桌面组件只影响 VGA 登录卡和图形席位；串口
+始终是文字入口。系统默认模式在 `/etc/aikernel/console.d/default-mode.conf`
+（desktop 版为 `desktop`，console 版不带这个文件）；桌面组件全部卸载后会
+回到 `console`。
+
+## 首次启动
+
+1. 开机进入登录门：VGA tty1–3 或串口 ttyS0。
+2. 首次使用按提示设置 **admin 密码（≥6 位）**。admin 是日常控制台账号，
+   在 `wheel` 组，可用 `sudo` 与 `aikctl`。
+3. 登录后直接进入 OCC TUI。root 是独立特权目标，只有 gate 文件里存在
+   root 条目时才会出现；首次安装不预置 root 密码。
+4. 凭据文件 `/etc/aikernel/console-gate`（0640 root:aik-gate）由登录门
+   自己维护；`console-gate.last*` 只记录各席位上次登录的用户名。
+
+## 控制台入口
+
+- **VGA**：tty1–3 由 `aik-console` 接管，登录门通过后进入 OCC TUI。
+- **串口**：ttyS0 自动登录后同样进入 `aik-console`；桌面组件卸载或图形
+  链路故障时，串口始终提供文字入口。
+- **SSH**：`/dev/pts/*` 不接管，登录后是 bash 运维通道。sshd 出厂已硬化
+  （仅密钥，`prohibit-password`）。
+
+## OCC TUI 常用命令
+
+| 命令 | 作用 |
+|---|---|
+| `/help` | 命令列表与补全 |
+| `/tools` | 当前注册的运行时工具 |
+| `/models` | 选择本地 ollama 或云端 OpenAI 兼容模型 |
+| `/status` | 会话、模型、内核与控制面状态 |
+| `/sessions` | 列出/恢复会话 |
+| `/new`、`/clear`、`/delete`、`/rename` | 会话管理 |
+| `/compact`、`/autocompact [on\|off]` | 手动/自动上下文压缩 |
+| `/memory [status\|write on\|write off]` | 长期记忆检索与写回开关 |
+| `/plan`、`/unplan` | 只读调研门（会话级） |
+| `/undo`、`/redo` | 会话内撤销/重做 |
+| `/tasks` | 后台任务面板 |
+| `/sandbox`、`/trace`、`/lease` | 沙箱、链路追踪与租约状态 |
+| `/config [get <key>]` | 只读配置概览（密钥只显示是否配置） |
+| `/su`、`/su 0` | 身份提升/落下（可信输入面） |
+| `/exit` | 注销 |
+
+`/shell` 已退役；系统命令由 AI 通过沙箱工具执行，交互输入里没有 shell
+逃逸面。
+
+## 26 件运行时工具
+
+读面（免确认）：`read` `glob` `grep` `service_status` `log_query`
+`process_list` `disk_usage` `pkg_status` `session_list` `boot_status`
+`firewall_status` `time_status` `cgroup_status` `upgrade_status`
+`conntrack_list` `file_hash` `policy_status` `audit_status` `recall`
+
+写/执行面：`bash`（沙箱）`write` `edit` `rm` `mv` `mkdir`
+`config_write_network`（固定写 systemd-network 文件，恒 W2）
+
+写域＝工作目录 ∪ `/tmp` ∪ `/var/ai` ∪ `$HOME`，`~/.occ` 恒拒；`bash` 在
+独立沙箱视图里执行，与宿主只共享工作目录。
+
+## 授权档与 W2
+
+`/etc/aikernel/policy.conf` 的出厂档位：
+
+| 身份 | 档位 | 说明 |
+|---|---|---|
+| root | privileged | 控制台 root 路径 |
+| wheel | confirmed | 日常管理员（admin 在 wheel） |
+| default | restricted | 普通用户 |
+
+W2 动作（`nft`/`kill`/`mount`/`dd`/`reboot`、越界写、网络配置等）只在
+root 控制台弹交互确认；admin/普通用户与无头 API 一律拒绝。审计记录可从
+`/proc/ai/audit` 与 `aikctl audit` 查看。
+
+## 模型
+
+- `/models` 选择通道：本地 ollama（`127.0.0.1:11434`，出厂不预装模型）
+  或云端 OpenAI 兼容服务（`base_url`、`api_key`、`model` 三参数）。
+- 模型配置在 `~/.aikernel/model.toml`（0600），按用户隔离。
+- SME 长期记忆由 `aikernel-memory.service` 提供（`127.0.0.1:8000`）；
+  上下文压缩服务在 `127.0.0.1:8762`。
+
+## 程序化入口（HTTP API）
+
+`aikernel-api.service` 开机自启，默认只绑 `127.0.0.1:8761`：
+
+    TOKEN=$(cat /etc/aikernel/api-token)
+    curl -H "Authorization: Bearer $TOKEN" \
+         -d '{"question":"系统健康吗"}' http://127.0.0.1:8761/ask
+    curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8761/health
+
+token 在安装时随机生成（0600）。无 token 或错 token 一律 401；API 走
+`occ -p`，不带 `--allow-w2`，因此没有交互确认面。需要远程访问时用 SSH
+隧道，不要直接把端口暴露到外网。
+
+## 服务与端口（只绑回环）
+
+| 服务 | 端口 | 说明 |
+|---|---|---|
+| aikernel-api | 8761 | POST /ask、GET /health（Bearer） |
+| autocondense | 8762 | 上下文压缩 REST |
+| aikernel-memory（SME） | 8000 | 记忆检索 |
+| ollama | 11434 | 本地模型引擎 |
+| desktopd（仅 desktop 版席位） | 8091 | Web 桌面，按登录 UID 启动 |
+
+## 桌面组件（仅 desktop 版）
+
+desktop 版在 VGA 登录门使用图形登录卡（`aik-greeter`，仍在同一条
+`occ --console-gate-only` 认证链上），并在登录后按默认模式拉起 Web 桌面
+席位。三个可选组件：
+
+- `aik-desktop`：native 图形客户端运行件
+- `aik-desktop-x11`：X11 兼容客户端
+- `aik-desktop-x11-runtime`：Xvfb 与 X11 运行时（含 `/etc/aikernel/X11-RUNTIME.json`）
+- `aik-desktop-web`：Web 桌面运行件与图形登录卡
+
+查看状态与卸载：
+
+    aik-upgrade status components
+    aik-upgrade uninstall component aik-desktop-web
+
+完整移除顺序为 native → x11 → x11-runtime → web。卸载 Web 组件会删掉
+图形登录卡，保留底座 `fbterm` 包装器，登录门自动回文字；全部卸载后系统
+默认模式回到 `console`。重装先恢复 x11-runtime，再按 native/x11/web
+安装对应组件包（`aik-upgrade install userland --component <id> <包> <sha256>`）。
+用户会话、`~/.occ`、模型配置、SME 数据与审计不随组件卸载删除。
+
+## 日志与审计
+
+    journalctl -b                     # 本次启动
+    journalctl -u aikernel-api -b     # 单个服务
+    journalctl -p err -b              # 只看错误
+    tail -f /var/log/aik-console/admin.log   # 控制台会话
+    cat /proc/ai/audit                # 审计链头
+
+`/root/aik-console.log` 记录登录门的 gate-start/gate-exit；`/root/aik-console.err`
+记录门阶段的 stderr。
+
+## 升级与恢复
+
+- 大版本升级走 `aik-upgrade` 的 A/B 槽与金丝雀确认，不自动重启。
+- `unattended-upgrades` 出厂显式禁用；需要安全补丁时手动
+  `apt update && apt upgrade` 或走 AI 控制台。
+- 桌面组件损坏/卸载后，文字控制台和串口入口不受影响；图形登录卡初始化
+  失败时门会自动回文字 `fbterm`。
+
+## 安全基线
+
+- 登录门凭据 `console-gate` 0640 root:aik-gate；密码哈希 `$6$`。
+- 写面越界、危险命令与网络配置走 W2；审计链只读入口 `/proc/ai/audit`。
+- API token 0600；API 默认只绑回环；SSH 仅密钥。
+- 防火墙入站默认拒绝，仅回环、已建立连接、ICMP 与 SSH(22)；出站不限。
+
+更多架构与验收材料见仓库 `docs/architecture/`；首次启动的一屏速查在
+`/etc/aikernel/first-boot-guide.txt`。

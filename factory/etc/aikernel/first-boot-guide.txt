@@ -1,0 +1,24 @@
++------------------------------------------------------------------------------+
+| AIKernel - first boot guide                                                  |
++------------------------------------------------------------------------------+
+VGA tty1-3 and serial ttyS0 both run the AI console (aik-console).
+First boot: set the admin password (6+ chars); root is separate.
+
+Inside occ:
+  /help      command list and completions    /tools     runtime tools
+  /models    local ollama or cloud model     /status    session/kernel state
+  /sessions  list and resume sessions        /exit      log out
+
+Authorization tiers (policy.conf):
+  root=privileged   wheel=confirmed   default=restricted
+W2 actions need interactive confirmation; the headless API refuses them.
+
+Runtime tools (26):
+  read glob grep bash write edit rm mv mkdir config_write_network
+  service_status log_query process_list disk_usage pkg_status session_list
+  boot_status firewall_status time_status cgroup_status upgrade_status
+  conntrack_list file_hash policy_status audit_status recall
+
+API: POST http://127.0.0.1:8761/ask (Bearer: /etc/aikernel/api-token)
+Desktop edition: graphical login card and optional Web desktop; remove
+the components to fall back to this text gate. Details: /root/README.md

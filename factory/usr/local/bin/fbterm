@@ -8,9 +8,38 @@
 # console edition keep exec'ing the real fbterm.  If the greeter was
 # uninstalled with the Web desktop component, the gate falls back to the
 # text fbterm automatically.
+#
+# B7-3: the session phase shows a <=0.6s splash and, once (marker-gated),
+# the generated first-boot guide, then clears the screen and execs the
+# real fbterm.  The gate branch is untouched, so the text gate and the
+# serial seat see no splash.  Output is bounded and skippable: a missing
+# guide/marker or a non-interactive stdin never blocks the seat.
 GREETER=/usr/local/libexec/aikernel/aik-greeter
+GUIDE=/etc/aikernel/first-boot-guide.txt
+GUIDE_MARKER=/var/lib/aikernel/first-boot-guide.seen
 
-if [ "${AIK_CONSOLE_GATE_ONLY:-}" = 1 ] && [ -x "$GREETER" ]; then
-    exec "$GREETER" "$@"
+if [ "${AIK_CONSOLE_GATE_ONLY:-}" = 1 ]; then
+    if [ -x "$GREETER" ]; then
+        exec "$GREETER" "$@"
+    fi
+    exec /usr/bin/fbterm "$@"
 fi
+
+if [ -t 0 ] && [ -t 1 ]; then
+    printf '\033[2J\033[H'
+    for frame in '|' '/' '-' '\'; do
+        printf '\r%s AIKernel' "$frame"
+        sleep 0.1
+    done
+    printf '\r\033[K'
+    printf '\033[2J\033[H'
+    if [ ! -e "$GUIDE_MARKER" ] && [ -r "$GUIDE" ]; then
+        cat "$GUIDE"
+        # 1.2s skip window; a single key ends it without waiting for Enter.
+        /bin/bash -c 'IFS= read -r -n 1 -s -t 1.2 _' 2>/dev/null || true
+        : > "$GUIDE_MARKER" 2>/dev/null || true
+        printf '\033[2J\033[H'
+    fi
+fi
+
 exec /usr/bin/fbterm "$@"

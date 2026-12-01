@@ -157,6 +157,11 @@ install_file("/etc/aikernel/aistreamd.conf",
 install_file("/etc/aikernel/policy.conf",
              F + "/etc/aikernel/policy.conf", 0o644)
 
+# 1b-2) B7-3：首启一屏指南与 /root/README（仓内单源；版本串由 §10 统一替换）
+install_file("/root/README.md", F + "/root/README.md", 0o644)
+install_file("/etc/aikernel/first-boot-guide.txt",
+             F + "/etc/aikernel/first-boot-guide.txt", 0o644)
+
 # 1c) P-60 预建三目录（B 棒 build-rootfs 注记落位）
 ensure_dir("/etc/aikernel/models.d", 0o755)
 ensure_dir("/var/log/aik-console", 0o750)

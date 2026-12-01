@@ -38,6 +38,8 @@ packaging:
 	bash "$(ROOT)/tests/packaging/test_factory_wants.sh"
 	python3 "$(ROOT)/tests/packaging/test_compare_rootfs.py"
 	python3 "$(ROOT)/tests/packaging/test_desktop_extra_component.py"
+	python3 "$(ROOT)/tests/packaging/test_first_boot_guide.py"
+	bash "$(ROOT)/tests/packaging/test_fbterm_splash.sh"
 
 # B5-3：netlink 人类写面（固定面/审计/非 tty/EACCES）+ 既有 batch 编码。
 # 新套件直接链 cmd_netlink.c 的 NL_CTRL_PARSE_ONLY 纯函数面，无需 AI 内核。
