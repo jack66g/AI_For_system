@@ -32,15 +32,452 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <pwd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "ai_shell.h"
 #include "ai_commands.h"
 #include "ai_lang.h"
 #include "netlink/ai_netlink_client.h"
+
+/*
+ * ---- B5-3：固定面与发送前审计（纯函数；NL_CTRL_PARSE_ONLY 供单测直链） --
+ *
+ * 固定面：act/act2 的 domain、param 与 act2batch 的每个 tuple 必须在发送前
+ * 命中 /proc/ai/control 的已知项；读不到该文件 = 拒绝（fail-closed，不猜）。
+ * 解析器是纯函数（输入 control 文本，输出名字/域集合），fixture 单测覆盖。
+ *
+ * 审计：五个写子命令在决策/下发处写一行到 $HOME/.aikernel/audit.log
+ * （0600），字段与 policy 审计同名列：
+ *   uid= user= mode=netlink tool= args= result= lease=- danger=D3+ confirm=
+ * 审计写失败只在 stderr 明示“审计不可写”，不阻塞发送。
+ *
+ * 说明：shell 不直接调 ai_policy_audit_ex——该接口的 mode 是枚举档位名
+ * （privileged/confirmed/restricted），无法产出本规格要求的 mode=netlink；
+ * 故在此按同名列格式本地写出（B5-3 汇报已登记该偏离）。
+ */
+#define AI_CONTROL_PROC "/proc/ai/control"
+#define NL_CTRL_MAX_PARAMS 128
+#define NL_CTRL_NAME_MAX 128
+
+struct nl_control_set {
+	size_t n;
+	unsigned int domain[NL_CTRL_MAX_PARAMS];
+	char name[NL_CTRL_MAX_PARAMS][NL_CTRL_NAME_MAX];
+	unsigned long long domain_mask;
+};
+
+#if defined(NL_CTRL_PARSE_ONLY)
+#define NL_TEST_API
+/* 单测辅助：不透明集合对象的创建/释放（生产路径由 load 内部 calloc）。 */
+struct nl_control_set *nl_control_new(void)
+{
+	return calloc(1, sizeof(struct nl_control_set));
+}
+
+void nl_control_free(struct nl_control_set *set)
+{
+	free(set);
+}
+#else
+#define NL_TEST_API static
+#endif
+
+static int nl_ctrl_isspace(char c)
+{
+	return c == ' ' || c == '\t' || c == '\v' || c == '\f' || c == '\r';
+}
+
+/*
+ * nl_control_parse_line - 解析一行 "<name> domain=<d> [real] min=.. max=..
+ * current=.. default=.."（与 API 侧 api_parse_control_line 同文法）。
+ * 返回 0=合法（name/domain 出参），-1=跳过。
+ */
+static int nl_control_parse_line(const char *line, char *name, size_t cap,
+				 unsigned int *domain)
+{
+	static const char *const labels[4] = {
+		"min=", "max=", "current=", "default="
+	};
+	const char *p = line;
+	const char *start;
+	char *end;
+	size_t nlen;
+	unsigned long long d;
+	long long vals[4];
+	int i;
+
+	while (*p && nl_ctrl_isspace(*p))
+		p++;
+	if (!*p)
+		return -1;
+	start = p;
+	while (*p && !nl_ctrl_isspace(*p))
+		p++;
+	nlen = (size_t)(p - start);
+	if (nlen == 0 || nlen >= cap)
+		return -1;
+	if (!nl_ctrl_isspace(*p))
+		return -1;
+	while (nl_ctrl_isspace(*p))
+		p++;
+	if (strncmp(p, "domain=", 7) != 0)
+		return -1;
+	p += 7;
+	if (*p < '0' || *p > '9')
+		return -1;
+	errno = 0;
+	d = strtoul(p, &end, 10);
+	if (errno != 0 || end == p || d > 63)
+		return -1;
+	p = end;
+	if (!nl_ctrl_isspace(*p))
+		return -1;
+	while (nl_ctrl_isspace(*p))
+		p++;
+	if (strncmp(p, "[real]", 6) != 0)
+		return -1;
+	p += 6;
+	for (i = 0; i < 4; i++) {
+		size_t llen = strlen(labels[i]);
+
+		if (!nl_ctrl_isspace(*p))
+			return -1;
+		while (nl_ctrl_isspace(*p))
+			p++;
+		if (strncmp(p, labels[i], llen) != 0)
+			return -1;
+		p += llen;
+		if (!(*p == '-' || (*p >= '0' && *p <= '9')))
+			return -1;
+		errno = 0;
+		vals[i] = strtoll(p, &end, 10);
+		if (errno != 0 || end == p)
+			return -1;
+		p = end;
+	}
+	(void)vals;	/* 固定面只需要 name/domain；min/max/current/default 只做文法校验 */
+	while (nl_ctrl_isspace(*p))
+		p++;
+	if (*p != '\0')
+		return -1;
+
+	memcpy(name, start, nlen);
+	name[nlen] = '\0';
+	*domain = (unsigned int)d;
+	return 0;
+}
+
+/*
+ * nl_control_parse - 纯函数：解析 /proc/ai/control 全文。
+ * 返回 0=至少一条合法项；-1=文本为空/全部不合法（调用方必须 fail-closed）。
+ */
+NL_TEST_API int nl_control_parse(const char *text, struct nl_control_set *set)
+{
+	const char *p = text;
+
+	memset(set, 0, sizeof(*set));
+	if (!text || !*text)
+		return -1;
+	while (*p) {
+		char line[512];
+		const char *nl = strchr(p, '\n');
+		size_t len = nl ? (size_t)(nl - p) : strlen(p);
+		size_t i;
+		char name[NL_CTRL_NAME_MAX];
+		unsigned int dom;
+		int dup = 0;
+
+		if (len >= sizeof(line))
+			len = sizeof(line) - 1;
+		memcpy(line, p, len);
+		line[len] = '\0';
+		if (len > 0 && line[len - 1] == '\r')
+			line[len - 1] = '\0';
+
+		if (nl_control_parse_line(line, name, sizeof(name), &dom) == 0) {
+			for (i = 0; i < set->n; i++) {
+				if (strcmp(set->name[i], name) == 0) {
+					dup = 1;
+					break;
+				}
+			}
+			if (!dup && set->n < NL_CTRL_MAX_PARAMS) {
+				snprintf(set->name[set->n],
+					 sizeof(set->name[set->n]), "%s", name);
+				set->domain[set->n] = dom;
+				set->domain_mask |= 1ULL << dom;
+				set->n++;
+			}
+		}
+		if (!nl)
+			break;
+		p = nl + 1;
+	}
+	return set->n ? 0 : -1;
+}
+
+NL_TEST_API int nl_control_has_domain(const struct nl_control_set *set,
+				      unsigned int domain)
+{
+	if (!set || domain > 63)
+		return 0;
+	return (set->domain_mask & (1ULL << domain)) != 0;
+}
+
+NL_TEST_API int nl_control_has_name(const struct nl_control_set *set,
+				    const char *name)
+{
+	size_t i;
+
+	if (!set || !name || !*name)
+		return 0;
+	for (i = 0; i < set->n; i++) {
+		if (strcmp(set->name[i], name) == 0)
+			return 1;
+	}
+	return 0;
+}
+
+/* 定向参数：名字命中且其 control 域与请求 domain 一致（act2 固定面）。 */
+NL_TEST_API int nl_control_has_param(const struct nl_control_set *set,
+				     unsigned int domain, const char *name)
+{
+	size_t i;
+
+	if (!set || !name || !*name)
+		return 0;
+	for (i = 0; i < set->n; i++) {
+		if (set->domain[i] == domain &&
+		    strcmp(set->name[i], name) == 0)
+			return 1;
+	}
+	return 0;
+}
+
+/* 审计参数值清洗：只保留 [A-Za-z0-9._:-+]，其余替换 '_'（防换行/分号注入）。 */
+static void nl_audit_sanitize(const char *in, char *out, size_t cap)
+{
+	size_t i = 0;
+
+	if (!cap)
+		return;
+	if (!in)
+		in = "-";
+	for (; *in && i + 1 < cap; in++) {
+		unsigned char c = (unsigned char)*in;
+
+		if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') ||
+		    (c >= 'A' && c <= 'Z') || c == '.' || c == '_' ||
+		    c == '-' || c == ':' || c == '+')
+			out[i++] = (char)c;
+		else
+			out[i++] = '_';
+	}
+	out[i] = '\0';
+}
+
+/* args=op=<sub>;domain=<d>;param=<p>;n=<count>（domain<0 记 "-"）。 */
+NL_TEST_API void nl_audit_build_args(char *buf, size_t cap, const char *op,
+				     int domain, const char *param,
+				     size_t n)
+{
+	char pbuf[64];
+
+	nl_audit_sanitize(param, pbuf, sizeof(pbuf));
+	if (domain >= 0)
+		snprintf(buf, cap, "op=%s;domain=%d;param=%s;n=%zu",
+			 op ? op : "-", domain, pbuf, n);
+	else
+		snprintf(buf, cap, "op=%s;domain=-;param=%s;n=%zu",
+			 op ? op : "-", pbuf, n);
+}
+
+NL_TEST_API int nl_audit_format(char *buf, size_t cap, const char *ts,
+				unsigned int uid, const char *user,
+				const char *tool, const char *args,
+				const char *result, const char *confirm)
+{
+	return snprintf(buf, cap,
+			"%s uid=%u user=%s mode=netlink tool=%s args=%s"
+			" result=%s lease=- danger=D3+ confirm=%s\n",
+			ts, uid, user, tool, args, result, confirm);
+}
+
+static void nl_audit_user(char *buf, size_t cap, unsigned int uid)
+{
+	struct passwd pwd;
+	struct passwd *res = NULL;
+	char tmp[1024];
+
+	if (getpwuid_r((uid_t)uid, &pwd, tmp, sizeof(tmp), &res) == 0 &&
+	    res && res->pw_name)
+		snprintf(buf, cap, "%s", res->pw_name);
+	else
+		snprintf(buf, cap, "uid:%u", uid);
+}
+
+static const char *nl_audit_home(void)
+{
+	const char *home = getenv("HOME");
+	struct passwd pwd;
+	struct passwd *res = NULL;
+	static char tmp[1024];
+
+	if (home && *home)
+		return home;
+	if (getpwuid_r(getuid(), &pwd, tmp, sizeof(tmp), &res) == 0 &&
+	    res && res->pw_dir)
+		return res->pw_dir;
+	return NULL;
+}
+
+/*
+ * nl_audit_write - 写一行到 $HOME/.aikernel/audit.log（0600）。
+ * 返回 0=成功；-1=失败（stderr 明示“审计不可写”，调用方不得因此阻塞发送）。
+ */
+NL_TEST_API int nl_audit_write(const char *tool, const char *args,
+			       const char *result, const char *confirm)
+{
+	char dir[4096];
+	char path[4200];
+	char ts[40];
+	char user[96];
+	char line[1024];
+	const char *home = nl_audit_home();
+	struct tm tm;
+	time_t t;
+	int fd;
+	int rc = 0;
+	size_t len;
+
+	if (!home || !*home) {
+		fprintf(stderr,
+			"审计不可写：无法确定 HOME，跳过 %s 审计行\n", tool);
+		return -1;
+	}
+	snprintf(dir, sizeof(dir), "%s/.aikernel", home);
+	if (mkdir(dir, 0700) != 0 && errno != EEXIST) {
+		fprintf(stderr, "审计不可写：mkdir %s 失败（%s）\n",
+			dir, strerror(errno));
+		return -1;
+	}
+	snprintf(path, sizeof(path), "%s/audit.log", dir);
+
+	t = time(NULL);
+	gmtime_r(&t, &tm);
+	strftime(ts, sizeof(ts), "%Y-%m-%dT%H:%M:%S+0000", &tm);
+	nl_audit_user(user, sizeof(user), (unsigned int)getuid());
+	nl_audit_format(line, sizeof(line), ts, (unsigned int)getuid(),
+			user, tool, args, result, confirm);
+
+	fd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0600);
+	if (fd < 0) {
+		fprintf(stderr, "审计不可写：open %s 失败（%s）\n",
+			path, strerror(errno));
+		return -1;
+	}
+	(void)flock(fd, LOCK_EX);
+	len = strlen(line);
+	if (write(fd, line, len) != (ssize_t)len) {
+		fprintf(stderr, "审计不可写：write %s 失败（%s）\n",
+			path, strerror(errno));
+		rc = -1;
+	}
+	(void)flock(fd, LOCK_UN);
+	close(fd);
+	return rc;
+}
+
+/*
+ * nl_confirm_read - 本地 y/N 确认（B5-3 非 tty fail-closed）。
+ * 返回 1=确认，0=拒绝/EOF，-1=stdin 不是终端（已写 stderr 提示）。
+ */
+NL_TEST_API int nl_confirm_read(char *buf, size_t cap)
+{
+	if (!isatty(STDIN_FILENO)) {
+		fprintf(stderr, "stdin 不是终端，已拒绝（fail-closed）\n");
+		return -1;
+	}
+	if (!buf || cap == 0 || !fgets(buf, (int)cap, stdin))
+		return 0;
+	return (buf[0] == 'y' || buf[0] == 'Y') ? 1 : 0;
+}
+
+/* -EACCES/-EPERM 的权限诚实追加行（B5-3 §5.1）。 */
+NL_TEST_API const char *nl_cap_hint(int kern_err)
+{
+	if (kern_err == EACCES || kern_err == EPERM)
+		return "需要 CAP_SYS_ADMIN（root）；非 root 无法执行，未做任何修改";
+	return NULL;
+}
+
+/*
+ * nl_control_load_from - 从指定路径读固定面集合（生产传 /proc/ai/control；
+ * 单测传 fixture 文件/不存在路径）。
+ * 返回 0=成功（*out 由调用方 free）；-1=读不到/无合法项（调用方必须拒绝）。
+ */
+NL_TEST_API int nl_control_load_from(const char *path,
+				     struct nl_control_set **out)
+{
+	const size_t cap = 65536;
+	char *buf;
+	size_t used = 0;
+	int fd;
+	int rc = -1;
+
+	*out = NULL;
+	fd = open(path, O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		return -1;
+	buf = malloc(cap);
+	if (!buf) {
+		close(fd);
+		return -1;
+	}
+	while (used + 1 < cap) {
+		ssize_t n = read(fd, buf + used, cap - 1 - used);
+
+		if (n < 0) {
+			if (errno == EINTR)
+				continue;
+			goto out;
+		}
+		if (n == 0)
+			break;
+		used += (size_t)n;
+	}
+	buf[used] = '\0';
+	{
+		struct nl_control_set *set = calloc(1, sizeof(*set));
+
+		if (!set)
+			goto out;
+		if (nl_control_parse(buf, set) == 0) {
+			*out = set;
+			rc = 0;
+		} else {
+			free(set);
+		}
+	}
+out:
+	free(buf);
+	close(fd);
+	return rc;
+}
+
+#ifndef NL_CTRL_PARSE_ONLY
+/* 生产入口：固定面唯一真源 /proc/ai/control。 */
+static int nl_control_load(struct nl_control_set **out)
+{
+	return nl_control_load_from(AI_CONTROL_PROC, out);
+}
 
 /* 决策域名称（对齐 AIKernel/core/ai_policy.h enum ai_policy_domain 0~12） */
 static const char *const domain_names[] = {
@@ -162,9 +599,18 @@ static void netlink_print_error(int rc, int kern_err)
         hint = ai_nl_errno_hint(kern_err);
         if (hint)
             printf(tr(TR_NL_HINT), hint);
+        hint = nl_cap_hint(kern_err);
+        if (hint)
+            printf("\n%s\n", hint);
         break;
     case AI_ERR_NETWORK:
         printf(tr(TR_NL_SEND_FAIL), strerror(errno));
+        {
+            const char *cap = nl_cap_hint(errno);
+
+            if (cap)
+                printf("\n%s\n", cap);
+        }
         break;
     case AI_ERR_PARSE:
         printf("%s", tr(TR_NL_PARSE_FAIL));
@@ -178,9 +624,15 @@ static void netlink_print_error(int rc, int kern_err)
 /* socket 初始化失败输出 */
 static void netlink_print_open_fail(int rc)
 {
+    const char *cap;
+
     printf(tr(TR_NL_INIT_FAIL), ai_error_string(rc));
-    if (rc == AI_ERR_NETWORK)
+    if (rc == AI_ERR_NETWORK) {
         printf(tr(TR_NL_HINT), strerror(errno));
+        cap = nl_cap_hint(errno);
+        if (cap)
+            printf("\n%s\n", cap);
+    }
 }
 
 /* raw 记录流十六进制转储（16 字节/行，带偏移与 ASCII 栏） */
@@ -312,6 +764,7 @@ static int netlink_act_cmd(int argc, char **argv)
     int kern_err = 0;
     int rc;
     char confirm[16];
+    char audit_args[256];
 
     if (argc < 2 || argc > 4) {
         netlink_usage();
@@ -358,6 +811,29 @@ static int netlink_act_cmd(int argc, char **argv)
         }
     }
 
+    nl_audit_build_args(audit_args, sizeof(audit_args), "act",
+                        (int)req.domain, "-", 1);
+
+    /* B5-3 固定面：domain 必须命中 /proc/ai/control（读不到=拒绝，不猜） */
+    {
+        struct nl_control_set *ctrl = NULL;
+
+        if (nl_control_load(&ctrl) != 0 || !ctrl ||
+            !nl_control_has_domain(ctrl, req.domain)) {
+            if (!ctrl)
+                printf("%s 不可用（读不到或无合法项）；已拒绝下发"
+                       "（fail-closed）\n", AI_CONTROL_PROC);
+            else
+                printf("未知 domain: %u（未命中 %s）；已拒绝下发"
+                       "（fail-closed）\n", req.domain, AI_CONTROL_PROC);
+            (void)nl_audit_write("netlink-act", audit_args, "DENY",
+                                 "none");
+            free(ctrl);
+            return AI_ERR_INVALID_ARG;
+        }
+        free(ctrl);
+    }
+
     /* ACT 直接影响系统行为且需 CAP_SYS_ADMIN：先确认再下发 */
     printf("%s", tr(TR_NL_ACT_CONFIRM1));
     printf(tr(TR_NL_ACT_CONFIRM2),
@@ -365,21 +841,35 @@ static int netlink_act_cmd(int argc, char **argv)
            req.decision_type, req.confidence, data_bytes);
     printf("%s", tr(TR_NL_ACT_CONFIRM3));
     fflush(stdout);
-    if (!fgets(confirm, sizeof(confirm), stdin) ||
-        (confirm[0] != 'y' && confirm[0] != 'Y')) {
-        printf("%s", tr(TR_NL_CANCELLED));
-        return AI_OK;
+    {
+        int confirmed = nl_confirm_read(confirm, sizeof(confirm));
+
+        if (confirmed < 0) {
+            (void)nl_audit_write("netlink-act", audit_args, "DENY",
+                                 "non-tty");
+            return AI_OK;
+        }
+        if (confirmed == 0) {
+            printf("%s", tr(TR_NL_CANCELLED));
+            (void)nl_audit_write("netlink-act", audit_args, "DENY",
+                                 "local-no");
+            return AI_OK;
+        }
     }
 
     rc = ai_nl_client_open(&cli);
     if (rc != AI_OK) {
         netlink_print_open_fail(rc);
+        (void)nl_audit_write("netlink-act", audit_args, "DENY",
+                             "local-yes");
         return rc;
     }
 
     rc = ai_nl_send_act(&cli, &req, &ack, &kern_err);
     if (rc != AI_OK) {
         netlink_print_error(rc, kern_err);
+        (void)nl_audit_write("netlink-act", audit_args, "DENY",
+                             "local-yes");
     } else {
         printf("\n=== NETLINK_AI ACT ===\n\n");
         printf("Domain:        %u (%s)\n",
@@ -393,6 +883,9 @@ static int netlink_act_cmd(int argc, char **argv)
         if (ack.executed == 0 && ack.ai_err == 0)
             printf("%s", tr(TR_NL_ACK_NO_POLICY));
         printf("\n");
+        (void)nl_audit_write("netlink-act", audit_args,
+                             ack.ai_err == 0 ? "ALLOW" : "DENY",
+                             "local-yes");
     }
 
     ai_nl_client_close(&cli);
@@ -463,6 +956,7 @@ static int netlink_act2_cmd(int argc, char **argv)
     int kern_err = 0;
     int rc, i;
     char confirm[16];
+    char audit_args[256];
 
     if (argc < 2 || argc > 4 + 8) {
         netlink_usage();
@@ -581,6 +1075,33 @@ static int netlink_act2_cmd(int argc, char **argv)
         return AI_ERR_INVALID_ARG;
     }
 
+    nl_audit_build_args(audit_args, sizeof(audit_args), "act2",
+                        (int)req.domain, req.param, 1);
+
+    /* B5-3 固定面：domain + param 必须命中 /proc/ai/control 同一项 */
+    {
+        struct nl_control_set *ctrl = NULL;
+
+        if (nl_control_load(&ctrl) != 0 || !ctrl) {
+            printf("%s 不可用（读不到或无合法项）；已拒绝下发"
+                   "（fail-closed）\n", AI_CONTROL_PROC);
+            (void)nl_audit_write("netlink-act2", audit_args, "DENY",
+                                 "none");
+            free(ctrl);
+            return AI_ERR_INVALID_ARG;
+        }
+        if (!nl_control_has_param(ctrl, req.domain, req.param)) {
+            printf("未知参数: %s domain=%u（未命中 %s）；已拒绝下发"
+                   "（fail-closed）\n", req.param, req.domain,
+                   AI_CONTROL_PROC);
+            (void)nl_audit_write("netlink-act2", audit_args, "DENY",
+                                 "none");
+            free(ctrl);
+            return AI_ERR_INVALID_ARG;
+        }
+        free(ctrl);
+    }
+
     /* 与 act 同闸：直接影响系统行为且需 CAP_SYS_ADMIN，先确认再下发 */
     printf("%s", tr(TR_NL_ACT_CONFIRM1));
     printf(tr(TR_NL_ACT_CONFIRM2),
@@ -588,21 +1109,35 @@ static int netlink_act2_cmd(int argc, char **argv)
            req.decision_type, req.confidence, data_bytes);
     printf("%s", tr(TR_NL_ACT_CONFIRM3));
     fflush(stdout);
-    if (!fgets(confirm, sizeof(confirm), stdin) ||
-        (confirm[0] != 'y' && confirm[0] != 'Y')) {
-        printf("%s", tr(TR_NL_CANCELLED));
-        return AI_OK;
+    {
+        int confirmed = nl_confirm_read(confirm, sizeof(confirm));
+
+        if (confirmed < 0) {
+            (void)nl_audit_write("netlink-act2", audit_args, "DENY",
+                                 "non-tty");
+            return AI_OK;
+        }
+        if (confirmed == 0) {
+            printf("%s", tr(TR_NL_CANCELLED));
+            (void)nl_audit_write("netlink-act2", audit_args, "DENY",
+                                 "local-no");
+            return AI_OK;
+        }
     }
 
     rc = ai_nl_client_open(&cli);
     if (rc != AI_OK) {
         netlink_print_open_fail(rc);
+        (void)nl_audit_write("netlink-act2", audit_args, "DENY",
+                             "local-yes");
         return rc;
     }
 
     rc = ai_nl_send_act2(&cli, &req, &ack, &kern_err);
     if (rc != AI_OK) {
         netlink_print_error(rc, kern_err);
+        (void)nl_audit_write("netlink-act2", audit_args, "DENY",
+                             "local-yes");
     } else {
         printf("\n=== NETLINK_AI ACT2 ===\n\n");
         printf("Domain:        %u (%s)\n",
@@ -623,6 +1158,9 @@ static int netlink_act2_cmd(int argc, char **argv)
         if (ack.executed == 0 && ack.ai_err == 0)
             printf("%s", tr(TR_NL_ACK_NO_POLICY));
         printf("\n");
+        (void)nl_audit_write("netlink-act2", audit_args,
+                             ack.ai_err == 0 ? "ALLOW" : "DENY",
+                             "local-yes");
     }
 
     ai_nl_client_close(&cli);
@@ -645,6 +1183,7 @@ static int netlink_act2batch_cmd(int argc, char **argv)
 	int kern_err = 0;
 	int rc, i;
 	char confirm[16];
+	char audit_args[256];
 
 	memset(&opts, 0, sizeof(opts));
 	opts.agent = AI_AGENT_OCC_CLI;   /* 手工 occ 命令（沿 act2 先例） */
@@ -772,6 +1311,36 @@ static int netlink_act2batch_cmd(int argc, char **argv)
 		return AI_ERR_INVALID_ARG;
 	}
 
+	nl_audit_build_args(audit_args, sizeof(audit_args), "act2batch",
+			    -1, "-", nops);
+
+	/* B5-3 固定面：每个 tuple 的 param 必须命中 /proc/ai/control */
+	{
+		struct nl_control_set *ctrl = NULL;
+
+		if (nl_control_load(&ctrl) != 0 || !ctrl) {
+			printf("%s 不可用（读不到或无合法项）；已拒绝下发"
+			       "（fail-closed）\n", AI_CONTROL_PROC);
+			(void)nl_audit_write("netlink-act2batch", audit_args,
+					     "DENY", "none");
+			free(ctrl);
+			return AI_ERR_INVALID_ARG;
+		}
+		for (i = 0; (size_t)i < nops; i++) {
+			if (!nl_control_has_name(ctrl, ops[i].param)) {
+				printf("未知参数: %s（未命中 %s）；已拒绝"
+				       "下发（fail-closed）\n",
+				       ops[i].param, AI_CONTROL_PROC);
+				(void)nl_audit_write("netlink-act2batch",
+						     audit_args, "DENY",
+						     "none");
+				free(ctrl);
+				return AI_ERR_INVALID_ARG;
+			}
+		}
+		free(ctrl);
+	}
+
 	/* 与 act 同闸：直接影响系统行为且需 CAP_SYS_ADMIN，先确认再下发 */
 	printf("%s", tr(TR_NL_ACT_CONFIRM1));
 	printf("  批量事务 ops=%zu  rollback_ms=%u\n", nops,
@@ -786,21 +1355,35 @@ static int netlink_act2batch_cmd(int argc, char **argv)
 	}
 	printf("%s", tr(TR_NL_ACT_CONFIRM3));
 	fflush(stdout);
-	if (!fgets(confirm, sizeof(confirm), stdin) ||
-	    (confirm[0] != 'y' && confirm[0] != 'Y')) {
-		printf("%s", tr(TR_NL_CANCELLED));
-		return AI_OK;
+	{
+		int confirmed = nl_confirm_read(confirm, sizeof(confirm));
+
+		if (confirmed < 0) {
+			(void)nl_audit_write("netlink-act2batch", audit_args,
+					     "DENY", "non-tty");
+			return AI_OK;
+		}
+		if (confirmed == 0) {
+			printf("%s", tr(TR_NL_CANCELLED));
+			(void)nl_audit_write("netlink-act2batch", audit_args,
+					     "DENY", "local-no");
+			return AI_OK;
+		}
 	}
 
 	rc = ai_nl_client_open(&cli);
 	if (rc != AI_OK) {
 		netlink_print_open_fail(rc);
+		(void)nl_audit_write("netlink-act2batch", audit_args, "DENY",
+				     "local-yes");
 		return rc;
 	}
 
 	rc = ai_nl_send_act_batch(&cli, ops, nops, &opts, &ack, &kern_err);
 	if (rc != AI_OK) {
 		netlink_print_error(rc, kern_err);
+		(void)nl_audit_write("netlink-act2batch", audit_args, "DENY",
+				     "local-yes");
 	} else if (ack.ai_err == -EAGAIN && ack.token != 0) {
 		printf("\n=== NETLINK_AI ACT_BATCH（blast radius 拒） ===\n\n");
 		printf("Blast radius:  %u（超阈）\n", ack.blast_radius);
@@ -809,6 +1392,8 @@ static int netlink_act2batch_cmd(int argc, char **argv)
 		printf("提示: 确认影响面后重试——HTTP POST /act ops 请求带 "
 		       "\"confirm_token\": %llu 放行\n",
 		       (unsigned long long)ack.token);
+		(void)nl_audit_write("netlink-act2batch", audit_args, "DENY",
+				     "local-yes");
 		rc = AI_ERR_API;
 	} else {
 		printf("\n=== NETLINK_AI ACT_BATCH ===\n\n");
@@ -830,6 +1415,9 @@ static int netlink_act2batch_cmd(int argc, char **argv)
 		if (ack.executed == 0 && ack.ai_err == 0)
 			printf("%s", tr(TR_NL_ACK_NO_POLICY));
 		printf("\n");
+		(void)nl_audit_write("netlink-act2batch", audit_args,
+				     ack.ai_err == 0 ? "ALLOW" : "DENY",
+				     "local-yes");
 	}
 
 	ai_nl_client_close(&cli);
@@ -848,6 +1436,7 @@ static int netlink_confirm_cmd(int argc, char **argv)
 	char idbuf[32];
 	unsigned long long id;
 	char *end;
+	char audit_args[256];
 	int fd;
 	ssize_t w;
 	int n;
@@ -856,6 +1445,8 @@ static int netlink_confirm_cmd(int argc, char **argv)
 		netlink_usage();
 		return AI_ERR_INVALID_ARG;
 	}
+	nl_audit_build_args(audit_args, sizeof(audit_args), "confirm", -1,
+			    "-", 1);
 	errno = 0;
 	id = strtoull(argv[0], &end, 0);
 	if (errno != 0 || end == argv[0] || *end != '\0') {
@@ -868,26 +1459,39 @@ static int netlink_confirm_cmd(int argc, char **argv)
 		return AI_ERR_INVALID_ARG;
 	fd = open(AI_POLICY_CONFIRM_SYSFS, O_WRONLY | O_CLOEXEC);
 	if (fd < 0) {
+		const char *cap = nl_cap_hint(errno);
+
 		if (errno == ENOENT)
 			printf("confirm 节点不存在（/sys/kernel/ai/policy/"
 			       "confirm）——未加载 K2 内核或节点未注册\n");
 		else
 			printf("open %s: %s（需 root/CAP_SYS_ADMIN）\n",
 			       AI_POLICY_CONFIRM_SYSFS, strerror(errno));
+		if (cap)
+			printf("\n%s\n", cap);
+		(void)nl_audit_write("netlink-confirm", audit_args, "DENY",
+				     "none");
 		return AI_ERR_API;
 	}
 	w = write(fd, idbuf, (size_t)n);
 	if (w != n) {
+		const char *cap = nl_cap_hint(errno);
+
 		if (errno == ENOENT)
 			printf("决策 %llu 已回滚（confirm 窗口已过）\n", id);
 		else
 			printf("write %s: %s\n", AI_POLICY_CONFIRM_SYSFS,
 			       strerror(errno));
+		if (cap)
+			printf("\n%s\n", cap);
 		close(fd);
+		(void)nl_audit_write("netlink-confirm", audit_args, "DENY",
+				     "none");
 		return AI_ERR_API;
 	}
 	close(fd);
 	printf("OK: 决策 %llu 已确认（pending 自动回滚已取消）\n", id);
+	(void)nl_audit_write("netlink-confirm", audit_args, "ALLOW", "none");
 	return AI_OK;
 }
 
@@ -899,16 +1503,21 @@ static int netlink_reg_cmd(void)
     __u32 count = 0;
     int kern_err = 0;
     int rc;
+    char audit_args[256];
+
+    nl_audit_build_args(audit_args, sizeof(audit_args), "reg", -1, "-", 0);
 
     rc = ai_nl_client_open(&cli);
     if (rc != AI_OK) {
         netlink_print_open_fail(rc);
+        (void)nl_audit_write("netlink-reg", audit_args, "DENY", "none");
         return rc;
     }
 
     rc = ai_nl_send_reg(&cli, 0, &ai_err, &count, &kern_err);
     if (rc != AI_OK) {
         netlink_print_error(rc, kern_err);
+        (void)nl_audit_write("netlink-reg", audit_args, "DENY", "none");
     } else {
         printf("\n=== NETLINK_AI REG ===\n\n");
         printf(tr(TR_NL_REG_PORTID), cli.portid);
@@ -916,6 +1525,8 @@ static int netlink_reg_cmd(void)
         printf(tr(TR_NL_REG_COUNT), count);
         printf("%s", tr(TR_NL_REG_IDEMPOTENT));
         printf("\n");
+        (void)nl_audit_write("netlink-reg", audit_args,
+                             ai_err == 0 ? "ALLOW" : "DENY", "none");
     }
 
     ai_nl_client_close(&cli);
@@ -954,3 +1565,4 @@ int cmd_netlink(void *shell_ptr, int argc, char **argv)
     netlink_usage();
     return AI_ERR_INVALID_ARG;
 }
+#endif /* !NL_CTRL_PARSE_ONLY */

@@ -4,6 +4,11 @@ Documentation=man:aikernel-api(8)
 After=ollama.service aikernel-memory.service
 Wants=ollama.service aikernel-memory.service
 
+# B5-3：/act 出厂默认关（服务进程无 AIK_API_ALLOW_WRITE=1 时返回
+# 403 write_disabled）。本 unit 刻意不设该变量；人工开启写面须另写
+# drop-in（如 /etc/systemd/system/aikernel-api.service.d/allow-write.conf，
+# 内含 Environment=AIK_API_ALLOW_WRITE=1），不要改本 unit。
+
 [Service]
 Type=simple
 Environment=HOME=/root

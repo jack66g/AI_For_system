@@ -12,6 +12,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <pwd.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -578,28 +579,47 @@ int api_is_task_param(const char *name)
 }
 
 /* ---------------- 审计 ---------------- */
+/*
+ * B5-3：审计头改为真实 uid/user（此前硬编码 user=root）。
+ * user 用 getpwuid_r(getuid()) 解析；失败写 uid:<n>。args 由调用方给
+ * JSON（/act 记 sub/param/domain/n/confirm=self|none），绝不含 token。
+ * 保持既有行为：审计写失败只丢弃本行，不改变端点响应（见 B5-3 汇报
+ * 的规格冲突登记）。
+ */
 void api_audit_line(const char *tool, const aik_json *args,
 		    const char *result)
 {
 	time_t t = (time_t)api_time();
 	struct tm tm;
 	char ts[40];
+	char user[96];
 	char *args_json;
 	int fd;
 
 	gmtime_r(&t, &tm);
 	strftime(ts, sizeof(ts), "%Y-%m-%dT%H:%M:%S+0000", &tm);
+	{
+		struct passwd pwd;
+		struct passwd *res = NULL;
+		char upbuf[1024];
+
+		if (getpwuid_r(getuid(), &pwd, upbuf, sizeof(upbuf), &res) == 0 &&
+		    res && res->pw_name)
+			snprintf(user, sizeof(user), "%s", res->pw_name);
+		else
+			snprintf(user, sizeof(user), "uid:%d", (int)getuid());
+	}
 	args_json = args ? dt_json_dump_default(args) : strdup("{}");
 	if (!args_json)
 		args_json = strdup("{}");
 	fd = open(API_AUDIT_LOG, O_WRONLY | O_APPEND | O_CREAT, 0600);
 	if (fd >= 0) {
-		char header[160];
+		char header[256];
 		int n;
 
 		n = snprintf(header, sizeof(header),
-			     "%s uid=%d user=root mode=api tool=%s args=",
-			     ts, (int)getuid(), tool);
+			     "%s uid=%d user=%s mode=api tool=%s args=",
+			     ts, (int)getuid(), user, tool);
 		if (n > 0) {
 			(void)api_write_discard(fd, header, (size_t)n);
 			(void)api_write_discard(fd, args_json,
