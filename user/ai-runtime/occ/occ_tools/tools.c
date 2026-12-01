@@ -4959,6 +4959,8 @@ static void task_audit_spawn(const occ_tool_ctx *ctx, occ_args *a, int rc,
 			reason = "ebusy";
 		else if (rc == OCC_ORCH_EDEPTH)
 			reason = "depth";
+		else if (tid && tid[0])
+			reason = "eargs";	/* 再派路：任务态/参数拒绝 */
 		else if (!fsj || aik_json_typeof(fsj) != AIK_JSON_ARR || !nfs)
 			reason = "nofileset";
 		else

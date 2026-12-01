@@ -114,7 +114,9 @@ struct occ_orch {
 /*
  * B5.3 §4.1：OCC_ORCH_TOOLS 缺省开——未置位/空=true；只认首字符
  * '0'（关）/ '1'（兼容开）；其余取值按缺省 true 并 stderr 提示一次
- * （不阻塞、不改变裁决）。桌面入口靠"不加 .orch + 执行面拒"保持不可用。
+ * （不阻塞、不改变裁决）。桌面 --desktop-chat 无 .orch（执行面拒）；
+ * 注意：dtchat 只剔除继承值，缺省开下桌面工具表仍会出现 task（主会话
+ * 复核项：dtchat 侧显式置 0 才回到"桌面看不到"）。
  */
 int occ_orch_tools_enabled(void)
 {
