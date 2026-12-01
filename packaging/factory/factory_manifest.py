@@ -228,9 +228,12 @@ ENTRIES = [
          postprocess="none", mode="0755", installer="none",
          commit_paths=["user/services/api"],
          rebuild_src="user/services/api/aikerneld-api",
-         note="build product is aikerneld-api; no install step, and the "
-              "11-12 factory piece predates c79638a (K3 agent-id 0 -> 4). "
-              "Kernel #82 freeze (H6): do not swap without a K3 kernel"),
+         note="build product is aikerneld-api. B5-3 (12-01) rebuilt it "
+              "from current source (K3 agent=4 + /act write gate) and "
+              "installed it into the factory seed by hand; still no "
+              "automated install step, so packaging/iso/build.sh asserts "
+              "the tar binary carries AIK_API_ALLOW_WRITE. The shipped "
+              "kernel carries K3 (/proc/ai/agents), so agent=4 is safe"),
     dict(path="/usr/local/sbin/aikd.rebuild-check", kind="skip",
          src=None, recipe="make -C user/sme/service -j1 all",
          postprocess="none", mode="0000", installer="none",

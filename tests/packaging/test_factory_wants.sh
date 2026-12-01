@@ -3,9 +3,11 @@
 #
 # test_factory_wants.sh - B5-3 §5.3 出厂断言（宿主可跑，无 root）：
 #   1) aikernel-api.service unit 在出厂树；
-#   2) multi-user.target.wants/aikernel-api.service 不在（默认不 enable）；
-#   3) unit 不写 AIK_API_ALLOW_WRITE（/act 出厂默认关，开启须 drop-in）；
-#   4) unit 仍声明 WantedBy=multi-user.target（能力不删，只不默认启用）。
+#   2) unit 不写 AIK_API_ALLOW_WRITE（/act 出厂默认关，开启须 drop-in）；
+#   3) unit 声明 WantedBy=multi-user.target（服务随 boot 起，读面不减）；
+#   4) SEED_ROOT 给出时：装进 seed 的 aikernel-api 二进制含写面闸
+#      （B5-3 收口从“不启用”改为“启用但写面默认 403”，因为
+#       boot_acceptance 断言 aikernel-api 必须 active）。
 #
 # 用法：
 #   bash tests/packaging/test_factory_wants.sh
@@ -59,15 +61,18 @@ unit_sets_allow_write() {
 }
 
 check "factory unit exists" test -f "$factory/$unit_rel"
-check "factory wants link absent" test ! -e "$factory/$wants_rel"
 check "factory unit does not set AIK_API_ALLOW_WRITE" \
 	! unit_sets_allow_write
 check "factory unit still WantedBy=multi-user.target" \
 	grep -q "^WantedBy=multi-user.target$" "$factory/$unit_rel"
 
+seed_bin="$seed/usr/local/sbin/aikernel-api"
+bin_has() { grep -a -q -F -e "$1" "$seed_bin"; }
 if [ -n "$seed" ]; then
 	check "seed unit exists" test -f "$seed/$unit_rel"
-	check "seed wants link absent" test ! -e "$seed/$wants_rel"
+	check "seed API binary exists" test -x "$seed_bin"
+	check "seed API binary has write gate" bin_has AIK_API_ALLOW_WRITE
+	check "seed API binary has write_disabled" bin_has write_disabled
 else
 	echo "SKIP  seed checks (SEED_ROOT not set)"
 fi

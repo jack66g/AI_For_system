@@ -233,6 +233,11 @@ tar -xOf "$TAR" ./usr/local/bin/aik-console | \
     echo "aik-console not v12.1 (non-root fb chain via env)"; exit 1; }
 tar -xOf "$TAR" ./usr/local/bin/occ | LC_ALL=C grep -aF -q '登录凭据不可读' || {
     echo "occ lacks gate unreadable-credentials screen"; exit 1; }
+# B5-3：出厂 API 二进制必须含 /act 写面闸（防止 11-13 陈旧件静默上船）
+tar -xOf "$TAR" ./usr/local/sbin/aikernel-api | LC_ALL=C grep -aF -q 'AIK_API_ALLOW_WRITE' || {
+    echo "aikernel-api lacks /act write gate (AIK_API_ALLOW_WRITE)"; exit 1; }
+tar -xOf "$TAR" ./usr/local/sbin/aikernel-api | LC_ALL=C grep -aF -q 'write_disabled' || {
+    echo "aikernel-api lacks write_disabled response"; exit 1; }
 tar -xOf "$TAR" ./usr/local/bin/occ | strings 2>/dev/null | \
     grep -q 'allow-w2' || { echo "occ lacks W2 decision audit"; exit 1; }
 echo "17.11.1 anchors ok"

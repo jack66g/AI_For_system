@@ -22,7 +22,7 @@ CFLAGS := -Wall -Wextra -Werror -std=c11 -O2 -g -I../../../user/shared/include -
 LDLIBS := -lpthread
 
 STORE_LIB := ../../../user/shared/storage/libaikstore.a
-REUSE_SRC := ../desktop/dtcore.c ../desktop/dtjson.c
+REUSE_SRC := ../../desktop/web-demo/dtcore.c ../../desktop/web-demo/dtjson.c
 REUSE_OBJ := dtcore.o dtjson.o
 
 LIB := libaikapi.a
@@ -42,7 +42,7 @@ $(LIB): $(OBJS) $(REUSE_OBJ)
 %.o: %.c
 	$(CC) $(CFLAGS) -c -o $@ $<
 
-$(REUSE_OBJ): %.o: ../desktop/%.c
+$(REUSE_OBJ): %.o: ../../desktop/web-demo/%.c
 	$(CC) $(CFLAGS) -c -o $@ $<
 
 aikerneld-api: $(MAIN_OBJ) $(LIB) $(STORE_LIB)
