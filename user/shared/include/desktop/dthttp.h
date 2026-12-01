@@ -9,6 +9,7 @@
 #define _AIK_DESKTOP_DTHTTP_H
 
 #include <stddef.h>
+#include <sys/socket.h>
 
 #include "store/store_json.h"
 
@@ -20,6 +21,15 @@ struct dt_req {
 	size_t body_len;
 	aik_json *json;      /* _body_json:失败 → NULL(empty obj 语义) */
 	int non_object_body; /* 体解析为非对象(路由层按未捕获异常关连接) */
+	/* B5/W2 浏览器侧鉴权：dthttp.c 从请求头填充，指针指向本次请求的缓冲区，
+	 * 只在 dt_dispatch 期间有效。不用 SO_PEERCRED 做鉴权（TCP 上不可靠）。 */
+	const char *host;
+	const char *origin;
+	const char *cookie;
+	const char *authorization;
+	/* accept() 取到的对端地址（日志/诊断用，不参与鉴权判定） */
+	struct sockaddr_storage peer;
+	socklen_t peer_len;
 };
 
 struct dt_resp {
@@ -28,6 +38,9 @@ struct dt_resp {
 	size_t body_len;
 	char ctype[128];
 	int cache_public;    /* 0 → no-store;1 → public, max-age=300 */
+	/* B5/W2：非空时作为附加响应头写出（302 Location / Set-Cookie） */
+	char set_cookie[256];
+	char location[2048];
 };
 
 /* dt_dispatch 返回 0 → 正常写 resp;返回 -1 → 未捕获异常等价:直接关连接 */

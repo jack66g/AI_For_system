@@ -2,10 +2,10 @@
 #
 # agent/ai/desktop/Makefile - T6b/T6c desktop/server.py C 化
 #
-# 依赖 store 的 JSON DOM(aik_json*/aik_json_dtoa)与 libm/libpthread;
-# T6c 起 call_llm 复用仓库自有 cloud/http http_client(mbedTLS,明文
-# http:// 亦支持)——http_client.c 源码只读引用,对象编入本目录,
-# 不写 cloud/;链接 third_party/mbedtls 静态库(已随仓库构建)。
+# 依赖 store 的 JSON DOM(aik_json*/aik_json_dtoa)与 libm/libpthread。
+# B5/W2 起桌面聊天走 `occ --desktop-chat` 子进程（席位用户身份），
+# desktopd 不再直连模型端点：cloud/http http_client 与
+# third_party/mbedtls 已从本组件移除（不再出网，也不再需要 TLS 底座）。
 # 源文件通配 dt*.c 入库;tests/test_dt*.c 逐个出二进制。
 #
 #   make -C agent/ai/desktop -j1 all
@@ -21,19 +21,6 @@ AR ?= ar
 CFLAGS := -Wall -Wextra -Werror -std=c11 -O2 -g -I../../../user/shared/include \
 	  -MMD -MP
 
-# cloud/http http_client 编译参数(照 user/ai-runtime/Makefile:mbedtls-trim 配置;
-# CONFIG_AI_STREAM_MODE 打开 https_post_stream SSE 段)
-CLOUD_HTTP_SRC := ../../ai-runtime/cloud/http/http_client.c
-HTTP_CLIENT_OBJ := http_client.o
-MBEDTLS_DIR := ../../../third_party/mbedtls
-CFLAGS_HTTP := $(CFLAGS) -I$(MBEDTLS_DIR)/include \
-	       -DCONFIG_AI_STREAM_MODE \
-	       -DMBEDTLS_CONFIG_FILE='"mbedtls/mbedtls-trim.h"'
-MBEDTLS_LIBS := \
-	$(MBEDTLS_DIR)/library/libmbedtls.a \
-	$(MBEDTLS_DIR)/library/libmbedx509.a \
-	$(MBEDTLS_DIR)/library/libmbedcrypto.a
-
 LDLIBS := -lm -lpthread
 
 STORE_LIB := ../../../user/shared/storage/libaikstore.a
@@ -41,7 +28,7 @@ LIB := libaikdesktop.a
 BINS := desktopd
 
 SRCS := $(wildcard dt*.c)
-OBJS := $(SRCS:.c=.o) $(HTTP_CLIENT_OBJ)
+OBJS := $(SRCS:.c=.o)
 TEST_SRCS := $(wildcard tests/test_dt*.c)
 TESTS := $(TEST_SRCS:.c=)
 
@@ -53,17 +40,14 @@ $(LIB): $(OBJS)
 %.o: %.c
 	$(CC) $(CFLAGS) -c -o $@ $<
 
-$(HTTP_CLIENT_OBJ): $(CLOUD_HTTP_SRC)
-	$(CC) $(CFLAGS_HTTP) -c $< -o $@
-
-desktopd: desktopd.c $(LIB) $(STORE_LIB) $(MBEDTLS_LIBS)
-	$(CC) $(CFLAGS) -o $@ desktopd.c $(LIB) $(STORE_LIB) $(MBEDTLS_LIBS) $(LDLIBS)
+desktopd: desktopd.c $(LIB) $(STORE_LIB)
+	$(CC) $(CFLAGS) -o $@ desktopd.c $(LIB) $(STORE_LIB) $(LDLIBS)
 
 $(STORE_LIB): FORCE
 	$(MAKE) -C ../../../user/shared/storage -j1 all
 
-$(TESTS): %: %.c $(LIB) $(STORE_LIB) $(MBEDTLS_LIBS)
-	$(CC) $(CFLAGS) -o $@ $< $(LIB) $(STORE_LIB) $(MBEDTLS_LIBS) $(LDLIBS)
+$(TESTS): %: %.c $(LIB) $(STORE_LIB)
+	$(CC) $(CFLAGS) -o $@ $< $(LIB) $(STORE_LIB) $(LDLIBS)
 
 test: $(TESTS)
 	@for t in $(TESTS); do ./$$t || exit 1; done

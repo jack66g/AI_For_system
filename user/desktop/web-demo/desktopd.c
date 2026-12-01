@@ -6,11 +6,19 @@
  * T6c 起:POST /api/chat 主体与 GET /api/chat?fallback= 走 dtchat.c,
  * vm enabled 路径走 dtvm.c(sshpass 子进程);disabled 分支保持 T6b 原样。
  * read_proc_stats/read_model_conf 已移至 dtchat.c(T6b 向量锁定)。
+ *
+ * B5/W2：AIK_DESKTOP_SEAT=vga|serial 时以席位用户身份运行（状态根
+ * $HOME/.aikernel/desktop、日志落 desktopd.log），/api/chat 经 dtchat.c
+ * spawn occ；AIK_DESKTOP_SEAT=none/未设 = 系统静态壳，/api/chat 一律 503。
+ * 全部路由在 dt_dispatch 入口做 Host/Origin/token 校验（dthttp.c 填头）。
  */
 #define _POSIX_C_SOURCE 200809L
 
+#include <arpa/inet.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <math.h>
+#include <netinet/in.h>
 #include <signal.h>
 #include <stdint.h>
 #include <sys/stat.h>
@@ -29,7 +37,6 @@
 #include "desktop/dtchat.h"
 #include "desktop/dtstate.h"
 #include "desktop/dtvm.h"
-#include "cloud/http/http_client.h"
 #include "desktop/dttheme.h"
 
 #define VM_DISABLED_REASON "vm_unavailable: local desktop only (AIK_DESKTOP_VM=0)"
@@ -551,16 +558,17 @@ static int route_get(struct dt_req *req, struct dt_resp *r)
 		return route_vm_enabled(path, r);
 	}
 	if (strcmp(path, "/api/model") == 0) {
-		aik_json *conf = dt_new_obj();
+		/* B5/W2：桌面不再持有模型配置/密钥，全部由 OCC 从席位用户的
+		 * ~/.aikernel/model.toml 读取；这里只如实说明“本进程没有 key”。
+		 * key_loaded 的旧含义（cloud 直连已配置）已不存在。 */
 		aik_json *o = dt_new_obj();
 
-		dt_read_model_conf(conf);
-		dt_put_copy(o, "base_url", dt_get(conf, "base_url"));
-		dt_put_copy(o, "model", dt_get(conf, "model_name"));
-		dt_put_bool(o, "key_loaded", dt_truthy(dt_get(conf, "api_key")));
+		dt_put_null(o, "base_url");
+		dt_put_null(o, "model");
+		dt_put_bool(o, "key_loaded", 0);
+		dt_put_str(o, "backend", "occ");
 		dt_resp_json(r, 200, o);
 		aik_json_free(o);
-		aik_json_free(conf);
 		return 0;
 	}
 	if (strcmp(path, "/api/windows") == 0) {
@@ -2072,12 +2080,389 @@ static int route_post(struct dt_req *req, struct dt_resp *r)
 	return 0;
 }
 
+/* ---------------- B5/W2：席位模式 + 浏览器侧 token ---------------- */
+
+static int g_seat_mode; /* 0 = 系统静态壳（无席位会话）；1 = 席位进程 */
+static char g_seat[16];
+static char g_token[65]; /* 64 hex，写 $AIK_DESKTOP_ROOT/token */
+
+static void die_msg(const char *msg)
+{
+	fprintf(stderr, "desktopd: %s\n", msg);
+	exit(1);
+}
+
+/* AIK_DESKTOP_SEAT=vga|serial → 席位进程；未设/none → 静态壳；
+ * 其它值如实报错（不静默降级成“没有 AI”的壳）。 */
+static void seat_env_init(void)
+{
+	const char *seat = getenv("AIK_DESKTOP_SEAT");
+	const char *home;
+
+	if (!seat || !*seat || strcmp(seat, "none") == 0)
+		return;
+	if (strcmp(seat, "vga") != 0 && strcmp(seat, "serial") != 0)
+		die_msg("AIK_DESKTOP_SEAT 只允许 vga/serial/none");
+	home = getenv("HOME");
+	if (!home || !*home)
+		die_msg("席位模式需要非空的 HOME");
+	if (access(home, W_OK) != 0)
+		die_msg("席位模式需要可写的 HOME");
+	if (!getenv("AIK_DESKTOP_ROOT") || !*getenv("AIK_DESKTOP_ROOT")) {
+		char root[DT_PATH_MAX + 64];
+
+		snprintf(root, sizeof(root), "%s/.aikernel/desktop", home);
+		if (setenv("AIK_DESKTOP_ROOT", root, 1) != 0)
+			die_msg("无法设置 AIK_DESKTOP_ROOT");
+	}
+	snprintf(g_seat, sizeof(g_seat), "%s", seat);
+	g_seat_mode = 1;
+}
+
+/* 席位日志：$AIK_DESKTOP_ROOT/desktopd.log（0600），自身 stdout/stderr
+ * 全部重定向进去（不污染控制台画面）。 */
+static void seat_log_redirect(void)
+{
+	char logp[DT_PATH_MAX + 64];
+	int fd;
+
+	if (dt_mkdir_p(g_cfg.state_root, 0700) != 0 ||
+	    chmod(g_cfg.state_root, 0700) != 0)
+		die_msg("无法创建席位状态目录");
+	snprintf(logp, sizeof(logp), "%.4000s/desktopd.log", g_cfg.state_root);
+	fd = open(logp, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
+	if (fd < 0)
+		die_msg("无法打开席位日志文件");
+	if (fchmod(fd, 0600) != 0)
+		die_msg("无法设置席位日志权限");
+	if (dup2(fd, STDOUT_FILENO) < 0 || dup2(fd, STDERR_FILENO) < 0)
+		die_msg("无法重定向席位日志");
+	if (fd > STDERR_FILENO)
+		close(fd);
+}
+
+static int token_generate(void)
+{
+	static const char hex[] = "0123456789abcdef";
+	unsigned char raw[32];
+	size_t got = 0;
+	int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+
+	if (fd < 0)
+		return -1;
+	while (got < sizeof(raw)) {
+		ssize_t n = read(fd, raw + got, sizeof(raw) - got);
+
+		if (n > 0) {
+			got += (size_t)n;
+			continue;
+		}
+		if (n < 0 && errno == EINTR)
+			continue;
+		close(fd);
+		return -1;
+	}
+	close(fd);
+	for (size_t i = 0; i < sizeof(raw); i++) {
+		g_token[i * 2] = hex[raw[i] >> 4];
+		g_token[i * 2 + 1] = hex[raw[i] & 0xF];
+	}
+	g_token[64] = '\0';
+	return 0;
+}
+
+static int write_file_0600(const char *path, const char *text)
+{
+	size_t len = strlen(text), off = 0;
+	int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+
+	if (fd < 0)
+		return -1;
+	if (fchmod(fd, 0600) != 0) {
+		close(fd);
+		return -1;
+	}
+	while (off < len) {
+		ssize_t n = write(fd, text + off, len - off);
+
+		if (n > 0) {
+			off += (size_t)n;
+			continue;
+		}
+		if (n < 0 && errno == EINTR)
+			continue;
+		close(fd);
+		return -1;
+	}
+	return close(fd);
+}
+
+/* 每次启动换 token：token（0600）+ url（0600，带 ?token= 的入口地址） */
+static void auth_init(void)
+{
+	char path[DT_PATH_MAX + 64];
+	char url[256];
+
+	if (token_generate() != 0)
+		die_msg("无法从 /dev/urandom 生成席位 token");
+	snprintf(path, sizeof(path), "%.4000s/token", g_cfg.state_root);
+	if (write_file_0600(path, g_token) != 0)
+		die_msg("无法写席位 token 文件");
+	snprintf(url, sizeof(url), "http://127.0.0.1:%d/?token=%s", g_cfg.port,
+		 g_token);
+	snprintf(path, sizeof(path), "%.4000s/url", g_cfg.state_root);
+	if (write_file_0600(path, url) != 0)
+		die_msg("无法写席位 url 文件");
+}
+
+/* 定长常量时间比较（token 等长才比较；不等长直接失败） */
+static int ct_equal(const char *a, const char *b)
+{
+	size_t n = strlen(a);
+	unsigned char d = 0;
+
+	if (n != strlen(b))
+		return 0;
+	for (size_t i = 0; i < n; i++)
+		d |= (unsigned char)(a[i] ^ b[i]);
+	return d == 0;
+}
+
+static int is_hex64(const char *s)
+{
+	if (strlen(s) != 64)
+		return 0;
+	for (size_t i = 0; i < 64; i++) {
+		char c = s[i];
+
+		if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') ||
+		      (c >= 'A' && c <= 'F')))
+			return 0;
+	}
+	return 1;
+}
+
+static int host_allowed(const char *h)
+{
+	char a[64];
+
+	if (!h || !*h)
+		return 0;
+	snprintf(a, sizeof(a), "127.0.0.1:%d", g_cfg.port);
+	if (strcasecmp(h, a) == 0)
+		return 1;
+	snprintf(a, sizeof(a), "localhost:%d", g_cfg.port);
+	if (strcasecmp(h, a) == 0)
+		return 1;
+	snprintf(a, sizeof(a), "[::1]:%d", g_cfg.port);
+	return strcasecmp(h, a) == 0;
+}
+
+static int origin_allowed(const char *o)
+{
+	char a[80];
+
+	snprintf(a, sizeof(a), "http://127.0.0.1:%d", g_cfg.port);
+	if (strcasecmp(o, a) == 0)
+		return 1;
+	snprintf(a, sizeof(a), "http://localhost:%d", g_cfg.port);
+	if (strcasecmp(o, a) == 0)
+		return 1;
+	snprintf(a, sizeof(a), "http://[::1]:%d", g_cfg.port);
+	return strcasecmp(o, a) == 0;
+}
+
+/* 1 = 带合法 ?token=；-1 = 带了但不合法；0 = 没有 */
+static int query_token(const char *q, char out[65])
+{
+	const char *p = q;
+
+	while (p && *p) {
+		const char *amp = strchr(p, '&');
+		size_t len = amp ? (size_t)(amp - p) : strlen(p);
+
+		if (len >= 6 && strncmp(p, "token=", 6) == 0) {
+			size_t vlen = len - 6;
+
+			if (vlen != 64)
+				return -1;
+			memcpy(out, p + 6, 64);
+			out[64] = '\0';
+			return 1;
+		}
+		if (!amp)
+			break;
+		p = amp + 1;
+	}
+	return 0;
+}
+
+static int cookie_token(const char *cookie, char out[65])
+{
+	const char *p = cookie;
+
+	while (p && *p) {
+		while (*p == ' ' || *p == '\t')
+			p++;
+		if (strncmp(p, "aik_seat=", 9) == 0) {
+			const char *v = p + 9;
+			size_t len = 0;
+
+			while (v[len] && v[len] != ';' && v[len] != ',' &&
+			       v[len] != ' ')
+				len++;
+			if (len != 64)
+				return 0;
+			memcpy(out, v, 64);
+			out[64] = '\0';
+			return 1;
+		}
+		p = strchr(p, ';');
+		if (!p)
+			break;
+		p++;
+	}
+	return 0;
+}
+
+static int bearer_token(const char *h, char out[65])
+{
+	if (!h)
+		return 0;
+	while (*h == ' ')
+		h++;
+	if (strncasecmp(h, "Bearer ", 7) != 0)
+		return 0;
+	h += 7;
+	while (*h == ' ')
+		h++;
+	if (!is_hex64(h))
+		return 0;
+	memcpy(out, h, 64);
+	out[64] = '\0';
+	return 1;
+}
+
+static void resp_text(struct dt_resp *r, int status, const char *text)
+{
+	r->status = status;
+	snprintf(r->ctype, sizeof(r->ctype), "text/plain; charset=utf-8");
+	free(r->body);
+	r->body = strdup(text);
+	r->body_len = r->body ? strlen(r->body) : 0;
+	r->cache_public = 0;
+}
+
+static void peer_text(const struct dt_req *req, char *out, size_t cap)
+{
+	char host[INET6_ADDRSTRLEN] = "?";
+	unsigned port = 0;
+
+	if (req->peer_len && req->peer.ss_family == AF_INET) {
+		const struct sockaddr_in *in =
+			(const struct sockaddr_in *)&req->peer;
+
+		(void)inet_ntop(AF_INET, &in->sin_addr, host, sizeof(host));
+		port = (unsigned)ntohs(in->sin_port);
+	} else if (req->peer_len && req->peer.ss_family == AF_INET6) {
+		const struct sockaddr_in6 *in6 =
+			(const struct sockaddr_in6 *)&req->peer;
+
+		(void)inet_ntop(AF_INET6, &in6->sin6_addr, host, sizeof(host));
+		port = (unsigned)ntohs(in6->sin6_port);
+	}
+	snprintf(out, cap, "%s:%u", host, port);
+}
+
+/* dt_dispatch 统一入口：返回 1 = 已响应（401/403/302），0 = 放行。
+ * Host/Origin 校验覆盖全部路由（含静态）；token 只要求 /api 前缀路由，
+ * 例外 /api/theme 与静态资源（UI 首屏）。 */
+static int auth_gate(const struct dt_req *req, struct dt_resp *r)
+{
+	char tok[65];
+	char tip[800];
+
+	if (!host_allowed(req->host)) {
+		char peer[80];
+
+		peer_text(req, peer, sizeof(peer));
+		dt_log("auth: 403 Host=%s peer=%s", req->host ? req->host : "",
+		       peer);
+		resp_text(r, 403,
+			  "拒绝：Host 必须是 127.0.0.1:<port>、localhost:<port> 或 [::1]:<port>\n");
+		return 1;
+	}
+	if (req->origin && *req->origin && !origin_allowed(req->origin)) {
+		dt_log("auth: 403 Origin=%s", req->origin);
+		resp_text(r, 403,
+			  "拒绝：Origin 必须是 http://127.0.0.1:<port> 或 http://localhost:<port>\n");
+		return 1;
+	}
+	{
+		int qtok = query_token(req->query, tok);
+
+		if (qtok != 0) {
+			if (qtok < 0 || !g_token[0] || !ct_equal(tok, g_token)) {
+				snprintf(tip, sizeof(tip),
+					 "401：?token= 不匹配；请读取 %.600s/url 里的地址\n",
+					 g_cfg.state_root);
+				resp_text(r, 401, tip);
+				return 1;
+			}
+			snprintf(r->set_cookie, sizeof(r->set_cookie),
+				 "aik_seat=%s; HttpOnly; SameSite=Strict; Path=/",
+				 g_token);
+			snprintf(r->location, sizeof(r->location), "%s",
+				 req->path);
+			r->status = 302;
+			snprintf(r->ctype, sizeof(r->ctype),
+				 "text/plain; charset=utf-8");
+			r->body_len = 0;
+			r->cache_public = 0;
+			return 1;
+		}
+	}
+	if (strncmp(req->path, "/api/", 5) == 0 &&
+	    strcmp(req->path, "/api/theme") != 0) {
+		int ok = 0;
+
+		if (req->cookie && cookie_token(req->cookie, tok))
+			ok = ct_equal(tok, g_token);
+		if (!ok && req->authorization &&
+		    bearer_token(req->authorization, tok))
+			ok = ct_equal(tok, g_token);
+		if (!ok) {
+			snprintf(tip, sizeof(tip),
+				 "401：需要席位 token；读取 %.600s/url 获取带 ?token= 的地址，"
+				 "或带 Cookie: aik_seat=<token> / Authorization: Bearer <token>\n",
+				 g_cfg.state_root);
+			resp_text(r, 401, tip);
+			return 1;
+		}
+	}
+	return 0;
+}
+
 /* ---------------- dispatch(非对象体 = 未捕获异常等价) ---------------- */
 
 int dt_dispatch(struct dt_req *req, struct dt_resp *r)
 {
+	if (auth_gate(req, r) != 0)
+		return 0;
 	if (req->non_object_body && strcmp(req->method, "POST") == 0)
 		return -1; /* body 为 list/str/数 → .get/.in TypeError → 关连接 */
+	/* 系统静态壳（AIK_DESKTOP_SEAT=none/未设）：没有席位会话。
+	 * 不 spawn occ、不读模型配置；其它 UI/静态接口照旧。 */
+	if (!g_seat_mode && strcmp(req->path, "/api/chat") == 0) {
+		aik_json *o = dt_new_obj();
+
+		if (!o)
+			return -1;
+		dt_put_str(o, "error", "no seat session");
+		dt_resp_json(r, 503, o);
+		aik_json_free(o);
+		return 0;
+	}
 	if (strcmp(req->method, "GET") == 0)
 		return route_get(req, r);
 	return route_post(req, r);
@@ -2157,6 +2542,8 @@ int main(int argc, char **argv)
 		}
 	}
 
+	/* B5/W2：席位模式先定 HOME/状态根（缺省 $HOME/.aikernel/desktop） */
+	seat_env_init();
 	/* env 契约校验(import 期 SystemExit 等价:stderr 中文 + rc=1) */
 	dt_env_port_or_die();
 	dt_env_bind_or_die();
@@ -2167,7 +2554,9 @@ int main(int argc, char **argv)
 		return 1;
 	}
 
-	https_init(); /* cloud/http mbedTLS 底座(call_llm 用) */
+	/* 席位进程：日志落 $AIK_DESKTOP_ROOT/desktopd.log（0600） */
+	if (g_seat_mode)
+		seat_log_redirect();
 
 	g_hist_load = dt_new_arr();
 	g_hist_mem = dt_new_arr();
@@ -2176,10 +2565,13 @@ int main(int argc, char **argv)
 		fprintf(stderr, "desktopd: ensure_state failed\n");
 		return 1;
 	}
-	dt_log("W76b desktop config root=%s port=%d bind=%s vm=%s screenshot=%s",
+	/* 浏览器侧身份：每席位 token + 带 ?token= 的 url 文件（0600） */
+	auth_init();
+
+	dt_log("W76b desktop config root=%s port=%d bind=%s vm=%s screenshot=%s seat=%s",
 	       g_cfg.state_root, g_cfg.port, g_cfg.bind_host,
 	       g_cfg.vm_enabled ? "enabled" : "disabled",
-	       screenshot_backend());
+	       screenshot_backend(), g_seat_mode ? g_seat : "none");
 	/* ThreadingHTTPServer((BIND, PORT)):bind 在两条启动日志之间 */
 	if (dt_http_listen(g_cfg.bind_host, g_cfg.port) != 0) {
 		/* 参考侧 bind 失败抛 OSError(无 LISTENING 行) */

@@ -3,14 +3,17 @@
  * dthttp.c - HTTP 壳(照 acserv.c 的 ac_http_server 模式,不链 smehttp):
  * 自有 listen/accept、每连接 detached 线程、HTTP/1.1 keep-alive、
  * 恒 Content-Length、头序 Server→Date→(Connection)→Content-Type→
- * Content-Length→(Cache-Control)、501 模板 py3.10.12 逐字节、
- * 未捕获异常等价=直接关连接(dt_dispatch 返回 -1)。
+ * Content-Length→(Cache-Control)→(Set-Cookie)→(Location)、
+ * 501 模板 py3.10.12 逐字节、未捕获异常等价=直接关连接(dt_dispatch 返回 -1)。
+ * B5/W2：accept 保留对端 sockaddr、请求头 Host/Origin/Cookie/Authorization
+ * 交给 dt_dispatch 做席位 token 鉴权。
  */
 #define _POSIX_C_SOURCE 200809L
 
 #include "desktop/dthttp.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <poll.h>
@@ -111,8 +114,12 @@ static const char *reason_phrase(int status)
 	switch (status) {
 	case 200:
 		return "OK";
+	case 302:
+		return "Found";
 	case 400:
 		return "Bad Request";
+	case 401:
+		return "Unauthorized";
 	case 403:
 		return "Forbidden";
 	case 404:
@@ -129,8 +136,12 @@ static const char *reason_phrase(int status)
 		return "Internal Server Error";
 	case 501:
 		return "Not Implemented";
+	case 502:
+		return "Bad Gateway";
 	case 503:
 		return "Service Unavailable";
+	case 504:
+		return "Gateway Timeout";
 	default:
 		return "OK";
 	}
@@ -150,12 +161,27 @@ static void http_date(char *buf, size_t cap)
 		 tm.tm_sec);
 }
 
+static size_t append_head(char *buf, size_t cap, size_t off, const char *fmt,
+			  const char *val)
+{
+	int n;
+
+	if (off >= cap)
+		return cap;
+	n = snprintf(buf + off, cap - off, fmt, val);
+	if (n < 0)
+		return cap;
+	return off + (size_t)n < cap ? off + (size_t)n : cap;
+}
+
 static void send_response(int fd, int status, const char *ctype,
-			  const void *body, size_t body_len, int cache_public)
+			  const void *body, size_t body_len, int cache_public,
+			  const char *set_cookie, const char *location)
 {
 	char date[64];
-	char head[512];
+	char head[4096];
 	int n;
+	size_t off;
 
 	http_date(date, sizeof(date));
 	n = snprintf(head, sizeof(head),
@@ -164,12 +190,23 @@ static void send_response(int fd, int status, const char *ctype,
 		     "Date: %s\r\n"
 		     "Content-Type: %s\r\n"
 		     "Content-Length: %zu\r\n"
-		     "Cache-Control: %s\r\n"
-		     "\r\n",
+		     "Cache-Control: %s\r\n",
 		     status, reason_phrase(status), date, ctype, body_len,
 		     cache_public ? "public, max-age=300" : "no-store");
-	if (n > 0)
-		write_all(fd, head, (size_t)n);
+	if (n <= 0)
+		return;
+	off = (size_t)n;
+	if (set_cookie && *set_cookie)
+		off = append_head(head, sizeof(head), off, "Set-Cookie: %s\r\n",
+				  set_cookie);
+	if (location && *location)
+		off = append_head(head, sizeof(head), off, "Location: %s\r\n",
+				  location);
+	if (off + 2 > sizeof(head))
+		return;
+	memcpy(head + off, "\r\n", 2);
+	off += 2;
+	write_all(fd, head, off);
 	if (body && body_len)
 		write_all(fd, body, body_len);
 }
@@ -285,6 +322,11 @@ struct parsed_head {
 	size_t content_length;
 	int http11;
 	char *connection;
+	/* B5/W2 鉴权相关头（首个出现者，原样值） */
+	char *host;
+	char *origin;
+	char *cookie;
+	char *authorization;
 	int bad;
 };
 
@@ -391,6 +433,18 @@ static int parse_head(char *head, size_t head_len, struct parsed_head *h)
 		} else if (strcasecmp(key, "connection") == 0) {
 			if (!h->connection)
 				h->connection = val;
+		} else if (strcasecmp(key, "host") == 0) {
+			if (!h->host)
+				h->host = val;
+		} else if (strcasecmp(key, "origin") == 0) {
+			if (!h->origin)
+				h->origin = val;
+		} else if (strcasecmp(key, "cookie") == 0) {
+			if (!h->cookie)
+				h->cookie = val;
+		} else if (strcasecmp(key, "authorization") == 0) {
+			if (!h->authorization)
+				h->authorization = val;
 		}
 	}
 	return 0;
@@ -398,8 +452,15 @@ static int parse_head(char *head, size_t head_len, struct parsed_head *h)
 
 /* ---------------- 单请求处理 ---------------- */
 
-static int handle_one_request(int fd)
+struct dt_conn {
+	int fd;
+	struct sockaddr_storage peer;
+	socklen_t peer_len;
+};
+
+static int handle_one_request(struct dt_conn *conn)
 {
+	int fd = conn->fd;
 	char *buf = NULL;
 	size_t total = 0, head_len = 0;
 	struct parsed_head ph;
@@ -429,7 +490,7 @@ static int handle_one_request(int fd)
 			static const char e[] = "{\"error\": \"header too large\"}";
 
 			send_response(fd, 431, "application/json; charset=utf-8",
-				      e, sizeof(e) - 1, 0);
+				      e, sizeof(e) - 1, 0, NULL, NULL);
 		}
 		return -1;
 	}
@@ -439,7 +500,7 @@ static int handle_one_request(int fd)
 			static const char e[] = "{\"error\": \"bad request\"}";
 
 			send_response(fd, 400, "application/json; charset=utf-8",
-				      e, sizeof(e) - 1, 0);
+				      e, sizeof(e) - 1, 0, NULL, NULL);
 		}
 		return -1;
 	}
@@ -464,7 +525,7 @@ static int handle_one_request(int fd)
 			static const char e[] = "{\"error\": \"payload too large\"}";
 
 			send_response(fd, 413, "application/json; charset=utf-8",
-				      e, sizeof(e) - 1, 0);
+				      e, sizeof(e) - 1, 0, NULL, NULL);
 		}
 		return -1;
 	}
@@ -504,6 +565,12 @@ static int handle_one_request(int fd)
 	req.method = ph.method;
 	req.path = ph.path;
 	req.query = ph.query;
+	req.host = ph.host;
+	req.origin = ph.origin;
+	req.cookie = ph.cookie;
+	req.authorization = ph.authorization;
+	req.peer = conn->peer;
+	req.peer_len = conn->peer_len;
 
 	/* _body_json:失败/缺省静默 {}(json=NULL 语义) */
 	req.json = aik_json_parse(req.body, req.body_len, NULL, 0);
@@ -523,24 +590,26 @@ static int handle_one_request(int fd)
 		return -1;
 	}
 	send_response(fd, resp.status, resp.ctype, resp.body, resp.body_len,
-		      resp.cache_public);
+		      resp.cache_public, resp.set_cookie, resp.location);
 	free(resp.body);
 	return keep_alive ? 1 : -1;
 }
 
 static void *conn_main(void *arg)
 {
-	int fd = (int)(intptr_t)arg;
+	struct dt_conn *conn = arg;
+	int fd = conn->fd;
 
 	set_socket_timeout(fd, DT_RECV_TIMEOUT_MS);
 	for (;;) {
-		int rc = handle_one_request(fd);
+		int rc = handle_one_request(conn);
 
 		if (rc <= 0)
 			break;
 		set_socket_timeout(fd, DT_KEEPALIVE_TIMEOUT_MS);
 	}
 	close(fd);
+	free(conn);
 	return NULL;
 }
 
@@ -567,7 +636,8 @@ int dt_http_listen(const char *host, int port)
 	for (ai = res; ai; ai = ai->ai_next) {
 		int one = 1;
 
-		fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+		fd = socket(ai->ai_family, ai->ai_socktype | SOCK_CLOEXEC,
+			    ai->ai_protocol);
 		if (fd < 0)
 			continue;
 		(void)setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one,
@@ -610,18 +680,30 @@ int dt_http_accept_loop(void)
 		}
 		if (!(pfd.revents & POLLIN))
 			continue;
-		cfd = accept(fd, NULL, NULL);
-		if (cfd < 0) {
-			if (errno == EINTR || errno == ECONNABORTED)
+		{
+			struct dt_conn *conn = calloc(1, sizeof(*conn));
+
+			if (!conn)
 				continue;
-			break;
+			conn->peer_len = sizeof(conn->peer);
+			conn->fd = accept(fd, (struct sockaddr *)&conn->peer,
+					  &conn->peer_len);
+			if (conn->fd < 0) {
+				free(conn);
+				if (errno == EINTR || errno == ECONNABORTED)
+					continue;
+				break;
+			}
+			/* 子进程（occ）不得继承 HTTP 套接字 */
+			(void)fcntl(conn->fd, F_SETFD, FD_CLOEXEC);
+			cfd = conn->fd;
+			if (pthread_create(&tid, NULL, conn_main, conn) == 0) {
+				pthread_detach(tid);
+				continue;
+			}
+			close(cfd);
+			free(conn);
 		}
-		if (pthread_create(&tid, NULL, conn_main,
-				   (void *)(intptr_t)cfd) == 0) {
-			pthread_detach(tid);
-			continue;
-		}
-		close(cfd);
 	}
 	close(fd);
 	g_listen_fd = -1;

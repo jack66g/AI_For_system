@@ -664,24 +664,60 @@ aik_json *dt_load_chat(const char *sid)
 	free(p);
 	if (!v)
 		return dt_new_arr();
+	/* B5/W2：桌面聊天文件新增 {"occ_sid": …} 包装（老文件仍是裸数组）。
+	 * 对外接口不变：有 messages 数组就只返回消息数组的副本。 */
+	if (aik_json_typeof(v) == AIK_JSON_OBJ) {
+		const aik_json *msgs = dt_get(v, "messages");
+
+		if (msgs && aik_json_typeof(msgs) == AIK_JSON_ARR) {
+			aik_json *copy = dt_copy(msgs);
+
+			aik_json_free(v);
+			return copy ? copy : dt_new_arr();
+		}
+	}
 	return v;
 }
 
 int dt_append_chat(const char *sid, aik_json *entry)
 {
-	int rc = -1;
-	aik_json *msgs;
+	int rc = -1, is_obj = 0;
+	aik_json *raw, *msgs = NULL;
 
 	pthread_mutex_lock(&g_lock_chat);
-	msgs = dt_load_chat(sid);
-	if (!msgs)
-		goto out;
-	if (aik_json_typeof(msgs) != AIK_JSON_ARR) {
-		aik_json_free(msgs);
-		msgs = dt_new_arr();
-		if (!msgs)
-			goto out;
+	{
+		char *p = dt_chat_path(sid, ".json");
+
+		raw = p ? dt_read_json(p) : NULL;
+		free(p);
 	}
+	/* B5/W2：对象形态（带 occ_sid）保留其余键，只往 messages 里追；
+	 * 旧数组形态原样写回，首次建 OCC 会话时才会升级成对象。 */
+	if (raw && aik_json_typeof(raw) == AIK_JSON_OBJ) {
+		const aik_json *m = dt_get(raw, "messages");
+
+		if (m && aik_json_typeof(m) == AIK_JSON_ARR) {
+			is_obj = 1;
+			msgs = dt_get_mut(raw, "messages");
+		} else {
+			aik_json_free(raw);
+			raw = NULL;
+		}
+	}
+	if (!is_obj) {
+		if (raw && aik_json_typeof(raw) != AIK_JSON_ARR) {
+			aik_json_free(raw);
+			raw = NULL;
+		}
+		if (!raw) {
+			raw = dt_new_arr();
+			if (!raw)
+				goto out;
+		}
+		msgs = raw;
+	}
+	if (!msgs)
+		goto out_free;
 	aik_json_arr_push(msgs, entry);
 	{
 		size_t n = aik_json_count(msgs);
@@ -693,7 +729,12 @@ int dt_append_chat(const char *sid, aik_json *entry)
 				goto out_free;
 			for (size_t i = n - 200; i < n; i++)
 				dt_arr_push_copy(kept, aik_json_at(msgs, i));
-			aik_json_free(msgs);
+			if (is_obj) {
+				aik_json_obj_set(raw, "messages", kept);
+			} else {
+				aik_json_free(raw);
+				raw = kept;
+			}
 			msgs = kept;
 		}
 	}
@@ -702,11 +743,11 @@ int dt_append_chat(const char *sid, aik_json *entry)
 
 		if (!p)
 			goto out_free;
-		rc = dt_write_json_default_atomic(p, msgs);
+		rc = dt_write_json_default_atomic(p, raw);
 		free(p);
 	}
 out_free:
-	aik_json_free(msgs);
+	aik_json_free(raw);
 out:
 	pthread_mutex_unlock(&g_lock_chat);
 	return rc;
