@@ -769,6 +769,7 @@ static size_t exec_pending(occ_db *db, const char *sess_id,
 	tc.orch = opts ? opts->orch : NULL;	/* E3：task 工具执行面 */
 	tc.w2 = opts ? opts->w2 : NULL;	/* O-9：W2 确认门透传（UX-O §2） */
 	tc.plan_mode = opts ? opts->plan_mode : 0;	/* B2 §4.3：plan 门透传 */
+	tc.read_only = opts ? opts->read_only : 0;	/* B5 §4.3：桌面只读门透传 */
 	if (opts && opts->workdir && opts->workdir[0]) {
 		tc.workdir = opts->workdir;
 	} else if (getcwd(cwd, sizeof(cwd))) {

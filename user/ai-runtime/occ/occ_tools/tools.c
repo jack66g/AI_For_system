@@ -5359,6 +5359,21 @@ int occ_tool_exec(const occ_tool_ctx *ctx, const char *name,
 			goto w2_done;
 		}
 	}
+	/* B5 §4.3（W1）：桌面入口只开只读面——非 R 工具在 W2 判定
+	 * 之前硬拒（不弹确认面；写/执行的确认通道是 B5 后半）。
+	 * 风险口径与 plan 门同一真源；审计一行 DENY/readonly-entry。
+	 * 其它入口 read_only=0（零行为变化）。 */
+	if (c.read_only) {
+		const char *risk = occ_tool_effective_risk(&c, name,
+							   args_json);
+
+		if (strcmp(risk, "R") != 0) {
+			w2_audit(name, args_json, "DENY", "readonly-entry");
+			occ_ob_printf(&o, L_("ERROR: DENIED: 桌面入口当前只开只读面（tool=%s risk=%s）——写面待确认通道（B5 后半）"), name, risk);
+			rc = -1;
+			goto w2_done;
+		}
+	}
 	/* O-9/O-4（UX-O §2）：W2 确认门（ctx->w2==NULL=嵌入/测试面
 	 * 零行为变化；命中→allow_w2/tier/confirm 三态裁决） */
 	if (c.w2 && strcmp(occ_w2_classify(&c, name, args_json,

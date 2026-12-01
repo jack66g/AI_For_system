@@ -626,9 +626,9 @@ tests/test_sink: tests/test_sink.c $(CORE_OBJS) $(TOOLS_OBJS) $(LLM_OBJS) $(LLM_
 
 # B5 §4.3（W1）：桌面入口环语义单测（no_pending/工具面/W2 档位）
 # + desktop_drill.sh 的 --make-pending 造数器；链集合同 test_sink。
-tests/test_desktop: tests/test_desktop.c $(CORE_OBJS) $(TOOLS_OBJS) $(LLM_OBJS) $(LLM_CALL_OBJ) $(HTTP_CLIENT_OBJ) $(SME_REUSE_OBJS) $(PQ_REUSE_OBJS) $(STORE_LIB) $(SQLITE_LIB) $(MBEDTLS_LIBS) $(LANG_OBJ)
+tests/test_desktop: tests/test_desktop.c $(CORE_OBJS) $(TOOLS_OBJS) $(READ_TOOLS_OBJ) $(LLM_OBJS) $(LLM_CALL_OBJ) $(HTTP_CLIENT_OBJ) $(SME_REUSE_OBJS) $(PQ_REUSE_OBJS) $(STORE_LIB) $(SQLITE_LIB) $(MBEDTLS_LIBS) $(LANG_OBJ)
 	$(CC) $(CFLAGS) $(INCLUDES) $(SQLITE_INC) -o $@ tests/test_desktop.c \
-		$(CORE_OBJS) $(TOOLS_OBJS) $(LLM_OBJS) $(LLM_CALL_OBJ) \
+		$(CORE_OBJS) $(TOOLS_OBJS) $(READ_TOOLS_OBJ) $(LLM_OBJS) $(LLM_CALL_OBJ) \
 		$(HTTP_CLIENT_OBJ) $(SME_REUSE_OBJS) $(PQ_REUSE_OBJS) $(STORE_LIB) $(SQLITE_LIB) $(MBEDTLS_LIBS) \
 		$(LDLIBS) $(LANG_OBJ)
 

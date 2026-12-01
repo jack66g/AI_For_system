@@ -394,7 +394,8 @@ static int desktop_chat(const char *model_toml, const char *provider_toml,
 	occ_db *db;
 	int failed = 0, rc;
 	occ_loop_opts options = {
-		.prompt = prompt, .text_only = 0, .no_pending = 1, .w2 = &g_w2,
+		.prompt = prompt, .text_only = 0, .no_pending = 1, .read_only = 1,
+		.w2 = &g_w2,
 		.sink = { desktop_chat_sink, &failed },
 	};
 

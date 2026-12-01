@@ -9,8 +9,9 @@
 #  2) --desktop-chat 有工具面：模型发 read → 工具真执行、结果回灌、最终
 #     回复非空；审计 $HOME/.aikernel/audit.log 恰一行 danger=R
 #     confirm=read-tool result=OK
-#  3) W2 在桌面入口被拒：restricted=tier-deny、privileged=CONFIRM=unattended；
-#     目标文件一律不落盘；审计有 DENY 行；无 --allow-w2
+#  3) 桌面入口只开只读面：write（域内 W1）一律 DENY readonly-entry，目标文件
+#     不落盘、审计有 DENY 行；privileged 档同样被拒（门先于 W2/tier）；无
+#     --allow-w2。W2 的 tier-deny/unattended 两态由 test_desktop 面4/5 覆盖
 #  4) pending（occ unstuck 后的真实形态）→ --desktop-chat 返回 4，
 #     stderr 含 pending
 #
@@ -157,8 +158,12 @@ esac
 audit_has 'tool=read .*result=OK .*danger=R .*confirm=read-tool' \
     && ok "chat-read-audit-fields" || bad "chat-read-audit-fields"
 
-# ---- 3) W2 在桌面入口被拒 ------------------------------------------------------
-PROBE=/opt/aikernel_b5_desktop_probe.txt
+# ---- 3) 桌面入口只开只读面：write 一律 DENY readonly-entry ----------------------
+# 域内目标（occ_w2_classify=W1）与 privileged 档都必须被 read_only 先拒——
+# 这条门不依赖 W2 确认面/tier（写面确认通道是 B5 后半）。W2 的
+# tier-deny/CONFIRM=unattended 两态由 test_desktop 面4/5（read_only=0 的
+# 控制台/-p 口径）覆盖。
+PROBE="$HOME/B5DESK-write-probe.txt"
 set_ctrl "{\"mode\":\"write\",\"path\":\"$PROBE\",\"content\":\"NO-WRITE\"}"
 rm -f "$PROBE" "$HOME/.aikernel/audit.log"
 printf '写文件\n' > "$T/prompt"
@@ -167,16 +172,16 @@ AIKERNEL_POLICY="$T/restricted.conf" \
     > "$T/f2.bin" 2>"$T/e2"
 RC=$?
 TEXT2=$(frames_text "$T/f2.bin")
-[ "$RC" -eq 0 ] && ok "chat-w2-restricted-rc0" \
-    || bad "chat-w2-restricted-rc=$RC ($(cat "$T/e2"))"
+[ "$RC" -eq 0 ] && ok "B5DESK write=deny rc0" \
+    || bad "B5DESK write=deny rc=$RC ($(cat "$T/e2"))"
 case "$TEXT2" in
-    *当前档位不允许高危写*) ok "chat-w2-restricted-tier-deny" ;;
-    *) bad "chat-w2-restricted-text: $TEXT2" ;;
+    *只开只读面*) ok "B5DESK write=deny readonly-entry" ;;
+    *) bad "B5DESK write=deny text: $TEXT2" ;;
 esac
-[ ! -e "$PROBE" ] && ok "chat-w2-restricted-no-file" \
-    || bad "chat-w2-restricted-file-written"
-audit_has 'tool=write .*result=DENY .*confirm=tier-deny' \
-    && ok "chat-w2-restricted-audit-deny" || bad "chat-w2-restricted-audit"
+[ ! -e "$PROBE" ] && ok "B5DESK write=deny no-file" \
+    || bad "B5DESK write=deny file-written"
+audit_has 'tool=write .*result=DENY .*confirm=readonly-entry' \
+    && ok "B5DESK write=deny audit" || bad "B5DESK write=deny audit"
 
 rm -f "$HOME/.aikernel/audit.log"
 AIKERNEL_POLICY="$T/privileged.conf" \
@@ -184,17 +189,17 @@ AIKERNEL_POLICY="$T/privileged.conf" \
     > "$T/f3.bin" 2>"$T/e3"
 RC=$?
 TEXT3=$(frames_text "$T/f3.bin")
-[ "$RC" -eq 0 ] && ok "chat-w2-privileged-rc0" \
-    || bad "chat-w2-privileged-rc=$RC ($(cat "$T/e3"))"
+[ "$RC" -eq 0 ] && ok "B5DESK write=deny privileged-rc0" \
+    || bad "B5DESK write=deny privileged-rc=$RC ($(cat "$T/e3"))"
 case "$TEXT3" in
-    *headless\ 默认拒绝*) ok "chat-w2-privileged-unattended" ;;
-    *) bad "chat-w2-privileged-text: $TEXT3" ;;
+    *只开只读面*) ok "B5DESK write=deny privileged-still-denied" ;;
+    *) bad "B5DESK write=deny privileged-text: $TEXT3" ;;
 esac
-[ ! -e "$PROBE" ] && ok "chat-w2-privileged-no-file" \
-    || bad "chat-w2-privileged-file-written"
-audit_has 'tool=write .*result=CONFIRM=unattended .*confirm=none' \
-    && ok "chat-w2-privileged-audit-unattended" \
-    || bad "chat-w2-privileged-audit"
+[ ! -e "$PROBE" ] && ok "B5DESK write=deny privileged-no-file" \
+    || bad "B5DESK write=deny privileged-file-written"
+audit_has 'tool=write .*result=DENY .*confirm=readonly-entry' \
+    && ok "B5DESK write=deny privileged-audit" \
+    || bad "B5DESK write=deny privileged-audit"
 
 # ---- 4) pending 会话 → BUSY(4) + stderr 含 pending -----------------------------
 DB2="$HOME/.occ/sessions-pending.db"

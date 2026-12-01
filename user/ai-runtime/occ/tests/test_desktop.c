@@ -33,6 +33,7 @@
 #include "occ_core/occ_session.h"
 #include "occ_llm/occ_llm.h"
 #include "occ_tools/occ_tools.h"
+#include "occ_tools/read_tools.h"
 #include "policy/ai_user_policy.h"
 
 #include <sqlite3.h>
@@ -510,6 +511,171 @@ int main(int argc, char **argv)
 		OK(audit_has("confirm=none"), "desk5-audit-confirm-none");
 		fclose(opts.stream_out);
 		occ_loop_result_free(&res);
+	}
+
+	/* ---- 面6：read_only=1（桌面入口）只放 R：write 域内(W1)被
+	 *      DENY readonly-entry；read 照常执行 ---- */
+	{
+		char target[320];
+		char args[512];
+
+		snprintf(target, sizeof(target), "%s/readonly-probe.txt",
+			 tmpdir);
+		unlink(target);
+		snprintf(args, sizeof(args),
+			 "{\"path\":\"%s\",\"content\":\"RO-SHOULD-NOT\"}",
+			 target);
+		sse_tool_then_text("write", args, "WRITE-ATTEMPTED");
+		memset(&gate, 0, sizeof(gate));
+		gate.tier = OCC_W2_TIER_RESTRICTED;
+		audit_reset();
+		opts_base(&opts, &gate, "写文件");
+		opts.read_only = 1;
+		memset(&res, 0, sizeof(res));
+		rc = occ_loop_run(db, &p, NULL, &opts, &res, err,
+				  sizeof(err));
+		OK(rc == OCC_LOOP_OK, "desk6-write-rc-ok");
+		OK(access(target, F_OK) != 0, "desk6-write-no-file");
+		OK(strstr(g_req_dump, "只开只读面") != NULL,
+		   "desk6-readonly-denied-fed-back");
+		OK(g_audit_n == 1, "desk6-audit-exactly-one-line");
+		OK(audit_has("tool=write"), "desk6-audit-tool-write");
+		OK(audit_has("result=DENY"), "desk6-audit-deny");
+		OK(audit_has("confirm=readonly-entry"),
+		   "desk6-audit-confirm-readonly");
+		fclose(opts.stream_out);
+		occ_loop_result_free(&res);
+
+		/* 同一 read_only=1 下 R 工具照常 */
+		snprintf(args, sizeof(args), "{\"path\":\"%s\"}", datafile);
+		sse_tool_then_text("read", args, "READONLY-READ-OK");
+		audit_reset();
+		opts_base(&opts, &gate, "读文件");
+		opts.read_only = 1;
+		memset(&res, 0, sizeof(res));
+		rc = occ_loop_run(db, &p, NULL, &opts, &res, err,
+				  sizeof(err));
+		OK(rc == OCC_LOOP_OK, "desk6-read-rc-ok");
+		OK(res.text && strstr(res.text, "READONLY-READ-OK") != NULL,
+		   "desk6-read-reply");
+		OK(g_audit_n == 1 && audit_has("danger=R"),
+		   "desk6-read-audit-r");
+		fclose(opts.stream_out);
+		occ_loop_result_free(&res);
+	}
+
+	/* ---- 面7：read_only=0（控制台/-p 口径）+ no_pending=1 → 同
+	 *      write 调用照旧执行（门只在桌面入口） ---- */
+	{
+		char target[320];
+		char args[512];
+		FILE *f;
+
+		snprintf(target, sizeof(target), "%s/writable-probe.txt",
+			 tmpdir);
+		unlink(target);
+		snprintf(args, sizeof(args),
+			 "{\"path\":\"%s\",\"content\":\"WRITE-OK\"}",
+			 target);
+		sse_tool_then_text("write", args, "WRITE-DONE");
+		memset(&gate, 0, sizeof(gate));
+		gate.tier = OCC_W2_TIER_RESTRICTED;
+		audit_reset();
+		opts_base(&opts, &gate, "写文件");
+		opts.read_only = 0;
+		memset(&res, 0, sizeof(res));
+		rc = occ_loop_run(db, &p, NULL, &opts, &res, err,
+				  sizeof(err));
+		OK(rc == OCC_LOOP_OK, "desk7-rc-ok");
+		f = fopen(target, "rb");
+		OK(f != NULL, "desk7-file-written");
+		if (f) {
+			char body[64];
+			size_t n = fread(body, 1, sizeof(body) - 1, f);
+
+			body[n] = '\0';
+			OK(!strcmp(body, "WRITE-OK"), "desk7-file-content");
+			fclose(f);
+		}
+		OK(!audit_has("readonly-entry"), "desk7-no-readonly-deny");
+		OK(res.text && strstr(res.text, "WRITE-DONE") != NULL,
+		   "desk7-reply");
+		fclose(opts.stream_out);
+		occ_loop_result_free(&res);
+	}
+
+	/* ---- 面8：桌面 env 工具面锁定——26 件；R 只允许只读白名单，
+	 *      其余一律非 R（read_only 门拒）。防将来新增/改档误把有副
+	 *      作用的工具标 R 而被桌面放行。 ---- */
+	{
+		occ_tool_ctx c0;
+		const occ_tool_def *defs;
+		const occ_tool_def *rd;
+		size_t n = 0, rn = 0, i, j;
+		int r_count = 0, nr_count = 0, bad = 0;
+
+		setenv("OCC_READ_TOOLS", "1", 1);
+		setenv("OCC_RECALL_TOOL", "1", 1);
+		setenv("OCC_NETCFG_TOOLS", "1", 1);
+		memset(&c0, 0, sizeof(c0));
+		c0.workdir = tmpdir;
+		defs = occ_tool_defs(&n);
+		rd = occ_read_tool_defs(&rn);
+		OK(n == 26, "desk8-desktop-tool-count-26");
+		for (i = 0; i < n; i++) {
+			const char *arg = "{}";
+			const char *risk;
+			int expect_r;
+
+			if (!strcmp(defs[i].name, "config_write_network"))
+				arg = "{\"action\":\"show\"}";
+			risk = occ_tool_effective_risk(&c0, defs[i].name,
+						       arg);
+			printf("desk8 tool=%s risk=%s\n", defs[i].name,
+			       risk);
+			expect_r = !strcmp(defs[i].name, "read") ||
+				   !strcmp(defs[i].name, "glob") ||
+				   !strcmp(defs[i].name, "grep") ||
+				   !strcmp(defs[i].name, "recall") ||
+				   !strcmp(defs[i].name,
+					   "config_write_network");
+			for (j = 0; rd && j < rn; j++)
+				if (!strcmp(rd[j].name, defs[i].name))
+					expect_r = 1;
+			if (!strcmp(risk, "R") && !expect_r) {
+				printf("FAIL desk8: %s risk=R not in"
+				       " allowlist\n", defs[i].name);
+				bad = 1;
+			}
+			if (expect_r && strcmp(risk, "R") != 0) {
+				printf("FAIL desk8: %s expected R got %s\n",
+				       defs[i].name, risk);
+				bad = 1;
+			}
+			if (!strcmp(risk, "R"))
+				r_count++;
+			else
+				nr_count++;
+		}
+		OK(r_count == 20, "desk8-r-count-20");
+		OK(nr_count == 6, "desk8-nonr-count-6");
+		OK(!bad, "desk8-r-allowlist");
+		/* 即使开关把 task/model_* 也注册进来，非 R 仍进不了桌面：
+		 * task=W1、model_benchmark=W1、install/remove=W2。 */
+		OK(strcmp(occ_tool_effective_risk(&c0, "task", "{}"),
+			  "R") != 0, "desk8-task-not-r");
+		OK(strcmp(occ_tool_effective_risk(&c0, "model_benchmark",
+						  "{}"), "R") != 0,
+		   "desk8-model-benchmark-not-r");
+		OK(strcmp(occ_tool_effective_risk(&c0, "model_install",
+						  "{}"), "R") != 0,
+		   "desk8-model-install-not-r");
+		OK(strcmp(occ_tool_effective_risk(&c0, "model_remove",
+						  "{}"), "R") != 0,
+		   "desk8-model-remove-not-r");
+		unsetenv("OCC_READ_TOOLS");
+		unsetenv("OCC_RECALL_TOOL");
+		unsetenv("OCC_NETCFG_TOOLS");
 	}
 
 	occ_db_close(db);
