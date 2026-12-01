@@ -141,14 +141,14 @@ int occ_trace_tool(const char *trace_dir, const char *session_id,
 	for (char *p = dir + 1; *p; p++) {
 		if (*p == '/') {
 			*p = '\0';
-			if (mkdir(dir, 0755) && errno != EEXIST) {
+			if (mkdir(dir, 0700) && errno != EEXIST) {
 				trace_warn_once(dir, strerror(errno));
 				return -1;
 			}
 			*p = '/';
 		}
 	}
-	if (mkdir(dir, 0755) && errno != EEXIST) {
+	if (mkdir(dir, 0700) && errno != EEXIST) {
 		trace_warn_once(dir, strerror(errno));
 		return -1;
 	}
@@ -191,7 +191,7 @@ int occ_trace_tool(const char *trace_dir, const char *session_id,
 		 ts, occ_monotonic_ms(), session_id,
 		 msg_id ? msg_id : "", g_seq, tool ? tool : "",
 		 args_esc, rc, dur_ms, out_bytes);
-	fd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644);
+	fd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0600);
 	if (fd < 0) {
 		trace_warn_once(path, strerror(errno));
 		return -1;

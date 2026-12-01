@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -100,6 +101,7 @@ int occ_telemetry_flush(void)
 {
 	const char *root;
 	struct pq_write_stat st;
+	mode_t old_umask;
 	int r;
 
 	if (!occ_telemetry_enabled() || g_n == 0)
@@ -109,13 +111,19 @@ int occ_telemetry_flush(void)
 		g_n = 0;
 		return -1;
 	}
+	/* B5-3 §7：新建目录 0700、新建文件 0600（仅新建；既有路径
+	 * 权限不变）。as_parquet 的 mkdir/fopen 模式受 umask 约束，
+	 * 此调用窗口内临时收紧 0077，返回前恢复。 */
+	old_umask = umask(0077);
 	if (as_pq_ensure_root(root) != 0) {
+		umask(old_umask);
 		g_n = 0;
 		return -1;
 	}
 	memset(&st, 0, sizeof(st));
 	r = as_pq_write_telemetry(root, g_rows, (size_t)g_n,
 				  as_pq_btime(), 65536, &st);
+	umask(old_umask);
 	g_n = 0;
 	return r;
 }

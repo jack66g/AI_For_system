@@ -180,7 +180,7 @@ CORE_BINS := tests/test_session tests/test_tokens tests/test_loop \
 	     tests/test_ac tests/test_telemetry tests/test_replay \
 	     tests/test_task tests/test_orch tests/test_review \
 	     tests/test_cli_rc tests/test_model_tools tests/test_kernel_tools \
-	     tests/test_settings tests/test_read_tools tests/test_desktop
+	     tests/test_settings tests/test_read_tools tests/test_desktop tests/test_perms
 
 BIN_OCC := occ
 
@@ -205,7 +205,7 @@ test: $(BIN_OCC) $(PURE_BINS) $(CORE_BINS) tests/test_w2gate tests/test_plan_gat
 				  tests/test_plan_gate tests/test_netcfg tests/test_cli_rc tests/test_net_timeout \
 				  tests/test_lang tests/test_lang_tools tests/test_model_tools \
 				  tests/test_kernel_tools tests/test_read_tools tests/test_settings \
-				  tests/test_desktop; do \
+				  tests/test_desktop tests/test_perms; do \
 		./$$t || exit 1; \
 	done
 	@bash tests/desktop_drill.sh
@@ -652,6 +652,14 @@ tests/test_ac: tests/test_ac.c $(CORE_OBJS) $(TOOLS_OBJS) $(LLM_OBJS) $(LLM_CALL
 tests/test_telemetry: tests/test_telemetry.c $(OBJ_DIR)/occ_core/occ_telemetry.o $(PQ_REUSE_OBJS)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ tests/test_telemetry.c \
 		$(OBJ_DIR)/occ_core/occ_telemetry.o $(PQ_REUSE_OBJS) $(LDLIBS)
+
+# B5-3 §7：~/.occ 新建路径权限（目录 0700 / 文件 0600）+ 存量 0755/0644
+# 不动（umask(002) 下直调生产 API；链集合同 test_ac）
+tests/test_perms: tests/test_perms.c $(CORE_OBJS) $(TOOLS_OBJS) $(LLM_OBJS) $(LLM_CALL_OBJ) $(HTTP_CLIENT_OBJ) $(SME_REUSE_OBJS) $(PQ_REUSE_OBJS) $(STORE_LIB) $(SQLITE_LIB) $(MBEDTLS_LIBS) $(LANG_OBJ)
+	$(CC) $(CFLAGS) $(INCLUDES) $(SQLITE_INC) -o $@ tests/test_perms.c \
+		$(CORE_OBJS) $(TOOLS_OBJS) $(LLM_OBJS) $(LLM_CALL_OBJ) \
+		$(HTTP_CLIENT_OBJ) $(SME_REUSE_OBJS) $(PQ_REUSE_OBJS) $(STORE_LIB) $(SQLITE_LIB) $(MBEDTLS_LIBS) \
+		$(LDLIBS) $(LANG_OBJ)
 
 # revert（T9b2）：/undo 三段式 + schema v1→v2 迁移 + 快照回滚（链
 # tools 对象——mangle/快照与执行同口径；E7 + catalog.o+tokens.o=
