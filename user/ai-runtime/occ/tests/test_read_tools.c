@@ -2490,7 +2490,8 @@ static void test_capacity(void)
 	}
 
 	unsetenv("OCC_NETCFG_TOOLS");
-	unsetenv("OCC_ORCH_TOOLS");
+	/* B5.3 §4.1：缺省开——本面要 read-only 24 件基线，显式置 0 */
+	setenv("OCC_ORCH_TOOLS", "0", 1);
 	unsetenv("OCC_MODEL_TOOLS");
 	unsetenv("OCC_KERNEL_TOOLS");
 	unsetenv("OCC_RECALL_TOOL");

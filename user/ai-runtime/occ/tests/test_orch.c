@@ -74,9 +74,47 @@
 #include "occ_core/orch.h"
 #include "occ_tools/occ_tools.h"	/* E3：task 工具全链演练 */
 #include "occ_utf8.h"		/* E10 复跑 R6：distill payload 合法性断言 */
+#include "policy/ai_user_policy.h"	/* B5.3：task 审计桩签名 */
 
 static int n_fail;
 static int n_ok;
+
+/* ---- B5.3 §4.4：task 审计桩 ----
+ * 强定义压过 tools.c 的弱引用（本二进制不链 policy 对象）：截获
+ * task/task-return 与 W2 审计行供断言；写失败模拟（返回 -1）验证
+ * "审计失败不改裁决"。 */
+static char g_audit[48][800];
+static int g_audit_n;
+
+int ai_policy_audit_ex(uid_t uid, enum ai_policy_mode mode, const char *tool,
+		       const char *args, const char *result,
+		       const char *lease_id, const char *danger,
+		       const char *confirm_source)
+{
+	if (g_audit_n < (int)(sizeof(g_audit) / sizeof(g_audit[0]))) {
+		snprintf(g_audit[g_audit_n], sizeof(g_audit[0]),
+			 "uid=%u mode=%d tool=%s args=%s result=%s "
+			 "lease=%s danger=%s confirm=%s",
+			 (unsigned)uid, (int)mode,
+			 tool ? tool : "(null)", args ? args : "(null)",
+			 result ? result : "(null)",
+			 lease_id ? lease_id : "(null)",
+			 danger ? danger : "(null)",
+			 confirm_source ? confirm_source : "(null)");
+		g_audit_n++;
+	}
+	return 0;
+}
+
+static int audit_find(const char *needle)
+{
+	int i;
+
+	for (i = 0; i < g_audit_n; i++)
+		if (strstr(g_audit[i], needle))
+			return 1;
+	return 0;
+}
 
 #define OK(cond, name) do { \
 	if (cond) { n_ok++; printf("ok %s\n", name); } \
@@ -646,6 +684,74 @@ static int wait_marker(const char *path, const char *needle,
 		msleep(10);
 	}
 	return -1;
+}
+
+/*
+ * B5.3 §4.2 S1：子进程 env 探针（prompt="sim:env <name>"；auto 任务面
+ * 会追加结果文件行，sim_main 取首行净名）。成功返回 0 且 out=值
+ * （"(null)"=未继承）；spawn/等待失败 -1。
+ */
+static int probe_env(const char *name, char *out, size_t cap)
+{
+	occ_orch_spawn_opts o;
+	occ_orch_child *c = NULL;
+	occ_orch_result r;
+	char prompt[128], err[256], needle[160];
+	int rc = -1;
+
+	out[0] = '\0';
+	snprintf(prompt, sizeof(prompt), "sim:env %s", name);
+	memset(&o, 0, sizeof(o));
+	o.prompt = prompt;
+	o.occ_bin = self_bin;
+	o.parent_session = g_psid;
+	o.env = g_sim_env;
+	o.timeout_ms = 15000;
+	if (occ_orch_spawn(g_o, &o, &c, err, sizeof(err)) != OCC_ORCH_OK)
+		return -1;
+	memset(&r, 0, sizeof(r));
+	if (occ_orch_wait(c, &r, err, sizeof(err)) == 0) {
+		snprintf(needle, sizeof(needle), "SIM-ENV %s=", name);
+		if (r.stdout_tail) {
+			const char *p = strstr(r.stdout_tail, needle);
+
+			if (p) {
+				size_t n;
+
+				p += strlen(needle);
+				n = strcspn(p, "\n");
+				if (n >= cap)
+					n = cap - 1;
+				memcpy(out, p, n);
+				out[n] = '\0';
+				rc = 0;
+			}
+		}
+		occ_orch_result_free(&r);
+	}
+	return rc;
+}
+
+/* B5.3 §4.2 S5：进程是否已死（ESRCH 或 /proc 状态 Z=僵尸已死） */
+static int pid_dead(pid_t pid)
+{
+	char path[64], buf[512];
+	FILE *f;
+	char *p;
+
+	if (kill(pid, 0) != 0)
+		return 1;
+	snprintf(path, sizeof(path), "/proc/%d/stat", (int)pid);
+	f = fopen(path, "r");
+	if (!f)
+		return 1;
+	if (!fgets(buf, sizeof(buf), f)) {
+		fclose(f);
+		return 1;
+	}
+	fclose(f);
+	p = strrchr(buf, ')');		/* comm 可含空格/括号 */
+	return p && p[1] == ' ' && p[2] == 'Z';
 }
 
 /* worker 结果行解析：ok= fail= busy= wall_ms= */
@@ -1425,6 +1531,7 @@ static int unit_main(void)
 		setenv("OCC_ORCH_TOOLS", "1", 1);
 		setenv("OCC_ORCH_BIN", self_bin, 1);	/* 子进程=本 sim */
 		setenv("OCC_ORCH_SIM", "1", 1);		/* 分发键随 env 继承 */
+		g_audit_n = 0;				/* B5.3：隔离本段审计 */
 		memset(&tc, 0, sizeof(tc));
 		tc.db = g_db;
 		tc.session_id = g_psid;
@@ -1457,6 +1564,15 @@ static int unit_main(void)
 		}
 		OK(tid[0] == 't', "h1-tid-extracted");
 		occ_tool_result_free(&tr);
+		/* B5.3 §4.4：spawn 恰一行 task 审计——字段齐全、无 prompt 正文 */
+		OK(g_audit_n == 1 && audit_find("tool=task args=") &&
+		   audit_find("action=spawn") && audit_find("id=") &&
+		   audit_find("session=") && audit_find("fileset=1") &&
+		   audit_find("prompt_len=") && audit_find("result=ALLOW") &&
+		   audit_find("danger=W1") && audit_find("confirm=orch"),
+		   "h1-task-audit-row");
+		OK(!audit_find("sim:report") && !audit_find("目标达成"),
+		   "h1-task-audit-no-prompt");
 
 		/* H1b E10 复跑 R1 工具面全链：brief.rework_max=1 → occ_task
 		 * 行=1（虫①发源地=task_spawn 解析了 brief 却没传 spawn_opts，
@@ -1581,6 +1697,11 @@ static int unit_main(void)
 		   tr.text && strstr(tr.text, "\"recorded\":true"),
 		   "h5-tool-return");
 		occ_tool_result_free(&tr);
+		/* B5.3 §4.4：return 单独一行 task-return（含收口后状态） */
+		OK(audit_find("tool=task-return args=") &&
+		   audit_find("action=return") && audit_find("status=") &&
+		   audit_find("exit=-") && audit_find("result=ALLOW") &&
+		   audit_find("confirm=orch"), "h5-task-return-audit");
 		{
 			occ_task_event_row *evs = NULL;
 			size_t nevs = 0, k;
@@ -1952,6 +2073,216 @@ static int unit_main(void)
 		}
 	}
 	occ_orch_set_backoff_ms(g_o, 0);	/* 复位缺省 30s */
+
+	/* ===== J B5.3 §4.2：子代理隔离（child 工具表/env 白名单/深度/
+	 * PDEATHSIG） ===== */
+	{
+		const occ_tool_def *defs;
+		size_t n = 0, i;
+		int has_bash = 0, has_task = 0, has_read = 0, has_write = 0;
+		int has_rm = 0, has_mkdir = 0;
+		occ_tool_ctx cc;
+		occ_tool_result cr;
+		char v[256];
+
+		/* J1：child 工具表（无 bash/task/netcfg/model/netlink_sense） */
+		setenv("OCC_ORCH_TOOLS", "1", 1);
+		setenv("OCC_READ_TOOLS", "1", 1);
+		setenv("OCC_RECALL_TOOL", "1", 1);
+		setenv("OCC_CHILD_MODE", "1", 1);
+		defs = occ_tool_defs(&n);
+		for (i = 0; i < n; i++) {
+			if (!strcmp(defs[i].name, OCC_T_BASH))
+				has_bash = 1;
+			if (!strcmp(defs[i].name, OCC_T_TASK))
+				has_task = 1;
+			if (!strcmp(defs[i].name, OCC_T_READ))
+				has_read = 1;
+			if (!strcmp(defs[i].name, OCC_T_WRITE))
+				has_write = 1;
+			if (!strcmp(defs[i].name, OCC_T_RM))
+				has_rm = 1;
+			if (!strcmp(defs[i].name, OCC_T_MKDIR))
+				has_mkdir = 1;
+		}
+		/* 本链面不含 read_tools.o：8 基础（去 bash）+ recall = 9 */
+		OK(n == 9, "j1-child-defs-count");
+		OK(!has_bash, "j1-child-defs-no-bash");
+		OK(!has_task, "j1-child-defs-no-task");
+		OK(has_read && has_write && has_rm && has_mkdir,
+		   "j1-child-defs-has-base");
+		OK(!occ_tool_is_known(OCC_T_BASH), "j1-child-known-no-bash");
+		OK(!occ_tool_is_known(OCC_T_TASK), "j1-child-known-no-task");
+		OK(!occ_tool_is_known(OCC_T_NETCFG), "j1-child-known-no-netcfg");
+		OK(!occ_tool_is_known(OCC_T_MODEL_INSTALL),
+		   "j1-child-known-no-model");
+		OK(!occ_tool_is_known(OCC_T_NETLINK_SENSE),
+		   "j1-child-known-no-sense");
+		OK(occ_tool_is_known(OCC_T_READ) &&
+		   occ_tool_is_known(OCC_T_WRITE), "j1-child-known-base");
+		OK(!strcmp(occ_tool_effective_risk(NULL, OCC_T_BASH, "{}"),
+			   "W2"), "j1-child-risk-bash-W2");
+		OK(!strcmp(occ_tool_effective_risk(NULL, OCC_T_READ,
+						   "{\"path\":\"/tmp/x\"}"), "R"),
+		   "j1-child-risk-read-R");
+		memset(&cc, 0, sizeof(cc));
+		cc.workdir = tmpdir;
+		memset(&cr, 0, sizeof(cr));
+		OK(occ_tool_exec(&cc, OCC_T_BASH, "j1b",
+				 "{\"command\":\"echo hi\"}", &cr) != 0 &&
+		   cr.text && strstr(cr.text, "未知工具") &&
+		   strstr(cr.text, "child"), "j1-child-exec-bash-unknown");
+		occ_tool_result_free(&cr);
+		memset(&cr, 0, sizeof(cr));
+		OK(occ_tool_exec(&cc, OCC_T_TASK, "j1c",
+				 "{\"action\":\"status\",\"task_id\":\"x\"}",
+				 &cr) != 0 && cr.text &&
+		   strstr(cr.text, "未知工具") && strstr(cr.text, "child"),
+		   "j1-child-exec-task-unknown");
+		occ_tool_result_free(&cr);
+		{
+			occ_console_result cons;
+
+			memset(&cons, 0, sizeof(cons));
+			OK(occ_console_bash(&cc, "echo hi", tmpdir, 0, &cons)
+			   == 0 && cons.denied == 1 &&
+			   strstr(cons.msg, "child") != NULL,
+			   "j1-child-console-denied");
+			occ_console_result_free(&cons);
+		}
+		unsetenv("OCC_CHILD_MODE");
+
+		/* J2：深度闸——depth>0 的 spawn 返回 EDEPTH，不建活子 */
+		setenv("OCC_ORCH_DEPTH", "1", 1);
+		{
+			occ_orch_spawn_opts zo;
+			occ_orch_child *zc = NULL;
+			int zrc;
+
+			memset(&zo, 0, sizeof(zo));
+			zo.prompt = "sim:ok";
+			zo.occ_bin = self_bin;
+			zo.parent_session = g_psid;
+			zo.env = g_sim_env;
+			zrc = occ_orch_spawn(g_o, &zo, &zc, err, sizeof(err));
+			OK(zrc == OCC_ORCH_EDEPTH, "j2-depth-rejected");
+			OK(zrc == OCC_ORCH_EDEPTH && strstr(err, "depth") != NULL,
+			   "j2-depth-message");
+			OK(zc == NULL && occ_orch_nrunning(g_o) == 0,
+			   "j2-depth-no-child");
+		}
+		unsetenv("OCC_ORCH_DEPTH");
+
+		/* J3：env 白名单（凭据/开关全剔）+ 显式注入键 */
+		setenv("OCC_DESKTOP_CONFIRM", "1", 1);
+		setenv("OCC_KERNEL_TOOLS", "1", 1);
+		setenv("OCC_NETCFG_TOOLS", "1", 1);
+		setenv("OCC_MODEL_TOOLS", "1", 1);
+		setenv("OPENAI_API_KEY", "sk-test-parent", 1);
+		setenv("ANTHROPIC_API_KEY", "sk-ant-parent", 1);
+		setenv("AWS_SECRET_ACCESS_KEY", "aws-parent", 1);
+		OK(probe_env("OCC_ORCH_TOOLS", v, sizeof(v)) == 0 &&
+		   !strcmp(v, "(null)"), "j3-env-no-orch-tools");
+		OK(probe_env("OCC_DESKTOP_CONFIRM", v, sizeof(v)) == 0 &&
+		   !strcmp(v, "(null)"), "j3-env-no-desktop");
+		OK(probe_env("OCC_KERNEL_TOOLS", v, sizeof(v)) == 0 &&
+		   !strcmp(v, "(null)"), "j3-env-no-kernel");
+		OK(probe_env("OCC_NETCFG_TOOLS", v, sizeof(v)) == 0 &&
+		   !strcmp(v, "(null)"), "j3-env-no-netcfg");
+		OK(probe_env("OCC_MODEL_TOOLS", v, sizeof(v)) == 0 &&
+		   !strcmp(v, "(null)"), "j3-env-no-model");
+		OK(probe_env("OPENAI_API_KEY", v, sizeof(v)) == 0 &&
+		   !strcmp(v, "(null)"), "j3-env-no-openai-key");
+		OK(probe_env("ANTHROPIC_API_KEY", v, sizeof(v)) == 0 &&
+		   !strcmp(v, "(null)"), "j3-env-no-anthropic-key");
+		OK(probe_env("AWS_SECRET_ACCESS_KEY", v, sizeof(v)) == 0 &&
+		   !strcmp(v, "(null)"), "j3-env-no-aws-key");
+		OK(probe_env("OCC_CHILD_MODE", v, sizeof(v)) == 0 &&
+		   !strcmp(v, "1"), "j3-env-child-mode-1");
+		OK(probe_env("OCC_ORCH_DEPTH", v, sizeof(v)) == 0 &&
+		   !strcmp(v, "1"), "j3-env-depth-1");
+		OK(probe_env("OCC_READ_TOOLS", v, sizeof(v)) == 0 &&
+		   !strcmp(v, "1"), "j3-env-read-tools-1");
+		OK(probe_env("OCC_RECALL_TOOL", v, sizeof(v)) == 0 &&
+		   !strcmp(v, "1"), "j3-env-recall-tool-1");
+		OK(probe_env("OCC_DB", v, sizeof(v)) == 0 &&
+		   strcmp(v, "(null)") != 0 && v[0], "j3-env-db-injected");
+		OK(probe_env("HOME", v, sizeof(v)) == 0 &&
+		   strcmp(v, "(null)") != 0 && v[0], "j3-env-home-kept");
+		OK(probe_env("PATH", v, sizeof(v)) == 0 &&
+		   strcmp(v, "(null)") != 0 && v[0], "j3-env-path-kept");
+		unsetenv("OCC_DESKTOP_CONFIRM");
+		unsetenv("OCC_KERNEL_TOOLS");
+		unsetenv("OCC_NETCFG_TOOLS");
+		unsetenv("OCC_MODEL_TOOLS");
+		unsetenv("OPENAI_API_KEY");
+		unsetenv("ANTHROPIC_API_KEY");
+		unsetenv("AWS_SECRET_ACCESS_KEY");
+
+		/* J4：PDEATHSIG——中间进程 spawn 挂起子后被杀，子必须同死 */
+		{
+			char pidf[256];
+			pid_t mid;
+			FILE *pf;
+			int i2, got = 0, mpid = 0, cpid = 0;
+
+			snprintf(pidf, sizeof(pidf), "%s/pdeathsig_%d.txt",
+				 tmpdir, (int)getpid());
+			mid = fork();
+			if (mid == 0) {
+				occ_db *mdb;
+				occ_orch *mo;
+				occ_orch_spawn_opts po;
+				occ_orch_child *pc = NULL;
+
+				mdb = occ_db_open(g_dbpath, err, sizeof(err));
+				if (!mdb)
+					_exit(9);
+				mo = occ_orch_new(mdb);
+				if (!mo)
+					_exit(9);
+				memset(&po, 0, sizeof(po));
+				po.prompt = "sim:hang 30";
+				po.parent_session = g_psid;
+				po.occ_bin = self_bin;
+				po.env = g_sim_env;
+				if (occ_orch_spawn(mo, &po, &pc, err,
+						   sizeof(err)) != OCC_ORCH_OK)
+					_exit(9);
+				pf = fopen(pidf, "w");
+				if (!pf)
+					_exit(9);
+				fprintf(pf, "%d %d\n", (int)getpid(),
+					(int)occ_orch_child_pid(pc));
+				fclose(pf);
+				for (;;)
+					pause();
+			}
+			for (i2 = 0; i2 < 500 && !got; i2++) {
+				pf = fopen(pidf, "r");
+				if (pf) {
+					if (fscanf(pf, "%d %d", &mpid, &cpid) ==
+					    2)
+						got = 1;
+					fclose(pf);
+				}
+				msleep(10);
+			}
+			OK(got && mid == (pid_t)mpid && cpid > 0 &&
+			   mid > 0, "j4-pdeathsig-ready");
+			if (got) {
+				OK(kill(cpid, 0) == 0, "j4-child-alive-before");
+				kill(mid, SIGKILL);
+				waitpid(mid, NULL, 0);
+			}
+			for (i2 = 0; i2 < 500 && !pid_dead(cpid); i2++)
+				msleep(10);
+			(void)waitpid(cpid, NULL, WNOHANG);	/* subreaper 面收尸 */
+			OK(got && pid_dead(cpid), "j4-child-dies-with-parent");
+			OK(got && kill(cpid, 0) != 0, "j4-no-residual-process");
+			unlink(pidf);
+		}
+	}
 
 	occ_orch_free(g_o);
 	occ_db_close(g_db);
@@ -2336,8 +2667,13 @@ static int e9_redrive_main(int argc, char **argv)
 
 int main(int argc, char **argv)
 {
-	/* sim 分发键=env 标记（spawn 的 argv 形状与真 occ -p 逐字一致） */
-	if (getenv("OCC_ORCH_SIM") && argc >= 2 && !strcmp(argv[1], "-p"))
+	/* sim 分发键：env 标记（spawn 的 argv 形状与真 occ -p 逐字一致）；
+	 * B5.3：orch 的 env 白名单不再继承 OCC_ORCH_SIM——工具面 spawn
+	 * （task 工具）的 prompt 是渲染后的任务书（内含 "sim:" 触发词），
+	 * 以 prompt 子串判定同样分发到 sim_main（仅本测试二进制）。 */
+	if (argc >= 2 && !strcmp(argv[1], "-p") &&
+	    (getenv("OCC_ORCH_SIM") ||
+	     (argc >= 3 && argv[2] && strstr(argv[2], "sim:"))))
 		return sim_main(argc, argv);
 	if (argc >= 2 && !strcmp(argv[1], "--b2w"))
 		return b2w_main(argc, argv);

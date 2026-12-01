@@ -42,9 +42,10 @@
  * 接入主程序（occ.c 进程级实例），headless `occ -p` 协议零变化。
  *
  * E3 追加（§8 棒 E3——Task 工具+派发协议）：
- *  - occ_orch_tools_enabled：OCC_ORCH_TOOLS 总闸（默认关——第七工具
- *    task 与判级提示段仅在开关打开时注册/注入；默认路径 LLM 请求字节
- *    零变化，差分 62/62 与 p-smoke 红线不动）。
+ *  - occ_orch_tools_enabled：OCC_ORCH_TOOLS 总闸（B5.3 §4.1 起**缺省开**
+ *    ——控制台/TUI/`-p` 同一个大脑默认可用 task；显式 OCC_ORCH_TOOLS=0
+ *    关闭，=1 保持兼容；其它取值按缺省开并 stderr 提示一次。桌面
+ *    `--desktop-chat` 仍不可用（入口不加 .orch，执行面拒）。
  *  - 文件集互斥（§3 拍板 7 独占声明）：spawn 携带 fileset（绝对路径
  *    数组）→ 并发闸之后、任务面建行之前查登记表，与在跑任务声明撞车
  *    即 OCC_ORCH_EFILESET 拒绝（任务面未动，干净拒绝）；spawn 成功即
@@ -83,6 +84,17 @@
 #define OCC_ORCH_EFILESET	(-6)	/* E3：文件集与在跑任务独占声明冲突 */
 #define OCC_ORCH_EBUDGET	(-7)	/* E7：预算熔断（任务累计 in+out 已超
 					 * max_tokens——spawn 前拒绝再派） */
+#define OCC_ORCH_EDEPTH		(-8)	/* B5.3 §4.2 S2：深度限制——子代理
+					 * （OCC_ORCH_DEPTH>0）不可再派发 */
+
+/*
+ * B5.3 §4.2：子代理隔离的两个 env 键（S1 白名单外，显式注入）。
+ *   OCC_CHILD_MODE=1   子代理模式（工具表最小化：无 bash/task/netcfg/
+ *                      model 四件/netlink_sense；见 tools.c child 面）
+ *   OCC_ORCH_DEPTH=<n> 派发深度（父缺省 0；子=depth+1；只有 0 可 spawn）
+ */
+#define OCC_ORCH_CHILD_ENV	"OCC_CHILD_MODE"
+#define OCC_ORCH_DEPTH_ENV	"OCC_ORCH_DEPTH"
 
 /* E7：在跑预算探查节流间隔（poll 活检查点查库频率上限；子会话
  * usage 由子进程实时写同库——WAL 下读不阻塞写） */
@@ -140,10 +152,15 @@ typedef struct occ_orch_child occ_orch_child;	/* 活子（终局即失效） */
  *   workdir       子进程 cwd；NULL=继承当前
  *   stdout_path / stderr_path  子进程输出重定向文件；NULL=/tmp 下
  *                 mkstemp 自动生成（终局读回后随 child 释放删除）
- *   env           附加环境 NAME=VALUE 数组（NULL 结尾）；OCC_DB 由
- *                 运行时自动注入（=本运行时库路径，子会话/任务同库；
- *                 env 中同名项后写覆盖）；有任务面时 OCC_TASK_RESULT_FILE
- *                 亦自动注入（见头注 E3 段）
+ *   env           附加环境 NAME=VALUE 数组（NULL 结尾）。B5.3 §4.2 S1：
+ *                 子进程只拿白名单（HOME USER LOGNAME SHELL PATH TERM
+ *                 LANG LC_ALL LC_CTYPE LC_NUMERIC TZ TMPDIR OCC_MODEL_TOML
+ *                 OCC_PROVIDER_TOML）+ 本数组显式附加 + 运行时注入
+ *                 （OCC_DB/OCC_TASK_ID/OCC_TASK_FILESET/OCC_TASK_RESULT_FILE/
+ *                 OCC_CHILD_MODE=1/OCC_ORCH_DEPTH=<父+1>/OCC_READ_TOOLS=1/
+ *                 OCC_RECALL_TOOL=1）；其余 environ 一律剔除（含
+ *                 OCC_ORCH_TOOLS/OCC_DESKTOP 前缀/OCC 密钥类变量/
+ *                 OPENAI、ANTHROPIC、AWS 前缀）。
  *   timeout_ms    per-任务墙钟上限；0=无限。超时→取消同路径
  *   fileset       E3：授权文件集（独占声明；元素须绝对路径——调用方
  *                 归一）。与在跑任务撞车 → OCC_ORCH_EFILESET 拒绝；
@@ -250,9 +267,12 @@ const char *occ_orch_child_task(const occ_orch_child *c);	/* 空=无 */
 /* ---- E3：Task 工具/判级提示段总闸 + 文件集互斥 + 任务查询 ---- */
 
 /*
- * occ_orch_tools_enabled - OCC_ORCH_TOOLS 开关（env；非空且非 "0"/
- * "false" 即开）。开=第七工具 task 注册（occ_tool_defs 返回 7 件）+
- * 判级提示段并入系统提示；关=全部零变化（差分/p-smoke 红线路径）。
+ * occ_orch_tools_enabled - OCC_ORCH_TOOLS 开关（B5.3 §4.1 语义）。
+ * 缺省 true（未置位/空=开）；取值只认首字符：'0'=关、'1'=开；其余
+ * 非法值按缺省 true 并在 stderr 提示一次（不阻塞）。开=第七工具 task
+ * 注册（occ_tool_defs 追加 task+recall）+ 判级提示段并入系统提示；
+ * 关=全部零变化。子代理侧不继承本开关（env 白名单；OCC_CHILD_MODE=1
+ * 工具表另有最小化过滤）。
  */
 int occ_orch_tools_enabled(void);
 

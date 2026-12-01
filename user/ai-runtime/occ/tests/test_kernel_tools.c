@@ -286,8 +286,9 @@ static void test_defs_switches(void)
 	const occ_tool_def *defs;
 	size_t n = 0;
 
+	/* B5.3 §4.1：缺省开——本面要基础 9 件基线，显式置 0 */
 	unsetenv("OCC_NETCFG_TOOLS");
-	unsetenv("OCC_ORCH_TOOLS");
+	setenv("OCC_ORCH_TOOLS", "0", 1);
 	unsetenv("OCC_MODEL_TOOLS");
 	unsetenv("OCC_KERNEL_TOOLS");
 	unsetenv("OCC_READ_TOOLS");
@@ -330,7 +331,7 @@ static void test_defs_switches(void)
 	CK(n == 11, "defs-orch-11");
 	CK(strcmp(defs[9].name, OCC_T_TASK) == 0 &&
 	   strcmp(defs[10].name, OCC_T_RECALL) == 0, "defs-orch-index");
-	unsetenv("OCC_ORCH_TOOLS");
+	setenv("OCC_ORCH_TOOLS", "0", 1);	/* B5.3：缺省开，显式关 */
 	setenv("OCC_MODEL_TOOLS", "1", 1);
 	defs = occ_tool_defs(&n);
 	CK(n == 12, "defs-model-12");
@@ -812,7 +813,7 @@ static void test_b4_read_capacity(void)
 	size_t n = 0, nn, i;
 
 	unsetenv("OCC_NETCFG_TOOLS");
-	unsetenv("OCC_ORCH_TOOLS");
+	setenv("OCC_ORCH_TOOLS", "0", 1);	/* B5.3：缺省开，显式关 */
 	unsetenv("OCC_MODEL_TOOLS");
 	unsetenv("OCC_KERNEL_TOOLS");
 	unsetenv("OCC_RECALL_TOOL");
@@ -872,8 +873,8 @@ static void test_b4_read_capacity(void)
 	   strcmp(rows[30].risk, "R") == 0 && rows[30].confirm == 0,
 	   "all-flags-catalog-last-R");
 
-	/* 还原内核单开（后续 test_tools 与收尾依赖） */
-	unsetenv("OCC_ORCH_TOOLS");
+	/* 还原内核单开（后续 test_tools 与收尾依赖；B5.3：显式关） */
+	setenv("OCC_ORCH_TOOLS", "0", 1);
 	unsetenv("OCC_NETCFG_TOOLS");
 	unsetenv("OCC_MODEL_TOOLS");
 	unsetenv("OCC_READ_TOOLS");

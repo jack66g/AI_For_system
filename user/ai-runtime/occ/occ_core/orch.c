@@ -28,6 +28,13 @@
  *   len/4 估算兜底标 estimated）/max_tokens 熔断三检查点（spawn 前
  *   拒绝再派、poll 在跑节流探查超限走取消同路径、终局记账后
  *   escalate——复用既有状态机路，不静默）。
+ *
+ * B5.3 追加（§4.1/§4.2——task 开放 + 子代理隔离）：
+ *   总闸缺省开（显式 OCC_ORCH_TOOLS=0 关）；子进程 env 白名单
+ *   （ORCH_ENV_KEEP + 显式注入 OCC_CHILD_MODE/OCC_ORCH_DEPTH=父+1/
+ *   OCC_READ_TOOLS/OCC_RECALL_TOOL，其余 environ 全剔）；深度闸
+ *   （depth>0 的 spawn 返回 OCC_ORCH_EDEPTH）；fork 后 execve 前
+ *   PR_SET_PDEATHSIG(SIGKILL) + getppid 竞态复查（父死子死）。
  */
 #define _POSIX_C_SOURCE 200809L
 #include <errno.h>
@@ -39,6 +46,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <sys/prctl.h>		/* B5.3 §4.2 S5：PR_SET_PDEATHSIG */
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -103,12 +111,40 @@ struct occ_orch {
 
 /* ---- E3：总闸 ---- */
 
+/*
+ * B5.3 §4.1：OCC_ORCH_TOOLS 缺省开——未置位/空=true；只认首字符
+ * '0'（关）/ '1'（兼容开）；其余取值按缺省 true 并 stderr 提示一次
+ * （不阻塞、不改变裁决）。桌面入口靠"不加 .orch + 执行面拒"保持不可用。
+ */
 int occ_orch_tools_enabled(void)
 {
+	static int warned;
 	const char *v = getenv("OCC_ORCH_TOOLS");
 
-	return v && v[0] && strcmp(v, "0") != 0 &&
-	       strcasecmp(v, "false") != 0;
+	if (!v || !v[0])
+		return 1;			/* 缺省开 */
+	if (v[0] == '0')
+		return 0;
+	if (v[0] == '1')
+		return 1;
+	if (!warned) {
+		warned = 1;
+		fprintf(stderr, L_("occ-orch: OCC_ORCH_TOOLS=%.32s 非法（只认 0/1）"
+			"——按缺省（开）处理\n"), v);
+	}
+	return 1;
+}
+
+/* B5.3 §4.2 S2：派发深度（缺省 0）。只有 depth==0 允许 spawn。 */
+static int orch_depth(void)
+{
+	const char *v = getenv(OCC_ORCH_DEPTH_ENV);
+	int d;
+
+	if (!v || !v[0])
+		return 0;
+	d = atoi(v);
+	return d > 0 ? d : 0;
 }
 
 /* ---- E3：文件集互斥登记表 ---- */
@@ -341,17 +377,43 @@ static int env_set(char ***envp, const char *kv)
 	return 0;
 }
 
+/*
+ * B5.3 §4.2 S1：子进程 env 白名单。只有这些键从父进程 environ 继承
+ * （存在才拷）；其余一律剔除——尤其 OCC_ORCH_TOOLS（防递归）、
+ * OCC_DESKTOP 前缀、OCC 密钥类变量、OPENAI/ANTHROPIC/AWS 前缀（凭据）。
+ * 运行时另注入 OCC_DB/任务面键/子代理模式键（见 occ_orch_spawn）。
+ */
+static const char *const ORCH_ENV_KEEP[] = {
+	"HOME", "USER", "LOGNAME", "SHELL", "PATH", "TERM",
+	"LANG", "LC_ALL", "LC_CTYPE", "LC_NUMERIC", "TZ", "TMPDIR",
+	"OCC_MODEL_TOML", "OCC_PROVIDER_TOML",
+	NULL
+};
+
+/* 环境里取 name=VALUE（未命中 NULL；不分配） */
+static const char *env_find(const char *name)
+{
+	size_t klen = strlen(name);
+	size_t i;
+
+	for (i = 0; environ[i]; i++)
+		if (!strncmp(environ[i], name, klen) &&
+		    environ[i][klen] == '=')
+			return environ[i];
+	return NULL;
+}
+
 static char **env_build(const char *db_override, const char *const *extra)
 {
 	char **envp = NULL;
 	size_t i;
 	int bad = 0;
 
-	for (i = 0; environ[i]; i++) {
-		if (env_set(&envp, environ[i])) {
+	for (i = 0; ORCH_ENV_KEEP[i] && !bad; i++) {
+		const char *kv = env_find(ORCH_ENV_KEEP[i]);
+
+		if (kv && env_set(&envp, kv))
 			bad = 1;
-			break;
-		}
 	}
 	if (!bad && db_override && env_set(&envp, db_override))
 		bad = 1;
@@ -379,6 +441,29 @@ static void env_free(char **envp)
 	for (i = 0; envp[i]; i++)
 		free(envp[i]);
 	free(envp);
+}
+
+/*
+ * B5.3 §4.2 S1：子代理隔离显式注入（后写覆盖调用方附加项）。
+ * OCC_CHILD_MODE=1（工具表最小化）/ OCC_ORCH_DEPTH=<父+1>（递归禁）/
+ * OCC_READ_TOOLS=1（15 件只读）/ OCC_RECALL_TOOL=1（记忆检索）。
+ */
+static int env_inject_child(char ***envp, int depth)
+{
+	static const char *const fixed[] = {
+		"OCC_CHILD_MODE=1", "OCC_READ_TOOLS=1", "OCC_RECALL_TOOL=1",
+		NULL
+	};
+	char depthkv[64];
+	size_t i;
+
+	snprintf(depthkv, sizeof(depthkv), "%s=%d", OCC_ORCH_DEPTH_ENV, depth);
+	if (env_set(envp, depthkv))
+		return -1;
+	for (i = 0; fixed[i]; i++)
+		if (env_set(envp, fixed[i]))
+			return -1;
+	return 0;
 }
 
 /* ---- 可执行解析 ---- */
@@ -760,6 +845,7 @@ int occ_orch_spawn(occ_orch *o, const occ_orch_spawn_opts *opts,
 	long long bin0 = 0, bout0 = 0;	/* E7：spawn 时 usage 快照 */
 	int dispatched = 0;
 	int own_result = 0;		/* E3：结果文件为本运行时生成 */
+	pid_t parent_pid;		/* B5.3 S5：PDEATHSIG 竞态检查 */
 
 	rpath[0] = '\0';
 	if (!o || !opts || !opts->prompt || !opts->prompt[0] || !out) {
@@ -768,6 +854,18 @@ int occ_orch_spawn(occ_orch *o, const occ_orch_spawn_opts *opts,
 		return OCC_ORCH_EARGS;
 	}
 	*out = NULL;
+
+	/* ---- B5.3 §4.2 S2：深度闸——只有父代理（depth=0）可派发 ---- */
+	{
+		int depth = orch_depth();
+
+		if (depth > 0) {
+			set_err(err, errlen, L_("深度限制：子代理不可再派发"
+				"（OCC_ORCH_DEPTH=%d，只有 depth=0 的父代理允许 "
+				"spawn；嵌套派发已拒绝）"), depth);
+			return OCC_ORCH_EDEPTH;
+		}
+	}
 
 	/* ---- 并发闸：退避窗优先于槽位（撞过限的路必须等满窗） ---- */
 	now = mono_ms();
@@ -1087,6 +1185,19 @@ int occ_orch_spawn(occ_orch *o, const occ_orch_spawn_opts *opts,
 		}
 	}
 
+	/* ---- B5.3 §4.2 S1：子代理隔离键（子模式/深度/只读面） ---- */
+	if (env_inject_child(&envp, orch_depth() + 1)) {
+		env_free(envp);
+		unlink(sop);
+		unlink(sep);
+		set_err(err, errlen, "%s", L_("occ_orch_spawn: 子代理隔离 env"
+			" 注入失败（oom）"));
+		if (dispatched)
+			spawn_fail_cleanup(o, tid, rpath, own_result,
+					   "child env");
+		return OCC_ORCH_ESPAWN;
+	}
+
 	/* ---- fork+execve（子侧全 async-signal-safe） ---- */
 	c = calloc(1, sizeof(*c));
 	if (!c) {
@@ -1143,6 +1254,7 @@ int occ_orch_spawn(occ_orch *o, const occ_orch_spawn_opts *opts,
 	argv[4] = sid;
 	argv[5] = NULL;
 
+	parent_pid = getpid();
 	c->pid = fork();
 	if (c->pid < 0) {
 		int e = errno;
@@ -1167,6 +1279,15 @@ int occ_orch_spawn(occ_orch *o, const occ_orch_spawn_opts *opts,
 		int fd;
 
 		setpgid(0, 0);
+		/*
+		 * B5.3 §4.2 S5：父进程死则子进程收 SIGKILL（PDEATHSIG）。
+		 * fork 与 prctl 之间父进程可能已死——prctl 后复查 getppid
+		 * 兜住竞态（不匹配立即 _exit，绝不孤儿续跑）。
+		 */
+		if (prctl(PR_SET_PDEATHSIG, SIGKILL) != 0)
+			_exit(124);
+		if (getppid() != parent_pid)
+			_exit(127);
 		fd = open("/dev/null", O_RDONLY);
 		if (fd < 0)
 			_exit(125);

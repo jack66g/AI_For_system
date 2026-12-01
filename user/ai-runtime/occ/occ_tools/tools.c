@@ -345,6 +345,46 @@ static int occ_read_tools_enabled(void)
 	return e && e[0] && strcmp(e, "0") != 0;
 }
 
+/* ---- B5.3 §4.2 S3：子代理模式（OCC_CHILD_MODE=1）最小工具面 ----
+ * 子代理（orch spawn 注入 OCC_CHILD_MODE=1）只拿：
+ *   read glob grep recall + 15 件 read（OCC_READ_TOOLS 闸）
+ *   + write edit rm mv mkdir（fileset 强制，沿用 write_guard）
+ * 没有 bash/task/netcfg/model 四件/netlink_sense——请求这些名字一律
+ * "未知工具 (child)"（不是"权限不足"），执行面与定义面双处过滤。 */
+static int occ_child_mode(void)
+{
+	const char *e = getenv(OCC_ORCH_CHILD_ENV);
+
+	return e && e[0] && strcmp(e, "0") != 0;
+}
+
+static int occ_child_base_tool(const char *name)
+{
+	return name && (!strcmp(name, OCC_T_READ) ||
+			!strcmp(name, OCC_T_GLOB) ||
+			!strcmp(name, OCC_T_GREP) ||
+			!strcmp(name, OCC_T_WRITE) ||
+			!strcmp(name, OCC_T_EDIT) ||
+			!strcmp(name, OCC_T_RM) ||
+			!strcmp(name, OCC_T_MV) ||
+			!strcmp(name, OCC_T_MKDIR));
+}
+
+/* child 面是否放行该名（recall 走开关；15 件 read 走既有 known 闸） */
+static int occ_child_tool_allowed(const char *name)
+{
+	if (!name)
+		return 0;
+	if (occ_child_base_tool(name))
+		return 1;
+	if (!strcmp(name, OCC_T_RECALL))
+		return occ_recall_tool_enabled();
+	if (occ_read_tools_enabled() && occ_read_tool_known &&
+	    occ_read_tool_known(name))
+		return 1;
+	return 0;
+}
+
 /* B2 §4.3 路 B：model 生命周期工具 schema（OCC_MODEL_TOOLS=1 注册）。
  * install/remove 恒 W2 且禁会话放行；benchmark W1。 */
 static const char SCHEMA_MODEL_INSTALL[] =
@@ -479,6 +519,11 @@ static occ_tool_def TOOLS_DYN[OCC_TOOL_DYN_MAX];
 static size_t tools_dyn_n;
 static int tools_dyn_key = -1;
 static int tools_overflow_warned;
+/* B5.3 §4.2 S3：子代理最小工具表（OCC_CHILD_MODE=1；缓存键=read/recall
+ * 旗组合——开关切换后重建；与 TOOLS_DYN 同款首用构造）。 */
+static occ_tool_def TOOLS_CHILD[OCC_TOOL_DYN_MAX];
+static size_t tools_child_n;
+static int tools_child_key = -1;
 
 #define OCC_TOOLS_BASE_N (sizeof(TOOLS) / sizeof(TOOLS[0]))
 
@@ -538,6 +583,41 @@ const occ_tool_def *occ_tool_defs(size_t *n)
 {
 	int key = occ_tools_flag_key();
 
+	/* B5.3 §4.2 S3：child 模式=最小表（无 bash/task/netcfg/model 系列/
+	 * netlink_sense）；键只看 read/recall 两旗，与父侧旗组合解耦。 */
+	if (occ_child_mode()) {
+		int ck = (occ_read_tools_enabled() ? 2 : 0) |
+			 (occ_recall_tool_enabled() ? 4 : 0);
+
+		if (ck != tools_child_key) {
+			size_t i, k = 0;
+
+			for (i = 0; i < OCC_TOOLS_BASE_N &&
+				    k < OCC_TOOL_DYN_MAX; i++) {
+				if (!strcmp(TOOLS[i].name, OCC_T_BASH))
+					continue;
+				TOOLS_CHILD[k++] = TOOLS[i];
+			}
+			if ((ck & 4) && k < OCC_TOOL_DYN_MAX)
+				def_recall_set(&TOOLS_CHILD[k++]);
+			if ((ck & 2) && occ_read_tool_defs) {
+				const occ_tool_def *rd;
+				size_t rn = 0, j;
+
+				rd = occ_read_tool_defs(&rn);
+				for (j = 0; rd && j < rn; j++) {
+					if (k >= OCC_TOOL_DYN_MAX)
+						break;
+					TOOLS_CHILD[k++] = rd[j];
+				}
+			}
+			tools_child_n = k;
+			tools_child_key = ck;
+		}
+		if (n)
+			*n = tools_child_n;
+		return TOOLS_CHILD;
+	}
 	if (key == 0) {
 		if (n)
 			*n = OCC_TOOLS_BASE_N;
@@ -644,11 +724,15 @@ int occ_tool_is_known(const char *name)
 	size_t i;
 	int key = occ_tools_flag_key();
 
+	if (!name)
+		return 0;
+	/* B5.3 §4.2 S3：child 面=最小表；bash/task/netcfg/model 系列/
+	 * netlink_sense 一律未知（fail-closed，防工具表外调用） */
+	if (occ_child_mode())
+		return occ_child_tool_allowed(name);
 	for (i = 0; i < OCC_TOOLS_BASE_N; i++)
 		if (!strcmp(TOOLS[i].name, name))
 			return 1;
-	if (!name)
-		return 0;
 	/* B4 §C.1：容量溢出时动态名一律未知（与 occ_tool_defs 回落一致）。
 	 * 溢出与缓存无关——按当前 env 现算，避免 is_known/defs 时序差。 */
 	if (occ_tools_overflow(key))
@@ -2079,6 +2163,7 @@ static const char *spawn_code(int rc)
 	case OCC_ORCH_ESPAWN:		return "ESPAWN";
 	case OCC_ORCH_EDB:		return "EDB";
 	case OCC_ORCH_EARGS:		return "EARGS";
+	case OCC_ORCH_EDEPTH:		return "EDEPTH";
 	default:			return "EORCH";
 	}
 }
@@ -2101,6 +2186,11 @@ static aik_json *arr_from_vec(char **v, size_t n)
 }
 
 /* ---- task 动作体 ---- */
+
+/* B5.3 §4.4：task 审计入口（定义在 w2_audit 之后；tool_task 先用） */
+static void task_audit_spawn(const occ_tool_ctx *ctx, occ_args *a, int rc,
+			     long long prompt_len);
+static void task_audit_return(const occ_tool_ctx *ctx, occ_args *a, int rc);
 
 /* B2 §4.3：plan 继承——task 子代理是独立 `occ -p` 进程，plan 状态经
  * env 通道下传（occ.c run_turn 读 OCC_PLAN_MODE 初始化
@@ -2190,7 +2280,7 @@ static void spawn_cleanup(char **forb, size_t nforb, char **deliv,
  * 不再强制 goal/fileset——回炉的授权面沿原任务）。
  */
 static int task_respawn(const occ_tool_ctx *ctx, occ_args *a,
-			const char *tid, occ_obuf *o)
+			const char *tid, occ_obuf *o, long long *prompt_len)
 {
 	const aik_json *brief;
 	occ_task_row trow;
@@ -2201,6 +2291,9 @@ static int task_respawn(const occ_tool_ctx *ctx, occ_args *a,
 	char *brief_txt = NULL;
 	size_t bl;
 	int rc;
+
+	if (prompt_len)
+		*prompt_len = 0;
 
 	if (occ_task_get(ctx->db, tid, &trow, dbuf, sizeof(dbuf)) != 1)
 		return jerr(o, NULL, L_("再派任务 %s 不存在（任务库无此 id）"), tid);
@@ -2232,6 +2325,8 @@ static int task_respawn(const occ_tool_ctx *ctx, occ_args *a,
 	so.task_id = tid;		/* rework 再派：任务面复用 */
 	so.workdir = ctx->workdir;
 	so.env = task_plan_env(ctx);	/* B2 §4.3：plan 子代理继承 */
+	if (prompt_len && prompt.buf)
+		*prompt_len = (long long)strlen(prompt.buf);
 	rc = occ_orch_spawn((occ_orch *)ctx->orch, &so, &c, err, sizeof(err));
 	sb_free(&prompt);
 	free(brief_txt);
@@ -2268,7 +2363,8 @@ static int task_respawn(const occ_tool_ctx *ctx, occ_args *a,
 	}
 }
 
-static int task_spawn(const occ_tool_ctx *ctx, occ_args *a, occ_obuf *o)
+static int task_spawn(const occ_tool_ctx *ctx, occ_args *a, occ_obuf *o,
+		      long long *prompt_len)
 {
 	const aik_json *brief, *fsj, *budget;
 	const char *goal, *auth_note, *context, *s;
@@ -2286,6 +2382,9 @@ static int task_spawn(const occ_tool_ctx *ctx, occ_args *a, occ_obuf *o)
 	int rc;
 	const char *rtid = args_str(a, "task_id");
 
+	if (prompt_len)
+		*prompt_len = 0;
+
 	/* E10④：spawn+task_id=对回炉任务再派（独立路——原 spawn 新建
 	 * 路零变化）；未带 task_id 走下方原路 */
 	if (rtid && rtid[0]) {
@@ -2295,7 +2394,7 @@ static int task_spawn(const occ_tool_ctx *ctx, occ_args *a, occ_obuf *o)
 			return jerr(o, NULL, L_("编排未启用（occ_tool_ctx.orch 为空或 OCC_ORCH_TOOLS 未开）——task 工具不可用"));
 		if (!ctx->db)
 			return jerr(o, NULL, L_("编排未启用（库缺失）——task 工具不可用"));
-		return task_respawn(ctx, a, rtid, o);
+		return task_respawn(ctx, a, rtid, o, prompt_len);
 	}
 	brief = a->root ? aik_json_get(a->root, "brief") : NULL;
 	if (!brief || aik_json_typeof(brief) != AIK_JSON_OBJ)
@@ -2478,6 +2577,8 @@ static int task_spawn(const occ_tool_ctx *ctx, occ_args *a, occ_obuf *o)
 		  brief_txt ? brief_txt : "{}");
 
 	/* 派发（走 orch 闸：并发 2+退避+文件集互斥） */
+	if (prompt_len && prompt.buf)
+		*prompt_len = (long long)strlen(prompt.buf);
 	memset(&so, 0, sizeof(so));
 	so.prompt = prompt.buf;
 	so.parent_session = ctx->session_id;
@@ -3073,16 +3174,27 @@ static int tool_task(const occ_tool_ctx *ctx, occ_args *a, occ_obuf *o)
 	action = args_str(a, "action");
 	if (!action || !action[0])
 		return jerr(o, NULL, L_("task 缺少参数 action（spawn/status/wait/read_result/return）"));
-	if (!strcmp(action, "spawn"))
-		return task_spawn(ctx, a, o);
+	if (!strcmp(action, "spawn")) {
+		long long plen = 0;
+		int rc = task_spawn(ctx, a, o, &plen);
+
+		/* B5.3 §4.4：每次派发落一行 task 审计（ALLOW/DENY+reason） */
+		task_audit_spawn(ctx, a, rc, plen);
+		return rc;
+	}
 	if (!strcmp(action, "status"))
 		return task_status(ctx, a, o);
 	if (!strcmp(action, "wait"))
 		return task_wait(ctx, a, o);
 	if (!strcmp(action, "read_result"))
 		return task_read_result(ctx, a, o);
-	if (!strcmp(action, "return"))
-		return task_return(ctx, a, o);
+	if (!strcmp(action, "return")) {
+		int rc = task_return(ctx, a, o);
+
+		/* B5.3 §4.4：验收收口单独一行 tool=task-return */
+		task_audit_return(ctx, a, rc);
+		return rc;
+	}
 	return jerr(o, NULL, L_("未知 action「%s」（可用：spawn/status/wait/read_result/return）"), action);
 }
 
@@ -4387,6 +4499,11 @@ const char *occ_w2_classify(const occ_tool_ctx *ctx, const char *name,
 					 netcfg_dir());
 			r = "W2";
 		}
+	} else if (!strcmp(name, OCC_T_TASK)) {
+		/* B5.3 §4.3：task 与 occ_tool_effective_risk 同档 W1——旧口径
+		 * 无分支落 R，confirm_writes 的 W1 确认门会漏掉派发。plan/
+		 * read_only 下仍由 effective_risk 门硬拒（非 R）。 */
+		r = "W1";
 	} else if (!strcmp(name, OCC_T_MODEL_INSTALL)) {
 		/* B2 路 B：下载多 GB 模型并写 model.toml——恒 W2 */
 		if (detail && dcap)
@@ -4420,6 +4537,10 @@ const char *occ_tool_effective_risk(const occ_tool_ctx *ctx,
 				    const char *args_json)
 {
 	if (!name)
+		return "W2";
+	/* B5.3 §4.2 S3：child 面工具表外名字=未知（W2 fail-closed），
+	 * 即便调用方绕过 defs/known 也进不了执行面。 */
+	if (occ_child_mode() && !occ_child_tool_allowed(name))
 		return "W2";
 	if (!strcmp(name, OCC_T_READ) || !strcmp(name, OCC_T_GLOB) ||
 	    !strcmp(name, OCC_T_GREP))
@@ -4469,6 +4590,27 @@ const char *occ_tool_effective_risk(const occ_tool_ctx *ctx,
 	if (!strcmp(name, OCC_T_TASK))
 		return "W1";		/* plan 下拒——防子代理绕过 */
 	return "W2";			/* 未知工具 fail-closed */
+}
+
+/*
+ * B5.3 §4.3（plan v2）：plan 只读白名单单一判定函数。
+ * 语义 = 有效风险恰为 R 的工具放行（read/glob/grep/recall/15 件 read/
+ * netcfg show/netlink_sense 开关开）；bash 恒非 R（分类只给 W1/W2）→
+ * 全拒（含 /~ 旁路）；未知工具 effective_risk=W2 → fail-closed。child
+ * 模式先按最小工具表过滤（表外=未知）。occ_tool_exec 的 plan 门与
+ * occ_console_bash 的 plan 门都只调本函数，避免两处口径再漂移。
+ */
+int occ_tool_plan_allows(const occ_tool_ctx *ctx, const char *name,
+			 const char *args_json)
+{
+	const char *risk;
+
+	if (!name)
+		return 0;
+	if (occ_child_mode() && !occ_child_tool_allowed(name))
+		return 0;
+	risk = occ_tool_effective_risk(ctx, name, args_json);
+	return risk && !strcmp(risk, "R");
 }
 
 /*
@@ -4762,6 +4904,102 @@ static void w2_audit(const char *name, const char *args_json,
 				 confirm);
 }
 
+/* ---- B5.3 §4.4：task 派发/收口审计 ----
+ * spawn/return 各一行 ai_policy_audit_ex：tool=task|task-return、
+ * danger=W1、confirm=orch、lease=NULL（policy 层记 "-"）、mode=当前档位。
+ * args 只记白名单键（action/id/session/fileset=<件数>/status/exit/
+ * prompt_len/reason，≤240B）——绝不落 prompt 正文/任务书内容/key。
+ * spawn 被拒（参数/并发满/depth>0/fileset 空）→ result=DENY +
+ * reason=<eargs|ebusy|depth|nofileset>。审计写失败不改裁决（同 w2_audit）。 */
+static void task_audit_row(const char *tool, const char *digest,
+			   const char *result)
+{
+	enum ai_policy_mode mode = AI_POLICY_MODE_RESTRICTED;
+	uid_t uid;
+
+	if (!ai_policy_audit_ex)
+		return;				/* 未链 policy：跳过 */
+	uid = getuid();
+	if (ai_policy_mode_for_uid)
+		mode = ai_policy_mode_for_uid(uid);
+	(void)ai_policy_audit_ex(uid, mode, tool, digest, result, NULL, "W1",
+				 "orch");
+}
+
+static void task_audit_kv(char *out, size_t cap, size_t *n, const char *key,
+			  const char *val)
+{
+	char clean[128];
+	int trunc = 0;
+
+	if (*n + strlen(key) + 8 >= cap)
+		return;
+	w2_audit_copy(clean, sizeof(clean), 0,
+		      (val && val[0]) ? val : "-", &trunc);
+	*n += (size_t)snprintf(out + *n, cap - *n, "%s%s=%s",
+			      *n ? "; " : "", key, clean);
+}
+
+static void task_audit_spawn(const occ_tool_ctx *ctx, occ_args *a, int rc,
+			     long long prompt_len)
+{
+	const aik_json *brief = a->root ? aik_json_get(a->root, "brief") : NULL;
+	const aik_json *fsj = brief ? aik_json_get(brief, "fileset") : NULL;
+	const char *tid = args_str(a, "task_id");
+	const char *reason = NULL;
+	size_t nfs = 0, n = 0;
+	char digest[W2_AUDIT_MAX];
+	char num[32];
+
+	while (fsj && aik_json_typeof(fsj) == AIK_JSON_ARR &&
+	       aik_json_at(fsj, nfs))
+		nfs++;
+	if (rc != 0) {
+		if (rc == OCC_ORCH_ELIMIT || rc == OCC_ORCH_EBACKOFF)
+			reason = "ebusy";
+		else if (rc == OCC_ORCH_EDEPTH)
+			reason = "depth";
+		else if (!fsj || aik_json_typeof(fsj) != AIK_JSON_ARR || !nfs)
+			reason = "nofileset";
+		else
+			reason = "eargs";
+	}
+	digest[0] = '\0';
+	task_audit_kv(digest, sizeof(digest), &n, "action", "spawn");
+	task_audit_kv(digest, sizeof(digest), &n, "id", tid);
+	task_audit_kv(digest, sizeof(digest), &n, "session",
+		      ctx ? ctx->session_id : NULL);
+	snprintf(num, sizeof(num), "%zu", nfs);
+	task_audit_kv(digest, sizeof(digest), &n, "fileset", num);
+	snprintf(num, sizeof(num), "%lld", prompt_len);
+	task_audit_kv(digest, sizeof(digest), &n, "prompt_len", num);
+	if (reason)
+		task_audit_kv(digest, sizeof(digest), &n, "reason", reason);
+	task_audit_row(OCC_T_TASK, digest, rc ? "DENY" : "ALLOW");
+}
+
+static void task_audit_return(const occ_tool_ctx *ctx, occ_args *a, int rc)
+{
+	const char *tid = args_str(a, "task_id");
+	char stbuf[32] = "-";
+	char digest[W2_AUDIT_MAX];
+	occ_task_row trow;
+	char e2[128];
+	size_t n = 0;
+
+	if (ctx && ctx->db && tid && tid[0] &&
+	    occ_task_get(ctx->db, tid, &trow, e2, sizeof(e2)) == 1) {
+		snprintf(stbuf, sizeof(stbuf), "%s", trow.status);
+		occ_task_row_free(&trow);
+	}
+	digest[0] = '\0';
+	task_audit_kv(digest, sizeof(digest), &n, "action", "return");
+	task_audit_kv(digest, sizeof(digest), &n, "id", tid);
+	task_audit_kv(digest, sizeof(digest), &n, "status", stbuf);
+	task_audit_kv(digest, sizeof(digest), &n, "exit", "-");
+	task_audit_row("task-return", digest, rc ? "DENY" : "ALLOW");
+}
+
 /* 三态裁决：allow_w2 > tier 闸 > confirm 交互 > headless 拒。
  * 返回 1=放行（o 不动）；0=拒绝（o 填人话错误，denied++）。
  * P-60/D3：每个出口落一行审计（w2_audit——写失败不改裁决）。 */
@@ -4905,6 +5143,16 @@ int occ_console_bash(const occ_tool_ctx *ctx, const char *command,
 		return -1;
 	memset(out, 0, sizeof(*out));
 	out->exit_code = -1;
+	/*
+	 * B5.3 §4.2 S4：子代理禁 bash——OCC_CHILD_MODE=1 时 /~ 控制台命令
+	 * 直接拒（防 "~" 类旁路绕过工具表；child 工具面本就没有 bash）。
+	 */
+	if (occ_child_mode()) {
+		out->denied = 1;
+		snprintf(out->msg, sizeof(out->msg), "%s",
+			 L_("ERROR: DENY: 子代理模式禁止控制台命令（child 不得使用 bash）"));
+		return 0;
+	}
 	c = *ctx;
 	if (!c.timeout_ms) {
 		const char *e = getenv("OCC_TOOL_TIMEOUT_MS");
@@ -4929,11 +5177,11 @@ int occ_console_bash(const occ_tool_ctx *ctx, const char *command,
 			 L_("安全策略未接入（W2 门缺失），/~ 拒绝执行"));
 		return 0;
 	}
-	/* B2 §4.3：plan 只读门——与 occ_tool_exec 同判据、同位置（W2
-	 * 之前）。~ 是人类输入，但 plan 是会话只读声明：非 R 命令硬拒，
-	 * 不弹 W2 面板；审计 args 走 console_redacted_args_json（命令
-	 * SHA-256），绝不落命令原文。 */
-	if (c.plan_mode) {
+	/* B2 §4.3 / B5.3 §4.3：plan 只读门——与 occ_tool_exec 同一判定函数
+	 * occ_tool_plan_allows（bash 恒非 R → 全拒；child 面先过最小表）。
+	 * ~ 是人类输入，但 plan 是会话只读声明：硬拒、不弹 W2 面板；审计
+	 * args 走 console_redacted_args_json（命令 SHA-256），绝不落原文。 */
+	if (c.plan_mode && !occ_tool_plan_allows(&c, OCC_T_BASH, args_json)) {
 		const char *risk = occ_tool_effective_risk(&c, OCC_T_BASH,
 							   args_json);
 		char *red = console_redacted_args_json(command, workdir);
@@ -5036,7 +5284,7 @@ void occ_console_audit(const char *command, const char *workdir,
  * 自记，防双行）→ 已注册（occ_tool_is_known）→ 有效风险 R。覆盖既有
  * read/glob/grep、15 件新 read 工具（OCC_READ_TOOLS）、recall（启用
  * 时）；W2 路径走 w2_audit（有效风险非 R，本面不触发，不重复）；
- * task 是 W1 不审计（B4 只要求 R）。
+ * task 是 W1 且走 §4.4 专属审计（task_audit_spawn/return），本面不重复。
  * 审计字段：result=OK/ERROR、danger="R"、confirm_source="read-tool"、
  * lease=NULL；args 是 k=v; 摘要（≤240B，仅 ASCII）：路径/查询/单元/
  * 会话/包名做 sha256+_len，枚举/数字/布尔原值，绝不落原文/命令/输出；
@@ -5350,20 +5598,29 @@ int occ_tool_exec(const occ_tool_ctx *ctx, const char *name,
 	}
 	args_init(&a, args_json);
 	t0 = occ_monotonic_ms();
-	/* B2 §4.3：plan 只读门——必须先于 W2 判定（plan 是硬拒，不能先
-	 * 弹确认面板再拒）。全工具风险走 occ_tool_effective_risk 单一真源；
-	 * 审计恰一行 result=DENY confirm=plan，参数经 w2_audit_digest 白名单
-	 * （content/oldString/newString 等正文不入审计）。trace 由下方收口
-	 * 统一记 rc=1。 */
-	if (c.plan_mode) {
+	/* B5.3 §4.2 S3/S4：child 工具表外名字=未知工具 (child)——任何执行
+	 * 面都不可达（bash/task/netcfg/model 四件/netlink_sense 全在此拦掉；
+	 * 定义面/known/risk 另有同口径过滤，此处兜底）。 */
+	if (occ_child_mode() && !occ_child_tool_allowed(name)) {
+		occ_ob_printf(&o, L_("ERROR: 未知工具「%s」(child 模式：可用 "
+			"read/glob/grep/recall + 只读工具 + write/edit/rm/mv/mkdir，"
+			"无 bash/task)"), name);
+		rc = -1;
+		goto w2_done;
+	}
+	/* B2 §4.3 / B5.3 §4.3（plan v2）：plan 只读门——必须先于 W2 判定
+	 * （plan 是硬拒，不能先弹确认面板再拒）。白名单判定收敛到单一函数
+	 * occ_tool_plan_allows（与 occ_console_bash 同源）：read/glob/grep/
+	 * recall/15 件 read/netcfg-show/netlink_sense 放行，bash 全拒，
+	 * 未知 fail-closed。审计恰一行 result=DENY confirm=plan，参数经
+	 * w2_audit_digest 白名单（content/oldString/newString 等不入审计）。 */
+	if (c.plan_mode && !occ_tool_plan_allows(&c, name, args_json)) {
 		const char *risk = occ_tool_effective_risk(&c, name, args_json);
 
-		if (strcmp(risk, "R") != 0) {
-			w2_audit(name, args_json, "DENY", "plan");
-			occ_ob_printf(&o, L_("ERROR: DENIED: plan 模式：只读调研，写入已禁用（tool=%s risk=%s）"), name, risk);
-			rc = -1;
-			goto w2_done;
-		}
+		w2_audit(name, args_json, "DENY", "plan");
+		occ_ob_printf(&o, L_("ERROR: DENIED: plan 模式：只读调研，写入已禁用（tool=%s risk=%s）"), name, risk);
+		rc = -1;
+		goto w2_done;
 	}
 	/* B5 §4.3（W1）：桌面入口只开只读面——非 R 工具在 W2 判定
 	 * 之前硬拒（不弹确认面；写/执行的确认通道是 B5 后半）。
@@ -5398,8 +5655,12 @@ int occ_tool_exec(const occ_tool_ctx *ctx, const char *name,
 			rc = -1;
 			goto w2_done;
 		}
-		risk = occ_w2_classify(&c, name, args_json, wd,
-				       sizeof(wd));
+		/* B5.3 §4.3（plan v2）：W1 确认门以 occ_tool_effective_risk
+		 * 为唯一真源（旧实现用 occ_w2_classify——task 无分支落 R，
+		 * 派发漏确认）。classify 仅填 W1/W2 人话理由（wd）；两者不
+		 * 一致时一律以 effective_risk 为准。 */
+		risk = occ_tool_effective_risk(&c, name, args_json);
+		(void)occ_w2_classify(&c, name, args_json, wd, sizeof(wd));
 
 		if (strcmp(risk, "W1") == 0) {
 			struct occ_w2_gate *g = c.w2;
