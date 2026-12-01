@@ -35,7 +35,7 @@ def make_tar(path, files):
             tar.addfile(info, io.BytesIO(raw))
 
 
-def run(tmp, console_files, desktop_files, allow):
+def run(tmp, console_files, desktop_files, allow, marker=None):
     ctar = tmp / "console.tar"
     dtar = tmp / "desktop.tar"
     out = tmp / "report.json"
@@ -46,6 +46,8 @@ def run(tmp, console_files, desktop_files, allow):
            "--out", str(out)]
     for prefix in allow:
         cmd += ["--allow-desktop-prefix", prefix]
+    if marker:
+        cmd += ["--edition-marker", marker]
     proc = subprocess.run(cmd, capture_output=True, text=True)
     report = json.loads(out.read_text(encoding="utf-8")) if out.exists() else {}
     return proc, report
@@ -89,6 +91,31 @@ with tempfile.TemporaryDirectory() as td:
     check(proc.returncode == 1, "unexpected desktop rc=%d" % proc.returncode)
     check(rep.get("unexpected_desktop_only") == ["usr/local/bin/extra"],
           "unexpected list")
+
+    # 5) edition marker differs as expected -> PASS, excluded from diffs
+    proc, rep = run(tmp,
+                    {"etc/base": "same\n", "etc/edition": "console\n"},
+                    {"etc/base": "same\n", "etc/edition": "desktop\n"},
+                    [], marker="etc/edition")
+    check(proc.returncode == 0, "marker pair rc=%d" % proc.returncode)
+    check(rep.get("differences") == [], "marker pair diffs")
+    check((rep.get("edition_marker") or {}).get("ok") is True, "marker ok")
+
+    # 6) marker content wrong -> FAIL
+    proc, rep = run(tmp,
+                    {"etc/base": "same\n", "etc/edition": "console\n"},
+                    {"etc/base": "same\n", "etc/edition": "console\n"},
+                    [], marker="etc/edition")
+    check(proc.returncode == 1, "marker wrong rc=%d" % proc.returncode)
+    check((rep.get("edition_marker") or {}).get("ok") is False,
+          "marker wrong reported")
+
+    # 7) same marker difference without --edition-marker still fails
+    proc, rep = run(tmp,
+                    {"etc/base": "same\n", "etc/edition": "console\n"},
+                    {"etc/base": "same\n", "etc/edition": "desktop\n"},
+                    [])
+    check(proc.returncode == 1, "marker no opt-in rc=%d" % proc.returncode)
 
 print("test_compare_rootfs: %d checks, %s"
       % (checks, "FAIL" if fails else "all pass"))

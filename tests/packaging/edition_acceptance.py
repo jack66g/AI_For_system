@@ -441,8 +441,13 @@ def desktop_lifecycle(desktop_package, x11_package, web_package):
             "usr/local/libexec/aikernel/desktop/aik-desktop-graphics")
         uninstall["X11 compatibility binary removed"] = guest_absent(
             "usr/local/libexec/aikernel/desktop-x11/aik-x11-compat")
-        uninstall["Web desktop runtime removed"] = guest_absent(
-            "opt/aikdesktop")
+        # 组件卸载会移除收据登记的文件与静态资产；/opt/aikdesktop 空目录
+        # 本身保留（卸载器只修剪空目录，不删可能被他人使用的父目录）。
+        uninstall["Web desktop runtime removed"] = (
+            guest_absent("opt/aikdesktop/desktopd")
+            and guest_absent("opt/aikdesktop/static")
+            and guest_absent("opt/aikdesktop/data")
+            and guest_absent("opt/aikdesktop/locales"))
         uninstall["X11 runtime manifest removed"] = guest_absent(
             "etc/aikernel/X11-RUNTIME.json")
         uninstall["Desktop unit removed"] = guest_absent(

@@ -7,6 +7,12 @@ Differences in shared members, console-only members, or unexpected
 desktop-only members are fail-closed (exit 1). Expected desktop-only
 prefixes are passed explicitly and recorded in the JSON report.
 
+One shared member is expected to differ between editions: the edition
+marker (/etc/aikernel/edition). It is verified separately with
+--edition-marker (console content must be "console", desktop "desktop")
+and excluded from the general difference list; any other shared-member
+difference still fails.
+
 Inputs are either two ISOs (rootfs-factory.tar extracted with xorriso) or
 two already-extracted tar files (for host self-tests).
 """
@@ -33,14 +39,16 @@ def extract_iso(iso, target):
     return target
 
 
-def scan(tar_path):
+def scan(tar_path, marker=None):
     records = {}
+    marker_data = None
     with tarfile.open(tar_path, "r") as tar:
         for member in tar:
             name = member.name.lstrip("./")
             if not name:
                 continue
             digest = ""
+            captured = bytearray() if name == marker else None
             if member.isfile():
                 stream = tar.extractfile(member)
                 h = hashlib.sha256()
@@ -49,7 +57,11 @@ def scan(tar_path):
                     if not chunk:
                         break
                     h.update(chunk)
+                    if captured is not None:
+                        captured.extend(chunk)
                 digest = h.hexdigest()
+                if captured is not None:
+                    marker_data = bytes(captured)
             records[name] = {
                 "type": ("file" if member.isfile() else
                          "dir" if member.isdir() else
@@ -59,7 +71,7 @@ def scan(tar_path):
                 "size": member.size, "link": member.linkname,
                 "sha256": digest,
             }
-    return records
+    return records, marker_data
 
 
 def is_allowed(path, prefixes):
@@ -80,6 +92,10 @@ def main():
     ap.add_argument("--out", default="edition-payload-comparison.json")
     ap.add_argument("--allow-desktop-prefix", action="append", default=[],
                     help="expected desktop-only path prefix (repeatable)")
+    ap.add_argument("--edition-marker",
+                    help="path expected to hold 'console' in the console tar "
+                         "and 'desktop' in the desktop tar; verified and "
+                         "excluded from the shared-difference list")
     args = ap.parse_args()
 
     if bool(args.console) != bool(args.desktop):
@@ -99,8 +115,9 @@ def main():
         desktop_tar = extract_iso(Path(args.desktop),
                                   work / "desktop-rootfs.tar")
 
-    console = scan(console_tar)
-    desktop = scan(desktop_tar)
+    marker = args.edition_marker.lstrip("./") if args.edition_marker else None
+    console, console_marker = scan(console_tar, marker)
+    desktop, desktop_marker = scan(desktop_tar, marker)
     shared = sorted(set(console) & set(desktop))
     diffs = []
     for name in shared:
@@ -110,6 +127,20 @@ def main():
                 diffs.append({"path": name, "field": field,
                               "console": a[field], "desktop": b[field]})
                 break
+
+    marker_ok = True
+    marker_info = None
+    if marker:
+        expected = {"console": b"console\n", "desktop": b"desktop\n"}
+        marker_ok = (console_marker == expected["console"] and
+                     desktop_marker == expected["desktop"])
+        diffs = [item for item in diffs if item["path"] != marker]
+        marker_info = {
+            "path": marker,
+            "console": (console_marker or b"").decode("utf-8", "replace"),
+            "desktop": (desktop_marker or b"").decode("utf-8", "replace"),
+            "ok": marker_ok,
+        }
 
     console_only = sorted(set(console) - set(desktop))
     desktop_only = sorted(set(desktop) - set(console))
@@ -137,6 +168,7 @@ def main():
         "desktop_only_by_top": dict(sorted(by_prefix.items())),
         "allowed_desktop_prefixes": args.allow_desktop_prefix,
         "unexpected_desktop_only": unexpected,
+        "edition_marker": marker_info,
     }
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -158,7 +190,11 @@ def main():
     if unexpected:
         for path in unexpected[:10]:
             print("UNEXPECTED_DESKTOP_ONLY %s" % path)
-    return 1 if (diffs or console_only or unexpected) else 0
+    if marker and not marker_ok:
+        print("EDITION_MARKER_MISMATCH %s console=%r desktop=%r"
+              % (marker, marker_info["console"], marker_info["desktop"]))
+    return 1 if (diffs or console_only or unexpected or
+                 (marker and not marker_ok)) else 0
 
 
 if __name__ == "__main__":
