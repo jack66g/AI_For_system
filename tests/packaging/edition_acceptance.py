@@ -242,8 +242,29 @@ def install_battery_payload():
     bench.with_disk(install)
 
 
+def disable_bench_watchdog():
+    """Disable the systemd manager watchdog on the disposable bench disk.
+
+    The factory image arms softdog at 15s.  Under TCG the desktop/X11
+    rendering chapters can starve PID 1 past that margin, resetting the
+    guest and losing the chapter.  This drop-in exists only on the
+    acceptance disk; the product ISO and its watchdog stay untouched.
+    """
+    conf = Path(bench.STATE) / "bench-no-watchdog.conf"
+    conf.write_text("[Manager]\nRuntimeWatchdogSec=0\n", encoding="utf-8")
+
+    def write():
+        bench.run("sudo -n install -D -m 0644 %s %s"
+                  % (shlex.quote(str(conf)),
+                     mounted_path("etc/systemd/system.conf.d/"
+                                  "50-bench-no-watchdog.conf")))
+
+    bench.with_disk(write)
+
+
 def battery(expect_desktop=False, expect_x11=False):
     bench.bridge("root-entry-v13", bench.ROOT_ENTRY_SH + seat_user("root"))
+    disable_bench_watchdog()
     add_service_checks()
     install_battery_payload()
     out, _, reached = bench.boot_round("root", bench.ROOT_DRIVE, b"==B1==", 90,
