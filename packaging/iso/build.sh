@@ -181,7 +181,8 @@ if [ "$EDITION" = desktop ]; then
     done
     [ -x "$FROOT/usr/bin/Xvfb" ] && [ -x "$FROOT/opt/aikdesktop/desktopd" ] || exit 1
     [ -f "$FROOT/etc/aikernel/X11-RUNTIME.json" ] || exit 1
-    [ -L "$FROOT/etc/systemd/system/multi-user.target.wants/aik-desktop.service" ] || exit 1
+    [ -f "$FROOT/etc/systemd/system/aik-desktop.service" ] || exit 1
+    [ ! -e "$FROOT/etc/systemd/system/multi-user.target.wants/aik-desktop.service" ] || exit 1
 else
     TAR_DENY+=(
         '^\./usr/local/libexec/aikernel/desktop(-x11)?(/|$)'

@@ -63,10 +63,12 @@ RELEASE_NOTES = open(REPO + "/build/RELEASE-NOTES.txt",
                      encoding="utf-8").read().strip()
 _motd = open(ROOT + "/etc/motd", encoding="utf-8").read()
 _m = re.search(r"0\.1\.0-alpha\.[0-9]+(?:\.[0-9]+)*", _motd)
-assert _m, "factory tree /etc/motd carries no version string"
-OLD = _m.group(0)
+# B5：motd 改为模板（@VERSION@ 占位，版本单源=build/VERSION）；
+# 写死版本串的旧 seed 继续兼容，避免旧出厂树直接打版失败。
+assert _m or "@VERSION@" in _motd, "factory tree /etc/motd carries no version marker"
+OLD = _m.group(0) if _m else None
 assert re.fullmatch(r"0\.1\.0-alpha\.[0-9]+(?:\.[0-9]+)*", NEW), NEW
-print("release: %s -> %s" % (OLD, NEW))
+print("release: %s -> %s" % (OLD or "@VERSION@", NEW))
 PROV_PUBKEY = os.environ.get("AIK_PROVISION_PUBKEY") or ""
 
 
@@ -424,7 +426,10 @@ else:
 for rel in ("/etc/motd", "/root/README.md"):
     p = ROOT + rel
     s = open(p, encoding="utf-8").read()
-    if OLD in s:
+    if "@VERSION@" in s:
+        open(p, "w", encoding="utf-8").write(s.replace("@VERSION@", NEW))
+        print("bump", rel, "(template)")
+    elif OLD and OLD in s:
         open(p, "w", encoding="utf-8").write(s.replace(OLD, NEW))
         print("bump", rel)
 s = open(CFG, encoding="utf-8").read()

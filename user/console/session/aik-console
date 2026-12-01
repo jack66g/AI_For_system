@@ -504,6 +504,52 @@ exec_session() {
   fi
 }
 
+# B5：席位桌面（web 前端 per-seat 用户进程）。desktopd 以**认证后的席位用户**
+# 身份跑，AI 请求由它 spawn 同一用户身份的 occ（--desktop-chat），因此
+# 会话库/trace/审计/工具面都与控制台同源；模型 key 仍在用户自己的
+# $HOME/.aikernel/model.toml，桌面进程不再读它。
+# 只有装了 /opt/aikdesktop/desktopd 的镜像才启动（控制台版零变化）；
+# 端口固定 127.0.0.1:8091，先登录的席位拥有它，第二个席位如实失败（不换端口）。
+DESKTOP_BIN=/opt/aikdesktop/desktopd
+DESKTOP_PID=
+DESKTOP_UID=
+
+seat_desktop_stop() {
+  if [ -n "$DESKTOP_PID" ]; then
+    kill "$DESKTOP_PID" 2>/dev/null
+    wait "$DESKTOP_PID" 2>/dev/null
+    log "desktop-stop pid=$DESKTOP_PID user=${t_user:-?} seat=$SEAT"
+    DESKTOP_PID=
+    DESKTOP_UID=
+  fi
+}
+
+seat_desktop_start() {
+  [ -x "$DESKTOP_BIN" ] || return 0
+  [ -n "$t_uid" ] || return 0
+  [ -n "$t_home" ] || return 0
+  if [ -n "$DESKTOP_PID" ] && [ "$DESKTOP_UID" = "$t_uid" ] &&
+     kill -0 "$DESKTOP_PID" 2>/dev/null; then
+    return 0
+  fi
+  seat_desktop_stop
+  # 日志由 desktopd 自己写 $AIK_DESKTOP_ROOT/desktopd.log（0700 目录，root
+  # 先开重定向会把它建成 root 属主——所以这里只丢弃父壳的输出）。
+  setpriv --reuid="$t_uid" --regid="$t_gid" --init-groups --inh-caps=-all \
+    env HOME="$t_home" USER="$t_user" \
+    AIK_DESKTOP_SEAT="$SEAT" AIK_DESKTOP_ROOT="$t_home/.aikernel/desktop" \
+    AIK_DESKTOP_PORT=8091 "$DESKTOP_BIN" >/dev/null 2>&1 &
+  DESKTOP_PID=$!
+  DESKTOP_UID=$t_uid
+  log "desktop-start pid=$DESKTOP_PID user=$t_user uid=$t_uid seat=$SEAT port=8091"
+}
+
+# 会话被 TERM/INT/HUP 收走时也要收尸（正常退出走主循环的 seat_desktop_stop）。
+trap 'seat_desktop_stop' EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
+trap 'exit 129' HUP
+
 # v13：阶段 G 一轮。返回 0=认证成功进阶段 S；1=退出/失败（console 退出）。
 # 成功判据只有一条：marker 必须是 `2 0 <合法用户名>`——身份只认门写出的
 # 认证用户名，绝不因「marker 说成功但没用户」回落 .last/admin（那等于
@@ -536,6 +582,7 @@ session_loop() {
     fi
     seat_last_sync
     log "session-start $TTY user=$t_user uid=${t_uid:-0} seat=$SEAT"
+    seat_desktop_start
     exec_session
     rc=$?
     n=$((n+1))
@@ -654,6 +701,7 @@ while :; do
   fi
   session_loop
   sess_rc=$?
+  seat_desktop_stop
   [ "$sess_rc" = 2 ] && exit 0
 done
 exit 0

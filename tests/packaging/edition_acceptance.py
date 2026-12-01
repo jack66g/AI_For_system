@@ -142,11 +142,12 @@ if aik-upgrade uninstall component aik-desktop-x11 &&
 else
     echo DESKTOP_X11_UNINSTALL_REINSTALL=FAIL
 fi
-if systemctl is-active --quiet aik-desktop.service &&
-   python3 -c 'import json, urllib.request; r=urllib.request.urlopen("http://127.0.0.1:8091/api/theme", timeout=5); assert isinstance(json.load(r), dict)'; then
-    echo DESKTOP_WEB=PASS
+if [ -x /opt/aikdesktop/desktopd ] &&
+   [ -f /etc/systemd/system/aik-desktop.service ] &&
+   ! [ -e /etc/systemd/system/multi-user.target.wants/aik-desktop.service ]; then
+    echo DESKTOP_WEB_LAYOUT=PASS
 else
-    echo DESKTOP_WEB=FAIL
+    echo DESKTOP_WEB_LAYOUT=FAIL
 fi
 """
     bench.BAT = bench.BAT.replace("echo W17IDONE", extra + "echo W17IDONE", 1)
@@ -243,7 +244,8 @@ def desktop_checks(out, expect_x11):
         checks.update({
             "X11 applications rendered and accepted input": "DESKTOP_X11=PASS" in out,
             "X11 compatibility can be removed and restored": "DESKTOP_X11_UNINSTALL_REINSTALL=PASS" in out,
-            "Existing Web desktop active on loopback": "DESKTOP_WEB=PASS" in out,
+            "Web desktop ships as a seat process (unit not enabled)":
+                "DESKTOP_WEB_LAYOUT=PASS" in out,
         })
     return checks
 
@@ -276,6 +278,9 @@ done
             )
             checks["Legacy gate normalized from 0600"] = "was uid=0 gid=0 mode=600" in normalization
             checks["Legacy gate group and mode"] = mode.strip() == "640 0 942"
+        slog = mounted_path("root/aik-console.log")
+        seat_launch = bench.run("sudo -n grep -F 'desktop-start' " + slog)
+        checks["Seat desktop launched by console"] = "desktop-start" in seat_launch
 
     bench.with_disk(inspect)
     return bench.report(checks)
