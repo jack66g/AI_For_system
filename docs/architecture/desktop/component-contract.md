@@ -153,6 +153,41 @@ disabled` 并以 0 退出（文字回退）；文件不存在（ENOENT）按存�
 session-start 且无 desktop-start；再从挂载盘 `var/tmp` 重装并断言桌面件、unit、`desktop`
 模式回来且用户状态不变，打 `DESKTOP_FULL_UNINSTALL`/`DESKTOP_FULL_REINSTALL`。
 
+### B7-2 图形登录卡实装切片（17.15.0）
+
+认证核与会话链不动：桌面版 VGA 席位的 `aik-console` 仍以同一组门环境起
+`occ --console-gate-only`，会话阶段仍以同一路径起真 fbterm。新增的只是门阶段的显示与
+键序驱动：
+
+- `factory/usr/local/bin/fbterm`（0755，出厂底座，两版都有）按
+  `AIK_CONSOLE_GATE_ONLY=1` 且 `/usr/local/libexec/aikernel/aik-greeter` 可执行转给
+  greeter；否则 `exec /usr/bin/fbterm`。认证后的会话阶段不带该标记，因此始终是真 fbterm。
+- `user/console/greeter/aik-greeter`（Python 3，仅标准库，内嵌 8x16 ASCII + 16x16 CJK
+  位图）只随 `aik-desktop-web` 组件包安装。它打开 `/dev/fb0`（32/24/16bpp，读取
+  `FBIOGET_VSCREENINFO/FSCREENINFO` 后 mmap），绘制 AIKernel 登录卡；LOGIN 用
+  `AIK_CONSOLE_GATE_LAST` 预填用户名、初始焦点在密码框；SETUP（gate 文件不存在/空）
+  显示两个密码框和“首次使用：设置 admin 密码（≥6 位）”。Tab/Enter/Backspace/Esc 是
+  终端 raw 键码（0x09/0x0d/0x7f/0x1b）。
+- 提交时 greeter 用 `pty.fork()` 起 occ（继承全部环境，不增删 gate 变量，winsize 80x24），
+  LOGIN 只在用户名与预填不同时先 Tab/Backspace×旧长/用户名/Tab，再送密码+Enter；SETUP
+  送 password+Enter、短延时、confirm+Enter。成功判据是子进程 exit 0 且
+  `/run/aik-console-gate.vga` 为 `2 0 <合法用户>`（SETUP 为 admin）。失败后 ~4s 未退出则
+  kill；greeter 只读 gate 文件第 4 段显示“登录失败（第 N 次）/尝试过多，冷却 10 秒…”，
+  不写 gate/.last/marker，也不自行放行。3 错后的冷却由 gate 执行；greeter 在文件计数
+  ≥3 时等冷却结束再向同一 occ 重发一次密码，让 gate 自己清计数并验密。
+- 进程/PTY/映射任一初始化失败都 `exec /usr/bin/fbterm "$@"` 回文字门；画卡前向 stdout
+  打印并 flush `+------------------------------------------+` 与 `AIKernel 登录` 或
+  `首次使用：设置 admin 密码（≥6 位）` 供串口台架识别。
+- 构建与验收：`build/desktop_component_pkg.py --web` 只多打包 greeter 一件（0755，
+  `--greeter` 可覆盖源路径），32MiB 上限与确定性不变；`desktop-extra-component` 的
+  allowed/required 只加 greeter，卸载 Web 组件先切回 console 模式再逐件删除，包装器留在
+  底座。`build.sh` 对两版断言 `/usr/local/bin/fbterm`，桌面版断言 greeter 可执行，console
+  版用 TAR_DENY 拒绝 greeter。`tests/packaging/test_desktop_extra_component.py` 覆盖 Web 包
+  成员/必含/卸载/回滚与底座包装器分支；`tests/console/test_aik_greeter.py` 用假 occ 覆盖
+  PTY 键序、门文件解析、marker 判定、4s 失败 kill 与冷却重提；`edition_acceptance.py`
+  对 console 断言 greeter 不存在，对 desktop 断言存在，完整卸载后断言 greeter 消失而包装器
+  仍在，重装后 greeter 恢复。
+
 ## 未决问题
 
 - DSK-03 选定 per-UID 监督器实现，DSK-06 据此冻结 unit 的真实名字及失败回退入口。

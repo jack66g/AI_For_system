@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0
-"""Host-only tests for the B7-1 Web/X11 desktop runtime component helper.
+"""Host-only tests for the B7-1/B7-2 Web/X11 desktop runtime component helper.
 
 The test builds a deterministic Web package with the real builder, installs,
 refuses and uninstalls it in a throw-away root, and exercises the X11 runtime
-backup/restore transaction.  It never needs root, QEMU, an ISO or a network.
+backup/restore transaction.  B7-2 adds the framebuffer greeter payload and
+checks the factory-base fbterm wrapper separately.  It never needs root,
+QEMU, an ISO or a network.
 """
 
 import gzip
@@ -13,6 +15,7 @@ import io
 import json
 import os
 from pathlib import Path
+import runpy
 import shutil
 import stat
 import subprocess
@@ -25,6 +28,9 @@ REPO = HERE.parents[1]
 BUILDER = REPO / "build/desktop_component_pkg.py"
 COMPONENT = REPO / "factory/usr/local/libexec/aikernel/desktop-extra-component"
 UPGRADE = REPO / "factory/usr/local/sbin/aik-upgrade"
+WRAPPER = REPO / "factory/usr/local/bin/fbterm"
+GREETER = REPO / "user/console/greeter/aik-greeter"
+GREETER_MEMBER = "files/usr/local/libexec/aikernel/aik-greeter"
 
 checks = 0
 fails = 0
@@ -171,6 +177,7 @@ def test_builder(base, source, unit, root, package, package_sha):
         "files/opt/aikdesktop/static/a.js",
         "files/opt/aikdesktop/static/screenshot.py",
         "files/opt/aikdesktop/theme.json",
+        GREETER_MEMBER,
     }
     need(set(names) == expected, "package members are exactly the component path set")
     need(names == sorted(names), "package member order is sorted by path")
@@ -178,7 +185,11 @@ def test_builder(base, source, unit, root, package, package_sha):
                  name.endswith("server.py") or "/tests/" in name for name in names),
          "package excludes run.sh, Makefile, C sources, server.py and tests/")
     need(entries["files/opt/aikdesktop/desktopd"][0] == 0o755, "desktopd member is 0755")
-    need(all(mode == 0o644 for name, (mode, _) in entries.items() if name != "files/opt/aikdesktop/desktopd"),
+    need(entries[GREETER_MEMBER][0] == 0o755, "greeter member is 0755")
+    need(entries[GREETER_MEMBER][1] == GREETER.read_bytes(),
+         "package ships the repository greeter byte for byte")
+    need(all(mode == 0o644 for name, (mode, _) in entries.items()
+             if name not in ("files/opt/aikdesktop/desktopd", GREETER_MEMBER)),
          "all other package members are 0644")
     raw = gzip.decompress(package.read_bytes())
     need(raw[257:262] == b"ustar", "package uses the USTAR format")
@@ -191,7 +202,7 @@ def test_builder(base, source, unit, root, package, package_sha):
 
     manifest = entries["manifest.tsv"][1].decode("utf-8")
     lines = manifest.splitlines()
-    need(len(lines) == 8, "manifest has one line per file")
+    need(len(lines) == 9, "manifest has one line per file")
     paths = [line.split("\t")[4] for line in lines]
     need(paths == sorted(paths) and len(set(paths)) == len(paths), "manifest paths are sorted and unique")
     ok = True
@@ -297,6 +308,28 @@ def test_web(base, source, unit, root, package, package_sha):
     check(refused.returncode == 1 and "nonregular" in refused.stderr,
           "symlink package member is refused")
 
+    payload = {name: entry for name, entry in entries.items()
+               if name.startswith("files/") and name != GREETER_MEMBER}
+    missing = dict(payload)
+    missing["component.json"] = (0o644, meta_blob)
+    missing["manifest.tsv"] = (0o644, manifest_bytes(payload))
+    missing_path = base / "missing-greeter.tar.gz"
+    write_members(missing_path, missing)
+    refused = run_upgrade(root, *install_args(missing_path, digest_path(missing_path)))
+    check(refused.returncode == 1, "package without the greeter is refused")
+    check("greeter" in refused.stderr, "missing greeter names the requirement")
+
+    wrong = dict(entries)
+    wrong[GREETER_MEMBER] = (0o644, entries[GREETER_MEMBER][1])
+    wrong_payload = {name: entry for name, entry in wrong.items()
+                     if name.startswith("files/")}
+    wrong["manifest.tsv"] = (0o644, manifest_bytes(wrong_payload))
+    wrong_path = base / "wrong-greeter-mode.tar.gz"
+    write_members(wrong_path, wrong)
+    refused = run_upgrade(root, *install_args(wrong_path, digest_path(wrong_path)))
+    check(refused.returncode == 1 and "mode is not 0755" in refused.stderr,
+          "greeter with a non-0755 mode is refused")
+
     installed = run_upgrade(root, *install_args(package, package_sha))
     need(installed.returncode == 0, f"valid package installs ({installed.stderr.strip()[:160]})")
     state = json.loads(installed.stdout)
@@ -327,6 +360,11 @@ def test_web(base, source, unit, root, package, package_sha):
     need(isinstance(receipt["dirs"], list) and all(name.startswith("/") for name in receipt["dirs"]),
          "receipt dirs are absolute")
     need((root / "usr/local/bin/aik-console").is_file(), "install leaves the text console lifeline")
+    greeter_target = root / "usr/local/libexec/aikernel/aik-greeter"
+    need(greeter_target.is_file() and greeter_target.read_bytes() == GREETER.read_bytes(),
+         "install writes the greeter byte for byte")
+    need(stat.S_IMODE(greeter_target.stat().st_mode) == 0o755,
+         "installed greeter keeps mode 0755")
     need((root / "opt/aikdesktop/user-note.txt").read_text(encoding="utf-8") == "keep me\n",
          "install leaves unrelated files alone")
     audit = root / "var/log/aik-upgrade.log"
@@ -356,6 +394,8 @@ def test_web(base, source, unit, root, package, package_sha):
     check(state.get("installed") is False, "uninstall reports not installed")
     check(state.get("pending_cleanup") is False, "uninstall reports no pending cleanup")
     check(not (root / "opt/aikdesktop/desktopd").exists(), "uninstall removes the runtime")
+    check(not (root / "usr/local/libexec/aikernel/aik-greeter").exists(),
+          "uninstall removes the greeter")
     check(not (root / "etc/systemd/system/aik-desktop.service").exists(),
           "uninstall removes the unit")
     check(not receipt_path.exists(), "uninstall removes the receipt")
@@ -394,6 +434,7 @@ def test_rollback(base, package, package_sha):
         "opt/aikdesktop/desktopd",
         "opt/aikdesktop/data/apps.json",
         "opt/aikdesktop/locales/zh.txt",
+        "usr/local/libexec/aikernel/aik-greeter",
     ) if os.path.lexists(root / path)]
     check(not leftovers, "failed install rolls back every payload file")
     check(not (root / "var/lib/aikernel/components/aik-desktop-web").exists(),
@@ -544,6 +585,28 @@ def contains(path):
     return os.path.lexists(path)
 
 
+def test_factory_wrapper():
+    """B7-2: the fbterm wrapper is a factory-base file, not a Web payload."""
+    need(WRAPPER.is_file(), "factory fbterm wrapper exists")
+    need(stat.S_IMODE(WRAPPER.stat().st_mode) & 0o111,
+         "factory fbterm wrapper has an executable mode")
+    text = WRAPPER.read_text(encoding="utf-8")
+    need("AIK_CONSOLE_GATE_ONLY" in text,
+         "wrapper gates on AIK_CONSOLE_GATE_ONLY")
+    need("/usr/local/libexec/aikernel/aik-greeter" in text,
+         "wrapper points at the greeter install path")
+    need('exec /usr/bin/fbterm "$@"' in text,
+         "wrapper falls back to the real fbterm")
+    done = subprocess.run(["sh", "-n", str(WRAPPER)], capture_output=True, text=True)
+    need(done.returncode == 0, "wrapper is valid POSIX sh")
+    manifest = runpy.run_path(str(REPO / "packaging/factory/factory_manifest.py"))
+    rows = [entry for entry in manifest["ENTRIES"]
+            if entry["path"] == "/usr/local/bin/fbterm"]
+    need(len(rows) == 1 and rows[0]["src"] == "factory/usr/local/bin/fbterm" and
+         rows[0]["installer"] == "refresh" and rows[0]["mode"] == "0755",
+         "factory manifest refreshes /usr/local/bin/fbterm")
+
+
 def main():
     os.umask(0o022)
     with tempfile.TemporaryDirectory(prefix="aik-desktop-extra-") as name:
@@ -556,6 +619,7 @@ def main():
         test_rollback(base, package, package_sha)
         test_x11(base)
         test_x11_escape(base)
+        test_factory_wrapper()
 
 
 if __name__ == "__main__":

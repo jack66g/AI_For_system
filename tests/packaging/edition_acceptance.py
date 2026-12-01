@@ -381,9 +381,19 @@ done
         if edition == "desktop":
             checks["Seat desktop launched by console"] = (
                 "desktop-start" in seat_launch)
+            # B7-2：图形登录卡随 Web 组件安装；门阶段由底座 fbterm 包装器
+            # 转给 greeter，会话阶段仍是真 fbterm。
+            checks["Desktop edition ships the graphical login greeter"] = (
+                guest_executable("usr/local/libexec/aikernel/aik-greeter"))
+            checks["Desktop gate wrapper is executable"] = (
+                guest_executable("usr/local/bin/fbterm"))
         else:
             checks["Console edition does not launch a desktop seat"] = (
                 "desktop-start" not in seat_launch)
+            # B7-2：console 版不带 greeter（底座 fbterm 包装器两版都在，
+            # 找不到 greeter 时自动回文字门，不在本节断言）。
+            checks["Console edition ships no graphical login greeter"] = (
+                guest_absent("usr/local/libexec/aikernel/aik-greeter"))
             # 注意：/usr/local/libexec/aikernel/desktop-component 是出厂
             # 安装器，两版都在；这里只断言桌面运行目录与其 unit。
             checks["Console edition ships no Web desktop binary"] = (
@@ -490,6 +500,13 @@ def desktop_lifecycle(desktop_package, x11_package, web_package):
             "etc/systemd/system/aik-desktop.service")
         uninstall["Desktop unit start link absent"] = guest_absent(
             "etc/systemd/system/multi-user.target.wants/aik-desktop.service")
+        # B7-2：卸 Web 组件只删 greeter；底座包装器留下并自动回文字门。
+        uninstall["Graphical login greeter removed"] = guest_absent(
+            "usr/local/libexec/aikernel/aik-greeter")
+        uninstall["Text gate wrapper stays after Web uninstall"] = (
+            guest_executable("usr/local/bin/fbterm")
+            and "exec /usr/bin/fbterm" in
+            read_guest("usr/local/bin/fbterm"))
         uninstall["Console is the system default mode"] = (
             read_guest("etc/aikernel/console.d/default-mode.conf").strip()
             == "console")
@@ -547,6 +564,10 @@ def desktop_lifecycle(desktop_package, x11_package, web_package):
                          + mounted_path("etc/aikernel/X11-RUNTIME.json")))
         reinstall["Web desktop binary restored"] = guest_executable(
             "opt/aikdesktop/desktopd")
+        reinstall["Graphical login greeter restored"] = guest_executable(
+            "usr/local/libexec/aikernel/aik-greeter")
+        reinstall["Text gate wrapper still executable"] = guest_executable(
+            "usr/local/bin/fbterm")
         reinstall["Desktop unit restored"] = guest_ok(
             "sudo -n test -e "
             + mounted_path("etc/systemd/system/aik-desktop.service"))

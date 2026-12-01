@@ -65,6 +65,8 @@
 
 B7-1（17.15.0）起：Web 运行件不再从出厂种子复制，而由 `build/desktop_component_pkg.py --web` 打成 `aik-desktop-web` 组件包，经 `aik-upgrade install userland --component` 装到 `/opt/aikdesktop`；系统默认模式文件 `/etc/aikernel/console.d/default-mode.conf` 在桌面版为 `desktop`，console 版不带该文件；两个 ISO 都带 `/etc/aikernel/edition` 标记。X11 兼容件与可卸载的 `aik-desktop-x11-runtime`（Xvfb、X11 数据与 `/etc/aikernel/X11-RUNTIME.json`）走组件通道，卸载桌面时按 native → x11 → x11-runtime → web 顺序移除，重装先恢复运行时。apps-catalog.json 等四件（apps-catalog/desktop/notifs/pin.json）为静态种子数据，随仓库 `desktop/data/` 收编（T7e 起）；运行时可写态由服务在 StateDirectory 生成。
 
+B7-2（17.15.0）起：`usr/local/bin/fbterm` 是本目录的底座包装器（两版都随 refresh 安装）。`aik-console` 的门阶段带 `AIK_CONSOLE_GATE_ONLY=1`，包装器在 `/usr/local/libexec/aikernel/aik-greeter` 可执行时转给图形登录卡；该 greeter 只驱动同一 occ gate-only，会话阶段（无 gate 标记）仍 `exec /usr/bin/fbterm`。greeter 只在 `aik-desktop-web` 组件包里，console 版没有；卸载 Web 组件即回文字门。`packaging/iso/build.sh` 对两版都断言包装器在位，桌面版另断言 greeter 可执行，console 版由 TAR_DENY 拒绝 greeter。
+
 ## 秘密与安全
 
 - 本目录不含 `model.toml`、API token、SSH host key 或任何私钥。`aik-token` 在安装/运维时生成。

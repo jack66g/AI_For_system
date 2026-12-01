@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0
 """Install/uninstall the optional Web desktop and X11 runtime components.
 
-The Web component packages the frozen /opt/aikdesktop runtime plus its
-systemd unit.  The X11 runtime component moves the builder-installed
+The Web component packages the frozen /opt/aikdesktop runtime, its systemd
+unit and the B7-2 framebuffer login greeter.  The X11 runtime component moves the builder-installed
 entries of /etc/aikernel/X11-RUNTIME.json aside and restores them later.
 Every change is digest-pinned and rolled back on the first failure.
 """
@@ -28,6 +28,7 @@ WEB_FORMAT = "aikernel.desktop-web.v1"
 WEB_ID = "aik-desktop-web"
 UNIT = "/etc/systemd/system/aik-desktop.service"
 DESKTOPD = "/opt/aikdesktop/desktopd"
+GREETER = "/usr/local/libexec/aikernel/aik-greeter"
 PREFIX = "/opt/aikdesktop/"
 REGISTRY = "var/lib/aikernel/components"
 WEB_RECEIPT = f"{REGISTRY}/{WEB}/install.json"
@@ -64,7 +65,7 @@ def normalize(path):
 
 
 def allowed(path):
-    return path == UNIT or path.startswith(PREFIX)
+    return path in (UNIT, GREETER) or path.startswith(PREFIX)
 
 
 def read_limit(path):
@@ -125,12 +126,17 @@ def read_package(path, expected):
         require(modes[member] == mode, f"package member mode differs from the manifest: {name}")
         require(sha(entries[member]) == digest, f"package member digest mismatch: {name}")
         files[name] = (entries[member], mode)
-    require(DESKTOPD in files and UNIT in files, "package is missing the desktop runtime or unit")
+    require(DESKTOPD in files and UNIT in files and GREETER in files,
+            "package is missing the desktop runtime, unit or greeter")
     binary = files[DESKTOPD][0]
     require(binary[:6] == b"\x7fELF\x02\x01" and binary[18:20] == b"\x3e\x00",
             "desktop runtime is not a native x86-64 ELF")
     require(files[DESKTOPD][1] == 0o755, "desktop runtime mode is not 0755")
     require(files[UNIT][1] == 0o644, "desktop unit mode is not 0644")
+    require(files[GREETER][1] == 0o755, "graphical login greeter mode is not 0755")
+    require(files[GREETER][0].startswith(b"#!") and b"python3" in
+            files[GREETER][0].split(b"\n", 1)[0],
+            "graphical login greeter is not a Python script")
     return meta, files
 
 

@@ -84,6 +84,13 @@ ENTRIES = [
          recipe=None, postprocess="none", mode="0755",
          installer="refresh", commit_paths=["user/console/session/aik-console"],
          note="factory tree script; tracked"),
+    dict(path="/usr/local/bin/fbterm", kind="script",
+         src="factory/usr/local/bin/fbterm",
+         recipe=None, postprocess="none", mode="0755",
+         installer="refresh", commit_paths=["factory/usr/local/bin/fbterm"],
+         note="B7-2 factory gate wrapper: AIK_CONSOLE_GATE_ONLY=1 with an "
+              "installed greeter goes to the framebuffer card; every other "
+              "call execs /usr/bin/fbterm (session phase and console edition)"),
     dict(path="/usr/local/bin/aik-compat", kind="elf",
          src="user/ai-runtime/aik-compat",
          recipe="make -C user/ai-runtime aik-compat",

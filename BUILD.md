@@ -333,6 +333,8 @@ factory/usr/...      -> guest /usr/...
 
 `user/desktop/web-demo/` 是 Web 桌面 demo 源码；B7-1 起由 `build/desktop_component_pkg.py --web` 打成 `aik-desktop-web` 组件包，经 `aik-upgrade install userland --component` 安装到 `/opt/aikdesktop`，unit 在 `factory/etc/systemd/system/aik-desktop.service`（打包时不再从出厂种子复制）。B5 起由 `aik-console` 认证后以席位用户拉起（AI 走同一 OCC），桌面版不再 enable 系统 unit；`/etc/aikernel/console.d/default-mode.conf` 首行 `desktop` 才启动席位，`console` 或缺文件时回文字控制台。
 
+B7-2（17.15.0）起桌面版 VGA 席位先走图形登录卡。出厂底座 `/usr/local/bin/fbterm` 是两版共有的包装器：只有 `AIK_CONSOLE_GATE_ONLY=1` 且 `/usr/local/libexec/aikernel/aik-greeter` 可执行时才转到 greeter，其余调用（认证后的会话阶段、console 版）直接 `exec /usr/bin/fbterm`。greeter 只画卡并把键序送进现有 `occ --console-gate-only` 的 80x24 PTY；门文件、per-seat `.last`、`/run/aik-console-gate.vga` marker 仍由 occ 独占读写，greeter 不写任何门状态。greeter 随 `aik-desktop-web` 组件包安装（`--web` 默认源 `user/console/greeter/aik-greeter`，也可用 `--greeter` 覆盖）；console 版不带 greeter，卸载 Web 组件后包装器自动回文字门。主机侧键序/门解析/成功判定/冷却重提用 `python3 tests/console/test_aik_greeter.py` 验证。
+
 现役 ISO 打包和 GRUB 配置在 `packaging/iso/`，安装器与 initramfs 构建在
 `packaging/initramfs/`，出厂清单在 `packaging/factory/`。历史打版世代已移入
 宿主档案，不在树内。
