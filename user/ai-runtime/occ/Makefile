@@ -180,7 +180,7 @@ CORE_BINS := tests/test_session tests/test_tokens tests/test_loop \
 	     tests/test_ac tests/test_telemetry tests/test_replay \
 	     tests/test_task tests/test_orch tests/test_review \
 	     tests/test_cli_rc tests/test_model_tools tests/test_kernel_tools \
-	     tests/test_settings tests/test_read_tools
+	     tests/test_settings tests/test_read_tools tests/test_desktop
 
 BIN_OCC := occ
 
@@ -191,7 +191,7 @@ NORM_SRC := tests/occ_norm.c
 
 all: $(BIN_OCC) $(PURE_BINS) $(NET_BINS) $(CORE_BINS)
 
-test: $(PURE_BINS) $(CORE_BINS) tests/test_w2gate tests/test_plan_gate tests/test_netcfg tests/test_cli_rc tests/test_net_timeout tests/test_lang tests/test_lang_tools tests/test_models_chain tests/test_exit_marker_path
+test: $(BIN_OCC) $(PURE_BINS) $(CORE_BINS) tests/test_w2gate tests/test_plan_gate tests/test_netcfg tests/test_cli_rc tests/test_net_timeout tests/test_lang tests/test_lang_tools tests/test_models_chain tests/test_exit_marker_path
 	@for t in tests/test_provider tests/test_openai_build \
 		  tests/test_anthropic_build tests/test_sse_openai \
 		  tests/test_sse_anthropic tests/test_catalog \
@@ -204,9 +204,11 @@ test: $(PURE_BINS) $(CORE_BINS) tests/test_w2gate tests/test_plan_gate tests/tes
 			  tests/test_orch tests/test_review tests/test_w2gate \
 				  tests/test_plan_gate tests/test_netcfg tests/test_cli_rc tests/test_net_timeout \
 				  tests/test_lang tests/test_lang_tools tests/test_model_tools \
-				  tests/test_kernel_tools tests/test_read_tools tests/test_settings; do \
+				  tests/test_kernel_tools tests/test_read_tools tests/test_settings \
+				  tests/test_desktop; do \
 		./$$t || exit 1; \
 	done
+	@bash tests/desktop_drill.sh
 	@echo "occ unit tests (a1+a2+a3+b1+b2+c2+c3+d1+debt+e1+e2+e4+uxo+p2a+b2plan+b2model+b2kernel+b3settings+b4read): ALL GREEN"
 
 # occ -p 冒烟（本地 mock LLM 回放 SSE；mock 仅测试，明标）
@@ -618,6 +620,14 @@ tests/test_lang_tools: tests/test_lang_tools.c $(TOOLS_OBJS) $(LLM_OBJS) $(OBJ_D
 # sink（T9c2）：输出 sink 双路对拍（链集合同 test_loop——伪传输驱动全环）
 tests/test_sink: tests/test_sink.c $(CORE_OBJS) $(TOOLS_OBJS) $(LLM_OBJS) $(LLM_CALL_OBJ) $(HTTP_CLIENT_OBJ) $(SME_REUSE_OBJS) $(PQ_REUSE_OBJS) $(STORE_LIB) $(SQLITE_LIB) $(MBEDTLS_LIBS) $(LANG_OBJ)
 	$(CC) $(CFLAGS) $(INCLUDES) $(SQLITE_INC) -o $@ tests/test_sink.c \
+		$(CORE_OBJS) $(TOOLS_OBJS) $(LLM_OBJS) $(LLM_CALL_OBJ) \
+		$(HTTP_CLIENT_OBJ) $(SME_REUSE_OBJS) $(PQ_REUSE_OBJS) $(STORE_LIB) $(SQLITE_LIB) $(MBEDTLS_LIBS) \
+		$(LDLIBS) $(LANG_OBJ)
+
+# B5 §4.3（W1）：桌面入口环语义单测（no_pending/工具面/W2 档位）
+# + desktop_drill.sh 的 --make-pending 造数器；链集合同 test_sink。
+tests/test_desktop: tests/test_desktop.c $(CORE_OBJS) $(TOOLS_OBJS) $(LLM_OBJS) $(LLM_CALL_OBJ) $(HTTP_CLIENT_OBJ) $(SME_REUSE_OBJS) $(PQ_REUSE_OBJS) $(STORE_LIB) $(SQLITE_LIB) $(MBEDTLS_LIBS) $(LANG_OBJ)
+	$(CC) $(CFLAGS) $(INCLUDES) $(SQLITE_INC) -o $@ tests/test_desktop.c \
 		$(CORE_OBJS) $(TOOLS_OBJS) $(LLM_OBJS) $(LLM_CALL_OBJ) \
 		$(HTTP_CLIENT_OBJ) $(SME_REUSE_OBJS) $(PQ_REUSE_OBJS) $(STORE_LIB) $(SQLITE_LIB) $(MBEDTLS_LIBS) \
 		$(LDLIBS) $(LANG_OBJ)

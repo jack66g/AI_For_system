@@ -1,0 +1,219 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0
+#
+# desktop_drill.sh - B5 §4.3（W1）桌面统一后端端到端演练（本地 mock LLM，仅测试）
+#
+# 覆盖：
+#  1) --desktop-session-new：相对路径 rc2；绝对路径自动建库、新建 ~/.occ
+#     0700、输出 ses_<32hex> TAB dev:ino、会话真在库里
+#  2) --desktop-chat 有工具面：模型发 read → 工具真执行、结果回灌、最终
+#     回复非空；审计 $HOME/.aikernel/audit.log 恰一行 danger=R
+#     confirm=read-tool result=OK
+#  3) W2 在桌面入口被拒：restricted=tier-deny、privileged=CONFIRM=unattended；
+#     目标文件一律不落盘；审计有 DENY 行；无 --allow-w2
+#  4) pending（occ unstuck 后的真实形态）→ --desktop-chat 返回 4，
+#     stderr 含 pending
+#
+# 需要先 make（./occ 与 tests/test_desktop）。HOME 全隔离到临时树，
+# 不触网、不碰用户资产。
+set -u
+cd "$(dirname "$0")/.." || exit 1          # occ/ 目录
+
+OCC=./occ
+T=$(mktemp -d /tmp/occ_desktop.XXXXXX)
+PORT=$(( 20000 + RANDOM % 20000 ))
+MOCK_PID=
+FAIL=0
+CHECKS=0
+
+say() { printf '%s\n' "$*"; }
+ok()  { CHECKS=$((CHECKS+1)); say "ok $*"; }
+bad() { CHECKS=$((CHECKS+1)); say "FAIL $*"; FAIL=$((FAIL+1)); }
+
+cleanup() {
+    [ -n "$MOCK_PID" ] && kill "$MOCK_PID" 2>/dev/null
+    rm -rf "$T"
+}
+trap cleanup EXIT
+
+if [ ! -x "$OCC" ] || [ ! -x tests/test_desktop ]; then
+    echo "desktop_drill: 需要先 make（缺 $OCC 或 tests/test_desktop）"
+    exit 1
+fi
+
+# ---- 隔离环境 -----------------------------------------------------------------
+export HOME="$T/home"
+mkdir -p "$HOME/.aikernel" "$HOME/seats" "$T/req"
+unset OCC_DB OCC_MODEL_TOML OCC_PROVIDER_TOML OCC_SESSIONS_DIR OCC_SNAPROOT
+unset OCC_TRACE_DIR OCC_READ_TOOLS OCC_RECALL_TOOL OCC_NETCFG_TOOLS
+unset OCC_ORCH_TOOLS OCC_KERNEL_TOOLS OCC_MODEL_TOOLS AIKERNEL_POLICY
+unset OCC_AC OCC_SME OCC_SANDBOX_BIN
+: > "$T/ctrl"
+
+cat > "$HOME/.aikernel/model.toml" <<EOF
+[models.cloud]
+provider_type = "openai_compatible"
+model_name = "mock-desktop"
+base_url = "http://127.0.0.1:$PORT/v1"
+api_key = "mock-key-not-real"
+EOF
+
+cat > "$T/restricted.conf" <<EOF
+[default]
+mode = restricted
+EOF
+
+cat > "$T/privileged.conf" <<EOF
+[user:$(id -un)]
+mode = privileged
+[default]
+mode = restricted
+EOF
+
+python3 tests/mock_desktop_llm.py "$PORT" "$T/req" "$T/ctrl" &
+MOCK_PID=$!
+READY=0
+for _ in $(seq 1 50); do
+    if (exec 3<>/dev/tcp/127.0.0.1/"$PORT") 2>/dev/null; then
+        exec 3<&- 3>&-
+        READY=1
+        break
+    fi
+    sleep 0.1
+done
+[ "$READY" -eq 1 ] && ok "mock-llm-up" || bad "mock-llm-up"
+
+set_ctrl() { printf '%s' "$1" > "$T/ctrl"; }
+
+# stdout 帧（opcode + 2 字节大端长度 + 载荷）→ 拼接 T 文本
+frames_text() {
+    python3 - "$1" <<'PY'
+import sys
+data = open(sys.argv[1], 'rb').read()
+out = []
+i = 0
+while i + 3 <= len(data):
+    op = data[i]
+    n = (data[i + 1] << 8) | data[i + 2]
+    i += 3
+    if i + n > len(data):
+        sys.stderr.write('bad frame length\n')
+        sys.exit(2)
+    if op == ord('T'):
+        out.append(data[i:i + n].decode('utf-8', 'replace'))
+    i += n
+sys.stdout.write(''.join(out))
+PY
+}
+
+audit_count() { grep -c -- "$1" "$HOME/.aikernel/audit.log" 2>/dev/null || true; }
+audit_has()   { grep -q -- "$1" "$HOME/.aikernel/audit.log" 2>/dev/null; }
+
+# ---- 1) --desktop-session-new --------------------------------------------------
+DB="$HOME/.occ/sessions.db"
+OUT=$("$OCC" --desktop-session-new "$DB" </dev/null 2>"$T/e_new")
+RC=$?
+[ "$RC" -eq 0 ] && ok "new-rc0" || bad "new-rc=$RC"
+if printf '%s\n' "$OUT" | awk -F'\t' 'NF == 2 && length($1) == 36 &&
+        $1 ~ /^ses_[0-9a-f]+$/ && $2 ~ /^[0-9a-f]+:[0-9a-f]+$/ { ok = 1 }
+        END { exit ok ? 0 : 1 }'; then
+    ok "new-format"
+else
+    bad "new-format: $OUT"
+fi
+SID=${OUT%%$'\t'*}
+ID=${OUT#*$'\t'}
+[ -f "$DB" ] && ok "new-db-created" || bad "new-db-missing"
+[ "$(stat -c %a "$HOME/.occ" 2>/dev/null)" = 700 ] && ok "new-occ-dir-0700" \
+    || bad "new-occ-dir-mode=$(stat -c %a "$HOME/.occ" 2>/dev/null)"
+EXPECT_ID=$(python3 -c 'import os,sys; s=os.stat(sys.argv[1]); print("%x:%x" % (s.st_dev, s.st_ino))' "$DB")
+[ "$ID" = "$EXPECT_ID" ] && ok "new-identity-dev-ino" \
+    || bad "new-identity: got=$ID want=$EXPECT_ID"
+python3 - "$DB" "$SID" <<'PY' && ok "new-session-in-db" || bad "new-session-in-db"
+import sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+r = db.execute("SELECT id FROM occ_session WHERE id=?", (sys.argv[2],)).fetchone()
+sys.exit(0 if r else 1)
+PY
+"$OCC" --desktop-session-new relative.db </dev/null >/dev/null 2>&1
+[ $? -eq 2 ] && ok "new-relative-path-rc2" || bad "new-relative-path-rc"
+
+# ---- 2) --desktop-chat：R 工具真执行 + 审计一行 --------------------------------
+echo "hello-read-body" > "$T/data.txt"
+set_ctrl "{\"mode\":\"read\",\"path\":\"$T/data.txt\"}"
+rm -f "$HOME/.aikernel/audit.log"
+printf '读一下文件\n' > "$T/prompt"
+"$OCC" --desktop-chat "$DB" "$SID" "$ID" < "$T/prompt" > "$T/f1.bin" 2>"$T/e1"
+RC=$?
+TEXT1=$(frames_text "$T/f1.bin")
+[ "$RC" -eq 0 ] && ok "chat-read-rc0" || bad "chat-read-rc=$RC ($(cat "$T/e1"))"
+[ -n "$TEXT1" ] && ok "chat-read-reply-nonempty" || bad "chat-read-reply-empty"
+case "$TEXT1" in
+    *hello-read-body*) ok "chat-read-tool-result-fed-back" ;;
+    *) bad "chat-read-tool-result-missing: $TEXT1" ;;
+esac
+[ "$(audit_count 'danger=R')" = 1 ] && ok "chat-read-audit-one-danger-R" \
+    || bad "chat-read-audit-danger-R-count=$(audit_count 'danger=R')"
+audit_has 'tool=read .*result=OK .*danger=R .*confirm=read-tool' \
+    && ok "chat-read-audit-fields" || bad "chat-read-audit-fields"
+
+# ---- 3) W2 在桌面入口被拒 ------------------------------------------------------
+PROBE=/opt/aikernel_b5_desktop_probe.txt
+set_ctrl "{\"mode\":\"write\",\"path\":\"$PROBE\",\"content\":\"NO-WRITE\"}"
+rm -f "$PROBE" "$HOME/.aikernel/audit.log"
+printf '写文件\n' > "$T/prompt"
+AIKERNEL_POLICY="$T/restricted.conf" \
+    "$OCC" --desktop-chat "$DB" "$SID" "$ID" < "$T/prompt" \
+    > "$T/f2.bin" 2>"$T/e2"
+RC=$?
+TEXT2=$(frames_text "$T/f2.bin")
+[ "$RC" -eq 0 ] && ok "chat-w2-restricted-rc0" \
+    || bad "chat-w2-restricted-rc=$RC ($(cat "$T/e2"))"
+case "$TEXT2" in
+    *当前档位不允许高危写*) ok "chat-w2-restricted-tier-deny" ;;
+    *) bad "chat-w2-restricted-text: $TEXT2" ;;
+esac
+[ ! -e "$PROBE" ] && ok "chat-w2-restricted-no-file" \
+    || bad "chat-w2-restricted-file-written"
+audit_has 'tool=write .*result=DENY .*confirm=tier-deny' \
+    && ok "chat-w2-restricted-audit-deny" || bad "chat-w2-restricted-audit"
+
+rm -f "$HOME/.aikernel/audit.log"
+AIKERNEL_POLICY="$T/privileged.conf" \
+    "$OCC" --desktop-chat "$DB" "$SID" "$ID" < "$T/prompt" \
+    > "$T/f3.bin" 2>"$T/e3"
+RC=$?
+TEXT3=$(frames_text "$T/f3.bin")
+[ "$RC" -eq 0 ] && ok "chat-w2-privileged-rc0" \
+    || bad "chat-w2-privileged-rc=$RC ($(cat "$T/e3"))"
+case "$TEXT3" in
+    *headless\ 默认拒绝*) ok "chat-w2-privileged-unattended" ;;
+    *) bad "chat-w2-privileged-text: $TEXT3" ;;
+esac
+[ ! -e "$PROBE" ] && ok "chat-w2-privileged-no-file" \
+    || bad "chat-w2-privileged-file-written"
+audit_has 'tool=write .*result=CONFIRM=unattended .*confirm=none' \
+    && ok "chat-w2-privileged-audit-unattended" \
+    || bad "chat-w2-privileged-audit"
+
+# ---- 4) pending 会话 → BUSY(4) + stderr 含 pending -----------------------------
+DB2="$HOME/.occ/sessions-pending.db"
+OUT2=$(tests/test_desktop --make-pending "$DB2")
+SID2=${OUT2%%$'\t'*}
+ID2=${OUT2#*$'\t'}
+set_ctrl '{"mode":"plain"}'
+printf '继续\n' > "$T/prompt"
+"$OCC" --desktop-chat "$DB2" "$SID2" "$ID2" < "$T/prompt" \
+    > "$T/f4.bin" 2>"$T/e4"
+RC=$?
+[ "$RC" -eq 4 ] && ok "chat-pending-rc4" || bad "chat-pending-rc=$RC"
+grep -qi 'pending' "$T/e4" && ok "chat-pending-stderr" \
+    || bad "chat-pending-stderr: $(cat "$T/e4")"
+
+# ---- 汇总 ----------------------------------------------------------------------
+if [ "$FAIL" -eq 0 ]; then
+    say "desktop_drill: $CHECKS checks ALL GREEN"
+    exit 0
+fi
+say "desktop_drill: $CHECKS checks, $FAIL FAIL"
+exit 1
