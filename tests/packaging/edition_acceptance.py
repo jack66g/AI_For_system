@@ -252,8 +252,16 @@ def disable_bench_watchdog():
     """
     conf = Path(bench.STATE) / "bench-no-watchdog.conf"
     conf.write_text("[Manager]\nRuntimeWatchdogSec=0\n", encoding="utf-8")
+    system_conf = mounted_path("etc/systemd/system.conf")
 
     def write():
+        # The main system.conf wins over system.conf.d on this image, so
+        # patch it directly (disposable bench disk only) and keep the
+        # drop-in as documentation.
+        bench.run("sudo -n sed -i "
+                  "'s/^RuntimeWatchdogSec=.*/RuntimeWatchdogSec=0/' "
+                  + system_conf)
+        bench.run("sudo -n grep -q '^RuntimeWatchdogSec=0$' " + system_conf)
         bench.run("sudo -n install -D -m 0644 %s %s"
                   % (shlex.quote(str(conf)),
                      mounted_path("etc/systemd/system.conf.d/"
