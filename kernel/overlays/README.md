@@ -1,6 +1,6 @@
 # kernel-overlays — AIKernel 对干净 Linux 6.18.39 的全部改动
 
-本目录是内核侧的**完整侵入面**（alpha.11.0 建立；alpha.12.0 内核未变，仍 #59），不是旧的 10 文件清单。共 **170 个 payload 条目**（另有 MANIFEST.sha256 与 README.md；B6 已把全部 payload 三方合并到 6.18.66），保持与内核源码树相同的相对路径：
+本目录是内核侧的**完整侵入面**（alpha.11.0 建立；alpha.12.0 内核未变，仍 #59），不是旧的 10 文件清单。共 **169 个 payload 条目**（另有 MANIFEST.sha256 与 README.md；B6 已把全部 payload 三方合并到 6.18.66），保持与内核源码树相同的相对路径：
 
 | 目录 | 文件数 | 说明 |
 |---|---:|---|
@@ -14,7 +14,7 @@
 | `lib/` | 1 | ubsan 钩子 |
 | `mm/` | 27 | 分配/回收/THP/compaction/slub/oom/readahead 等 |
 | `net/` | 23 | TCP、qdisc、netfilter、XDP、GRO/NAPI、conntrack 等 |
-| `samples/` | 7 | `Kconfig`/`Makefile` 接线（source 行 + obj-$ 三行）+ `ai/` 5 个文件（3 示例 + Kconfig/Makefile） |
+| `samples/` | 7 | `Kconfig`/`Makefile` 接线（source 行 + obj-$ 三行）+ `ai/` 4 个文件（2 示例 + Kconfig/Makefile；io 示例 B6-B2 正式弃用） |
 | `security/` | 4 | capability、keys、LSM 遥测 |
 | `virt/` | 1 | KVM 主路径 |
 | 顶层 | 3 | `Makefile`、`Kconfig`、`Kbuild` 接入 |
@@ -202,7 +202,6 @@ sha256sum -c MANIFEST.sha256
 | net/sched/sch_generic.c | active | — |
 | net/socket.c | active | — |
 | samples/ai/ai_bpf_helper_sample.c | active | — |
-| samples/ai/ai_io_scheduler_sample.c | active | — |
 | samples/ai/ai_sched_policy_sample.c | active | — |
 | security/commoncap.c | active | — |
 | security/keys/key.c | active | — |

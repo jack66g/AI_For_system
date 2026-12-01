@@ -7,5 +7,4 @@
 0007-samples-ai-Kconfig.patch	samples/ai/Kconfig
 0008-samples-ai-Makefile.patch	samples/ai/Makefile
 0009-samples-ai-ai_bpf_helper_sample.c.patch	samples/ai/ai_bpf_helper_sample.c
-0010-samples-ai-ai_io_scheduler_sample.c.patch	samples/ai/ai_io_scheduler_sample.c
-0011-samples-ai-ai_sched_policy_sample.c.patch	samples/ai/ai_sched_policy_sample.c
+0010-samples-ai-ai_sched_policy_sample.c.patch	samples/ai/ai_sched_policy_sample.c

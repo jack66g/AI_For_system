@@ -97,8 +97,8 @@
 | `Makefile` | 1 | 顶层构建入口（world/check/test） | 合规 |
 | `README.md` `SECURITY.md` `BUILD.md` | 3 | 总览 / 安全说明 / 构建说明 | 合规（内含环境地址，记在债务基线，ENG-08） |
 | `LICENSE` | 1 | GPL-2.0 | 合规 |
-| `MANIFEST.sha256` | 1 | 顶层哈希清单：2026-12-01 B6 收口由 `git ls-files` 重新生成，1,952 条逐件校验通过（B5 第一项新增 8 件；B5.2 新增 2 件；B5.3 新增 tests/ai-runtime/suite/test_netlink_audit.c、tests/api/test_act_closed.c、tests/packaging/test_factory_wants.sh、user/ai-runtime/occ/tests/test_perms.c 4 件） | 合规（ENG-10 收口） |
-| `kernel/` | 512 | 框架 134、overlay 172、补丁 195、linux-agent 6、配置 4、接入脚本 1 | 合规；overlay 与补丁已按 vanilla 6.18.66 重生成（--check-only 门在位） |
+| `MANIFEST.sha256` | 1 | 顶层哈希清单：2026-12-01 B6/B2 收口由 `git ls-files` 重新生成，1,952 条逐件校验通过（B5 第一项新增 8 件；B5.2 新增 2 件；B5.3 新增 tests/ai-runtime/suite/test_netlink_audit.c、tests/api/test_act_closed.c、tests/packaging/test_factory_wants.sh、user/ai-runtime/occ/tests/test_perms.c 4 件） | 合规（ENG-10 收口） |
+| `kernel/` | 512 | 框架 135、overlay 171、补丁 195、linux-agent 6、配置 4、接入脚本 1 | 合规；overlay 与补丁已按 vanilla 6.18.66 重生成（--check-only 门在位） |
 | `user/` | 690 | 运行时 250、桌面 120、服务 118、共享 106、SME 55、控制台 30、输入法 11 | 合规 |
 | `factory/` | 97 | 出厂配置源：etc 40、usr 55、root 1、README 1 | 部分不合规：预编译件与字典 ENG-07；配置多份 ENG-04 |
 | `packaging/` | 8 | factory 刷新与清单、ISO 双版、initramfs、桌面组件配方 | 合规（ENG-03 收口） |

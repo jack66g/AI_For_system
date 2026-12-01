@@ -16,6 +16,8 @@ config SAMPLE_AI_SCHED_POLICY
 # K5（2026-11）：SAMPLE_AI_IO_SCHEDULER（AI I/O 调度器决策接入示例，
 # 引用已删除的 io 域分发咨询空桩钩）已连带删除，
 # 见 AIKernel/CHANGELOG.md 与 work/refactor/KERNEL-K5-DESIGN.md §3。
+# B6-B2（2026-12-01）定谳：不恢复——io 真面 io.priority/io.bandwidth
+# 在役，存档示例无真实消费者（R1–R3 不达标），文件已从 overlay 移除。
 
 config SAMPLE_AI_BPF_HELPER
 	tristate "AIKernel AI BPF helper sample"

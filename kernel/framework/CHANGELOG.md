@@ -76,6 +76,10 @@ build-rootfs.sh 陈旧 aikctl 引用与 /usr/bin/aikctl 旧装机件不碰（登
 - 恒等配套：ai_io_predict_merge / ai_io_adjust_wbt（体+EXPORT+双桩）。
 - samples/ai：SAMPLE_AI_IO_SCHEDULER Kconfig 条目、Makefile obj 行、
   ai_io_scheduler_sample.c 整文件连带删除；目录内其余两个 sample 保留。
+- B6-B2（2026-12-01）定谳：`samples/ai/ai_io_scheduler_sample.c`
+  正式弃用、不恢复接线（`ai_io_sched_hook`/`ai_io_dispatch_hook`
+  已随 K5 删除，真面 `io.priority`/`io.bandwidth` 在役，示例无
+  真实消费者；按 R1–R3 不复活）。
 - Kconfig：AIKERNEL_EXPERIMENTAL 门控保留（sec 两钩仍在门下），help 文案
   改写为 sec seccomp/key 两钩现状（17→2）。
 - kernel/overlays/MANIFEST.sha256：按现有格式重算被改文件并移除已删
