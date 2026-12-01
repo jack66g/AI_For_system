@@ -79,17 +79,18 @@ PY
     AIK_ISO_EDITION="$edition" AIK_ISO_OUTPUT="$work/$name" \
         bash "$repo/packaging/iso/build.sh"
 }
+# B7-1：双 ISO 的 edition 标记。console 版不带 Web 桌面运行件、组件注册
+# 目录和 default-mode.conf（build.sh 的 TAR_DENY 会逐条复核）。
+mkdir -p "$root/etc/aikernel"
+printf 'console\n' > "$root/etc/aikernel/edition"
+rm -f "$root/etc/aikernel/console.d/default-mode.conf"
 pack console "$console"
 
-# Keep the existing loopback-only Web desktop and let systemd make fresh state.
 # B5：web 桌面改为「席位进程」——由 aik-console 在登录后以席位用户身份拉起
 # （AI 走同一用户的 occ）。系统 unit 不再 enable（不建 wants 软链）：无席位
 # 登录就没有桌面 AI，这是身份模型的结果；unit 文件保留供管理员显式启动静态壳。
-for relative in opt/aikdesktop etc/systemd/system/aik-desktop.service; do
-    cp -a -- "$seed/$relative" "$root/$relative"
-done
-install -m 0755 "$repo/user/desktop/web-demo/desktopd" "$root/opt/aikdesktop/desktopd"
-cmp -- "$repo/user/desktop/web-demo/desktopd" "$root/opt/aikdesktop/desktopd"
+# B7-1：Web 运行件不再从 seed 复制，改由 aik-desktop-web 组件包安装；
+# 种子里的旧 /opt/aikdesktop 与 unit 在开头的 tar 排除里已剔除。
 
 check_component_occ() {
     local component=$1 archive=$2 pkg_occ root_occ
@@ -113,11 +114,24 @@ install_component() {
     AIK_UPGRADE_ROOT="$root" "$root/usr/local/sbin/aik-upgrade" \
         install userland --component "$component" "$archive" "$digest"
 }
+web_package="$work/aik-desktop-web.tar.gz"
+python3 "$repo/build/desktop_component_pkg.py" "$web_package" --web \
+    --source-dir "$repo/user/desktop/web-demo" \
+    --unit "$repo/factory/etc/systemd/system/aik-desktop.service" \
+    --occ "$root/usr/local/bin/occ"
 check_component_occ aik-desktop "$package"
 check_component_occ aik-desktop-x11 "$x11_package"
+check_component_occ aik-desktop-web "$web_package"
 install_component aik-desktop "$package"
 install_component aik-desktop-x11 "$x11_package"
 python3 "$repo/packaging/desktop/stage_x11_runtime.py" "$root" "$xvfb_deb"
+install_component aik-desktop-web "$web_package"
+
+# 桌面版出厂默认模式=desktop（console 版无此文件；desktopd 对 ENOENT
+# 保持存量兼容）。build.sh 会断言 edition 与 default-mode 两处内容。
+mkdir -p "$root/etc/aikernel/console.d"
+printf 'desktop\n' > "$root/etc/aikernel/edition"
+printf 'desktop\n' > "$root/etc/aikernel/console.d/default-mode.conf"
 pack desktop "$desktop"
 
 (cd "$work" && sha256sum "$console" "$desktop" > SHA256SUMS)

@@ -2,9 +2,12 @@
 # SPDX-License-Identifier: GPL-2.0
 """Install an edition on a disposable QEMU disk and verify the two-phase console."""
 import argparse
+import hashlib
+import json
 import re
 from pathlib import Path
 import shlex
+import subprocess
 
 import boot_acceptance as bench
 
@@ -17,6 +20,64 @@ def read_guest(relative):
     return bench.run("sudo -n cat " + mounted_path(relative))
 
 
+# B7-1：桌面生命周期快照覆盖 admin 的会话/模型/上下文目录与系统 SME 数据。
+# SME 引擎数据在 /opt/sme/data（factory/etc/systemd/system/aikernel-memory.service），
+# autocondense 每用户目录缺省 $HOME/.autocondense（user/ai-runtime/context/
+# autocondensed.c:176-190）。目录不存在时快照为空，不视为失败。
+USER_STATE_DIRS = (
+    "home/admin/.occ",
+    "home/admin/.aikernel",
+    "home/admin/.autocondense",
+    "opt/sme/data",
+)
+DESKTOP_COMPONENTS = ("aik-desktop", "aik-desktop-x11",
+                      "aik-desktop-x11-runtime", "aik-desktop-web")
+
+
+def component_state(component):
+    return json.loads(guest_upgrade("status components " + component))
+
+
+def guest_upgrade(arguments):
+    root = shlex.quote(bench.MNT)
+    script = shlex.quote(str(Path(bench.MNT) / "usr/local/sbin/aik-upgrade"))
+    return bench.run("sudo -n env AIK_UPGRADE_ROOT=%s %s %s"
+                     % (root, script, arguments))
+
+
+def guest_ok(command):
+    return subprocess.run(command, shell=True, capture_output=True).returncode == 0
+
+
+def guest_absent(relative):
+    return guest_ok("sudo -n test ! -e " + mounted_path(relative))
+
+
+def guest_executable(relative):
+    return guest_ok("sudo -n test -x " + mounted_path(relative))
+
+
+def user_state_hashes():
+    """<相对路径> -> sha256；只算常规文件，目录缺失记空。"""
+    rows = {}
+
+    def body():
+        for relative in USER_STATE_DIRS:
+            out = bench.run("sudo -n find %s -type f -exec sha256sum {} + "
+                            "2>/dev/null || true" % mounted_path(relative))
+            for line in out.splitlines():
+                digest, path = line.split(None, 1)
+                rows[path.split(bench.MNT + "/", 1)[-1]] = digest
+
+    bench.with_disk(body)
+    return rows
+
+
+def hash_diff(before, after):
+    keys = sorted(set(before) | set(after))
+    return [key for key in keys if before.get(key) != after.get(key)]
+
+
 def boot_install():
     bench.install_round()
     bench.seed_payloads()
@@ -27,7 +88,7 @@ def boot_install():
                             wizard=True, done_marker=b"FIRSTBOOT_DONE")
 
 
-def check_firstboot(wizard):
+def check_firstboot(wizard, edition):
     checks = {"First boot wizard": wizard}
 
     def inspect():
@@ -46,6 +107,8 @@ def check_firstboot(wizard):
             "VGA session uses the authenticated UID":
                 f"uid={users.strip()} seat=vga" in lifecycle and bool(users.strip()),
             "VGA seat remembers admin": seat.strip() == "admin",
+            "First boot edition marker": read_guest(
+                "etc/aikernel/edition").strip() == edition,
         })
 
     bench.with_disk(inspect)
@@ -235,6 +298,9 @@ def battery(expect_desktop=False, expect_x11=False):
     return bench.report(checks)
 
 
+# 桌面版的完整卸载/恢复（DESKTOP_FULL_UNINSTALL / DESKTOP_FULL_REINSTALL）
+# 由 desktop_lifecycle() 报告：它依赖 admin/legacy 章落下的用户状态，不能
+# 并入这里的装机电池输出；两者同属 --edition desktop 的检查集合。
 def desktop_checks(out, expect_x11):
     checks = {
         "Desktop installed binaries rendered working spaces": "DESKTOP_RENDER=PASS" in out,
@@ -250,7 +316,7 @@ def desktop_checks(out, expect_x11):
     return checks
 
 
-def existing_user(legacy):
+def existing_user(legacy, edition):
     tag = "legacy" if legacy else "admin"
     if legacy:
         bench.bridge("legacy-v13", bench.LEGACY_SH + seat_user("admin"))
@@ -282,9 +348,193 @@ done
                 mounted_path("root/aik-console.log"))
         seat_launch = bench.run("sudo -n grep -rF 'desktop-start' " + logs +
                                 " 2>/dev/null || true")
-        checks["Seat desktop launched by console"] = "desktop-start" in seat_launch
+        if edition == "desktop":
+            checks["Seat desktop launched by console"] = (
+                "desktop-start" in seat_launch)
+        else:
+            checks["Console edition does not launch a desktop seat"] = (
+                "desktop-start" not in seat_launch)
+            # 注意：/usr/local/libexec/aikernel/desktop-component 是出厂
+            # 安装器，两版都在；这里只断言桌面运行目录与其 unit。
+            checks["Console edition ships no Web desktop binary"] = (
+                guest_absent("opt/aikdesktop")
+                and guest_absent("etc/systemd/system/aik-desktop.service")
+                and guest_absent("usr/local/libexec/aikernel/desktop")
+                and guest_absent("usr/local/libexec/aikernel/desktop-x11")
+                and guest_absent("etc/aikernel/X11-RUNTIME.json"))
 
     bench.with_disk(inspect)
+    return bench.report(checks)
+
+
+def fallback_console_boot():
+    """B7-1：桌面全卸后的一轮文字机启动（独立 tag 与证据文件）。
+
+    桥只动台架盘：admin 目标、清掉上一轮的 mu2a.out 与 console 日志，
+    这样本轮 session-start 只能来自本次启动。断言文字会话在、桌面席位不在。
+    """
+    bench.bridge("fallback-v13", seat_user("admin") + """
+rm -f "$1/home/admin/mu2a.out"
+rm -f "$1/var/lib/aikernel/console-gate.last"
+for seat in vga serial; do
+    rm -f "$1/var/lib/aikernel/console-gate.last.$seat"
+done
+rm -f "$1/var/log/aik-console/admin.log" "$1/root/aik-console.log"
+""")
+    bench.boot_round("fallback", bench.ADMIN_DRIVE, b"MU2A_DONE", 600,
+                     pre_sleep=15)
+    checks = {}
+
+    def inspect():
+        out = read_guest("home/admin/mu2a.out")
+        (Path(bench.EVD) / "w17o-fallback-admin.txt").write_text(out)
+        checks.update(bench.admin_checks(out, "F "))
+        logs = (mounted_path("var/log/aik-console") + " " +
+                mounted_path("root/aik-console.log"))
+        session = bench.run(
+            "sudo -n grep -F 'session-start /dev/tty1 user=admin' "
+            + mounted_path("var/log/aik-console/admin.log")
+            + " 2>/dev/null || true")
+        launched = bench.run("sudo -n grep -rF 'desktop-start' " + logs +
+                             " 2>/dev/null || true")
+        checks["Fallback boot starts a text console session"] = (
+            "session-start /dev/tty1 user=admin" in session)
+        checks["Fallback boot does not launch a desktop seat"] = (
+            "desktop-start" not in launched)
+        checks["Fallback boot keeps the console executable"] = (
+            guest_executable("usr/local/bin/aik-console"))
+
+    bench.with_disk(inspect)
+    return bench.report(checks)
+
+
+def desktop_lifecycle(desktop_package, x11_package, web_package):
+    """B7-1 桌面版主机侧完整卸载/恢复章（默认仍走主流程删盘）。
+
+    1. 卸 native → x11 → x11-runtime → web，验组件状态/运行件/unit/mode
+       与 admin 用户状态逐文件哈希不变；
+    2. 独立 tag 起一轮文字机，验 session-start 且无 desktop-start；
+    3. 从挂载盘 var/tmp 的包重装（先恢复 x11-runtime，再 native/x11/web），
+       验桌面件/unit/mode 回来，且用户状态相对重装前不变。
+    """
+    snapshots = {}
+
+    def capture(name):
+        snapshots[name] = user_state_hashes()
+
+    def digest(path):
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+    capture("before")
+    uninstall = {}
+
+    def uninstall_stage():
+        for component in DESKTOP_COMPONENTS:
+            guest_upgrade("uninstall component " + component)
+        states = {component: component_state(component)
+                  for component in DESKTOP_COMPONENTS}
+        uninstall["All desktop components uninstalled"] = all(
+            not state.get("installed") for state in states.values())
+        uninstall["No component cleanup left pending"] = all(
+            not state.get("pending_cleanup") for state in states.values())
+        uninstall["Native desktop binary removed"] = guest_absent(
+            "usr/local/libexec/aikernel/desktop/aik-desktop-graphics")
+        uninstall["X11 compatibility binary removed"] = guest_absent(
+            "usr/local/libexec/aikernel/desktop-x11/aik-x11-compat")
+        uninstall["Web desktop runtime removed"] = guest_absent(
+            "opt/aikdesktop")
+        uninstall["X11 runtime manifest removed"] = guest_absent(
+            "etc/aikernel/X11-RUNTIME.json")
+        uninstall["Desktop unit removed"] = guest_absent(
+            "etc/systemd/system/aik-desktop.service")
+        uninstall["Desktop unit start link absent"] = guest_absent(
+            "etc/systemd/system/multi-user.target.wants/aik-desktop.service")
+        uninstall["Console is the system default mode"] = (
+            read_guest("etc/aikernel/console.d/default-mode.conf").strip()
+            == "console")
+        uninstall["Text console entry still executable"] = guest_executable(
+            "usr/local/bin/aik-console")
+
+    bench.with_disk(uninstall_stage)
+    capture("after_uninstall")
+    diff = hash_diff(snapshots["before"], snapshots["after_uninstall"])
+    if diff:
+        print("user state changed on uninstall: %r" % diff[:12])
+    uninstall["User state preserved across full uninstall"] = not diff
+    uninstall["Text fallback after full uninstall"] = fallback_console_boot()
+    capture("after_fallback")
+
+    reinstall = {}
+    stage = "var/tmp/edition-lifecycle"
+    payloads = [("desktop.tar.gz", desktop_package),
+                ("desktop-web.tar.gz", web_package)]
+    if x11_package:
+        payloads.append(("desktop-x11.tar.gz", x11_package))
+
+    def reinstall_stage():
+        bench.run("sudo -n install -d -m 0755 " + mounted_path(stage))
+        for name, source in payloads:
+            bench.run("sudo -n install -D -m 0644 %s %s"
+                      % (shlex.quote(str(source)),
+                         mounted_path(stage + "/" + name)))
+        guest_upgrade(
+            "install userland --component aik-desktop-x11-runtime")
+        guest_upgrade("install userland --component aik-desktop %s %s"
+                      % (mounted_path(stage + "/desktop.tar.gz"),
+                         digest(desktop_package)))
+        if x11_package:
+            guest_upgrade(
+                "install userland --component aik-desktop-x11 %s %s"
+                % (mounted_path(stage + "/desktop-x11.tar.gz"),
+                   digest(x11_package)))
+        guest_upgrade("install userland --component aik-desktop-web %s %s"
+                      % (mounted_path(stage + "/desktop-web.tar.gz"),
+                         digest(web_package)))
+        states = {component: component_state(component)
+                  for component in DESKTOP_COMPONENTS if component !=
+                  "aik-desktop-x11" or x11_package}
+        reinstall["Desktop components reinstalled"] = all(
+            state.get("installed") for state in states.values())
+        reinstall["Native desktop binary restored"] = guest_executable(
+            "usr/local/libexec/aikernel/desktop/aik-desktop-graphics")
+        if x11_package:
+            reinstall["X11 compatibility binary restored"] = guest_executable(
+                "usr/local/libexec/aikernel/desktop-x11/aik-x11-compat")
+        reinstall["X11 runtime restored"] = (
+            guest_executable("usr/bin/Xvfb")
+            and guest_ok("sudo -n test -e "
+                         + mounted_path("etc/aikernel/X11-RUNTIME.json")))
+        reinstall["Web desktop binary restored"] = guest_executable(
+            "opt/aikdesktop/desktopd")
+        reinstall["Desktop unit restored"] = guest_ok(
+            "sudo -n test -e "
+            + mounted_path("etc/systemd/system/aik-desktop.service"))
+        reinstall["Desktop unit start link still absent"] = guest_absent(
+            "etc/systemd/system/multi-user.target.wants/aik-desktop.service")
+        reinstall["Desktop is the system default mode"] = (
+            read_guest("etc/aikernel/console.d/default-mode.conf").strip()
+            == "desktop")
+        reinstall["Text console entry still executable"] = guest_executable(
+            "usr/local/bin/aik-console")
+
+    bench.with_disk(reinstall_stage)
+    capture("after_reinstall")
+    # 文字回退那轮会正常写会话/日志（控制台一次真实登录），因此重装前后
+    # 的基线取 after_fallback；卸载前的快照已在上面单独比对。
+    diff = hash_diff(snapshots["after_fallback"],
+                     snapshots["after_reinstall"])
+    if diff:
+        print("user state changed on reinstall: %r" % diff[:12])
+    reinstall["User state preserved across full reinstall"] = not diff
+
+    uninstall_ok = all(uninstall.values())
+    reinstall_ok = all(reinstall.values())
+    print("DESKTOP_FULL_UNINSTALL=%s" % ("PASS" if uninstall_ok else "FAIL"))
+    print("DESKTOP_FULL_REINSTALL=%s" % ("PASS" if reinstall_ok else "FAIL"))
+    checks = dict(uninstall)
+    checks.update(reinstall)
+    checks["Desktop full uninstall"] = uninstall_ok
+    checks["Desktop full reinstall"] = reinstall_ok
     return bench.report(checks)
 
 
@@ -293,14 +543,25 @@ def main():
     parser.add_argument("--resume-after-install", action="store_true",
                         help="verify the saved real first-boot witness, then run subsequent chapters")
     parser.add_argument("--keep-disk", action="store_true")
+    parser.add_argument("--edition", choices=("console", "desktop"),
+                        required=True, help="which ISO edition this disk came from")
     parser.add_argument("--desktop-fixture-build", type=Path)
     parser.add_argument("--desktop-package", type=Path)
     parser.add_argument("--desktop-x11-package", type=Path)
+    parser.add_argument("--desktop-web-package", type=Path)
     args = parser.parse_args()
     if bool(args.desktop_fixture_build) != bool(args.desktop_package):
         parser.error("supply the desktop fixture build and component package together")
     if args.desktop_x11_package and not args.desktop_package:
         parser.error("the X11 package requires the native desktop fixtures")
+    if args.edition == "desktop":
+        if not args.desktop_fixture_build or not args.desktop_package:
+            parser.error("--edition desktop requires the desktop fixtures and package")
+        if not args.desktop_web_package:
+            parser.error("--edition desktop requires --desktop-web-package")
+    elif (args.desktop_fixture_build or args.desktop_package or
+          args.desktop_x11_package or args.desktop_web_package):
+        parser.error("--edition console does not take desktop packages")
     if not bench.STATE:
         parser.error("set AIK_BOOT_STATE to an exclusive test directory")
     Path(bench.STATE).mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -311,14 +572,20 @@ def main():
         wizard = bool(re.search(bench.WIZ_RE, bench.ANSI.sub(b"", log)))
     else:
         _, wizard, _ = boot_install()
-    if not check_firstboot(wizard):
+    if not check_firstboot(wizard, args.edition):
         print("EDITION_BOOT_FAIL", flush=True)
         return 1
-    if args.desktop_fixture_build:
+    if args.edition == "desktop":
         seed_desktop_probe(args.desktop_fixture_build, args.desktop_package, args.desktop_x11_package)
-    for chapter in (lambda: battery(bool(args.desktop_fixture_build), bool(args.desktop_x11_package)),
-                    lambda: existing_user(False), lambda: existing_user(True)):
+    for chapter in (lambda: battery(args.edition == "desktop", bool(args.desktop_x11_package)),
+                    lambda: existing_user(False, args.edition),
+                    lambda: existing_user(True, args.edition)):
         if not chapter():
+            print("EDITION_BOOT_FAIL", flush=True)
+            return 1
+    if args.edition == "desktop":
+        if not desktop_lifecycle(args.desktop_package, args.desktop_x11_package,
+                                 args.desktop_web_package):
             print("EDITION_BOOT_FAIL", flush=True)
             return 1
     if not args.keep_disk:

@@ -15,7 +15,7 @@
 | `aik-disk-check.service` / `.timer` | 磁盘水位检查 |
 | `aik-log-trim.service` / `.timer` | 文件日志有界化（C-P1c，2026-11-17：追加日志 >8M 保尾 4M；telemetry 天目录保 14 天） |
 | `aik-cron.service` | cron 守护（C-P2b：busybox crond；用户通道=`crontab` 命令，spool=/var/spool/cron/crontabs） |
-| `aik-desktop.service` | Web 桌面 demo（127.0.0.1:8091） |
+| `aik-desktop.service` | Web 桌面 demo（127.0.0.1:8091；B7-1 起随 `aik-desktop-web` 组件包安装，不由出厂种子复制） |
 | `ollama.service` | 本地模型引擎（127.0.0.1:11434；出厂不预装模型，按需 `aik model install`） |
 | `sme-seed.service` | 首启 seed 幂等导入 |
 | `ssh-keygen.service` | 开机补齐缺失 SSH host key |
@@ -61,7 +61,9 @@
 
 ## 桌面
 
-`desktop/` 是回环 Web 桌面源码；**B5 起不 enable（unit 在、wants 不在，`build.sh` 断言）；席位桌面由 `aik-console` 以席位用户拉起，经 `occ --desktop-chat` 走同一 OCC（只读面）**。安装到 `/opt/aikdesktop`，unit 为 `factory/etc/systemd/system/aik-desktop.service`。apps-catalog.json 等四件（apps-catalog/desktop/notifs/pin.json）为静态种子数据，随仓库 `desktop/data/` 收编（T7e 起）；运行时可写态由服务在 StateDirectory 生成。
+`desktop/` 是回环 Web 桌面源码；**B5 起不 enable（unit 在、wants 不在，`build.sh` 断言）；席位桌面由 `aik-console` 以席位用户拉起，经 `occ --desktop-chat` 走同一 OCC（只读面）**。
+
+B7-1（17.15.0）起：Web 运行件不再从出厂种子复制，而由 `build/desktop_component_pkg.py --web` 打成 `aik-desktop-web` 组件包，经 `aik-upgrade install userland --component` 装到 `/opt/aikdesktop`；系统默认模式文件 `/etc/aikernel/console.d/default-mode.conf` 在桌面版为 `desktop`，console 版不带该文件；两个 ISO 都带 `/etc/aikernel/edition` 标记。X11 兼容件与可卸载的 `aik-desktop-x11-runtime`（Xvfb、X11 数据与 `/etc/aikernel/X11-RUNTIME.json`）走组件通道，卸载桌面时按 native → x11 → x11-runtime → web 顺序移除，重装先恢复运行时。apps-catalog.json 等四件（apps-catalog/desktop/notifs/pin.json）为静态种子数据，随仓库 `desktop/data/` 收编（T7e 起）；运行时可写态由服务在 StateDirectory 生成。
 
 ## 秘密与安全
 
@@ -76,7 +78,7 @@
 
 ## 启用关系
 
-`multi-user.target.wants`：`aikernel-api`、`autocondense`、`aikernel-memory`、`ollama`、`sme-seed`、`ssh-keygen`、`aik-desktop`、`nftables`、`systemd-networkd`、`systemd-resolved`、`systemd-timesyncd`、`ssh`、`aik-cron`。其中 `aik-desktop` 是回环 Web 桌面，自带模型调用与会话存储、不经 OCC、无工具面；B5 第一项统一。
+`multi-user.target.wants`：`aikernel-api`、`autocondense`、`aikernel-memory`、`ollama`、`sme-seed`、`ssh-keygen`、`nftables`、`systemd-networkd`、`systemd-resolved`、`systemd-timesyncd`、`ssh`、`aik-cron`。`aik-desktop` 是回环 Web 桌面（unit 在、wants 不在），由 `aik-console` 认证后以席位用户拉起，AI 经同一 OCC；B5 起不再随系统启用。
 `timers.target.wants`：`aikernel-health.timer`、`aikernel-backup.timer`、`aikernel-upgrade-commit.timer`、`aik-disk-check.timer`、`aik-log-trim.timer`。
 
 修改流程：改构建机 rootfs → ISO/qemu 实测 → 按相同相对路径收编回本目录；不要只改本目录当构建层。

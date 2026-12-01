@@ -53,6 +53,12 @@ mkdir -p "$ISODIR"
 tar -C "$FROOT" -cf "$TAR" .
 chmod 644 "$TAR"; sync
 tar -xOf "$TAR" ./etc/motd | grep -q "$VERSION" || { echo "motd not $VERSION"; exit 1; }
+# B7-1：双 ISO 的 edition 标记必须与本次打版一致（legacy 单版豁免）。
+if [ "$EDITION" != legacy ]; then
+    edition_mark=$(tar -xOf "$TAR" ./etc/aikernel/edition 2>/dev/null || true)
+    [ "$edition_mark" = "$EDITION" ] || {
+        echo "edition marker '$edition_mark' != '$EDITION'"; exit 1; }
+fi
 # ENG-14: aik-sandbox 现由 Makefile 产物 user/ai-runtime/aik-sandbox 供给；旧
 # 未跟踪锚路径退役（两处在当前源码上实测同一件，见 FACTORY-PROVENANCE.md）。
 [ -f "$REPO/user/ai-runtime/aik-sandbox" ] || { echo "aik-sandbox build product missing"; exit 1; }
@@ -175,7 +181,7 @@ TAR_DENY=(
     '/[^/]*~$'
 )
 if [ "$EDITION" = desktop ]; then
-    for component in aik-desktop aik-desktop-x11; do
+    for component in aik-desktop aik-desktop-x11 aik-desktop-web; do
         AIK_UPGRADE_ROOT="$FROOT" "$FROOT/usr/local/sbin/aik-upgrade" status components "$component" |
             python3 -c 'import json, sys; state = json.load(sys.stdin); sys.exit(not(state["installed"] and not state["pending_cleanup"]))'
     done
@@ -183,6 +189,11 @@ if [ "$EDITION" = desktop ]; then
     [ -f "$FROOT/etc/aikernel/X11-RUNTIME.json" ] || exit 1
     [ -f "$FROOT/etc/systemd/system/aik-desktop.service" ] || exit 1
     [ ! -e "$FROOT/etc/systemd/system/multi-user.target.wants/aik-desktop.service" ] || exit 1
+    # B7-1：桌面版出厂默认模式=desktop（文字回退仍是 aik-console）。
+    [ -f "$FROOT/etc/aikernel/console.d/default-mode.conf" ] || {
+        echo "desktop default-mode.conf missing"; exit 1; }
+    [ "$(cat "$FROOT/etc/aikernel/console.d/default-mode.conf")" = desktop ] || {
+        echo "desktop default-mode.conf is not 'desktop'"; exit 1; }
 else
     TAR_DENY+=(
         '^\./usr/local/libexec/aikernel/desktop(-x11)?(/|$)'
@@ -194,6 +205,9 @@ if [ "$EDITION" = console ]; then
         '^\./opt/aikdesktop(/|$)'
         '^\./etc/systemd/system/(multi-user\.target\.wants/)?aik-desktop\.service$'
         '^\./usr/bin/Xvfb$'
+        # B7-1：console 版不带 Web 组件注册目录与系统默认模式文件。
+        '^\./var/lib/aikernel/components/aik-desktop-web(/|$)'
+        '^\./etc/aikernel/console\.d/default-mode\.conf$'
     )
 fi
 if [ "$EDITION" != legacy ]; then

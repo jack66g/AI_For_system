@@ -331,7 +331,7 @@ factory/etc/...      -> guest /etc/...
 factory/usr/...      -> guest /usr/...
 ```
 
-`user/desktop/web-demo/` 是 Web 桌面 demo 源码；安装到 `/opt/aikdesktop`，unit 在 `factory/etc/systemd/system/aik-desktop.service`。B5 起由 `aik-console` 认证后以席位用户拉起（AI 走同一 OCC），桌面版不再 enable 系统 unit。
+`user/desktop/web-demo/` 是 Web 桌面 demo 源码；B7-1 起由 `build/desktop_component_pkg.py --web` 打成 `aik-desktop-web` 组件包，经 `aik-upgrade install userland --component` 安装到 `/opt/aikdesktop`，unit 在 `factory/etc/systemd/system/aik-desktop.service`（打包时不再从出厂种子复制）。B5 起由 `aik-console` 认证后以席位用户拉起（AI 走同一 OCC），桌面版不再 enable 系统 unit；`/etc/aikernel/console.d/default-mode.conf` 首行 `desktop` 才启动席位，`console` 或缺文件时回文字控制台。
 
 现役 ISO 打包和 GRUB 配置在 `packaging/iso/`，安装器与 initramfs 构建在
 `packaging/initramfs/`，出厂清单在 `packaging/factory/`。历史打版世代已移入
@@ -353,8 +353,11 @@ sudo make iso
 - `packaging/factory/factory_manifest.py` 维护一方件出厂清单。17.13.2 刷新（历史）按清单装 29 项：
   `MATCH=16`、`SCRIPT=11`、`NO_RECIPE=2`。打包前 `--audit` 拒绝漂移和缺件，
   `--check-installed` 报告非白名单的清单外一方件。[出厂对账说明](build/FACTORY-PROVENANCE.md)
-- `tests/packaging/edition_acceptance.py` 验证真实首启、root 电池、管理员二次开机和存量机。台架结论随
-  具体镜像登记；17.13.2 的两版通过记录见宿主工作区 `artifacts/17.13.2/ACCEPTANCE.md`（历史）。
+- `tests/packaging/edition_acceptance.py` 验证真实首启、root 电池、管理员二次开机和存量机；
+  `--edition console|desktop` 必填并断言 `/etc/aikernel/edition`，桌面版另需
+  `--desktop-web-package`。桌面版还跑主机侧完整卸载/恢复章：native、X11、X11 运行时、
+  Web 四个组件逐个卸掉，验文字回退与用户状态哈希不变，再从挂载盘重装并验桌面件/默认模式回来。
+  台架结论随具体镜像登记；17.13.2 的两版通过记录见宿主工作区 `artifacts/17.13.2/ACCEPTANCE.md`（历史）。
   17.14.0 的单 ISO 验收（W17O_PASS / B5C_ROUND_PASS / EDITION_BOOT_PASS）见
   `docs/ledger/daily/2026/2026-12-01.md`。
 - 用户态组件升级走 `aik-upgrade install userland --component <组件> <tar.gz> <sha256>`
@@ -395,19 +398,35 @@ make -C user/desktop/web-demo -j1 all test
 python3 build/desktop_component_pkg.py "$desktop_package" --build-dir "$desktop_build_dir"
 make -C user/desktop/native BUILD_DIR="$desktop_build_dir" x11
 python3 build/desktop_component_pkg.py "$x11_package" --x11 --build-dir "$desktop_build_dir"
+python3 build/desktop_component_pkg.py "$web_package" --web \
+    --source-dir user/desktop/web-demo \
+    --unit factory/etc/systemd/system/aik-desktop.service \
+    --occ user/ai-runtime/occ/occ
 sudo env AIK_BUILD_HOME="$HOME" AIK_KERNEL_BUILD="$HOME/linux-6.18.66" \
     bash packaging/iso/build-editions.sh \
     "$image_output_dir" "$desktop_package" "$x11_package" "$xvfb_deb"
 ```
 
-`desktop_build_dir` 为仓外绝对路径，`desktop_package`、`x11_package` 为已构建的组件包路径，
+`desktop_build_dir` 为仓外绝对路径，`desktop_package`、`x11_package`、`web_package` 为组件包路径，
 `image_output_dir` 为已存在的输出目录。脚本将刷新隔离的出厂副本，
-生成 `-console.iso`、`-desktop.iso` 和 `SHA256SUMS`。桌面版通过 W-7 装入原生和 X11 两个可卸载组件，随版保留回环 Web 桌面。B5 起 web 桌面是席位进程：登录后由 `aik-console` 以席位用户拉起，AI 经 `occ --desktop-chat` 走同一 OCC（只读面，模型配置在用户自己的 `model.toml`）；系统 `aik-desktop.service` 桌面版不 enable；原生桌面组件需手动打开。`xvfb_deb` 指 L1 已核验的 amd64 Ubuntu Xvfb 包。X11 加载库、应用列表动态加载的 GIO、键盘与字体数据自动对账，在镜像内的 `/etc/aikernel/X11-RUNTIME.json` 留痕。
+生成 `-console.iso`、`-desktop.iso` 和 `SHA256SUMS`。两个 ISO 都带 `/etc/aikernel/edition`
+（`console`/`desktop`）；桌面版另写 `/etc/aikernel/console.d/default-mode.conf`=`desktop`，
+console 版不带该文件与任何 Web 桌面运行件。桌面版通过 W-7 装入原生、X11 和 `aik-desktop-web`
+三个可卸载组件，X11 运行时（`aik-desktop-x11-runtime`）随组件卸载/无包恢复。B5 起 web 桌面是
+席位进程：登录后由 `aik-console` 以席位用户拉起，AI 经 `occ --desktop-chat` 走同一 OCC
+（只读面，模型配置在用户自己的 `model.toml`）；系统 `aik-desktop.service` 桌面版不 enable；
+原生桌面组件需手动打开。`xvfb_deb` 指 L1 已核验的 amd64 Ubuntu Xvfb 包。X11 加载库、
+应用列表动态加载的 GIO、键盘与字体数据自动对账，在镜像内的 `/etc/aikernel/X11-RUNTIME.json` 留痕。
 原生图形席位和可选 X11 组件见 [组件契约](docs/architecture/desktop/component-contract.md)。
 
 分别指定 `AIK_ISO_INPUT`、`AIK_BOOT_EVIDENCE` 和全新的 `AIK_BOOT_STATE`，
-在 L1 串行运行 `python3 tests/packaging/edition_acceptance.py`。
-桌面版追加 `--desktop-fixture-build "$desktop_build_dir" --desktop-package "$desktop_package" --desktop-x11-package "$x11_package"`。
+在 L1 串行运行 `python3 tests/packaging/edition_acceptance.py --edition console`
+或 `--edition desktop`。桌面版追加
+`--desktop-fixture-build "$desktop_build_dir" --desktop-package "$desktop_package" --desktop-web-package "$web_package"`，
+可选 `--desktop-x11-package "$x11_package"`。桌面版在 admin/legacy 章之后跑完整卸载/恢复章：
+按 native → X11 → X11 运行时 → Web 顺序卸载，断言四个组件状态、运行件、unit、
+`default-mode.conf`=`console` 与 admin 用户状态逐文件哈希不变；再起一轮文字机验文字回退；
+最后从挂载盘重装并验 `default-mode.conf`=`desktop` 与用户状态不变。
 先在观察模块的构建目录生成 `test_occ_database`，作为装机后的隔离测试夹具。
 测试目录保留独立装机盘、串口和结果。工程规则见
 [工程文件树手册](docs/architecture/engineering/source-tree-handbook.md)。
