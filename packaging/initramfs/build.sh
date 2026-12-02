@@ -58,8 +58,8 @@ cp -a /usr/lib/grub/i386-pc "$W/usr/lib/grub/"
 cp -a /usr/lib/grub/x86_64-efi "$W/usr/lib/grub/"
 
 # init 脚本
-cp "$SOURCE_DIR/init" "$W/init"
-chmod +x "$W/init"
+install -m 0755 "$SOURCE_DIR/init" "$W/init"
+install -m 0755 "$SOURCE_DIR/aik-install-exec.sh" "$SOURCE_DIR/aik-install-plan.sh" "$W/bin/"
 
 # 预置设备节点(devtmpfs 兜底)
 mknod "$W/dev/console" c 5 1 2>/dev/null || true
