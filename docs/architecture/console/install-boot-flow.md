@@ -1,7 +1,7 @@
 # 装机与启动流程（17.15.0 现状）
 
-状态：本文只描述已交付的 **17.15.0 现状**，依据 `packaging/initramfs/init`
-（309 行）、`packaging/iso/grub.cfg` 与出厂树实测（2026-12-02）。
+状态：本文描述已交付的 **17.15.0 现状**，依据 v5 构建时的安装器与
+`packaging/iso/grub.cfg`、出厂树检查和 v5 desktop QEMU 实测（2026-12-02）。
 18.0 目标（交互向导、无人值守、GRUB Recovery/Verbose、ISO Rescue、安装期
 hostname/timezone/locale/网络/SSH 公钥）见宿主
 `docs/plans/integrated-system/install-boot-flow-plan-2026-12-02.md`
@@ -22,7 +22,7 @@ hostname/timezone/locale/网络/SSH 公钥）见宿主
 
 ## 2. 安装器
 
-`packaging/initramfs/init` 是 busybox ash 写的 PID1 线性脚本（309 行），顺序固定：
+v5 的 `packaging/initramfs/init` 是 busybox ash 写的 PID1 线性脚本（309 行），顺序固定：
 
 1. 挂 proc/sys/dev，挂载 ISO（sr0–sr2 三轮重试），校验
    `rootfs-factory.tar` 与 `boot/bzImage`；
@@ -54,7 +54,7 @@ hostname/timezone/locale/网络/SSH 公钥）见宿主
 | 1 | `AIKernel 0.1.0-alpha` | `console=ttyS0 console=tty0` |
 | 2 | `AIKernel 0.1.0-alpha (serial console)` | `console=tty0 console=ttyS0` |
 
-- 两项都含 `root=PARTUUID=<p2> rw vga=791 lsm=ai`；无 `initrd` 行，
+- 两项都含 `root=PARTUUID=<p2> rw lsm=ai`，默认项另含 `vga=791`。无 `initrd` 行，
   根文件系统由内核内建 ext4 直接挂载。
 - 菜单标题写死为 `0.1.0-alpha`，不随 `build/VERSION` 更新。
 - 没有 Recovery、Verbose 菜单项。
@@ -66,22 +66,24 @@ hostname/timezone/locale/网络/SSH 公钥）见宿主
 UEFI/BIOS → GRUB → 内核（无 initramfs）→ systemd
   → getty@tty1（autologin root）→ /root/.profile → aik-console → gate → OCC TUI
   → serial-getty@ttyS0（autologin root）→ aik-console 文本 gate → OCC TUI
-  → getty@tty2（普通 login）→ bash
+  → getty@tty2（普通 login）→ admin 的 /bin/sh（dash）
   → SSH /dev/pts/* → bash
 ```
 
 - `aik-console` 把 tty1–3 归为 VGA 席位；当前启用的是 `getty@tty1`（VGA）
   与 `getty@tty2`（普通 login），ttyS0 走 `serial-getty@ttyS0`。
-- tty2 是发行版 getty，普通 login；能否用 gate 的 admin 密码登录 bash 尚待
-  QEMU 实测（宿主 installer 计划 P0 第 4 项）。17.15 的首启指南与
-  `/root/README.md` 没有把它列为入口。
+- tty2 是发行版 getty。v5 desktop QEMU 中，SETUP 后重启，在图形登录卡按
+  `Ctrl+Alt+F2`，用 SETUP 设置的 admin 密码登录，进入 `/bin/sh`（dash）。
+  同一组合键在已进入的 fbterm/OCC 会话中本次未切换。17.15 的首启指南与
+  `/root/README.md` 未收录 tty2。
 - SSH 登录后就是 bash；17.15 没有 `ai` 命令，也没有 SSH AI 入口。
 - 串口席位不经过 fbterm；图形登录卡只作用于 VGA 门阶段。
 
 ## 5. 首启
 
-- 首次进入 gate 是 SETUP：设置 admin 密码（≥6 位）。admin 在 `wheel` 组，
-  root 不预置密码，只有 gate 文件存在 root 条目时才出现 root 目标。
+- 首次进入 gate 是 SETUP：设置 admin 密码（≥6 位）。admin 在 `wheel` 组。
+  gate 文件存在 root 条目时才出现 root 目标。v5 desktop ISO 的 shadow 已带
+  root 密码哈希，SETUP 后 `passwd -S root` 仍为 `P`。root 实际登录未测。
 - 认证通过后进入 OCC TUI。B7-3 的首启指南
   `/etc/aikernel/first-boot-guide.txt`（24 行、26 件运行时工具）在认证后的
   首次会话出现，任意键跳过，最多 1.2 秒；会话阶段先播 ≤0.6 秒 ASCII 动画，
@@ -95,13 +97,16 @@ UEFI/BIOS → GRUB → 内核（无 initramfs）→ systemd
 ## 6. 救援现状
 
 17.15 没有 Recovery / Rescue existing system 菜单项，也没有 ISO 内救援执行器。
-现状可用路径只有：
+现状可用路径包括：
 
-- tty2 普通 login（admin 密码能否登录 bash 尚待实测）；
+- 编辑装机盘 GRUB 默认项临时附加 `init=/bin/bash`。v5 desktop QEMU 中
+  已确认进入 UID 0 的 bash 并写入根分区。重挂载前需挂载 proc 和 sysfs，
+  使 `mount -o remount,rw /` 能解析 fstab 的 UUID；
+- tty2 普通 login（已验证 admin 进入 `/bin/sh`）；
 - SSH bash（仅密钥）；
 - 用安装介质重新引导（会再次进入安装器，不提供“救援现有系统”）。
 
-`init=/bin/bash` 的 Recovery、GRUB Verbose 与 ISO Rescue 是 18.0 目标，
+预置的 GRUB Recovery、GRUB Verbose 与 ISO Rescue 是 18.0 目标，
 见文首宿主计划指针。
 
 ## 7. 已知边界

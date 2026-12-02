@@ -4,6 +4,7 @@
 
 - [2026-11-29](daily/2026/2026-11-29.md) · 仓内文档迁移与验证。
 - [2026-12-01](daily/2026/2026-12-01.md) · B4/B5/B6、C2/A2、B7-1/2/3/4a 与 17.15.0 v4/v5（唯一正本）。
+- [2026-12-02](daily/2026/2026-12-02.md) · Plan 1 P0 装机前置验证和安装器拆分。
 
 - [记忆出厂配置验证](history/memory-factory-validation.md)
 - [ORCH-E10 模型调用记录](history/orch-e10-model-call-log.md)
