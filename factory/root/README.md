@@ -28,8 +28,7 @@
 
 ## 控制台入口
 
-- **VGA**：tty1 由 `aik-console` 接管，登录门通过后进入 OCC TUI；tty2 保留普通
-  `getty`（灾备，admin 密码登录 bash 尚待 QEMU 实测）。
+- **VGA**：tty1–3 由 `aik-console` 接管，登录门通过后进入 OCC TUI。
 - **串口**：ttyS0 自动登录后同样进入 `aik-console`；桌面组件卸载或图形
   链路故障时，串口始终提供文字入口。
 - **SSH**：`/dev/pts/*` 不接管，登录后是 bash 运维通道。sshd 出厂已硬化
