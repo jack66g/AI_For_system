@@ -67,9 +67,9 @@ AI 运行时是会话、任务、模型和工具控制的入口。内核、系�
 
 ## 5. 双 ISO 规则
 
-纯控制台和带桌面的两个发行介质使用同一版本、内核和 OCC。`packaging/iso/build-editions.sh` 在打版机上用隔离目录刷新出厂树，运行配方审计并生成两个 ISO。纯控制台版保留文字入口和完整 AI 底座。桌面版通过同一 OCC 哈希绑定的 W-7 包预装可卸载原生桌面组件（`aik-desktop-graphics`，经 `occ --desktop-chat` 使用同一 OCC）及独立的 X11 兼容组件，并保留回环 Web 桌面。B5 第一项起 web 桌面改为**席位进程**：`aik-console` 认证后以席位用户身份拉起 `/opt/aikdesktop/desktopd`，`/api/chat` 以同一用户 spawn `occ --desktop-chat`（同一会话库/trace/审计/只读工具面，模型配置仍只在用户自己的 `model.toml`）；系统 `aik-desktop.service` 桌面版不再 enable，手工启用只是静态壳。原生桌面组件按需手动打开，不是默认服务。三入口能力口径见 [occ 协议 §8](../ai-runtime/occ-protocol-v0.md)。X11 使用台架实际跑过的运行件和依赖清单，包含应用列表通过 `dlopen` 加载的 GIO。正式图形席位能力以 DSK 对应验收为准。
+纯控制台和带桌面的两个发行介质使用同一版本、内核和 OCC。`packaging/iso/build-editions.sh` 在打版机上用隔离目录刷新出厂树，运行配方审计并生成两个 ISO。纯控制台版保留文字入口和完整 AI 底座。桌面版通过同一 OCC 哈希绑定的 W-7 包预装可卸载原生桌面组件（`aik-desktop-graphics`，经 `occ --desktop-chat` 使用同一 OCC）及独立的 X11 兼容组件，并保留回环 Web 桌面。B5 第一项起 web 桌面改为**席位进程**：`aik-console` 认证后以席位用户身份拉起 `/opt/aikdesktop/desktopd`，`/api/chat` 以同一用户 spawn `occ --desktop-chat`（同一会话库/trace/审计/只读工具面，模型配置仍只在用户自己的 `model.toml`）；系统 `aik-desktop.service` 桌面版不再 enable，手工启用只是静态壳。原生桌面组件按需手动打开，不是默认服务。三入口能力口径见 [occ 协议 §8](../ai-runtime/occ-protocol-v0.md)。X11 使用台架实际跑过的运行件和依赖清单，包含应用列表通过 `dlopen` 加载的 GIO。正式图形席位能力以 DSK 对应验收为准。B7-2（17.15.0）起桌面版 VGA 门阶段先走图形登录卡；B7-3 起认证后的会话阶段先播 ≤0.6s 动画、首次会话打印首启指南一屏再进 fbterm；卸载 Web 组件即回文字门。
 
-B7 双 ISO 验收（目标口径）：两版 `EDITION_BOOT_PASS` + 共享底座差异 0 + 桌面前端可卸（卸后回文字控制台、原会话续接）+ B5 后控制台/桌面/headless 三入口能力一致，差异只来自人授权档位。现状 `EDITION_BOOT_PASS` 只覆盖启动与组件装卸。Web 桌面自有聊天与存储的协议记录见[occ 服务协议 v0 §6](../ai-runtime/occ-protocol-v0.md)（该缺口是 B5 第一项的直接对象）；三前端共核口径见[画布协议 v0](../desktop/canvas-protocol-v0.md)首行。
+B7 双 ISO 验收（17.15.0 v5，已完成）：console 67 PASS / desktop 114 PASS，两版 `EDITION_BOOT_PASS`，共享底座门 diffs=0、console_only=0、unexpected=0，桌面前端可卸（卸后回文字控制台、原会话续接）。B5 后控制台/桌面/headless 三入口能力一致，差异只来自人授权档位；`EDITION_BOOT_PASS` 覆盖启动、组件装卸与卸载/重装回退。Web 桌面自有聊天与存储的协议记录见[occ 服务协议 v0 §6](../ai-runtime/occ-protocol-v0.md)（该缺口是 B5 第一项的直接对象）；三前端共核口径见[画布协议 v0](../desktop/canvas-protocol-v0.md)首行。
 
 准备 `make world` 及与当前 OCC 匹配的原生桌面包。打版前按源码仓的 `BUILD.md` 设定 `AIK_BUILD_HOME` 和依赖，指定实际工件与输出目录。ISO 同时保存 SHA-256SUMS、源码提交、出厂清单、内核哈希和每个版本的启动证据。旧候选按发布版本保留。
 

@@ -2,7 +2,7 @@
 
 ## fbterm 崩溃位置
 
-历史记录中的 `fbterm+0xa1e0` 缺少故障时的完整指令地址和映射行。17.10 ISO 与当前出厂树的 `fbterm` 已逐字节核对一致，实物 SHA-256 为 `37d35561e04a5a058dc723c28e64949ca9ddade6e0287bc685e7640cf8e037f5`，ELF Build-ID 为 `ebc0bbf02c2ab627eee5936c800191645c1314be`。历史崩溃进程所运行文件的哈希仍待核实。
+历史记录中的 `fbterm+0xa1e0` 缺少故障时的完整指令地址和映射行。17.10 ISO 与当前出厂树的 `/usr/bin/fbterm` 已逐字节核对一致，实物 SHA-256 为 `37d35561e04a5a058dc723c28e64949ca9ddade6e0287bc685e7640cf8e037f5`，ELF Build-ID 为 `ebc0bbf02c2ab627eee5936c800191645c1314be`。B7-2 起 `/usr/local/bin/fbterm` 是仓内包装器（SHA-256 `6f1d5eaab4448244600729553567e4bd37249d540c1f9d53bdcb193fc883c3e7`），转图形登录卡或 `exec /usr/bin/fbterm`，不属于该 ELF。历史崩溃进程所运行文件的哈希仍待核实。
 
 该 ELF 为 PIE，执行段虚址从 `0x4000` 开始。对照 `fbterm_1.7.orig.tar.gz` 的源码和 ELF 的函数范围、动态调用与字符串引用，可以辨认两种地址解释。
 

@@ -4,7 +4,7 @@
 > **配套门禁**：`tools/check_tree.sh`——第 4 节的每个检查项与它一一对应，任一项 FAIL 即退出码非 0；
 > 已挂进 `tests/ai-runtime/suite/run_all.sh`，门名 `tree-charter`。
 > **口径**：出厂运行时全 C；开发 / 测试 / 构建工具链允许 Python。
-> **初版**：2026-11-24（ENG-01 / ENG-02）；**2026-11-30 更新**：按最终树重测第 3 节，并按 ENG-10 退役 `SOURCE-MANIFEST.json`。第 3、5 节的数字均为当日实测；改动树之后请连同实测数字一起更新。
+> **初版**：2026-11-24（ENG-01 / ENG-02）；**2026-12-02 更新**：按 `3fd6436` 的 `git ls-files` 重测第 3 节，并按 ENG-10 退役 `SOURCE-MANIFEST.json`。第 3、5 节的数字均为当日实测；改动树之后请连同实测数字一起更新。
 
 ## 0. 一句话
 
@@ -84,9 +84,9 @@
 | `tests/` | `tests/` | 聚合回归与域入口 |
 | `docs/` | `docs/` | 架构、台账、计划、归档索引 |
 
-## 3. 当前真实布局的目录职责表（2026-12-01 实测）
+## 3. 当前真实布局的目录职责表（2026-12-02 实测）
 
-合计 1,971 个被跟踪文件。下表按顶层目录和 `user/` 分域统计；逐目录归属见 [工程文件树手册](source-tree-handbook.md)。
+合计 1,984 个被跟踪文件（`git ls-files`，2026-12-02）。下表按顶层目录和 `user/` 分域统计；逐目录归属见 [工程文件树手册](source-tree-handbook.md)。
 
 ### 3.1 根文件与顶层目录
 
@@ -97,27 +97,27 @@
 | `Makefile` | 1 | 顶层构建入口（world/check/test） | 合规 |
 | `README.md` `SECURITY.md` `BUILD.md` | 3 | 总览 / 安全说明 / 构建说明 | 合规（内含环境地址，记在债务基线，ENG-08） |
 | `LICENSE` | 1 | GPL-2.0 | 合规 |
-| `MANIFEST.sha256` | 1 | 顶层哈希清单：2026-12-01 B6/B1–B4/C1/B7-1 收口由 `git ls-files` 重新生成，1,958 条逐件校验通过（B5 第一项新增 8 件；B5.2 新增 2 件；B5.3 新增 tests/ai-runtime/suite/test_netlink_audit.c、tests/api/test_act_closed.c、tests/packaging/test_factory_wants.sh、user/ai-runtime/occ/tests/test_perms.c 4 件；B7-1 新增 factory/usr/local/libexec/aikernel/desktop-extra-component、tests/packaging/test_desktop_extra_component.py、tests/desktop/web-demo/test_mode_file.py 3 件） | 合规（ENG-10 收口） |
+| `MANIFEST.sha256` | 1 | 顶层哈希清单：2026-12-01 B6/B1–B4/C1/B7-1 收口由 `git ls-files` 重新生成，1,968 条逐件校验通过（B5 第一项新增 8 件；B5.2 新增 2 件；B5.3 新增 tests/ai-runtime/suite/test_netlink_audit.c、tests/api/test_act_closed.c、tests/packaging/test_factory_wants.sh、user/ai-runtime/occ/tests/test_perms.c 4 件；B7-1 新增 factory/usr/local/libexec/aikernel/desktop-extra-component、tests/packaging/test_desktop_extra_component.py、tests/desktop/web-demo/test_mode_file.py 3 件） | 合规（ENG-10 收口） |
 | `kernel/` | 511 | 框架 135、overlay 171、补丁 194、linux-agent 6、配置 4、接入脚本 1 | 合规；overlay 与补丁已按 vanilla 6.18.66 重生成（--check-only 门在位） |
-| `user/` | 690 | 运行时 250、桌面 120、服务 118、共享 106、SME 55、控制台 30、输入法 11 | 合规 |
-| `factory/` | 98 | 出厂配置源：etc 40、usr 56、root 1、README 1 | 部分不合规：预编译件与字典 ENG-07；配置多份 ENG-04 |
+| `user/` | 693 | 运行时 252、桌面 120、服务 118、共享 106、SME 55、控制台 31、输入法 11 | 合规 |
+| `factory/` | 101 | 出厂配置源：etc 41、usr 57、root 2、README 1 | 部分不合规：预编译件与字典 ENG-07；配置多份 ENG-04 |
 | `packaging/` | 8 | factory 刷新与清单、ISO 双版、initramfs、桌面组件配方 | 合规（ENG-03 收口） |
-| `build/` | 12 | 版本号、发布说明、第三方锁定、出厂溯源、现役工程工具 | 合规（历史世代已归档） |
+| `build/` | 13 | 版本号、发布说明、第三方锁定、出厂溯源、现役工程工具 | 合规（历史世代已归档） |
 | `third_party/` | 421 | mbedtls、sqlite3、linenoise 上游原样源码与生成文件 | 合规 |
 | `tools/` | 8 | 树宪章门、能力审计、注册表生成器、可达性探针、mock 模型 | 合规 |
-| `tests/` | 181 | 跨模块回归、控制台/桌面/打包域入口、目录清单 | 合规 |
+| `tests/` | 184 | 跨模块回归、控制台/桌面/打包域入口、目录清单 | 合规 |
 | `docs/` | 37 | 架构、台账、计划、归档索引 | 合规 |
 
-### 3.2 `user/` 分域（690 件）
+### 3.2 `user/` 分域（693 件）
 
 | 路径 | 文件数 | 职责 |
 |---|---:|---|
-| `ai-runtime/` | 250 | OCC、运行时、provider、上下文压缩、观察桥与旧 shell |
+| `ai-runtime/` | 252 | OCC、运行时、provider、上下文压缩、观察桥与旧 shell |
 | `desktop/` | 120 | 原生操作台、超级画布、Web demo 与桌面工具 |
 | `services/` | 118 | aistreamd、aipd、apic、TLS 网关与 aikctl |
 | `shared/` | 106 | 公共头文件与 JSON/SQLite/快照存储 |
 | `sme/` | 55 | C 长期记忆服务、客户端、配置、引擎、检索与空间 |
-| `console/` | 30 | VGA/串口启动、登录席位与 TUI 夹具 |
+| `console/` | 31 | VGA/串口启动、登录席位与 TUI 夹具 |
 | `input-method/` | 11 | aik-ime 输入法引擎与调用契约 |
 
 ## 4. 提交前检查清单
@@ -148,14 +148,14 @@
 
 | # | 违规 | 实测证据 | 归属 |
 |---|---|---|---|
-| 5.1 | 出厂 rootfs 权威树在仓外 | `packaging/iso/build-editions.sh:16` 的 `AIK_FACTORY_SEED` 与 `packaging/factory/refresh.py:38` 的 `AIK_FACTORY_ROOT` 都指向构建机上的仓外目录；镜像 `etc/` + `usr/local/` 可读文件 276 个，仓内 `factory/` 只跟踪 97 个；项目件 `etc/ai/*.bin`、`ISO-SNAPSHOT-*`、`sysctl.d/99-aikernel.conf`、`modules-load.d/aik-softdog.conf` 在树里没有出处 | ENG-05 |
+| 5.1 | 出厂 rootfs 权威树在仓外 | `packaging/iso/build-editions.sh:16` 的 `AIK_FACTORY_SEED` 与 `packaging/factory/refresh.py:38` 的 `AIK_FACTORY_ROOT` 都指向构建机上的仓外目录；镜像 `etc/` + `usr/local/` 可读文件 276 个，仓内 `factory/` 只跟踪 101 个；项目件 `etc/ai/*.bin`、`ISO-SNAPSHOT-*`、`sysctl.d/99-aikernel.conf`、`modules-load.d/aik-softdog.conf` 在树里没有出处 | ENG-05 |
 | 5.2 | factory 预编译第三方件与字典入库 | 11 个 ELF 共 40.0 MiB（`usr/local/bin/aik-ime`、`busybox`、`usr/local/lib/aik-ime/` 9 个 `.so`）；`usr/share/rime-data` 18 件约 20 MiB | ENG-07 |
 | 5.3 | build/ 世代脚本 | **已收口（2026-11-30）**：历史 `refresh` / `build_iso` / `boot` / `install2` 世代移入宿主档案；`build/` 只留现役工程工具、版本与锁定清单 | 已毕（ENG-03） |
 | 5.4 | 两份同名 `aistreamd.conf` 取值相反 | `user/services/event-stream/aistreamd.conf` 对 `factory/etc/aikernel/aistreamd.conf`：`HOTPLUG_ENABLED` 0 对 1、`PARQUET_ENABLED` 0 对 1；共有键 34 个，另有 16 键只在源码侧、2 键只在出厂侧 | ENG-04 |
 | 5.5 | `tools.json` 族多份且互不一致 | 五个产物族各有 2–3 份实体、内容互不一致：`tools.json`、`tools.openai.json`、`tools-sandbox.json`、`tool_catalog.txt`、`sme-seed*.jsonl`。出厂镜像实装的 `/etc/aikernel/tools.json` 与仓内任何一份都不同 | ENG-04 |
 | 5.6 | 语言表生成器不在仓内 | `user/ai-runtime/occ/occ_core/occ_lang_tab.h` 头注声明由 `gen_lang_tab.py` / `mk_tab_delta.py` / `mk_tab_p2a.py` 生成，三者均未被跟踪 | ENG-04 |
 | 5.7 | 打版机家目录散脚本 | 家目录顶层 `*.sh` / `*.py` 共 103 个 | ENG-13 |
-| 5.8 | 顶层 `MANIFEST.sha256` 失效 | **已收口（2026-12-01）**：B6/B2 收口按最终树重新生成 1,952 条并逐件通过；`SOURCE-MANIFEST.json` 已退役并移入宿主档案（SHA-256 见归档 `SHA256SUMS`）。对照：`kernel/overlays/MANIFEST.sha256` 169 条全绿 | 已毕 |
+| 5.8 | 顶层 `MANIFEST.sha256` 失效 | **已收口（2026-12-01）**：B6/B2 收口按最终树重新生成 1,968 条并逐件通过；`SOURCE-MANIFEST.json` 已退役并移入宿主档案（SHA-256 见归档 `SHA256SUMS`）。对照：`kernel/overlays/MANIFEST.sha256` 169 条全绿 | 已毕 |
 | 5.9 | 打版链依赖未入库的构建产物 | `packaging/factory/factory_manifest.py:100-106` 与 `:115-117` 把 `user/ai-runtime/aik-sandbox`、`user/services/event-stream/aik-pqdump` 定为出厂源，二者是 Makefile 产物、未被跟踪；`packaging/factory/refresh.py:312-314,344-345` 直接断言出厂树内这两件。**11-25 ENG-14 定谳：aik-sandbox 是「旧构建 vs 新构建」而非两条配方**——当前源码重编 = 1,111,080B / md5 6ad156b1，与出厂件、旧锚三者同一件；1,111,040B 是 O-8 修复前的陈旧构建。刷新脚本与打 ISO 已改取 Makefile 产物 `user/ai-runtime/aik-sandbox`（`user/ai-runtime/Makefile:342-345`），旧 `sandbox/` 锚退役 | ENG-07、ENG-14 |
 | 5.10 | 版本号多处定义、`build/VERSION` 未成为唯一来源 | 见 1.4 | ENG-04 |
 

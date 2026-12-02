@@ -3,7 +3,8 @@
 Run `make test` from the repository root for the established release gate. Use
 `make -C tests inventory` to see the modules that contribute tests. Unit test
 source can live next to the implementation when Kbuild or an existing fixture
-requires that layout. The catalog records where the active test runs.
+requires that layout. The catalog records where the active test runs; the B7-2/B7-3 greeter,
+first-boot guide and fbterm splash suites are registered as `standalone` rows.
 
 | Domain | Entry point | Environment |
 | --- | --- | --- |

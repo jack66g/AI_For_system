@@ -1,7 +1,8 @@
 # 构建与验证
 
 本指南覆盖用户态构建、校验、Linux 6.18.66 开发内核构建和出厂打版。当前基线是
-**0.1.0-alpha.17.15.0**（内核 6.18.66，B7 双 ISO 与桌面可卸），具体见 [README.md](README.md) 和
+**0.1.0-alpha.17.15.0**（内核 6.18.66，B7 双 ISO、桌面可卸、图形登录卡与
+首启指南/入场动画），具体见 [README.md](README.md) 和
 [该版发布说明](build/RELEASE-NOTES.txt)。第 5 节描述当前分支的打包入口。
 
 ## 0. 一条命令（日常口径）
@@ -333,7 +334,9 @@ factory/usr/...      -> guest /usr/...
 
 `user/desktop/web-demo/` 是 Web 桌面 demo 源码；B7-1 起由 `build/desktop_component_pkg.py --web` 打成 `aik-desktop-web` 组件包，经 `aik-upgrade install userland --component` 安装到 `/opt/aikdesktop`，unit 在 `factory/etc/systemd/system/aik-desktop.service`（打包时不再从出厂种子复制）。B5 起由 `aik-console` 认证后以席位用户拉起（AI 走同一 OCC），桌面版不再 enable 系统 unit；`/etc/aikernel/console.d/default-mode.conf` 首行 `desktop` 才启动席位，`console` 或缺文件时回文字控制台。
 
-B7-2（17.15.0）起桌面版 VGA 席位先走图形登录卡。出厂底座 `/usr/local/bin/fbterm` 是两版共有的包装器：只有 `AIK_CONSOLE_GATE_ONLY=1` 且 `/usr/local/libexec/aikernel/aik-greeter` 可执行时才转到 greeter，其余调用（认证后的会话阶段、console 版）直接 `exec /usr/bin/fbterm`。greeter 只画卡并把键序送进现有 `occ --console-gate-only` 的 80x24 PTY；门文件、per-seat `.last`、`/run/aik-console-gate.vga` marker 仍由 occ 独占读写，greeter 不写任何门状态。greeter 随 `aik-desktop-web` 组件包安装（`--web` 默认源 `user/console/greeter/aik-greeter`，也可用 `--greeter` 覆盖）；console 版不带 greeter，卸载 Web 组件后包装器自动回文字门。主机侧键序/门解析/成功判定/冷却重提用 `python3 tests/console/test_aik_greeter.py` 验证。
+B7-2（17.15.0）起桌面版 VGA 席位先走图形登录卡。出厂底座 `/usr/local/bin/fbterm` 是两版共有的包装器：只有 `AIK_CONSOLE_GATE_ONLY=1` 且 `/usr/local/libexec/aikernel/aik-greeter` 可执行时才转到 greeter，其余调用中 console 版直接 `exec /usr/bin/fbterm`；认证后的会话阶段自 B7-3 起先播入场动画/首启指南，见下一条。greeter 只画卡并把键序送进现有 `occ --console-gate-only` 的 80x24 PTY；门文件、per-seat `.last`、`/run/aik-console-gate.vga` marker 仍由 occ 独占读写，greeter 不写任何门状态。greeter 随 `aik-desktop-web` 组件包安装（`--web` 默认源 `user/console/greeter/aik-greeter`，也可用 `--greeter` 覆盖）；console 版不带 greeter，卸载 Web 组件后包装器自动回文字门。主机侧键序/门解析/成功判定/冷却重提用 `python3 tests/console/test_aik_greeter.py` 验证。
+
+B7-3（17.15.0）起，认证后的会话阶段（无 `AIK_CONSOLE_GATE_ONLY`）先播 ≤0.6s ASCII 动画，首次会话再打印 `/etc/aikernel/first-boot-guide.txt` 一屏（任意键跳过，最多 1.2s），清屏后 `exec /usr/bin/fbterm`；门分支与串口席位不变。
 
 现役 ISO 打包和 GRUB 配置在 `packaging/iso/`，安装器与 initramfs 构建在
 `packaging/initramfs/`，出厂清单在 `packaging/factory/`。历史打版世代已移入
@@ -361,7 +364,7 @@ sudo make iso
   Web 四个组件逐个卸掉，验文字回退与用户状态哈希不变，再从挂载盘重装并验桌面件/默认模式回来。
   台架结论随具体镜像登记；17.13.2 的两版通过记录见宿主工作区
   `artifacts/17.13.2/ACCEPTANCE.md`（历史）。17.15.0 双 ISO 验收
-  （console 65 checks / desktop 106 checks，各 `EDITION_BOOT_PASS`，桌面含
+  （v5 最终件：console 67 checks / desktop 114 checks，各 `EDITION_BOOT_PASS`，桌面含
   完整卸载/文字回退/重装）与 17.14.0 单 ISO 验收（W17O_PASS /
   B5C_ROUND_PASS / EDITION_BOOT_PASS）见 `docs/ledger/daily/2026/2026-12-01.md`。
 - 用户态组件升级走 `aik-upgrade install userland --component <组件> <tar.gz> <sha256>`

@@ -2,7 +2,7 @@
 
 本目录对应 guest rootfs 的绝对路径：`factory/etc/...` ↔ `/etc/...`，`factory/usr/...` ↔ `/usr/...`。只收编**项目自有**资产，不包含发行版文件、运行时密钥或 rootfs 镜像。
 
-## systemd 单元（18 件）
+## systemd 单元（20 件：15 service + 5 timer）
 
 | 文件 | 作用 |
 |---|---|
@@ -14,11 +14,15 @@
 | `aikernel-upgrade-commit.service` / `.timer` | A/B 升级健康门提交 |
 | `aik-disk-check.service` / `.timer` | 磁盘水位检查 |
 | `aik-log-trim.service` / `.timer` | 文件日志有界化（C-P1c，2026-11-17：追加日志 >8M 保尾 4M；telemetry 天目录保 14 天） |
+| `aikernel-streams.service` | 常驻事件流 aistreamd → SME 记忆（multi-user 启用） |
+| `aikernel-aipd.service` | AI 决策影子守护（出厂只 install 不 enable；M2 金丝雀过闸后才自启） |
+| `aik-tls-gateway.service` | mTLS 网关 8443→8761（出厂 disabled；证书就位后启用） |
 | `aik-cron.service` | cron 守护（C-P2b：busybox crond；用户通道=`crontab` 命令，spool=/var/spool/cron/crontabs） |
 | `aik-desktop.service` | Web 桌面 demo（127.0.0.1:8091；B7-1 起随 `aik-desktop-web` 组件包安装，不由出厂种子复制） |
 | `ollama.service` | 本地模型引擎（127.0.0.1:11434；出厂不预装模型，按需 `aik model install`） |
-| `sme-seed.service` | 首启 seed 幂等导入 |
 | `ssh-keygen.service` | 开机补齐缺失 SSH host key |
+
+树内没有 `sme-seed.service`：种子由 `aikernel-memory.service` 启动时的 `--import-seed /usr/local/share/aikernel/sme-seed.jsonl` 幂等导入；`aik-reset --wipe-sme` 仍会 `systemctl start sme-seed.service || true`，属兼容引用。
 
 ## autocondense 三件套（T9d 随 occ 首次进厂）
 
@@ -51,8 +55,8 @@
 
 ## /usr/local/share/aikernel
 
-- `tools.json` / `tools.openai.json` / `tools-sandbox.json` / `tool_catalog.txt`（156/9/20、7 工具）
-- `sme-seed.jsonl`（173 行）、`sme-seed.sh`（差量幂等导入）
+- `tools.json` / `tools.openai.json` / `tools-sandbox.json` / `tool_catalog.txt`（237 工具/27 通道/20 desktop；sandbox 7 工具）
+- `sme-seed.jsonl`（248 行）由 `aikernel-memory.service` 启动时幂等导入；`sme-seed.sh` 不在树内。
 - `model-catalog.json`（`aik model` 目录源，6 条目，硬件门控推荐）
 
 ## /etc 配置
@@ -82,7 +86,7 @@ B7-3（17.15.0）起：会话阶段（无 `AIK_CONSOLE_GATE_ONLY`）的包装器
 
 ## 启用关系
 
-`multi-user.target.wants`：`aikernel-api`、`autocondense`、`aikernel-memory`、`ollama`、`sme-seed`、`ssh-keygen`、`nftables`、`systemd-networkd`、`systemd-resolved`、`systemd-timesyncd`、`ssh`、`aik-cron`。`aik-desktop` 是回环 Web 桌面（unit 在、wants 不在），由 `aik-console` 认证后以席位用户拉起，AI 经同一 OCC；B5 起不再随系统启用。
+出厂 rootfs 的 `multi-user.target.wants`（树内不存 wants 链接）：`aikernel-api`、`autocondense`、`aikernel-memory`、`aikernel-streams`、`ollama`、`ssh-keygen`、`nftables`、`systemd-networkd`、`systemd-resolved`、`systemd-timesyncd`、`ssh`、`aik-cron`。`aik-desktop` 是回环 Web 桌面（unit 在、wants 不在），由 `aik-console` 认证后以席位用户拉起，AI 经同一 OCC；B5 起不再随系统启用。
 `timers.target.wants`：`aikernel-health.timer`、`aikernel-backup.timer`、`aikernel-upgrade-commit.timer`、`aik-disk-check.timer`、`aik-log-trim.timer`。
 
 修改流程：改构建机 rootfs → ISO/qemu 实测 → 按相同相对路径收编回本目录；不要只改本目录当构建层。
