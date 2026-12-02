@@ -58,6 +58,11 @@ if [ "$EDITION" != legacy ]; then
     edition_mark=$(tar -xOf "$TAR" ./etc/aikernel/edition 2>/dev/null || true)
     [ "$edition_mark" = "$EDITION" ] || {
         echo "edition marker '$edition_mark' != '$EDITION'"; exit 1; }
+    python3 "$REPO/packaging/iso/lock_root_password.py" --verify-tar "$TAR"
+    if ! factory_bash=$(realpath -e -- "$FROOT/bin/bash") ||
+        [[ "$factory_bash" != "$(realpath -e -- "$FROOT")"/* || ! -f "$factory_bash" || ! -x "$factory_bash" ]]; then
+        echo "edition bash missing or not executable in factory root"; exit 1
+    fi
 fi
 # ENG-14: aik-sandbox 现由 Makefile 产物 user/ai-runtime/aik-sandbox 供给；旧
 # 未跟踪锚路径退役（两处在当前源码上实测同一件，见 FACTORY-PROVENANCE.md）。

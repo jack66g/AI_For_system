@@ -54,6 +54,8 @@ tar -C "$seed" \
     --exclude='./var/lib/ollama/.ollama/id_ed25519*' \
     -cf - . | tar -C "$root" -xpf -
 
+python3 "$repo/packaging/iso/lock_root_password.py" --stage-root "$root"
+
 export AIK_REPO="$repo" AIK_BUILD_HOME="$build_home" AIK_FACTORY_ROOT="$root"
 export AIK_KERNEL_BUILD="$kernel_build"
 export AIK_VERSION_FILE="$version_file"
