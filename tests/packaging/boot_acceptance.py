@@ -8,7 +8,7 @@ w17n 用 nbd 预写一份 0640 root:aik-gate 的 console-gate（admin+root 两�
 再开机——首启缺口（root 向导建出的文件是 0600 root:root，普通用户从此
 登录不了）在台架上永远验不到。本脚本：
 
-  轮1  ISO 装机（serial 菜单 2，旧 Y/n 或 P1 默认向导，完成后重启）
+  轮1  ISO 装机（P2 优先有计划的无人值守项，兼容串口向导与旧 Y/n）
   种   nbd 只放载荷（bat.sh / fb.sh / mu2a.sh / mu2b.sh / b7*）与 WD 注入；
        **断言凭据文件与 .last 都不存在**（装机后的原样）
   轮FB 真实首启：串口自动登录 root → 首启向导（「首次使用：设置 admin
@@ -34,6 +34,7 @@ w17n 用 nbd 预写一份 0640 root:aik-gate 的 console-gate（admin+root 两�
 注入 serial-getty@ttyS1，产品镜像不碰），VGA sendkey 只打 gate/向导密码；
 出面=串口 ttyS0（载荷自重定向）。载荷末尾自己 sync + poweroff -f。
 证据 ~/k10-evidence/w17o-*。版本号单点=同目录 VERSION。"""
+import json
 import os
 import re
 import socket
@@ -452,64 +453,104 @@ def flip_last(user):
     print("console-gate.last{,.vga,.serial} -> %s" % user)
 
 
+def resume_install_guest(monitor):
+    # Connect serial before the first firmware instruction so the GRUB menu is complete.
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as control:
+        control.settimeout(10)
+        control.connect(monitor)
+        with control.makefile("rb") as replies:
+            assert "QMP" in json.loads(replies.readline()), "missing QMP greeting"
+            for action in ("qmp_capabilities", "cont"):
+                control.sendall(json.dumps({"execute": action}).encode() + b"\n")
+                while True:
+                    reply = json.loads(replies.readline())
+                    assert "error" not in reply, reply
+                    if "return" in reply:
+                        break
+
+
+def iso_install_plan_present():
+    result = subprocess.run(
+        ["xorriso", "-indev", ISO, "-find", "/aikinstall.plan", "-exec", "echo", "--"],
+        capture_output=True,
+    )
+    return result.returncode == 0 and b"/aikinstall.plan" in result.stdout
+
+
 def install_round():
     sock = SOCKET_DIR + "/w17o-install.sock"
-    if os.path.lexists(DISK) or os.path.lexists(sock):
+    monitor = SOCKET_DIR + "/w17o-install-qmp.sock"
+    if any(os.path.lexists(path) for path in (DISK, sock, monitor)):
         raise FileExistsError("use a new AIK_BOOT_STATE for a fresh install")
     run("qemu-img create -f qcow2 %s 20G" % DISK)
-    cmd = ("qemu-system-x86_64 -name w17oinst -accel tcg -m 2048 -smp 2 "
-           "-display none -nic none -no-reboot "
-           "-serial unix:%s,server,nowait "
-           "-drive file=%s,if=virtio -cdrom %s -boot d" % (sock, DISK, ISO))
-    q = subprocess.Popen(cmd.split(), stdout=subprocess.DEVNULL,
+    cmd = ["qemu-system-x86_64", "-name", "w17oinst", "-accel", "tcg", "-m", "2048",
+           "-smp", "2", "-display", "none", "-nic", "none", "-no-reboot", "-S",
+           "-serial", f"unix:{sock},server,nowait", "-qmp", f"unix:{monitor},server,nowait",
+           "-drive", f"file={DISK},if=virtio,format=qcow2", "-cdrom", ISO, "-boot", "d"]
+    q = subprocess.Popen(cmd, stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL, start_new_session=True)
-    time.sleep(2)
-    ser = Serial(sock, os.path.join(EVD, "w17o-install-serial.log"))
+    ser = None
     try:
-        # The serial interactive entry is second on legacy and P1 media.
-        # An embedded automation plan can add a third, unattended entry.
-        assert wait_after(ser, 0, rb"\(serial console\)|highlighted entry will be executed", 60), \
+        ser = Serial(sock, os.path.join(EVD, "w17o-install-serial.log"))
+        resume_install_guest(monitor)
+        rescue_menu = b"Rescue existing AIKernel system"
+        assert wait_after(ser, 0, rb"Rescue existing AIKernel system|\(serial console\)", 60), \
             "serial GRUB menu not reached"
-        ser.send(b"\x1b[B")
-        time.sleep(0.4)
-        ser.send(b"\r")
-        assert wait_after(ser, 0, rb"\[Y/n\]|Press ENTER to continue", 900), \
-            "installer prompt not reached"
-        time.sleep(0.5)
+        four_entries = rescue_menu in ser.buf
+        unattended = four_entries and iso_install_plan_present()
+        # The P2 verbose installer is serial, so media without a plan can still be tested.
+        for _ in range(2 if four_entries and not unattended else 1):
+            ser.send(b"\x1b[B")
+            time.sleep(0.4)
         mark = len(ser.buf)
-        if b"Press ENTER to continue" in ser.buf:
-            ser.send(b"\r")
-            steps = (
-                (b"Select disk", b""),
-                (b"Type yes to continue", b"yes"),
-                (rb"Hostname \[", b""),
-                (rb"Timezone \[", b""),
-                (rb"Keyboard \[", b""),
-                (rb"Locale \[", b""),
-                (rb"Network mode \[", b""),
-                (rb"SSH public key \(optional\)", b""),
-                (rb"Proceed\? \[y/N\]", b"y"),
-            )
-            for prompt, answer in steps:
-                assert wait_after(ser, mark, prompt, 30), "missing installer prompt %r" % prompt
+        ser.send(b"\r")
+        if not unattended:
+            assert wait_after(ser, mark, rb"\[Y/n\]|Press ENTER to continue", 900), \
+                "installer prompt not reached"
+            time.sleep(0.5)
+            if b"Press ENTER to continue" in ser.buf[mark:]:
                 mark = len(ser.buf)
-                ser.send(answer + b"\r")
-        else:
-            ser.send(b"y\r")
+                ser.send(b"\r")
+                steps = (
+                    (b"Select disk", b""),
+                    (b"Type yes to continue", b"yes"),
+                    (rb"Hostname \[", b""),
+                    (rb"Timezone \[", b""),
+                    (rb"Keyboard \[", b""),
+                    (rb"Locale \[", b""),
+                    (rb"Network mode \[", b""),
+                    (rb"SSH public key \(optional\)", b""),
+                    (rb"Proceed\? \[y/N\]", b"y"),
+                )
+                for prompt, answer in steps:
+                    assert wait_after(ser, mark, prompt, 30), "missing installer prompt %r" % prompt
+                    mark = len(ser.buf)
+                    ser.send(answer + b"\r")
+            else:
+                mark = len(ser.buf)
+                ser.send(b"y\r")
         assert wait_after(ser, mark, rb"AIKernel installation complete!", 3000), \
             "installer did not complete"
-        assert wait_after(ser, mark, rb"Press ENTER to reboot", 30), \
-            "installer did not offer reboot"
-        time.sleep(1)
-        ser.send(b"\r")
-        # 安装器是「重启」；QEMU 带 -no-reboot，客户机一复位进程就退出。旧脚本
-        # 只等 Power down，要白等满 300 秒才往下走。
-        assert wait_after(ser, mark, rb"Power down|Restarting system|machine restart", 300), \
-            "installer did not reboot"
-        time.sleep(3)
+        if not unattended:
+            assert wait_after(ser, mark, rb"Press ENTER to reboot", 30), \
+                "installer did not offer reboot"
+            ser.send(b"\r")
+        stopped = rb"Power down|sleep state S5|Restarting system|machine restart"
+        manual_reboot = rb"Unattended installation finished\."
+        complete = stopped + b"|" + manual_reboot if unattended else stopped
+        assert wait_after(ser, mark, complete, 300), "installer did not reboot"
+        if not unattended or not re.search(manual_reboot, ser.buf[mark:]):
+            deadline = time.monotonic() + 30
+            while q.poll() is None and time.monotonic() < deadline:
+                ser.pump()
+                time.sleep(0.1)
+            assert q.poll() == 0, "installer did not shut down or reboot"
     finally:
-        ser.drain_close()
+        if q.poll() is None:
+            q.terminate()
         stop_qemu(q)
+        if ser is not None:
+            ser.drain_close()
 
 
 def boot_round(tag, drive_cmd, marker, wait_cmd, pre_sleep=25,

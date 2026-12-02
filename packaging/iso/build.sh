@@ -38,7 +38,13 @@ md5sum "$BZ"; file "$BZ" | head -1
     || { echo "bzImage not B6/B1 6.18.66 build"; exit 1; }
 [ "$(md5sum "$KO" | cut -d" " -f1)" = "0bb563a6a620dac265ebed7af575c1e6" ] \
     || { echo "softdog.ko not same-tree 6.18.66 build"; exit 1; }
-grep -q "$VERSION" "$CFG" || { echo "grub cfg not at $VERSION"; exit 1; }
+# Render the default template and leave concrete custom configurations intact.
+edition_suffix=
+if [ "$EDITION" != legacy ]; then edition_suffix=" [$EDITION]"; fi
+rendered_cfg="$work/grub.cfg"
+sed -e "s/@VERSION@/$VERSION/g" -e "s/@EDITION_SUFFIX@/$edition_suffix/g" \
+    -- "$CFG" > "$rendered_cfg"
+grep -Fq -- "$VERSION" "$rendered_cfg" || { echo "grub cfg not at $VERSION"; exit 1; }
 [ -f "$INITRD" ] || { echo "initrd missing"; exit 1; }
 
 echo "== ENG-14 factory manifest audit =="
@@ -374,7 +380,7 @@ echo "== ISO tree =="
 mkdir -p "$ISODIR/boot/grub"
 cp "$BZ" "$ISODIR/boot/bzImage"
 cp "$INITRD" "$ISODIR/boot/initrd.img"
-cp "$CFG" "$ISODIR/boot/grub/grub.cfg"
+cp "$rendered_cfg" "$ISODIR/boot/grub/grub.cfg"
 md5sum "$ISODIR/boot/bzImage" "$ISODIR/boot/initrd.img" \
        "$ISODIR/rootfs-factory.tar" "$ISODIR/boot/grub/grub.cfg"
 

@@ -131,6 +131,10 @@ case "$install_mode" in
     esac
     source_plan=$(readlink -f "/media$media_plan") || fail_auto 2
     case "$source_plan" in /media/*) ;; *) fail_auto 2 ;; esac
+    if [ ! -f "$source_plan" ] || [ ! -r "$source_plan" ]; then
+      printf 'Unattended installation requires a readable plan with an explicit target disk.\n'
+      fail_auto 2
+    fi
     aik_install_plan_load "$source_plan" auto "$autoreboot_override" || fail_auto 2
     auto_error_action=$on_error
     aik_install_plan_write "$runtime_plan" || fail_auto 2
@@ -140,6 +144,15 @@ case "$install_mode" in
     if [ "$autoreboot" = 1 ]; then poweroff_install; fi
     printf 'Unattended installation finished. Reboot to start the installed system.\n'
     hold
+    ;;
+  rescue)
+    if aik_install_mount_media; then
+      printf 'Rescue media: %s\n' "$AIK_INSTALL_MEDIA_DEVICE"
+    fi
+    /bin/aik-install-rescue.sh
+    status=$?
+    if [ "$status" -ne 0 ]; then printf 'Rescue returned exit %s.\n' "$status"; fi
+    reboot_prompt
     ;;
   *) printf 'Unsupported installation mode.\n'; fail_auto 2 ;;
 esac

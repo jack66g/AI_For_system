@@ -109,14 +109,14 @@ def build_guide(repo=REPO):
         BOX,
         "| " + title.ljust(INNER - 2) + " |",
         BOX,
-        "VGA tty1-3 and serial ttyS0 both run the AI console (aik-console).",
-        "First boot: set the admin password (6+ chars); root is separate.",
-        "",
+        "VGA tty1 and serial ttyS0 run the AI console. Set the admin password (6+).",
+        "tty2 admin bash: Ctrl+Alt+F2 at graphical login, Alt+F2 in fbterm.",
+        "Rescue: disk GRUB recovery shell or ISO Rescue. Physical access gives root.",
+        "ISO Rescue opens read-only. Choose rw for repairs. See /root/README.md.",
         "Inside occ:",
         "  /help      command list and completions    /tools     runtime tools",
         "  /models    local ollama or cloud model     /status    session/kernel state",
         "  /sessions  list and resume sessions        /exit      log out",
-        "",
         "Authorization tiers (policy.conf):",
         "  root=privileged   wheel=confirmed   default=restricted",
         "W2 actions need interactive confirmation; the headless API refuses them.",
@@ -127,8 +127,7 @@ def build_guide(repo=REPO):
     lines.extend([
         "",
         "API: POST http://127.0.0.1:8761/ask (Bearer: /etc/aikernel/api-token)",
-        "Desktop edition: graphical login card and optional Web desktop; remove",
-        "the components to fall back to this text gate. Details: /root/README.md",
+        "Desktop edition: graphical login and optional Web desktop. /root/README.md",
     ])
     out = "\n".join(lines) + "\n"
     out.encode("ascii")  # the card is drawn before fbterm starts a font stack

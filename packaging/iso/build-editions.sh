@@ -59,25 +59,17 @@ python3 "$repo/packaging/iso/lock_root_password.py" --stage-root "$root"
 export AIK_REPO="$repo" AIK_BUILD_HOME="$build_home" AIK_FACTORY_ROOT="$root"
 export AIK_KERNEL_BUILD="$kernel_build"
 export AIK_VERSION_FILE="$version_file"
+grub_source=${AIK_GRUB_CONFIG:-$repo/packaging/iso/grub.cfg}
 export AIK_GRUB_CONFIG="$work/grub.cfg"
 export AIK_INITRD="$work/initrd.img"
 unset AIK_PROVISION_PUBKEY
-cp "$repo/packaging/iso/grub.cfg" "$AIK_GRUB_CONFIG"
+cp -- "$grub_source" "$AIK_GRUB_CONFIG"
 python3 "$repo/packaging/factory/refresh.py"
 python3 "$repo/packaging/factory/factory_manifest.py" --check-installed --root "$root" --repo "$repo"
 bash "$repo/packaging/initramfs/build.sh"
-cp "$AIK_GRUB_CONFIG" "$work/grub-base.cfg"
 
 pack() {
     local edition=$1 name=$2
-    python3 - "$work/grub-base.cfg" "$AIK_GRUB_CONFIG" "$version" "$edition" <<'PY'
-from pathlib import Path
-import sys
-
-source, destination, version, edition = sys.argv[1:]
-title = f"Install AIKernel {version}"
-Path(destination).write_text(Path(source).read_text().replace(title, f"{title} [{edition}]"))
-PY
     AIK_ISO_EDITION="$edition" AIK_ISO_OUTPUT="$work/$name" \
         bash "$repo/packaging/iso/build.sh"
 }

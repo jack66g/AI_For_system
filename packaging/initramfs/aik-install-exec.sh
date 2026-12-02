@@ -177,7 +177,13 @@ if [ "$PLAN_INSTALL" -eq 1 ]; then
   aik_install_mount_media || die 'Installation media not found or incomplete'
   MEDIA=$AIK_INSTALL_MEDIA_DEVICE
   install_version=$(cat /media/aik-version) || die 'Cannot read media version'
-  case "$install_version" in ''|*[!A-Za-z0-9._-]*) die 'Invalid media version' ;; esac
+  case "$install_version" in
+    0.1.0-alpha.*)
+      case "${install_version#0.1.0-alpha.}" in
+        ''|.*|*.|*..*|*[!0-9.]*) die 'Invalid media version' ;;
+      esac ;;
+    *) die 'Invalid media version' ;;
+  esac
   [ "${#install_version}" -le 80 ] || die 'Invalid media version'
   install_edition=$(cat /media/aik-edition) || die 'Cannot read media edition'
   case "$install_edition" in console|desktop|legacy) ;; *) die 'Invalid media edition' ;; esac
@@ -419,6 +425,39 @@ if [ $GRUB_EFI_RC -eq 0 ]; then
 fi
 
 phase grubcfg 6 'Writing installed GRUB menu'
+if [ "$PLAN_INSTALL" -eq 1 ]; then
+  aik_install_write_config /mnt/newroot/etc/aikernel/recovery.bashrc 0644 <<'RECOVERY' || die 'Cannot write recovery shell instructions'
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+PS1='aik-recovery# '
+printf '%s\n' \
+  'AIKernel recovery shell (physical access = root).' \
+  'Mount proc and sysfs before remounting root read-write:' \
+  '  mount -t proc proc /proc' \
+  '  mount -t sysfs sysfs /sys' \
+  '  mount -o remount,rw /'
+RECOVERY
+  kernel_args="root=PARTUUID=$PARTUUID rw ai.enabled=1 kunit.enable=0 lsm=ai"
+  vga_args='console=ttyS0 console=tty0 vga=791'
+  aik_install_write_config /mnt/newroot/boot/grub/grub.cfg 0644 <<EOF || die 'Cannot write GRUB menu'
+set default=0
+set timeout=5
+serial --unit=0 --speed=115200
+terminal_input serial console
+terminal_output serial console
+menuentry 'AIKernel $install_version' {
+    linux /boot/vmlinuz-aikernel $kernel_args $vga_args quiet
+}
+menuentry 'AIKernel $install_version (verbose)' {
+    linux /boot/vmlinuz-aikernel $kernel_args $vga_args loglevel=7 systemd.log_level=debug
+}
+menuentry 'AIKernel $install_version (serial console)' {
+    linux /boot/vmlinuz-aikernel $kernel_args console=tty0 console=ttyS0
+}
+menuentry 'AIKernel $install_version (recovery shell; physical access = root)' {
+    linux /boot/vmlinuz-aikernel $kernel_args $vga_args init=/bin/bash -- --rcfile /etc/aikernel/recovery.bashrc -i
+}
+EOF
+else
 cat > /mnt/newroot/boot/grub/grub.cfg <<EOF
 set default=0
 set timeout=3
@@ -434,7 +473,7 @@ menuentry 'AIKernel 0.1.0-alpha (serial console)' {
 	linux /boot/vmlinuz-aikernel root=PARTUUID=$PARTUUID rw console=tty0 console=ttyS0 ai.enabled=1 kunit.enable=0 lsm=ai
 }
 EOF
-[ "$?" -eq 0 ] || [ "$PLAN_INSTALL" -eq 0 ] || die 'Cannot write GRUB menu'
+fi
 
 # ---- 13. 完成 ----
 show_completion() {

@@ -63,7 +63,7 @@ cp -a /usr/lib/grub/x86_64-efi "$W/usr/lib/grub/"
 install -m 0755 "$SOURCE_DIR/init" "$W/init"
 install -m 0755 "$SOURCE_DIR/aik-install-exec.sh" "$SOURCE_DIR/aik-install-plan.sh" \
   "$SOURCE_DIR/aik-install-probe.sh" "$SOURCE_DIR/aik-install-infra.sh" \
-  "$SOURCE_DIR/aik-install-tui.sh" "$W/bin/"
+  "$SOURCE_DIR/aik-install-tui.sh" "$SOURCE_DIR/aik-install-rescue.sh" "$W/bin/"
 
 # 预置设备节点(devtmpfs 兜底)
 mknod "$W/dev/console" c 5 1 2>/dev/null || true

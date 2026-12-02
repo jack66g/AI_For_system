@@ -43,6 +43,9 @@ def main():
         assert name in committed, "guide omits runtime tool %s" % name
     assert "(26)" in committed, "guide does not state the 26-tool count"
     assert "237" not in committed, "guide leaked the retired tools.json surface"
+    for anchor in ("VGA tty1 and serial ttyS0", "Ctrl+Alt+F2 at graphical login",
+                   "Alt+F2 in fbterm", "ISO Rescue opens read-only", "Physical access gives root"):
+        assert anchor in committed, "guide omits the console or rescue entry %s" % anchor
     print("test_first_boot_guide: OK (%d lines, 26 tools)" % len(lines))
     return 0
 

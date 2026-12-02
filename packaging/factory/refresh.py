@@ -438,7 +438,8 @@ for rel in ("/etc/motd", "/root/README.md"):
         open(p, "w", encoding="utf-8").write(s.replace(OLD, NEW))
         print("bump", rel)
 s = open(CFG, encoding="utf-8").read()
-if NEW not in s:
+# ISO build renders templates with the validated version and edition.
+if "@VERSION@" not in s and NEW not in s:
     updated = re.sub(r"0\.1\.0-alpha\.[0-9]+(?:\.[0-9]+)*", NEW, s)
     assert NEW in updated, "GRUB config has no version placeholder"
     open(CFG, "w", encoding="utf-8").write(updated)

@@ -18,21 +18,36 @@
 
 ## 首次启动
 
-1. 开机进入登录门：VGA tty1–3 或串口 ttyS0。
+1. 开机从 VGA tty1 或串口 ttyS0 进入登录门。
 2. 首次使用按提示设置 **admin 密码（≥6 位）**。admin 是日常控制台账号，
    在 `wheel` 组，可用 `sudo` 与 `aikctl`。
 3. 登录后直接进入 OCC TUI。root 是独立特权目标，只有 gate 文件里存在
-   root 条目时才会出现；首次安装不预置 root 密码。
+   root 条目时才会出现。系统 root 口令在出厂时锁定。
 4. 凭据文件 `/etc/aikernel/console-gate`（0640 root:aik-gate）由登录门
    自己维护；`console-gate.last*` 只记录各席位上次登录的用户名。
 
 ## 控制台入口
 
-- **VGA**：tty1–3 由 `aik-console` 接管，登录门通过后进入 OCC TUI。
+- **VGA tty1** 由 `aik-console` 接管，登录门通过后进入 OCC TUI。
+- **VGA tty2** 提供普通登录。图形登录卡上按 `Ctrl+Alt+F2`，fbterm/OCC
+  会话中按 `Alt+F2`。用首启设置的 admin 密码进入 bash。
 - **串口**：ttyS0 自动登录后同样进入 `aik-console`；桌面组件卸载或图形
   链路故障时，串口始终提供文字入口。
 - **SSH**：`/dev/pts/*` 不接管，登录后是 bash 运维通道。sshd 出厂已硬化
   （仅密钥，`prohibit-password`）。
+
+## 启动与救援
+
+- 装机盘 GRUB 默认进入正常启动，也提供 `verbose`、`serial console` 和
+  `recovery shell`。在菜单按 `e` 可临时编辑本次参数，按 `c` 打开 GRUB 命令行。
+- 装机盘的 `recovery shell` 以 root 启动 bash。需要重挂载根分区时，先挂载
+  proc 和 sysfs，再执行 `mount -o remount,rw /`。修复完成后执行 `sync`，
+  然后 `reboot -f`。
+- 从安装介质选择 `Rescue existing AIKernel system`。选中已有系统后，默认以
+  只读方式进入其 bash。需要修复时在挂载提示输入 `rw`。退出 shell 后，救援器
+  卸载自己的挂载点，按提示重启。
+- GRUB 和 ISO 的救援 shell 都允许有物理访问权限的人取得 root。日常运维可用
+  tty2 的 admin 账号。
 
 ## OCC TUI 常用命令
 
