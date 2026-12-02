@@ -81,7 +81,7 @@ make test     # run_all + 六套记忆门禁 + 能力审计，统一汇总
   `lsm=ai`，装机后 BPF LSM 程序可加载但不生效（工具会告警，不假成功）。
 - **contentcheck 的 LSM 断言测错对象**（B-106）：在 `chroot` 里读 `/sys`，读到的是 Live 环境。
 - **MCE 埋点在 noinstr 路径调 snprintf**（B-104）：objtool 报警，属既有债。
-- **W76 桌面是 Web Demo**：8091 是浏览器演示面，真实 GUI 控制面未做。B5 起由登录席位以用户身份承载，AI 走同一 OCC（只读面），系统 unit 桌面版不 enable。
+- **W76 桌面是 Web Demo**：8091 是浏览器演示面；原生桌面组件与 VGA 图形登录卡已随 17.15.0 交付，但仍不是完整桌面环境，真实 GUI 控制面仍在 DSK 任务中。B5 起由登录席位以用户身份承载，AI 走同一 OCC（只读面），系统 unit 桌面版不 enable。
 - **出厂工具可达性**按 [OCC 能力基线](docs/architecture/ai-runtime/occ-capability-baseline.md) 核验。
   旧 B-036 百分比属于旧入口登记口径。
 - 尚无产物签名；CI 矩阵已立（G1：11 段 110s）；生产 VM 的 cloud key 需按 B-075 轮换。

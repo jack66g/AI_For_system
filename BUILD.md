@@ -377,7 +377,7 @@ sudo make iso
 - [ ] `make world` 全绿、产物逐件在位（`make world` 末尾打印 `world: 全部一方用户态件在位`）
 - [ ] `make test` 全绿（末尾 `SUMMARY: pass=N fail=0`）
 - [ ] `make check` 全绿（树宪章 9/0 + `OCC CHECK PASS`）
-- [ ] 镜像 motd 和 GRUB 版本与 `build/VERSION` 一致
+- [ ] 镜像 motd 与**安装介质** GRUB 版本与 `build/VERSION` 一致；装机盘 GRUB 标题仍为 `0.1.0-alpha`（已知，18.0 修正）
 - [ ] `tools.json` 237 工具、27 通道、20 desktop；`tools-sandbox.json` 7 工具
 - [ ] `sme-seed.jsonl` 248 行（factory 双份一致）
 - [ ] `factory_manifest.py --audit` 无漂移和缺件，`--check-installed` 无未纳管项
