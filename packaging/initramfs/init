@@ -1,5 +1,5 @@
 #!/bin/sh
-# Bootstrap the installer environment and replace PID 1.
+# Bootstrap PID 1 and dispatch the requested installation mode.
 export PATH=/bin:/sbin:/usr/bin:/usr/sbin
 export LD_LIBRARY_PATH=/lib:/usr/lib
 
@@ -10,4 +10,128 @@ mount -t devtmpfs devtmpfs /dev 2>/dev/null
 mdev -s 2>/dev/null
 mkdir -p /run /run/lock 2>/dev/null
 
-exec /bin/aik-install-exec.sh
+install_mode=legacy
+media_plan=/aikinstall.plan
+autoreboot_override=
+set -f
+for option in $(cat /proc/cmdline); do
+  case "$option" in
+    aiinstall.mode=*) install_mode=${option#*=} ;;
+    aiinstall.plan=*) media_plan=${option#*=} ;;
+    aiinstall.autoreboot=*) autoreboot_override=${option#*=} ;;
+  esac
+done
+set +f
+[ "$install_mode" = legacy ] && exec /bin/aik-install-exec.sh
+
+. /bin/aik-install-plan.sh
+. /bin/aik-install-probe.sh
+
+umask 077
+mkdir -p /run/aik-install
+runtime_plan=/run/aik-install/plan.env
+auto_error_action=poweroff
+
+hold() {
+  while :; do sleep 3600; done
+}
+
+reboot_prompt() {
+  printf 'Press ENTER to reboot... '
+  if IFS= read -r ignored; then reboot -f; else poweroff -f; fi
+  hold
+}
+
+report_failure() {
+  printf '\nInstallation failed (exit %s).\n' "$1"
+  printf 'Logs: /run/aik-install.log and /run/aik-install/events.jsonl\n'
+}
+
+recover_interactive() {
+  report_failure "$1"
+  while :; do
+    printf 'Retry (r), shell (s), or reboot (q) [q]: '
+    IFS= read -r choice || choice=q
+    case "$choice" in
+      r) return ;;
+      s) /bin/sh ;;
+      ''|q) reboot -f; hold ;;
+    esac
+  done
+}
+
+fail_auto() {
+  report_failure "$1"
+  if [ "$auto_error_action" = shell ]; then
+    /bin/sh
+  else
+    poweroff -f
+  fi
+  hold
+}
+
+install_media_ready() {
+  aik_install_mount_media && [ -s /media/aik-version ] && [ -s /media/aik-edition ]
+}
+
+case "$autoreboot_override" in
+  ''|0|1) ;;
+  *) printf 'Invalid aiinstall.autoreboot. Expected 0 or 1.\n'; fail_auto 2 ;;
+esac
+
+case "$install_mode" in
+  interactive)
+    while :; do
+      if ! install_media_ready; then
+        printf 'Installation media or version metadata is missing.\n'
+        recover_interactive 3
+        continue
+      fi
+      rm -f -- "$runtime_plan"
+      /bin/aik-install-tui.sh "$runtime_plan"
+      status=$?
+      case "$status" in
+        7) printf '\nCancelled, no changes were made.\n'; reboot_prompt ;;
+        0) ;;
+        *) recover_interactive "$status"; continue ;;
+      esac
+      if ! aik_install_plan_load "$runtime_plan" interactive "$autoreboot_override" ||
+          ! aik_install_plan_write "$runtime_plan"; then
+        recover_interactive 2
+        continue
+      fi
+      while :; do
+        /bin/aik-install-exec.sh --plan "$runtime_plan"
+        status=$?
+        if [ "$status" -eq 0 ]; then
+          if [ "$autoreboot" = 1 ]; then poweroff -f; hold; fi
+          reboot_prompt
+        fi
+        recover_interactive "$status"
+      done
+    done
+    ;;
+  auto)
+    if ! install_media_ready; then
+      printf 'Installation media or version metadata is missing.\n'
+      fail_auto 3
+    fi
+    case "$media_plan" in
+      /|*//*|*/../*|*/..|*/./*|*/.|*[!A-Za-z0-9_./-]*) fail_auto 2 ;;
+      /*) ;;
+      *) fail_auto 2 ;;
+    esac
+    source_plan=$(readlink -f "/media$media_plan") || fail_auto 2
+    case "$source_plan" in /media/*) ;; *) fail_auto 2 ;; esac
+    aik_install_plan_load "$source_plan" auto "$autoreboot_override" || fail_auto 2
+    auto_error_action=$on_error
+    aik_install_plan_write "$runtime_plan" || fail_auto 2
+    /bin/aik-install-exec.sh --plan "$runtime_plan"
+    status=$?
+    [ "$status" -eq 0 ] || fail_auto "$status"
+    if [ "$autoreboot" = 1 ]; then poweroff -f; fi
+    printf 'Unattended installation finished. Reboot to start the installed system.\n'
+    hold
+    ;;
+  *) printf 'Unsupported installation mode.\n'; fail_auto 2 ;;
+esac

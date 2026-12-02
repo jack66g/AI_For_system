@@ -50,6 +50,13 @@ python3 "$REPO/packaging/factory/factory_manifest.py" --audit --repo "$REPO" \
 
 echo "== factory tar =="
 mkdir -p "$ISODIR"
+printf '%s\n' "$VERSION" > "$ISODIR/aik-version"
+printf '%s\n' "$EDITION" > "$ISODIR/aik-edition"
+if [ -n "${AIK_ISO_INSTALL_PLAN:-}" ]; then
+    sh -c '. "$1"; aik_install_plan_load "$2" auto && aik_install_plan_write "$3"' \
+        install-plan "$REPO/packaging/initramfs/aik-install-plan.sh" \
+        "$AIK_ISO_INSTALL_PLAN" "$ISODIR/aikinstall.plan"
+fi
 tar -C "$FROOT" -cf "$TAR" .
 chmod 644 "$TAR"; sync
 tar -xOf "$TAR" ./etc/motd | grep -q "$VERSION" || { echo "motd not $VERSION"; exit 1; }

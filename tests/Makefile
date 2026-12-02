@@ -41,6 +41,7 @@ packaging:
 	python3 "$(ROOT)/tests/packaging/test_first_boot_guide.py"
 	bash "$(ROOT)/tests/packaging/test_fbterm_splash.sh"
 	python3 "$(ROOT)/tests/packaging/test_install_plan.py"
+	python3 "$(ROOT)/tests/packaging/test_install_executor.py"
 	python3 "$(ROOT)/tests/packaging/test_factory_accounts.py"
 
 # B5-3：netlink 人类写面（固定面/审计/非 tty/EACCES）+ 既有 batch 编码。

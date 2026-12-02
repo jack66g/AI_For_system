@@ -8,7 +8,7 @@ w17n 用 nbd 预写一份 0640 root:aik-gate 的 console-gate（admin+root 两�
 再开机——首启缺口（root 向导建出的文件是 0600 root:root，普通用户从此
 登录不了）在台架上永远验不到。本脚本：
 
-  轮1  ISO 装机（serial 菜单2+Y/n+Press ENTER）
+  轮1  ISO 装机（serial 菜单 2，旧 Y/n 或 P1 默认向导，完成后重启）
   种   nbd 只放载荷（bat.sh / fb.sh / mu2a.sh / mu2b.sh / b7*）与 WD 注入；
        **断言凭据文件与 .last 都不存在**（装机后的原样）
   轮FB 真实首启：串口自动登录 root → 首启向导（「首次使用：设置 admin
@@ -466,21 +466,46 @@ def install_round():
     time.sleep(2)
     ser = Serial(sock, os.path.join(EVD, "w17o-install-serial.log"))
     try:
-        for _ in range(3):
-            ser.send(b"\x1b[B")
-            time.sleep(0.4)
+        # The serial interactive entry is second on legacy and P1 media.
+        # An embedded automation plan can add a third, unattended entry.
+        assert wait_after(ser, 0, rb"\(serial console\)|highlighted entry will be executed", 60), \
+            "serial GRUB menu not reached"
+        ser.send(b"\x1b[B")
+        time.sleep(0.4)
         ser.send(b"\r")
-        assert ser.wait(b"Y/n", 900), "installer menu not reached"
+        assert wait_after(ser, 0, rb"\[Y/n\]|Press ENTER to continue", 900), \
+            "installer prompt not reached"
         time.sleep(0.5)
         mark = len(ser.buf)
-        ser.send(b"y\r")
-        ser.wait(b"Press ENTER", 3000)
+        if b"Press ENTER to continue" in ser.buf:
+            ser.send(b"\r")
+            steps = (
+                (b"Select disk", b""),
+                (b"Type yes to continue", b"yes"),
+                (rb"Hostname \[", b""),
+                (rb"Timezone \[", b""),
+                (rb"Keyboard \[", b""),
+                (rb"Locale \[", b""),
+                (rb"Network mode \[", b""),
+                (rb"SSH public key \(optional\)", b""),
+                (rb"Proceed\? \[y/N\]", b"y"),
+            )
+            for prompt, answer in steps:
+                assert wait_after(ser, mark, prompt, 30), "missing installer prompt %r" % prompt
+                mark = len(ser.buf)
+                ser.send(answer + b"\r")
+        else:
+            ser.send(b"y\r")
+        assert wait_after(ser, mark, rb"AIKernel installation complete!", 3000), \
+            "installer did not complete"
+        assert wait_after(ser, mark, rb"Press ENTER to reboot", 30), \
+            "installer did not offer reboot"
         time.sleep(1)
         ser.send(b"\r")
         # 安装器是「重启」；QEMU 带 -no-reboot，客户机一复位进程就退出。旧脚本
         # 只等 Power down，要白等满 300 秒才往下走。
-        wait_after(ser, mark, rb"Power down|Restarting system|machine restart",
-                   300)
+        assert wait_after(ser, mark, rb"Power down|Restarting system|machine restart", 300), \
+            "installer did not reboot"
         time.sleep(3)
     finally:
         ser.drain_close()

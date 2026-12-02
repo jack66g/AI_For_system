@@ -41,6 +41,8 @@ copy_with_libs /usr/bin/grub-editenv
 # W12 EFI 工具链
 copy_with_libs /sbin/mkfs.vfat
 copy_with_libs /usr/bin/efibootmgr
+# Some BusyBox builds omit the decoder used to validate OpenSSH public keys.
+[ -x "$W/bin/base64" ] || copy_with_libs /usr/bin/base64
 cp -L /lib/x86_64-linux-gnu/ld-linux-x86-64.so.2 "$W/lib/"
 # glibc ELF 解释器固定路径 /lib64/... — 动态二进制 exec 的硬依赖
 mkdir -p "$W/lib64"
@@ -59,7 +61,9 @@ cp -a /usr/lib/grub/x86_64-efi "$W/usr/lib/grub/"
 
 # init 脚本
 install -m 0755 "$SOURCE_DIR/init" "$W/init"
-install -m 0755 "$SOURCE_DIR/aik-install-exec.sh" "$SOURCE_DIR/aik-install-plan.sh" "$W/bin/"
+install -m 0755 "$SOURCE_DIR/aik-install-exec.sh" "$SOURCE_DIR/aik-install-plan.sh" \
+  "$SOURCE_DIR/aik-install-probe.sh" "$SOURCE_DIR/aik-install-infra.sh" \
+  "$SOURCE_DIR/aik-install-tui.sh" "$W/bin/"
 
 # 预置设备节点(devtmpfs 兜底)
 mknod "$W/dev/console" c 5 1 2>/dev/null || true
