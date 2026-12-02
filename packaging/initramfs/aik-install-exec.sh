@@ -57,7 +57,10 @@ phase() {
   PHASE=$1
   PHASE_RC=$2
   event phase "$PHASE" start 'Starting phase'
-  printf '[%s] %s\n' "$PHASE" "$3"
+  local uptime ignored elapsed
+  IFS=' ' read -r uptime ignored < /proc/uptime
+  elapsed=$(( ${uptime%%.*} - PLAN_START ))
+  printf '[%s] %s (%ss elapsed)\n' "$PHASE" "$3" "$elapsed"
 }
 
 save_install_logs() {
@@ -86,19 +89,27 @@ finish_plan() {
       printf '[!] Could not copy installation logs to target.\n' >&2
       if [ "$result" -eq 0 ]; then result=5; fi
     fi
-    sync
-    if ! umount /mnt/newroot && [ "$result" -eq 0 ]; then result=5; fi
+    if ! sync && [ "$result" -eq 0 ]; then result=5; fi
+    if umount /mnt/newroot; then
+      ROOT_MOUNTED=0
+    elif [ "$result" -eq 0 ]; then
+      result=5
+    fi
   fi
   if [ "$1" -eq 0 ] && [ "$result" -ne 0 ]; then
     event error finish fail 'Could not finalize installation logs or mounts (exit 5)'
-    printf '[!] Could not finalize installation logs or mounts.\n' >&2
+    printf '[!] Could not finalize installation logs or mounts.\n' | tee -a "$LOG" >&2
+    # If unmount failed, retain the corrected failure in the mounted target too.
+    if [ "$ROOT_MOUNTED" -eq 1 ]; then save_install_logs || true; fi
   fi
   if [ "$result" -eq 0 ]; then show_completion | tee -a "$LOG"; fi
   exit "$result"
 }
 
 start_plan_log() {
-  local pipe_dir pipe
+  local pipe_dir pipe uptime ignored
+  IFS=' ' read -r uptime ignored < /proc/uptime || return 1
+  PLAN_START=${uptime%%.*}
   mkdir -m 700 -p /run/aik-install || return 1
   (umask 077; : > "$LOG" && : > "$EVENTS" && chmod 600 "$LOG" "$EVENTS") || return 1
   pipe_dir=$(mktemp -d /run/aik-install/output.XXXXXX) || return 1

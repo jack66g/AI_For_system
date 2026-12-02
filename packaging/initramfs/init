@@ -36,6 +36,14 @@ hold() {
   while :; do sleep 3600; done
 }
 
+poweroff_install() {
+  sync
+  # Let the final serial output drain before entering the firmware shutdown path.
+  sleep 3
+  poweroff -f
+  hold
+}
+
 reboot_prompt() {
   printf 'Press ENTER to reboot... '
   if IFS= read -r ignored; then reboot -f; else poweroff -f; fi
@@ -65,7 +73,7 @@ fail_auto() {
   if [ "$auto_error_action" = shell ]; then
     /bin/sh
   else
-    poweroff -f
+    poweroff_install
   fi
   hold
 }
@@ -104,7 +112,7 @@ case "$install_mode" in
         /bin/aik-install-exec.sh --plan "$runtime_plan"
         status=$?
         if [ "$status" -eq 0 ]; then
-          if [ "$autoreboot" = 1 ]; then poweroff -f; hold; fi
+          if [ "$autoreboot" = 1 ]; then poweroff_install; fi
           reboot_prompt
         fi
         recover_interactive "$status"
@@ -129,7 +137,7 @@ case "$install_mode" in
     /bin/aik-install-exec.sh --plan "$runtime_plan"
     status=$?
     [ "$status" -eq 0 ] || fail_auto "$status"
-    if [ "$autoreboot" = 1 ]; then poweroff -f; fi
+    if [ "$autoreboot" = 1 ]; then poweroff_install; fi
     printf 'Unattended installation finished. Reboot to start the installed system.\n'
     hold
     ;;
