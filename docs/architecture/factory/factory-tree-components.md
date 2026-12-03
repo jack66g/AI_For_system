@@ -215,14 +215,13 @@ dpkg 状态库里有 154 个包，154 份 `.list`，154 份 `.md5sums`（4,891 �
 架构为 `all` 和 `amd64`。独立解析同一棵树的 `var/lib/dpkg/status`，逐项结果一致。
 
 ```sh
+: "${factory_seed:?set factory_seed to the path of the factory tree}"
 export LC_ALL=C
 {
-    printf 'package	architecture	version
-'
-    dpkg-query --admindir="$factory_seed/var/lib/dpkg"         --showformat='${db:Status-Status}	${Package}	${Architecture}	${Version}
-' -W |
-        awk -F '	' '$1 == "installed" && NF == 4 {printf "%s	%s	%s
-",$2,$3,$4}' |
+    printf 'package\tarchitecture\tversion\n'
+    dpkg-query --admindir="$factory_seed/var/lib/dpkg" \
+        --showformat='${db:Status-Status}\t${Package}\t${Architecture}\t${Version}\n' -W |
+        awk -F '\t' '$1 == "installed" && NF == 4 {printf "%s\t%s\t%s\n", $2, $3, $4}' |
         sort
 } > distro-base.lock.tsv
 ```
