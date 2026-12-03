@@ -402,6 +402,42 @@ sudo python3 build/distro_base.py rebuild "$cache_dir" "$factory_base_dir" --fac
 本轮验收范围是发行版基座及上述 profile 差异。完整出厂覆盖层、维护脚本生成物和双版
 制品仍按各自的对账与启动验收核定。
 
+#### 出厂一方件与共享运行时回放
+
+从独立检出执行 `make world`，准备一方件清单中的构建产物。`stage_manifest.py`
+把有刷新配方的 30 项装入已建好的离线基座，并按现有清单做 strip、权限及所有权处理。
+`--repo` 可以指向准备好产物的检出。对账采用入库 ELF 锚时，三项入库锚的路径应保留
+所选提交的字节。配方复用已一致的文件，预检发现缺源或目标冲突时退出。
+
+```sh
+sudo python3 packaging/factory/stage_manifest.py --root "$factory_base_dir" --repo "$build_repo"
+python3 packaging/factory/stage_manifest.py --root "$factory_base_dir" --repo "$build_repo" --check
+```
+
+控制台和桌面共享的 Python 3.10 有独立的[签名包档锁](build/factory-python.artifacts.tsv)。
+`fetch` 首次填充仓外缓存，`verify` 离线核对。`stage` 从包载荷取解释器和标准库，使用
+同一解释器生成锁中记录的字节码。配方保留源码时间戳，并核对 SHA-256、链接文本和目标冲突。
+
+```sh
+python3 packaging/factory/stage_runtime.py python fetch "$python_cache"
+python3 packaging/factory/stage_runtime.py python verify "$python_cache"
+sudo python3 packaging/factory/stage_runtime.py python stage "$python_cache" "$factory_base_dir"
+python3 packaging/factory/stage_runtime.py python stage "$python_cache" "$factory_base_dir" --check
+```
+
+底层 `fbterm` 和四个依赖库使用[另一份锁定清单](build/factory-fbterm.artifacts.tsv)。
+装配和检查也按各自缓存执行。
+
+```sh
+python3 packaging/factory/stage_runtime.py fbterm fetch "$fbterm_cache"
+sudo python3 packaging/factory/stage_runtime.py fbterm stage "$fbterm_cache" "$factory_base_dir"
+python3 packaging/factory/stage_runtime.py fbterm stage "$fbterm_cache" "$factory_base_dir" --check
+```
+
+两个运行时 profile 都只布置锁内文件，保留 154 项 dpkg 基座状态。加上仓内 aik-ime 库和
+`ld.so.conf.d/aik-ime.conf` 后，用 `sudo chroot "$factory_base_dir" ldconfig` 生成共享库缓存。
+项目服务的运行仍需相应的完整覆盖层。
+
 #### 出厂服务启用链接回放
 
 从重建基座准备一次性出厂根树时，先安装对应的七个项目 unit 文件和它们需要的运行件，

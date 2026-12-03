@@ -362,7 +362,7 @@
    "links": {},
    "name": "fbterm",
    "notes": "aik-console 的中文显示依赖它。出厂树内无 dpkg 登记；构建机上没有这个包，无从做包记录的交叉核对。",
-   "recipe": "只有一行注释：w6i-tools/build-iso.sh:47-49（dpkg-deb -x 进树，deb 原件另存，树内没有）",
+   "recipe": "packaging/factory/stage_runtime.py fbterm 按 build/factory-fbterm.artifacts.tsv 校验 Ubuntu 签名索引来源的包档并回放锁内节点。",
    "sha256": {
     "/usr/bin/fbterm": "37d35561e04a5a058dc723c28e64949ca9ddade6e0287bc685e7640cf8e037f5",
     "/usr/share/doc/fbterm/README": "393ae71609ffbbf5f0c0321fefb9add0469a995d7f515070ea48589a88ec15c2",
@@ -371,7 +371,7 @@
     "/usr/share/doc/fbterm/copyright": "e50391f1dcc732756b63fcee0480d3ea4eb2040224a852ad509f1347ac3fca1c",
     "/usr/share/terminfo/f/fbterm": "bbb1e72996d3941586be18eb4e83d1bcca511bec44172f9b6d1b1443d7bc6a5c"
    },
-   "status": "unmanaged",
+   "status": "copied-by-recipe",
    "upstream": "https://salsa.debian.org/debian/fbterm",
    "version": "1.7 (1.7-5)",
    "version_evidence": "二进制内的串 FbTerm version 1.7；/usr/share/doc/fbterm/changelog.Debian.gz 的首条"
@@ -423,13 +423,13 @@
    },
    "name": "libfontconfig1",
    "notes": "出厂树内无 dpkg 登记。",
-   "recipe": "只有一行注释：w6i-tools/build-iso.sh:47-49",
+   "recipe": "packaging/factory/stage_runtime.py fbterm 按 build/factory-fbterm.artifacts.tsv 校验 Ubuntu 签名索引来源的包档并回放锁内节点。",
    "sha256": {
     "/usr/lib/x86_64-linux-gnu/libfontconfig.so.1.12.0": "7d688909aab1c566b60832045fef012ea118ff7ee189df87608fbff999d3bd0d",
     "/usr/share/doc/libfontconfig1/changelog.Debian.gz": "09830c7773d60e7e8ee40092918bad601f6f9486d29b9d1ea831c9826b2d337c",
     "/usr/share/doc/libfontconfig1/copyright": "b215a61cdd3e62b5b17cc28b1852c78acb3dd38be0fb30706f7efc050dba91db"
    },
-   "status": "unmanaged",
+   "status": "copied-by-recipe",
    "upstream": "https://www.fontconfig.org/",
    "version": "2.13.1 (2.13.1-4.2ubuntu5)",
    "version_evidence": "/usr/share/doc/libfontconfig1/changelog.Debian.gz 的首条；库本体与构建机同名包记录的 md5 一致（一次性核对，记录在证据目录）"
@@ -450,14 +450,14 @@
    },
    "name": "libfreetype6",
    "notes": "出厂树内无 dpkg 登记。比构建机上的同名包旧一个安全修订；树里没有任何机制能发现这种落后，这份锁定至少能钉住它。",
-   "recipe": "只有一行注释：w6i-tools/build-iso.sh:47-49",
+   "recipe": "packaging/factory/stage_runtime.py fbterm 按 build/factory-fbterm.artifacts.tsv 校验 Ubuntu 签名索引来源的包档并回放锁内节点。",
    "sha256": {
     "/usr/lib/x86_64-linux-gnu/libfreetype.so.6.18.1": "ef8908dd08eb7072dd1da355277b069048a86512122592d56b5051796ba62ee2",
     "/usr/share/doc/libfreetype6/README": "16db8865d80d06dbad77e57113d7b9774ba9da72a904211dca4ca6352629a6d3",
     "/usr/share/doc/libfreetype6/changelog.Debian.gz": "a5d3bd0075acd863715ed9c2fa88c28b089d25727ec7bac4ee4073bbf06a142b",
     "/usr/share/doc/libfreetype6/copyright": "992b869abf2c114288dafb51c37f19c0afc3455477b9d589371d45ad214a8b07"
    },
-   "status": "unmanaged",
+   "status": "copied-by-recipe",
    "upstream": "https://freetype.org/",
    "version": "2.11.1 (2.11.1+dfsg-1ubuntu0.3)",
    "version_evidence": "/usr/share/doc/libfreetype6/changelog.Debian.gz 的首条；库本体与构建机当前版本（…ubuntu0.4）的包记录不一致，只有文档一致（一次性核对，记录在证据目录）"
@@ -479,7 +479,7 @@
    },
    "name": "libpng16-16",
    "notes": "出厂树内无 dpkg 登记。比构建机上的同名包旧一个安全修订。",
-   "recipe": "只有一行注释：w6i-tools/build-iso.sh:47-49",
+   "recipe": "packaging/factory/stage_runtime.py fbterm 按 build/factory-fbterm.artifacts.tsv 校验 Ubuntu 签名索引来源的包档并回放锁内节点。",
    "sha256": {
     "/usr/lib/x86_64-linux-gnu/libpng16.so.16.37.0": "ca1306d319d9e6a904fe4b0fa21e41952db2b2f2f5384f70a1301fa713300f5b",
     "/usr/share/doc-base/libpng16-16.libpng16": "4df0644bbc0e206506fa8804d84c149a6d6773573182826d0282b8498f98bda3",
@@ -490,7 +490,7 @@
     "/usr/share/doc/libpng16-16/copyright": "b2d88c45221e2016a5a0bb98406b45faf911f1aff87242eec12af05abae1de0a",
     "/usr/share/doc/libpng16-16/libpng-manual.txt.gz": "1365cfe211a4302830e6ac05402cc942db836c361d9946c1b36995a9f542a2b3"
    },
-   "status": "unmanaged",
+   "status": "copied-by-recipe",
    "upstream": "http://libpng.sourceforge.net/",
    "version": "1.6.37 (1.6.37-3ubuntu0.6)",
    "version_evidence": "/usr/share/doc/libpng16-16/changelog.Debian.gz 的首条；库本体与构建机当前版本（…ubuntu0.7）的包记录不一致，只有文档一致（一次性核对，记录在证据目录）"
@@ -529,13 +529,13 @@
    "links": {},
    "name": "libx86-1",
    "notes": "出厂树内无 dpkg 登记；构建机上没有这个包，无从做包记录的交叉核对。",
-   "recipe": "只有一行注释：w6i-tools/build-iso.sh:47-49",
+   "recipe": "packaging/factory/stage_runtime.py fbterm 按 build/factory-fbterm.artifacts.tsv 校验 Ubuntu 签名索引来源的包档并回放锁内节点。",
    "sha256": {
     "/usr/lib/x86_64-linux-gnu/libx86.so.1": "edf350c9ab2d9f1c835e38266642b0ec5e1fca7cdc47725d983792b34b22a35f",
     "/usr/share/doc/libx86-1/changelog.Debian.gz": "05de64a7178c8f2351dc833b481df60b41716f133d95e6f466e67303ee45c774",
     "/usr/share/doc/libx86-1/copyright": "fe6af6aacc6a6b665f9f2ae0942727bfc87dd675bcd241d0224dfe38aa322c28"
    },
-   "status": "unmanaged",
+   "status": "copied-by-recipe",
    "upstream": "https://github.com/rdepske/libx86",
    "version": "1.1 (1.1+ds1-12)",
    "version_evidence": "/usr/share/doc/libx86-1/changelog.Debian.gz 的首条"
@@ -670,8 +670,8 @@
     "/usr/lib/python3.10/sitecustomize.py": "/etc/python3.10/sitecustomize.py"
    },
    "name": "python-runtime",
-   "notes": "只为 aikctl 而存在，是出厂运行时里唯一依赖 Python 的件（ENG-11 计划移除；移除时整条删除）。1,104 件里 526 件是字节码缓存。",
-   "recipe": "无。仓内只有性能台架往一次性 overlay 里注入的命令（AIKernel/test/perf/k9_perf.py:51-53），不是出厂配方",
+   "notes": "控制台和桌面共用，供 aikctl 与两个桌面组件工具运行。1,104 件里 526 件是从同版签名包源码重新生成的字节码。ENG-11 继续跟踪运行时去 Python。",
+   "recipe": "packaging/factory/stage_runtime.py python 按 build/factory-python.artifacts.tsv 验证三个签名索引来源的 Ubuntu 包档，回放锁内文件与链接。",
    "sha256": {
     "/usr/bin/python3.10": "a2f33a6e006989270f4340528eb61f8f97366e00a5d1b602ac8672ea44fc56ae",
     "/usr/lib/python3.10/LICENSE.txt": "3b2f81fe21d181c499c59a256c8e1968455d6689d269aa85373bfb6af41da3bf",
@@ -1778,7 +1778,7 @@
     "/usr/lib/python3.10/zoneinfo/_tzpath.py": "3896a3dfd0d7d6e1812d071952590e5365c9b41938a777f596a7ad0eef2d3704",
     "/usr/lib/python3.10/zoneinfo/_zoneinfo.py": "98e19a55b4fc33dc5cec78127908d67b5e09e39472d259c4272b98e82fede24d"
    },
-   "status": "unmanaged",
+   "status": "copied-by-recipe",
    "upstream": "https://www.python.org/",
    "version": "3.10.12 (3.10.12-1~22.04.18)",
    "version_evidence": "二进制内的串 3.10.12 与 [GCC 11.4.0]；578 个非字节码文件与构建机这三个包记录的 md5 全部一致（一次性核对，记录在证据目录）"

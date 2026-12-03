@@ -64,7 +64,7 @@ python3 build/third_party_lock.py --selftest
 |---|---|---:|---:|---:|---|---|
 | ollama | copied-by-recipe | 36 | 11 | 59,878,690 | **未知** | 取不到（§4） |
 | ICU（aik-ime 运行库） | tracked-in-repo | 3 | 3 | 34,867,608 | 70.1（包 70.1-2） | 文件名；与构建机同名包记录的 md5 一致 |
-| Python 运行时 | unmanaged | 1,104 | 3 | 26,207,278 | 3.10.12（包 3.10.12-1~22.04.18） | 二进制内的串；578 个非字节码文件与构建机包记录的 md5 全部一致 |
+| Python 运行时 | copied-by-recipe | 1,104 | 3 | 26,207,278 | 3.10.12（包 3.10.12-1~22.04.18） | 二进制内的串；578 个非字节码文件与构建机包记录的 md5 全部一致 |
 | rime 数据 | tracked-in-repo | 18 | 0 | 20,165,260 | **未知** | 只有 `SOURCE-NOTES.txt` 记了组装日期 |
 | Noto Sans Mono CJK SC | unmanaged | 1 | 0 | 16,393,784 | 2.004 | 字体名表 |
 | qemu-user-static | copied-by-recipe | 2 | 0 | 10,020,416 | 6.2.0（包 1:6.2+dfsg-2ubuntu6.31） | 二进制内的串；与构建机包记录一致 |
@@ -73,13 +73,13 @@ python3 build/third_party_lock.py --selftest
 | busybox | tracked-in-repo | 1 | 109 | 2,193,272 | 1.30.1（包 busybox-static 1:1.30.1-7ubuntu3.1） | 二进制内的串；与构建机包记录一致 |
 | smartmontools | unmanaged | 2 | 0 | 1,073,738 | 7.2（2020-12-30 r5155） | 二进制内的串 |
 | boost regex（aik-ime 运行库） | tracked-in-repo | 1 | 0 | 989,872 | 1.74.0（包 1.74.0-14ubuntu3） | 同 ICU |
-| libfreetype6 | unmanaged | 4 | 1 | 844,497 | 2.11.1（包 …ubuntu0.3） | 树内 changelog |
-| libpng16-16 | unmanaged | 8 | 1 | 329,601 | 1.6.37（包 …ubuntu0.6） | 树内 changelog |
-| libfontconfig1 | unmanaged | 3 | 1 | 301,150 | 2.13.1（包 …ubuntu5） | 树内 changelog；库本体与构建机包记录一致 |
-| libx86-1 | unmanaged | 3 | 0 | 261,205 | 1.1（包 1.1+ds1-12） | 树内 changelog |
+| libfreetype6 | copied-by-recipe | 4 | 1 | 844,497 | 2.11.1（包 …ubuntu0.3） | 树内 changelog |
+| libpng16-16 | copied-by-recipe | 8 | 1 | 329,601 | 1.6.37（包 …ubuntu0.6） | 树内 changelog |
+| libfontconfig1 | copied-by-recipe | 3 | 1 | 301,150 | 2.13.1（包 …ubuntu5） | 树内 changelog；库本体与构建机包记录一致 |
+| libx86-1 | copied-by-recipe | 3 | 0 | 261,205 | 1.1（包 1.1+ds1-12） | 树内 changelog |
 | yaml-cpp（aik-ime 运行库） | tracked-in-repo | 1 | 1 | 248,728 | 0.7.0（包 …8build1） | 同 ICU |
 | opencc（aik-ime 运行库） | tracked-in-repo | 1 | 1 | 231,608 | 1.1.3（包 …ubuntu3.1） | 同 ICU |
-| fbterm | unmanaged | 6 | 0 | 131,677 | 1.7（包 1.7-5） | 二进制内的串与树内 changelog |
+| fbterm | copied-by-recipe | 6 | 0 | 131,677 | 1.7（包 1.7-5） | 二进制内的串与树内 changelog |
 | marisa-trie（aik-ime 运行库） | tracked-in-repo | 1 | 1 | 141,488 | 0.2.6（包 0.2.6-9build1） | 同 ICU |
 | snappy（aik-ime 运行库） | tracked-in-repo | 1 | 1 | 35,184 | 1.1.8（包 …build3） | 同 ICU |
 | **合计** | | **1,203** | **135** | **179,854,477** | | |
@@ -129,7 +129,12 @@ python3 build/third_party_lock.py --selftest
 | 只有一句通告 | busybox、smartmontools | 二进制里有许可通告，没有完整文本 |
 | 旧一个安全修订 | libfreetype6（0.3 对 0.4）、libpng16-16（0.6 对 0.7） | 相对构建机上的同名包。此前没有任何机制能发现这种落后，现在锁定至少能钉住它 |
 | 没有 dpkg 登记 | 20 个组件全部 | 它们不在任何包清单里，apt 与 dpkg 都看不见，升级与漏洞扫描都覆盖不到 |
-| 建立步骤不在仓内 | busybox 的 106 个 applet 链接、ollama 的库目录、Noto 字体、Python 运行时、smartmontools、fbterm 一族 | 没有配方，重装一棵树时这些不会自己出现 |
+| 建立步骤不在仓内 | busybox 的 106 个 applet 链接、ollama 的库目录、Noto 字体、smartmontools | 没有配方，重装一棵树时这些不会自己出现 |
+
+Python 运行时已补 [离线回放配方](../BUILD.md#出厂一方件与共享运行时回放)。2026-12-04 实测
+三个 Jammy 包档的 578 个非缓存文件和重新生成的 526 个字节码均与锁一致，3 条链接也一致。
+正式 v5 双版安装树同样逐项通过对账。底层 fbterm 和四个依赖库从五份经签名索引验证的精确包档回放，
+与锁内 24 个文件和 3 条链接一致。两个运行时都使用同一个[离线入口](../BUILD.md#出厂一方件与共享运行时回放)。
 
 任务书 ENG-07 一行写的「26 个入库 ELF」与现状不符：树宪章与门禁白名单都是 14 个，本棒实测被跟踪的 ELF 也是 14 个
 （3 个一方件的同源锚，加 `factory/` 下 11 个）。【推断】26 是 ENG-01 清出 12 个测试 ELF 之前的数。

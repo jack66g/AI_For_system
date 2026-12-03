@@ -71,15 +71,11 @@ def ubuntu_url(url):
     return parsed
 
 
-def read_archives():
-    locked = [package_identity(row) for row in read_table(BUILD / "distro-base.lock.tsv", KEY_FIELDS)]
-    if not locked or len({key[0] for key in locked}) != len(locked):
-        raise ValueError("package lock is empty or contains duplicate package names")
-
+def read_artifact_table(path):
     archives = {}
     filenames = set()
     indexes = {}
-    for row in read_table(BUILD / "distro-base.artifacts.tsv", ARTIFACT_FIELDS):
+    for row in read_table(path, ARTIFACT_FIELDS):
         identity = package_identity(row)
         parsed = ubuntu_url(row["url"])
         ubuntu_url(row["index_url"])
@@ -98,7 +94,14 @@ def read_archives():
         archives[identity] = Archive(identity, filename, int(row["size"]),
                                      row["sha256"], row["url"])
         filenames.add(filename)
+    return archives
 
+
+def read_archives():
+    locked = [package_identity(row) for row in read_table(BUILD / "distro-base.lock.tsv", KEY_FIELDS)]
+    if not locked or len({key[0] for key in locked}) != len(locked):
+        raise ValueError("package lock is empty or contains duplicate package names")
+    archives = read_artifact_table(BUILD / "distro-base.artifacts.tsv")
     if set(locked) != archives.keys():
         missing = set(locked) - archives.keys()
         extra = archives.keys() - set(locked)
