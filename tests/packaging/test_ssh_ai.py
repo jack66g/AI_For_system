@@ -36,6 +36,7 @@ print(json.dumps({{
     "home": os.environ.get("HOME"),
     "flags": [os.environ.get(flag) for flag in {FLAGS!r}],
     "gate": [os.environ.get("AIK_CONSOLE_AUTHED"), os.environ.get("AIK_CONSOLE_GATE_ONLY")],
+    "already_logged_in": os.environ.get("AIK_CONSOLE_GATE_SKIP"),
     "args": sys.argv[1:],
 }}))
 sys.exit(42)
@@ -50,6 +51,7 @@ sys.exit(42)
                         HOME=str(self.scratch), TEST_LOG=str(self.log),
                         USER="spoofed-environment-user", LOGNAME="spoofed-logname",
                         AIK_CONSOLE_AUTHED="1", AIK_CONSOLE_GATE_ONLY="1",
+                        AIK_CONSOLE_GATE_SKIP="0",
                         **{flag: "0" for flag in FLAGS})
 
     def install_script(self, name, source):
@@ -58,14 +60,15 @@ sys.exit(42)
         path.chmod(0o755)
         return path
 
-    def run_ai(self, *args, with_pty):
+    def run_ai(self, *args, with_pty, ssh_tty=True):
         if not with_pty:
             return subprocess.run([self.wrapper, *args], stdin=subprocess.DEVNULL,
                                   capture_output=True, text=True, env=self.env, timeout=5)
         master, slave = pty.openpty()
         try:
+            env = {**self.env, "SSH_TTY": os.ttyname(slave) if ssh_tty else ""}
             return subprocess.run([self.wrapper, *args], stdin=slave,
-                                  capture_output=True, text=True, env=self.env, timeout=5)
+                                  capture_output=True, text=True, env=env, timeout=5)
         finally:
             os.close(slave)
             os.close(master)
@@ -77,6 +80,12 @@ sys.exit(42)
         self.assertEqual(result.stdout, "")
         self.assertFalse(self.log.exists())
 
+    def test_local_pty_cannot_be_logged_as_ssh(self):
+        result = self.run_ai(with_pty=True, ssh_tty=False)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("SSH interactive terminal required", result.stderr)
+        self.assertFalse(self.log.exists())
+
     def test_pty_preserves_identity_home_args_and_exec_status(self):
         args = ("--", "two words", "", "$literal")
         result = self.run_ai(*args, with_pty=True)
@@ -85,6 +94,7 @@ sys.exit(42)
         self.assertEqual(json.loads(result.stdout), {
             "uid": os.getuid(), "home": str(self.scratch), "args": list(args),
             "flags": ["1", "1", "1"], "gate": [None, None],
+            "already_logged_in": "1",
         })
         user = subprocess.check_output(["id", "-un"], text=True).strip()
         uid = subprocess.check_output(["id", "-u"], text=True).strip()

@@ -3,6 +3,10 @@
 # SSH sessions already run as the account authenticated by sshd.
 
 [ -t 0 ] || { printf '%s\n' 'ai: interactive terminal required (ssh -t)' >&2; exit 2; }
+if [ -z "${SSH_TTY:-}" ] || [ "$SSH_TTY" != "$(tty)" ]; then
+    printf '%s\n' 'ai: SSH interactive terminal required (ssh -t)' >&2
+    exit 2
+fi
 
 if ! user=$(id -un) || ! uid=$(id -u); then
     printf '%s\n' 'ai: could not determine the session identity' >&2
@@ -12,5 +16,7 @@ logger -t aik-console "session-start channel=ssh user=$user uid=$uid" ||
     printf '%s\n' 'ai: could not record session start in the journal' >&2
 
 unset AIK_CONSOLE_AUTHED AIK_CONSOLE_GATE_ONLY
+# sshd has already started this shell as the authenticated system account.
+export AIK_CONSOLE_GATE_SKIP=1
 export OCC_NETCFG_TOOLS=1 OCC_READ_TOOLS=1 OCC_RECALL_TOOL=1
 exec /usr/local/bin/occ "$@"

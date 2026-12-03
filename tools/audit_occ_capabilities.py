@@ -1374,6 +1374,8 @@ def source_facts(repo):
     F("F17", "出厂 ai 是有 PTY 门和 SSH 会话审计的 OCC 包装脚本，沿用 SSH 身份",
       ssh_ai.startswith("#!/bin/sh\n")
       and "[ -t 0 ]" in ssh_ai
+      and '"$SSH_TTY" != "$(tty)"' in ssh_ai
+      and "export AIK_CONSOLE_GATE_SKIP=1" in ssh_ai
       and 'logger -t aik-console "session-start channel=ssh user=$user uid=$uid"' in ssh_ai
       and 'exec /usr/local/bin/occ "$@"' in ssh_ai
       and all(flag + "=1" in ssh_ai for flag in
