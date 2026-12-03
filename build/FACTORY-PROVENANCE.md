@@ -236,3 +236,14 @@ ELF 装载节对账，排除 build-id 后一致。它的安装仍待纳入覆盖
 2026-12-04 已将布置步骤接入 [stage_manifest.py](../packaging/factory/stage_manifest.py)。
 该入口从干净基座创建缺失父目录，装入现行 30 项并支持重复执行和零写入检查。
 共享 Python 和底层 fbterm 已另有配方。API 安装与项目服务运行继续对账。
+
+## 9. ENG-05 API 离线装配与启动实证（2026-12-04）
+
+`make -C user/services/api -j1 all` 的产物可通过 `stage_manifest.py --with-api` 映射到出厂路径。
+离线清单开启此项后为 31 件，默认清单仍为 30 件。刷新清单保留 API 的现行 `installer=none`。
+本轮干净工树构建的 API 与权威树在装载节口径一致，差异限于 build-id 和调试段。
+
+无网卡 QEMU 使用 6.18.66 内核，实际启动仓内 API systemd 单元并确认它拥有回环监听。
+合成台架凭据下验证 `/health` 的 401、403、200 和 `/tools` 返回的 237 项，`/act` 默认为
+403 `write_disabled`。第二轮加入真实记忆单元、仓内种子及一次性存储配置，记忆健康接口
+显示已导入 248 条种子，API 同时报告记忆服务 active。两轮均未配置 Ollama。

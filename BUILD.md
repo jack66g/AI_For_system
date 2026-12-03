@@ -438,6 +438,21 @@ python3 packaging/factory/stage_runtime.py fbterm stage "$fbterm_cache" "$factor
 `ld.so.conf.d/aik-ime.conf` 后，用 `sudo chroot "$factory_base_dir" ldconfig` 生成共享库缓存。
 项目服务的运行仍需相应的完整覆盖层。
 
+#### API 离线装配
+
+在已准备一方件构建产物的检出里单独构建 API，随后显式加 `--with-api`。装入目标树的文件
+是 `/usr/local/sbin/aikernel-api`，源文件是 `user/services/api/aikerneld-api`。
+
+```sh
+make -C "$build_repo/user/services/api" -j1 all
+sudo python3 packaging/factory/stage_manifest.py --root "$factory_base_dir" --repo "$build_repo" --with-api
+python3 packaging/factory/stage_manifest.py --root "$factory_base_dir" --repo "$build_repo" --with-api --check
+```
+
+API 与现有一方件一同预检，源缺失或目标冲突时报告错误。默认离线装配仍核对 30 项，现役
+刷新和 ISO 入口继续按原发布配方执行。启动还需安装仓内 API 单元和 `tools.json`，并按下节
+安排启用链接。生产模型、记忆存储配置及 API 凭据在其各自部署环节提供。
+
 #### 出厂服务启用链接回放
 
 从重建基座准备一次性出厂根树时，先安装对应的七个项目 unit 文件和它们需要的运行件，

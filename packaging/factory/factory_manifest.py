@@ -247,8 +247,8 @@ ENTRIES = [
          rebuild_src="user/services/api/aikerneld-api",
          note="build product is aikerneld-api. B5-3 (12-01) rebuilt it "
               "from current source (K3 agent=4 + /act write gate) and "
-              "installed it into the factory seed by hand; still no "
-              "automated install step, so packaging/iso/build.sh asserts "
+              "installed it into the factory seed by hand; refresh still "
+              "has no install step, so packaging/iso/build.sh asserts "
               "the tar binary carries AIK_API_ALLOW_WRITE. The shipped "
               "kernel carries K3 (/proc/ai/agents), so agent=4 is safe"),
     dict(path="/usr/local/sbin/aikd.rebuild-check", kind="skip",
