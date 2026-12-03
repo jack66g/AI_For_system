@@ -1,0 +1,308 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0
+"""Fetch, verify and rebuild the locked Ubuntu Jammy distribution base."""
+
+import argparse
+import csv
+from dataclasses import dataclass
+import gzip
+import hashlib
+from http.client import HTTPException
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+from urllib.parse import unquote, urlsplit
+from urllib.request import HTTPRedirectHandler, build_opener
+
+
+BUILD = Path(__file__).resolve().parent
+KEY_FIELDS = ("package", "architecture", "version")
+ARTIFACT_FIELDS = KEY_FIELDS + ("size", "sha256", "url", "index_url", "index_sha256")
+ARCHIVE_HOSTS = {"archive.ubuntu.com", "snapshot.ubuntu.com"}
+CHUNK_SIZE = 1024 * 1024
+
+
+@dataclass(frozen=True)
+class Archive:
+    identity: tuple[str, str, str]
+    filename: str
+    size: int
+    sha256: str
+    url: str
+
+
+def read_table(path, expected):
+    with path.open(encoding="ascii", newline="") as stream:
+        reader = csv.DictReader(stream, delimiter="\t", quoting=csv.QUOTE_NONE)
+        if reader.fieldnames != list(expected):
+            raise ValueError(f"{path.name}: unexpected columns")
+        rows = []
+        for row in reader:
+            if None in row or any(not value for value in row.values()):
+                raise ValueError(f"{path.name}:{reader.line_num}: incomplete row")
+            rows.append(row)
+        return rows
+
+
+def package_identity(row):
+    package, architecture, version = (row[name] for name in KEY_FIELDS)
+    if not re.fullmatch(r"[a-z0-9][a-z0-9.+-]+", package):
+        raise ValueError(f"invalid Debian package name: {package!r}")
+    if architecture not in ("all", "amd64"):
+        raise ValueError(f"{package}: unsupported architecture {architecture!r}")
+    if not re.fullmatch(r"(?:[0-9]+:)?[0-9][0-9A-Za-z.+~:-]*", version):
+        raise ValueError(f"{package}: invalid Debian version {version!r}")
+    return package, architecture, version
+
+
+def ubuntu_url(url):
+    parsed = urlsplit(url)
+    if (not url.isascii() or any(ord(ch) <= 32 or ch == "\x7f" for ch in url)
+            or parsed.scheme != "https" or parsed.hostname not in ARCHIVE_HOSTS
+            or parsed.username is not None or parsed.password is not None
+            or parsed.port not in (None, 443) or not parsed.path.startswith("/")
+            or parsed.query or parsed.fragment):
+        raise ValueError("archive and index URLs must use the official HTTPS Ubuntu archive or snapshot")
+    return parsed
+
+
+def read_archives():
+    locked = [package_identity(row) for row in read_table(BUILD / "distro-base.lock.tsv", KEY_FIELDS)]
+    if not locked or len({key[0] for key in locked}) != len(locked):
+        raise ValueError("package lock is empty or contains duplicate package names")
+
+    archives = {}
+    filenames = set()
+    indexes = {}
+    for row in read_table(BUILD / "distro-base.artifacts.tsv", ARTIFACT_FIELDS):
+        identity = package_identity(row)
+        parsed = ubuntu_url(row["url"])
+        ubuntu_url(row["index_url"])
+        filename = unquote(parsed.path.rsplit("/", 1)[-1])
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.+~_:-]*\.deb", filename):
+            raise ValueError(f"{identity[0]}: invalid .deb filename")
+        if identity in archives or filename in filenames:
+            raise ValueError(f"{identity[0]}: duplicate artifact or cache filename")
+        if not re.fullmatch(r"[1-9][0-9]*", row["size"]):
+            raise ValueError(f"{filename}: invalid archive size")
+        if any(not re.fullmatch(r"[0-9a-f]{64}", row[field])
+               for field in ("sha256", "index_sha256")):
+            raise ValueError(f"{filename}: invalid SHA256")
+        if indexes.setdefault(row["index_url"], row["index_sha256"]) != row["index_sha256"]:
+            raise ValueError(f"{filename}: conflicting hashes for the same signed index")
+        archives[identity] = Archive(identity, filename, int(row["size"]),
+                                     row["sha256"], row["url"])
+        filenames.add(filename)
+
+    if set(locked) != archives.keys():
+        missing = set(locked) - archives.keys()
+        extra = archives.keys() - set(locked)
+        raise ValueError(f"locks differ: missing artifacts={sorted(missing)}, extra artifacts={sorted(extra)}")
+    return [archives[identity] for identity in locked]
+
+
+def open_archive(path, expected_size):
+    # Reject links and nonregular files before reading bytes from a shared cache.
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    stream = os.fdopen(fd, "rb")
+    metadata = os.fstat(stream.fileno())
+    if not stat.S_ISREG(metadata.st_mode) or metadata.st_size != expected_size:
+        stream.close()
+        raise ValueError(f"{path}: expected a regular archive of {expected_size} bytes")
+    return stream
+
+
+def verify_archive(path, archive):
+    with open_archive(path, archive.size) as stream:
+        digest = hashlib.sha256()
+        for block in iter(lambda: stream.read(CHUNK_SIZE), b""):
+            digest.update(block)
+        if digest.hexdigest() != archive.sha256:
+            raise ValueError(f"{path}: SHA256 mismatch")
+        stream.seek(0)
+        control = subprocess.check_output(
+            ["dpkg-deb", "-f", "-", "Package", "Architecture", "Version"],
+            stdin=stream, text=True,
+        )
+    fields = dict(line.split(": ", 1) for line in control.splitlines())
+    actual = tuple(fields.get(name) for name in ("Package", "Architecture", "Version"))
+    if actual != archive.identity:
+        raise ValueError(f"{path}: expected package identity {archive.identity}, got {actual}")
+
+
+class UbuntuRedirects(HTTPRedirectHandler):
+    def redirect_request(self, request, response, code, message, headers, new_url):
+        ubuntu_url(new_url)
+        return super().redirect_request(request, response, code, message, headers, new_url)
+
+
+def fetch(cache, archives):
+    cache.mkdir(parents=True, exist_ok=True)
+    opener = build_opener(UbuntuRedirects())
+    downloaded = 0
+    for archive in archives:
+        path = cache / archive.filename
+        if path.exists() or path.is_symlink():
+            verify_archive(path, archive)
+            continue
+        with tempfile.NamedTemporaryFile(dir=cache, prefix=".download-", delete=False) as file:
+            temporary = Path(file.name)
+            try:
+                remaining = archive.size
+                with opener.open(archive.url, timeout=60) as response:
+                    for block in iter(lambda: response.read(CHUNK_SIZE), b""):
+                        remaining -= len(block)
+                        if remaining < 0:
+                            raise ValueError(f"{archive.filename}: download exceeds locked size")
+                        file.write(block)
+                file.flush()
+                os.fsync(file.fileno())
+                file.close()
+                verify_archive(temporary, archive)
+                try:
+                    os.link(temporary, path)
+                    downloaded += 1
+                except FileExistsError:
+                    # A parallel fetch published this name. Check the winner without replacing it.
+                    verify_archive(path, archive)
+            finally:
+                temporary.unlink()
+    print(f"Verified {len(archives)} archives ({downloaded} downloaded)")
+
+
+def verify(cache, archives):
+    for archive in archives:
+        verify_archive(cache / archive.filename, archive)
+    print(f"Verified {len(archives)} archives")
+
+
+def make_repository(repository, cache, archives):
+    pool = repository / "pool"
+    pool.mkdir()
+    for archive in archives:
+        staged = pool / archive.filename
+        with open_archive(cache / archive.filename, archive.size) as source, staged.open("wb") as dest:
+            shutil.copyfileobj(source, dest, CHUNK_SIZE)
+        # Check the copied bytes that will actually reach debootstrap.
+        verify_archive(staged, archive)
+
+    suite = repository / "dists/jammy"
+    binary = suite / "main/binary-amd64"
+    binary.mkdir(parents=True)
+    packages = subprocess.check_output(["apt-ftparchive", "packages", "pool"], cwd=repository)
+    (binary / "Packages").write_bytes(packages)
+    (binary / "Packages.gz").write_bytes(gzip.compress(packages, mtime=0))
+    release = subprocess.check_output([
+        "apt-ftparchive",
+        "-o", "APT::FTPArchive::Release::Suite=jammy",
+        "-o", "APT::FTPArchive::Release::Codename=jammy",
+        "-o", "APT::FTPArchive::Release::Architectures=amd64",
+        "-o", "APT::FTPArchive::Release::Components=main",
+        "release", "dists/jammy",
+    ], cwd=repository)
+    (suite / "Release").write_bytes(release)
+
+
+def verify_installed(target, archives):
+    output = subprocess.check_output([
+        "dpkg-query", f"--admindir={target / 'var/lib/dpkg'}", "-W",
+        "-f=${Package}\t${Architecture}\t${Version}\t${Status}\n",
+    ], text=True)
+    actual = set()
+    for line in output.splitlines():
+        package, architecture, version, status = line.split("\t")
+        if status in ("install ok installed", "hold ok installed"):
+            actual.add((package, architecture, version))
+
+    expected = {archive.identity for archive in archives}
+    if expected != actual:
+        raise ValueError(f"installed set differs: missing={sorted(expected - actual)}, "
+                         f"extra={sorted(actual - expected)}")
+
+    audit = subprocess.run(["dpkg", f"--root={target}", "--audit"],
+                           text=True, capture_output=True, check=True)
+    if audit.stdout.strip() or audit.stderr.strip():
+        raise ValueError(f"dpkg audit reported issues:\n{audit.stdout}{audit.stderr}".rstrip())
+
+
+def remove_repository_source(target, repository):
+    sources = target / "etc/apt/sources.list"
+    if sources.is_symlink():
+        raise ValueError(f"{sources}: unexpected symlink to APT source list")
+    if not sources.is_file():
+        return
+    local_uris = {repository.as_uri(), f"file:{repository}"}
+    lines = sources.read_text(encoding="utf-8").splitlines(keepends=True)
+    retained = []
+    for line in lines:
+        fields = line.split()
+        if len(fields) < 2 or fields[0] != "deb" or fields[1] not in local_uris:
+            retained.append(line)
+    if retained != lines:
+        sources.write_text("".join(retained), encoding="utf-8")
+
+
+def rebuild(cache, target, archives):
+    if target.exists() or target.is_symlink():
+        raise ValueError(f"{target}: rebuild requires a new output directory")
+    target = target.parent.resolve(strict=True) / target.name
+    for name in ("apt-ftparchive", "unshare", "debootstrap", "dpkg-query", "dpkg"):
+        if shutil.which(name) is None:
+            raise ValueError(f"{name} is required to rebuild the distribution base")
+
+    with tempfile.TemporaryDirectory(prefix="aik-distro-repo-") as scratch:
+        repository = Path(scratch).resolve()
+        make_repository(repository, cache, archives)
+        include = ",".join(archive.identity[0] for archive in archives)
+        environment = dict(os.environ, LC_ALL="C", DEBIAN_FRONTEND="noninteractive", SYSTEMD_OFFLINE="1")
+        target.mkdir()
+        # All repository inputs have been checked against signed-index material pinned in the lock.
+        # Signature checking is disabled only for this private local repository, with networking off.
+        subprocess.run([
+            "unshare", "--mount", "--propagation", "private", "--net", "--pid", "--fork",
+            "--kill-child", "--mount-proc", "--",
+            "debootstrap", "--arch=amd64", "--variant=minbase", "--merged-usr",
+            f"--include={include}", "--no-check-gpg", "jammy", str(target), repository.as_uri(),
+        ], env=environment, check=True)
+        verify_installed(target, archives)
+        remove_repository_source(target, repository)
+    print(f"Rebuilt {target} with {len(archives)} exact packages; dpkg audit clean")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    fetch_parser = commands.add_parser("fetch", help="download missing and verify existing locked .deb archives")
+    verify_parser = commands.add_parser("verify", help="check all locked .deb archives without changing cache contents")
+    build_parser = commands.add_parser("rebuild", help="as root, build a new base tree from verified archives")
+    for command in (fetch_parser, verify_parser, build_parser):
+        command.add_argument("cache", type=Path)
+    build_parser.add_argument("target", type=Path)
+    args = parser.parse_args()
+
+    try:
+        if args.command == "rebuild" and os.geteuid() != 0:
+            raise ValueError("rebuild requires root")
+        archives = read_archives()
+        if args.command == "fetch":
+            fetch(args.cache, archives)
+        elif args.command == "verify":
+            verify(args.cache, archives)
+        else:
+            rebuild(args.cache, args.target, archives)
+    except subprocess.CalledProcessError as error:
+        print(f"distro_base: {error.cmd[0]} exited with status {error.returncode}", file=sys.stderr)
+        return 1
+    except (OSError, ValueError, HTTPException) as error:
+        print(f"distro_base: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

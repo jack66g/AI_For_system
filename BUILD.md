@@ -353,6 +353,33 @@ SSH 会话启动写入 journal，标记为 `session-start channel=ssh`。
 `packaging/initramfs/`，出厂清单在 `packaging/factory/`。历史打版世代已移入
 宿主档案，不在树内。
 
+### 发行版基座离线重建（ENG-05）
+
+使用 [包身份锁](build/distro-base.lock.tsv) 固定 Ubuntu 22.04 Jammy 的包名、
+架构和版本，并用 [包体锁](build/distro-base.artifacts.tsv) 固定 154 个精确包的
+来源、大小和 SHA-256。制锁时先验证 Ubuntu `InRelease` 签名，再用签名文件中
+的 SHA-256 校验 `Packages.xz`，最后按索引校验 `.deb` 的大小和 SHA-256，并
+读取包的控制字段核对身份。来源包括 `archive.ubuntu.com` 的 `jammy/main`
+和 `snapshot.ubuntu.com` 固定时点 `20260915T120000Z`、`20261103T160000Z`
+的 `jammy-updates`。
+
+从仓根执行以下命令。`cache_dir` 指向仓外包缓存，`base_dir` 指向尚未存在的
+仓外输出路径。`fetch` 需要联网，`verify` 可离线校验本地缓存。
+脚本使用 Python 3.10，下载依赖 `urllib`，包验证使用 `dpkg-deb`。重建另需
+`dpkg-query`、`dpkg`、`apt-ftparchive`、`debootstrap` 和 Linux `unshare`。
+
+```sh
+python3 build/distro_base.py fetch "$cache_dir"
+python3 build/distro_base.py verify "$cache_dir"
+sudo python3 build/distro_base.py rebuild "$cache_dir" "$base_dir"
+```
+
+`rebuild` 在隔离的挂载、网络和 PID 命名空间内，用缓存生成本地 `file:` 仓库，
+通过 `debootstrap` 从空树安装基座。L1 的离线回放安装了与身份锁逐项一致的 154 个包，
+`dpkg --audit` 无输出。包清单路径和 conffile 的对账结果见成分盘点。完整出厂树还需
+对账项目覆盖层、维护脚本产物和清理规则。双版打包与启动验收按相应制品记录。
+[出厂成分与重建缺口](docs/architecture/factory/factory-tree-components.md)
+
 ### 打版入口
 
 ```bash
