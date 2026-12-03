@@ -380,6 +380,28 @@ sudo python3 build/distro_base.py rebuild "$cache_dir" "$base_dir"
 对账项目覆盖层、维护脚本产物和清理规则。双版打包与启动验收按相应制品记录。
 [出厂成分与重建缺口](docs/architecture/factory/factory-tree-components.md)
 
+#### 可选出厂基座 profile
+
+默认 `rebuild` 仍生成纯发行版基座。需要重放现有出厂树中已确认的发行版差异时，
+在已验证的包缓存上使用 `--factory-profile`。仍由 root 执行，输出路径必须尚未存在。
+
+```sh
+sudo python3 build/distro_base.py rebuild "$cache_dir" "$factory_base_dir" --factory-profile
+```
+
+该 profile 从重建树移除 `usr/share/man`、`usr/share/apport`、`usr/share/gcc` 和
+`usr/share/gdb` 四棵目录。现有刷新与 ISO 打包的 C-P2c 门禁要求去掉 man 页。
+另三棵目录依据权威树整棵缺席的对账结果移除。随后应用仓内 `factory/etc/` 下的
+`nftables.conf`、`systemd/journald.conf` 和 `systemd/timesyncd.conf`，并沿用历史
+`RuntimeWatchdogSec=15s` 与 `RebootWatchdogSec=10min`。
+
+需要部署时指定解析器配置，可在上述命令末尾追加 `--resolver-conf "$resolver_conf"`。
+脚本只读外部文件 `[Resolve]` 段的 `DNS` 和 `FallbackDNS`。地址只用于重建输出树，
+仓库和脚本输出只登记配置机制。省略该参数保留发行版解析器默认值。
+
+本轮验收范围是发行版基座及上述 profile 差异。完整出厂覆盖层、维护脚本生成物和双版
+制品仍按各自的对账与启动验收核定。
+
 ### 打版入口
 
 ```bash

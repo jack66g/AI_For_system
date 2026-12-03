@@ -242,6 +242,17 @@ L1 在私有挂载、网络与 PID 命名空间中，从本地 `file:` 仓库通
 GDB 1 个。另核对 109 个 conffile，104 个一致、5 个有差异。该对账覆盖发行版
 包登记文件与 conffile，完整出厂树的差异归因见 §8 的待办。
 
+权威树复核确认 `usr/share/man`、`usr/share/apport`、`usr/share/gcc` 和
+`usr/share/gdb` 均整棵缺席。`--factory-profile` 将这四棵目录从重建输出树移除。
+`man` 有刷新和 ISO 打包的 C-P2c 双门，另外三棵按本次对账结果重放缺席状态。
+该 profile 应用仓内 `factory/etc/nftables.conf`、`factory/etc/systemd/journald.conf`
+和 `factory/etc/systemd/timesyncd.conf`，并按历史设置补上
+`RuntimeWatchdogSec=15s` 与 `RebootWatchdogSec=10min`。纯基座重建保持默认。
+
+可选 `--resolver-conf` 从外部文件 `[Resolve]` 段只读 `DNS` 和 `FallbackDNS`，
+地址只进入输出树。省略该参数则沿用发行版默认值。配置与操作见
+[BUILD.md](../../../BUILD.md#可选出厂基座-profile)。
+
 **(b) dpkg 数据库**（774 件 / 3,446,215 字节）。随 (a) 产生。
 
 **(c) 维护脚本生成的件**（68 件 / 11,946,028 字节 / 360 链接）。逐个生成者都在树内的维护脚本里找到了出处：
@@ -263,10 +274,19 @@ GDB 1 个。另核对 109 个 conffile，104 个一致、5 个有差异。该对
 | useradd-skel | 1 | 220 | 0 | `/home/aiuser/.bash_logout`：与 `/etc/skel` 同字节 |
 | update-shells | 1 | 0 | 0 | `/var/lib/shells.state`：`sbin/update-shells:8` |
 | update-alternatives | 0 | 0 | 62 | `/etc/alternatives/` 下的链接与指向它的链接 |
-| systemd-enabled、systemd-alias | 0 | 0 | 21 | `/etc/systemd/system/` 下发行版单元的启用与别名链接。其中 `systemd-resolved` 的启用链接指向一个未安装的单元 |
+| systemd-enabled、systemd-alias | 0 | 0 | 21 | `/etc/systemd/system/` 下发行版单元的启用与别名链接。2026-11-25 盘点曾将 `systemd-resolved` 的目标单元判作未安装，现时复核见表下 |
 | update-rc.d | 0 | 0 | 12 | `/etc/rc[0-6S].d/` |
 | fd-links、merged-usr-link、base-link、dpkg-config | 0 | 0 | 11 | `/dev/fd` 等、`/lib32`、`/libx32`、`/etc/localtime`、`/etc/mtab`、`/usr/local/man`、`/var/spool/mail`、`/etc/dpkg/` |
 
+- 2026-12-03 复核权威树，`usr/lib/systemd/systemd-resolved`、
+  `usr/lib/systemd/system/systemd-resolved.service` 和 `etc/systemd/system/multi-user.target.wants/`
+  下的同名服务链接均存在。dpkg 将程序与单元登记在 `systemd` 包下。此次只核对文件与
+  链接，服务运行状态未验证。
+- 2026-12-03 首轮只读抽查重建样本和权威树。两边均存在的 16 个普通文件中，hwdb、CA
+  bundle、PAM common、postinst 骨架等 15 个文件的 SHA-256 一致，`ld.so.cache` 有差异。
+  CA 链接 254/254 一致，alternatives 链接 44/44 一致。一轮重建中的 4 个
+  `multi-user.target.wants` 链接都与权威树一致，权威树另有 11 个链接。抽查范围未读取
+  构建机器生成的账户或凭据数据。
 - 配方：**没有逐件配方，也不需要**。它们是 `（已退役入宿主档案）:38`（debootstrap）与 `:54-56`（apt 安装）
   触发的维护脚本的副产物，从零建基座时会自动重新出现。
 - 账号库里混着项目加的账号：`aiuser`（uid 1000）、`ollama`（999，`（已退役入宿主档案）:325`）、
@@ -354,7 +374,7 @@ GDB 1 个。另核对 109 个 conffile，104 个一致、5 个有差异。该对
 | 路径 | 字节 | 证据 |
 |---|---:|---|
 | `/etc/profile.d/auto-fbterm.sh.superseded17` | 776 | 配方自己把它改名退役（`（已退役入宿主档案）:164-169`）；同目录下没有在用的 `auto-fbterm.sh` |
-| `/etc/resolv.conf` | 930 | 文件头写着由 systemd-resolved 管理，唯一的名字服务器是 `127.0.0.53`，而 dpkg 库里没有 systemd-resolved 这个包。它是某次 apt 操作时从构建宿主拷进来的（配方里的拷贝在 `（已退役入宿主档案）:46`，而配方自己的最终内容是 `:84` 的另一行）。带着一条构建环境的搜索域 |
+| `/etc/resolv.conf` | 930 | 2026-11-25 盘点记录。文件声明由 systemd-resolved 管理，名字服务器为 `127.0.0.53`，还带有构建环境的搜索域。曾按构建期从宿主拷入归类（历史配方 `:46`，预设最终内容见 `:84`）。现时服务文件与链接见 §5.2 |
 | `/home/aiuser/.aikernel/history` | 226 | 演示账号的命令历史，构建期试用所留。ENG-01 已按同一标准清掉 `root/.aikernel/history` |
 | `/var/lib/ollama/.ollama/id_ed25519` | 387 | ollama 首次启动生成的身份密钥，属主 `ollama`，0600。二进制里有同名的生成串。镜像里带着它，所有装机就共用同一把密钥。内容未读 |
 | `/var/lib/ollama/.ollama/id_ed25519.pub` | 81 | 同一把密钥的公钥半边 |
@@ -426,9 +446,10 @@ TSV 每行一个节点，列定义与标记含义见脚本头部注释。
 盘点给出的事实决定了「配方入树」三件事各自的工作量：
 
 - **发行版基座重建缺口**：原权威树的 APT 已完成缓存顶层有 0 个 `.deb`。现已按签名索引锁定
-  包来源与包体 SHA-256，并完成空树安装状态、包登记文件及 conffile 的核对。后续需归因
-  缺席文件和 conffile 差异，并核对项目覆盖层、debconf 答复与维护脚本生成物。
-  历史盘点中的 68 件维护脚本产物纳入重建后的对账范围，完整出厂树与双版制品另行验收。
+  包来源与包体 SHA-256，并完成纯版空树安装状态、包登记文件及 conffile 的核对。
+  `--factory-profile` 重放已确认的目录缺席和配置差异，其实物验收以本轮 profile 对账为准。
+  项目覆盖层、debconf 答复、维护脚本生成物仍需核对。历史盘点中的 68 件维护脚本产物
+  纳入重建后的对账范围，完整出厂树与双版制品另行验收。
 - **一方件构建产出**：清单内 28 件已机制化；清单外 132 件是缺口，其中 112 件以仓内 blob 为源，
   真正没有源的是 10 件（§5.4）。
 - **第三方件锁定清单**：14 个组件，见 `build/THIRD-PARTY-LOCKS.md`；DEC-03 的迁移方案也在那里（§6）。

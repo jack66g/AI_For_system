@@ -247,7 +247,145 @@ def remove_repository_source(target, repository):
         sources.write_text("".join(retained), encoding="utf-8")
 
 
-def rebuild(cache, target, archives):
+PROFILE_OVERLAYS = (
+    "etc/nftables.conf",
+    "etc/systemd/journald.conf",
+    "etc/systemd/timesyncd.conf",
+)
+RESOLVER_KEYS = ("DNS", "FallbackDNS")
+
+
+def read_resolver_conf(path):
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                raise ValueError("resolver configuration must be a regular file")
+            text = stream.read().decode("utf-8")
+    except (OSError, UnicodeError):
+        raise ValueError("cannot read resolver configuration") from None
+
+    settings = {}
+    in_resolve = continued = previous_selected = False
+    for raw in text.split("\n"):
+        line = raw.removesuffix("\r").strip(" \t")
+        if not line or line.startswith(("#", ";")):
+            continue
+        continues = line.endswith("\\")
+        if continued:
+            continued = continues
+            continue
+        continued = continues
+        if line.startswith("[") and line.endswith("]"):
+            in_resolve = line == "[Resolve]"
+            previous_selected = False
+            continue
+
+        key, separator, value = line.partition("=")
+        key = key.strip(" \t")
+        if previous_selected and not separator:
+            raise ValueError("resolver values must fit on one line")
+        previous_selected = in_resolve and key in RESOLVER_KEYS
+        if not previous_selected:
+            continue
+        if not separator or key in settings:
+            raise ValueError("resolver configuration has an invalid or duplicate selected key")
+        # Keep attached #server-name suffixes and discard separate inline comments.
+        value = re.split(r"(?:^|[ \t])[#;]", value.strip(" \t"), maxsplit=1)[0].rstrip(" \t")
+        if continues or value.endswith("\\") or not re.fullmatch(r"[\x20-\x7e\t]*", value):
+            raise ValueError("resolver values must contain only printable single-line text")
+        settings[key] = value.encode("ascii")
+
+    if not settings:
+        raise ValueError("resolver configuration must explicitly set DNS or FallbackDNS under [Resolve]")
+    return settings
+
+
+def render_resolver(stock, settings):
+    values = {key.encode("ascii"): value for key, value in settings.items()}
+    replaced = set()
+    lines = stock.splitlines(keepends=True)
+    in_resolve = False
+    for index, line in enumerate(lines):
+        content = line.strip()
+        if content.startswith(b"[") and content.endswith(b"]"):
+            in_resolve = content == b"[Resolve]"
+        if not in_resolve or not content.startswith(b"#"):
+            continue
+        key, separator, _ = content[1:].partition(b"=")
+        key = key.strip()
+        if not separator or key not in values:
+            continue
+        if key in replaced:
+            raise ValueError("stock resolver configuration has duplicate defaults")
+        replaced.add(key)
+        ending = line[len(line.rstrip(b"\r\n")):]
+        lines[index] = key + b"=" + values[key] + ending
+    if replaced != values.keys():
+        raise ValueError("stock resolver configuration is missing an expected default")
+    return b"".join(lines)
+
+
+def profile_path(root, relative, *, directory=False, optional=False):
+    parts = Path(relative).parts
+    path = root
+    for part in parts[:-1]:
+        path /= part
+        if not stat.S_ISDIR(path.lstat().st_mode):
+            raise ValueError(f"factory profile requires a real directory at {path.relative_to(root)}")
+    path /= parts[-1]
+    try:
+        metadata = path.lstat()
+    except FileNotFoundError:
+        if optional:
+            return path
+        raise
+    valid = (stat.S_ISDIR(metadata.st_mode) if directory
+             else stat.S_ISREG(metadata.st_mode) and metadata.st_nlink == 1)
+    if not valid:
+        raise ValueError(f"unsafe factory profile path: {relative}")
+    return path
+
+
+def apply_factory_profile(root, resolver):
+    if not stat.S_ISDIR(root.lstat().st_mode):
+        raise ValueError("factory profile requires a real output root directory")
+
+    # Preflight output paths and resolver defaults before changing the new tree.
+    prune = [profile_path(root, f"usr/share/{name}", directory=True, optional=True)
+             for name in ("man", "apport", "gcc", "gdb")]
+    overlays = [(BUILD.parent / "factory" / relative, profile_path(root, relative, optional=True))
+                for relative in PROFILE_OVERLAYS]
+    for src, _ in overlays:
+        if not stat.S_ISREG(src.lstat().st_mode):
+            raise ValueError("factory profile overlay must be a regular file")
+    system = profile_path(root, "etc/systemd/system.conf")
+    stock_system = system.read_bytes()
+    last_section = b""
+    for line in stock_system.splitlines():
+        line = line.strip()
+        if line.startswith(b"[") and line.endswith(b"]"):
+            last_section = line
+    if last_section != b"[Manager]" or not stock_system.endswith(b"\n"):
+        raise ValueError("stock system.conf must end with LF in the [Manager] section")
+    watchdog = (BUILD / "distro-base-watchdog.append.conf").read_bytes()
+    if resolver:
+        resolved = profile_path(root, "etc/systemd/resolved.conf")
+        resolved_content = render_resolver(resolved.read_bytes(), resolver)
+
+    # rmtree removes links inside these directories without walking their targets.
+    for path in prune:
+        if path.exists():
+            shutil.rmtree(path)
+    for src, dst in overlays:
+        shutil.copy2(src, dst)
+    with system.open("ab") as stream:
+        stream.write(watchdog)
+    if resolver:
+        resolved.write_bytes(resolved_content)
+
+
+def rebuild(cache, target, archives, *, factory_profile=False, resolver=None):
     if target.exists() or target.is_symlink():
         raise ValueError(f"{target}: rebuild requires a new output directory")
     target = target.parent.resolve(strict=True) / target.name
@@ -271,6 +409,8 @@ def rebuild(cache, target, archives):
         ], env=environment, check=True)
         verify_installed(target, archives)
         remove_repository_source(target, repository)
+        if factory_profile:
+            apply_factory_profile(target, resolver)
     print(f"Rebuilt {target} with {len(archives)} exact packages; dpkg audit clean")
 
 
@@ -283,8 +423,14 @@ def main():
     for command in (fetch_parser, verify_parser, build_parser):
         command.add_argument("cache", type=Path)
     build_parser.add_argument("target", type=Path)
+    build_parser.add_argument("--factory-profile", action="store_true",
+                              help="apply the factory pruning and base configuration")
+    build_parser.add_argument("--resolver-conf", type=Path,
+                              help="read site DNS/FallbackDNS overrides for the factory profile")
     args = parser.parse_args()
 
+    if args.command == "rebuild" and args.resolver_conf is not None and not args.factory_profile:
+        build_parser.error("--resolver-conf requires --factory-profile")
     try:
         if args.command == "rebuild" and os.geteuid() != 0:
             raise ValueError("rebuild requires root")
@@ -294,7 +440,9 @@ def main():
         elif args.command == "verify":
             verify(args.cache, archives)
         else:
-            rebuild(args.cache, args.target, archives)
+            resolver = read_resolver_conf(args.resolver_conf) if args.resolver_conf is not None else None
+            rebuild(args.cache, args.target, archives, factory_profile=args.factory_profile,
+                    resolver=resolver)
     except subprocess.CalledProcessError as error:
         print(f"distro_base: {error.cmd[0]} exited with status {error.returncode}", file=sys.stderr)
         return 1
