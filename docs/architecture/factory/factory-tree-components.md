@@ -214,6 +214,19 @@ dpkg 状态库里有 154 个包，154 份 `.list`，154 份 `.md5sums`（4,891 �
 筛选 `installed`，按 `package`、`architecture`、`version` 三列依次排序。TSV 含 154 项，
 架构为 `all` 和 `amd64`。独立解析同一棵树的 `var/lib/dpkg/status`，逐项结果一致。
 
+```sh
+export LC_ALL=C
+{
+    printf 'package	architecture	version
+'
+    dpkg-query --admindir="$factory_seed/var/lib/dpkg"         --showformat='${db:Status-Status}	${Package}	${Architecture}	${Version}
+' -W |
+        awk -F '	' '$1 == "installed" && NF == 4 {printf "%s	%s	%s
+",$2,$3,$4}' |
+        sort
+} > distro-base.lock.tsv
+```
+
 **(b) dpkg 数据库**（774 件 / 3,446,215 字节）。随 (a) 产生。
 
 **(c) 维护脚本生成的件**（68 件 / 11,946,028 字节 / 360 链接）。逐个生成者都在树内的维护脚本里找到了出处：
