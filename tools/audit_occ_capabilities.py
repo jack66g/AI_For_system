@@ -1370,8 +1370,14 @@ def source_facts(repo):
     F("F16", "出厂 API 以 `occ -p` 调起 occ，且不带 --allow-w2",
       'argv[1] = (char *)"-p";' in api and "--allow-w2" not in api
       and "ExecStart=/usr/local/sbin/aikernel-api" in unit)
-    F("F17", "出厂树入口目录无 /usr/local/bin/ai（aikernel-shell 已退出出厂入口）",
-      not os.path.exists(os.path.join(repo, "factory/usr/local/bin/ai")))
+    ssh_ai = read_text(repo, "factory/usr/local/bin/ai")
+    F("F17", "出厂 ai 是有 PTY 门和 SSH 会话审计的 OCC 包装脚本，沿用 SSH 身份",
+      ssh_ai.startswith("#!/bin/sh\n")
+      and "[ -t 0 ]" in ssh_ai
+      and 'logger -t aik-console "session-start channel=ssh user=$user uid=$uid"' in ssh_ai
+      and 'exec /usr/local/bin/occ "$@"' in ssh_ai
+      and all(flag + "=1" in ssh_ai for flag in
+              ("OCC_NETCFG_TOOLS", "OCC_READ_TOOLS", "OCC_RECALL_TOOL")))
     return facts
 
 

@@ -1,7 +1,7 @@
 # 构建与验证
 
-本指南覆盖用户态构建、校验、Linux 6.18.66 开发内核构建和出厂打版。当前基线是
-**0.1.0-alpha.17.15.0**（内核 6.18.66，B7 双 ISO、桌面可卸、图形登录卡与
+本指南覆盖用户态构建、校验、Linux 6.18.66 开发内核构建和出厂打版。正式交付基线是
+**0.1.0-alpha.17.15.0 v5**（内核 6.18.66，B7 双 ISO、桌面可卸、图形登录卡与
 首启指南/入场动画），具体见 [README.md](README.md) 和
 [该版发布说明](build/RELEASE-NOTES.txt)。第 5 节描述当前分支的打包入口。
 
@@ -338,6 +338,17 @@ B7-2（17.15.0）起桌面版 VGA 席位先走图形登录卡。出厂底座 `/u
 
 B7-3（17.15.0）起，认证后的会话阶段（无 `AIK_CONSOLE_GATE_ONLY`）先播 ≤0.6s ASCII 动画，首次会话再打印 `/etc/aikernel/first-boot-guide.txt` 一屏（任意键跳过，最多 1.2s），清屏后 `exec /usr/bin/fbterm`；门分支与串口席位不变。
 
+18.0 候选版通过出厂清单安装 `/usr/local/bin/ai`。配置账号公钥后，以
+`ssh -t user@host ai` 进入 OCC TUI，普通 SSH 登录沿用该账号的 shell。
+SSH 会话启动写入 journal，标记为 `session-start channel=ssh`。
+程序化 `/ask` 继续使用回环监听、SSH 隧道和独立 API token。
+[远程入口说明](docs/architecture/console/console-entry.md)
+
+候选版的 `/root/README.md` 源自 `factory/root/README.md`。编辑首启指南模板后，
+执行 `python3 build/gen_first_boot_guide.py` 重生成 ASCII 卡片，再用同一命令加
+`--check` 检查生成结果。`python3 tests/packaging/test_first_boot_guide.py` 检查
+80×24 一屏约束及 26 件运行时工具。17.15.0 v5 使用发布时随镜像打包的文档。
+
 现役 ISO 打包和 GRUB 配置在 `packaging/iso/`，安装器与 initramfs 构建在
 `packaging/initramfs/`，出厂清单在 `packaging/factory/`。历史打版世代已移入
 宿主档案，不在树内。
@@ -377,7 +388,7 @@ sudo make iso
 - [ ] `make world` 全绿、产物逐件在位（`make world` 末尾打印 `world: 全部一方用户态件在位`）
 - [ ] `make test` 全绿（末尾 `SUMMARY: pass=N fail=0`）
 - [ ] `make check` 全绿（树宪章 9/0 + `OCC CHECK PASS`）
-- [ ] 镜像 motd 与**安装介质** GRUB 版本与 `build/VERSION` 一致；装机盘 GRUB 标题仍为 `0.1.0-alpha`（已知，18.0 修正）
+- [ ] 镜像 motd 与安装介质 GRUB 版本和构建版本一致。18.0 候选版另核对装机盘四项 GRUB 标题和介质版本，17.15.0 v5 装机盘标题为 `0.1.0-alpha`
 - [ ] `tools.json` 237 工具、27 通道、20 desktop；`tools-sandbox.json` 7 工具
 - [ ] `sme-seed.jsonl` 248 行（factory 双份一致）
 - [ ] `factory_manifest.py --audit` 无漂移和缺件，`--check-installed` 无未纳管项

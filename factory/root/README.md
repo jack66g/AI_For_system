@@ -1,5 +1,7 @@
 # AIKernel @VERSION@ —— AI 即系统
 
+本说明对应 18.0 候选构建。17.15.0 v5 的说明以该镜像内的出厂文件为准。
+
 这是一台 AI 优先的 Linux。默认入口是文字 AI 控制台（OCC TUI）：用自然语言
 管理整机；读文件、跑命令、看服务与日志、查网络与升级状态都由 AI 调用
 26 件运行时工具完成，危险动作走 W2 确认并留审计。
@@ -33,8 +35,15 @@
   会话中按 `Alt+F2`。用首启设置的 admin 密码进入 bash。
 - **串口**：ttyS0 自动登录后同样进入 `aik-console`；桌面组件卸载或图形
   链路故障时，串口始终提供文字入口。
-- **SSH**：`/dev/pts/*` 不接管，登录后是 bash 运维通道。sshd 出厂已硬化
-  （仅密钥，`prohibit-password`）。
+- **SSH 普通登录**以 `ssh user@host` 进入账号原有的 shell，出厂 root 与首启
+  admin 均为 bash。sshd 使用公钥认证，root 允许密钥登录。
+- **SSH AI 会话**以 `ssh -t user@host ai` 进入 OCC TUI。`-t` 分配交互终端。
+  OCC 使用 SSH 登录账号的 UID、模型配置与授权档。管理员可在服务器用
+  `journalctl -b -t aik-console | grep -F 'session-start channel=ssh'`
+  查看会话启动记录。
+
+安装向导中的 SSH 公钥写到 root 的 `/root/.ssh/authorized_keys`。如以 admin
+连接，先在系统中把公钥配置到 admin 自己的 `~/.ssh/authorized_keys`。
 
 ## 启动与救援
 
@@ -95,9 +104,10 @@
 | wheel | confirmed | 日常管理员（admin 在 wheel） |
 | default | restricted | 普通用户 |
 
-W2 动作（`nft`/`kill`/`mount`/`dd`/`reboot`、越界写、网络配置等）只在
-root 控制台弹交互确认；admin/普通用户与无头 API 一律拒绝。审计记录可从
-`/proc/ai/audit` 与 `aikctl audit` 查看。
+W2 动作（`nft`/`kill`/`mount`/`dd`/`reboot`、越界写、网络配置等）受 OCC
+的授权档与交互确认约束。SSH AI 会话沿用登录账号的权限，普通 SSH 终端沿用
+系统账户权限。无头 `/ask` 拒绝 W2。审计记录可从 `/proc/ai/audit` 与
+`aikctl audit` 查看。
 
 ## 模型
 
@@ -109,16 +119,26 @@ root 控制台弹交互确认；admin/普通用户与无头 API 一律拒绝。�
 
 ## 程序化入口（HTTP API）
 
-`aikernel-api.service` 开机自启，默认只绑 `127.0.0.1:8761`：
+`aikernel-api.service` 开机自启，监听 `127.0.0.1:8761`。本机授权管理员可直接调用。
 
-    TOKEN=$(cat /etc/aikernel/api-token)
-    curl -H "Authorization: Bearer $TOKEN" \
+```sh
+read -r api_token < /etc/aikernel/api-token
+printf 'header = "Authorization: Bearer %s"\n' "$api_token" |
+    curl --config - -H 'Content-Type: application/json' \
          -d '{"question":"系统健康吗"}' http://127.0.0.1:8761/ask
-    curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8761/health
+unset api_token
+```
 
-token 在安装时随机生成（0600）。无 token 或错 token 一律 401；API 走
-`occ -p`，不带 `--allow-w2`，因此没有交互确认面。需要远程访问时用 SSH
-隧道，不要直接把端口暴露到外网。
+远程调用先在客户端建立只监听回环的 SSH 隧道。
+
+```sh
+ssh -N -L 127.0.0.1:18761:127.0.0.1:8761 user@host
+```
+
+调用方使用有权读取 `/etc/aikernel/api-token` 的管理员安全提供的令牌，向
+`http://127.0.0.1:18761/ask` 发送同样的请求。`GET /health` 也使用 Bearer
+认证。安装时随机生成的 token 文件权限为 0600。缺少令牌返回 401，令牌错误或已失效返回 403。
+API 走无头 `occ -p`，交互操作使用 `ssh -t user@host ai`。
 
 ## 服务与端口（只绑回环）
 

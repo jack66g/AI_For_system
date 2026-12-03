@@ -485,7 +485,7 @@
 | F14 | 出厂 policy：root=privileged / wheel=confirmed / default=restricted | 成立 |
 | F15 | aik-console 置 OCC_NETCFG_TOOLS=1、未置 OCC_ORCH_TOOLS、setpriv 降权；api unit 同样置位且无 User=（root） | 成立 |
 | F16 | 出厂 API 以 `occ -p` 调起 occ，且不带 --allow-w2 | 成立 |
-| F17 | 出厂树入口目录无 /usr/local/bin/ai（aikernel-shell 已退出出厂入口） | 成立 |
+| F17 | 出厂 ai 是有 PTY 门和 SSH 会话审计的 OCC 包装脚本，沿用 SSH 身份 | 成立 |
 | F19 | /etc/aikernel 整目录只读挂入 | 成立 |
 | F20 | /proc 是新挂的只读 procfs | 成立 |
 | F21 | 写域=工作目录∪/tmp∪/var/ai∪$HOME，~/.occ 恒拒 | 成立 |

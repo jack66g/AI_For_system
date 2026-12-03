@@ -117,7 +117,7 @@ def build_guide(repo=REPO):
         "  /help      command list and completions    /tools     runtime tools",
         "  /models    local ollama or cloud model     /status    session/kernel state",
         "  /sessions  list and resume sessions        /exit      log out",
-        "Authorization tiers (policy.conf):",
+        "Authorization tiers (standard, policy.conf):",
         "  root=privileged   wheel=confirmed   default=restricted",
         "W2 actions need interactive confirmation; the headless API refuses them.",
         "",
@@ -126,7 +126,8 @@ def build_guide(repo=REPO):
     lines.extend(wrapped(names6))
     lines.extend([
         "",
-        "API: POST http://127.0.0.1:8761/ask (Bearer: /etc/aikernel/api-token)",
+        "SSH: ssh -t user@host ai for OCC; ssh user@host for the login shell.",
+        "API: POST /ask via SSH tunnel with Bearer token (/etc/aikernel/api-token).",
         "Desktop edition: graphical login and optional Web desktop. /root/README.md",
     ])
     out = "\n".join(lines) + "\n"

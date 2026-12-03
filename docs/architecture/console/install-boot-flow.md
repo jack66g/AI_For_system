@@ -1,11 +1,7 @@
-# 装机与启动流程（17.15.0 现状）
+# 装机与启动流程
 
-状态：本文描述已交付的 **17.15.0 现状**，依据 v5 构建时的安装器与
-`packaging/iso/grub.cfg`、出厂树检查和 v5 desktop QEMU 实测（2026-12-02）。
-18.0 目标（交互向导、无人值守、GRUB Recovery/Verbose、ISO Rescue、安装期
-hostname/timezone/locale/网络/SSH 公钥）见宿主
-`docs/plans/integrated-system/install-boot-flow-plan-2026-12-02.md`
-（管理计划，不在本仓）；本文不把目标写成现状。
+第 1 至 7 节记录 **17.15.0 v5** 正式制品，依据发布时的安装器、GRUB、出厂树检查
+和 v5 desktop QEMU 实测（2026-12-02）。第 8 节描述 **18.0 候选版** 的入口。
 
 ## 1. 安装介质 GRUB
 
@@ -106,9 +102,6 @@ UEFI/BIOS → GRUB → 内核（无 initramfs）→ systemd
 - SSH bash（仅密钥）；
 - 用安装介质重新引导（会再次进入安装器，不提供“救援现有系统”）。
 
-预置的 GRUB Recovery、GRUB Verbose 与 ISO Rescue 是 18.0 目标，
-见文首宿主计划指针。
-
 ## 7. 已知边界
 
 - 装机盘默认不带 bpf LSM（B-105）：程序可加载但不生效，工具会告警。
@@ -116,7 +109,35 @@ UEFI/BIOS → GRUB → 内核（无 initramfs）→ systemd
 - 无 LUKS、Secure Boot、GRUB 密码；安全档为 `standard`。
 - 装后 GRUB 标题停在 `0.1.0-alpha`，与 ISO 标题和 `build/VERSION` 不一致。
 
-## 8. 18.0 目标指针
+## 8. 18.0 候选版
 
-18.0 目标见宿主 `docs/plans/integrated-system/install-boot-flow-plan-2026-12-02.md`
-（管理计划，不在本仓）。
+### 安装介质和装机盘
+
+- 安装介质 GRUB 提供交互安装、无人值守安装、verbose 交互安装和 ISO Rescue。
+  交互安装先确认目标盘擦除，再在摘要页确认执行。无人值守安装从介质读取计划，
+  其中须明确指定目标盘。
+- 向导可设置主机名、DHCP 或静态网络以及 root SSH 公钥。候选镜像的时区、键盘
+  和 locale 使用 `UTC`、`us`、`C.UTF-8`。首启 admin 凭据由控制台 gate 建立。
+- 装机盘 GRUB 使用介质版本，提供正常启动、`verbose`、`serial console` 和
+  `recovery shell`，默认 5 秒后正常启动。在菜单按 `e` 可临时编辑当次参数，按 `c`
+  打开 GRUB 命令行。
+
+### 首启和救援
+
+- 借助 VGA tty1 或串口 ttyS0 完成控制台 SETUP。图形登录卡按 `Ctrl+Alt+F2`，
+  fbterm/OCC 会话按 `Alt+F2`，可在 tty2 以新建 admin 的同一密码登录 bash。
+  系统 root 口令处于锁定状态。
+- 装机盘 `recovery shell` 启动 root bash。需要重挂载根分区时，先挂载 proc 和
+  sysfs，再执行 `mount -o remount,rw /`。修复后执行 `sync` 和 `reboot -f`。
+- 从安装介质选择 `Rescue existing AIKernel system`，选择已有的 AIKernel ext4
+  根分区。默认只读且跳过日志回放，需进入写模式时输入 `rw`。退出 bash 后卸载
+  救援器自身挂载，按提示重启。具备物理访问的操作者可通过两种救援方式获得 root。
+
+### SSH 和程序化调用
+
+为登录账号配置公钥后，以 `ssh user@host` 打开其登录 shell，出厂 root 和首启
+admin 均为 bash。`ssh -t user@host ai` 显式进入 OCC TUI，沿用 SSH 账号身份，
+并在 journal 中留下 `session-start channel=ssh` 启动记录。回环 `/ask` 使用独立
+API token，远程可通过 SSH 隧道调用。[命令与身份说明](console-entry.md)
+
+施工顺序和验收判据见宿主 `docs/plans/integrated-system/install-boot-flow-plan-2026-12-02.md`。

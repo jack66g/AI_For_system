@@ -1,7 +1,7 @@
 # AIKernel — AI 主体接管 Linux 的控制系统
 
 [项目文档](docs/README.md) · [文档规范](docs/documentation-standard.md)
-> 当前源码基线 **0.1.0-alpha.17.15.0**（2026-12-01，B7 双 ISO 与桌面可卸）· 出厂内核 **Linux 6.18.66**（GPL-2.0）· 提交以仓库 HEAD 为准
+> 正式交付基线 **0.1.0-alpha.17.15.0 v5**（2026-12-01，B7 双 ISO 与桌面可卸）· 出厂内核 **Linux 6.18.66**（GPL-2.0）· 候选源码以仓库 HEAD 为准
 > 仓库用于审计与构建，保存源码、配方及少量历史同源锚；ISO、完整 rootfs、现场证据与私有凭据由宿主工作区管理。
 
 AIKernel 把 Linux 内核当作被管理对象：AI 通过统一能力总线、租约/确认/审计，
@@ -11,9 +11,9 @@ AIKernel 把 Linux 内核当作被管理对象：AI 通过统一能力总线、�
 **先读这一份**：👉 [`docs/architecture/system/system-architecture.md`](docs/architecture/system/system-architecture.md)
 —— 全系统总介绍（三层架构、注册表与出厂控制台工具面、授权及回滚边界）。
 
-## 当前基线
+## 正式交付基线
 
-- **版本与内核**：`build/VERSION` 为 `0.1.0-alpha.17.15.0`；出厂内核 Linux 6.18.66
+- **版本与内核**：v5 的构建版本为 `0.1.0-alpha.17.15.0`，出厂内核 Linux 6.18.66
   （B6：27 个 stable / 15,017 提交；overlay 三方合并、patch 167/13 重生成）。
   17.15.0（v5 为最终件）是当前交付基线：控制台/桌面双 ISO 同源构建，桌面版的原生、X11、
   X11 运行时与 Web 桌面均为可卸载组件，卸后回文字控制台；桌面版 VGA 门阶段
@@ -40,6 +40,18 @@ AIKernel 把 Linux 内核当作被管理对象：AI 通过统一能力总线、�
 - **内核**：Linux 6.18.66（B6，27 stable / 15,017 提交）。打版脚本按已知 MD5 核对
   `bzImage` 与同树 `softdog.ko`（当前守卫值见 `packaging/factory/refresh.py` 与
   `packaging/iso/build.sh`）。开发构建使用 `kernel/configs/development.config`。
+
+## 18.0 候选版入口
+
+候选版提供行式安装向导、无人值守安装、装机盘 GRUB Recovery 和 ISO Rescue。
+首启在 VGA tty1 或串口 ttyS0 设置 admin 密码。从图形登录卡按 `Ctrl+Alt+F2`，
+或从 fbterm/OCC 会话按 `Alt+F2`，可在 tty2 用该密码进入 bash。
+[装机与救援说明](docs/architecture/console/install-boot-flow.md)
+
+为登录账号配置公钥后，`ssh user@host` 打开普通登录 shell，出厂 root 和首启 admin
+的 shell 为 bash。`ssh -t user@host ai` 使用该 SSH 身份进入 OCC TUI，管理员可从
+journal 查看 `channel=ssh` 的会话记录。程序化调用使用回环 `/ask`，远程通过 SSH
+隧道转发并携带 API Bearer token。[控制台与远程入口](docs/architecture/console/console-entry.md)
 
 ## 最终目录树
 
@@ -104,5 +116,5 @@ alpha.10 及更早的发布记录、门禁证据与缺陷账本保存在宿主�
 本仓库自 alpha.11.0 起作为源码基线；alpha.11.0 / 12.0 / 13.0 三个 tag 已随一次历史清洗
 重新指向（见 SECURITY.md 的凭据处理说明）。alpha.17.4 → 17.5 → 17.6 → 17.7 → 17.8 → 17.8.1
 为 2026-11 的早期出厂标签链；17.14.0 是上一交付（控制台单 ISO），17.13.2 是
-更早交付；当前源码基线 17.15.0（B7 双 ISO、桌面可卸、图形登录卡与首启指南），
+更早交付；当前正式制品为 17.15.0 v5（B7 双 ISO、桌面可卸、图形登录卡与首启指南），
 其正式制品随 B7-5 落盘。各版制品按相应发布记录及校验值核对。

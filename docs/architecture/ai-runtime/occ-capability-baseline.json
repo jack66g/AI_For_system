@@ -1,6 +1,6 @@
 {
  "schema": "aik-occ-audit/1",
- "generated_at": "2026-12-01T13:53:15+0800",
+ "generated_at": "2026-12-03T08:35:52+0800",
  "core": {
   "params": {
    "admin_sandbox": "no"
@@ -649,7 +649,7 @@
   },
   {
    "id": "F17",
-   "desc": "出厂树入口目录无 /usr/local/bin/ai（aikernel-shell 已退出出厂入口）",
+   "desc": "出厂 ai 是有 PTY 门和 SSH 会话审计的 OCC 包装脚本，沿用 SSH 身份",
    "ok": true,
    "detail": ""
   }
