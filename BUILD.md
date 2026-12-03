@@ -402,6 +402,21 @@ sudo python3 build/distro_base.py rebuild "$cache_dir" "$factory_base_dir" --fac
 本轮验收范围是发行版基座及上述 profile 差异。完整出厂覆盖层、维护脚本生成物和双版
 制品仍按各自的对账与启动验收核定。
 
+#### 出厂服务启用链接回放
+
+从重建基座准备一次性出厂根树时，先安装对应的七个项目 unit 文件和它们需要的运行件，
+再按[权威树链接清单](build/factory-service-wants.tsv)回放 `multi-user.target.wants`。
+以下命令只操作指定根树，依次检查目标文件、已有节点和 15 条原始链接文本。
+
+```sh
+sudo python3 build/factory_service_wants.py "$factory_base_dir"
+python3 build/factory_service_wants.py "$factory_base_dir" --check
+```
+
+配方保留基座中已有的匹配链接，补齐缺项。若链接指向不同、被普通文件占用或 unit 文件
+缺失，检查在写入前报错。`--check` 只核对清单中的链接。该步骤显式接在项目单元部署之后。
+默认基座、可选 profile 和发布打包入口均独立运行。
+
 ### 打版入口
 
 ```bash

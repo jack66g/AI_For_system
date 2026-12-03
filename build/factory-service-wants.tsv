@@ -1,0 +1,16 @@
+unit	target
+aik-cron.service	../aik-cron.service
+aikernel-api.service	../aikernel-api.service
+aikernel-memory.service	../aikernel-memory.service
+aikernel-streams.service	/etc/systemd/system/aikernel-streams.service
+autocondense.service	/etc/systemd/system/autocondense.service
+dbus.service	/usr/lib/systemd/system/dbus.service
+e2scrub_reap.service	/lib/systemd/system/e2scrub_reap.service
+nftables.service	/lib/systemd/system/nftables.service
+ollama.service	../ollama.service
+remote-fs.target	/lib/systemd/system/remote-fs.target
+ssh-keygen.service	../ssh-keygen.service
+ssh.service	/lib/systemd/system/ssh.service
+systemd-networkd.service	/lib/systemd/system/systemd-networkd.service
+systemd-resolved.service	/lib/systemd/system/systemd-resolved.service
+systemd-timesyncd.service	/lib/systemd/system/systemd-timesyncd.service
