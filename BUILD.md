@@ -468,6 +468,15 @@ python3 packaging/factory/stage_ollama.py "$ollama_archive" "$factory_base_dir" 
 ISO 构建在复制出厂树前和归档后检查模型内容，允许空目录。管理员在装机后按需执行 `ollama pull`，
 模型下载进已安装系统的 `/var/lib/ollama/models`。Ollama、记忆服务和 API 已在无网卡的隔离根联启验证。
 
+目录内的模型可在装机后使用 `aik model install <name>` 下载并登记。手工下载或导入的模型可在
+登录用户的 `~/.aikernel/model.toml` 中配置模型槽位。填写完整 Ollama 模型名，协议用
+`openai_compatible`，地址用 `http://127.0.0.1:11434/v1`。TUI 用 `/models` 切换，
+桌面 Web 聊天经同一用户的 OCC 读取默认槽位。
+
+正式 v5 桌面版已在装机后导入测试模型，并在无网卡客机上通过 TUI 和桌面聊天接口的回复验收。
+本次微型测试模型的注意力头维度为 8，测试盘以 systemd 覆盖设置
+`OLLAMA_KV_CACHE_TYPE=f16`。验收细节见[工程日账](docs/ledger/daily/2026/2026-12-04.md#plan-2-e-1--eng-05-装机后离线本地推理)。
+
 #### 出厂服务启用链接回放
 
 从重建基座准备一次性出厂根树时，先安装对应的七个项目 unit 文件和它们需要的运行件，
