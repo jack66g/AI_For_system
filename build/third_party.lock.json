@@ -206,7 +206,7 @@
    "version_evidence": "文件名；与构建机同名包记录的 md5 一致（一次性核对，记录在证据目录）"
   },
   {
-   "distribution": "Ubuntu 22.04 包 busybox-static 1:1.30.1-7ubuntu3.1 的二进制；本仓把这一个文件和三个 applet 链接跟踪在 factory/ 下",
+   "distribution": "Ubuntu 22.04 busybox-static 1:1.30.1-7ubuntu3.1 包档中的静态可执行文件，与仓内出厂锚一致。",
    "factory_link_rules": [
     {
      "dir": "/usr/local/bin/",
@@ -332,8 +332,8 @@
     "/usr/local/bin/xzcat": "busybox"
    },
    "name": "busybox",
-   "notes": "静态链接。109 个 applet 链接里只有 crond、crontab、fdisk 三个被仓内跟踪，建立其余 106 个链接的步骤不在仓内。首次入库于提交 aca6cf7（crond 进厂那一版）。",
-   "recipe": "无构建配方。刷新脚本只断言它在位与 applet 可用（build/w17n_factory_refresh.py:390-395）",
+   "notes": "出厂的 109 个 applet 链接按现有锁生成，仓内原件从 aca6cf7 起跟踪程序及 crond、crontab、fdisk 三条链接。",
+   "recipe": "packaging/factory/stage_runtime.py busybox-static 按 build/factory-busybox-static.artifacts.tsv 校验签名索引来源包档，以包内程序和既有 applet 清单离线装配。",
    "repo_paths": [
     "factory/usr/local/bin/busybox",
     "factory/usr/local/bin/crond",
@@ -346,7 +346,7 @@
    "status": "tracked-in-repo",
    "upstream": "https://busybox.net/",
    "version": "1.30.1 (1:1.30.1-7ubuntu3.1)",
-   "version_evidence": "二进制内的串 BusyBox v1.30.1 (Ubuntu 1:1.30.1-7ubuntu3.1)；与构建机同名包记录的 md5 一致（一次性核对，记录在证据目录）"
+   "version_evidence": "Ubuntu Jammy Updates 签名索引中的精确包身份和 SHA-256；包载荷与权威树及仓内锚逐字节一致。"
   },
   {
    "distribution": "Debian 包 fbterm 1.7-5，解包进树",

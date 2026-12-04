@@ -306,7 +306,7 @@ GDB 1 个。另核对 109 个 conffile，104 个一致、5 个有差异。该对
 | Noto Sans Mono CJK SC | 1 | 16,393,784 | 0 | 2.004，上游文件与权威树及正式双版一致 | Noto Sans CJK 固定标签 Sans2.004 | [离线装配](../../../BUILD.md#默认等宽中文字体装配) | 许可证全文已从上游取证 |
 | qemu-user-static | 2 | 10,020,416 | 0 | 6.2.0（包 1:6.2+dfsg-2ubuntu6.31），正式 v5 双版和权威树均与签名包档内容一致 | Ubuntu Jammy Updates 签名索引 | [离线装配](../../../BUILD.md#出厂一方件与共享运行时回放) | 未见 |
 | 文泉驿微米黑 | 6 | 5,237,421 | 1 | 0.2.0-beta-3.1，权威树及正式 v5 双版与包档一致 | Ubuntu Jammy Universe 签名索引 | [离线装配](../../../BUILD.md#出厂一方件与共享运行时回放) | 有 |
-| busybox | 1 | 2,193,272 | 109 | 二进制串 `BusyBox v1.30.1 (Ubuntu 1:1.30.1-7ubuntu3.1)` | 仓内跟踪的二进制 `factory/usr/local/bin/busybox` | 无 | 未见 |
+| busybox | 1 | 2,193,272 | 109 | BusyBox 1.30.1（包 1:1.30.1-7ubuntu3.1），二进制与正式双版、权威树和仓内锚一致 | Ubuntu Jammy Updates 签名索引 | [离线装配](../../../BUILD.md#出厂一方件与共享运行时回放) | 未见 |
 | smartmontools | 2 | 1,073,738 | 0 | 7.2（包 7.2-1ubuntu0.1），程序和硬盘数据库与正式 v5 双版、权威树一致 | Ubuntu Jammy Updates 签名索引 | [离线装配](../../../BUILD.md#出厂一方件与共享运行时回放) | 未见 |
 | libfreetype6 | 4 | 844,497 | 1 | changelog `2.11.1+dfsg-1ubuntu0.3` | 同文泉驿 | 同文泉驿 | 有 |
 | libpng16-16 | 8 | 329,601 | 1 | changelog `1.6.37-3ubuntu0.6` | 同上 | 同上 | 有 |

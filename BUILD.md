@@ -461,6 +461,16 @@ sudo python3 packaging/factory/stage_runtime.py fonts-wqy-microhei stage "$wqy_c
 python3 packaging/factory/stage_runtime.py fonts-wqy-microhei stage "$wqy_cache" "$factory_base_dir" --check
 ```
 
+BusyBox 从 [busybox-static 签名包档锁](build/factory-busybox-static.artifacts.tsv) 回放。
+包内 `/bin/busybox` 安装到出厂的 `/usr/local/bin/busybox`。逐一核对清单里的 109 个 applet
+均出现在实际二进制的 `--list` 输出中，再生成对应相对链接。
+
+```sh
+python3 packaging/factory/stage_runtime.py busybox-static fetch "$busybox_cache"
+sudo python3 packaging/factory/stage_runtime.py busybox-static stage "$busybox_cache" "$factory_base_dir"
+python3 packaging/factory/stage_runtime.py busybox-static stage "$busybox_cache" "$factory_base_dir" --check
+```
+
 这些运行时 profile 只布置锁内文件，保留 154 项 dpkg 基座状态。加上仓内 aik-ime 库和
 `ld.so.conf.d/aik-ime.conf` 后，用 `sudo chroot "$factory_base_dir" ldconfig` 生成共享库缓存。
 项目服务的运行仍需相应的完整覆盖层。

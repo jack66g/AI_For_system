@@ -24,6 +24,8 @@ from third_party_lock import load_lock
 
 BIN = PurePosixPath("/usr/bin/python3.10")
 STDLIB = PurePosixPath("/usr/lib/python3.10")
+BUSYBOX = PurePosixPath("/usr/local/bin/busybox")
+BUSYBOX_ARCHIVE_PATH = PurePosixPath("/bin/busybox")
 PYTHON_PACKAGES = {"python3.10-minimal", "libpython3.10-minimal", "libpython3.10-stdlib"}
 FBTERM_PACKAGES = {"fbterm", "libfontconfig1", "libfreetype6", "libpng16-16", "libx86-1"}
 PROFILES = {
@@ -32,6 +34,7 @@ PROFILES = {
     "qemu-user-static": ({"qemu-user-static"}, {"qemu-user-static"}, "amd64"),
     "smartmontools": ({"smartmontools"}, {"smartmontools"}, "amd64"),
     "fonts-wqy-microhei": ({"fonts-wqy-microhei"}, {"fonts-wqy-microhei"}, "all"),
+    "busybox-static": ({"busybox"}, {"busybox-static"}, "amd64"),
 }
 COMPILE = """
 import json
@@ -77,6 +80,8 @@ def runtime_inventory(profile):
             records[path] = value
     if not sha256 or (profile == "python" and BIN not in sha256):
         raise ValueError(f"{profile}: incomplete runtime inventory")
+    if profile == "busybox-static" and (sha256.keys() != {BUSYBOX} or not links):
+        raise ValueError("busybox-static: incomplete binary or applet inventory")
     return sha256, links
 
 
@@ -162,6 +167,13 @@ def install_locked(root, path, files, links):
     return True
 
 
+def validate_busybox_links(binary, links):
+    applets = set(subprocess.check_output([binary, "--list"], text=True).splitlines())
+    for path, target in links.items():
+        if path.parent != BUSYBOX.parent or target != BUSYBOX.name or path.name not in applets:
+            raise ValueError(f"{path}: invalid locked BusyBox applet link")
+
+
 def stage(profile, cache, root_path, archives, check):
     sha256, links = runtime_inventory(profile)
     with offline_root(root_path) as root, tempfile.TemporaryDirectory(prefix=f"factory-{profile}-") as area:
@@ -172,7 +184,8 @@ def stage(profile, cache, root_path, archives, check):
         files = {}
         for path, expected in sha256.items():
             if path.suffix != ".pyc":
-                payload = checked_file(extracted, path, expected)
+                source = BUSYBOX_ARCHIVE_PATH if profile == "busybox-static" else path
+                payload = checked_file(extracted, source, expected)
                 info = payload.stat()
                 mode = stat.S_IMODE(info.st_mode)
                 # Timestamp-based bytecode is only reusable with the archive source mtime.
@@ -180,6 +193,8 @@ def stage(profile, cache, root_path, archives, check):
                 files[path] = (mode, payload, expected, mtime_ns)
         if profile == "python":
             compile_caches(extracted, bytecode, links)
+        elif profile == "busybox-static":
+            validate_busybox_links(files[BUSYBOX][1], links)
         else:
             for path, target in links.items():
                 link = extracted / path.relative_to("/")

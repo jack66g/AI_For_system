@@ -70,7 +70,7 @@ python3 build/third_party_lock.py --selftest
 | qemu-user-static | copied-by-recipe | 2 | 0 | 10,020,416 | 6.2.0（包 1:6.2+dfsg-2ubuntu6.31） | Ubuntu Jammy Updates 签名索引和精确包档 |
 | 文泉驿微米黑 | copied-by-recipe | 6 | 1 | 5,237,421 | 0.2.0-beta-3.1 | Ubuntu Jammy Universe 签名索引和精确包档 |
 | leveldb（aik-ime 运行库） | tracked-in-repo | 1 | 1 | 302,000 | 1.23（包 1.23-3build1） | 同 ICU |
-| busybox | tracked-in-repo | 1 | 109 | 2,193,272 | 1.30.1（包 busybox-static 1:1.30.1-7ubuntu3.1） | 二进制内的串；与构建机包记录一致 |
+| busybox | tracked-in-repo | 1 | 109 | 2,193,272 | 1.30.1（包 busybox-static 1:1.30.1-7ubuntu3.1） | Ubuntu Jammy Updates 签名包档 |
 | smartmontools | copied-by-recipe | 2 | 0 | 1,073,738 | 7.2（包 7.2-1ubuntu0.1） | Ubuntu Jammy Updates 签名索引和精确包档 |
 | boost regex（aik-ime 运行库） | tracked-in-repo | 1 | 0 | 989,872 | 1.74.0（包 1.74.0-14ubuntu3） | 同 ICU |
 | libfreetype6 | copied-by-recipe | 4 | 1 | 844,497 | 2.11.1（包 …ubuntu0.3） | 树内 changelog |
@@ -99,7 +99,7 @@ python3 build/third_party_lock.py --selftest
 | 组件 | 仓内跟踪的 | 与出厂树副本 |
 |---|---|---|
 | aik-ime 的 7 个运行库 | 9 个文件加 8 个 SONAME 链接（`factory/usr/local/lib/aik-ime/`） | 逐字节一致 |
-| busybox | 二进制加 crond、crontab、fdisk 三个链接（`factory/usr/local/bin/`） | 逐字节一致；其余 106 个 applet 链接在仓内没有对应物 |
+| busybox | 二进制加 crond、crontab、fdisk 三个链接（`factory/usr/local/bin/`） | 仓内锚与签名包档一致，109 个链接可按第三方锁回放 |
 | rime 数据 | 18 个文件（`factory/usr/share/rime-data/`） | 逐字节一致 |
 | 其他 11 个组件 | 无 | 无从比较 |
 
@@ -128,7 +128,6 @@ python3 build/third_party_lock.py --selftest
 | 只有一句通告 | busybox、smartmontools | 二进制里有许可通告，没有完整文本 |
 | 旧一个安全修订 | libfreetype6（0.3 对 0.4）、libpng16-16（0.6 对 0.7） | 相对构建机上的同名包。此前没有任何机制能发现这种落后，现在锁定至少能钉住它 |
 | 没有 dpkg 登记 | 20 个组件全部 | 它们不在任何包清单里，apt 与 dpkg 都看不见，升级与漏洞扫描都覆盖不到 |
-| 建立步骤不在仓内 | busybox 的 106 个 applet 链接 | 没有配方，重装一棵树时这些不会自己出现 |
 
 Python 运行时已补 [离线回放配方](../BUILD.md#出厂一方件与共享运行时回放)。2026-12-04 实测
 三个 Jammy 包档的 578 个非缓存文件和重新生成的 526 个字节码均与锁一致，3 条链接也一致。
@@ -136,7 +135,8 @@ Python 运行时已补 [离线回放配方](../BUILD.md#出厂一方件与共享
 与锁内 24 个文件和 3 条链接一致。qemu-user-static 的两件也由经签名索引验证的包档回放，
 与权威树及正式 v5 双版文件的 SHA-256 和权限一致。smartmontools 的程序与数据库同样通过包档、权威树和双版归档核对。
 文泉驿微米黑的六文件及一链接也从签名包档逐项回放，并与正式 v5 双版对账。
-这五个运行时使用同一[离线入口](../BUILD.md#出厂一方件与共享运行时回放)。
+BusyBox 同样使用签名包档和第三方锁重现程序及 109 条链接。
+这六个运行时使用同一[离线入口](../BUILD.md#出厂一方件与共享运行时回放)。
 
 任务书 ENG-07 一行写的「26 个入库 ELF」与现状不符：树宪章与门禁白名单都是 14 个，本棒实测被跟踪的 ELF 也是 14 个
 （3 个一方件的同源锚，加 `factory/` 下 11 个）。【推断】26 是 ENG-01 清出 12 个测试 ELF 之前的数。
@@ -221,7 +221,7 @@ DEC-03 的拍板是「新增二进制不进树、改制品库；不重写历史�
 | 「先编后比」会假红 | 锚比对受构建路径影响：同一份源码换路径重编，只有 build-id 与调试段不同（OPS-04 已实测） | 第 4 步之前先定 OPS-04 的口径；比对按 code-identical 做 |
 | 制品目录是新的单点 | 丢了或坏了就无法打版 | 哈希清单在仓内；建目录时校验；纳入备份 |
 | 没有制品目录的检出 | `make world` 的 aik-ime 本来就会明示 SKIP；刷新会因缺件停下 | 这是想要的行为：不静默 |
-| busybox 的 106 个 applet 链接 | 建立它们的步骤不在仓内，出库后重装会少链接 | 第 3 步之前先把「哪些 applet 建链接」写成清单 |
+| busybox 的 applet 链接 | 出库后的安装仍需保留精确的链接清单 | 离线配方已回放 109 条链接并通过双版归档核对 |
 | 门禁要同步改 | `ELF_ALLOW`、`MUST_TRACK`、债务基线不同步改，门会红 | 与 `git rm` 同一提交里改 |
 | librime 仍是仓外件 | aik-ime 的可复现性仍挂在构建机的一份检出上 | 第 5 步里一并处理 |
 

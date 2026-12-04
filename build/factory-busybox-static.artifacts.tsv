@@ -1,0 +1,2 @@
+package	architecture	version	size	sha256	url	index_url	index_sha256
+busybox-static	amd64	1:1.30.1-7ubuntu3.1	1019206	833b81ad44c4e201059e1bbb1dab285d5d0488736db169adfaa677fd953baae6	https://archive.ubuntu.com/ubuntu/pool/main/b/busybox/busybox-static_1.30.1-7ubuntu3.1_amd64.deb	https://archive.ubuntu.com/ubuntu/dists/jammy-updates/main/binary-amd64/by-hash/SHA256/a08b24382db484ed6ec1b2fb5582a53b71dd1bcb970d9843fca39874a7e574dd	a08b24382db484ed6ec1b2fb5582a53b71dd1bcb970d9843fca39874a7e574dd
