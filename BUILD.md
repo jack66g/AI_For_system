@@ -550,20 +550,38 @@ ISO 构建在复制出厂树前和归档后检查模型内容，允许空目录�
 控制台候选以 DHCP 交互安装，桌面候选以静态地址、网关和 DNS 交互安装，两版首启后均通过
 resolved 和 libc 两条解析验证。实测记录见[工程日账](docs/ledger/daily/2026/2026-12-04.md#plan-2-e-1--eng-05-双版暂存根裁剪与装机-dns)。
 
-#### 出厂服务启用链接回放
+#### 出厂服务文件和启用链接回放
 
-从重建基座准备一次性出厂根树时，先安装对应的七个项目 unit 文件和它们需要的运行件，
-再按[权威树链接清单](build/factory-service-wants.tsv)回放 `multi-user.target.wants`。
-以下命令只操作指定根树，依次检查目标文件、已有节点和 15 条原始链接文本。
+在已装配共享运行时的离线根树上，按仓内配方装入 26 项共享服务文件。配方覆盖 unit、
+有线网络配置、策略、工具清单及记忆种子。API 和其他一方件的构建产物沿用上节。
+随后按[权威树链接清单](build/factory-service-wants.tsv)回放 15 条多用户目标链接，
+加 `--with-boot-links` 时一并回放 tty2、socket 和 timer 的 8 条链接。
 
 ```sh
-sudo python3 build/factory_service_wants.py "$factory_base_dir"
-python3 build/factory_service_wants.py "$factory_base_dir" --check
+sudo python3 packaging/factory/stage_manifest.py --root "$factory_base_dir" --repo "$build_repo" --with-api --with-service-files
+python3 packaging/factory/stage_manifest.py --root "$factory_base_dir" --repo "$build_repo" --with-api --with-service-files --check
+sudo python3 build/factory_service_wants.py "$factory_base_dir" --with-boot-links
+python3 build/factory_service_wants.py "$factory_base_dir" --with-boot-links --check
 ```
 
-配方保留基座中已有的匹配链接，补齐缺项。若链接指向不同、被普通文件占用或 unit 文件
-缺失，检查在写入前报错。`--check` 只核对清单中的链接。该步骤显式接在项目单元部署之后。
-默认基座、可选 profile 和发布打包入口均独立运行。
+配方保留已有的匹配文件和链接，发现占位冲突即在写入前报错。`--check` 只读核对。
+记忆存储配置、Ollama 系统账号及 API 凭据随部署准备。首启登录链、桌面专属服务和
+发布归档走各自的配方和验收。
+
+#### 冻结内核模块装配
+
+用对应的 6.18.66 内核构建输出作为输入，按[模块摘要锁](build/factory-kernel-modules.sha256)
+装配 15 个模块和 3 个构建生成的元数据。工具在临时目录运行 `depmod` 再生成 10 个索引，
+校验全部 28 项后写入离线根树，权限统一为 `root:root 0644`。
+
+```sh
+sudo python3 packaging/factory/stage_kernel_modules.py --root "$factory_base_dir" --kernel-build "$kernel_build_dir"
+python3 packaging/factory/stage_kernel_modules.py --root "$factory_base_dir" --check
+```
+
+正式 v5 两版的 28 项内容均匹配。历史归档中 `modules.order`、`modules.builtin` 和
+`modules.builtin.modinfo` 保留构建账号的 UID/GID 1000 与 `0664`，新配方将其规范化。
+无网卡客机用同源内核实测加载和卸载了装配后的 `softdog`。
 
 ### 打版入口
 

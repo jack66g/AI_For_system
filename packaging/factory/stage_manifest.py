@@ -19,6 +19,34 @@ import factory_manifest as FM  # noqa: E402
 DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 FILE = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
 API_PATH = "/usr/local/sbin/aikernel-api"
+SERVICE_FILES = (
+    "etc/systemd/network/80-wired.network",
+    "etc/systemd/system/aik-cron.service",
+    "etc/systemd/system/aik-disk-check.service",
+    "etc/systemd/system/aik-disk-check.timer",
+    "etc/systemd/system/aik-log-trim.service",
+    "etc/systemd/system/aik-log-trim.timer",
+    "etc/systemd/system/aik-tls-gateway.service",
+    "etc/systemd/system/aikernel-aipd.service",
+    "etc/systemd/system/aikernel-api.service",
+    "etc/systemd/system/aikernel-backup.service",
+    "etc/systemd/system/aikernel-backup.timer",
+    "etc/systemd/system/aikernel-health.service",
+    "etc/systemd/system/aikernel-health.timer",
+    "etc/systemd/system/aikernel-memory.service",
+    "etc/systemd/system/aikernel-streams.service",
+    "etc/systemd/system/aikernel-upgrade-commit.service",
+    "etc/systemd/system/aikernel-upgrade-commit.timer",
+    "etc/systemd/system/autocondense.service",
+    "etc/systemd/system/ollama.service",
+    "etc/systemd/system/ssh-keygen.service",
+    "etc/aikernel/aipd.conf",
+    "etc/aikernel/aistreamd.conf",
+    "etc/aikernel/policy.conf",
+    "etc/aikernel/tools.json",
+    "usr/local/share/aikernel/sme-seed.jsonl",
+    "usr/local/share/aikernel/tools.json",
+)
 
 
 @contextmanager
@@ -71,21 +99,25 @@ def present(parent, name, mode, expected, mtime_ns=None):
     return True
 
 
-def manifest_entries(with_api):
+def manifest_entries(with_api, with_service_files):
     for entry in FM.ENTRIES:
         if entry["installer"] == "refresh":
             yield entry
         elif with_api and entry["path"] == API_PATH:
             yield {**entry, "src": entry["rebuild_src"]}
+    if with_service_files:
+        for path in SERVICE_FILES:
+            yield dict(path=f"/{path}", src=f"factory/{path}", mode="0644",
+                       postprocess="none")
 
 
-def preflight(root, repo, prepared, with_api=False):
+def preflight(root, repo, prepared, *, with_api=False, with_service_files=False):
     missing = []
     pending = []
     errors = []
     seen = set()
     count = 0
-    for entry in manifest_entries(with_api):
+    for entry in manifest_entries(with_api, with_service_files):
         count += 1
         destination = PurePosixPath(entry["path"])
         if (destination.anchor != "/" or len(destination.parts) < 2
@@ -171,9 +203,10 @@ def offline_root(root_path):
         os.close(host)
 
 
-def stage(root_path, repo, check, *, with_api=False):
+def stage(root_path, repo, check, *, with_api=False, with_service_files=False):
     with offline_root(root_path) as root, ExitStack() as prepared:
-        count, missing, pending, errors = preflight(root, repo, prepared, with_api)
+        count, missing, pending, errors = preflight(
+            root, repo, prepared, with_api=with_api, with_service_files=with_service_files)
         for error in errors:
             print(f"stage_manifest: {error}", file=sys.stderr)
         if errors or (check and missing):
@@ -200,9 +233,12 @@ def main():
     parser.add_argument("--check", action="store_true", help="require every file to exist and match")
     parser.add_argument("--with-api", action="store_true",
                         help="include the separately built API daemon in the offline root")
+    parser.add_argument("--with-service-files", action="store_true",
+                        help="include shared service units and their tracked inputs")
     args = parser.parse_args()
     try:
-        return stage(args.root, args.repo, args.check, with_api=args.with_api)
+        return stage(args.root, args.repo, args.check, with_api=args.with_api,
+                     with_service_files=args.with_service_files)
     except (OSError, ValueError) as error:
         print(f"stage_manifest: {error}", file=sys.stderr)
         return 1
