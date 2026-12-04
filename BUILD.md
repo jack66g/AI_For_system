@@ -434,7 +434,17 @@ sudo python3 packaging/factory/stage_runtime.py fbterm stage "$fbterm_cache" "$f
 python3 packaging/factory/stage_runtime.py fbterm stage "$fbterm_cache" "$factory_base_dir" --check
 ```
 
-两个运行时 profile 都只布置锁内文件，保留 154 项 dpkg 基座状态。加上仓内 aik-ime 库和
+ARM 和 AArch64 用户态模拟器共用 [qemu-user-static 签名包档锁](build/factory-qemu-user-static.artifacts.tsv)。
+离线装配从锁定包档提取两个出厂二进制，校验其 SHA-256，保留执行权限。
+
+```sh
+python3 packaging/factory/stage_runtime.py qemu-user-static fetch "$qemu_cache"
+python3 packaging/factory/stage_runtime.py qemu-user-static verify "$qemu_cache"
+sudo python3 packaging/factory/stage_runtime.py qemu-user-static stage "$qemu_cache" "$factory_base_dir"
+python3 packaging/factory/stage_runtime.py qemu-user-static stage "$qemu_cache" "$factory_base_dir" --check
+```
+
+这些运行时 profile 只布置锁内文件，保留 154 项 dpkg 基座状态。加上仓内 aik-ime 库和
 `ld.so.conf.d/aik-ime.conf` 后，用 `sudo chroot "$factory_base_dir" ldconfig` 生成共享库缓存。
 项目服务的运行仍需相应的完整覆盖层。
 

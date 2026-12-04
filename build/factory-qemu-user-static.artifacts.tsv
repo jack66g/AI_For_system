@@ -1,0 +1,2 @@
+package	architecture	version	size	sha256	url	index_url	index_sha256
+qemu-user-static	amd64	1:6.2+dfsg-2ubuntu6.31	13047942	2d22939f98f2ee8b84c5cc53b01082a4a937cfc7b4a8aa432788b9eaf4a14a41	https://archive.ubuntu.com/ubuntu/pool/universe/q/qemu/qemu-user-static_6.2+dfsg-2ubuntu6.31_amd64.deb	https://archive.ubuntu.com/ubuntu/dists/jammy-updates/universe/binary-amd64/by-hash/SHA256/d6e90347945395b2697b8cb7643c975907388218866c7c2116cc7a6b45ce636d	d6e90347945395b2697b8cb7643c975907388218866c7c2116cc7a6b45ce636d

@@ -1784,7 +1784,7 @@
    "version_evidence": "二进制内的串 3.10.12 与 [GCC 11.4.0]；578 个非字节码文件与构建机这三个包记录的 md5 全部一致（一次性核对，记录在证据目录）"
   },
   {
-   "distribution": "Ubuntu 22.04 包 qemu-user-static 1:6.2+dfsg-2ubuntu6.31 的两个静态二进制，从构建机的 /usr/bin 拷入",
+   "distribution": "Ubuntu 22.04 qemu-user-static 1:6.2+dfsg-2ubuntu6.31 包档中的两个静态二进制。",
    "factory_paths": [
     "/usr/bin/qemu-aarch64-static",
     "/usr/bin/qemu-arm-static"
@@ -1795,8 +1795,8 @@
    "license_evidence": "构建机同名包 copyright：QEMU as a whole is released under the GNU General Public License version 2（一次性核对）；出厂树内没有这份文本",
    "links": {},
    "name": "qemu-user-static",
-   "notes": "compat 的 L3 模拟层用。出厂树内无 dpkg 登记。配方只是从构建机拷贝，取到哪个版本取决于构建机当天装的是什么。",
-   "recipe": "build/w17e_factory_refresh.py:70-79；build/w17n_build_iso.sh:55 断言两件在位",
+   "notes": "compat 的 L3 模拟层用。出厂树内无 dpkg 登记；离线装配保留两个文件的签名包档内容及权限。",
+   "recipe": "packaging/factory/stage_runtime.py qemu-user-static 按 build/factory-qemu-user-static.artifacts.tsv 校验 Ubuntu 签名索引来源的包档并回放锁内文件。",
    "sha256": {
     "/usr/bin/qemu-aarch64-static": "92c4aeb8dd898de7152c184370ab22f09ae7c5b7279fd300081c76cee3f78a80",
     "/usr/bin/qemu-arm-static": "8504ef93f2a4b7e17b793cc30ce4fed430bfdbd6e33f7a21bae6ccc8d2b1ba55"
@@ -1804,7 +1804,7 @@
    "status": "copied-by-recipe",
    "upstream": "https://www.qemu.org/",
    "version": "6.2.0 (1:6.2+dfsg-2ubuntu6.31)",
-   "version_evidence": "二进制内的串 qemu-aarch64 version 6.2.0 (Debian 1:6.2+dfsg-2ubuntu6.31)；两件都与构建机同名包记录的 md5 一致（一次性核对，记录在证据目录）"
+   "version_evidence": "Ubuntu Jammy Updates 签名索引中的包身份及 SHA-256；包档中的两个二进制与权威树逐件字节、权限一致。"
   },
   {
    "distribution": "rime-luna-pinyin、rime-prelude 的 schema 与词典 yaml 加 rime-essay 的 essay.txt，从仓外目录拷入 factory/；build/*.bin 是在构建机上用 librime 1.11.2 预编的",

@@ -67,7 +67,7 @@ python3 build/third_party_lock.py --selftest
 | Python 运行时 | copied-by-recipe | 1,104 | 3 | 26,207,278 | 3.10.12（包 3.10.12-1~22.04.18） | 二进制内的串；578 个非字节码文件与构建机包记录的 md5 全部一致 |
 | rime 数据 | tracked-in-repo | 18 | 0 | 20,165,260 | **未知** | 只有 `SOURCE-NOTES.txt` 记了组装日期 |
 | Noto Sans Mono CJK SC | unmanaged | 1 | 0 | 16,393,784 | 2.004 | 字体名表 |
-| qemu-user-static | copied-by-recipe | 2 | 0 | 10,020,416 | 6.2.0（包 1:6.2+dfsg-2ubuntu6.31） | 二进制内的串；与构建机包记录一致 |
+| qemu-user-static | copied-by-recipe | 2 | 0 | 10,020,416 | 6.2.0（包 1:6.2+dfsg-2ubuntu6.31） | Ubuntu Jammy Updates 签名索引和精确包档 |
 | 文泉驿微米黑 | unmanaged | 6 | 1 | 5,237,421 | 0.2.0-beta-3.1 | 树内 changelog |
 | leveldb（aik-ime 运行库） | tracked-in-repo | 1 | 1 | 302,000 | 1.23（包 1.23-3build1） | 同 ICU |
 | busybox | tracked-in-repo | 1 | 109 | 2,193,272 | 1.30.1（包 busybox-static 1:1.30.1-7ubuntu3.1） | 二进制内的串；与构建机包记录一致 |
@@ -133,7 +133,8 @@ python3 build/third_party_lock.py --selftest
 Python 运行时已补 [离线回放配方](../BUILD.md#出厂一方件与共享运行时回放)。2026-12-04 实测
 三个 Jammy 包档的 578 个非缓存文件和重新生成的 526 个字节码均与锁一致，3 条链接也一致。
 正式 v5 双版安装树同样逐项通过对账。底层 fbterm 和四个依赖库从五份经签名索引验证的精确包档回放，
-与锁内 24 个文件和 3 条链接一致。两个运行时都使用同一个[离线入口](../BUILD.md#出厂一方件与共享运行时回放)。
+与锁内 24 个文件和 3 条链接一致。qemu-user-static 的两件也由经签名索引验证的包档回放，
+与权威树及正式 v5 双版文件的 SHA-256 和权限一致。这三个运行时使用同一[离线入口](../BUILD.md#出厂一方件与共享运行时回放)。
 
 任务书 ENG-07 一行写的「26 个入库 ELF」与现状不符：树宪章与门禁白名单都是 14 个，本棒实测被跟踪的 ELF 也是 14 个
 （3 个一方件的同源锚，加 `factory/` 下 11 个）。【推断】26 是 ENG-01 清出 12 个测试 ELF 之前的数。
