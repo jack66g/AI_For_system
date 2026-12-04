@@ -303,7 +303,7 @@ GDB 1 个。另核对 109 个 conffile，104 个一致、5 个有差异。该对
 | aik-ime 运行库 | 9 | 36,816,488 | 8 | ICU 70、boost regex 1.74、leveldb、marisa、opencc、snappy、yaml-cpp | 构建宿主的系统库 | `build/p55_factory_stage.sh:38-43` | 未见 |
 | Python 运行时 | 1,104 | 26,207,278 | 3 | 二进制串 `3.10.12`、`[GCC 11.4.0]` | Ubuntu 22.04 的 python3.10 包，**不在 dpkg 库** | 无。仓内只有性能台架的注入命令 `AIKernel/test/perf/k9_perf.py:51-53`，注释写明「不动 factory 装机面」 | 有：`/usr/lib/python3.10/LICENSE.txt` 随标准库出厂 |
 | rime 数据 | 18 | 20,165,260 | 0 | luna-pinyin、essay 与预编译字典 | 仓外目录 | `build/p55_factory_stage.sh:46-48` | 只有来源说明 `SOURCE-NOTES.txt` |
-| Noto Sans Mono CJK SC | 1 | 16,393,784 | 0 | 字体名表：Version 2.004，许可字段写明 SIL OFL 1.1 | 手工拷入 | 无。只被 `factory/etc/fonts/fonts.conf:6`、`:9` 引用 | 未见 |
+| Noto Sans Mono CJK SC | 1 | 16,393,784 | 0 | 2.004，上游文件与权威树及正式双版一致 | Noto Sans CJK 固定标签 Sans2.004 | [离线装配](../../../BUILD.md#默认等宽中文字体装配) | 许可证全文已从上游取证 |
 | qemu-user-static | 2 | 10,020,416 | 0 | 6.2.0（包 1:6.2+dfsg-2ubuntu6.31），正式 v5 双版和权威树均与签名包档内容一致 | Ubuntu Jammy Updates 签名索引 | [离线装配](../../../BUILD.md#出厂一方件与共享运行时回放) | 未见 |
 | 文泉驿微米黑 | 6 | 5,237,421 | 1 | 0.2.0-beta-3.1，权威树及正式 v5 双版与包档一致 | Ubuntu Jammy Universe 签名索引 | [离线装配](../../../BUILD.md#出厂一方件与共享运行时回放) | 有 |
 | busybox | 1 | 2,193,272 | 109 | 二进制串 `BusyBox v1.30.1 (Ubuntu 1:1.30.1-7ubuntu3.1)` | 仓内跟踪的二进制 `factory/usr/local/bin/busybox` | 无 | 未见 |

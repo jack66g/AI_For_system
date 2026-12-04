@@ -465,6 +465,20 @@ python3 packaging/factory/stage_runtime.py fonts-wqy-microhei stage "$wqy_cache"
 `ld.so.conf.d/aik-ime.conf` 后，用 `sudo chroot "$factory_base_dir" ldconfig` 生成共享库缓存。
 项目服务的运行仍需相应的完整覆盖层。
 
+#### 默认等宽中文字体装配
+
+fbterm 的出厂 Fontconfig 配置优先使用 Noto Sans Mono CJK SC。取固定上游提交的
+[Sans2.004 OTF](https://github.com/notofonts/noto-cjk/blob/523d033d6cb47f4a80c58a35753646f5c3608a78/Sans/Mono/NotoSansMonoCJKsc-Regular.otf)，
+用离线入口按第三方锁校验大小、SHA-256 和目标路径。许可证全文可从同一提交取得。
+[上游 OFL](https://github.com/notofonts/noto-cjk/blob/523d033d6cb47f4a80c58a35753646f5c3608a78/LICENSE)
+
+```sh
+sudo python3 packaging/factory/stage_noto_font.py "$noto_font" "$factory_base_dir"
+python3 packaging/factory/stage_noto_font.py "$noto_font" "$factory_base_dir" --check
+```
+
+验收使用出厂 Fontconfig 配置，`monospace:lang=zh-cn` 选中装配后的锁定字体。
+
 #### API 离线装配
 
 在已准备一方件构建产物的检出里单独构建 API，随后显式加 `--with-api`。装入目标树的文件

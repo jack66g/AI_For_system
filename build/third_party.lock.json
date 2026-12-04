@@ -564,25 +564,25 @@
    }
   },
   {
-   "distribution": "手工拷入出厂树；取自哪个发布包树内没有记录",
+   "distribution": "Noto Sans CJK Sans2.004 上游提交 523d033d6cb47f4a80c58a35753646f5c3608a78 的简体中文等宽 OTF。",
    "factory_paths": [
     "/usr/local/share/aikernel/fonts/NotoSansMonoCJKsc-Regular.otf"
    ],
    "license": [
     "OFL-1.1"
    ],
-   "license_evidence": "字体名表的许可证字段写明 SIL Open Font License 1.1；出厂树内没有 OFL 全文",
+   "license_evidence": "字体名表记录 OFL-1.1；上游全文 https://github.com/notofonts/noto-cjk/blob/523d033d6cb47f4a80c58a35753646f5c3608a78/LICENSE，Git blob d952d62c065f3f35fb83a173496e90b21525aef3。",
    "links": {},
    "name": "noto-sans-mono-cjk-sc",
-   "notes": "出厂 fbterm 的等宽中文字体。",
-   "recipe": "无。只被 factory/etc/fonts/fonts.conf:6、:9 引用",
+   "notes": "出厂 fbterm 的等宽中文字体；离线配方保留锁定字体内容和权限。",
+   "recipe": "packaging/factory/stage_noto_font.py 校验固定上游字体的大小与 SHA-256 后回放到出厂路径。",
    "sha256": {
     "/usr/local/share/aikernel/fonts/NotoSansMonoCJKsc-Regular.otf": "ec04cc376b34887cedbdf84074e2e226ed2761eeabdcb9173fc1dd7bfd153ef7"
    },
-   "status": "unmanaged",
-   "upstream": "https://github.com/notofonts/noto-cjk",
+   "status": "copied-by-recipe",
+   "upstream": "https://github.com/notofonts/noto-cjk/blob/523d033d6cb47f4a80c58a35753646f5c3608a78/Sans/Mono/NotoSansMonoCJKsc-Regular.otf",
    "version": "2.004",
-   "version_evidence": "字体名表的 Version 字段（工具读出）"
+   "version_evidence": "Sans2.004 标签的 Git blob 5ff7011ee3c76bb800e3c7ed0ed496427c3477de；上游字节与权威树和正式 v5 双版 SHA-256 一致。"
   },
   {
    "distribution": "官方 Ollama v0.34.4 Linux amd64 发布包中的 CPU 运行件",

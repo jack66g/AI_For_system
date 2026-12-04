@@ -66,7 +66,7 @@ python3 build/third_party_lock.py --selftest
 | ICU（aik-ime 运行库） | tracked-in-repo | 3 | 3 | 34,867,608 | 70.1（包 70.1-2） | 文件名；与构建机同名包记录的 md5 一致 |
 | Python 运行时 | copied-by-recipe | 1,104 | 3 | 26,207,278 | 3.10.12（包 3.10.12-1~22.04.18） | 二进制内的串；578 个非字节码文件与构建机包记录的 md5 全部一致 |
 | rime 数据 | tracked-in-repo | 18 | 0 | 20,165,260 | **未知** | 只有 `SOURCE-NOTES.txt` 记了组装日期 |
-| Noto Sans Mono CJK SC | unmanaged | 1 | 0 | 16,393,784 | 2.004 | 字体名表 |
+| Noto Sans Mono CJK SC | copied-by-recipe | 1 | 0 | 16,393,784 | 2.004 | 固定的上游 Git blob 与正式双版归档一致 |
 | qemu-user-static | copied-by-recipe | 2 | 0 | 10,020,416 | 6.2.0（包 1:6.2+dfsg-2ubuntu6.31） | Ubuntu Jammy Updates 签名索引和精确包档 |
 | 文泉驿微米黑 | copied-by-recipe | 6 | 1 | 5,237,421 | 0.2.0-beta-3.1 | Ubuntu Jammy Universe 签名索引和精确包档 |
 | leveldb（aik-ime 运行库） | tracked-in-repo | 1 | 1 | 302,000 | 1.23（包 1.23-3build1） | 同 ICU |
@@ -128,7 +128,7 @@ python3 build/third_party_lock.py --selftest
 | 只有一句通告 | busybox、smartmontools | 二进制里有许可通告，没有完整文本 |
 | 旧一个安全修订 | libfreetype6（0.3 对 0.4）、libpng16-16（0.6 对 0.7） | 相对构建机上的同名包。此前没有任何机制能发现这种落后，现在锁定至少能钉住它 |
 | 没有 dpkg 登记 | 20 个组件全部 | 它们不在任何包清单里，apt 与 dpkg 都看不见，升级与漏洞扫描都覆盖不到 |
-| 建立步骤不在仓内 | busybox 的 106 个 applet 链接、Noto 字体 | 没有配方，重装一棵树时这些不会自己出现 |
+| 建立步骤不在仓内 | busybox 的 106 个 applet 链接 | 没有配方，重装一棵树时这些不会自己出现 |
 
 Python 运行时已补 [离线回放配方](../BUILD.md#出厂一方件与共享运行时回放)。2026-12-04 实测
 三个 Jammy 包档的 578 个非缓存文件和重新生成的 526 个字节码均与锁一致，3 条链接也一致。
