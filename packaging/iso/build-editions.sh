@@ -53,7 +53,14 @@ tar -C "$seed" \
     --exclude='./etc/systemd/system/multi-user.target.wants/aik-desktop.service' \
     --exclude='./root/.ssh/authorized_keys' \
     --exclude='./var/lib/ollama/.ollama/id_ed25519*' \
+    --exclude='./etc/profile.d/auto-fbterm.sh.superseded17' \
+    --exclude='./home/aiuser/.aikernel/history' \
+    --exclude='./var/lib/apt/lists/partial/*' \
     -cf - . | tar -C "$root" -xpf -
+
+# systemd-networkd passes the installed machine's per-link DNS to resolved.
+# Use the same stub as the installer's static network configuration.
+ln -sfnT -- /run/systemd/resolve/stub-resolv.conf "$root/etc/resolv.conf"
 
 python3 "$repo/packaging/iso/lock_root_password.py" --stage-root "$root"
 

@@ -72,6 +72,10 @@ chmod 644 "$TAR"; sync
 tar -xOf "$TAR" ./etc/motd | grep -q "$VERSION" || { echo "motd not $VERSION"; exit 1; }
 # B7-1：双 ISO 的 edition 标记必须与本次打版一致（legacy 单版豁免）。
 if [ "$EDITION" != legacy ]; then
+    if [ "$(readlink -- "$FROOT/etc/resolv.conf")" != /run/systemd/resolve/stub-resolv.conf ]; then
+        echo "edition resolver must use the systemd-resolved stub" >&2
+        exit 1
+    fi
     edition_mark=$(tar -xOf "$TAR" ./etc/aikernel/edition 2>/dev/null || true)
     [ "$edition_mark" = "$EDITION" ] || {
         echo "edition marker '$edition_mark' != '$EDITION'"; exit 1; }
@@ -247,6 +251,9 @@ if [ "$EDITION" != legacy ]; then
     TAR_DENY+=(
         '^\./root/\.ssh/authorized_keys$'
         '^\./var/lib/ollama/\.ollama/id_ed25519'
+        '^\./etc/profile\.d/auto-fbterm\.sh\.superseded17(/|$)'
+        '^\./home/aiuser/\.aikernel/history(/|$)'
+        '^\./var/lib/apt/lists/partial/.+'
     )
 fi
 # /home 下允许出现的用户：用允许集，不写死打版机用户名
