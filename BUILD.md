@@ -471,9 +471,23 @@ sudo python3 packaging/factory/stage_runtime.py busybox-static stage "$busybox_c
 python3 packaging/factory/stage_runtime.py busybox-static stage "$busybox_cache" "$factory_base_dir" --check
 ```
 
-这些运行时 profile 只布置锁内文件，保留 154 项 dpkg 基座状态。加上仓内 aik-ime 库和
-`ld.so.conf.d/aik-ime.conf` 后，用 `sudo chroot "$factory_base_dir" ldconfig` 生成共享库缓存。
+这些运行时 profile 只布置锁内文件，保留 154 项 dpkg 基座状态。
 项目服务的运行仍需相应的完整覆盖层。
+
+#### 输入法库和字典装配
+
+从仓内出厂资产回放 aik-ime 的 9 个共享库文件、8 条库链接、18 个 Rime 数据文件和加载器配置。
+配方在写入前核对第三方锁与目标冲突。装配后可在该根树内重建动态链接缓存。
+
+```sh
+sudo python3 packaging/factory/stage_ime_assets.py --root "$factory_base_dir"
+python3 packaging/factory/stage_ime_assets.py --root "$factory_base_dir" --check
+sudo chroot "$factory_base_dir" ldconfig
+```
+
+使用上述运行时配方、Noto、Ollama 和一方件入口在同一棵基座合装后，第三方锁检查
+1203 个文件和 135 条链接，结果为 CLEAN。
+[合装记录](docs/ledger/daily/2026/2026-12-05.md#plan-2-e-1--eng-05-输入法资产与第三方运行件合装)
 
 #### 默认等宽中文字体装配
 

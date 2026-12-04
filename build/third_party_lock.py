@@ -191,8 +191,11 @@ def walk_dir(root, prefix, found, problems):
     """Every regular file and symlink below root+prefix; symlinks are not followed."""
     try:
         names = sorted(os.listdir(root + prefix))
+    except FileNotFoundError:
+        problems[prefix] = ("MISSING", prefix, "directory absent from the tree")
+        return
     except OSError:
-        problems.append(("UNREADABLE", prefix, "directory cannot be listed"))
+        problems[prefix] = ("UNREADABLE", prefix, "directory cannot be listed")
         return
     for name in names:
         path = prefix + name
@@ -200,7 +203,7 @@ def walk_dir(root, prefix, found, problems):
         try:
             mode = os.lstat(node).st_mode
         except OSError:
-            problems.append(("MISSING", path, "vanished"))
+            problems[path] = ("MISSING", path, "vanished")
             continue
         if stat.S_ISDIR(mode):
             walk_dir(root, path + "/", found, problems)
@@ -209,7 +212,7 @@ def walk_dir(root, prefix, found, problems):
         elif stat.S_ISREG(mode):
             found[path] = ("file", digest(node))
         else:
-            problems.append(("EXTRA", path, "neither file nor symlink"))
+            problems[path] = ("EXTRA", path, "neither file nor symlink")
 
 
 def collect(root, comp):
@@ -555,6 +558,21 @@ def selftest(lock_file):
 
         issues, _ = run()
         verify("a faithful tree and repository check out clean", not issues, issues[:4])
+
+        folder = os.path.join(root, "usr/lib/x")
+        saved = folder + "-saved"
+        os.rename(folder, saved)
+        try:
+            issues, _ = run()
+            verify("a missing locked directory reports its missing files and link",
+                  [(item[1], item[2]) for item in issues] ==
+                  [("MISSING", "/usr/lib/x/data.txt"), ("MISSING", "/usr/lib/x/real.so.1"),
+                   ("LINK-MISSING", "/usr/lib/x/real.so")])
+            _, unsafe = generate(root, lock)
+            verify("regeneration refuses to silently drop a locked directory",
+                  any("MISSING /usr/lib/x/" in item for item in unsafe))
+        finally:
+            os.rename(saved, folder)
 
         real = os.path.join(root, "usr/lib/x/real.so.1")
         with open(real, "r+b") as fh:

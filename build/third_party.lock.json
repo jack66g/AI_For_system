@@ -13,7 +13,7 @@
    "links": {},
    "name": "aik-ime-boost-regex",
    "notes": "aik-ime 的运行库之一；出厂树内无 dpkg 登记。",
-   "recipe": "build/p55_factory_stage.sh:38-43（从构建机 /lib/x86_64-linux-gnu 拷入 factory/）",
+   "recipe": "packaging/factory/stage_ime_assets.py 从仓内出厂件按第三方锁回放；原始库曾由 build/p55_factory_stage.sh 从构建机拷入。",
    "repo_paths": [
     "factory/usr/local/lib/aik-ime/libboost_regex.so.1.74.0"
    ],
@@ -46,7 +46,7 @@
    },
    "name": "aik-ime-icu",
    "notes": "aik-ime 的运行库之一，libicudata.so.70.1 单件约 29 MB，是 aik-ime 运行库的主体；出厂树内无 dpkg 登记。",
-   "recipe": "build/p55_factory_stage.sh:38-43（从构建机 /lib/x86_64-linux-gnu 拷入 factory/）",
+   "recipe": "packaging/factory/stage_ime_assets.py 从仓内出厂件按第三方锁回放；原始库曾由 build/p55_factory_stage.sh 从构建机拷入。",
    "repo_paths": [
     "factory/usr/local/lib/aik-ime/libicudata.so.70",
     "factory/usr/local/lib/aik-ime/libicudata.so.70.1",
@@ -80,7 +80,7 @@
    },
    "name": "aik-ime-leveldb",
    "notes": "aik-ime 的运行库之一；出厂树内无 dpkg 登记。",
-   "recipe": "build/p55_factory_stage.sh:38-43（从构建机 /lib/x86_64-linux-gnu 拷入 factory/）",
+   "recipe": "packaging/factory/stage_ime_assets.py 从仓内出厂件按第三方锁回放；原始库曾由 build/p55_factory_stage.sh 从构建机拷入。",
    "repo_paths": [
     "factory/usr/local/lib/aik-ime/libleveldb.so.1.23.0",
     "factory/usr/local/lib/aik-ime/libleveldb.so.1d"
@@ -108,7 +108,7 @@
    },
    "name": "aik-ime-marisa-trie",
    "notes": "aik-ime 的运行库之一；出厂树内无 dpkg 登记。",
-   "recipe": "build/p55_factory_stage.sh:38-43（从构建机 /lib/x86_64-linux-gnu 拷入 factory/）",
+   "recipe": "packaging/factory/stage_ime_assets.py 从仓内出厂件按第三方锁回放；原始库曾由 build/p55_factory_stage.sh 从构建机拷入。",
    "repo_paths": [
     "factory/usr/local/lib/aik-ime/libmarisa.so.0",
     "factory/usr/local/lib/aik-ime/libmarisa.so.0.0.0"
@@ -136,7 +136,7 @@
    },
    "name": "aik-ime-opencc",
    "notes": "aik-ime 的运行库之一；出厂树内无 dpkg 登记。",
-   "recipe": "build/p55_factory_stage.sh:38-43（从构建机 /lib/x86_64-linux-gnu 拷入 factory/）",
+   "recipe": "packaging/factory/stage_ime_assets.py 从仓内出厂件按第三方锁回放；原始库曾由 build/p55_factory_stage.sh 从构建机拷入。",
    "repo_paths": [
     "factory/usr/local/lib/aik-ime/libopencc.so.1.1",
     "factory/usr/local/lib/aik-ime/libopencc.so.1.1.3"
@@ -164,7 +164,7 @@
    },
    "name": "aik-ime-snappy",
    "notes": "aik-ime 的运行库之一；出厂树内无 dpkg 登记。",
-   "recipe": "build/p55_factory_stage.sh:38-43（从构建机 /lib/x86_64-linux-gnu 拷入 factory/）",
+   "recipe": "packaging/factory/stage_ime_assets.py 从仓内出厂件按第三方锁回放；原始库曾由 build/p55_factory_stage.sh 从构建机拷入。",
    "repo_paths": [
     "factory/usr/local/lib/aik-ime/libsnappy.so.1",
     "factory/usr/local/lib/aik-ime/libsnappy.so.1.1.8"
@@ -192,7 +192,7 @@
    },
    "name": "aik-ime-yaml-cpp",
    "notes": "aik-ime 的运行库之一；出厂树内无 dpkg 登记。",
-   "recipe": "build/p55_factory_stage.sh:38-43（从构建机 /lib/x86_64-linux-gnu 拷入 factory/）",
+   "recipe": "packaging/factory/stage_ime_assets.py 从仓内出厂件按第三方锁回放；原始库曾由 build/p55_factory_stage.sh 从构建机拷入。",
    "repo_paths": [
     "factory/usr/local/lib/aik-ime/libyaml-cpp.so.0.7",
     "factory/usr/local/lib/aik-ime/libyaml-cpp.so.0.7.0"
@@ -1819,7 +1819,7 @@
    "links": {},
    "name": "rime-data",
    "notes": "aik-ime 的输入数据。上游许可需要到各上游仓核实后补上。",
-   "recipe": "build/p55_factory_stage.sh:46-48（从仓外目录拷入 factory/）；build/w17n_factory_refresh.py:225 整目录拷进出厂树",
+   "recipe": "packaging/factory/stage_ime_assets.py 从仓内出厂件按第三方锁回放；预编字典的原始组装来源见 SOURCE-NOTES.txt。",
    "repo_map": {
     "/usr/share/rime-data/": "factory/usr/share/rime-data/"
    },
