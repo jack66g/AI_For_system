@@ -452,6 +452,15 @@ sudo python3 packaging/factory/stage_runtime.py smartmontools stage "$smartmonto
 python3 packaging/factory/stage_runtime.py smartmontools stage "$smartmontools_cache" "$factory_base_dir" --check
 ```
 
+文泉驿微米黑从 [fonts-wqy-microhei 包档锁](build/factory-fonts-wqy-microhei.artifacts.tsv) 回放。
+配方校验 `all` 架构包身份，装入字体、配置、版权说明等六个文件和一条相对链接。
+
+```sh
+python3 packaging/factory/stage_runtime.py fonts-wqy-microhei fetch "$wqy_cache"
+sudo python3 packaging/factory/stage_runtime.py fonts-wqy-microhei stage "$wqy_cache" "$factory_base_dir"
+python3 packaging/factory/stage_runtime.py fonts-wqy-microhei stage "$wqy_cache" "$factory_base_dir" --check
+```
+
 这些运行时 profile 只布置锁内文件，保留 154 项 dpkg 基座状态。加上仓内 aik-ime 库和
 `ld.so.conf.d/aik-ime.conf` 后，用 `sudo chroot "$factory_base_dir" ldconfig` 生成共享库缓存。
 项目服务的运行仍需相应的完整覆盖层。

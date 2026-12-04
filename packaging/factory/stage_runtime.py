@@ -27,10 +27,11 @@ STDLIB = PurePosixPath("/usr/lib/python3.10")
 PYTHON_PACKAGES = {"python3.10-minimal", "libpython3.10-minimal", "libpython3.10-stdlib"}
 FBTERM_PACKAGES = {"fbterm", "libfontconfig1", "libfreetype6", "libpng16-16", "libx86-1"}
 PROFILES = {
-    "python": ({"python-runtime"}, PYTHON_PACKAGES),
-    "fbterm": (FBTERM_PACKAGES, FBTERM_PACKAGES),
-    "qemu-user-static": ({"qemu-user-static"}, {"qemu-user-static"}),
-    "smartmontools": ({"smartmontools"}, {"smartmontools"}),
+    "python": ({"python-runtime"}, PYTHON_PACKAGES, "amd64"),
+    "fbterm": (FBTERM_PACKAGES, FBTERM_PACKAGES, "amd64"),
+    "qemu-user-static": ({"qemu-user-static"}, {"qemu-user-static"}, "amd64"),
+    "smartmontools": ({"smartmontools"}, {"smartmontools"}, "amd64"),
+    "fonts-wqy-microhei": ({"fonts-wqy-microhei"}, {"fonts-wqy-microhei"}, "all"),
 }
 COMPILE = """
 import json
@@ -44,19 +45,19 @@ for source, filename, destination in json.load(sys.stdin):
 
 
 def locked_archives(profile):
-    _, packages = PROFILES[profile]
+    _, packages, architecture = PROFILES[profile]
     archives = base.read_artifact_table(BUILD / f"factory-{profile}.artifacts.tsv")
     identities = list(archives)
     if ({name for name, _, _ in identities} != packages or len(identities) != len(packages)
-            or {arch for _, arch, _ in identities} != {"amd64"}):
-        raise ValueError(f"{profile}: expected the locked amd64 package set")
+            or {arch for _, arch, _ in identities} != {architecture}):
+        raise ValueError(f"{profile}: expected the locked {architecture} package set")
     if profile == "python" and len({version for _, _, version in identities}) != 1:
         raise ValueError("Python packages must come from the same build")
     return list(archives.values())
 
 
 def runtime_inventory(profile):
-    names, _ = PROFILES[profile]
+    names, _, _ = PROFILES[profile]
     lock = load_lock(BUILD / "third_party.lock.json")
     components = {item["name"]: item for item in lock["components"] if item["name"] in names}
     if components.keys() != names:

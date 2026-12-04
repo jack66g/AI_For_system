@@ -68,7 +68,7 @@ python3 build/third_party_lock.py --selftest
 | rime 数据 | tracked-in-repo | 18 | 0 | 20,165,260 | **未知** | 只有 `SOURCE-NOTES.txt` 记了组装日期 |
 | Noto Sans Mono CJK SC | unmanaged | 1 | 0 | 16,393,784 | 2.004 | 字体名表 |
 | qemu-user-static | copied-by-recipe | 2 | 0 | 10,020,416 | 6.2.0（包 1:6.2+dfsg-2ubuntu6.31） | Ubuntu Jammy Updates 签名索引和精确包档 |
-| 文泉驿微米黑 | unmanaged | 6 | 1 | 5,237,421 | 0.2.0-beta-3.1 | 树内 changelog |
+| 文泉驿微米黑 | copied-by-recipe | 6 | 1 | 5,237,421 | 0.2.0-beta-3.1 | Ubuntu Jammy Universe 签名索引和精确包档 |
 | leveldb（aik-ime 运行库） | tracked-in-repo | 1 | 1 | 302,000 | 1.23（包 1.23-3build1） | 同 ICU |
 | busybox | tracked-in-repo | 1 | 109 | 2,193,272 | 1.30.1（包 busybox-static 1:1.30.1-7ubuntu3.1） | 二进制内的串；与构建机包记录一致 |
 | smartmontools | copied-by-recipe | 2 | 0 | 1,073,738 | 7.2（包 7.2-1ubuntu0.1） | Ubuntu Jammy Updates 签名索引和精确包档 |
@@ -135,7 +135,8 @@ Python 运行时已补 [离线回放配方](../BUILD.md#出厂一方件与共享
 正式 v5 双版安装树同样逐项通过对账。底层 fbterm 和四个依赖库从五份经签名索引验证的精确包档回放，
 与锁内 24 个文件和 3 条链接一致。qemu-user-static 的两件也由经签名索引验证的包档回放，
 与权威树及正式 v5 双版文件的 SHA-256 和权限一致。smartmontools 的程序与数据库同样通过包档、权威树和双版归档核对。
-这四个运行时使用同一[离线入口](../BUILD.md#出厂一方件与共享运行时回放)。
+文泉驿微米黑的六文件及一链接也从签名包档逐项回放，并与正式 v5 双版对账。
+这五个运行时使用同一[离线入口](../BUILD.md#出厂一方件与共享运行时回放)。
 
 任务书 ENG-07 一行写的「26 个入库 ELF」与现状不符：树宪章与门禁白名单都是 14 个，本棒实测被跟踪的 ELF 也是 14 个
 （3 个一方件的同源锚，加 `factory/` 下 11 个）。【推断】26 是 ENG-01 清出 12 个测试 ELF 之前的数。
