@@ -30,6 +30,7 @@ PROFILES = {
     "python": ({"python-runtime"}, PYTHON_PACKAGES),
     "fbterm": (FBTERM_PACKAGES, FBTERM_PACKAGES),
     "qemu-user-static": ({"qemu-user-static"}, {"qemu-user-static"}),
+    "smartmontools": ({"smartmontools"}, {"smartmontools"}),
 }
 COMPILE = """
 import json

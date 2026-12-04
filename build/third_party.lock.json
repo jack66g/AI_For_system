@@ -1849,7 +1849,7 @@
    "version_evidence": "各上游仓的提交号没有记录；SOURCE-NOTES.txt 只记了 2026-11-20 组装与 librime 的版本"
   },
   {
-   "distribution": "Ubuntu 22.04 包 smartmontools 7.2 的二进制与驱动数据库；只有两件进了树，没有 copyright 与 man；包修订号树内没有记录",
+   "distribution": "Ubuntu 22.04 包 smartmontools 7.2-1ubuntu0.1 提供 smartctl 及 drivedb.h。",
    "factory_paths": [
     "/usr/sbin/smartctl",
     "/usr/share/smartmontools/drivedb.h"
@@ -1860,16 +1860,16 @@
    "license_evidence": "二进制内的通告 …GNU General Public License; either version 2, or (at your option) any later version；出厂树内没有完整文本",
    "links": {},
    "name": "smartmontools",
-   "notes": "不在出厂树的 dpkg 库里，只有它的依赖 libsmartcols1 在。构建机上没有这个包，无从做包记录的交叉核对。",
-   "recipe": "无",
+   "notes": "出厂树内无 dpkg 登记。离线配方布置 smartctl 和硬盘数据库两件。",
+   "recipe": "packaging/factory/stage_runtime.py smartmontools 按 build/factory-smartmontools.artifacts.tsv 校验 Ubuntu 签名索引来源的包档并回放锁内文件。",
    "sha256": {
     "/usr/sbin/smartctl": "68c036480c95391af88d026d63c7048a6abdff1fc64294c7b1772a20d403e940",
     "/usr/share/smartmontools/drivedb.h": "262ede75bdb724effb288bd186f16d7a14e4a612e632118af5c4364a4cf7cf25"
    },
-   "status": "unmanaged",
+   "status": "copied-by-recipe",
    "upstream": "https://www.smartmontools.org/",
-   "version": "7.2 (2020-12-30 r5155)",
-   "version_evidence": "二进制内的串 smartmontools release 7.2 dated 2020-12-30 与 7.2 2020-12-30 r5155；构建标志是 Ubuntu 包的"
+   "version": "7.2 (7.2-1ubuntu0.1)",
+   "version_evidence": "Ubuntu Jammy Updates 签名索引中的精确包身份及 SHA-256；smartctl 和 drivedb.h 均与权威树逐字节一致。"
   },
   {
    "distribution": "源码 vendored 在本仓（合并后的 sqlite3.c 与头文件），链进一方件",

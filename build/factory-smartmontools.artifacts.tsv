@@ -1,0 +1,2 @@
+package	architecture	version	size	sha256	url	index_url	index_sha256
+smartmontools	amd64	7.2-1ubuntu0.1	582790	14be951157b8c2924b4044f58a68eb1472f35bc65698c3a9d721a9cc161ca671	https://archive.ubuntu.com/ubuntu/pool/main/s/smartmontools/smartmontools_7.2-1ubuntu0.1_amd64.deb	https://archive.ubuntu.com/ubuntu/dists/jammy-updates/main/binary-amd64/by-hash/SHA256/a08b24382db484ed6ec1b2fb5582a53b71dd1bcb970d9843fca39874a7e574dd	a08b24382db484ed6ec1b2fb5582a53b71dd1bcb970d9843fca39874a7e574dd

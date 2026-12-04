@@ -71,7 +71,7 @@ python3 build/third_party_lock.py --selftest
 | 文泉驿微米黑 | unmanaged | 6 | 1 | 5,237,421 | 0.2.0-beta-3.1 | 树内 changelog |
 | leveldb（aik-ime 运行库） | tracked-in-repo | 1 | 1 | 302,000 | 1.23（包 1.23-3build1） | 同 ICU |
 | busybox | tracked-in-repo | 1 | 109 | 2,193,272 | 1.30.1（包 busybox-static 1:1.30.1-7ubuntu3.1） | 二进制内的串；与构建机包记录一致 |
-| smartmontools | unmanaged | 2 | 0 | 1,073,738 | 7.2（2020-12-30 r5155） | 二进制内的串 |
+| smartmontools | copied-by-recipe | 2 | 0 | 1,073,738 | 7.2（包 7.2-1ubuntu0.1） | Ubuntu Jammy Updates 签名索引和精确包档 |
 | boost regex（aik-ime 运行库） | tracked-in-repo | 1 | 0 | 989,872 | 1.74.0（包 1.74.0-14ubuntu3） | 同 ICU |
 | libfreetype6 | copied-by-recipe | 4 | 1 | 844,497 | 2.11.1（包 …ubuntu0.3） | 树内 changelog |
 | libpng16-16 | copied-by-recipe | 8 | 1 | 329,601 | 1.6.37（包 …ubuntu0.6） | 树内 changelog |
@@ -128,13 +128,14 @@ python3 build/third_party_lock.py --selftest
 | 只有一句通告 | busybox、smartmontools | 二进制里有许可通告，没有完整文本 |
 | 旧一个安全修订 | libfreetype6（0.3 对 0.4）、libpng16-16（0.6 对 0.7） | 相对构建机上的同名包。此前没有任何机制能发现这种落后，现在锁定至少能钉住它 |
 | 没有 dpkg 登记 | 20 个组件全部 | 它们不在任何包清单里，apt 与 dpkg 都看不见，升级与漏洞扫描都覆盖不到 |
-| 建立步骤不在仓内 | busybox 的 106 个 applet 链接、Noto 字体、smartmontools | 没有配方，重装一棵树时这些不会自己出现 |
+| 建立步骤不在仓内 | busybox 的 106 个 applet 链接、Noto 字体 | 没有配方，重装一棵树时这些不会自己出现 |
 
 Python 运行时已补 [离线回放配方](../BUILD.md#出厂一方件与共享运行时回放)。2026-12-04 实测
 三个 Jammy 包档的 578 个非缓存文件和重新生成的 526 个字节码均与锁一致，3 条链接也一致。
 正式 v5 双版安装树同样逐项通过对账。底层 fbterm 和四个依赖库从五份经签名索引验证的精确包档回放，
 与锁内 24 个文件和 3 条链接一致。qemu-user-static 的两件也由经签名索引验证的包档回放，
-与权威树及正式 v5 双版文件的 SHA-256 和权限一致。这三个运行时使用同一[离线入口](../BUILD.md#出厂一方件与共享运行时回放)。
+与权威树及正式 v5 双版文件的 SHA-256 和权限一致。smartmontools 的程序与数据库同样通过包档、权威树和双版归档核对。
+这四个运行时使用同一[离线入口](../BUILD.md#出厂一方件与共享运行时回放)。
 
 任务书 ENG-07 一行写的「26 个入库 ELF」与现状不符：树宪章与门禁白名单都是 14 个，本棒实测被跟踪的 ELF 也是 14 个
 （3 个一方件的同源锚，加 `factory/` 下 11 个）。【推断】26 是 ENG-01 清出 12 个测试 ELF 之前的数。
