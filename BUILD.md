@@ -453,6 +453,21 @@ API 与现有一方件一同预检，源缺失或目标冲突时报告错误。�
 刷新和 ISO 入口继续按原发布配方执行。启动还需安装仓内 API 单元和 `tools.json`，并按下节
 安排启用链接。生产模型、记忆存储配置及 API 凭据在其各自部署环节提供。
 
+#### Ollama 运行件装配
+
+使用 [Ollama v0.34.4 的 Linux amd64 官方包](https://github.com/ollama/ollama/releases/tag/v0.34.4)
+或已从该包提取并验证的运行件缓存。两者的大小和 SHA-256 见[包档锁](build/factory-ollama.archive.json)。
+装配工具使用 `zstd` 读取归档，按第三方锁验明 36 个文件和 11 条链接，再写入离线根树。
+
+```sh
+sudo python3 packaging/factory/stage_ollama.py "$ollama_archive" "$factory_base_dir"
+python3 packaging/factory/stage_ollama.py "$ollama_archive" "$factory_base_dir" --check
+```
+
+在干净根树启用仓内 `ollama.service` 前，准备其声明的 `ollama` 系统账号和属主为该账号的空模型目录。
+ISO 构建在复制出厂树前和归档后检查模型内容，允许空目录。管理员在装机后按需执行 `ollama pull`，
+模型下载进已安装系统的 `/var/lib/ollama/models`。Ollama、记忆服务和 API 已在无网卡的隔离根联启验证。
+
 #### 出厂服务启用链接回放
 
 从重建基座准备一次性出厂根树时，先安装对应的七个项目 unit 文件和它们需要的运行件，

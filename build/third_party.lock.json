@@ -585,7 +585,7 @@
    "version_evidence": "字体名表的 Version 字段（工具读出）"
   },
   {
-   "distribution": "构建机上的二进制与库目录，拷进出厂树",
+   "distribution": "官方 Ollama v0.34.4 Linux amd64 发布包中的 CPU 运行件",
    "factory_paths": [
     "/usr/local/bin/ollama",
     "/usr/local/lib/ollama/"
@@ -608,8 +608,8 @@
     "/usr/local/lib/ollama/libmtmd.so.0": "libmtmd.so.0.4.1"
    },
    "name": "ollama",
-   "notes": "出厂树里最大的第三方组件：二进制一件，加库目录 35 件（24 件库与工具、11 份依赖的许可与声明）与 11 个链接。定版本需要在台架里执行 ollama --version 或查发布记录；本棒没有执行它，因为它启动时会在家目录写文件。",
-   "recipe": "agent/ai/build-rootfs.sh:303（拷构建机的二进制）；库目录的拷入步骤不在仓内",
+   "notes": "出厂运行件含 Ollama 可执行文件、24 个库与配套工具、11 份依赖许可与声明及 11 条链接。模型文件由系统安装后下载。",
+   "recipe": "packaging/factory/stage_ollama.py 按 build/factory-ollama.archive.json 检查官方包或已验证运行件缓存，再按本锁布置。",
    "sha256": {
     "/usr/local/bin/ollama": "ad9c53441752620a2314a65a798a888d98df3636c8815ca044de591f82892ff4",
     "/usr/local/lib/ollama/CPP_HTTPLIB_LICENSE": "4b45cbe16d7b71b89ae6127e26e0d90a029198ca5e958ad8e3d0b8bbed364d8b",
@@ -650,8 +650,8 @@
    },
    "status": "copied-by-recipe",
    "upstream": "https://github.com/ollama/ollama",
-   "version": "未知",
-   "version_evidence": "二进制里取不到：没有 Go 构建信息，唯一的版本串是报错文案里的示例；库目录文件的修改时间是 2026-09-24。仓内文档没有记录版本"
+   "version": "0.34.4",
+   "version_evidence": "原成品版本处理器静态解析为 0.34.4。官方包的 36 个文件和 11 个链接与权威树逐项一致。隔离客机 /api/version 返回 0.34.4。"
   },
   {
    "distribution": "Ubuntu 22.04 的 python3.10-minimal、libpython3.10-minimal、libpython3.10-stdlib 三个包的内容，从构建机整目录拷入；没有在出厂树的 dpkg 库里登记",

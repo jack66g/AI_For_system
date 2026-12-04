@@ -299,7 +299,7 @@ GDB 1 个。另核对 109 个 conffile，104 个一致、5 个有差异。该对
 
 | 组件 | 件 | 字节 | 链接 | 版本与证据 | 来源 | 树内取用步骤 | 随附许可文本 |
 |---|---:|---:|---:|---|---|---|---|
-| ollama | 36 | 59,878,690 | 11 | **未知**：二进制里取不到（`build/THIRD-PARTY-LOCKS.md` §4） | 构建宿主的二进制与库目录 | `（已退役入宿主档案）:303`（拷宿主件） | 库目录带 11 份依赖的许可与声明文本；ollama 本体的未见 |
+| ollama | 36 | 59,878,690 | 11 | 0.34.4 | 官方 Linux amd64 发布包与权威树逐件一致 | [运行件装配](../../../BUILD.md#ollama-运行件装配) | 有 11 份依赖的许可和声明 |
 | aik-ime 运行库 | 9 | 36,816,488 | 8 | ICU 70、boost regex 1.74、leveldb、marisa、opencc、snappy、yaml-cpp | 构建宿主的系统库 | `build/p55_factory_stage.sh:38-43` | 未见 |
 | Python 运行时 | 1,104 | 26,207,278 | 3 | 二进制串 `3.10.12`、`[GCC 11.4.0]` | Ubuntu 22.04 的 python3.10 包，**不在 dpkg 库** | 无。仓内只有性能台架的注入命令 `AIKernel/test/perf/k9_perf.py:51-53`，注释写明「不动 factory 装机面」 | 有：`/usr/lib/python3.10/LICENSE.txt` 随标准库出厂 |
 | rime 数据 | 18 | 20,165,260 | 0 | luna-pinyin、essay 与预编译字典 | 仓外目录 | `build/p55_factory_stage.sh:46-48` | 只有来源说明 `SOURCE-NOTES.txt` |
@@ -423,7 +423,7 @@ GDB 1 个。另核对 109 个 conffile，104 个一致、5 个有差异。该对
 12. 桌面包图标的署名与许可（44 个来自 Ubuntu Yaru 等主题包）。并入 ENG-07 或桌面线。
 13. 73 个悬垂链接，以及指向未安装单元的启用链接。低优先。
 14. `aiuser` 账号去留（ENG-01 待用户）。
-15. ollama 与 rime 数据的版本、rime 数据的上游许可没有查到，缺什么证据记在 `build/THIRD-PARTY-LOCKS.md` §4。
+15. rime 数据的版本与上游许可待核，缺什么证据记在 `build/THIRD-PARTY-LOCKS.md` §4。
     并入 ENG-07。
 
 ## 7. 复跑

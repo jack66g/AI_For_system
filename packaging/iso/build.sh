@@ -25,10 +25,12 @@ if [ -e "$ISO" ] || [ -L "$ISO" ]; then
     echo "ISO already exists: $ISO" >&2
     exit 1
 fi
+python3 "$REPO/packaging/iso/check_model_free.py" --root "$FROOT"
 work=$(mktemp -d "$(dirname -- "$ISO")/.aikernel-iso.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 ISODIR="$work/image"
 TAR="$ISODIR/rootfs-factory.tar"
+TAR_LIST="$work/factory.list"
 
 tmd5() { tar -xOf "$TAR" "$1" | md5sum | cut -d" " -f1; }
 
@@ -64,6 +66,8 @@ if [ -n "${AIK_ISO_INSTALL_PLAN:-}" ]; then
         "$AIK_ISO_INSTALL_PLAN" "$ISODIR/aikinstall.plan"
 fi
 tar -C "$FROOT" -cf "$TAR" .
+python3 "$REPO/packaging/iso/check_model_free.py" --tar "$TAR"
+tar -tf "$TAR" > "$TAR_LIST" || { echo "cannot list factory tar"; exit 1; }
 chmod 644 "$TAR"; sync
 tar -xOf "$TAR" ./etc/motd | grep -q "$VERSION" || { echo "motd not $VERSION"; exit 1; }
 # B7-1：双 ISO 的 edition 标记必须与本次打版一致（legacy 单版豁免）。
@@ -82,8 +86,6 @@ fi
 [ -f "$REPO/user/ai-runtime/aik-sandbox" ] || { echo "aik-sandbox build product missing"; exit 1; }
 tar -xOf "$TAR" ./etc/aikernel/ISO-SNAPSHOT-K17.txt | tail -2
 tar -xOf "$TAR" ./etc/aikernel/ISO-SNAPSHOT-W82.txt | head -4
-if tar -tf "$TAR" | grep -q 'var/lib/ollama/models/.*blob'; then
-    echo "factory tar contains ollama blobs"; exit 1; fi
 # 既有面全量在位断言（17.7~17.10 沿承 + 17.11 新件）
 for f in usr/local/bin/occ usr/local/bin/aikctl usr/local/bin/aik-compat \
          usr/local/bin/fbterm \
@@ -108,13 +110,13 @@ for f in usr/local/bin/occ usr/local/bin/aikctl usr/local/bin/aik-compat \
          etc/systemd/system/aikernel-api.service \
          root/.aikernel/model.toml \
          usr/lib/modules/6.18.66/kernel/drivers/watchdog/softdog.ko; do
-    tar -tf "$TAR" | grep -q "$f" || { echo "missing in tar: $f"; exit 1; }
+    grep -q "$f" "$TAR_LIST" || { echo "missing in tar: $f"; exit 1; }
 done
 # P-60 预建三目录（tar 目录件）+ 系统层共享槽
 for d in etc/aikernel/models.d var/ai/work var/log/aik-console; do
-    tar -tf "$TAR" | grep -q "$d" || { echo "missing dir in tar: $d"; exit 1; }
+    grep -q "$d" "$TAR_LIST" || { echo "missing dir in tar: $d"; exit 1; }
 done
-tar -tf "$TAR" | grep -q 'etc/aikernel/models.d/cloud.toml' || {
+grep -q 'etc/aikernel/models.d/cloud.toml' "$TAR_LIST" || {
     echo "models.d cloud.toml missing"; exit 1; }
 tar -xOf "$TAR" ./etc/aikernel/models.d/cloud.toml | \
     grep -q '\[models.cloud\]' || {
@@ -169,7 +171,7 @@ for f in usr/local/bin/aik-ime \
          usr/share/rime-data/build/luna_pinyin.prism.bin \
          usr/share/rime-data/build/luna_pinyin.table.bin \
          root/.fbtermrc; do
-    tar -tf "$TAR" | grep -q "$f" || { echo "missing in tar: $f"; exit 1; }
+    grep -q "$f" "$TAR_LIST" || { echo "missing in tar: $f"; exit 1; }
 done
 tar -xOf "$TAR" ./root/.fbtermrc | grep -q 'input-method=aik-ime' || {
     echo "fbtermrc lacks IME hook"; exit 1; }
@@ -249,23 +251,21 @@ if [ "$EDITION" != legacy ]; then
 fi
 # /home 下允许出现的用户：用允许集，不写死打版机用户名
 TAR_HOME_ALLOW=aiuser
-tar -tf "$TAR" > "$TAR.lst" || { echo "cannot list factory tar"; exit 1; }
 for pat in "${TAR_DENY[@]}"; do
-    hit=$(grep -E -e "$pat" "$TAR.lst" | head -5)
+    hit=$(grep -E -e "$pat" "$TAR_LIST" | head -5)
     if [ -n "$hit" ]; then
-        echo "factory tar hygiene: denied pattern [$pat]"; echo "$hit"; rm -f "$TAR.lst"; exit 1
+        echo "factory tar hygiene: denied pattern [$pat]"; echo "$hit"; exit 1
     fi
 done
-homes=$(sed -n 's#^\./home/\([^/]*\)\(/.*\)\?$#\1#p' "$TAR.lst" | sort -u)
+homes=$(sed -n 's#^\./home/\([^/]*\)\(/.*\)\?$#\1#p' "$TAR_LIST" | sort -u)
 # grep 选不出任何行时返回 1；set -e 下要显式吞掉，否则「只有允许的
 # 那个家目录」这一正常情况会让打版直接退出。
 for a in $TAR_HOME_ALLOW; do
     homes=$(printf '%s\n' "$homes" | { grep -v -x -F -e "$a" || true; })
 done
 if [ -n "$homes" ]; then
-    echo "factory tar hygiene: stray home directories: $(echo $homes)"; rm -f "$TAR.lst"; exit 1
+    echo "factory tar hygiene: stray home directories: $(echo $homes)"; exit 1
 fi
-rm -f "$TAR.lst"
 echo "factory tar hygiene ok"
 
 # 17.11.1 新面断言（P-60 收口）
@@ -336,7 +336,7 @@ tar -xOf "$TAR" ./etc/ssh/sshd_config.d/50-aik-hardening.conf | \
 tar -xOf "$TAR" ./etc/apt/apt.conf.d/51-aik-upgrade-policy | \
     grep -q 'Unattended-Upgrade "0"' || {
     echo "u-u disable decision missing"; exit 1; }
-if tar -tf "$TAR" | grep -q '\./usr/share/man/'; then
+if grep -q '\./usr/share/man/' "$TAR_LIST"; then
     echo "C-P2c: man pages still in tar"; exit 1; fi
 # P1e/P2e 断言：health 三闸+告警出口
 tar -xOf "$TAR" ./usr/local/sbin/aikernel-health.sh | \
@@ -364,7 +364,7 @@ tar -xOf "$TAR" ./etc/fonts/fonts.conf | \
 tar -xOf "$TAR" ./etc/sysctl.d/50-aik-console-quiet.conf | \
     grep -q "kernel.printk" || { echo "P-38 printk quiet missing"; exit 1; }
 # PROV_PUBKEY 注入态（在/不在均合法——在则必须是单行公钥）
-if tar -tf "$TAR" | grep -q '\./root/.ssh/authorized_keys'; then
+if grep -q '\./root/.ssh/authorized_keys' "$TAR_LIST"; then
     tar -xOf "$TAR" ./root/.ssh/authorized_keys | wc -l | grep -q '^1$' || {
         echo "authorized_keys must be single line"; exit 1; }
     tar -xOf "$TAR" ./root/.ssh/authorized_keys | \

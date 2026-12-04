@@ -1,0 +1,13 @@
+{
+ "version": "0.34.4",
+ "release": {
+  "url": "https://github.com/ollama/ollama/releases/download/v0.34.4/ollama-linux-amd64.tar.zst",
+  "asset_api": "https://api.github.com/repos/ollama/ollama/releases/assets/585130272",
+  "size": 1427703051,
+  "sha256": "c238986e61d40c0cc5f4a9b9e40b9eea104350b77efa34741fc134e105cb9533"
+ },
+ "runtime_bundle": {
+  "size": 21350578,
+  "sha256": "9445cdf27c7033fe8c41b72d4a64310e1f4234acbb897969905879604e62bd59"
+ }
+}

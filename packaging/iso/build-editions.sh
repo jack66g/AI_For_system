@@ -37,6 +37,7 @@ for name in "$console" "$desktop" SHA256SUMS; do
         exit 1
     fi
 done
+python3 "$repo/packaging/iso/check_model_free.py" --root "$seed"
 work=$(mktemp -d "$out/.aikernel-editions.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 chmod 0755 "$work"
