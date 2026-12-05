@@ -1,6 +1,6 @@
 #!/bin/bash
 # AIKernel agent current test runner (alpha.12.0 baseline).
-# Run from agent/ai:  bash tests/run_all.sh
+# Run from the repository root: bash tests/ai-runtime/suite/run_all.sh
 # Builds the full tests/Makefile suite and runs the non-root unit tests.
 set -u
 
@@ -14,6 +14,12 @@ if ! make -j1; then
     echo "BUILD FAILED" >&2
     exit 1
 fi
+
+# Retain Python dependencies installed for the build account.
+if python_user_base=$(python3 -m site --user-base); then
+    export PYTHONUSERBASE="$python_user_base"
+fi
+. "$here/test_home.sh"
 
 # B2：ai 入口已退役，旧 shell 也不在构建面（不再为 --agent-dir 造 ai 软链）。
 

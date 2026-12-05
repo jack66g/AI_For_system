@@ -324,8 +324,9 @@ test_onboarding_cloud: test_onboarding_cloud.c $(OB_SRCS)
 		test_onboarding_cloud.c $(OB_SRCS) -lpthread
 
 test: all
-	@for t in $(TESTS); do ./$$t || exit 1; done
-	@./$(DEPS_TEST)
+	@. ./test_home.sh; \
+	for t in $(TESTS); do ./$$t || exit 1; done; \
+	./$(DEPS_TEST)
 
 # W77c: real ai binary + mock OpenAI, non-TTY CLARIFY_REQUIRED + PTY menu
 test-e2e: all
