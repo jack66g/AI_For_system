@@ -539,9 +539,12 @@ int tui_sink_init_fd_buf(tui_sink *s, int fd)
 	s->wd_ms = 15000;
 	e = getenv("OCC_TUI_WD_MS");
 	if (e && e[0]) {
-		long v = strtol(e, NULL, 10);
+		char *end;
+		long v;
 
-		if (v >= 0 && v <= 600000)
+		errno = 0;
+		v = strtol(e, &end, 10);
+		if (!errno && end != e && !*end && v >= 0 && v <= 600000)
 			s->wd_ms = (int)v;
 	}
 	s->wd_cap_ms = s->wd_ms > 0 ?

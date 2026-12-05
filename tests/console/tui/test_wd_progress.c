@@ -492,6 +492,16 @@ static void test_env(void)
 	OK(s.wd_ms == 500 && s.wd_cap_ms == 20000, "g-500-cap-20000");
 	tui_sink_fini(&s);
 
+	setenv("OCC_TUI_WD_MS", "off", 1);
+	OK(tui_sink_init_fd_buf(&s, pfd[1]) == 0, "g-init-text");
+	OK(s.wd_ms == 15000 && s.wd_cap_ms == 600000, "g-text-is-default");
+	tui_sink_fini(&s);
+
+	setenv("OCC_TUI_WD_MS", "500ms", 1);
+	OK(tui_sink_init_fd_buf(&s, pfd[1]) == 0, "g-init-unit-suffix");
+	OK(s.wd_ms == 15000 && s.wd_cap_ms == 600000, "g-unit-suffix-is-default");
+	tui_sink_fini(&s);
+
 	setenv("OCC_TUI_WD_MS", "-5", 1);
 	OK(tui_sink_init_fd_buf(&s, pfd[1]) == 0, "g-init-neg");
 	OK(s.wd_ms == 15000 && s.wd_cap_ms == 600000, "g-negative-is-default");

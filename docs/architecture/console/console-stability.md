@@ -134,3 +134,17 @@ occ-tui: output-watchdog kind=no-progress idle_ms=800 elapsed_ms=1001 written=13
 ## 长跑事件边界
 
 LT-BUG-013 的历史复发同时出现 SSH 无横幅和控制台输入停滞，AUTO-HEAL 定时器已停。旧日志描述的这一现象与独立 PTY 的单帧超时证据各自成立，现有记录未建立同一根因。已有 141 缓存日检包含启动纪元、服务和崩溃计数。LT-BUG-013 的关闭仍需要能绑定复发时刻的输入和 SSH 状态。LT-BUG-012 与 141 长跑终验沿既有任务口径继续。
+
+12 月 5 日已修正 `OCC_TUI_WD_MS` 的解析。完整整数 `0` 可显式关闭看门狗，`off`、`500ms` 等误填回到缺省时限。
+
+## 独立 SSH 监测
+
+`tools/console-watch.sh` 在独立监测机上运行。它需要一个可通过既有 SSH 配置登录、能执行 `true` 的非交互账号。监测机的 known_hosts 应预先登记该机器的公钥。为每台机器使用一个归监测账号所有、模式为 `0700` 的状态目录。
+
+```sh
+bash tools/console-watch.sh "$HOME/.local/state/aik-console/watch-console" console-host
+```
+
+每次调用做一次 SSH 往返。连续三次失败时写一条 `UNREACHABLE`，之后首次成功写一条 `RECOVERED`。状态留在监测机，事件写入监测机日志，可用 `journalctl -t aik-console-watch` 查看。部署可由现有定时巡检调用，间隔一分钟时通常会在约三分钟内确认失联。
+
+该探针验证的是 SSH 登录和命令响应。网络、SSH 服务、账号或密钥变更都可能造成失败。对照串口与系统日志可继续判断原因。目标机全停时，探针和事件记录仍由监测机处理。
