@@ -404,17 +404,37 @@ static void test_uid_fields(void)
 		unlink(ap);
 	}
 
-	/* 4) root 代批（仅 root）：产物 0640 root:<目标主组>、uid/approved_by */
+	/* 4) root 代批（仅 root）：产物 0640 root:<目标主组>、uid/approved_by；
+	 *    approved 被换成符号链接 → 目录 fd 通道整体失败、目标目录无新
+	 *    文件、既有文件属主/权限不变（必修 2 攻击面） */
 	if (getuid() == 0) {
+		char gdir[1024], ddir[1100];
 		char udir[PATH_MAX], usub[PATH_MAX], up[PATH_MAX];
 		char fake[1024];
+		int si;
 
 		ai_lease_confirm_dir_for_uid(65534, udir, sizeof(udir));
-		snprintf(usub, sizeof(usub), "%s/pending", udir);
-		mkdir(usub, 0700);
-		if (chown(usub, 65534, 65534) != 0)
+		/* .d 中间层（env 覆盖下只要求真实目录）——root 跑时前面
+		 * 各用例只建了全局层，这里补建夹具 */
+		ai_lease_confirm_dir_for_uid(0, gdir, sizeof(gdir));
+		snprintf(ddir, sizeof(ddir), "%s.d", gdir);
+		mkdir(ddir, 0700);
+		mkdir(udir, 0700);
+		if (chown(udir, 65534, 65534) != 0)
 			fprintf(stderr, "chown fixture failed\n");
-		(void)chmod(usub, 0700);
+		(void)chmod(udir, 0700);
+		for (si = 0; si < 4; si++) {
+			const char *sub2 = si == 0 ? "pending" :
+					   si == 1 ? "approved" :
+					   si == 2 ? "consumed" : "denied";
+
+			snprintf(usub, sizeof(usub), "%s/%s", udir, sub2);
+			mkdir(usub, 0700);
+			if (chown(usub, 65534, 65534) != 0)
+				fprintf(stderr, "chown fixture failed\n");
+			(void)chmod(usub, 0700);
+		}
+		snprintf(usub, sizeof(usub), "%s/pending", udir);
 		snprintf(up, sizeof(up), "%s/aaaabbbbccccddddeeee.json",
 			 usub);
 		snprintf(fake, sizeof(fake),
@@ -454,6 +474,77 @@ static void test_uid_fields(void)
 			free(j);
 			unlink(ap2);
 			unlink(up);
+		}
+		/* 必修 2 攻击面：approved/ 换成指向临时目录的符号链接
+		 * （<uid> 目录属主=用户，用户随时可换）→ 代批必须整体
+		 * 失败，且符号链接目标内零写入、既有文件不动 */
+		{
+			char evil[600], canary[700];
+			char asub2[PATH_MAX], tn2[40];
+
+			snprintf(evil, sizeof(evil), "/tmp/hzproxy-evil-%d",
+				 (int)getpid());
+			mkdir(evil, 0700);
+			snprintf(canary, sizeof(canary), "%s/canary", evil);
+			write_mode(canary, "x\n", 0600);
+			(void)chown(canary, 0, 0);
+			(void)chmod(canary, 0600);
+			snprintf(asub2, sizeof(asub2), "%s/approved", udir);
+			rmdir(asub2);
+			if (symlink(evil, asub2) == 0) {
+				char pnd2[PATH_MAX], fake2[1024];
+
+				memset(tn2, 'b', sizeof(tn2) - 1);
+				tn2[sizeof(tn2) - 1] = '\0';
+				snprintf(pnd2, sizeof(pnd2),
+					 "%s/pending/%s.json", udir, tn2);
+				snprintf(fake2, sizeof(fake2),
+					 "{\"nonce\":\"%s\",\"tool\":\"t\","
+					 "\"args_json\":\"{}\",\"danger\":\"D1\","
+					 "\"lease_id\":null,\"created_at\":%lld,"
+					 "\"expires_at\":%lld,\"uid\":65534}\n",
+					 tn2, (long long)time(NULL),
+					 (long long)time(NULL) + 300);
+				write_mode(pnd2, fake2, 0600);
+				if (chown(pnd2, 65534, 65534) != 0)
+					fprintf(stderr,
+						"chown fixture failed\n");
+				err[0] = '\0';
+				expect(ai_lease_confirm_approve(tn2, 1,
+								"yes", err,
+								sizeof(err)) != 0,
+				       "proxy: approved 为符号链接 → 整体失败");
+				{
+					char evp[700];
+
+					snprintf(evp, sizeof(evp),
+						 "%s/%s.json", evil, tn2);
+					expect(access(evp, F_OK) != 0,
+					       "proxy: 未往符号链接目标写文件");
+				}
+				expect(stat(canary, &st) == 0 &&
+				       st.st_uid == 0 &&
+				       (st.st_mode & 0777) == 0600,
+				       "proxy: 目标目录内既有文件不动");
+				unlink(pnd2);
+				unlink(asub2);
+			}
+			unlink(canary);
+			rmdir(evil);
+		}
+		{
+			char csub[PATH_MAX], dsub[PATH_MAX];
+
+			snprintf(csub, sizeof(csub), "%s/consumed", udir);
+			snprintf(dsub, sizeof(dsub), "%s/denied", udir);
+			rmdir(csub);
+			rmdir(dsub);
+			snprintf(csub, sizeof(csub), "%s/approved", udir);
+			rmdir(csub);
+			snprintf(csub, sizeof(csub), "%s/pending", udir);
+			rmdir(csub);
+			rmdir(dsub);
+			rmdir(udir);
 		}
 	} else {
 		printf("SKIP: proxy: root 代批产物形状（需 root，"

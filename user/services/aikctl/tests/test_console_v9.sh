@@ -628,6 +628,30 @@ if [ -n "${uid2:-}" ] && [ -n "${gid2:-}" ] && [ "$uid2" != "$uid" ]; then
        "[ '$rca' = 0 ] && [ '$rcb' = 0 ]"
     ck "19.7 并发后两 uid 存储仍齐备（幂等无损坏）" \
        "[ \"\$(stat -c %a /var/lib/aikernel/leases.d/$uid 2>/dev/null)\" = 750 ] && [ \"\$(stat -c %a /var/lib/aikernel/leases.d/$uid2 2>/dev/null)\" = 750 ] && [ -d \"/run/aikernel/confirm.d/$uid/pending\" ] && [ -d \"/run/aikernel/confirm.d/$uid2/pending\" ]"
+    # 必修 1 攻击面：用户把 pending 换成指向临时目录的符号链接后再登录
+    # ——预建不得跟随（目标内零新文件、既有文件属主/权限不变），且登录
+    # 不阻塞（occ 侧对该形状本来就会 fail-closed）
+    EVIL=$(mktemp -d /tmp/p2b-evil.XXXXXX)
+    : > "$EVIL/canary"; chmod 600 "$EVIL/canary"; chown root:root "$EVIL/canary"
+    chown root:root "$EVIL"
+    EVIL_BEFORE=$(ls -a "$EVIL" | sort | md5sum)
+    rm -rf "/run/aikernel/confirm.d/$uid2/pending"
+    ln -s "$EVIL" "/run/aikernel/confirm.d/$uid2/pending"
+    chown -h "$uid2:$gid2" "/run/aikernel/confirm.d/$uid2/pending"
+    rm -f /run/aik-console-gate.serial
+    set_seat_last serial "$U2"
+    out=$(cd / && env -i PATH="$STUBD/ser:$STUBD:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+          HOME=/root AIK_CONSOLE_TEST=1 AIK_CONSOLE_OCC="$STUBD/occ" \
+          timeout 20 sh "$CONSOLE" 2>&1)
+    rc=$?
+    ck "19.8 pending 为符号链接时登录仍正常退出（不阻塞，rc=0）" \
+       "[ '$rc' = 0 ]"
+    ck "19.9 预建不跟随符号链接：目标目录内容不变（无新文件）" \
+       "[ \"\$(ls -a '$EVIL' | sort | md5sum)\" = '$EVIL_BEFORE' ]"
+    ck "19.10 目标目录内既有文件属主/权限不变（root 的没被送出去）" \
+       "[ \"\$(stat -c %u '$EVIL/canary')\" = 0 ] && [ \"\$(stat -c %a '$EVIL/canary')\" = 600 ]"
+    rm -f "/run/aikernel/confirm.d/$uid2/pending"
+    rm -rf "$EVIL"
     # 清场（测试号专用目录 + 第二测试号）
     rm -f /run/aikernel/confirm.d/$uid2/pending/gckeep.json
     rmdir "/run/aikernel/confirm.d/$uid2/pending" \

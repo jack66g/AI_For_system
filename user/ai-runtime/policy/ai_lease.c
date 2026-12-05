@@ -665,7 +665,9 @@ static int env_override_is_set(const char *name)
  *                 root）；文件 0600 属主==该 uid，或 0640 root:主组
  *                 （root 代批产物，可读不可改）。
  * 安全不变式：uid>0 且无 env 覆盖（生产路径）只接受新形状——用户自植
- * 的 0600 属主租约文件在租约面被拒；租约面用户永远只读（0750 组无 w）。
+ * 的 0600 属主租约文件在租约面被拒、自签不可能（env 覆盖是 ca13742
+ * 既有的测试口，覆盖下非 root 可自签——另记待用户决策，本路不关）；
+ * 生产路径下租约面用户永远只读（0750 组无 w）。
  */
 enum store_shape {
 	SHAPE_GLOBAL = 0,
@@ -3243,6 +3245,244 @@ int ai_lease_confirm_pending_danger(const char *nonce, enum ai_danger *out,
 	return 0;
 }
 
+/*
+ * root 代批/代拒的落盘通道（CON-02(h) 中期审阅必修 2）：
+ * confirm.d/<uid> 与其下 approved/pending 子目录的内容归该用户控制
+ * （<uid> 层 0700 属主本人），按路径 write/chown/chmod 会被"中途换成
+ * 符号链接"放大成 root 写任意目录/改任意文件属主。因此：
+ *   - 从 confirm 基根的父目录起逐级 openat(O_DIRECTORY|O_NOFOLLOW)，
+ *     每级 fstat 核形状（.d 层生产要求 root:root 0711；<uid> 与子目录
+ *     要求属主==store_uid 0700）；任何一级是符号链接 → ELOOP 整体失败；
+ *   - 临时文件 openat(O_CREAT|O_EXCL|O_NOFOLLOW)，写+fsync 后在 fd 上
+ *     fchown(0,pgid)+fchmod(0640)，再 linkat（不跟随）落名、unlinkat
+ *     撤临时，unlinkat 删 pending——全程零按路径的写/定权；
+ *   - 任一步失败：撤临时、保留 pending、报错（可排查重试）。
+ * env 覆盖（测试桩）下 .d 中间层放宽为"真实目录"（夹具属主可为调用
+ * uid），<uid> 与子目录形状仍必须满足。
+ */
+struct proxy_dirs {
+	int pfd, bfd, dfd, ufd, afd, pndfd, tfd;
+};
+
+static void proxy_close(struct proxy_dirs *pd)
+{
+	if (pd->pfd >= 0)
+		close(pd->pfd);
+	if (pd->bfd >= 0)
+		close(pd->bfd);
+	if (pd->dfd >= 0)
+		close(pd->dfd);
+	if (pd->ufd >= 0)
+		close(pd->ufd);
+	if (pd->afd >= 0)
+		close(pd->afd);
+	if (pd->pndfd >= 0)
+		close(pd->pndfd);
+	if (pd->tfd >= 0)
+		close(pd->tfd);
+}
+
+/* 打开逐级目录 fd 并核形状（@sub 为 approved/denied）；失败时关闭全部并返回 -1 */
+static int proxy_open_dirs(uid_t store_uid, const char *sub,
+			   struct proxy_dirs *pd,
+			   char *err, size_t errlen)
+{
+	char base[512], bn[256], dcomp[300];
+	struct stat st;
+	int env = env_override_is_set("AIKERNEL_CONFIRM_DIR");
+
+	pd->pfd = pd->bfd = pd->dfd = pd->ufd = -1;
+	pd->afd = pd->pndfd = pd->tfd = -1;
+	store_base_clean(confirm_base_env(), base, sizeof(base));
+	/* 拆基根：父目录（pfd 上同时取 基根 与 基根.d 两个兄弟分量） */
+	{
+		char *slash = strrchr(base, '/');
+
+		if (!slash) {
+			set_err(err, errlen, "确认基根非法：%s", base);
+			return -1;
+		}
+		snprintf(bn, sizeof(bn), "%s", slash + 1);
+		snprintf(dcomp, sizeof(dcomp), "%s.d", slash + 1);
+		if (slash == base)
+			snprintf(base, sizeof(base), "/");
+		else
+			*slash = '\0';
+	}
+	pd->pfd = open(base, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+	if (pd->pfd < 0) {
+		set_err(err, errlen, "打开 %s 失败：%s", base, strerror(errno));
+		goto fail;
+	}
+	pd->bfd = openat(pd->pfd, bn, O_RDONLY | O_DIRECTORY | O_NOFOLLOW |
+			 O_CLOEXEC);
+	if (pd->bfd < 0) {
+		set_err(err, errlen, "打开确认基根失败：%s（符号链接/缺席？）",
+			strerror(errno));
+		goto fail;
+	}
+	pd->dfd = openat(pd->pfd, dcomp, O_RDONLY | O_DIRECTORY | O_NOFOLLOW |
+			 O_CLOEXEC);
+	if (pd->dfd < 0) {
+		set_err(err, errlen, "打开 %s 失败：%s（符号链接/缺席？）",
+			dcomp, strerror(errno));
+		goto fail;
+	}
+	if (fstat(pd->bfd, &st) != 0 || !S_ISDIR(st.st_mode)) {
+		set_err(err, errlen, "确认基根不是真实目录（拒绝符号链接）");
+		goto fail;
+	}
+	if (!env && st.st_uid != 0) {
+		set_err(err, errlen, "确认基根必须属于 root（生产路径）");
+		goto fail;
+	}
+	if (fstat(pd->dfd, &st) != 0 || !S_ISDIR(st.st_mode)) {
+		set_err(err, errlen, ".d 中间层不是真实目录（拒绝符号链接）");
+		goto fail;
+	}
+	if (!env && (st.st_uid != 0 || (st.st_mode & 07777) != 0711)) {
+		set_err(err, errlen,
+			".d 中间层形状不符（要求 0711 root:root，"
+			"实际 %04o 属主 %u）", (unsigned)(st.st_mode & 07777),
+			(unsigned)st.st_uid);
+		goto fail;
+	}
+	{
+		char ucomp[32];
+
+		snprintf(ucomp, sizeof(ucomp), "%u", (unsigned)store_uid);
+		pd->ufd = openat(pd->dfd, ucomp, O_RDONLY | O_DIRECTORY |
+				 O_NOFOLLOW | O_CLOEXEC);
+		if (pd->ufd < 0) {
+			set_err(err, errlen, "打开用户存储 %s 失败：%s",
+				ucomp, strerror(errno));
+			goto fail;
+		}
+	}
+	if (fstat(pd->ufd, &st) != 0 || !S_ISDIR(st.st_mode) ||
+	    st.st_uid != store_uid || (st.st_mode & 07777) != 0700) {
+		set_err(err, errlen,
+			"用户存储形状不符（要求 0700 属主=%u，"
+			"实际 %04o 属主 %u）", (unsigned)store_uid,
+			(unsigned)(st.st_mode & 07777), (unsigned)st.st_uid);
+		goto fail;
+	}
+	pd->afd = openat(pd->ufd, sub, O_RDONLY | O_DIRECTORY |
+			 O_NOFOLLOW | O_CLOEXEC);
+	if (pd->afd < 0) {
+		set_err(err, errlen, "打开 %s 失败：%s（符号链接/缺席？）",
+			sub, strerror(errno));
+		goto fail;
+	}
+	if (fstat(pd->afd, &st) != 0 || !S_ISDIR(st.st_mode) ||
+	    st.st_uid != store_uid || (st.st_mode & 07777) != 0700) {
+		set_err(err, errlen,
+			"%s 形状不符（要求 0700 属主=%u，"
+			"实际 %04o 属主 %u）", sub, (unsigned)store_uid,
+			(unsigned)(st.st_mode & 07777), (unsigned)st.st_uid);
+		goto fail;
+	}
+	pd->pndfd = openat(pd->ufd, "pending", O_RDONLY | O_DIRECTORY |
+			   O_NOFOLLOW | O_CLOEXEC);
+	if (pd->pndfd < 0) {
+		set_err(err, errlen, "打开 pending 失败：%s（符号链接/缺席？）",
+			strerror(errno));
+		goto fail;
+	}
+	if (fstat(pd->pndfd, &st) != 0 || !S_ISDIR(st.st_mode) ||
+	    st.st_uid != store_uid || (st.st_mode & 07777) != 0700) {
+		set_err(err, errlen,
+			"pending 形状不符（要求 0700 属主=%u，"
+			"实际 %04o 属主 %u）", (unsigned)store_uid,
+			(unsigned)(st.st_mode & 07777), (unsigned)st.st_uid);
+		goto fail;
+	}
+	return 0;
+fail:
+	proxy_close(pd);
+	return -1;
+}
+
+/* 代批/代拒写盘 + 删 pending；全程目录 fd，零按路径操作 */
+static int proxy_write_confirm(uid_t store_uid, const char *sub,
+			       const char *name, const char *json,
+			       long pgid, char *err, size_t errlen)
+{
+	struct proxy_dirs pd;
+	char tmp[128];
+	size_t len = strlen(json), off = 0;
+	struct stat st;
+	int tn;
+
+	if (pgid < 0) {
+		set_err(err, errlen, "目标用户主组解析失败");
+		return -1;
+	}
+	if (proxy_open_dirs(store_uid, sub, &pd, err, errlen) != 0)
+		return -1;
+	tn = snprintf(tmp, sizeof(tmp), ".%s.tmp.%d", name, (int)getpid());
+	if (tn < 0 || (size_t)tn >= sizeof(tmp)) {
+		set_err(err, errlen, "临时文件名过长");
+		goto fail;
+	}
+	pd.tfd = openat(pd.afd, tmp,
+			O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+			0600);
+	if (pd.tfd < 0) {
+		set_err(err, errlen, "创建代批临时文件失败：%s",
+			strerror(errno));
+		goto fail;
+	}
+	while (off < len) {
+		ssize_t w = write(pd.tfd, json + off, len - off);
+
+		if (w < 0) {
+			if (errno == EINTR)
+				continue;
+			set_err(err, errlen, "写代批产物失败：%s",
+				strerror(errno));
+			goto fail;
+		}
+		off += (size_t)w;
+	}
+	if (fsync(pd.tfd) != 0) {
+		set_err(err, errlen, "fsync 代批产物失败：%s", strerror(errno));
+		goto fail;
+	}
+	/* 属主/权限在临时文件 fd 上完成（绝不按路径 chown/chmod） */
+	if (fchown(pd.tfd, 0, (gid_t)pgid) != 0 || fchmod(pd.tfd, 0640) != 0) {
+		set_err(err, errlen, "代批产物定权失败：%s", strerror(errno));
+		goto fail;
+	}
+	close(pd.tfd);
+	pd.tfd = -1;
+	if (linkat(pd.afd, tmp, pd.afd, name, 0) != 0) {
+		set_err(err, errlen, "落名 %s 失败：%s（已存在/符号链接？）",
+			name, strerror(errno));
+		unlinkat(pd.afd, tmp, 0);
+		goto fail;
+	}
+	unlinkat(pd.afd, tmp, 0);
+	if (fstat(pd.afd, &st) == 0)
+		fsync(pd.afd);
+	/* 删 pending（unlinkat 不跟随；nonce.json 本身 O_NOFOLLOW 读入） */
+	if (unlinkat(pd.pndfd, name, 0) != 0) {
+		set_err(err, errlen, "移除 pending 失败：%s", strerror(errno));
+		goto fail;
+	}
+	fsync(pd.pndfd);
+	proxy_close(&pd);
+	return 0;
+fail:
+	if (pd.tfd >= 0) {
+		unlinkat(pd.afd, tmp, 0);
+		close(pd.tfd);
+		pd.tfd = -1;
+	}
+	proxy_close(&pd);
+	return -1;
+}
+
 int ai_lease_confirm_approve(const char *nonce, int yes, const char *phrase,
 			     char *err, size_t errlen)
 {
@@ -3360,37 +3600,42 @@ int ai_lease_confirm_approve(const char *nonce, int yes, const char *phrase,
 		}
 		free(e_tool); free(e_args); free(e_lease); free(e_user);
 	}
-	confirm_subdir_for(store_uid, yes ? "approved" : "denied",
-			   dir, sizeof(dir));
 	snprintf(name, sizeof(name), "%s.json", nonce);
-	if (atomic_write_file(dir, name, json2, 0, err, errlen) != 0) {
-		free(json2);
-		goto out;
-	}
-	free(json2);
-	/* root 代批：产物 0640 root:<该用户主组>——请求者可读不可改 */
 	if (caller == 0 && store_uid != 0) {
-		char fpath[PATH_MAX + 96];
-		long pgid = primary_gid_of(store_uid);
-
-		snprintf(fpath, sizeof(fpath), "%s/%s", dir, name);
-		if (pgid >= 0 &&
-		    (chown(fpath, 0, (gid_t)pgid) != 0 ||
-		     chmod(fpath, 0640) != 0)) {
-			set_err(err, errlen, "代批产物定权失败：%s",
-				strerror(errno));
-			unlink(fpath);	/* 撤产物、保留 pending，可重试 */
+		/* root 代批/代拒：目录 fd 通道（CON-02(h) 中期审阅必修 2）。
+		 * confirm.d/<uid> 及其下子目录的内容由该用户控制——绝不
+		 * 按路径写/chown/chmod：逐级 openat(O_NOFOLLOW) + fstat
+		 * 核形状，任何一级是符号链接/形状不符 → 整体失败并保留
+		 * pending（可排查重试）。 */
+		if (proxy_write_confirm(store_uid,
+					yes ? "approved" : "denied",
+					name, json2,
+					primary_gid_of(store_uid),
+					err, errlen) != 0) {
+			free(json2);
 			goto out;
 		}
-	}
-	/* 移除 pending（批准/拒绝都单次） */
-	{
-		char pdir[PATH_MAX], ppath[PATH_MAX + 96];
+		free(json2);
+	} else {
+		/* 本人自批（写自己的目录）与 root 全局：既有路径逻辑 */
+		confirm_subdir_for(store_uid, yes ? "approved" : "denied",
+				   dir, sizeof(dir));
+		if (atomic_write_file(dir, name, json2, 0, err, errlen) != 0) {
+			free(json2);
+			goto out;
+		}
+		free(json2);
+		/* 移除 pending（批准/拒绝都单次） */
+		{
+			char pdir[PATH_MAX], ppath[PATH_MAX + 96];
 
-		confirm_subdir_for(store_uid, "pending", pdir, sizeof(pdir));
-		snprintf(ppath, sizeof(ppath), "%s/%s.json", pdir, nonce);
-		unlink(ppath);
-		fsync_dir(pdir);
+			confirm_subdir_for(store_uid, "pending", pdir,
+					   sizeof(pdir));
+			snprintf(ppath, sizeof(ppath), "%s/%s.json",
+				 pdir, nonce);
+			unlink(ppath);
+			fsync_dir(pdir);
+		}
 	}
 	rc = 0;
 out:
@@ -4320,7 +4565,12 @@ int ai_lease_revoke(const char *id, uid_t uid, char *err, size_t errlen)
 /*
  * ai_lease_confirm_gc - 物理删除该 uid confirm 存储 pending/ 与 denied/
  * 内已过期（expires_at<=now）的 *.json。目录未预建=无可清理（0）；
- * 形状坏/读不了的文件诚实保留不删。root 侧脚本/测试用。
+ * 形状坏/读不了的文件诚实保留不删。
+ * 唯一语义基准（CON-02(h) 说明 3）：生产清理由 aik-console / aik-user-
+ * store-init 的 sh 段执行，语义与本函数一致（expires_at<=now 删
+ * pending+denied；sed "expires_at": * 同时匹配紧跟与带空格两种 JSON
+ * 写法）——两处注释互指，改语义须两边同改；本 C 实现被 tests/
+ * ai-runtime/suite/test_lease.c 的 test_gc 钉住。root 侧脚本/测试用。
  */
 int ai_lease_confirm_gc(uid_t uid, long long now, char *err, size_t errlen)
 {

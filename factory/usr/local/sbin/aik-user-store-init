@@ -32,39 +32,64 @@ MIGMARK="$LEASES_D/.migrated"
 
 msg() { echo "aik-user-store-init: $*"; }
 
-# 归位基目录（幂等）：leases.d 0711 root:root（可穿越不可列）
-ensure_dotd() {
-    mkdir -p -m 0711 "$LEASES_D" 2>/dev/null || true
-    chown 0:0 "$LEASES_D" 2>/dev/null || true
-    chmod 0711 "$LEASES_D" 2>/dev/null || true
-    mkdir -p -m 0711 "$CONFIRM_D" 2>/dev/null || true
-    chown 0:0 "$CONFIRM_D" 2>/dev/null || true
-    chmod 0711 "$CONFIRM_D" 2>/dev/null || true
+# 预建单条目（CON-02(h) 中期审阅必修 1 口径）：已存在的条目只做 lstat
+# 核对（真实目录/属主/权限），绝不按路径 chown/chmod——用户可控层的
+# 符号链接会让 root 把任意目录送出去；只有 root 刚新建的条目才定权，
+# chown 用 -h（不解引用），mode 在 mkdir 时一次给足。形状不符 → 跳过
+# 并记日志（occ 侧对坏形状本来就会 fail-closed）。
+ensure_dir() { # <path> <mode> <uid> <gid>
+    if [ -L "$1" ]; then
+        msg "$1 是符号链接，跳过预建"
+        return 1
+    fi
+    if [ -d "$1" ]; then
+        if [ "$(stat -c %u "$1" 2>/dev/null)" = "$3" ] && \
+           [ "$(stat -c %g "$1" 2>/dev/null)" = "$4" ] && \
+           [ "$(stat -c %a "$1" 2>/dev/null)" = "$2" ]; then
+            return 0
+        fi
+        msg "$1 形状不符（uid=$(stat -c %u "$1" 2>/dev/null) mode=$(stat -c %a "$1" 2>/dev/null)），跳过"
+        return 1
+    fi
+    mkdir -m "$2" "$1" 2>/dev/null || return 1
+    chown -h "$3:$4" "$1" 2>/dev/null || return 1
+    return 0
 }
 
-# 一户补建：<uid> <gid>
+# 归位基目录（幂等）：leases.d/confirm.d 0711 root:root（可穿越不可列）
+ensure_dotd() {
+    ensure_dir "$LEASES_D" 0711 0 0 || true
+    ensure_dir "$CONFIRM_D" 0711 0 0 || true
+}
+
+# 一户补建：<uid> <gid>（子目录在用户可控的 <uid> 内——已存在一律只
+# 核对；<uid> 层核对不过则整户跳过，不往坏形状里落子目录）
 ensure_user() {
     uid="$1"; gid="$2"
-    mkdir -p -m 0750 "$LEASES_D/$uid" 2>/dev/null || true
-    chown "0:$gid" "$LEASES_D/$uid" 2>/dev/null || true
-    chmod 0750 "$LEASES_D/$uid" 2>/dev/null || true
-    mkdir -p -m 0700 "$CONFIRM_D/$uid" 2>/dev/null || true
-    chown "$uid:$gid" "$CONFIRM_D/$uid" 2>/dev/null || true
-    chmod 0700 "$CONFIRM_D/$uid" 2>/dev/null || true
+    ensure_dir "$LEASES_D/$uid" 0750 0 "$gid" || return 0
+    ensure_dir "$CONFIRM_D/$uid" 0700 "$uid" "$gid" || return 0
     for sub in pending approved consumed denied; do
-        mkdir -p -m 0700 "$CONFIRM_D/$uid/$sub" 2>/dev/null || true
-        chown "$uid:$gid" "$CONFIRM_D/$uid/$sub" 2>/dev/null || true
-        chmod 0700 "$CONFIRM_D/$uid/$sub" 2>/dev/null || true
+        ensure_dir "$CONFIRM_D/$uid/$sub" 0700 "$uid" "$gid" || true
     done
 }
 
-# 该 uid 的过期 pending/denied 物理清理（文件内 expires_at 为 epoch 秒）
+# 该 uid 的过期 pending/denied 物理清理（文件内 expires_at 为 epoch 秒；
+# 与 ai_lease.c ai_lease_confirm_gc 同语义——expires_at<=now 删
+# pending+denied；C 版为语义基准被 tests/ai-runtime/suite/test_lease.c
+# test_gc 钉住，两处注释互指防漂移。sed 的 "expires_at": * 同时匹配
+# 紧跟与带空格两种 JSON 写法）。前置 lstat 门：$sub 须为该 uid 属主的
+# 真实目录（拒符号链接）；逐文件再拒符号链接。
 gc_user() {
     now=$(date +%s)
     for sub in pending denied; do
-        for f in "$CONFIRM_D/$1/$sub"/*.json; do
+        sd="$CONFIRM_D/$1/$sub"
+        [ -L "$sd" ] && continue
+        [ -d "$sd" ] || continue
+        [ "$(stat -c %u "$sd" 2>/dev/null)" = "$1" ] || continue
+        for f in "$sd"/*.json; do
             [ -f "$f" ] || continue
-            exp=$(sed -n 's/^.*"expires_at":\([0-9]*\).*/\1/p' "$f" \
+            [ -L "$f" ] && continue
+            exp=$(sed -n 's/^.*"expires_at": *\([0-9]*\).*/\1/p' "$f" \
               2>/dev/null)
             case "${exp:-}" in ''|*[!0-9]*) continue ;; esac
             if [ "$exp" -le "$now" ]; then
@@ -80,12 +105,11 @@ migrate_global_leases() {
     if [ -e "$MIGMARK" ]; then
         return 0
     fi
-    mkdir -p -m 0700 "$LEASES_D/unassigned" 2>/dev/null || true
-    chown 0:0 "$LEASES_D/unassigned" 2>/dev/null || true
-    chmod 0700 "$LEASES_D/unassigned" 2>/dev/null || true
+    ensure_dir "$LEASES_D/unassigned" 0700 0 0 || true
     moved=0; kept=0; orphan=0
     for f in "$LEASES"/*.json; do
         [ -f "$f" ] || continue
+        [ -L "$f" ] && continue
         principal=$(sed -n 's/^.*"principal": *"\([^"]*\)".*/\1/p' \
           "$f" 2>/dev/null | head -n 1)
         if [ -z "$principal" ] || [ "$principal" = "root" ]; then
@@ -102,23 +126,29 @@ migrate_global_leases() {
         esac
         base=$(basename "$f" .json)
         if [ -n "$tuid" ] && [ -n "$tgid" ]; then
-            mkdir -p -m 0750 "$LEASES_D/$tuid" 2>/dev/null || true
-            chown "0:$tgid" "$LEASES_D/$tuid" 2>/dev/null || true
-            chmod 0750 "$LEASES_D/$tuid" 2>/dev/null || true
-            if mv -f "$f" "$LEASES_D/$tuid/$base.json" 2>/dev/null; then
-                chown "0:$tgid" "$LEASES_D/$tuid/$base.json" 2>/dev/null
-                chmod 0640 "$LEASES_D/$tuid/$base.json" 2>/dev/null
-                [ -f "$LEASES/$base.revoked" ] && \
-                    mv -f "$LEASES/$base.revoked" \
-                        "$LEASES_D/$tuid/$base.revoked" 2>/dev/null
-                moved=$((moved + 1))
+            # <uid> 层在 root 侧 leases.d 内（用户不可插项）；ensure_dir
+            # 已存在只核对/缺席才建+定权；形状不符 → 诚实留在全局不迁
+            if ensure_dir "$LEASES_D/$tuid" 0750 0 "$tgid"; then
+                if mv -f "$f" "$LEASES_D/$tuid/$base.json" 2>/dev/null; then
+                    # 刚由 root 移入 root 控制目录的文件，定权安全
+                    chown -h "0:$tgid" \
+                        "$LEASES_D/$tuid/$base.json" 2>/dev/null
+                    chmod 0640 "$LEASES_D/$tuid/$base.json" 2>/dev/null
+                    [ -f "$LEASES/$base.revoked" ] && \
+                        mv -f "$LEASES/$base.revoked" \
+                            "$LEASES_D/$tuid/$base.revoked" 2>/dev/null
+                    moved=$((moved + 1))
+                else
+                    orphan=$((orphan + 1))
+                fi
             else
-                orphan=$((orphan + 1))
+                kept=$((kept + 1))
+                msg "目标 leases.d/$tuid 形状不符，$base.json 留在全局"
             fi
         else
             # 无此号/解析失败：孤儿归档（root 可读，列表标 unassigned）
             if mv -f "$f" "$LEASES_D/unassigned/$base.json" 2>/dev/null; then
-                chown 0:0 "$LEASES_D/unassigned/$base.json" 2>/dev/null
+                chown -h 0:0 "$LEASES_D/unassigned/$base.json" 2>/dev/null
                 chmod 0600 "$LEASES_D/unassigned/$base.json" 2>/dev/null
                 [ -f "$LEASES/$base.revoked" ] && \
                     mv -f "$LEASES/$base.revoked" \

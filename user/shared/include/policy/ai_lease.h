@@ -33,12 +33,16 @@
  *   - 普通用户（uid>0）：兄弟目录按 uid 分层，路径由代码按调用 uid 解析：
  *       /var/lib/aikernel/leases.d          0711 root:root（可穿越不可列）
  *       /var/lib/aikernel/leases.d/<uid>/   0750 root:<主组>，文件 0640
- *       root:<主组>——用户只读，自签在文件系统层即不可能；
+ *       root:<主组>——用户只读；【生产路径（无 env 覆盖）自签不可能；
+ *       AIKERNEL_LEASE_DIR/AIKERNEL_CONFIRM_DIR 覆盖是 ca13742 既有
+ *       测试口，覆盖下非 root 可自签——已登记待用户决策，本路不关】；
  *       /run/aikernel/confirm.d/<uid>/{pending,approved,consumed,denied}/
  *       0700 <uid>:<gid>；pending/approved 0600 属主=<uid>，root 代批
  *       产物 0640 root:<主组>（可读不可改）。
  *   - AIKERNEL_LEASE_DIR / AIKERNEL_CONFIRM_DIR 可覆盖（测试/独立部署）；
  *     覆盖时同样加 ".d/<uid>" 段（uid==0 仍走全局根）。
+ *   - AIKERNEL_PASSWD（passwd 桩）只服务测试夹具（uid_to_name/
+ *     gid_exclusive/user_lookup 三处读取），生产进程不设。
  *   - 两个目录族都在 executor 写目标黑名单内（/var/lib/aikernel、
  *     /run/aikernel 前缀），普通文件工具不可写。
  *   - 目录由 root 侧预建（aik-console 登录 / aik-user-store-init 开机 /

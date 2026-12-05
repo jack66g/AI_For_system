@@ -195,6 +195,31 @@ write_root_file() { # <path> <value>
 
 # v13：用户名净化（与 tui_gate 的 GATE_USER_MAX=32/白名单同口径）。非法/
 # 空 → 空（调用方按 admin 处理=现行为）。
+
+# v14（CON-02(h) 必修 1 口径）：预建单条目——已存在的条目只做 lstat 核对
+# （真实目录/属主/权限），绝不按路径 chown/chmod（用户可控层的符号链接
+# 会让 root 把任意目录送出去）；只有 root 刚新建的条目才定权，且 chown
+# 用 -h（不解引用）、mode 在 mkdir 时一次给足。形状不符 → 跳过并记日志
+# （occ 侧对坏形状本来就会 fail-closed，不阻塞登录）。
+ensure_dir() { # <path> <mode> <uid> <gid>
+  if [ -L "$1" ]; then
+    echo "$(date +%s) v14: $1 是符号链接，跳过预建" >> "$GATE_LOGF"
+    return 1
+  fi
+  if [ -d "$1" ]; then
+    if [ "$(stat -c %u "$1" 2>/dev/null)" = "$3" ] && \
+       [ "$(stat -c %g "$1" 2>/dev/null)" = "$4" ] && \
+       [ "$(stat -c %a "$1" 2>/dev/null)" = "$2" ]; then
+      return 0
+    fi
+    echo "$(date +%s) v14: $1 形状不符（uid=$(stat -c %u "$1" 2>/dev/null) mode=$(stat -c %a "$1" 2>/dev/null)），跳过" \
+      >> "$GATE_LOGF"
+    return 1
+  fi
+  mkdir -m "$2" "$1" 2>/dev/null || return 1
+  chown -h "$3:$4" "$1" 2>/dev/null || return 1
+  return 0
+}
 seat_user_sanitize() {
   case "$1" in
     ""|*[!A-Za-z0-9._-]*) return 0 ;;
@@ -423,40 +448,40 @@ setpriv_session() {
   fi
   # v14（CON-02(h) 按用户隔离存储）：登录时 root 预建（幂等，失败不
   # 阻塞登录——三层预建缺席时 occ 侧诚实 fail-closed）：
-  #   leases.d/<uid>  0750 root:<gid>（用户只读面；组无 w=自签不可能）
+  #   leases.d/<uid>  0750 root:<gid>（用户只读面；生产路径自签不可能）
   #   confirm.d/<uid>/{pending,approved,consumed,denied} 0700 uid:gid
-  # 并顺手做该 uid 的登录 GC（物理删过期 pending/denied；文件不动——
-  # approved 可能是 root 代批 0640 产物，chown -R 会破坏「可读不可改」）。
+  # 必修 1 口径：中间层与 <uid> 层存在只核对；子目录层（用户可控的
+  # <uid> 内）存在一律只核对、绝不按路径 chown/chmod；GC 只在 lstat
+  # 确认 $sub 为该 uid 属主真实目录时执行且逐文件拒符号链接（只删
+  # 文件不动属主——approved 可能是 root 代批 0640 产物）。
   if [ "$DRY" != 1 ] && [ -n "$t_uid" ] && [ -n "$t_gid" ]; then
-    mkdir -p -m 0711 /var/lib/aikernel/leases.d 2>/dev/null
-    chown 0:0 /var/lib/aikernel/leases.d 2>/dev/null
-    chmod 0711 /var/lib/aikernel/leases.d 2>/dev/null
-    mkdir -p -m 0750 "/var/lib/aikernel/leases.d/$t_uid" 2>/dev/null
-    chown "0:$t_gid" "/var/lib/aikernel/leases.d/$t_uid" 2>/dev/null
-    chmod 0750 "/var/lib/aikernel/leases.d/$t_uid" 2>/dev/null
-    mkdir -p -m 0711 /run/aikernel/confirm.d 2>/dev/null
-    chown 0:0 /run/aikernel/confirm.d 2>/dev/null
-    chmod 0711 /run/aikernel/confirm.d 2>/dev/null
-    mkdir -p -m 0700 "/run/aikernel/confirm.d/$t_uid" 2>/dev/null
-    chown "$t_uid:$t_gid" "/run/aikernel/confirm.d/$t_uid" 2>/dev/null
-    chmod 0700 "/run/aikernel/confirm.d/$t_uid" 2>/dev/null
-    for sub in pending approved consumed denied; do
-      mkdir -p -m 0700 "/run/aikernel/confirm.d/$t_uid/$sub" 2>/dev/null
-      chown "$t_uid:$t_gid" \
-        "/run/aikernel/confirm.d/$t_uid/$sub" 2>/dev/null
-      chmod 0700 "/run/aikernel/confirm.d/$t_uid/$sub" 2>/dev/null
+    for d in /var/lib/aikernel/leases.d /run/aikernel/confirm.d; do
+      ensure_dir "$d" 0711 0 0 || true
     done
-    _gc_now=$(date +%s)
-    for sub in pending denied; do
-      for f in "/run/aikernel/confirm.d/$t_uid/$sub"/*.json; do
-        [ -f "$f" ] || continue
-        _gc_exp=$(sed -n 's/^.*"expires_at":\([0-9]*\).*/\1/p' "$f" \
-          2>/dev/null)
-        case "${_gc_exp:-}" in ''|*[!0-9]*) continue ;; esac
-        [ "$_gc_exp" -le "$_gc_now" ] && rm -f "$f" 2>/dev/null
+    ensure_dir "/var/lib/aikernel/leases.d/$t_uid" 0750 0 "$t_gid" || true
+    if ensure_dir "/run/aikernel/confirm.d/$t_uid" 0700 \
+      "$t_uid" "$t_gid"; then
+      for sub in pending approved consumed denied; do
+        ensure_dir "/run/aikernel/confirm.d/$t_uid/$sub" 0700 \
+          "$t_uid" "$t_gid" || true
       done
-    done
-    unset _gc_now _gc_exp
+      for sub in pending denied; do
+        _gc_sd="/run/aikernel/confirm.d/$t_uid/$sub"
+        [ -L "$_gc_sd" ] && continue
+        [ -d "$_gc_sd" ] || continue
+        [ "$(stat -c %u "$_gc_sd" 2>/dev/null)" = "$t_uid" ] || continue
+        _gc_now=$(date +%s)
+        for f in "$_gc_sd"/*.json; do
+          [ -f "$f" ] || continue
+          [ -L "$f" ] && continue
+          _gc_exp=$(sed -n 's/^.*"expires_at": *\([0-9]*\).*/\1/p' "$f" \
+            2>/dev/null)
+          case "${_gc_exp:-}" in ''|*[!0-9]*) continue ;; esac
+          [ "$_gc_exp" -le "$_gc_now" ] && rm -f "$f" 2>/dev/null
+        done
+      done
+      unset _gc_now _gc_exp _gc_sd
+    fi
   fi
   LOGF="$LOGDIR/$t_user.log"
   ERRF="$LOGDIR/$t_user.err"
