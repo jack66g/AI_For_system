@@ -637,39 +637,47 @@ static int ls_cmp(const void *a, const void *b)
 	return 0;
 }
 
-int tui_data_lease_dir(char *buf, size_t cap)
+/* 全局基根（env 或默认；不带 .d 段） */
+static void ls_base_root(char *buf, size_t cap)
 {
 	const char *env = getenv("AIKERNEL_LEASE_DIR");
-	static const char def[] = "/var/lib/aikernel/leases";
-	const char *use = (env && env[0]) ? env : def;
+	const char *use = (env && env[0]) ? env : "/var/lib/aikernel/leases";
 
-	if (strlen(use) + 1 > cap)
+	snprintf(buf, cap, "%s", use);
+}
+
+/*
+ * 按 uid 解析展示目录（CON-02(h)）：uid==0 → 全局根；uid>0 →
+ * "<基>.d/<uid>"（与 ai_lease 存储解析同一规则）。
+ */
+int tui_data_lease_dir(char *buf, size_t cap)
+{
+	char base[1024];
+
+	ls_base_root(base, sizeof(base));
+	if (getuid() == 0) {
+		if (strlen(base) + 1 > cap)
+			return -1;
+		memcpy(buf, base, strlen(base) + 1);
+		return 0;
+	}
+	if ((size_t)snprintf(buf, cap, "%s.d/%u", base,
+			     (unsigned)getuid()) >= cap)
 		return -1;
-	memcpy(buf, use, strlen(use) + 1);
 	return 0;
 }
 
-int tui_data_lease_load(const char *dir, tui_ov_item **out, int *n,
-			char *err, size_t errlen)
+/* 扫描单个租约目录追加条目；@prefix 为行首归属标注（如 "[1001] "） */
+static int ls_scan_dir(const char *dir, const char *prefix,
+		       struct ls_ent **ents_out, int *nent_out, int *cap_out,
+		       long long now, char *err, size_t errlen)
 {
 	DIR *d;
 	struct dirent *de;
-	struct ls_ent *ents = NULL;
-	int nents = 0, cap = 0;
-	long long now;
-	int i;
+	struct ls_ent *ents = *ents_out;
+	int nents = *nent_out;
+	int cap = *cap_out;
 
-	if (err && errlen)
-		err[0] = '\0';
-	if (out)
-		*out = NULL;
-	if (n)
-		*n = 0;
-	if (!dir || !out || !n) {
-		if (err)
-			snprintf(err, errlen, "lease: bad args");
-		return -1;
-	}
 	d = opendir(dir);
 	if (!d) {
 		if (errno == ENOENT)
@@ -679,7 +687,6 @@ int tui_data_lease_load(const char *dir, tui_ov_item **out, int *n,
 				 strerror(errno));
 		return -1;
 	}
-	now = (long long)time(NULL);
 	while ((de = readdir(d)) != NULL) {
 		size_t l = strlen(de->d_name);
 		char path[1200], mark[272];
@@ -796,15 +803,21 @@ int tui_data_lease_load(const char *dir, tui_ov_item **out, int *n,
 					 L_("剩余%lldm"), left / 60);
 		}
 		e->expires = exp;
-		set_trunc(e->it.text, sizeof(e->it.text), lid);
+		set_trunc(e->it.text, sizeof(e->it.text), prefix);
 		{
 			size_t tl = strlen(e->it.text);
-			int w = snprintf(e->it.text + tl,
-					 sizeof(e->it.text) - tl, " %s",
-					 remain);
 
-			if (w < 0)
-				e->it.text[tl] = '\0';
+			set_trunc(e->it.text + tl,
+				  sizeof(e->it.text) - tl, lid);
+			tl = strlen(e->it.text);
+			{
+				int w = snprintf(e->it.text + tl,
+						 sizeof(e->it.text) - tl,
+						 " %s", remain);
+
+				if (w < 0)
+					e->it.text[tl] = '\0';
+			}
 		}
 		snprintf(e->it.tag, sizeof(e->it.tag), "%s",
 			 e->rank == 0 ? "valid" :
@@ -825,6 +838,92 @@ int tui_data_lease_load(const char *dir, tui_ov_item **out, int *n,
 		aik_json_free(o);
 	}
 	closedir(d);
+	*ents_out = ents;
+	*nent_out = nents;
+	*cap_out = cap;
+	return 0;
+}
+
+/*
+ * /lease 覆盖层数据（CON-02(h) 读面）：
+ *   非 root：只列自己 leases.d/<uid>（tui_data_lease_dir 解析）；
+ *   root：dir==解析后的全局根时列 全局 + leases.d 各 uid + unassigned，
+ *   每行带归属标注 "[<uid>] "；传入其它目录（测试/工具）保持单目录行为。
+ */
+int tui_data_lease_load(const char *dir, tui_ov_item **out, int *n,
+			char *err, size_t errlen)
+{
+	struct ls_ent *ents = NULL;
+	int nents = 0, cap = 0;
+	long long now = (long long)time(NULL);
+	int i;
+
+	if (err && errlen)
+		err[0] = '\0';
+	if (out)
+		*out = NULL;
+	if (n)
+		*n = 0;
+	if (!dir || !out || !n) {
+		if (err)
+			snprintf(err, errlen, "lease: bad args");
+		return -1;
+	}
+	if (getuid() == 0) {
+		char base[1024], droot[1064];
+
+		ls_base_root(base, sizeof(base));
+		if (strcmp(dir, base) == 0) {
+			DIR *dd;
+			struct dirent *de;
+
+			if (ls_scan_dir(dir, "", &ents, &nents, &cap, now,
+					err, errlen) != 0) {
+				free(ents);
+				return -1;
+			}
+			snprintf(droot, sizeof(droot), "%s.d", base);
+			dd = opendir(droot);
+			if (dd) {
+				while ((de = readdir(dd)) != NULL) {
+					char udir[1400], uprefix[272];
+					const char *nm = de->d_name;
+					int numeric = (nm[0] != '\0');
+					size_t k;
+
+					if (!strcmp(nm, ".") ||
+					    !strcmp(nm, ".."))
+						continue;
+					for (k = 0; nm[k]; k++)
+						if (nm[k] < '0' || nm[k] > '9')
+							numeric = 0;
+					if (!numeric &&
+					    strcmp(nm, "unassigned") != 0)
+						continue;
+					snprintf(udir, sizeof(udir),
+						 "%s/%s", droot, nm);
+					snprintf(uprefix, sizeof(uprefix),
+						 "[%s] ", nm);
+					if (ls_scan_dir(udir, uprefix, &ents,
+							&nents, &cap, now,
+							err, errlen) != 0) {
+						closedir(dd);
+						free(ents);
+						return -1;
+					}
+				}
+				closedir(dd);
+			}
+		} else if (ls_scan_dir(dir, "", &ents, &nents, &cap, now,
+				       err, errlen) != 0) {
+			free(ents);
+			return -1;
+		}
+	} else if (ls_scan_dir(dir, "", &ents, &nents, &cap, now,
+			       err, errlen) != 0) {
+		free(ents);
+		return -1;
+	}
 	if (nents > 1)
 		qsort(ents, (size_t)nents, sizeof(ents[0]), ls_cmp);
 	/* 拆成 flat items（struct ls_ent 内嵌 item——重排后拷出） */

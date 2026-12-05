@@ -5,7 +5,7 @@
 # console-gate）；OS 号面用 tstp2b* 临时测试号（照测试纪律跑完清净，
 # EXIT trap 兜底再清一遍）。需 root（sudo 跑）。
 #
-# 断言面：add 四件（号在/gate 行格式/家域骨架/wheel/passwd 同步）→
+# 断言面：add 五件（号在/gate 行格式/家域骨架/wheel/passwd 同步）→
 # list → 重复拒绝/短密拒绝 → passwd 改（gate 哈希与 shadow 同源换新）→
 # del（默认留家；--purge-home 连删；净）→ from-gate 幂等路径 → selftest。
 #
@@ -32,6 +32,12 @@ U3="tstp2b$(printf '%s' $$)c"               # 12：非 wheel
 U4="tstp2b$(printf '%s' $$)d"               # 12：--wheel
 GATE=$(mktemp /tmp/p2b-gate.XXXXXX)
 export AIK_CONSOLE_GATE="$GATE"
+# CON-02(h) 第 ⑤ 件：按用户隔离存储走桩根（全测试密封，不碰真
+# /var/lib/aikernel 与 /run/aikernel）；断言目录/属主/权限见 §3/§14
+DATA_STUB=$(mktemp -d /tmp/p2b-store-data.XXXXXX)
+RUN_STUB=$(mktemp -d /tmp/p2b-store-run.XXXXXX)
+export AIK_STORE_DATA_ROOT="$DATA_STUB"
+export AIK_STORE_RUN_ROOT="$RUN_STUB"
 MADE_GG=0                                    # 12：本测试是否建了 aik-gate 组
 
 pass=0
@@ -56,6 +62,7 @@ cleanup() {
         groupdel aik-gate 2>/dev/null || echo "  WARN groupdel aik-gate 失败（请人工清理）"
     fi
     rm -f "$GATE"
+    rm -rf "$DATA_STUB" "$RUN_STUB"
     true
 }
 trap cleanup EXIT INT TERM
@@ -77,7 +84,7 @@ else
     echo "  SKIP 非 root 拒绝（jack66g 不在——仅 L1 打版机路径）"
 fi
 
-echo "== 3. add 四件同落 =="
+echo "== 3. add 五件同落 =="
 oldhash=""
 out=$(echo test1234 | $AIKCTL user add "$U1" --wheel --password-stdin 2>&1)
 rc=$?
@@ -100,6 +107,17 @@ ck "wheel：sudo 组员" "case \"\$(id -nG '$U1')\" in *sudo*) true;; *) false;;
 sh_hash=$(getent shadow "$U1" | cut -d: -f2)
 ck "passwd 同步=gate 同一哈希（usermod -p 同源）" \
    "[ '$sh_hash' = '$oldhash' ]"
+# ⑤ 按用户隔离存储（CON-02(h)）：桩根内断言目录/属主/权限
+uid1=$(id -u "$U1")
+gid1=$(id -g "$U1")
+ck "⑤ leases.d/<uid> 0750 root:<gid>（用户只读面）" \
+   "[ \"\$(stat -c %a '$DATA_STUB/leases.d/$uid1' 2>/dev/null)\" = 750 ] && [ \"\$(stat -c %u '$DATA_STUB/leases.d/$uid1' 2>/dev/null)\" = 0 ] && [ \"\$(stat -c %g '$DATA_STUB/leases.d/$uid1' 2>/dev/null)\" = $gid1 ]"
+ck "⑤ confirm.d/<uid> 0700 uid:gid" \
+   "[ \"\$(stat -c %a '$RUN_STUB/confirm.d/$uid1' 2>/dev/null)\" = 700 ] && [ \"\$(stat -c %u '$RUN_STUB/confirm.d/$uid1' 2>/dev/null)\" = $uid1 ] && [ \"\$(stat -c %g '$RUN_STUB/confirm.d/$uid1' 2>/dev/null)\" = $gid1 ]"
+ck "⑤ confirm 四子目录齐（0700 属主=该号）" \
+   "[ \"\$(stat -c %a '$RUN_STUB/confirm.d/$uid1/pending')\" = 700 ] && [ \"\$(stat -c %u '$RUN_STUB/confirm.d/$uid1/pending')\" = $uid1 ] && [ -d '$RUN_STUB/confirm.d/$uid1/approved' ] && [ -d '$RUN_STUB/confirm.d/$uid1/consumed' ] && [ -d '$RUN_STUB/confirm.d/$uid1/denied' ]"
+ck "⑤ .d 中间层 0711 root:root（可穿越不可列）" \
+   "[ \"\$(stat -c %a '$DATA_STUB/leases.d')\" = 711 ] && [ \"\$(stat -c %u '$DATA_STUB/leases.d')\" = 0 ] && [ \"\$(stat -c %a '$RUN_STUB/confirm.d')\" = 711 ]"
 
 echo "== 4. list 呈现 =="
 out=$($AIKCTL user list 2>&1)
@@ -242,9 +260,9 @@ while [ "$r" -le 5 ]; do
     n_ok=0
     n_skip=0
     r_other=
-    case "$t1" in *"四件同落 OK"*) n_ok=$((n_ok+1)); r_other=$r2 ;; esac
+    case "$t1" in *"五件同落 OK"*) n_ok=$((n_ok+1)); r_other=$r2 ;; esac
     case "$t1" in *"幂等跳过"*) n_skip=$((n_skip+1)) ;; esac
-    case "$t2" in *"四件同落 OK"*) n_ok=$((n_ok+1)); r_other=$r1 ;; esac
+    case "$t2" in *"五件同落 OK"*) n_ok=$((n_ok+1)); r_other=$r1 ;; esac
     case "$t2" in *"幂等跳过"*) n_skip=$((n_skip+1)) ;; esac
     pwc=$(getent passwd "$UC" 2>/dev/null | wc -l)
     puid=$(id -u "$UC" 2>/dev/null)
@@ -277,6 +295,51 @@ while [ "$r" -le 5 ]; do
     [ -d "/home/$UC" ] && rm -rf "/home/$UC"
     r=$((r+1))
 done
+
+echo "== 14. aik-user-store-init：迁移三路 + 过期 pending 清理 + 幂等（桩根） =="
+# CON-02(h)：开机一次性件与 user add 第 ⑤ 件同构（迁移/GC 逻辑同源）。
+INIT="$(cd ../../.. && pwd)/factory/usr/local/sbin/aik-user-store-init"
+if [ -f "$INIT" ] && [ -n "${uid1:-}" ]; then
+    ID2=$(mktemp -d /tmp/p2b-init-data.XXXXXX)
+    IR2=$(mktemp -d /tmp/p2b-init-run.XXXXXX)
+    mkdir -p "$ID2/leases" "$IR2/confirm.d/$uid1/pending"
+    printf '{"lease_id":"L-RT","principal":"root"}\n' \
+        > "$ID2/leases/L-RT.json"
+    printf '{"lease_id":"L-MV","principal":"%s"}\n' "$U1" \
+        > "$ID2/leases/L-MV.json"
+    printf '{"lease_id":"L-GH","principal":"tstp2b-ghost"}\n' \
+        > "$ID2/leases/L-GH.json"
+    printf '{"nonce":"gcexp","tool":"t","args_json":"{}","danger":"D1","created_at":1,"expires_at":1,"uid":%s}\n' "$uid1" \
+        > "$IR2/confirm.d/$uid1/pending/gcexp.json"
+    printf '{"nonce":"gckeep","tool":"t","args_json":"{}","danger":"D1","created_at":1,"expires_at":9999999999,"uid":%s}\n' "$uid1" \
+        > "$IR2/confirm.d/$uid1/pending/gckeep.json"
+    chown "$uid1:$gid1" "$IR2/confirm.d/$uid1/pending/gcexp.json" \
+        "$IR2/confirm.d/$uid1/pending/gckeep.json"
+    chmod 600 "$IR2/confirm.d/$uid1/pending/gcexp.json" \
+        "$IR2/confirm.d/$uid1/pending/gckeep.json"
+    AIK_STORE_DATA_ROOT="$ID2" AIK_STORE_RUN_ROOT="$IR2" \
+        sh "$INIT" >/dev/null 2>&1
+    rc14=$?
+    ck "14.1 init rc=0" "[ '$rc14' = 0 ]"
+    ck "14.2 principal=root 的租约留在全局" \
+       "[ -f '$ID2/leases/L-RT.json' ]"
+    ck "14.3 principal 可解析 → 移 leases.d/<uid>（0640 root:<gid>）" \
+       "[ -f '$ID2/leases.d/$uid1/L-MV.json' ] && [ \"\$(stat -c %a '$ID2/leases.d/$uid1/L-MV.json' 2>/dev/null)\" = 640 ] && [ \"\$(stat -c %u '$ID2/leases.d/$uid1/L-MV.json' 2>/dev/null)\" = 0 ] && [ \"\$(stat -c %g '$ID2/leases.d/$uid1/L-MV.json' 2>/dev/null)\" = $gid1 ]"
+    ck "14.4 孤儿（无此号）→ leases.d/unassigned（0700 root）" \
+       "[ -f '$ID2/leases.d/unassigned/L-GH.json' ] && [ \"\$(stat -c %a '$ID2/leases.d/unassigned' 2>/dev/null)\" = 700 ]"
+    ck "14.5 幂等标记 .migrated 落盘（0600）" \
+       "[ -f '$ID2/leases.d/.migrated' ] && [ \"\$(stat -c %a '$ID2/leases.d/.migrated' 2>/dev/null)\" = 600 ]"
+    ck "14.6 过期 pending 物理删除 / 未过期保留" \
+       "[ ! -e '$IR2/confirm.d/$uid1/pending/gcexp.json' ] && [ -f '$IR2/confirm.d/$uid1/pending/gckeep.json' ]"
+    AIK_STORE_DATA_ROOT="$ID2" AIK_STORE_RUN_ROOT="$IR2" \
+        sh "$INIT" >/dev/null 2>&1
+    rc14=$?
+    ck "14.7 重跑幂等（rc=0；全局仅剩 root 一件）" \
+       "[ '$rc14' = 0 ] && [ \"\$(ls '$ID2/leases' | wc -l)\" = 1 ]"
+    rm -rf "$ID2" "$IR2"
+else
+    echo "  SKIP 14（factory/usr/local/sbin/aik-user-store-init 不在）"
+fi
 
 echo
 echo "RESULT: pass=$pass fail=$fail"

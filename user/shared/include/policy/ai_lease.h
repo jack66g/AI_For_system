@@ -25,11 +25,28 @@
  *   "revoked": false
  * }
  *
- * 存储：
- *   - 租约默认 /var/lib/aikernel/leases（root:root 0700，文件 0600）；
- *   - 确认默认 /run/aikernel/confirm（root:root 0700，文件 0600）；
+ * 存储（CON-02(h) 按用户隔离）：
+ *   - root 自用（uid==0，契约零变化）：
+ *       租约 /var/lib/aikernel/leases   0700 root:root，文件 0600 root；
+ *       确认 /run/aikernel/confirm      0700 root:root，文件 0600 root
+ *       （含 aikctl module propose 的 root pending）。
+ *   - 普通用户（uid>0）：兄弟目录按 uid 分层，路径由代码按调用 uid 解析：
+ *       /var/lib/aikernel/leases.d          0711 root:root（可穿越不可列）
+ *       /var/lib/aikernel/leases.d/<uid>/   0750 root:<主组>，文件 0640
+ *       root:<主组>——用户只读；【生产路径（无 env 覆盖）自签不可能；
+ *       AIKERNEL_LEASE_DIR/AIKERNEL_CONFIRM_DIR 覆盖是 ca13742 既有
+ *       测试口，覆盖下非 root 可自签——已登记待用户决策，本路不关】；
+ *       /run/aikernel/confirm.d/<uid>/{pending,approved,consumed,denied}/
+ *       0700 <uid>:<gid>；pending/approved 0600 属主=<uid>，root 代批
+ *       产物 0640 root:<主组>（可读不可改）。
  *   - AIKERNEL_LEASE_DIR / AIKERNEL_CONFIRM_DIR 可覆盖（测试/独立部署）；
- *   - 两个目录都在 executor 写目标黑名单内，普通文件工具不可写。
+ *     覆盖时同样加 ".d/<uid>" 段（uid==0 仍走全局根）。
+ *   - AIKERNEL_PASSWD（passwd 桩）只服务测试夹具（uid_to_name/
+ *     gid_exclusive/user_lookup 三处读取），生产进程不设。
+ *   - 两个目录族都在 executor 写目标黑名单内（/var/lib/aikernel、
+ *     /run/aikernel 前缀），普通文件工具不可写。
+ *   - 目录由 root 侧预建（aik-console 登录 / aik-user-store-init 开机 /
+ *     aikctl user add），三层都缺席时维持 fail-closed。
  */
 #ifndef _AI_LEASE_H
 #define _AI_LEASE_H
@@ -177,14 +194,50 @@ int ai_lease_parse_time(const char *s, long long *out);
 
 /* ---- 存储 ---- */
 
-/* 生效的租约目录（AIKERNEL_LEASE_DIR 或默认值） */
+/*
+ * 生效的租约目录（AIKERNEL_LEASE_DIR 或默认值），按调用 uid 解析：
+ * uid==0 → 全局根；uid>0 → "<基>.d/<uid>"。
+ */
 void ai_lease_store_dir(char *buf, size_t n);
-/* 生效的确认目录（AIKERNEL_CONFIRM_DIR 或默认值） */
+/* 生效的确认目录（同上规则；AIKERNEL_CONFIRM_DIR 或默认值） */
 void ai_lease_confirm_dir(char *buf, size_t n);
+
+/* 按 uid 解析（不依赖 getuid()；root 侧预建/巡检/GC 用） */
+void ai_lease_store_dir_for_uid(uid_t uid, char *buf, size_t n);
+void ai_lease_confirm_dir_for_uid(uid_t uid, char *buf, size_t n);
+/* confirm 子目录（pending/approved/consumed/denied）完整路径（按 uid 解析） */
+void ai_lease_confirm_subdir_for_uid(uid_t uid, const char *sub,
+				     char *buf, size_t n);
+
+/*
+ * ai_lease_gid_exclusive - uid 的主组在 passwd 中是否只对应其一人。
+ * 1=独占（组可见面可用）；0=共享或解析失败（租约面按用户可见 fail-closed，
+ * 确认存储 0700 属主制不受影响）。测试可用 AIKERNEL_PASSWD 指定 passwd
+ * 桩（仅本进程读取，生产不设）。
+ */
+int ai_lease_gid_exclusive(uid_t uid);
+
+/*
+ * ai_lease_confirm_gc - 物理删除该 uid confirm 存储 pending/ 与 denied/
+ * 内 expires_at<=now 的 *.json（root 侧脚本/测试用；返回删除数）。
+ */
+int ai_lease_confirm_gc(uid_t uid, long long now, char *err, size_t errlen);
+
+/*
+ * ai_lease_user_lookup - 本地 passwd 名字解析（→ uid+主组；0 成功/-1）。
+ * 同样尊重 AIKERNEL_PASSWD 桩（/lease issue --user 解析目标用户）。
+ */
+int ai_lease_user_lookup(const char *name, uid_t *uid, gid_t *gid);
 
 /*
  * ai_lease_load - 从租约目录加载 <id>.json
- * 安全校验：目录/文件非符号链接、目录 0700、文件 0600、属主 uid/root；
+ * 安全校验（CON-02(h) 双形状，均拒绝符号链接）：
+ *   - 全局形状（uid==0，或 env 覆盖下的兼容形状）：目录 0700、文件 0600、
+ *     属主 root（env 覆盖时可为调用 uid）；
+ *   - 用户形状（uid>0 且无 env 覆盖，生产路径）：目录 0750 属主 root 且
+ *     gid==调用者主组、父层 0711 属主 root；文件 0640 属主 root 且
+ *     gid==调用者主组——用户自植文件（0600 属主/0644 等）一律拒收；
+ *   - uid>0 主组共享（ai_lease_gid_exclusive==0）→ 人话 fail-closed；
  * 撤销标记（<id>.revoked）优先；过期/未来 issued_at/principal 不匹配
  * （root 租约仅 uid 0）一律失败。
  * 返回 0 成功；-1 失败（err 填原因；已 fail-closed）。
@@ -205,11 +258,27 @@ int ai_lease_new_id(char *buf, size_t n);
  * scope_csv 为逗号分隔；ceiling 为 D0-D4；ttl 秒（1..30 天）。
  * @out_id 若非空则作为候选 ID（命令层先展示再要求 ISSUE <id> 确认）；
  * 为空时内部生成。原子落盘（temp+link+fsync），返回 0 成功；-1 失败。
+ * 生产（无 env 覆盖）只允许 root 签发；uid>0 的租约由
+ * ai_lease_issue_for_user 落到 leases.d/<uid>（0640 root:<主组>）。
  */
 int ai_lease_issue(const char *scope_csv, const char *ceiling,
 		   const char *mission, long ttl, uid_t uid,
 		   char *out_id, size_t idlen, char *out_path, size_t pathlen,
 		   char *err, size_t errlen);
+
+/*
+ * ai_lease_issue_for_user - root 为指定用户签发（/lease issue --user）。
+ * 租约 principal=<目标用户名>，落 <存储基>.d/<target_uid>/，文件
+ * 0640 root:<目标主组>——目标用户可读不可改。调用 uid 必须==0；
+ * 目标 uid 必须>0 且 passwd 可解析；目标主组共享（见
+ * ai_lease_gid_exclusive）时拒绝签发。
+ */
+int ai_lease_issue_for_user(const char *scope_csv, const char *ceiling,
+			    const char *mission, long ttl, uid_t caller_uid,
+			    uid_t target_uid,
+			    char *out_id, size_t idlen,
+			    char *out_path, size_t pathlen,
+			    char *err, size_t errlen);
 
 /* 撤销：原子写 <id>.revoked 标记；返回 0 成功/-1 失败 */
 int ai_lease_revoke(const char *id, uid_t uid, char *err, size_t errlen);
@@ -313,7 +382,11 @@ int ai_lease_confirm_pending_write(const struct ai_lease_action *act,
 				   char *nonce, size_t noncelen,
 				   char *err, size_t errlen);
 
-/* 列出 pending nonce（换行分隔写入 buf） */
+/*
+ * 列出 pending nonce（换行分隔写入 buf）。
+ * uid>0 只列自己 confirm.d/<uid>/pending；root 列全局 + 各 uid
+ * （每行 "<uid>/<文件名>"，全局为裸文件名）。
+ */
 int ai_lease_confirm_pending_list(char *buf, size_t cap,
 				  char *err, size_t errlen);
 
@@ -322,7 +395,12 @@ int ai_lease_confirm_pending_list(char *buf, size_t cap,
  * @nonce:  32 hex
  * @yes:    1=批准，0=拒绝
  * @phrase: D4 必须精确等于 "CONFIRM D4 <nonce>"；D2/D3 忽略
- * 返回 0 成功；-1 失败（过期/不存在/短语错误/权限）。
+ * 谁能批准（CON-02(h)）：uid>0 只能批自己 confirm.d/<uid>/pending 内、
+ * 且 JSON uid 字段==该 uid 的 pending（自批，产物 0600 属主本人）；
+ * root 可批全局（uid 字段须==0）或任意用户的 pending（代批，产物
+ * 0640 root:<该用户主组>，approved_by 如实记 root）。
+ * approved JSON 复制 pending 的 uid 字段，供消费侧再校验。
+ * 返回 0 成功；-1 失败（过期/不存在/短语错误/权限/uid 不符）。
  */
 int ai_lease_confirm_approve(const char *nonce, int yes, const char *phrase,
 			     char *err, size_t errlen);

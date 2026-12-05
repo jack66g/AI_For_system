@@ -725,12 +725,20 @@ static const char *const t_zh[TR__COUNT] = {
 	[TR_LEASE_ERR_LOAD]		= "错误: %s\n",
 	[TR_CMD_LEASE]			= "租约管理（list/show/issue/revoke/pending/confirm）",
 	[TR_LEASE_CMD_USAGE]		= "用法: /lease list | show <id> | "
-					  "issue --scope <csv> --ceiling D2 "
+					  "issue [--user <name|uid>] "
+					  "--scope <csv> --ceiling D2 "
 					  "--mission <text> --ttl <sec> | "
 					  "revoke <id> | pending | "
 					  "confirm <nonce> yes|no"
-					  "（D4: CONFIRM D4 <nonce>）\n",
+					  "（D4: CONFIRM D4 <nonce>；"
+					  "非 root 只能批自己目录下的 pending）\n",
 	[TR_LEASE_ROOT_TTY]		= "仅 root + 交互终端可执行该操作。\n",
+	[TR_LEASE_CONFIRM_TTY]		= "确认需交互终端，且该 nonce 不存在、"
+					  "已过期或不属于当前用户"
+					  "（root 可代批任何 nonce）。\n",
+	[TR_LEASE_ISSUE_USER_ROOT]	= "只有 root 可用 --user 为他人签发租约。\n",
+	[TR_LEASE_ISSUE_TARGET]		= "目标用户 uid=%u（代签，"
+					  "落该用户只读存储）。\n",
 	[TR_LEASE_ISSUE_PROMPT]		= "将签发租约 %s（scope=%s ceiling=%s ttl=%ld）。"
 					  "输入 ISSUE %s 确认：",
 	[TR_LEASE_ISSUE_BAD]		= "确认短语不匹配，未签发。\n",
@@ -1493,12 +1501,20 @@ static const char *const t_en[TR__COUNT] = {
 	[TR_LEASE_ERR_LOAD]		= "Error: %s\n",
 	[TR_CMD_LEASE]			= "Manage authority leases (list/show/issue/revoke/pending/confirm)",
 	[TR_LEASE_CMD_USAGE]		= "Usage: /lease list | show <id> | "
-					  "issue --scope <csv> --ceiling D2 "
+					  "issue [--user <name|uid>] "
+					  "--scope <csv> --ceiling D2 "
 					  "--mission <text> --ttl <sec> | "
 					  "revoke <id> | pending | "
 					  "confirm <nonce> yes|no"
-					  " (D4: CONFIRM D4 <nonce>)\n",
+					  " (D4: CONFIRM D4 <nonce>; "
+					  "non-root may only approve their own pending)\n",
 	[TR_LEASE_ROOT_TTY]		= "This operation requires root and an interactive TTY.\n",
+	[TR_LEASE_CONFIRM_TTY]		= "Confirmation requires an interactive TTY, and the nonce "
+					  "does not exist, is expired, or is not owned by the "
+					  "current user (root may proxy-approve any nonce).\n",
+	[TR_LEASE_ISSUE_USER_ROOT]	= "Only root may issue leases for other users via --user.\n",
+	[TR_LEASE_ISSUE_TARGET]		= "Target user uid=%u (proxy issue into that user's "
+					  "read-only store).\n",
 	[TR_LEASE_ISSUE_PROMPT]		= "About to issue lease %s (scope=%s ceiling=%s ttl=%ld). Type ISSUE %s to confirm: ",
 	[TR_LEASE_ISSUE_BAD]		= "Confirmation phrase mismatch; lease not issued.\n",
 	[TR_LEASE_ISSUED]		= "Issued lease %s\nPath: %s\n",

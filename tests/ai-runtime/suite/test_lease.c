@@ -553,7 +553,7 @@ static void test_io(const char *base, const char *me)
 
 static void test_issue_revoke(const char *base, const char *me)
 {
-	char dir[512], err[AI_LEASE_ERR_MAX], id[AI_LEASE_ID_MAX];
+	char dir[512], rdir[1024], err[AI_LEASE_ERR_MAX], id[AI_LEASE_ID_MAX];
 	char path[640];
 	struct ai_lease l;
 	uid_t owner = 0;
@@ -567,13 +567,18 @@ static void test_issue_revoke(const char *base, const char *me)
 			      sizeof(path), err, sizeof(err)) == 0 &&
 	       ai_lease_id_valid(id),
 	       "issue: 生成合法租约并原子落盘");
-	expect(ai_lease_load(dir, id, getuid(), (long long)time(NULL), &l,
+	/* CON-02(h)：签发落点按调用 uid 解析（env 覆盖加 .d/<uid> 段），
+	 * load 用解析后的目录 */
+	ai_lease_store_dir(rdir, sizeof(rdir));
+	expect(strstr(rdir, dir) == rdir,
+	       "issue: 解析目录在覆盖基下");
+	expect(ai_lease_load(rdir, id, getuid(), (long long)time(NULL), &l,
 			     &owner, err, sizeof(err)) == 0 &&
 	       l.risk_ceiling == AI_D2 && l.scope_count == 2,
 	       "issue: 落盘后可加载且字段一致");
 	expect(ai_lease_revoke(id, getuid(), err, sizeof(err)) == 0,
 	       "revoke: 写撤销标记");
-	expect(ai_lease_load(dir, id, getuid(), (long long)time(NULL), &l,
+	expect(ai_lease_load(rdir, id, getuid(), (long long)time(NULL), &l,
 			     &owner, err, sizeof(err)) != 0,
 	       "revoke: 撤销后拒绝加载");
 	(void)me;
@@ -778,6 +783,334 @@ static void test_protected(void)
 	       "protected: 相对 + .. 按受保护处理");
 }
 
+/* ===== CON-02(h)：按用户隔离存储 ===== */
+
+/* ".d/<uid>" 解析：uid==0 全局、uid>0 加段、env 覆盖同规则、尾斜杠剥离 */
+static void test_resolution(void)
+{
+	char b1[600], b2[600], s1[600];
+	uid_t u = getuid();
+
+	setenv("AIKERNEL_LEASE_DIR", "/tmp/hz-lease-base", 1);
+	setenv("AIKERNEL_CONFIRM_DIR", "/tmp/hz-confirm-base", 1);
+	ai_lease_store_dir_for_uid(0, b1, sizeof(b1));
+	expect(strcmp(b1, "/tmp/hz-lease-base") == 0,
+	       "resolve: uid==0 → 全局根");
+	ai_lease_store_dir_for_uid(1234, b2, sizeof(b2));
+	expect(strcmp(b2, "/tmp/hz-lease-base.d/1234") == 0,
+	       "resolve: 租约 uid>0 → <基>.d/<uid>");
+	ai_lease_confirm_dir_for_uid(1234, b2, sizeof(b2));
+	expect(strcmp(b2, "/tmp/hz-confirm-base.d/1234") == 0,
+	       "resolve: 确认 uid>0 → <基>.d/<uid>");
+	ai_lease_confirm_subdir_for_uid(1234, "pending", s1, sizeof(s1));
+	expect(strcmp(s1, "/tmp/hz-confirm-base.d/1234/pending") == 0,
+	       "resolve: confirm 子目录完整路径");
+	setenv("AIKERNEL_LEASE_DIR", "/tmp/hz-slash/", 1);
+	ai_lease_store_dir_for_uid(77, b1, sizeof(b1));
+	expect(strcmp(b1, "/tmp/hz-slash.d/77") == 0,
+	       "resolve: 基尾 '/' 剥离");
+	ai_lease_store_dir(b1, sizeof(b1));
+	if (u != 0)
+		expect(strstr(b1, ".d/") != NULL,
+		       "resolve: 当前 uid（非 root）自动带 .d 段");
+	else
+		expect(strstr(b1, ".d/") == NULL,
+		       "resolve: root 当前目录为全局根");
+	(void)b2;
+}
+
+/* 主组独占守卫（AIKERNEL_PASSWD 桩；生产读真 passwd） */
+static void test_gid_guard(void)
+{
+	char pf[600], dir[512], err[AI_LEASE_ERR_MAX];
+	FILE *fp;
+	uid_t u = getuid();
+	struct ai_lease items[4];
+	int n = 0;
+
+	snprintf(pf, sizeof(pf), "/tmp/hz-passwd-exclusive");
+	fp = fopen(pf, "w");
+	if (fp) {
+		fprintf(fp, "me:x:%u:5555::/tmp:/bin/sh\n", (unsigned)u);
+		fclose(fp);
+	}
+	setenv("AIKERNEL_PASSWD", pf, 1);
+	expect(ai_lease_gid_exclusive(u) == 1, "gid-guard: 独占主组 → 1");
+
+	snprintf(pf, sizeof(pf), "/tmp/hz-passwd-shared");
+	fp = fopen(pf, "w");
+	if (fp) {
+		fprintf(fp, "me:x:%u:5555::/tmp:/bin/sh\n", (unsigned)u);
+		fprintf(fp, "other:x:2222:5555::/tmp:/bin/sh\n");
+		fclose(fp);
+	}
+	setenv("AIKERNEL_PASSWD", pf, 1);
+	expect(ai_lease_gid_exclusive(u) == 0, "gid-guard: 共享主组 → 0");
+	snprintf(dir, sizeof(dir), "/tmp/hz-listbase-%u", (unsigned)u);
+	setenv("AIKERNEL_LEASE_DIR", dir, 1);
+	err[0] = '\0';
+	expect(ai_lease_store_list(items, 4, &n, err, sizeof(err)) == -1 &&
+	       strstr(err, "主组共享") != NULL,
+	       "gid-guard: 共享组 store_list 人话 fail-closed");
+
+	snprintf(pf, sizeof(pf), "/tmp/hz-passwd-missing");
+	fp = fopen(pf, "w");
+	if (fp) {
+		fprintf(fp, "someone:x:9999:5555::/tmp:/bin/sh\n");
+		fclose(fp);
+	}
+	setenv("AIKERNEL_PASSWD", pf, 1);
+	expect(ai_lease_gid_exclusive(u) == 0,
+	       "gid-guard: 号缺失 → 0（fail-closed）");
+	unsetenv("AIKERNEL_PASSWD");
+	expect(ai_lease_gid_exclusive(u) == 1,
+	       "gid-guard: 真 passwd 当前用户独占");
+}
+
+/*
+ * 信任形状接受/拒绝矩阵。
+ * 非 root（env 覆盖）：兼容形状过；0644/符号链接/宽目录拒；无 env 的
+ *   生产形状下同一夹具被拒（fail-closed 等价今天"加载不了"）。
+ * root：生产严格形状（父 0711 root + 目录 0750 root:目标主组 + 文件
+ *   0640 root:目标主组）过；gid 不符拒；用户自植 0600 属主文件拒；
+ *   父层 0700 拒；符号链接目录拒。
+ */
+static void test_trust_matrix(const char *base, const char *me)
+{
+	char tmdir[600], dir[700], path[820], err[AI_LEASE_ERR_MAX];
+	struct ai_lease l;
+	uid_t owner = 0;
+	long long now = (long long)time(NULL);
+	char *json = make_lease(me);
+
+	snprintf(tmdir, sizeof(tmdir), "%s/tm", base);
+	(void)tmdir;
+
+	/* 兼容形状（env 覆盖 + 非 root 夹具） */
+	snprintf(dir, sizeof(dir), "%s/store", base);
+	mkdir(dir, 0700);
+	setenv("AIKERNEL_LEASE_DIR", dir, 1);
+	snprintf(path, sizeof(path), "%s/L-TM1.json", dir);
+	write_mode(path, json, 0600);
+	err[0] = '\0';
+	expect(ai_lease_load(dir, "L-TM1", getuid(), now, &l, &owner,
+			     err, sizeof(err)) == 0,
+	       "trust: env 覆盖下兼容形状（0700/0600 属主=自己）过");
+	{
+		char rdir[1024];
+
+		ai_lease_store_dir(rdir, sizeof(rdir));
+		expect(strstr(rdir, ".d/") != NULL || getuid() == 0,
+		       "trust: 兼容夹具落在 .d/<uid> 段下");
+	}
+	chmod(path, 0644);
+	expect(ai_lease_load(dir, "L-TM1", getuid(), now, &l, &owner,
+			     err, sizeof(err)) != 0,
+	       "trust: 文件 0644 拒");
+	chmod(path, 0600);
+	{
+		char linkp[820];
+
+		snprintf(linkp, sizeof(linkp), "%s/L-TM2.json", dir);
+		unlink(linkp);
+		if (symlink(path, linkp) == 0) {
+			expect(ai_lease_load(dir, "L-TM2", getuid(), now, &l,
+					     &owner, err,
+					     sizeof(err)) != 0,
+			       "trust: 符号链接租约文件拒");
+			unlink(linkp);
+		}
+	}
+	chmod(dir, 0755);
+	expect(ai_lease_load(dir, "L-TM1", getuid(), now, &l, &owner,
+			     err, sizeof(err)) != 0,
+	       "trust: 目录 0755 拒");
+	chmod(dir, 0700);
+
+	/* 生产形状（无 env）：非 root 夹具被拒（等价今天的 fail-closed）；
+	 * root 下构建严格形状矩阵 */
+	unsetenv("AIKERNEL_LEASE_DIR");
+	if (getuid() != 0) {
+		expect(ai_lease_load(dir, "L-TM1", getuid(), now, &l,
+				     &owner, err, sizeof(err)) != 0,
+		       "trust: 生产形状（无 env）拒用户属主夹具");
+	} else {
+		char pdir[1024], udir[1200], upath[1400];
+		char marker[1400];
+		struct stat st;
+
+		/* 严格形状：父 0711 root + dir 0750 root:65534 主组 + 文件
+		 * 0640 root:65534（65534=nogroup，pgid 匹配） */
+		snprintf(pdir, sizeof(pdir), "%s/prod.d", base);
+		mkdir(pdir, 0711);
+		chown(pdir, 0, 0);
+		chmod(pdir, 0711);
+		snprintf(udir, sizeof(udir), "%s/65534", pdir);
+		mkdir(udir, 0750);
+		chown(udir, 0, 65534);
+		chmod(udir, 0750);
+		{
+			char *rj = make_lease("nobody");
+
+			snprintf(upath, sizeof(upath), "%s/L-P1.json", udir);
+			write_mode(upath, rj, 0640);
+			free(rj);
+		}
+		chown(upath, 0, 65534);
+		chmod(upath, 0640);
+		err[0] = '\0';
+		expect(ai_lease_load(udir, "L-P1", 65534, now, &l, &owner,
+				     err, sizeof(err)) == 0,
+		       "trust: 生产严格形状（0711/0750/0640 root:主组）过");
+		chmod(upath, 0600);
+		chown(upath, 65534, 65534);
+		expect(ai_lease_load(udir, "L-P1", 65534, now, &l, &owner,
+				     err, sizeof(err)) != 0,
+		       "trust: 用户自植 0600 属主文件拒（自签不可能）");
+		chown(upath, 0, 65534);
+		chmod(upath, 0640);
+		chmod(upath, 0644);
+		expect(ai_lease_load(udir, "L-P1", 65534, now, &l, &owner,
+				     err, sizeof(err)) != 0,
+		       "trust: 0644 拒");
+		chmod(upath, 0640);
+		chown(upath, 0, 0);
+		expect(ai_lease_load(udir, "L-P1", 65534, now, &l, &owner,
+				     err, sizeof(err)) != 0,
+		       "trust: 0640 但 gid 不符拒");
+		chown(upath, 0, 65534);
+		{
+			char lp[1400];
+
+			snprintf(lp, sizeof(lp), "%s/L-P2.json", udir);
+			unlink(lp);
+			if (symlink(upath, lp) == 0) {
+				expect(ai_lease_load(udir, "L-P2", 65534,
+						     now, &l, &owner, err,
+						     sizeof(err)) != 0,
+				       "trust: 符号链接拒");
+				unlink(lp);
+			}
+		}
+		chmod(udir, 0700);
+		expect(ai_lease_load(udir, "L-P1", 65534, now, &l, &owner,
+				     err, sizeof(err)) != 0,
+		       "trust: 目录 0700 拒（须 0750 root:主组）");
+		chmod(udir, 0750);
+		chmod(pdir, 0700);
+		expect(ai_lease_load(udir, "L-P1", 65534, now, &l, &owner,
+				     err, sizeof(err)) != 0,
+		       "trust: 父层 0700 拒（须 0711 root）");
+		chmod(pdir, 0711);
+		/* 撤销标记在用户目录内同样生效 */
+		snprintf(marker, sizeof(marker), "%s/L-P1.revoked", udir);
+		write_mode(marker, "{}\n", 0640);
+		chown(marker, 0, 65534);
+		expect(ai_lease_load(udir, "L-P1", 65534, now, &l, &owner,
+				     err, sizeof(err)) != 0,
+		       "trust: .revoked 标记优先拒");
+		unlink(marker);
+		(void)st;
+	}
+	/* 恢复 env 供后续用例 */
+	setenv("AIKERNEL_LEASE_DIR", dir, 1);
+	(void)json;
+	free(json);
+}
+
+/* GC helper：过期 pending/denied 物理删除，未过期保留 */
+static void test_gc(void)
+{
+	char cbase[600], pdir[940], path[1024];
+	long long now = (long long)time(NULL);
+	uid_t u = getuid();
+	char mk[1100];
+
+	snprintf(cbase, sizeof(cbase), "/tmp/hz-gc-%u", (unsigned)u);
+	/* 先设 env 再解析（解析读 env）；落点与存储解析同一函数
+	 * （uid==0 全局 / uid>0 .d/<uid>） */
+	setenv("AIKERNEL_CONFIRM_DIR", cbase, 1);
+	ai_lease_confirm_subdir_for_uid(u, "pending", pdir, sizeof(pdir));
+	snprintf(mk, sizeof(mk), "mkdir -p -m 0700 '%s'", pdir);
+	if (system(mk) != 0) {
+		expect(0, "gc: 夹具目录创建");
+		return;
+	}
+	snprintf(path, sizeof(path), "%s/expired1.json", pdir);
+	{
+		char j[256];
+
+		snprintf(j, sizeof(j),
+			 "{\"nonce\":\"expired1\",\"tool\":\"t\","
+			 "\"args_json\":\"{}\",\"danger\":\"D1\","
+			 "\"created_at\":%lld,\"expires_at\":%lld,"
+			 "\"uid\":%u}\n", now - 600, now - 10,
+			 (unsigned)u);
+		write_mode(path, j, 0600);
+	}
+	snprintf(path, sizeof(path), "%s/valid1.json", pdir);
+	{
+		char j[256];
+
+		snprintf(j, sizeof(j),
+			 "{\"nonce\":\"valid1\",\"tool\":\"t\","
+			 "\"args_json\":\"{}\",\"danger\":\"D1\","
+			 "\"created_at\":%lld,\"expires_at\":%lld,"
+			 "\"uid\":%u}\n", now, now + 300, (unsigned)u);
+		write_mode(path, j, 0600);
+	}
+	{
+		char vpath[1024], epath[1024];
+		int removed;
+
+		snprintf(vpath, sizeof(vpath), "%s/valid1.json", pdir);
+		snprintf(epath, sizeof(epath), "%s/expired1.json", pdir);
+		removed = ai_lease_confirm_gc(u, now, NULL, 0);
+		expect(removed >= 1, "gc: 至少清 1 条过期 pending");
+		expect(access(vpath, F_OK) == 0, "gc: 未过期 pending 保留");
+		expect(access(epath, F_OK) != 0,
+		       "gc: 过期 pending 物理删除");
+	}
+}
+
+/* 本人读面：list 只见自己解析目录（env 桩；root 双模式聚合在 root 跑） */
+static void test_list_self(const char *base, const char *me)
+{
+	char dir[600], rdir[1024], err[AI_LEASE_ERR_MAX];
+	char path[1120];
+	struct ai_lease items[8];
+	int n = 0, i, found = 0;
+
+	snprintf(dir, sizeof(dir), "%s/self", base);
+	setenv("AIKERNEL_LEASE_DIR", dir, 1);
+	ai_lease_store_dir(rdir, sizeof(rdir));
+	{
+		char mk[1200];
+
+		snprintf(mk, sizeof(mk), "mkdir -p -m 0700 '%s'", rdir);
+		if (system(mk) != 0) {
+			expect(0, "list-self: 夹具目录创建");
+			return;
+		}
+	}
+	{
+		char *json = make_lease(me);
+
+		snprintf(path, sizeof(path), "%s/L-SELF1.json", rdir);
+		write_mode(path, json, 0600);
+		free(json);
+	}
+	err[0] = '\0';
+	expect(ai_lease_store_list(items, 8, &n, err, sizeof(err)) == 0,
+	       "list-self: 本人列出自己目录");
+	for (i = 0; i < n; i++)
+		/* JSON 内的 lease_id 来自夹具（L-20261021-0001） */
+		if (strcmp(items[i].lease_id, "L-20261021-0001") == 0)
+			found = 1;
+	expect(found, "list-self: 自签租约可见");
+	(void)err;
+}
+
 int main(void)
 {
 	char base[] = "/tmp/w74leaseXXXXXX";
@@ -818,6 +1151,11 @@ int main(void)
 	test_scope_decide(me);
 	test_decision_matrix(me);
 	test_protected();
+	test_resolution();
+	test_gid_guard();
+	test_trust_matrix(base, me);
+	test_gc();
+	test_list_self(base, me);
 
 	/* 清理 */
 	snprintf(cfile, sizeof(cfile), "rm -rf '%s'", base);

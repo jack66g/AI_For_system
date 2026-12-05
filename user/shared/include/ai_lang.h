@@ -410,6 +410,10 @@ enum ai_tr_key {
 	TR_LEASE_CONFIRM_NO,	/* 已拒绝 %s=nonce */
 	TR_LEASE_UNKNOWN_SUB,	/* 未知子命令 %s */
 	TR_LEASE_STORE_ERR,	/* 存储错误 %s */
+	/* CON-02(h)：按用户隔离后的确认/代签文案 */
+	TR_LEASE_CONFIRM_TTY,	/* 确认需 TTY 且 nonce 属于自己（或 root） */
+	TR_LEASE_ISSUE_USER_ROOT, /* --user 仅为 root */
+	TR_LEASE_ISSUE_TARGET,	/* 代签目标提示 %u=uid */
 
 	TR__COUNT
 };

@@ -91,11 +91,14 @@
   user list                      P-2 多用户 Phase A：console-gate 行+OS 号
                                  对照表（用户/uid/组/失败计数/时间戳；只读）
   user add NAME [--wheel] [--password-stdin|--from-gate]
-                                 四件同落：OS 号（useradd -m -s /bin/sh，
+                                 五件同落：OS 号（useradd -m -s /bin/sh，
                                  --wheel 并入 sudo）+gate 行（$6$ 哈希）+
                                  家域骨架（~/.aikernel ~/.occ 属主=该号，
                                  不动 model.toml）+passwd 同步（usermod -p
-                                 同哈希）；全成或全滚；root。--from-gate
+                                 同哈希）+按用户隔离存储（CON-02(h)：
+                                 leases.d/<uid> 0750 root:gid 只读面 +
+                                 confirm.d/<uid> 四子目录 0700 uid:gid）；
+                                 全成或全滚；root。--from-gate
                                  不收密码，复用既有 gate 行哈希幂等建号
                                  （新建 admin 用 /bin/bash；号已在=跳过）
   user del NAME [--purge-home]   OS 号+gate 行删；--purge-home 才连家目录
@@ -4107,6 +4110,73 @@ def _home_skeleton(name):
     return made, None
 
 
+def _user_store_dirs(name):
+    """CON-02(h) 第 ⑤ 件：按用户隔离的租约/确认存储（root 预建，幂等）。
+    leases.d/<uid> 0750 root:<gid>（用户只读面；生产路径自签不可能）；
+    confirm.d/<uid>/{pending,approved,consumed,denied} 0700 uid:gid。
+    中间层 leases.d / confirm.d 0711 root:root。root 自用全局目录
+    不在此列（uid==0 无第 ⑤ 件）。测试钩子 AIK_STORE_DATA_ROOT /
+    AIK_STORE_RUN_ROOT 重定向两层根（仅显式设置生效；能改 root 进程
+    env 的主体已具 root，不构成提权面）。
+    必修 1 口径：已存在的条目只 lstat 核对（真实目录/属主/权限），绝不
+    按路径 chown/chmod；只有 root 刚新建的条目才定权且 chown 用
+    follow_symlinks=False。形状不符 → 诚实失败（五件同落全成或全滚，
+    与 console/init 的「跳过并记日志」不同：建号是事务面）。→ (made,
+    None|原因)。"""
+    import stat as _stat
+    try:
+        pe = pwd.getpwnam(name)
+    except KeyError:
+        return [], '号 %s 刚建即不可见（passwd 库异常）' % name
+    if pe.pw_uid == 0:
+        return [], None        # root 走全局存储（/var/lib/aikernel/leases）
+    lroot = os.environ.get('AIK_STORE_DATA_ROOT', '/var/lib/aikernel')
+    rroot = os.environ.get('AIK_STORE_RUN_ROOT', '/run/aikernel')
+    made = []
+
+    def _mk(p, mode, uid, gid):
+        try:
+            st = os.lstat(p)
+        except OSError:
+            st = None
+        if st is not None:
+            # 已存在：只核对，绝不按路径 chown/chmod（必修 1a）
+            if _stat.S_ISDIR(st.st_mode) and st.st_uid == uid and \
+               st.st_gid == gid and (st.st_mode & 0o7777) == mode:
+                made.append(p)
+                return None
+            return ('按用户隔离存储 %s 形状不符（符号链接/属主/权限），'
+                    '拒绝建号（occ 侧将诚实 fail-closed）' % p)
+        # 缺席：root 新建——mkdir 一次给足 mode，chown 不解引用（必修 1b）
+        try:
+            os.mkdir(p, mode)
+            os.chown(p, uid, gid, follow_symlinks=False)
+            os.chmod(p, mode)
+            made.append(p)
+            return None
+        except OSError as e:
+            return '按用户隔离存储建失败 %s: %s' % (p, e)
+
+    # 中间层（.d 父层）：0711 root:root（他人可穿越不可列目录）
+    for d, root in (('leases.d', lroot), ('confirm.d', rroot)):
+        err = _mk(os.path.join(root, d), 0o711, 0, 0)
+        if err:
+            return made, err
+    err = _mk(os.path.join(lroot, 'leases.d', str(pe.pw_uid)),
+              0o750, 0, pe.pw_gid)
+    if err:
+        return made, err
+    cbase = os.path.join(rroot, 'confirm.d', str(pe.pw_uid))
+    err = _mk(cbase, 0o700, pe.pw_uid, pe.pw_gid)
+    if err:
+        return made, err
+    for sub in ('pending', 'approved', 'consumed', 'denied'):
+        err = _mk(os.path.join(cbase, sub), 0o700, pe.pw_uid, pe.pw_gid)
+        if err:
+            return made, err
+    return made, None
+
+
 class _user_mut_lock(object):
     """P-60（17.11 装机台架咬出）：user 变更族互斥锁——flock
     /run/aikctl-user.lock 独占。双 console 并发 v9 归位时两边同见
@@ -4185,9 +4255,11 @@ def cmd_user_list(_args):
 
 
 def _user_add_impl(args):
-    """四件同落（全成或全滚）：①useradd（+--wheel 并 sudo）
+    """五件同落（全成或全滚）：①useradd（+--wheel 并 sudo）
     ②gate 行 ③家域骨架 ④passwd 同步（usermod -p 同一 $6$ 哈希——OS 侧
-    与 gate 凭据严格同源）。--from-gate：复用既有 gate 行哈希幂等建号
+    与 gate 凭据严格同源）⑤按用户隔离存储（CON-02(h)：leases.d/<uid>
+    0750 root:gid + confirm.d/<uid> 四子目录 0700 uid:gid；root 自用全局
+    无第⑤件）。--from-gate：复用既有 gate 行哈希幂等建号
     （aik-console v9 admin 出厂归位路径；号已在=跳过 rc 0）。"""
     nerr = _user_name_check(args.name)
     if nerr:
@@ -4305,8 +4377,15 @@ def _user_add_impl(args):
         print('失败：passwd 同步未成（usermod -p）：%s'
               % (err or 'rc=%d' % rc), file=sys.stderr)
         return 1
+    # ⑤ 按用户隔离存储（CON-02(h)：leases.d/<uid> 0750 root:gid +
+    #    confirm.d/<uid> 四子目录 0700 uid:gid；root 自用全局无此件）
+    udirs, uerr = _user_store_dirs(args.name)
+    if uerr:
+        _rollback()
+        print('失败：%s' % uerr, file=sys.stderr)
+        return 1
     src = 'from-gate' if args.from_gate else '--password-stdin/交互'
-    print('user add %s：四件同落 OK（%s）' % (args.name, src))
+    print('user add %s：五件同落 OK（%s）' % (args.name, src))
     print('  ① OS 号 uid=%s%s' % (pwd.getpwnam(args.name).pw_uid,
                                   '（sudo 组）' if args.wheel else ''))
     print('  ② gate 行 %s（$6$ 哈希）%s' % (gpath,
@@ -4314,6 +4393,8 @@ def _user_add_impl(args):
                                            else ''))
     print('  ③ 家域骨架 %s' % ' '.join(made))
     print('  ④ passwd 同步（usermod -p 同哈希）')
+    print('  ⑤ 按用户隔离存储 %s' % (' '.join(udirs) if udirs
+                                    else '（root 自用全局，无第⑤件）'))
     if args.from_gate:
         print('提示：aik-console v9 下次解析目标即降权 exec（重新登录生效）')
     return 0
@@ -5743,8 +5824,9 @@ def main(argv=None):
                            'root 门槛）')
     u_ls.set_defaults(func=cmd_user_list)
 
-    u_ad = usub.add_parser('add', help='四件同落：OS 号+gate 行+家域骨架'
-                           '+passwd 同步（全成或全滚；root）')
+    u_ad = usub.add_parser('add', help='五件同落：OS 号+gate 行+家域骨架'
+                           '+passwd 同步+按用户隔离存储（CON-02(h)；'
+                           '全成或全滚；root）')
     u_ad.add_argument('name', metavar='NAME', help='用户名')
     u_ad.add_argument('--wheel', action='store_true',
                       help='并入 sudo 组（admin 归位/运维号）')

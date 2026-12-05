@@ -2,20 +2,29 @@
 /*
  * cmd_lease.c - /lease 命令（W74 授权租约管理）
  *
- * 子命令：
- *   list                         只读：列出 id/principal/ceiling/scope/expiry
+ * 子命令（CON-02(h) 按用户隔离后的读/批面）：
+ *   list                         只读：id/principal/ceiling/scope/expiry
+ *                                非 root 只见自己 leases.d/<uid>；root 列
+ *                                全局 + 各 uid（principal 字段呈现归属）
  *   show <id>                    只读：显示单个租约
  *   issue --scope <csv> --ceiling D2 --mission <text> --ttl <sec>
  *                                仅 root + TTY；生成 L-YYYYMMDD-<4hex>，
  *                                要求人工输入 "ISSUE <id>" 才落盘
+ *   issue --user <name|uid> ...  仅 root + TTY：为该用户签发（落
+ *                                leases.d/<uid>/，0640 root:<主组>，
+ *                                用户可读不可改——自签不可能）
  *   revoke <id>                  仅 root + TTY；要求 "REVOKE <id>"
- *   pending                      列出等待确认的 nonce
- *   confirm <nonce> yes|no       仅 root + TTY，批准/拒绝非 TTY 请求
+ *                                （root 全局未命中时扫各用户目录）
+ *   pending                      非 root 只列自己；root 列全局+各 uid
+ *   confirm <nonce> yes|no       请求者本人 TTY 自批，或 root 代批；
+ *                                非 root 查无此 nonce 即拒（不探测
+ *                                他人目录）
  *   confirm <nonce> CONFIRM D4 <nonce>
  *                                D4 必须精确短语（不接受脚本 yes）
  *
- * 设计：模型不能自签租约——本命令只由 Principal（root+TTY）使用；
- * 工具面没有 lease.issue/lease.revoke 可调用工具。
+ * 设计：模型不能自签租约——issue/revoke 仍只由 Principal（root+TTY）
+ * 使用；工具面没有 lease.issue/lease.revoke 可调用工具。确认面按
+ * confirm.d/<uid> 目录隔离：pending.uid==目录 uid 才可批。
  */
 #define _GNU_SOURCE
 #include <stdio.h>
@@ -36,6 +45,26 @@
 static int lease_root_tty(void)
 {
 	return getuid() == 0 && isatty(STDIN_FILENO);
+}
+
+/*
+ * confirm 判据（lease_root_tty 拆分，CON-02(h) B-2）：
+ *   root+TTY：可批任何 nonce（含代批他人）；
+ *   uid>0+TTY：nonce 必须能在自己的 confirm.d/<uid>/pending 解析成功
+ *   （含形状与 uid 归属校验）——查无此 nonce 即拒，不探测他人目录。
+ */
+static int lease_confirm_allowed(const char *nonce)
+{
+	enum ai_danger d;
+	char err[AI_LEASE_ERR_MAX];
+
+	if (!isatty(STDIN_FILENO))
+		return 0;
+	if (getuid() == 0)
+		return 1;
+	err[0] = '\0';
+	return ai_lease_confirm_pending_danger(nonce, &d, err,
+					       sizeof(err)) == 0;
 }
 
 static void trim_nl(char *s)
@@ -145,6 +174,7 @@ static int lease_issue_cmd(int argc, char **argv)
 	char phrase[256];
 	char path[PATH_MAX];
 	char err[AI_LEASE_ERR_MAX] = "";
+	uid_t target_uid = (uid_t)-1;	/* -1=未指定 --user（自签） */
 	int i;
 
 	if (!lease_root_tty()) {
@@ -160,7 +190,23 @@ static int lease_issue_cmd(int argc, char **argv)
 			mission = argv[++i];
 		else if (strcmp(argv[i], "--ttl") == 0 && i + 1 < argc)
 			ttl = strtol(argv[++i], NULL, 10);
-		else {
+		else if (strcmp(argv[i], "--user") == 0 && i + 1 < argc) {
+			const char *u = argv[++i];
+			int numeric = (u[0] != '\0');
+			size_t k;
+
+			for (k = 0; u[k]; k++)
+				if (u[k] < '0' || u[k] > '9')
+					numeric = 0;
+			if (numeric)
+				target_uid = (uid_t)strtoul(u, NULL, 10);
+			else if (ai_lease_user_lookup(u, &target_uid,
+						      NULL) != 0) {
+				printf(tr(TR_LEASE_ERR_LOAD),
+				       "目标用户不存在");
+				return AI_ERR_INVALID_ARG;
+			}
+		} else {
 			printf("%s", tr(TR_LEASE_CMD_USAGE));
 			return AI_ERR_INVALID_ARG;
 		}
@@ -169,6 +215,13 @@ static int lease_issue_cmd(int argc, char **argv)
 		printf("%s", tr(TR_LEASE_CMD_USAGE));
 		return AI_ERR_INVALID_ARG;
 	}
+	if (target_uid != (uid_t)-1 && target_uid != getuid() &&
+	    getuid() != 0) {
+		printf("%s", tr(TR_LEASE_ISSUE_USER_ROOT));
+		return AI_ERR_API;
+	}
+	if (target_uid != (uid_t)-1 && target_uid != getuid())
+		printf(tr(TR_LEASE_ISSUE_TARGET), (unsigned)target_uid);
 	if (ai_lease_new_id(id, sizeof(id)) != 0) {
 		printf(tr(TR_LEASE_ERR_LOAD), "无法生成 lease_id");
 		return AI_ERR_GENERIC;
@@ -190,9 +243,20 @@ static int lease_issue_cmd(int argc, char **argv)
 			return AI_ERR_API;
 		}
 	}
-	if (ai_lease_issue(scope, ceiling, mission, ttl, getuid(),
-			   id, sizeof(id), path, sizeof(path),
-			   err, sizeof(err)) != 0) {
+	if (target_uid != (uid_t)-1 && target_uid != getuid()) {
+		/* root 代签：principal=目标用户，落 leases.d/<uid>/ 0640 */
+		if (ai_lease_issue_for_user(scope, ceiling, mission, ttl,
+					    getuid(), target_uid,
+					    id, sizeof(id), path, sizeof(path),
+					    err, sizeof(err)) != 0) {
+			printf(tr(TR_LEASE_STORE_ERR), err);
+			lease_audit_trace("lease.issue", id, "FAIL", NULL,
+					  "DENY");
+			return AI_ERR_STORAGE;
+		}
+	} else if (ai_lease_issue(scope, ceiling, mission, ttl, getuid(),
+				  id, sizeof(id), path, sizeof(path),
+				  err, sizeof(err)) != 0) {
 		printf(tr(TR_LEASE_STORE_ERR), err);
 		lease_audit_trace("lease.issue", id, "FAIL", NULL, "DENY");
 		return AI_ERR_STORAGE;
@@ -253,13 +317,13 @@ static int lease_confirm_cmd(int argc, char **argv)
 	char err[AI_LEASE_ERR_MAX] = "";
 	int yes;
 
-	if (!lease_root_tty()) {
-		printf("%s", tr(TR_LEASE_ROOT_TTY));
-		return AI_ERR_API;
-	}
 	if (argc < 4)
 		goto usage;
 	nonce = argv[2];
+	if (!lease_confirm_allowed(nonce)) {
+		printf("%s", tr(TR_LEASE_CONFIRM_TTY));
+		return AI_ERR_API;
+	}
 	if (ai_lease_confirm_pending_danger(nonce, &danger,
 					    err, sizeof(err)) != 0) {
 		printf(tr(TR_LEASE_STORE_ERR), err);

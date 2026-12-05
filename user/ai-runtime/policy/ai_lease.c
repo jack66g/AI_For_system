@@ -10,10 +10,13 @@
  *   5. 网关（ai_lease_gate：TTY 确认 / 非 TTY pending→approved 单次消费）；
  *   6. 确认协议与签发/撤销。
  *
- * 安全边界（务必与 docs/W74-LEASE.md 一致）：
+ * 安全边界（务必与 docs/W74-LEASE.md 一致；CON-02(h) 按用户隔离）：
  *   - 租约/确认存储不在 AI 工具可写路径内（executor 另行硬拒绝）；
- *   - 所有租约/确认文件必须非符号链接、0600、属主 root（测试目录可
- *     为调用 uid）；approval 绑定 tool+args+danger+lease 且单次消费；
+ *   - 所有租约/确认文件必须非符号链接；全局存储（root 自用）0600 属主
+ *     root；用户存储 leases.d/<uid> 文件 0640 root:<主组>（用户只读，
+ *     自签不可能）、confirm.d/<uid> 文件 0600 属主本人或 0640 root:主组
+ *     （root 代批可读不可改）；approval 绑定 tool+args+danger+lease 且
+ *     单次消费；pending/approved 的 uid 字段升为校验（==存储归属 uid）；
  *   - 显式租约加载失败一律 fail-closed（调用方非 0 退出）；
  *   - root 租约只对 uid 0 生效；非 root principal 必须与 uid 用户名一致。
  *
@@ -210,6 +213,19 @@ static void format_iso_utc(long long epoch, char *buf, size_t n)
 
 /* ---- 本地用户名（静态链接安全：直接读 /etc/passwd） ---- */
 
+/*
+ * passwd 打开：AIKERNEL_PASSWD 指定桩文件时用桩（仅测试夹具；生产不设，
+ * 能改本进程 env 的主体已具备同 uid 能力，不构成新提权面）。
+ */
+static FILE *passwd_open(void)
+{
+	const char *p = getenv("AIKERNEL_PASSWD");
+
+	if (p && p[0])
+		return fopen(p, "r");
+	return fopen("/etc/passwd", "r");
+}
+
 static int uid_to_name(uid_t uid, char *buf, size_t n)
 {
 	FILE *fp;
@@ -218,7 +234,7 @@ static int uid_to_name(uid_t uid, char *buf, size_t n)
 	if (!buf || n == 0)
 		return -1;
 	buf[0] = '\0';
-	fp = fopen("/etc/passwd", "r");
+	fp = passwd_open();
 	if (!fp)
 		return -1;
 	while (fgets(line, sizeof(line), fp)) {
@@ -235,6 +251,92 @@ static int uid_to_name(uid_t uid, char *buf, size_t n)
 	}
 	fclose(fp);
 	return -1;
+}
+
+int ai_lease_user_lookup(const char *name, uid_t *uid, gid_t *gid)
+{
+	FILE *fp;
+	char line[1024];
+
+	if (!name || !name[0] || strlen(name) >= 128)
+		return -1;
+	fp = passwd_open();
+	if (!fp)
+		return -1;
+	while (fgets(line, sizeof(line), fp)) {
+		char nm[128];
+		unsigned int u, g;
+
+		if (sscanf(line, "%127[^:]:%*[^:]:%u:%u:", nm, &u, &g) != 3)
+			continue;
+		if (strcmp(nm, name) != 0)
+			continue;
+		fclose(fp);
+		if (uid)
+			*uid = (uid_t)u;
+		if (gid)
+			*gid = (gid_t)g;
+		return 0;
+	}
+	fclose(fp);
+	return -1;
+}
+
+/* uid 的主组（passwd 第 4 字段；-1=解析失败） */
+static long primary_gid_of(uid_t uid)
+{
+	FILE *fp;
+	char line[1024];
+	long g = -1;
+
+	fp = passwd_open();
+	if (!fp)
+		return -1;
+	while (fgets(line, sizeof(line), fp)) {
+		unsigned int u, gg;
+
+		if (sscanf(line, "%*[^:]:%*[^:]:%u:%u:", &u, &gg) != 2)
+			continue;
+		if ((uid_t)u == uid) {
+			g = (long)gg;
+			break;
+		}
+	}
+	fclose(fp);
+	return g;
+}
+
+/*
+ * ai_lease_gid_exclusive - 主组独占判定（CON-02(h) A-4）：
+ * 统计 passwd 中 pw_gid==该 uid 主组的条目数，恰 1 条=独占。
+ * 共享主组用户的 leases.d/<uid> 组可见面停用（组 0640 会被同组他人
+ * 读到）；其 confirm.d/<uid> 为 0700 属主制，不受影响。
+ */
+int ai_lease_gid_exclusive(uid_t uid)
+{
+	FILE *fp;
+	char line[1024];
+	long target = primary_gid_of(uid);
+	int count = 0;
+
+	if (target < 0)
+		return 0;	/* 号不存在/解析失败 → 不独占（fail-closed） */
+	fp = passwd_open();
+	if (!fp)
+		return 0;
+	while (fgets(line, sizeof(line), fp)) {
+		unsigned int u, g;
+
+		if (sscanf(line, "%*[^:]:%*[^:]:%u:%u:", &u, &g) != 2)
+			continue;
+		if ((long)g == target) {
+			count++;
+			if (count > 1)
+				break;
+		}
+	}
+	fclose(fp);
+	return count == 1;
 }
 
 /* ---- JSON 读取 ---- */
@@ -552,6 +654,67 @@ static int env_override_is_set(const char *name)
 	return v && v[0];
 }
 
+/*
+ * 存储信任形状（CON-02(h)）：
+ *   GLOBAL        既有全局：目录 0700、文件 0600，属主 root（env 覆盖下
+ *                 可为调用 uid）——逻辑逐字不变；
+ *   USER_LEASE    leases.d/<uid>：目录 0750 属主 root 且 gid==该 uid 主组
+ *                 （父层须 0711 root）；文件 0640 属主 root 且 gid 匹配。
+ *                 env 覆盖下并行接受旧全局兼容形状（测试桩语义不变）；
+ *   USER_CONFIRM  confirm.d/<uid>：目录 0700 属主==该 uid（父层须 0711
+ *                 root）；文件 0600 属主==该 uid，或 0640 root:主组
+ *                 （root 代批产物，可读不可改）。
+ * 安全不变式：uid>0 且无 env 覆盖（生产路径）只接受新形状——用户自植
+ * 的 0600 属主租约文件在租约面被拒、自签不可能（env 覆盖是 ca13742
+ * 既有的测试口，覆盖下非 root 可自签——另记待用户决策，本路不关）；
+ * 生产路径下租约面用户永远只读（0750 组无 w）。
+ */
+enum store_shape {
+	SHAPE_GLOBAL = 0,
+	SHAPE_USER_LEASE = 1,
+	SHAPE_USER_CONFIRM = 2,
+};
+
+/* dir= "<基>.d/<uid>" → 父层 <基>.d 须真实目录、0711、属主 root */
+static int parent_dotd_trusted(const char *dir, char *err, size_t errlen)
+{
+	char parent[PATH_MAX];
+	char *slash;
+	struct stat st;
+
+	if (!dir || snprintf(parent, sizeof(parent), "%s", dir) >=
+	    (int)sizeof(parent)) {
+		set_err(err, errlen, "路径过长");
+		return -1;
+	}
+	slash = strrchr(parent, '/');
+	if (!slash || slash == parent) {
+		set_err(err, errlen, "目录 %s 无父层", dir);
+		return -1;
+	}
+	*slash = '\0';
+	if (lstat(parent, &st) != 0) {
+		set_err(err, errlen, "父层 %s 不可访问：%s", parent,
+			strerror(errno));
+		return -1;
+	}
+	if (S_ISLNK(st.st_mode) || !S_ISDIR(st.st_mode)) {
+		set_err(err, errlen, "父层 %s 不是真实目录（拒绝符号链接）",
+			parent);
+		return -1;
+	}
+	if ((st.st_mode & 07777) != 0711) {
+		set_err(err, errlen, "父层 %s 权限须 0711（实际 %04o）",
+			parent, (unsigned)(st.st_mode & 07777));
+		return -1;
+	}
+	if (st.st_uid != 0) {
+		set_err(err, errlen, "父层 %s 必须属于 root", parent);
+		return -1;
+	}
+	return 0;
+}
+
 static int dir_trusted(const char *path, uid_t uid, int allow_user_owner,
 		       char *err, size_t errlen)
 {
@@ -581,6 +744,61 @@ static int dir_trusted(const char *path, uid_t uid, int allow_user_owner,
 		return -1;
 	}
 	return 0;
+}
+
+/* 用户形状目录校验；@store_uid 是存储归属 uid（root 代读时≠调用 uid） */
+static int dir_trusted_shape(const char *path, uid_t store_uid, int shape,
+			     int allow_user_owner, int check_parent,
+			     char *err, size_t errlen)
+{
+	struct stat st;
+
+	if (shape == SHAPE_GLOBAL)
+		return dir_trusted(path, store_uid, allow_user_owner,
+				   err, errlen);
+	if (lstat(path, &st) != 0) {
+		set_err(err, errlen, "目录 %s 不可访问：%s", path,
+			strerror(errno));
+		return -1;
+	}
+	if (S_ISLNK(st.st_mode) || !S_ISDIR(st.st_mode)) {
+		set_err(err, errlen, "目录 %s 不是真实目录（拒绝符号链接）",
+			path);
+		return -1;
+	}
+	if (shape == SHAPE_USER_LEASE) {
+		long pgid = primary_gid_of(store_uid);
+
+		if ((st.st_mode & 07777) == 0750 && st.st_uid == 0 &&
+		    pgid >= 0 && (long)st.st_gid == pgid) {
+			if (check_parent &&
+			    parent_dotd_trusted(path, err, errlen) != 0)
+				return -1;
+			return 0;
+		}
+		/* env 覆盖下的测试桩兼容形状：旧全局（调用 uid 属主 0700） */
+		if (allow_user_owner && (st.st_mode & 077) == 0 &&
+		    st.st_uid == store_uid)
+			return 0;
+		set_err(err, errlen,
+			"目录 %s 权限形状不符（要求 0750 root:<主组>，"
+			"实际 %04o 属主 %u 组 %u）", path,
+			(unsigned)(st.st_mode & 07777),
+			(unsigned)st.st_uid, (unsigned)st.st_gid);
+		return -1;
+	}
+	/* SHAPE_USER_CONFIRM：0700 且属主==该 uid */
+	if ((st.st_mode & 07777) == 0700 && st.st_uid == store_uid) {
+		if (check_parent &&
+		    parent_dotd_trusted(path, err, errlen) != 0)
+			return -1;
+		return 0;
+	}
+	set_err(err, errlen,
+		"目录 %s 权限形状不符（要求 0700 且属主为该用户，"
+		"实际 %04o 属主 %u）", path,
+		(unsigned)(st.st_mode & 07777), (unsigned)st.st_uid);
+	return -1;
 }
 
 static int mkdir_0700(const char *path, char *err, size_t errlen)
@@ -616,12 +834,42 @@ static int mkdirs_0700(const char *path, char *err, size_t errlen)
 }
 
 /*
- * 读取受信任文件：非符号链接、常规文件、0600、属主 root（或测试
- * 覆盖目录下的调用 uid）。返回 malloc 内容（NUL 结尾）。
+ * 读取受信任文件（形状化）：非符号链接、常规文件。
+ *   GLOBAL：0600、属主 root（或测试覆盖目录下的调用 uid）——逻辑逐字不变；
+ *   USER_LEASE：0640、属主 root、gid==store_uid 主组（env 覆盖下并行
+ *     接受旧形状 0600 属主==store_uid）；
+ *   USER_CONFIRM：0600 属主==store_uid，或 0640 root:<store_uid 主组>。
+ * 返回 malloc 内容（NUL 结尾）。
  */
-static int read_trusted_file(const char *path, uid_t uid,
-			     int allow_user_owner, char **out,
-			     char *err, size_t errlen)
+static int file_shape_ok(int shape, const struct stat *st, uid_t store_uid,
+			 int allow_user_owner)
+{
+	long pgid;
+
+	if (shape == SHAPE_GLOBAL)
+		return (st->st_mode & 0777) == 0600 &&
+		       (st->st_uid == 0 ||
+			(allow_user_owner && st->st_uid == store_uid));
+	if (shape == SHAPE_USER_LEASE) {
+		pgid = primary_gid_of(store_uid);
+		if ((st->st_mode & 0777) == 0640 && st->st_uid == 0 &&
+		    pgid >= 0 && (long)st->st_gid == pgid)
+			return 1;
+		/* env 覆盖下的测试桩兼容形状 */
+		return allow_user_owner && (st->st_mode & 0777) == 0600 &&
+		       st->st_uid == store_uid;
+	}
+	/* SHAPE_USER_CONFIRM */
+	pgid = primary_gid_of(store_uid);
+	if ((st->st_mode & 0777) == 0600 && st->st_uid == store_uid)
+		return 1;
+	return (st->st_mode & 0777) == 0640 && st->st_uid == 0 &&
+	       pgid >= 0 && (long)st->st_gid == pgid;
+}
+
+static int read_trusted_file_shape(const char *path, uid_t store_uid,
+				   int shape, int allow_user_owner,
+				   char **out, char *err, size_t errlen)
 {
 	int fd;
 	struct stat st;
@@ -638,20 +886,11 @@ static int read_trusted_file(const char *path, uid_t uid,
 		close(fd);
 		return -1;
 	}
-	if ((st.st_mode & 0777) != 0600) {
-		set_err(err, errlen, "%s 权限必须为 0600（实际 %04o）", path,
-			(unsigned)(st.st_mode & 0777));
-		close(fd);
-		return -1;
-	}
-	if (st.st_uid != 0 && st.st_uid != uid) {
-		set_err(err, errlen, "%s 属主 %u 不可信", path,
-			(unsigned)st.st_uid);
-		close(fd);
-		return -1;
-	}
-	if (!allow_user_owner && st.st_uid != 0) {
-		set_err(err, errlen, "%s 必须属于 root", path);
+	if (!file_shape_ok(shape, &st, store_uid, allow_user_owner)) {
+		set_err(err, errlen,
+			"%s 权限形状不符（实际 %04o 属主 %u 组 %u）", path,
+			(unsigned)(st.st_mode & 0777),
+			(unsigned)st.st_uid, (unsigned)st.st_gid);
 		close(fd);
 		return -1;
 	}
@@ -702,27 +941,107 @@ static int fsync_dir(const char *path)
 
 /* ---- 加载 ---- */
 
-void ai_lease_store_dir(char *buf, size_t n)
+/*
+ * <基> + 按 uid 的 ".d/<uid>" 段（CON-02(h)）：uid==0 → 全局根；
+ * uid>0 → "<基>.d/<uid>"。默认根与 env 覆盖同一规则（覆盖语义不变，
+ * 测试桩自动获得按 uid 隔离的子目录段）。基尾多余 '/' 先剥。
+ */
+static void store_base_clean(const char *base, char *buf, size_t n)
 {
-	const char *v = getenv("AIKERNEL_LEASE_DIR");
+	size_t len;
+
+	snprintf(buf, n, "%s", base);
+	len = strlen(buf);
+	while (len > 1 && buf[len - 1] == '/')
+		buf[--len] = '\0';
+}
+
+static void store_dir_for_uid(const char *base, uid_t uid, char *buf, size_t n)
+{
+	char clean[512];
 
 	if (!buf || !n)
 		return;
-	snprintf(buf, n, "%s", (v && v[0]) ? v : AI_LEASE_DIR_DEFAULT);
+	store_base_clean(base, clean, sizeof(clean));
+	if (uid == 0)
+		snprintf(buf, n, "%s", clean);
+	else
+		snprintf(buf, n, "%s.d/%u", clean, (unsigned)uid);
+}
+
+static const char *lease_base_env(void)
+{
+	const char *v = getenv("AIKERNEL_LEASE_DIR");
+
+	return (v && v[0]) ? v : AI_LEASE_DIR_DEFAULT;
+}
+
+static const char *confirm_base_env(void)
+{
+	const char *v = getenv("AIKERNEL_CONFIRM_DIR");
+
+	return (v && v[0]) ? v : AI_LEASE_CONFIRM_DEFAULT;
+}
+
+void ai_lease_store_dir(char *buf, size_t n)
+{
+	if (!buf || !n)
+		return;
+	store_dir_for_uid(lease_base_env(), getuid(), buf, n);
 }
 
 void ai_lease_confirm_dir(char *buf, size_t n)
 {
-	const char *v = getenv("AIKERNEL_CONFIRM_DIR");
+	if (!buf || !n)
+		return;
+	store_dir_for_uid(confirm_base_env(), getuid(), buf, n);
+}
+
+void ai_lease_store_dir_for_uid(uid_t uid, char *buf, size_t n)
+{
+	if (!buf || !n)
+		return;
+	store_dir_for_uid(lease_base_env(), uid, buf, n);
+}
+
+void ai_lease_confirm_dir_for_uid(uid_t uid, char *buf, size_t n)
+{
+	if (!buf || !n)
+		return;
+	store_dir_for_uid(confirm_base_env(), uid, buf, n);
+}
+
+void ai_lease_confirm_subdir_for_uid(uid_t uid, const char *sub,
+				     char *buf, size_t n)
+{
+	char base[512];
 
 	if (!buf || !n)
 		return;
-	snprintf(buf, n, "%s", (v && v[0]) ? v : AI_LEASE_CONFIRM_DEFAULT);
+	ai_lease_confirm_dir_for_uid(uid, base, sizeof(base));
+	snprintf(buf, n, "%s/%s", base, sub);
+}
+
+/*
+ * 租约存储的信任形状（按调用 uid + env 覆盖决定）：
+ *   uid==0        全局形状（env 覆盖下兼容调用 uid 属主——既有语义）；
+ *   uid>0 + env   用户形状 ∪ 兼容形状（测试桩语义不变）；
+ *   uid>0 无 env  仅用户形状（生产），且校验父层 0711 root。
+ */
+static void lease_shape_for_uid(uid_t uid, int *shape, int *allow_user,
+				int *check_parent)
+{
+	int env = env_override_is_set("AIKERNEL_LEASE_DIR");
+
+	*shape = (uid == 0) ? SHAPE_GLOBAL : SHAPE_USER_LEASE;
+	*allow_user = env;
+	*check_parent = (uid != 0 && !env);
 }
 
 /* 读取 + 解析租约文件（不做 principal/过期判定） */
 static int load_lease_raw(const char *dir, const char *id, uid_t uid,
-			  int allow_user_owner, long long now,
+			  int shape, int allow_user_owner, int check_parent,
+			  long long now,
 			  struct ai_lease *out, uid_t *file_owner,
 			  char *err, size_t errlen)
 {
@@ -740,16 +1059,17 @@ static int load_lease_raw(const char *dir, const char *id, uid_t uid,
 		set_err(err, errlen, "租约路径过长");
 		return -1;
 	}
-	/* 目录本身也校验（拒绝符号链接/宽权限） */
+	/* 目录本身也校验（拒绝符号链接/宽权限/形状不符） */
 	if (realpath(dir, rpath)) {
-		if (dir_trusted(rpath, uid, allow_user_owner, err, errlen) != 0)
+		if (dir_trusted_shape(rpath, uid, shape, allow_user_owner,
+				      check_parent, err, errlen) != 0)
 			return -1;
 	} else {
 		set_err(err, errlen, "租约目录不可解析：%s", dir);
 		return -1;
 	}
-	if (read_trusted_file(path, uid, allow_user_owner, &json,
-			      err, errlen) != 0)
+	if (read_trusted_file_shape(path, uid, shape, allow_user_owner,
+				    &json, err, errlen) != 0)
 		return -1;
 	rc = ai_lease_parse(json, strlen(json), now, out, err, errlen);
 	if (rc != 0) {
@@ -787,11 +1107,19 @@ int ai_lease_load(const char *dir, const char *id, uid_t uid, long long now,
 		  struct ai_lease *out, uid_t *file_owner,
 		  char *err, size_t errlen)
 {
-	int allow_user_owner = env_override_is_set("AIKERNEL_LEASE_DIR");
+	int shape, allow_user, check_parent;
 	char name[128];
 
-	if (load_lease_raw(dir, id, uid, allow_user_owner, now, out,
-			   file_owner, err, errlen) != 0)
+	/* 主组共享 → 组可见面停用（人话 fail-closed；等价今天"加载不了"） */
+	if (uid != 0 && !ai_lease_gid_exclusive(uid)) {
+		set_err(err, errlen,
+			"主组共享（passwd 中多用户同主组），"
+			"按用户租约可见面停用；确认存储不受影响");
+		return -1;
+	}
+	lease_shape_for_uid(uid, &shape, &allow_user, &check_parent);
+	if (load_lease_raw(dir, id, uid, shape, allow_user, check_parent,
+			   now, out, file_owner, err, errlen) != 0)
 		return -1;
 	if (out->revoked) {
 		set_err(err, errlen, "租约 %s 已撤销", id);
@@ -832,32 +1160,34 @@ int ai_lease_load(const char *dir, const char *id, uid_t uid, long long now,
 	return 0;
 }
 
-int ai_lease_store_list(struct ai_lease *items, int cap, int *count,
-			char *err, size_t errlen)
+/* 扫描单个租约目录（items 追加到 *np 起；形状/兼容参数由调用方给） */
+static int store_list_dir(const char *dir, uid_t uid, int shape,
+			  int allow_user, int check_parent,
+			  struct ai_lease *items, int cap, int *np,
+			  char *err, size_t errlen)
 {
-	char dir[512];
 	DIR *d;
 	struct dirent *e;
-	int n = 0;
+	int n = *np;
 
-	if (count)
-		*count = 0;
-	ai_lease_store_dir(dir, sizeof(dir));
-	if (access(dir, F_OK) != 0 && errno == ENOENT) {
-		if (count)
-			*count = 0;
-		return 0;	/* 尚未签发任何租约 */
-	}
-	if (!env_override_is_set("AIKERNEL_LEASE_DIR")) {
-		if (dir_trusted(dir, getuid(), 0, err, errlen) != 0)
+	if (access(dir, F_OK) != 0 && errno == ENOENT)
+		return 0;	/* 尚未签发任何租约：只读 list 视为空集 */
+	if (shape != SHAPE_GLOBAL || !env_override_is_set("AIKERNEL_LEASE_DIR")) {
+		char rpath[PATH_MAX];
+
+		if (!realpath(dir, rpath)) {
+			set_err(err, errlen, "租约目录不可解析：%s", dir);
+			return -1;
+		}
+		if (dir_trusted_shape(rpath, uid, shape, allow_user,
+				      check_parent, err, errlen) != 0)
 			return -1;
 	}
 	d = opendir(dir);
 	if (!d) {
 		if (errno == ENOENT) {
-			/* 尚未签发任何租约：只读 list 视为空集 */
-			if (count)
-				*count = 0;
+			if (np)
+				*np = n;
 			return 0;
 		}
 		set_err(err, errlen, "打开租约目录 %s 失败：%s", dir,
@@ -878,15 +1208,105 @@ int ai_lease_store_list(struct ai_lease *items, int cap, int *count,
 		id[len - 5] = '\0';
 		if (!ai_lease_id_valid(id))
 			continue;
-		if (load_lease_raw(dir, id, getuid(),
-				   env_override_is_set("AIKERNEL_LEASE_DIR"),
-				   time(NULL), &l, &owner, err, errlen) == 0)
+		if (load_lease_raw(dir, id, uid, shape, allow_user,
+				   check_parent, time(NULL), &l, &owner,
+				   err, errlen) == 0)
 			items[n++] = l;
 	}
 	closedir(d);
-	if (count)
-		*count = n;
+	if (np)
+		*np = n;
 	return 0;
+}
+
+/*
+ * 列出租约（CON-02(h) 读面）：
+ *   uid>0：只列自己 leases.d/<uid>（env 覆盖同样加段）；
+ *   uid==0：列全局 + leases.d 各 uid + leases.d/unassigned（归属由
+ *   各租约的 principal 字段呈现；单户目录形状坏/主组共享只跳过该户，
+ *   不炸整个列表）。
+ * uid>0 主组共享 → 人话 fail-closed。
+ */
+int ai_lease_store_list(struct ai_lease *items, int cap, int *count,
+			char *err, size_t errlen)
+{
+	char dir[1024];
+	uid_t uid = getuid();
+	int env = env_override_is_set("AIKERNEL_LEASE_DIR");
+	int n = 0;
+	int rc;
+
+	if (count)
+		*count = 0;
+	if (uid != 0 && !ai_lease_gid_exclusive(uid)) {
+		set_err(err, errlen,
+			"主组共享（passwd 中多用户同主组），"
+			"按用户租约可见面停用；确认存储不受影响");
+		return -1;
+	}
+	if (uid != 0) {
+		ai_lease_store_dir(dir, sizeof(dir));
+		rc = store_list_dir(dir, uid, SHAPE_USER_LEASE, env, !env,
+				    items, cap, &n, err, errlen);
+		if (count)
+			*count = n;
+		return rc;
+	}
+	/* root：全局 + 各 uid + unassigned */
+	{
+		char base[512], droot[600];
+		DIR *d;
+		struct dirent *e;
+
+		store_base_clean(lease_base_env(), base, sizeof(base));
+		snprintf(droot, sizeof(droot), "%s.d", base);
+		rc = store_list_dir(base, 0, SHAPE_GLOBAL, env, 0,
+				    items, cap, &n, err, errlen);
+		if (rc != 0)
+			return rc;
+		d = opendir(droot);
+		if (!d) {
+			if (count)
+				*count = n;
+			return 0;	/* .d 尚未建：只有全局 */
+		}
+		while ((e = readdir(d)) != NULL && n < cap) {
+			char udir[1024];
+			char derr[AI_LEASE_ERR_MAX];
+			const char *nm = e->d_name;
+			int numeric = (nm[0] != '\0');
+			size_t i;
+
+			if (!strcmp(nm, ".") || !strcmp(nm, ".."))
+				continue;
+			for (i = 0; nm[i]; i++)
+				if (nm[i] < '0' || nm[i] > '9')
+					numeric = 0;
+			if (numeric) {
+				snprintf(udir, sizeof(udir), "%s/%s",
+					 droot, nm);
+				/* 单户形状不符只跳过该户（derr 丢弃） */
+				(void)store_list_dir(udir,
+						     (uid_t)strtoul(nm, NULL,
+								    10),
+						     SHAPE_USER_LEASE, 0, 0,
+						     items, cap, &n, derr,
+						     sizeof(derr));
+				continue;
+			}
+			if (strcmp(nm, "unassigned") == 0) {
+				snprintf(udir, sizeof(udir), "%s/%s",
+					 droot, nm);
+				(void)store_list_dir(udir, 0, SHAPE_GLOBAL,
+						     0, 0, items, cap, &n,
+						     derr, sizeof(derr));
+			}
+		}
+		closedir(d);
+		if (count)
+			*count = n;
+		return 0;
+	}
 }
 
 /* ---- 上下文 ---- */
@@ -2389,25 +2809,41 @@ static void confirm_subdir(char *buf, size_t n, const char *sub)
 	snprintf(buf, n, "%s/%s", base, sub);
 }
 
+/* 指定归属 uid 的 confirm 子目录（root 代读/代批、GC 用） */
+static void confirm_subdir_for(uid_t store_uid, const char *sub,
+			       char *buf, size_t n)
+{
+	char base[512];
+
+	ai_lease_confirm_dir_for_uid(store_uid, base, sizeof(base));
+	snprintf(buf, n, "%s/%s", base, sub);
+}
+
 static int confirm_ensure_dirs(char *err, size_t errlen)
 {
 	char base[512], p[PATH_MAX];
+	static const char *const subs[] = { "pending", "approved",
+					    "consumed", "denied" };
+	size_t i;
+	uid_t uid = getuid();
 
 	ai_lease_confirm_dir(base, sizeof(base));
-	if (mkdirs_0700(base, err, errlen) != 0)
+	if (mkdirs_0700(base, err, errlen) != 0) {
+		if (uid != 0) {
+			char tmp[AI_LEASE_ERR_MAX];
+
+			snprintf(tmp, sizeof(tmp), "%s", err);
+			set_err(err, errlen,
+				"确认目录未预建（请先经控制台登录，或联系"
+				"管理员运行 aik-user-store-init）：%s", tmp);
+		}
 		return -1;
-	confirm_subdir(p, sizeof(p), "pending");
-	if (mkdirs_0700(p, err, errlen) != 0)
-		return -1;
-	confirm_subdir(p, sizeof(p), "approved");
-	if (mkdirs_0700(p, err, errlen) != 0)
-		return -1;
-	confirm_subdir(p, sizeof(p), "consumed");
-	if (mkdirs_0700(p, err, errlen) != 0)
-		return -1;
-	confirm_subdir(p, sizeof(p), "denied");
-	if (mkdirs_0700(p, err, errlen) != 0)
-		return -1;
+	}
+	for (i = 0; i < sizeof(subs) / sizeof(subs[0]); i++) {
+		snprintf(p, sizeof(p), "%s/%s", base, subs[i]);
+		if (mkdirs_0700(p, err, errlen) != 0)
+			return -1;
+	}
 	return 0;
 }
 
@@ -2418,7 +2854,10 @@ static int confirm_dirs_trusted(char *err, size_t errlen)
 	uid_t uid = getuid();
 
 	ai_lease_confirm_dir(base, sizeof(base));
-	if (dir_trusted(base, uid, allow, err, errlen) != 0)
+	if (dir_trusted_shape(base, uid,
+			      uid == 0 ? SHAPE_GLOBAL : SHAPE_USER_CONFIRM,
+			      allow, uid != 0 && !allow,
+			      err, errlen) != 0)
 		return -1;
 	return 0;
 }
@@ -2567,6 +3006,10 @@ int ai_lease_confirm_pending_write(const struct ai_lease_action *act,
 	return 0;
 }
 
+/*
+ * 列出 pending（CON-02(h) 读面）：uid>0 只见自己（裸文件名）；
+ * uid==0 列全局（裸文件名）+ 各用户（"<uid>/<文件名>"）。
+ */
 int ai_lease_confirm_pending_list(char *buf, size_t cap,
 				  char *err, size_t errlen)
 {
@@ -2574,22 +3017,31 @@ int ai_lease_confirm_pending_list(char *buf, size_t cap,
 	DIR *d;
 	struct dirent *e;
 	size_t off = 0;
+	uid_t uid = getuid();
 
 	if (!buf || !cap)
 		return -1;
 	buf[0] = '\0';
 	confirm_subdir(dir, sizeof(dir), "pending");
-	if (access(dir, F_OK) != 0 && errno == ENOENT)
-		return 0;	/* 无 pending：空集 */
-	if (confirm_dirs_trusted(err, errlen) != 0)
-		return -1;
-	d = opendir(dir);
-	if (!d) {
-		if (errno == ENOENT)
+	if (access(dir, F_OK) != 0 && errno == ENOENT) {
+		if (uid != 0)
 			return 0;	/* 无 pending：空集 */
-		set_err(err, errlen, "打开 pending 目录失败：%s",
-			strerror(errno));
+	} else if (confirm_dirs_trusted(err, errlen) != 0) {
 		return -1;
+	}
+	if (uid != 0) {
+		d = opendir(dir);
+		if (!d) {
+			if (errno == ENOENT)
+				return 0;	/* 无 pending：空集 */
+			set_err(err, errlen, "打开 pending 目录失败：%s",
+				strerror(errno));
+			return -1;
+		}
+	} else {
+		d = opendir(dir);
+		if (!d)
+			return 0;	/* 全局尚无：继续列各用户 */
 	}
 	while ((e = readdir(d)) != NULL) {
 		if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, ".."))
@@ -2600,30 +3052,89 @@ int ai_lease_confirm_pending_list(char *buf, size_t cap,
 			break;
 	}
 	closedir(d);
+	if (uid != 0)
+		return 0;
+	/* root：追加各用户 confirm.d/<uid>/pending（带 <uid>/ 前缀） */
+	{
+		char droot[600];
+
+		ai_lease_confirm_dir_for_uid(1, droot, sizeof(droot));
+		{
+			char *slash = strrchr(droot, '/');
+
+			if (slash)
+				*slash = '\0';
+		}
+		d = opendir(droot);
+		if (!d)
+			return 0;
+		while ((e = readdir(d)) != NULL && off < cap) {
+			char udir[1024], upend[PATH_MAX];
+			DIR *ud;
+			struct dirent *ue;
+			const char *nm = e->d_name;
+			int numeric = (nm[0] != '\0');
+			size_t i;
+
+			if (!strcmp(nm, ".") || !strcmp(nm, ".."))
+				continue;
+			for (i = 0; nm[i]; i++)
+				if (nm[i] < '0' || nm[i] > '9')
+					numeric = 0;
+			if (!numeric)
+				continue;
+			snprintf(udir, sizeof(udir), "%s/%s/pending",
+				 droot, nm);
+			ud = opendir(udir);
+			if (!ud)
+				continue;
+			while ((ue = readdir(ud)) != NULL && off < cap) {
+				if (!strcmp(ue->d_name, ".") ||
+				    !strcmp(ue->d_name, ".."))
+					continue;
+				snprintf(upend, sizeof(upend), "%s/%s",
+					 nm, ue->d_name);
+				off += (size_t)snprintf(buf + off,
+							off < cap ? cap - off : 0,
+							"%s\n", upend);
+			}
+			closedir(ud);
+		}
+		closedir(d);
+	}
 	return 0;
 }
 
-/* 读取 pending/approved JSON；返回内容与文件属主 */
-static int read_confirm_file(const char *sub, const char *nonce, char **out,
-			     uid_t *owner, char *err, size_t errlen)
+/*
+ * 读取指定归属存储的 pending/approved JSON（返回内容与文件属主）。
+ * @store_uid：0=全局（root 自用，含 aikctl module propose）；>0=该用户的
+ * confirm.d/<uid>。信任形状按归属 uid 判（root 代读时≠调用 uid）。
+ */
+static int read_confirm_file_store(uid_t store_uid, const char *sub,
+				   const char *nonce, char **out,
+				   uid_t *owner, char *err, size_t errlen)
 {
 	char dir[PATH_MAX], path[PATH_MAX];
 	int allow = env_override_is_set("AIKERNEL_CONFIRM_DIR");
+	int shape = (store_uid == 0) ? SHAPE_GLOBAL : SHAPE_USER_CONFIRM;
 	char *json = NULL;
 
 	if (!ai_lease_id_valid(nonce) || strlen(nonce) < 16) {
 		set_err(err, errlen, "非法 nonce");
 		return -1;
 	}
-	confirm_subdir(dir, sizeof(dir), sub);
-	if (dir_trusted(dir, getuid(), allow, err, errlen) != 0)
+	confirm_subdir_for(store_uid, sub, dir, sizeof(dir));
+	if (dir_trusted_shape(dir, store_uid, shape, allow,
+			      store_uid != 0 && !allow,
+			      err, errlen) != 0)
 		return -1;
 	if (snprintf(path, sizeof(path), "%s/%s.json", dir, nonce) >=
 	    (int)sizeof(path)) {
 		set_err(err, errlen, "路径过长");
 		return -1;
 	}
-	if (read_trusted_file(path, getuid(), allow, &json, err, errlen) != 0)
+	if (read_trusted_file_shape(path, store_uid, shape, allow,
+				    &json, err, errlen) != 0)
 		return -1;
 	if (owner) {
 		struct stat st;
@@ -2635,16 +3146,92 @@ static int read_confirm_file(const char *sub, const char *nonce, char **out,
 	return 0;
 }
 
+/*
+ * root 定位 nonce：先全局，再遍历 confirm.d/<数值 uid>/。
+ * 返回 0 成功（*store_uid=归属 uid）；-1 全部未命中。
+ * 非 root 永远不走这里（其 confirm_dir 解析只指自己目录——查无此
+ * nonce 即拒，不探测他人目录）。
+ */
+static int confirm_locate_nonce(const char *sub, const char *nonce,
+				char **out, uid_t *store_uid, uid_t *owner,
+				char *err, size_t errlen)
+{
+	char droot[600];
+	DIR *d;
+	struct dirent *e;
+	int rc;
+
+	rc = read_confirm_file_store(0, sub, nonce, out, owner, NULL, 0);
+	if (rc == 0) {
+		if (store_uid)
+			*store_uid = 0;
+		return 0;
+	}
+	ai_lease_confirm_dir_for_uid(1, droot, sizeof(droot));
+	{
+		char *slash = strrchr(droot, '/');
+
+		if (slash)
+			*slash = '\0';
+	}
+	d = opendir(droot);
+	if (!d) {
+		set_err(err, errlen, "nonce 不存在（全局与各用户目录均未命中）");
+		return -1;
+	}
+	while ((e = readdir(d)) != NULL) {
+		const char *nm = e->d_name;
+		int numeric = (nm[0] != '\0');
+		size_t i;
+
+		if (!strcmp(nm, ".") || !strcmp(nm, ".."))
+			continue;
+		for (i = 0; nm[i]; i++)
+			if (nm[i] < '0' || nm[i] > '9')
+				numeric = 0;
+		if (!numeric)
+			continue;
+		rc = read_confirm_file_store((uid_t)strtoul(nm, NULL, 10),
+					     sub, nonce, out, owner,
+					     NULL, 0);
+		if (rc == 0) {
+			if (store_uid)
+				*store_uid = (uid_t)strtoul(nm, NULL, 10);
+			closedir(d);
+			return 0;
+		}
+	}
+	closedir(d);
+	set_err(err, errlen, "nonce 不存在（全局与各用户目录均未命中）");
+	return -1;
+}
+
+/* 读取 pending/approved JSON；返回内容与文件属主（按调用 uid 解析） */
+static int read_confirm_file(const char *sub, const char *nonce, char **out,
+			     uid_t *owner, char *err, size_t errlen)
+{
+	return read_confirm_file_store(getuid(), sub, nonce, out, owner,
+				       err, errlen);
+}
+
 int ai_lease_confirm_pending_danger(const char *nonce, enum ai_danger *out,
 				    char *err, size_t errlen)
 {
 	char *json = NULL;
 	char tmp[16];
 	int rc;
+	uid_t store_uid = 0;
 
 	if (!out)
 		return -1;
-	rc = read_confirm_file("pending", nonce, &json, NULL, err, errlen);
+	if (getuid() == 0)
+		rc = confirm_locate_nonce("pending", nonce, &json,
+					  &store_uid, NULL, err, errlen);
+	else
+		/* 非 root：只在自己 confirm.d/<uid>/pending 解析（查无即拒，
+		 * 不探测他人目录） */
+		rc = read_confirm_file("pending", nonce, &json, NULL,
+				       err, errlen);
 	if (rc != 0)
 		return rc;
 	if (json_str(json, strlen(json), "danger", tmp, sizeof(tmp), 1,
@@ -2658,6 +3245,244 @@ int ai_lease_confirm_pending_danger(const char *nonce, enum ai_danger *out,
 	return 0;
 }
 
+/*
+ * root 代批/代拒的落盘通道（CON-02(h) 中期审阅必修 2）：
+ * confirm.d/<uid> 与其下 approved/pending 子目录的内容归该用户控制
+ * （<uid> 层 0700 属主本人），按路径 write/chown/chmod 会被"中途换成
+ * 符号链接"放大成 root 写任意目录/改任意文件属主。因此：
+ *   - 从 confirm 基根的父目录起逐级 openat(O_DIRECTORY|O_NOFOLLOW)，
+ *     每级 fstat 核形状（.d 层生产要求 root:root 0711；<uid> 与子目录
+ *     要求属主==store_uid 0700）；任何一级是符号链接 → ELOOP 整体失败；
+ *   - 临时文件 openat(O_CREAT|O_EXCL|O_NOFOLLOW)，写+fsync 后在 fd 上
+ *     fchown(0,pgid)+fchmod(0640)，再 linkat（不跟随）落名、unlinkat
+ *     撤临时，unlinkat 删 pending——全程零按路径的写/定权；
+ *   - 任一步失败：撤临时、保留 pending、报错（可排查重试）。
+ * env 覆盖（测试桩）下 .d 中间层放宽为"真实目录"（夹具属主可为调用
+ * uid），<uid> 与子目录形状仍必须满足。
+ */
+struct proxy_dirs {
+	int pfd, bfd, dfd, ufd, afd, pndfd, tfd;
+};
+
+static void proxy_close(struct proxy_dirs *pd)
+{
+	if (pd->pfd >= 0)
+		close(pd->pfd);
+	if (pd->bfd >= 0)
+		close(pd->bfd);
+	if (pd->dfd >= 0)
+		close(pd->dfd);
+	if (pd->ufd >= 0)
+		close(pd->ufd);
+	if (pd->afd >= 0)
+		close(pd->afd);
+	if (pd->pndfd >= 0)
+		close(pd->pndfd);
+	if (pd->tfd >= 0)
+		close(pd->tfd);
+}
+
+/* 打开逐级目录 fd 并核形状（@sub 为 approved/denied）；失败时关闭全部并返回 -1 */
+static int proxy_open_dirs(uid_t store_uid, const char *sub,
+			   struct proxy_dirs *pd,
+			   char *err, size_t errlen)
+{
+	char base[512], bn[256], dcomp[300];
+	struct stat st;
+	int env = env_override_is_set("AIKERNEL_CONFIRM_DIR");
+
+	pd->pfd = pd->bfd = pd->dfd = pd->ufd = -1;
+	pd->afd = pd->pndfd = pd->tfd = -1;
+	store_base_clean(confirm_base_env(), base, sizeof(base));
+	/* 拆基根：父目录（pfd 上同时取 基根 与 基根.d 两个兄弟分量） */
+	{
+		char *slash = strrchr(base, '/');
+
+		if (!slash) {
+			set_err(err, errlen, "确认基根非法：%s", base);
+			return -1;
+		}
+		snprintf(bn, sizeof(bn), "%s", slash + 1);
+		snprintf(dcomp, sizeof(dcomp), "%s.d", slash + 1);
+		if (slash == base)
+			snprintf(base, sizeof(base), "/");
+		else
+			*slash = '\0';
+	}
+	pd->pfd = open(base, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+	if (pd->pfd < 0) {
+		set_err(err, errlen, "打开 %s 失败：%s", base, strerror(errno));
+		goto fail;
+	}
+	pd->bfd = openat(pd->pfd, bn, O_RDONLY | O_DIRECTORY | O_NOFOLLOW |
+			 O_CLOEXEC);
+	if (pd->bfd < 0) {
+		set_err(err, errlen, "打开确认基根失败：%s（符号链接/缺席？）",
+			strerror(errno));
+		goto fail;
+	}
+	pd->dfd = openat(pd->pfd, dcomp, O_RDONLY | O_DIRECTORY | O_NOFOLLOW |
+			 O_CLOEXEC);
+	if (pd->dfd < 0) {
+		set_err(err, errlen, "打开 %s 失败：%s（符号链接/缺席？）",
+			dcomp, strerror(errno));
+		goto fail;
+	}
+	if (fstat(pd->bfd, &st) != 0 || !S_ISDIR(st.st_mode)) {
+		set_err(err, errlen, "确认基根不是真实目录（拒绝符号链接）");
+		goto fail;
+	}
+	if (!env && st.st_uid != 0) {
+		set_err(err, errlen, "确认基根必须属于 root（生产路径）");
+		goto fail;
+	}
+	if (fstat(pd->dfd, &st) != 0 || !S_ISDIR(st.st_mode)) {
+		set_err(err, errlen, ".d 中间层不是真实目录（拒绝符号链接）");
+		goto fail;
+	}
+	if (!env && (st.st_uid != 0 || (st.st_mode & 07777) != 0711)) {
+		set_err(err, errlen,
+			".d 中间层形状不符（要求 0711 root:root，"
+			"实际 %04o 属主 %u）", (unsigned)(st.st_mode & 07777),
+			(unsigned)st.st_uid);
+		goto fail;
+	}
+	{
+		char ucomp[32];
+
+		snprintf(ucomp, sizeof(ucomp), "%u", (unsigned)store_uid);
+		pd->ufd = openat(pd->dfd, ucomp, O_RDONLY | O_DIRECTORY |
+				 O_NOFOLLOW | O_CLOEXEC);
+		if (pd->ufd < 0) {
+			set_err(err, errlen, "打开用户存储 %s 失败：%s",
+				ucomp, strerror(errno));
+			goto fail;
+		}
+	}
+	if (fstat(pd->ufd, &st) != 0 || !S_ISDIR(st.st_mode) ||
+	    st.st_uid != store_uid || (st.st_mode & 07777) != 0700) {
+		set_err(err, errlen,
+			"用户存储形状不符（要求 0700 属主=%u，"
+			"实际 %04o 属主 %u）", (unsigned)store_uid,
+			(unsigned)(st.st_mode & 07777), (unsigned)st.st_uid);
+		goto fail;
+	}
+	pd->afd = openat(pd->ufd, sub, O_RDONLY | O_DIRECTORY |
+			 O_NOFOLLOW | O_CLOEXEC);
+	if (pd->afd < 0) {
+		set_err(err, errlen, "打开 %s 失败：%s（符号链接/缺席？）",
+			sub, strerror(errno));
+		goto fail;
+	}
+	if (fstat(pd->afd, &st) != 0 || !S_ISDIR(st.st_mode) ||
+	    st.st_uid != store_uid || (st.st_mode & 07777) != 0700) {
+		set_err(err, errlen,
+			"%s 形状不符（要求 0700 属主=%u，"
+			"实际 %04o 属主 %u）", sub, (unsigned)store_uid,
+			(unsigned)(st.st_mode & 07777), (unsigned)st.st_uid);
+		goto fail;
+	}
+	pd->pndfd = openat(pd->ufd, "pending", O_RDONLY | O_DIRECTORY |
+			   O_NOFOLLOW | O_CLOEXEC);
+	if (pd->pndfd < 0) {
+		set_err(err, errlen, "打开 pending 失败：%s（符号链接/缺席？）",
+			strerror(errno));
+		goto fail;
+	}
+	if (fstat(pd->pndfd, &st) != 0 || !S_ISDIR(st.st_mode) ||
+	    st.st_uid != store_uid || (st.st_mode & 07777) != 0700) {
+		set_err(err, errlen,
+			"pending 形状不符（要求 0700 属主=%u，"
+			"实际 %04o 属主 %u）", (unsigned)store_uid,
+			(unsigned)(st.st_mode & 07777), (unsigned)st.st_uid);
+		goto fail;
+	}
+	return 0;
+fail:
+	proxy_close(pd);
+	return -1;
+}
+
+/* 代批/代拒写盘 + 删 pending；全程目录 fd，零按路径操作 */
+static int proxy_write_confirm(uid_t store_uid, const char *sub,
+			       const char *name, const char *json,
+			       long pgid, char *err, size_t errlen)
+{
+	struct proxy_dirs pd;
+	char tmp[128];
+	size_t len = strlen(json), off = 0;
+	struct stat st;
+	int tn;
+
+	if (pgid < 0) {
+		set_err(err, errlen, "目标用户主组解析失败");
+		return -1;
+	}
+	if (proxy_open_dirs(store_uid, sub, &pd, err, errlen) != 0)
+		return -1;
+	tn = snprintf(tmp, sizeof(tmp), ".%s.tmp.%d", name, (int)getpid());
+	if (tn < 0 || (size_t)tn >= sizeof(tmp)) {
+		set_err(err, errlen, "临时文件名过长");
+		goto fail;
+	}
+	pd.tfd = openat(pd.afd, tmp,
+			O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+			0600);
+	if (pd.tfd < 0) {
+		set_err(err, errlen, "创建代批临时文件失败：%s",
+			strerror(errno));
+		goto fail;
+	}
+	while (off < len) {
+		ssize_t w = write(pd.tfd, json + off, len - off);
+
+		if (w < 0) {
+			if (errno == EINTR)
+				continue;
+			set_err(err, errlen, "写代批产物失败：%s",
+				strerror(errno));
+			goto fail;
+		}
+		off += (size_t)w;
+	}
+	if (fsync(pd.tfd) != 0) {
+		set_err(err, errlen, "fsync 代批产物失败：%s", strerror(errno));
+		goto fail;
+	}
+	/* 属主/权限在临时文件 fd 上完成（绝不按路径 chown/chmod） */
+	if (fchown(pd.tfd, 0, (gid_t)pgid) != 0 || fchmod(pd.tfd, 0640) != 0) {
+		set_err(err, errlen, "代批产物定权失败：%s", strerror(errno));
+		goto fail;
+	}
+	close(pd.tfd);
+	pd.tfd = -1;
+	if (linkat(pd.afd, tmp, pd.afd, name, 0) != 0) {
+		set_err(err, errlen, "落名 %s 失败：%s（已存在/符号链接？）",
+			name, strerror(errno));
+		unlinkat(pd.afd, tmp, 0);
+		goto fail;
+	}
+	unlinkat(pd.afd, tmp, 0);
+	if (fstat(pd.afd, &st) == 0)
+		fsync(pd.afd);
+	/* 删 pending（unlinkat 不跟随；nonce.json 本身 O_NOFOLLOW 读入） */
+	if (unlinkat(pd.pndfd, name, 0) != 0) {
+		set_err(err, errlen, "移除 pending 失败：%s", strerror(errno));
+		goto fail;
+	}
+	fsync(pd.pndfd);
+	proxy_close(&pd);
+	return 0;
+fail:
+	if (pd.tfd >= 0) {
+		unlinkat(pd.afd, tmp, 0);
+		close(pd.tfd);
+		pd.tfd = -1;
+	}
+	proxy_close(&pd);
+	return -1;
+}
+
 int ai_lease_confirm_approve(const char *nonce, int yes, const char *phrase,
 			     char *err, size_t errlen)
 {
@@ -2665,22 +3490,45 @@ int ai_lease_confirm_approve(const char *nonce, int yes, const char *phrase,
 	char danger_s[16];
 	enum ai_danger danger;
 	long long expires;
+	long long puid = -1;
 	char tool[128], args[8192], lease_id[AI_LEASE_ID_MAX];
 	char user[64];
 	char dir[PATH_MAX], name[96];
 	char *json2;
 	char phrase_req[128];
-	int allow = env_override_is_set("AIKERNEL_CONFIRM_DIR");
+	uid_t caller = getuid();
+	uid_t store_uid = caller;
 	uid_t owner = 0;
 	time_t now = time(NULL);
-	int rc = -1;
+	int irc, rc = -1;
 
-	if (read_confirm_file("pending", nonce, &json, &owner,
-			      err, errlen) != 0)
+	/* uid==0：全局优先，未命中再扫各用户目录（代批）；
+	 * uid>0：只解析自己的 confirm.d/<uid>。 */
+	if (caller == 0)
+		irc = confirm_locate_nonce("pending", nonce, &json, &store_uid,
+					   &owner, err, errlen);
+	else
+		irc = read_confirm_file_store(caller, "pending", nonce, &json,
+					      &owner, err, errlen);
+	if (irc != 0)
 		return -1;
-	/* 生产确认文件必须 root 属主 */
-	if (!allow && owner != 0) {
-		set_err(err, errlen, "pending 文件必须属于 root");
+	/* 属主必须属于该存储归属者（形状校验已在读层钉住，这里再防
+	 * env 覆盖路径放过外来属主） */
+	if (owner != 0 && owner != store_uid) {
+		set_err(err, errlen, "pending 文件属主 %u 与存储归属不符",
+			(unsigned)owner);
+		goto out;
+	}
+	/* pending.uid 从记录升为校验（v2 修订 B-3）：文件被挪进别家目录/
+	 * 归属字段被篡改一律拒 */
+	if (json_ll_field(json, strlen(json), "uid", &puid) != 0) {
+		set_err(err, errlen, "pending 缺少 uid 字段（拒绝）");
+		goto out;
+	}
+	if (puid < 0 || (uid_t)puid != store_uid) {
+		set_err(err, errlen,
+			"pending uid=%lld 与存储目录 uid=%u 不符（拒绝）",
+			puid, (unsigned)store_uid);
 		goto out;
 	}
 	if (json_str(json, strlen(json), "danger", danger_s,
@@ -2720,8 +3568,8 @@ int ai_lease_confirm_approve(const char *nonce, int yes, const char *phrase,
 		goto out;
 	}
 
-	if (uid_to_name(getuid(), user, sizeof(user)) != 0)
-		snprintf(user, sizeof(user), "uid%u", (unsigned)getuid());
+	if (uid_to_name(caller, user, sizeof(user)) != 0)
+		snprintf(user, sizeof(user), "uid%u", (unsigned)caller);
 	{
 		char *e_tool = json_dup_escaped(tool);
 		char *e_args = json_dup_escaped(args);
@@ -2734,12 +3582,13 @@ int ai_lease_confirm_approve(const char *nonce, int yes, const char *phrase,
 			goto out;
 		}
 		if (asprintf(&json2,
-			     "{\"nonce\":\"%s\",\"tool\":\"%s\","
+			     "{\"nonce\":\"%s\",\"uid\":%lld,"
+			     "\"tool\":\"%s\","
 			     "\"args_json\":\"%s\",\"danger\":\"%s\","
 			     "\"lease_id\":%s%s%s,\"expires_at\":%lld,"
 			     "\"approved_at\":%lld,\"approved_by\":\"%s\","
 			     "\"approved\":%s}\n",
-			     nonce, e_tool, e_args, danger_s,
+			     nonce, puid, e_tool, e_args, danger_s,
 			     lease_id[0] ? "\"" : "",
 			     lease_id[0] ? e_lease : "null",
 			     lease_id[0] ? "\"" : "",
@@ -2751,21 +3600,42 @@ int ai_lease_confirm_approve(const char *nonce, int yes, const char *phrase,
 		}
 		free(e_tool); free(e_args); free(e_lease); free(e_user);
 	}
-	confirm_subdir(dir, sizeof(dir), yes ? "approved" : "denied");
 	snprintf(name, sizeof(name), "%s.json", nonce);
-	if (atomic_write_file(dir, name, json2, 0, err, errlen) != 0) {
+	if (caller == 0 && store_uid != 0) {
+		/* root 代批/代拒：目录 fd 通道（CON-02(h) 中期审阅必修 2）。
+		 * confirm.d/<uid> 及其下子目录的内容由该用户控制——绝不
+		 * 按路径写/chown/chmod：逐级 openat(O_NOFOLLOW) + fstat
+		 * 核形状，任何一级是符号链接/形状不符 → 整体失败并保留
+		 * pending（可排查重试）。 */
+		if (proxy_write_confirm(store_uid,
+					yes ? "approved" : "denied",
+					name, json2,
+					primary_gid_of(store_uid),
+					err, errlen) != 0) {
+			free(json2);
+			goto out;
+		}
 		free(json2);
-		goto out;
-	}
-	free(json2);
-	/* 移除 pending（批准/拒绝都单次） */
-	{
-		char pdir[PATH_MAX], ppath[PATH_MAX + 96];
+	} else {
+		/* 本人自批（写自己的目录）与 root 全局：既有路径逻辑 */
+		confirm_subdir_for(store_uid, yes ? "approved" : "denied",
+				   dir, sizeof(dir));
+		if (atomic_write_file(dir, name, json2, 0, err, errlen) != 0) {
+			free(json2);
+			goto out;
+		}
+		free(json2);
+		/* 移除 pending（批准/拒绝都单次） */
+		{
+			char pdir[PATH_MAX], ppath[PATH_MAX + 96];
 
-		confirm_subdir(pdir, sizeof(pdir), "pending");
-		snprintf(ppath, sizeof(ppath), "%s/%s.json", pdir, nonce);
-		unlink(ppath);
-		fsync_dir(pdir);
+			confirm_subdir_for(store_uid, "pending", pdir,
+					   sizeof(pdir));
+			snprintf(ppath, sizeof(ppath), "%s/%s.json",
+				 pdir, nonce);
+			unlink(ppath);
+			fsync_dir(pdir);
+		}
 	}
 	rc = 0;
 out:
@@ -2773,7 +3643,7 @@ out:
 	return rc;
 }
 
-/* 消费 approved：校验绑定 + 原子 rename 到 consumed */
+/* 消费 approved：校验绑定 + 属主形状 + 原子 rename 到 consumed */
 static int confirm_consume(const struct ai_lease_action *act,
 			   enum ai_danger danger, const char *lease_id,
 			   const char *nonce, char *err, size_t errlen)
@@ -2781,17 +3651,34 @@ static int confirm_consume(const struct ai_lease_action *act,
 	char *json = NULL;
 	char tool[128], args[8192], danger_s[16], lease[AI_LEASE_ID_MAX];
 	long long expires;
+	long long auid = -1;
+	uid_t store_uid = getuid();
 	uid_t owner = 0;
 	enum ai_danger ad;
 	char adir[PATH_MAX], cdir[PATH_MAX];
 	char from[PATH_MAX + 96], to[PATH_MAX + 96];
-	int allow = env_override_is_set("AIKERNEL_CONFIRM_DIR");
 
-	if (read_confirm_file("approved", nonce, &json, &owner,
-			      err, errlen) != 0)
+	if (read_confirm_file_store(store_uid, "approved", nonce, &json,
+				    &owner, err, errlen) != 0)
 		return -1;
-	if (!allow && owner != 0) {
-		set_err(err, errlen, "approved 文件必须属于 root");
+	/* 属主 ∈ {归属 uid（本人 0600）, root（代批 0640 root:主组）}——
+	 * 形状已在读层钉住，这里再防 env 覆盖路径放过外来属主 */
+	if (owner != 0 && owner != store_uid) {
+		set_err(err, errlen, "approved 文件属主 %u 与存储归属不符",
+			(unsigned)owner);
+		free(json);
+		return -1;
+	}
+	/* approved.uid == 存储归属 uid（approve 侧复制、此处再断言） */
+	if (json_ll_field(json, strlen(json), "uid", &auid) != 0) {
+		set_err(err, errlen, "approved 缺少 uid 字段（拒绝）");
+		free(json);
+		return -1;
+	}
+	if (auid < 0 || (uid_t)auid != store_uid) {
+		set_err(err, errlen,
+			"approved uid=%lld 与当前存储 uid=%u 不符（拒绝）",
+			auid, (unsigned)store_uid);
 		free(json);
 		return -1;
 	}
@@ -3310,16 +4197,16 @@ int ai_lease_new_id(char *buf, size_t n)
 	return ai_lease_id_valid(buf) ? 0 : -1;
 }
 
-int ai_lease_issue(const char *scope_csv, const char *ceiling,
-		   const char *mission, long ttl, uid_t uid,
-		   char *out_id, size_t idlen, char *out_path, size_t pathlen,
-		   char *err, size_t errlen)
+/* 签发落盘共用体：@group_gid>=0 时写后定权 0640 root:<gid>（root 代签） */
+static int issue_common(const char *scope_csv, const char *ceiling,
+			const char *mission, long ttl, const char *user,
+			const char *dir, long group_gid,
+			char *out_id, size_t idlen, char *out_path,
+			size_t pathlen, char *err, size_t errlen)
 {
 	char scopes[AI_LEASE_SCOPE_MAX][AI_LEASE_SCOPE_LEN];
 	int nscope = 0;
 	enum ai_danger ceil_d;
-	char dir[512];
-	char user[64];
 	char id[AI_LEASE_ID_MAX];
 	char iss[40], exp[40];
 	char *json = NULL;
@@ -3327,13 +4214,6 @@ int ai_lease_issue(const char *scope_csv, const char *ceiling,
 	time_t now = time(NULL);
 	int attempt, rc = -1;
 
-	/* 防御纵深：正式存储只允许 root 签发（cmd_lease 已校验 root+TTY；
-	 * 测试目录覆盖时允许调用 uid，便于非 root 单测）。 */
-	if (getuid() != 0 &&
-	    !env_override_is_set("AIKERNEL_LEASE_DIR")) {
-		set_err(err, errlen, "只有 root 可以签发租约");
-		return -1;
-	}
 	if (csv_scope_parse(scope_csv, scopes, AI_LEASE_SCOPE_MAX, &nscope,
 			    err, errlen) != 0)
 		return -1;
@@ -3349,15 +4229,6 @@ int ai_lease_issue(const char *scope_csv, const char *ceiling,
 		set_err(err, errlen, "ttl 必须在 1..2592000 秒");
 		return -1;
 	}
-	ai_lease_store_dir(dir, sizeof(dir));
-	if (mkdirs_0700(dir, err, errlen) != 0)
-		return -1;
-	if (dir_trusted(dir, uid,
-			env_override_is_set("AIKERNEL_LEASE_DIR"),
-			err, errlen) != 0)
-		return -1;
-	if (uid_to_name(uid, user, sizeof(user)) != 0)
-		snprintf(user, sizeof(user), "uid%u", (unsigned)uid);
 
 	format_iso_utc((long long)now, iss, sizeof(iss));
 	format_iso_utc((long long)now + ttl, exp, sizeof(exp));
@@ -3388,6 +4259,8 @@ int ai_lease_issue(const char *scope_csv, const char *ceiling,
 		snprintf(id, sizeof(id), "%s", out_id);
 		if (!ai_lease_id_valid(id)) {
 			set_err(err, errlen, "非法候选 lease_id");
+			free(e_scope);
+			free(e_mission);
 			return -1;
 		}
 	}
@@ -3440,6 +4313,18 @@ int ai_lease_issue(const char *scope_csv, const char *ceiling,
 			goto oom;
 		snprintf(name, sizeof(name), "%s.json", id);
 		if (atomic_write_file(dir, name, json, 0, err, errlen) == 0) {
+			if (group_gid >= 0 &&
+			    (chown(final, 0, (gid_t)group_gid) != 0 ||
+			     chmod(final, 0640) != 0)) {
+				set_err(err, errlen,
+					"代签租约定权失败：%s",
+					strerror(errno));
+				unlink(final);
+				free(json);
+				json = NULL;
+				rc = -1;
+				break;
+			}
 			if (out_id && idlen)
 				snprintf(out_id, idlen, "%s", id);
 			if (out_path && pathlen)
@@ -3465,28 +4350,203 @@ oom:
 	return -1;
 }
 
+int ai_lease_issue(const char *scope_csv, const char *ceiling,
+		   const char *mission, long ttl, uid_t uid,
+		   char *out_id, size_t idlen, char *out_path, size_t pathlen,
+		   char *err, size_t errlen)
+{
+	char dir[512];
+	char user[64];
+	int shape, allow_user, check_parent;
+	int env = env_override_is_set("AIKERNEL_LEASE_DIR");
+
+	/* 防御纵深：正式存储只允许 root 签发（cmd_lease 已校验 root+TTY；
+	 * 测试目录覆盖时允许调用 uid，便于非 root 单测）。 */
+	if (getuid() != 0 && !env) {
+		set_err(err, errlen, "只有 root 可以签发租约");
+		return -1;
+	}
+	lease_shape_for_uid(getuid(), &shape, &allow_user, &check_parent);
+	ai_lease_store_dir(dir, sizeof(dir));
+	if (mkdirs_0700(dir, err, errlen) != 0) {
+		if (getuid() != 0 && !env) {
+			char tmp[AI_LEASE_ERR_MAX];
+
+			snprintf(tmp, sizeof(tmp), "%s", err);
+			set_err(err, errlen,
+				"用户租约目录未预建（请先经控制台登录，"
+				"或运行 aik-user-store-init）：%s", tmp);
+		}
+		return -1;
+	}
+	{
+		char rpath[PATH_MAX];
+
+		if (!realpath(dir, rpath)) {
+			set_err(err, errlen, "租约目录不可解析：%s", dir);
+			return -1;
+		}
+		if (dir_trusted_shape(rpath, getuid(), shape, allow_user,
+				      check_parent, err, errlen) != 0)
+			return -1;
+	}
+	if (uid_to_name(uid, user, sizeof(user)) != 0)
+		snprintf(user, sizeof(user), "uid%u", (unsigned)uid);
+	return issue_common(scope_csv, ceiling, mission, ttl, user, dir,
+			    -1, out_id, idlen, out_path, pathlen, err, errlen);
+}
+
+int ai_lease_issue_for_user(const char *scope_csv, const char *ceiling,
+			    const char *mission, long ttl, uid_t caller_uid,
+			    uid_t target_uid,
+			    char *out_id, size_t idlen,
+			    char *out_path, size_t pathlen,
+			    char *err, size_t errlen)
+{
+	char base[512], dir[512], droot[512], rpath[PATH_MAX];
+	char user[64];
+	long pgid;
+	int env = env_override_is_set("AIKERNEL_LEASE_DIR");
+
+	if (getuid() != 0 || caller_uid != 0) {
+		set_err(err, errlen, "只有 root 可为他人签发租约");
+		return -1;
+	}
+	if (target_uid == 0 || target_uid == (uid_t)-1) {
+		set_err(err, errlen, "目标用户非法（uid>0）");
+		return -1;
+	}
+	if (uid_to_name(target_uid, user, sizeof(user)) != 0) {
+		set_err(err, errlen, "目标 uid %u 在 passwd 中不存在",
+			(unsigned)target_uid);
+		return -1;
+	}
+	/* 目标主组共享 → 0640 组读面会互见，租约可见面已停用，拒绝签发 */
+	if (!ai_lease_gid_exclusive(target_uid)) {
+		set_err(err, errlen,
+			"目标用户主组共享（passwd 中多用户同主组），"
+			"按用户租约可见面停用，拒绝签发");
+		return -1;
+	}
+	pgid = primary_gid_of(target_uid);
+	if (pgid < 0) {
+		set_err(err, errlen, "目标用户主组解析失败");
+		return -1;
+	}
+	store_base_clean(lease_base_env(), base, sizeof(base));
+	snprintf(droot, sizeof(droot), "%s.d", base);
+	snprintf(dir, sizeof(dir), "%s.d/%u", base, (unsigned)target_uid);
+	/* root 侧补建（幂等；正常由 aik-console/user-store-init 预建） */
+	if (mkdir_0700(droot, err, errlen) != 0) {
+		char tmp[AI_LEASE_ERR_MAX];
+
+		snprintf(tmp, sizeof(tmp), "%s", err);
+		set_err(err, errlen, "创建 %s 失败：%s", droot, tmp);
+		return -1;
+	}
+	/* 归位失败不拦（root 场景几乎不败）；形状由下方 dir_trusted_shape 拒 */
+	if (chown(droot, 0, 0) != 0)
+		set_err(err, errlen, "归位 %s 属主失败：%s", droot,
+			strerror(errno));
+	if (chmod(droot, 0711) != 0)
+		set_err(err, errlen, "归位 %s 权限失败：%s", droot,
+			strerror(errno));
+	if (mkdir(dir, 0750) != 0 && errno != EEXIST) {
+		set_err(err, errlen, "创建 %s 失败：%s", dir, strerror(errno));
+		return -1;
+	}
+	if (chown(dir, 0, (gid_t)pgid) != 0)
+		set_err(err, errlen, "归位 %s 属主失败：%s", dir,
+			strerror(errno));
+	if (chmod(dir, 0750) != 0)
+		set_err(err, errlen, "归位 %s 权限失败：%s", dir,
+			strerror(errno));
+	if (!realpath(dir, rpath)) {
+		set_err(err, errlen, "租约目录不可解析：%s", dir);
+		return -1;
+	}
+	if (dir_trusted_shape(rpath, target_uid, SHAPE_USER_LEASE, 0, !env,
+			      err, errlen) != 0)
+		return -1;
+	return issue_common(scope_csv, ceiling, mission, ttl, user, dir,
+			    pgid, out_id, idlen, out_path, pathlen,
+			    err, errlen);
+}
+
 int ai_lease_revoke(const char *id, uid_t uid, char *err, size_t errlen)
 {
-	char dir[512], path[PATH_MAX];
+	char base[512], dir[1024], path[PATH_MAX];
 	char name[96];
 	char data[256];
 	char iss[40];
 	time_t now = time(NULL);
+	int env = env_override_is_set("AIKERNEL_LEASE_DIR");
 
 	if (!ai_lease_id_valid(id)) {
 		set_err(err, errlen, "非法 lease_id");
 		return -1;
 	}
-	if (getuid() != 0 &&
-	    !env_override_is_set("AIKERNEL_LEASE_DIR")) {
+	if (getuid() != 0 && !env) {
 		set_err(err, errlen, "只有 root 可以撤销租约");
 		return -1;
 	}
-	ai_lease_store_dir(dir, sizeof(dir));
-	if (dir_trusted(dir, uid,
-			env_override_is_set("AIKERNEL_LEASE_DIR"),
-			err, errlen) != 0)
-		return -1;
+	if (getuid() != 0) {
+		/* 测试覆盖路径：只动自己的 .d 目录（形状校验同 load） */
+		int shape, allow_user, check_parent;
+		char rpath[PATH_MAX];
+
+		lease_shape_for_uid(uid, &shape, &allow_user, &check_parent);
+		ai_lease_store_dir(dir, sizeof(dir));
+		if (!realpath(dir, rpath)) {
+			set_err(err, errlen, "租约目录不可解析：%s", dir);
+			return -1;
+		}
+		if (dir_trusted_shape(rpath, uid, shape, allow_user,
+				      check_parent, err, errlen) != 0)
+			return -1;
+	} else {
+		/* root：先全局，未命中扫 leases.d/<数值 uid> */
+		char dr[600];
+		DIR *d;
+		struct dirent *e;
+		int found = 0;
+
+		store_base_clean(lease_base_env(), base, sizeof(base));
+		snprintf(dir, sizeof(dir), "%s", base);
+		snprintf(path, sizeof(path), "%s/%s.json", dir, id);
+		snprintf(dr, sizeof(dr), "%s.d", base);
+		if (access(path, F_OK) != 0) {
+			d = opendir(dr);
+			if (d) {
+				while ((e = readdir(d)) != NULL) {
+					const char *nm = e->d_name;
+					int numeric = (nm[0] != '\0');
+					size_t i;
+					char cand[PATH_MAX];
+
+					for (i = 0; nm[i]; i++)
+						if (nm[i] < '0' || nm[i] > '9')
+							numeric = 0;
+					if (!numeric)
+						continue;
+					snprintf(cand, sizeof(cand),
+						 "%s/%s/%s.json", dr, nm, id);
+					if (access(cand, F_OK) == 0) {
+						snprintf(dir, sizeof(dir),
+							 "%s/%s", dr, nm);
+						found = 1;
+						break;
+					}
+				}
+				closedir(d);
+			}
+			if (!found) {
+				set_err(err, errlen,
+					"租约 %s 不存在于全局与各用户存储", id);
+				return -1;
+			}
+		}
+	}
 	if (snprintf(path, sizeof(path), "%s/%s.revoked", dir, id) >=
 	    (int)sizeof(path)) {
 		set_err(err, errlen, "路径过长");
@@ -3500,4 +4560,66 @@ int ai_lease_revoke(const char *id, uid_t uid, char *err, size_t errlen)
 		 "\"revoked_by\":%u}\n", id, iss, (unsigned)uid);
 	snprintf(name, sizeof(name), "%s.revoked", id);
 	return atomic_write_file(dir, name, data, 0, err, errlen);
+}
+
+/*
+ * ai_lease_confirm_gc - 物理删除该 uid confirm 存储 pending/ 与 denied/
+ * 内已过期（expires_at<=now）的 *.json。目录未预建=无可清理（0）；
+ * 形状坏/读不了的文件诚实保留不删。
+ * 唯一语义基准（CON-02(h) 说明 3）：生产清理由 aik-console / aik-user-
+ * store-init 的 sh 段执行，语义与本函数一致（expires_at<=now 删
+ * pending+denied；sed "expires_at": * 同时匹配紧跟与带空格两种 JSON
+ * 写法）——两处注释互指，改语义须两边同改；本 C 实现被 tests/
+ * ai-runtime/suite/test_lease.c 的 test_gc 钉住。root 侧脚本/测试用。
+ */
+int ai_lease_confirm_gc(uid_t uid, long long now, char *err, size_t errlen)
+{
+	static const char *const subs[] = { "pending", "denied" };
+	size_t s;
+	int removed = 0;
+
+	(void)err;
+	(void)errlen;
+	for (s = 0; s < sizeof(subs) / sizeof(subs[0]); s++) {
+		char dir[1024];
+		DIR *d;
+		struct dirent *e;
+
+		confirm_subdir_for(uid, subs[s], dir, sizeof(dir));
+		d = opendir(dir);
+		if (!d)
+			continue;	/* 未预建：无可清理 */
+		while ((e = readdir(d)) != NULL) {
+			char path[PATH_MAX];
+			size_t len = strlen(e->d_name);
+			char *json = NULL;
+			long long exp = -1;
+			struct stat st;
+
+			if (len < 6 ||
+			    strcmp(e->d_name + len - 5, ".json") != 0)
+				continue;
+			snprintf(path, sizeof(path), "%s/%s", dir, e->d_name);
+			if (lstat(path, &st) != 0 || !S_ISREG(st.st_mode))
+				continue;
+			if (read_trusted_file_shape(
+				    path, uid,
+				    uid == 0 ? SHAPE_GLOBAL :
+				    SHAPE_USER_CONFIRM,
+				    env_override_is_set("AIKERNEL_CONFIRM_DIR"),
+				    &json, NULL, 0) != 0) {
+				free(json);
+				continue;
+			}
+			if (json_ll_field(json, strlen(json), "expires_at",
+					  &exp) == 0 && exp >= 0 &&
+			    exp <= now) {
+				unlink(path);
+				removed++;
+			}
+			free(json);
+		}
+		closedir(d);
+	}
+	return removed;
 }
