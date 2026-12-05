@@ -432,12 +432,13 @@ static void tv_help_text(tui_view *v, char *buf, size_t cap)
 		    "（色可经 ~/.occ/theme.ini 覆盖）\n"
 		    "keys: Enter=send · ctrl+b=会话侧栏 · ctrl+n=/new ·"
 		    " Tab=complete · Esc=interrupt · PgUp/PgDn=scroll ·"
-		    " Home/End=顶/底 · exit=%s · leader=%s (2s timeout;"
+		    " Home/End=顶/底 · exit=%s · leader=%s (%ld ms;"
 		    " ~/.occ/keymap 可覆盖) · overlay: ↑↓/PgUp/PgDn/Home/End"
 		    " 导航 · Enter 确认 · Esc 关闭 · 输入即过滤\n"
 		    "mouse: %s\n		 档位：/su 提权（W2 门）· /su 0 回落 · /exit=退出并注销"),
 		 exitb[0] ? exitb : "ctrl+c, ctrl+d",
 		 v->km ? tui_keymap_leader(v->km) : "ctrl+x",
+		 tui_keymap_leader_timeout_ms(v->km),
 		 mline);
 }
 

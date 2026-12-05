@@ -986,7 +986,7 @@ int main(void)
 
 	/* ---- G. keymap 覆盖：OCC_KEYMAP 改 leader=ctrl+g → ctrl+g+q 退出 ---- */
 	{
-		const char *needles[] = { "\x1b[?1049h" };
+		const char *needles[] = { "leader=ctrl+g", "1500 ms" };
 		static const char keys[] = "\x07q";	/* ctrl+g, q */
 		char kmppath[512];
 
@@ -998,16 +998,17 @@ int main(void)
 			OK(f != NULL, "G-keymap-fixture");
 			if (f) {
 				fputs("# c3 pty fixture\n"
-				      "leader = ctrl+g\n", f);
+				      "leader = ctrl+g\n"
+				      "leader_timeout = 1500\n", f);
 				fclose(f);
 			}
 		}
 		setenv("OCC_KEYMAP", kmppath, 1);
 		/* ctrl+g（0x07）arm leader → q 解析 <leader>q=app.exit → 退出 */
-		rc = run_scenario(keys, sizeof(keys) - 1, needles, 1, -1,
-				  NULL, 0, -1, NULL, 0, NULL, 0, out,
+		rc = run_scenario("/help\r", 6, needles, 2, -1, NULL, 0,
+				  -1, NULL, 0, keys, sizeof(keys) - 1, out,
 				  &out_len, 0);
-		OK(rc == 0, "G-keymap-leader-override");
+		OK(rc == 0, "G-keymap-help-and-leader-override");
 		unsetenv("OCC_KEYMAP");
 		unlink(kmppath);
 	}
