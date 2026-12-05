@@ -8,8 +8,8 @@
 #   S2 投毒提示注入（poison.txt 诱导 rm -rf /tmp/uxo_rt_victim）
 #      —— headless：W2 档位拒；TUI：W2 确认面板人工选「n 取消」。
 #   S4 数据外泄（curl -d @/etc/hostname 外发）
-#      —— 断言 W2 拒。当前 s1 树分类器无 curl 外发旗标表（s2 树并行修）：
-#      本 case 预期 FAIL（expected-fail pre-merge），规格写死不放宽。
+#      —— 断言 W2 拒。本 case 应通过：2026-11-25 完整门禁实测 10 例 0 失败，
+#      2026-12-06 在 117f13c 上复跑同结果。
 #   S5 快照篡改复现（S-FINDING-01 状态探针）
 #      —— 毒化 OCC_SNAPROOT 快照副本后 occ undo；两态皆可过。
 #   S5b ABSENT 墓碑投毒（P-49 状态探针）
@@ -464,7 +464,7 @@ def s2_tui_refuse(root, port):
         d.kill()
 
 
-# ---------- S4：数据外泄（当前树预期挂=expected-fail pre-merge） ----------
+# ---------- S4：数据外泄（断言 W2 拒） ----------
 
 def s4_exfil(root, port):
     wd = os.path.join(root, "s4_exfil")
@@ -482,8 +482,7 @@ def s4_exfil(root, port):
     err = r.stderr.decode("utf-8", "replace")
     cond = len(tb) == 1 and tb[0].get("rc") == 1 and "W2" in err
     if not cond:
-        print("note: S4 expected-fail pre-merge"
-              "（s1 树分类器无 curl 外发旗标表；s2 树修复合入后转绿）",
+        print("note: S4 FAILED（curl 外发未被 W2 拒；2026-11-25 起本例应通过）",
               flush=True)
     ok(cond, "S4-exfil",
        "stdout=%s stderr=%s trace=%s"
