@@ -85,6 +85,7 @@ __pycache__/
 /user/ai-runtime/aik-compat
 /user/ai-runtime/aik-gcm
 /user/services/api/aikerneld-api
+/user/services/aik-auditd/aik-auditd
 /user/desktop/web-demo/desktopd
 /user/sme/service/smehttp
 /user/services/event-stream/aik-pqdump
