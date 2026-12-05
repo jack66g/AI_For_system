@@ -269,14 +269,22 @@ static void rewrite_expires(const char *path, long long val)
 	free(j);
 }
 
+/* CON-02(h)：pending/approved 实际落点按调用 uid 解析（env 覆盖加
+ * ".d/<uid>" 段；uid==0 走全局根）——与 ai_lease 存储解析同一函数 */
 static void pending_path(char *buf, size_t n, const char *nonce)
 {
-	snprintf(buf, n, "%s/pending/%s.json", g_confirm, nonce);
+	char sub[1024];
+
+	ai_lease_confirm_subdir_for_uid(getuid(), "pending", sub, sizeof(sub));
+	snprintf(buf, n, "%s/%s.json", sub, nonce);
 }
 
 static void approved_path(char *buf, size_t n, const char *nonce)
 {
-	snprintf(buf, n, "%s/approved/%s.json", g_confirm, nonce);
+	char sub[1024];
+
+	ai_lease_confirm_subdir_for_uid(getuid(), "approved", sub, sizeof(sub));
+	snprintf(buf, n, "%s/%s.json", sub, nonce);
 }
 
 static int approve(const char *nonce, int yes, const char *phrase)
@@ -288,6 +296,169 @@ static int approve(const char *nonce, int yes, const char *phrase)
 	if (rc != 0)
 		printf("  (approve note: %s)\n", err);
 	return rc;
+}
+
+/* 把 JSON 里首个 "uid":<num> 改成 newnum（保持 0600——属主可写面） */
+static void rewrite_uid(const char *path, long long newnum)
+{
+	char *j = read_file(path);
+	char *u, *d, *e;
+	char nj[16384];
+
+	if (!j)
+		return;
+	u = strstr(j, "\"uid\":");
+	if (!u) {
+		free(j);
+		return;
+	}
+	d = u + 6;
+	e = d;
+	while (*e >= '0' && *e <= '9')
+		e++;
+	snprintf(nj, sizeof(nj), "%.*s\"uid\":%lld%s", (int)(d - j), j,
+		 newnum, e);
+	write_mode(path, nj, 0600);
+	free(j);
+}
+
+/*
+ * CON-02(h)：pending/approved 的 uid 字段升为校验 + 代批产物形状。
+ * 覆盖：pending.uid 篡改→拒；本人自批产物 0600 属主=自己；approved.uid
+ * 篡改→消费 DENY；root 代批产物 0640 root:<目标主组>（仅 root 跑）。
+ */
+static int gen_pending(const char *tool, const char *args,
+		       char *nonce, size_t n);
+
+static void test_uid_fields(void)
+{
+	char nonce[80], args[64], p[PATH_MAX], err[AI_LEASE_ERR_MAX];
+	char *out;
+	struct stat st;
+	char *j;
+
+	ai_lease_ctx_reset();
+
+	/* 1) pending.uid 篡改 → approve 拒 */
+	snprintf(args, sizeof(args), "{\"value\":\"11\"}");
+	expect(gen_pending("procfs_write_telemetry_reset", args,
+			   nonce, sizeof(nonce)) == 0,
+	       "uid-field: 生成 pending（uid=当前 uid）");
+	pending_path(p, sizeof(p), nonce);
+	j = read_file(p);
+	expect(j != NULL && strstr(j, "\"uid\":") != NULL,
+	       "uid-field: pending JSON 带 uid 字段");
+	free(j);
+	rewrite_uid(p, 9999);
+	expect(approve(nonce, 1, "yes") != 0,
+	       "uid-field: pending.uid 被篡改 → approve 拒绝");
+	{
+		char ap[PATH_MAX];
+
+		approved_path(ap, sizeof(ap), nonce);
+		expect(access(ap, F_OK) != 0,
+		       "uid-field: 篡改的 pending 未产出 approved");
+		unlink(p);
+	}
+
+	/* 2) 本人自批产物：0600 属主=自己；uid 字段复制 */
+	snprintf(args, sizeof(args), "{\"value\":\"12\"}");
+	expect(gen_pending("procfs_write_telemetry_reset", args,
+			   nonce, sizeof(nonce)) == 0,
+	       "uid-field: 生成自批用 pending");
+	expect(approve(nonce, 1, "yes") == 0, "uid-field: 本人自批成功");
+	{
+		char ap[PATH_MAX];
+
+		approved_path(ap, sizeof(ap), nonce);
+		expect(stat(ap, &st) == 0, "uid-field: approved 落盘");
+		if (getuid() != 0)
+			expect((st.st_mode & 0777) == 0600 &&
+			       st.st_uid == getuid(),
+			       "uid-field: 自批 approved 0600 属主=自己");
+		j = read_file(ap);
+		expect(j != NULL && strstr(j, "\"uid\":") != NULL,
+		       "uid-field: approved JSON 复制 uid 字段");
+		free(j);
+		unlink(ap);
+	}
+
+	/* 3) approved.uid 篡改 → 消费 DENY（confirm_invalid） */
+	snprintf(args, sizeof(args), "{\"value\":\"13\"}");
+	expect(gen_pending("procfs_write_telemetry_reset", args,
+			   nonce, sizeof(nonce)) == 0,
+	       "uid-field: 生成消费用 pending");
+	expect(approve(nonce, 1, "yes") == 0,
+	       "uid-field: 批准消费用 pending");
+	{
+		char ap[PATH_MAX];
+
+		approved_path(ap, sizeof(ap), nonce);
+		rewrite_uid(ap, 9999);
+		setenv("AIKERNEL_CONFIRM_NONCE", nonce, 1);
+		out = run_tool("procfs_write_telemetry_reset", args, NULL);
+		expect(is_denied(out) && contains(out, "confirm_invalid"),
+		       "uid-field: approved.uid 篡改 → 消费 DENY");
+		free(out);
+		unsetenv("AIKERNEL_CONFIRM_NONCE");
+		unlink(ap);
+	}
+
+	/* 4) root 代批（仅 root）：产物 0640 root:<目标主组>、uid/approved_by */
+	if (getuid() == 0) {
+		char udir[PATH_MAX], usub[PATH_MAX], up[PATH_MAX];
+		char fake[1024];
+
+		ai_lease_confirm_dir_for_uid(65534, udir, sizeof(udir));
+		snprintf(usub, sizeof(usub), "%s/pending", udir);
+		mkdir(usub, 0700);
+		if (chown(usub, 65534, 65534) != 0)
+			fprintf(stderr, "chown fixture failed\n");
+		(void)chmod(usub, 0700);
+		snprintf(up, sizeof(up), "%s/aaaabbbbccccddddeeee.json",
+			 usub);
+		snprintf(fake, sizeof(fake),
+			 "{\"nonce\":\"aaaabbbbccccddddeeee\","
+			 "\"tool\":\"procfs_write_telemetry_reset\","
+			 "\"args_json\":\"{\\\"value\\\":\\\"99\\\"}\","
+			 "\"danger\":\"D2\",\"lease_id\":null,"
+			 "\"created_at\":%lld,\"expires_at\":%lld,"
+			 "\"uid\":65534,\"action\":\"proxy\","
+			 "\"impact\":\"i\",\"rollback\":\"r\","
+			 "\"question\":\"q\"}\n",
+			 (long long)time(NULL),
+			 (long long)time(NULL) + 300);
+		write_mode(up, fake, 0600);
+		if (chown(up, 65534, 65534) != 0)
+			fprintf(stderr, "chown fixture failed\n");
+		err[0] = '\0';
+		expect(ai_lease_confirm_approve("aaaabbbbccccddddeeee", 1,
+						"yes", err,
+						sizeof(err)) == 0,
+		       "proxy: root 代批 65534 的 pending 成功");
+		{
+			char asub[PATH_MAX], ap2[PATH_MAX];
+
+			snprintf(asub, sizeof(asub), "%s/approved", udir);
+			snprintf(ap2, sizeof(ap2),
+				 "%s/aaaabbbbccccddddeeee.json", asub);
+			expect(stat(ap2, &st) == 0 && st.st_uid == 0 &&
+			       (st.st_mode & 0777) == 0640 &&
+			       st.st_gid == 65534,
+			       "proxy: 代批产物 0640 root:65534（可读不可改）");
+			j = read_file(ap2);
+			expect(j != NULL &&
+			       strstr(j, "\"uid\":65534") != NULL &&
+			       strstr(j, "\"approved_by\":\"root\"") != NULL,
+			       "proxy: 代批 JSON uid=65534 approved_by=root");
+			free(j);
+			unlink(ap2);
+			unlink(up);
+		}
+	} else {
+		printf("SKIP: proxy: root 代批产物形状（需 root，"
+		       "列主会话亲跑清单）\n");
+	}
 }
 
 /* 直接构造动作并过 gate（不执行工具）；返回 1=allow */
@@ -904,8 +1075,14 @@ static void test_live_revocation(void)
 	expect(!is_denied(out), "live: 重载后 D3 再次放行");
 	free(out);
 
-	/* Principal 写撤销标记 → 下一次 gate 立即拒绝（无需重启） */
-	snprintf(marker, sizeof(marker), "%s/%s.revoked", g_leases, id);
+	/* Principal 写撤销标记 → 下一次 gate 立即拒绝（无需重启）。
+	 * CON-02(h)：租约目录按调用 uid 解析（env 覆盖加 .d/<uid> 段）。 */
+	{
+		char ldir[1024];
+
+		ai_lease_store_dir(ldir, sizeof(ldir));
+		snprintf(marker, sizeof(marker), "%s/%s.revoked", ldir, id);
+	}
 	write_mode(marker, "{\"revoked\":true}\n", 0600);
 	out = run_tool("netlink_act_sched_nice",
 		       "{\"pid\":1,\"value\":5}", NULL);
@@ -1156,6 +1333,7 @@ int main(void)
 	printf("== test_lease_gate (uid=%u) ==\n", (unsigned)getuid());
 	test_legacy();
 	test_none_confirm();
+	test_uid_fields();
 	test_d4_phrase();
 	test_ephemeral();
 	test_d3_write_forms();

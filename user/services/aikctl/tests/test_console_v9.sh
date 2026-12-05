@@ -19,6 +19,8 @@
 #       gate 有 admin 条目 + aikctl 缺席才允许旧盘 root 回落
 #   §16 兼容探针回退：桩 occ 不认 --console-gate-version（rc=2）→ console
 #       不得以 root exec occ，必须走 v12.1 旧降权路径（真执行验证 uid）
+#   §19 CON-02(h)：登录预建 leases.d/<uid>/confirm.d/<uid>（属主/权限
+#       断言）+ 登录 GC（过期删/未过期留）+ 双席位并发登录幂等
 #
 # 两阶段的可测面：
 #   · DRY 面打印阶段 G（DRY gate: …）与阶段 S（DRY exec: …）完整命令；
@@ -572,9 +574,79 @@ ck "18.3 「marker 成功但无认证用户」与「无 marker」都不起会话
 ck "18.4 /tmp 无 marker 回落文件（信任源只在 /run）" \
    "[ ! -e /tmp/aik-console-gate.vga ] && [ ! -e /tmp/aik-console-gate.serial ]"
 
+echo "== 19. CON-02(h)：登录预建（leases.d/confirm.d 两层）+ 登录 GC + 双席位并发幂等 =="
+# v14：setpriv_session 的 root 代组装时刻为该 uid 幂等预建
+# leases.d/<uid>（0750 root:gid）与 confirm.d/<uid>/四子目录（0700
+# uid:gid），并物理删除该 uid 过期 pending/denied（只删文件不动属主）。
+U2="tstp2ce$(printf '%s' $$)"
+useradd -m -s /bin/sh "$U2" >/dev/null 2>&1
+uid2=$(id -u "$U2" 2>/dev/null)
+gid2=$(id -g "$U2" 2>/dev/null)
+if [ -n "${uid2:-}" ] && [ -n "${gid2:-}" ] && [ "$uid2" != "$uid" ]; then
+    # 预置 U2 的过期/未过期 pending（属主=U2 0600——GC 只删能读且过期者）
+    mkdir -p -m 0700 "/run/aikernel/confirm.d/$uid2/pending"
+    chown "$uid2:$gid2" "/run/aikernel/confirm.d/$uid2/pending"
+    printf '{"nonce":"gcexp1","tool":"t","args_json":"{}","danger":"D1","created_at":1,"expires_at":1,"uid":%s}\n' "$uid2" \
+        > "/run/aikernel/confirm.d/$uid2/pending/gcexp1.json"
+    printf '{"nonce":"gckeep","tool":"t","args_json":"{}","danger":"D1","created_at":1,"expires_at":9999999999,"uid":%s}\n' "$uid2" \
+        > "/run/aikernel/confirm.d/$uid2/pending/gckeep.json"
+    chown "$uid2:$gid2" "/run/aikernel/confirm.d/$uid2/pending/gcexp1.json" \
+        "/run/aikernel/confirm.d/$uid2/pending/gckeep.json"
+    chmod 600 "/run/aikernel/confirm.d/$uid2/pending/gcexp1.json" \
+        "/run/aikernel/confirm.d/$uid2/pending/gckeep.json"
+    # U2 串口席位真执行登录链（G 过门→S 降权会话）
+    rm -f /run/aik-console-gate.serial
+    set_seat_last serial "$U2"
+    out=$(cd / && env -i PATH="$STUBD/ser:$STUBD:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+          HOME=/root AIK_CONSOLE_TEST=1 AIK_CONSOLE_OCC="$STUBD/occ" \
+          timeout 20 sh "$CONSOLE" 2>&1)
+    rc=$?
+    ck "19.1 U2 登录链正常退出（rc=0）" "[ '$rc' = 0 ]"
+    ck "19.2 leases.d/$uid2 预建（0750 root:$gid2）" \
+       "[ \"\$(stat -c %a /var/lib/aikernel/leases.d/$uid2 2>/dev/null)\" = 750 ] && [ \"\$(stat -c %u /var/lib/aikernel/leases.d/$uid2 2>/dev/null)\" = 0 ] && [ \"\$(stat -c %g /var/lib/aikernel/leases.d/$uid2 2>/dev/null)\" = $gid2 ]"
+    ck "19.3 confirm.d/$uid2 四子目录齐（0700 uid:gid）" \
+       "[ \"\$(stat -c %a \"/run/aikernel/confirm.d/$uid2/pending\")\" = 700 ] && [ \"\$(stat -c %u \"/run/aikernel/confirm.d/$uid2/pending\")\" = $uid2 ] && [ \"\$(stat -c %a \"/run/aikernel/confirm.d/$uid2/approved\")\" = 700 ] && [ \"\$(stat -c %a \"/run/aikernel/confirm.d/$uid2/consumed\")\" = 700 ] && [ \"\$(stat -c %a \"/run/aikernel/confirm.d/$uid2/denied\")\" = 700 ]"
+    ck "19.4 登录 GC：过期 pending 物理删除" \
+       "[ ! -e /run/aikernel/confirm.d/$uid2/pending/gcexp1.json ]"
+    ck "19.5 未过期 pending 保留（GC 不误删）" \
+       "[ -e /run/aikernel/confirm.d/$uid2/pending/gckeep.json ]"
+    # 双席位并发登录（vga=U、serial=U2）——预建互锁与幂等
+    rm -f /run/aik-console-gate.vga /run/aik-console-gate.serial
+    set_seat_last vga "$U"
+    set_seat_last serial "$U2"
+    (cd / && env -i PATH="$STUBD/vga:$STUBD:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+          HOME=/root AIK_CONSOLE_TEST=1 AIK_CONSOLE_OCC="$STUBD/occ" \
+          timeout 20 sh "$CONSOLE" >/dev/null 2>&1) &
+    pa=$!
+    (cd / && env -i PATH="$STUBD/ser:$STUBD:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+          HOME=/root AIK_CONSOLE_TEST=1 AIK_CONSOLE_OCC="$STUBD/occ" \
+          timeout 20 sh "$CONSOLE" >/dev/null 2>&1) &
+    pb=$!
+    wait "$pa"; rca=$?
+    wait "$pb"; rcb=$?
+    ck "19.6 双席位并发登录双双正常退出（rc=0/0）" \
+       "[ '$rca' = 0 ] && [ '$rcb' = 0 ]"
+    ck "19.7 并发后两 uid 存储仍齐备（幂等无损坏）" \
+       "[ \"\$(stat -c %a /var/lib/aikernel/leases.d/$uid 2>/dev/null)\" = 750 ] && [ \"\$(stat -c %a /var/lib/aikernel/leases.d/$uid2 2>/dev/null)\" = 750 ] && [ -d \"/run/aikernel/confirm.d/$uid/pending\" ] && [ -d \"/run/aikernel/confirm.d/$uid2/pending\" ]"
+    # 清场（测试号专用目录 + 第二测试号）
+    rm -f /run/aikernel/confirm.d/$uid2/pending/gckeep.json
+    rmdir "/run/aikernel/confirm.d/$uid2/pending" \
+          "/run/aikernel/confirm.d/$uid2/approved" \
+          "/run/aikernel/confirm.d/$uid2/consumed" \
+          "/run/aikernel/confirm.d/$uid2/denied" \
+          "/run/aikernel/confirm.d/$uid2" 2>/dev/null
+    rmdir "/var/lib/aikernel/leases.d/$uid2" 2>/dev/null
+    id -u "$U2" >/dev/null 2>&1 && userdel -r "$U2" 2>/dev/null
+    [ -d "/home/$U2" ] && rm -rf "/home/$U2"
+else
+    echo "  SKIP 19（第二测试号 $U2 建号失败或 uid 撞车）"
+fi
+
 rm -rf "$STUBD"; STUBD=
 rm -rf "/var/ai/work/$U"
+rm -rf "/var/ai/work/$U2"
 rm -f /var/log/aik-console/$U.log /var/log/aik-console/$U.err
+rm -f /var/log/aik-console/$U2.log /var/log/aik-console/$U2.err
 echo
 echo "RESULT: pass=$pass fail=$fail"
 [ "$fail" = 0 ]
