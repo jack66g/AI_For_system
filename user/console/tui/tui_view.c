@@ -27,6 +27,7 @@
 #include "tui_chat.h"
 #include "tui_frame.h"
 #include "tui_input.h"
+#include "tui_input_trace.h"
 #include "tui_inputbox.h"
 #include "occ_core/occ_lang.h"
 #include "tui_usage.h"
@@ -1614,12 +1615,35 @@ static void tv_sink_fatal_msg(const tui_renderer *ren, int frc)
 	tui_sink_fatal_log(&ren->sink, frc);
 }
 
+/* CON-01：致命自退的触发面（"no-progress" / "slow-progress" / "io"）。
+ * 进程级单值：occ 在 view 销毁后读它，写进退出 marker，登录链日志
+ * 才分得清楔死、慢消费与 IO 错。空串=本次 run 未触发。 */
+static char tv_exit_kind[16];
+
+static void tv_note_fatal(const tui_view *v, int frc)
+{
+	const char *k = "io";
+
+	if (frc == -2)
+		k = v->ren->sink.wd_kind == TUI_WD_SLOW_PROGRESS ?
+		    "slow-progress" : "no-progress";
+	snprintf(tv_exit_kind, sizeof(tv_exit_kind), "%s", k);
+	tv_sink_fatal_msg(v->ren, frc);
+}
+
+const char *tui_view_exit_kind(void)
+{
+	return tv_exit_kind;
+}
+
 int tui_view_run(tui_view *v)
 {
 	int rc;
 	int wd_exit = 0;		/* P-41/P-44：72=输出看门狗/IO 自退 */
 	int rows = 24, cols = 80;
 	tui_sink sink;
+
+	tv_exit_kind[0] = '\0';
 
 	if (!v)
 		return -1;
@@ -1715,7 +1739,7 @@ int tui_view_run(tui_view *v)
 			 * 统一收口（join/复位/leave——leave 对楔死终端
 			 * 跳过恢复字节防挂死）。 */
 			if (frc == -2 || frc == -1) {
-				tv_sink_fatal_msg(v->ren, frc);
+				tv_note_fatal(v, frc);
 				wd_exit = 72;
 				break;
 			}
@@ -1772,7 +1796,7 @@ int tui_view_run(tui_view *v)
 
 				v->hb_next = now + (uint64_t)v->hb_ms;
 				if (prc == -2 || prc == -1) {
-					tv_sink_fatal_msg(v->ren, prc);
+					tv_note_fatal(v, prc);
 					wd_exit = 72;
 					break;
 				}
@@ -1806,6 +1830,10 @@ int tui_view_run(tui_view *v)
 			if (r > 0) {
 				(void)tui_input_feed(&v->input, buf,
 						     (size_t)r, tv_now_ms());
+				/* CON-01：输入到达留痕——只记字节数、事件环
+				 * 丢弃数与占用，绝不记键内容 */
+				tui_input_trace_note((size_t)r, v->input.dropped,
+						     v->input.q_count);
 				tv_drain_keys(v);
 			} else if (r == 0) {
 				break;		/* stdin EOF → 退出 */
@@ -1837,6 +1865,7 @@ int tui_view_run(tui_view *v)
 	if (v->mouse_on)
 		(void)tui_mouse_enable(&v->term, 0);
 	tui_term_leave(&v->term);
+	tui_input_trace_flush();	/* CON-01：末次计数落盘 */
 	/* P-41/P-44d：致命自退（72）单点击毙楔死的 fbterm 父进程——
 	 * 时机选「收口链后、return 前」而非 stderr 行后即杀：单点恰一次
 	 * （多处调用有 ppid 复用误杀风险），且 stderr 本就落 aik-console

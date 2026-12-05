@@ -162,6 +162,13 @@ tui_view *tui_view_create(const tui_view_hooks *hooks);
  * -1=系统错。销毁前会调 hooks->on_shutdown。 */
 int tui_view_run(tui_view *v);
 
+/*
+ * CON-01：最近一次 tui_view_run 以 72 自退时的触发面——"no-progress"
+ * （终端楔死）/ "slow-progress"（涓流对端）/ "io"（写出错）。空串=未触发。
+ * 进程级单值，tui_view_destroy 之后仍可读（occ 据此写退出 marker）。
+ */
+const char *tui_view_exit_kind(void);
+
 void tui_view_destroy(tui_view *v);
 
 /*

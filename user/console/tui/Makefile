@@ -21,7 +21,8 @@ INCLUDES := -I. -I$(OCC_DIR)
 
 # c3：+theme（数据文件）+usage（token 公式）+keymap（键位表）+overlay
 #（全屏覆盖层）——全 libc。tui_data（aik_json）刻意不入本库（头注不变）。
-LIB_SRCS := tui_utf8.c tui_core.c tui_input.c tui_frame.c tui_chat.c \
+# CON-01：tui_input_trace（输入到达留痕——只记字节数/丢弃数，不记键内容）
+LIB_SRCS := tui_utf8.c tui_core.c tui_input.c tui_input_trace.c tui_frame.c tui_chat.c \
 	    tui_inputbox.c tui_sidebar.c tui_view.c tui_theme.c \
 	    tui_usage.c tui_keymap.c tui_overlay.c tui_gate.c
 LIB_OBJS := $(LIB_SRCS:%.c=obj/%.o) obj/occ_lang.o
@@ -29,7 +30,14 @@ LIB_OBJS := $(LIB_SRCS:%.c=obj/%.o) obj/occ_lang.o
 # P-41/P-44：test_sinkbuf（缓冲汇+整帧原子刷+wd 单元）/ test_wd
 # （pty 级 wd 禁用回归门——缓冲化字节总序全等）
 # CON-01：test_wd_progress（看门狗判据分面——无进展=楔死 vs 慢消费；
-# 单元级慢读/停读/硬上限/日志行 + 视图与登录门进程级慢读不误杀）
+# 单元级慢读/停读/硬上限/日志行 + 视图与登录门进程级慢读不误杀）；
+# test_input_trace（输入到达留痕：缺省关闭/"1" 缺省位/显式路径/符号链接
+# 不跟随/只记计数 + 视图与登录门进程级如实计数）；
+# test_drain_reenter（排空重入：嵌套排空不重写整帧——pty 上真收口链
+# 排空中收 SIGTERM 的读端字节上界 + 仍按信号死）；
+# test_marker_kind（rc=72 marker "<code>:<kind>"：越界 kind 退纯数字、
+# 旧版 console 的 "71" 整串判定不受扰）；test_langtab_nl（en 双语表
+# 换行一致性——挡字面 "\n" 两字符与 zh/en 换行数不齐）
 TEST_SRCS := $(TEST_DIR)/test_utf8.c $(TEST_DIR)/test_glyphwidth.c \
 	     $(TEST_DIR)/test_render.c $(TEST_DIR)/test_input.c \
 	     $(TEST_DIR)/test_frame.c $(TEST_DIR)/test_pty.c $(TEST_DIR)/test_chat.c \
@@ -43,7 +51,9 @@ TEST_SRCS := $(TEST_DIR)/test_utf8.c $(TEST_DIR)/test_glyphwidth.c \
      $(TEST_DIR)/test_w2_confirm_pty.c $(TEST_DIR)/test_cmd_tailws.c \
      $(TEST_DIR)/test_undo_cmd.c $(TEST_DIR)/test_shell_pty.c $(TEST_DIR)/test_wd_progress.c \
      $(TEST_DIR)/test_tilde_pty.c $(TEST_DIR)/test_plan_pty.c \
-     $(TEST_DIR)/test_settings_pty.c
+     $(TEST_DIR)/test_settings_pty.c \
+     $(TEST_DIR)/test_input_trace.c $(TEST_DIR)/test_drain_reenter.c \
+     $(TEST_DIR)/test_marker_kind.c $(TEST_DIR)/test_langtab_nl.c
 TEST_BINS := $(TEST_SRCS:.c=)
 
 .PHONY: all test clean

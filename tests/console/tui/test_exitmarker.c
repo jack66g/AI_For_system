@@ -14,6 +14,9 @@
  *   M3 /zoom（退出码 70）不写 marker——fb 循环内重启非终局退出，写
  *      了会被 aik-console 当本轮退出消费、污染下一轮判定（回归门：
  *      70 一旦出带外即破坏「读后即焚」契约）。
+ *   M5 CON-01 G4：输出看门狗自退（退出码 72）同样出带外，且带触发面
+ *      ——marker 内容 "72:no-progress"（对端不读=楔死面）。登录链
+ *      据此才分得清楔死、慢消费与 IO 错；此前 72 无 marker。
  *   M4 P-2a per-uid：无 OCC_EXIT_MARKER 覆盖时按 uid 选路（uid==0
  *      → /run/aik-occ-exit 原名；非 root → /run 失败回落 /tmp/
  *      aik-occ-exit.<uid>）；无 uid 后缀的默认路径不落文件。
@@ -33,6 +36,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/prctl.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -268,6 +272,164 @@ static int run_occ(const char *tmpdir, int fbterm, const char *slash,
 	return WEXITSTATUS(st);
 }
 
+/*
+ * CON-01 M5：看门狗自退。对端不读 + 心跳 300ms/看门狗 800ms → occ 以
+ * 72 自退。FBTERM=1 时 occ 的致命收口会击毙「自己的父进程」（fbterm
+ * 语义，见 tui_out_fatal_kill_parent）——中间垫一个哑父进程挨刀，
+ * 本测试进程设为 subreaper 收 occ 本尊。返回 occ 退出码（异常 -1）。
+ *哑父经 pipe 把 occ 的 pid 报上来（超时兜底击毙用）。
+ */
+static int run_occ_wedge(const char *tmpdir, const char *marker,
+			 int fbterm, int *parent_killed)
+{
+	struct pty pt;
+	pid_t mid, occ = 0;
+	int st = 0, have_pid = 0;
+	int pfd[2] = { -1, -1 };
+	struct winsize ws = { .ws_row = 24, .ws_col = 80 };
+	char toml[512], dbp[512], homep[512];
+	int w, rc = -1;
+
+	snprintf(toml, sizeof(toml), "%s/model.toml", tmpdir);
+	snprintf(dbp, sizeof(dbp), "%s/sessions.db", tmpdir);
+	snprintf(homep, sizeof(homep), "%s/home", tmpdir);
+	(void)mkdir(homep, 0700);
+	(void)prctl(PR_SET_CHILD_SUBREAPER, 1);
+	if (pipe(pfd) != 0)
+		return -1;
+	if (pty_open(&pt) != 0) {
+		close(pfd[0]);
+		close(pfd[1]);
+		return -1;
+	}
+	(void)ioctl(pt.slave, TIOCSWINSZ, &ws);
+	mid = fork();
+	if (mid < 0) {
+		close(pt.master);
+		close(pt.slave);
+		close(pfd[0]);
+		close(pfd[1]);
+		return -1;
+	}
+	if (mid == 0) {
+		/* 哑父：生 occ、报 pid、等它（楔死时被 occ 击毙） */
+		char pb[32];
+		int n;
+
+		close(pt.master);
+		close(pfd[0]);
+		occ = fork();
+		if (occ == 0) {
+			close(pfd[1]);
+			if (setsid() < 0)
+				_exit(12);
+			if (ioctl(pt.slave, TIOCSCTTY, 0) < 0)
+				_exit(13);
+			if (dup2(pt.slave, STDIN_FILENO) < 0 ||
+			    dup2(pt.slave, STDOUT_FILENO) < 0 ||
+			    dup2(pt.slave, STDERR_FILENO) < 0)
+				_exit(14);
+			if (pt.slave > STDERR_FILENO)
+				close(pt.slave);
+			setenv("OCC_MODEL_TOML", toml, 1);
+			setenv("OCC_DB", dbp, 1);
+			setenv("HOME", homep, 1);
+			setenv("TERM", "dumb", 1);
+			setenv("AIK_CONSOLE_GATE_SKIP", "1", 1);
+			if (marker)
+				setenv("OCC_EXIT_MARKER", marker, 1);
+			else
+				unsetenv("OCC_EXIT_MARKER");
+			if (fbterm)
+				setenv("FBTERM", "1", 1);
+			else
+				unsetenv("FBTERM");
+			/* 心跳 300ms 一拍、800ms 无进展判楔死（口径同
+			 * test_wd_progress V3） */
+			setenv("OCC_TUI_HB_MS", "300", 1);
+			setenv("OCC_TUI_WD_MS", "800", 1);
+			execl("../../../user/ai-runtime/occ/occ", "occ",
+			      (char *)NULL);
+			_exit(127);
+		}
+		n = snprintf(pb, sizeof(pb), "%d\n", (int)occ);
+		if (write(pfd[1], pb, (size_t)n) != n)
+			_exit(21);
+		close(pfd[1]);
+		close(pt.slave);
+		while (waitpid(occ, &st, 0) < 0 && errno == EINTR)
+			;
+		/* 走到这里=没被击毙（看门狗没触发）：如实转述退出码 */
+		_exit(WIFEXITED(st) ? WEXITSTATUS(st) : 1);
+	}
+	close(pt.slave);
+	pt.slave = -1;
+	close(pfd[1]);
+	{
+		char pb[32];
+		ssize_t n = read(pfd[0], pb, sizeof(pb) - 1);
+
+		if (n > 0) {
+			pb[n] = '\0';
+			have_pid = sscanf(pb, "%d", &occ) == 1;
+		}
+	}
+	close(pfd[0]);
+
+	/* 对端不读=楔死；等哑父结束（被击毙或超时） */
+	for (w = 0; w < 120; w++) {
+		if (waitpid(mid, &st, WNOHANG) == mid)
+			break;
+		usleep(100000);
+	}
+	if (w == 120) {
+		if (have_pid)
+			kill(occ, SIGKILL);
+		kill(mid, SIGKILL);
+		while (waitpid(mid, &st, 0) < 0 && errno == EINTR)
+			;
+		if (have_pid)
+			while (waitpid(occ, &st, 0) < 0 && errno == EINTR)
+				;
+		close(pt.master);
+		return -1;
+	}
+	*parent_killed = WIFSIGNALED(st) && WTERMSIG(st) == SIGKILL;
+	/* occ 成孤儿→落到 subreaper（本进程）；退码 72 由它本尊给 */
+	if (!*parent_killed) {
+		/* 哑父没被击毙=occ 的父进程仍是哑父（serial/ssh
+		 * 链形态）：occ 已由它收尸并转述退码 */
+		close(pt.master);
+		return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+	}
+	rc = -1;
+	for (w = 0; w < 100; w++) {
+		if (have_pid) {
+			if (waitpid(occ, &st, WNOHANG) == occ) {
+				rc = WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+				break;
+			}
+		} else {
+			pid_t r = waitpid(-1, &st, WNOHANG);
+
+			if (r > 0) {
+				rc = WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+				occ = r;
+				break;
+			}
+		}
+		usleep(100000);
+	}
+	if (w == 100) {
+		kill(occ, SIGKILL);
+		while (waitpid(occ, &st, 0) < 0 && errno == EINTR)
+			;
+		rc = -1;
+	}
+	close(pt.master);
+	return rc;
+}
+
 /* marker 文件整读（小文件）；返回长度，buf NUL 结尾 */
 static int marker_read(const char *path, char *buf, size_t cap)
 {
@@ -362,6 +524,38 @@ int main(void)
 		OK(access(other, F_OK) != 0, "M4-no-other-path-marker");
 		unlink(expect);
 		unlink(other);
+	}
+
+	/* ---- M5：CON-01——看门狗自退 72 出带外且带触发面 ---- */
+	{
+		int pk = 0;
+
+		unlink(marker);
+		rc = run_occ_wedge(tmp, marker, 1, &pk);
+		OK(rc == 72, "M5-wedge-exit-code-72");
+		if (rc != 72)
+			printf("  dbg: M5 rc=%d parent_killed=%d\n", rc, pk);
+		OK(pk == 1, "M5-fbterm-parent-killed");
+		{
+			char buf[64];
+			int n = marker_read(marker, buf, sizeof(buf));
+
+			OK(n == 15 && !strcmp(buf, "72:no-progress\n"),
+			   "M5-marker-kind-no-progress");
+			if (n != 15)
+				printf("  dbg: M5 marker n=%d str=\"%s\"\n", n,
+				       n >= 0 ? buf : "(none)");
+		}
+		/* 对照：无 FBTERM（serial/ssh 链 rc 直达）→ 仍 72、不落
+		 * marker、不击毙父进程（哑父如实转述） */
+		unlink(marker);
+		pk = 0;
+		rc = run_occ_wedge(tmp, marker, 0, &pk);
+		OK(rc == 72, "M5b-serial-exit-code-72");
+		if (rc != 72)
+			printf("  dbg: M5b rc=%d parent_killed=%d\n", rc, pk);
+		OK(pk == 0, "M5b-serial-parent-not-killed");
+		OK(access(marker, F_OK) != 0, "M5b-serial-no-marker");
 	}
 
 	/* 清场防污染其它用例（marker + 夹具目录 + zoom 写的 .fbtermrc） */
