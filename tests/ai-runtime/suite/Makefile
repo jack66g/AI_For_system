@@ -38,7 +38,7 @@ TESTS   := test_workspace test_utf8_body test_http_retry test_cloud_stream test_
 	   test_sched test_bpf test_net_intent test_net_hit test_app_profile \
 	   test_net_chain test_workspace_net test_range test_app_ctl \
 	   test_app_policy test_device_tools test_workspace_backend test_compat \
-	   test_telemetry_rate
+	   test_telemetry_rate test_auditd
 
 # W65：Makefile 头依赖回归（shell 脚本，clean 不得删除）
 DEPS_TEST := test_make_deps.sh
@@ -444,6 +444,28 @@ test_telemetry_rate: test_telemetry_rate.c ../../../user/ai-runtime/executor/tel
 		../../../user/ai-runtime/runtime/ai_types.c
 	$(CC) $(CFLAGS) -I../../../user/ai-runtime -I../tools -o $@ test_telemetry_rate.c \
 		../../../user/ai-runtime/executor/telemetry_rate.c ../../../user/ai-runtime/runtime/ai_types.c
+
+# CON-02(g) 线 G：aik-auditd 守护 + 共享组行件 + 客户端回退 + 迁移脚本。
+# 守护二进制经依赖先建（夹具 fork/exec；可用 AIK_AUDITD_BIN 指替身——
+# 测试定位钩子，非守护配置覆盖）。链接面=test_lease 闭包（ai_user_policy
+# 的 tr/ai_trace 依赖）+ 共享 audit_line；运行需可 fork/exec（无沙箱约束）。
+AIK_AUDITD_BIN := ../../../user/services/aik-auditd/aik-auditd
+$(AIK_AUDITD_BIN): FORCE
+	$(MAKE) -C ../../../user/services/aik-auditd -j1 all
+
+test_auditd: test_auditd.c $(AIK_AUDITD_BIN) $(LEASE_SRCS) $(AUDIT_LINE_SRC)
+	$(CC) $(CFLAGS) -I../../../user/ai-runtime -o $@ test_auditd.c \
+		$(LEASE_SRCS) $(AUDIT_LINE_SRC) -lpthread
+
+# 跨目录依赖哨兵（照 user/services/api/Makefile FORCE 先例）
+.PHONY: FORCE
+FORCE:
+
+# CON-02(g) R-G-3 越界验证：同源 ASan+UBSan 构建（手工跑，不进 TESTS 循环）
+test_auditd-asan: test_auditd.c $(AIK_AUDITD_BIN) $(LEASE_SRCS) $(AUDIT_LINE_SRC)
+	$(CC) $(CFLAGS) -fsanitize=address,undefined -g -O1 \
+		-I../../../user/ai-runtime -o $@ test_auditd.c \
+		$(LEASE_SRCS) $(AUDIT_LINE_SRC) -lpthread
 
 # W81c：应用静态/动态画像 + 差集风险报告单测（纯函数 + 静态真文件 +
 # 动态白名单拒绝 + 非 root 诚实错误 + 差集三栏；零 side effect）
