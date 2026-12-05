@@ -1,0 +1,39 @@
+[Unit]
+Description=AIKernel audit ledger daemon (root-owned audit.log + per-user shadow, CON-02g)
+Documentation=man:aik-auditd(8)
+Requires=aik-auditd.socket
+After=aik-auditd.socket
+
+[Service]
+Type=simple
+# 存量迁移（幂等，标记文件+改名双判）：失败即服务不起（fail-closed，
+# 客户端走本地回退，审计不静默消失）
+ExecStartPre=/usr/local/sbin/aik-audit-migrate
+ExecStart=/usr/local/sbin/aik-auditd
+Restart=always
+RestartSec=2
+# 账本目录（0700 root）由 systemd 预建，tmpfiles 零新增
+LogsDirectory=aikernel
+LogsDirectoryMode=0700
+
+# ---- systemd 加固（取舍见注释） ----
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/var/log/aikernel
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+# CAP_CHOWN/CAP_DAC_OVERRIDE：影子副本 root 建 .aikernel(0700) 并
+# fchown 到该 uid:gid（用户家目录属主是该 uid，root 写入需 DAC_OVERRIDE）。
+# CAP_SYS_PTRACE：读 /proc/<pid>/exe 取 src_exe 来源尾段（其他 uid 进程
+# 的 ptrace 读权限；读不到时诚实降级 src_exe=-）。
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_SYS_PTRACE
+# 行缓冲 ≤8KiB+账本写缓冲，32M=约数百倍峰值余量
+MemoryMax=32M
+# ProtectHome 刻意不开：影子副本要写 /home/* 与 /root 下的
+# ~/.aikernel/audit.log（已知取舍——正式账本本身受 ProtectSystem=strict
+# + ReadWritePaths 限定，影子目录按防符号链接纪律逐级校验属主后写入）。
+
+[Install]
+WantedBy=multi-user.target
