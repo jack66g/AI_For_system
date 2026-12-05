@@ -59,7 +59,10 @@ tar -C "$seed" \
     --exclude='./var/lib/ollama/.ollama/id_ed25519*' \
     --exclude='./etc/profile.d/auto-fbterm.sh.superseded17' \
     --exclude='./home/aiuser/.aikernel/history' \
-    --exclude='./var/lib/apt/lists/partial/*' \
+    --exclude='./var/lib/apt/lists/*' \
+    --exclude='./var/cache/apt/archives/*' \
+    --exclude='./var/cache/apt/pkgcache.bin' \
+    --exclude='./var/cache/apt/srcpkgcache.bin' \
     -cf - . | tar -C "$root" -xpf -
 
 # Each installed system gets its machine identity and SSH host keys at boot.
@@ -69,9 +72,8 @@ ln -s -- /etc/machine-id "$root/var/lib/dbus/machine-id"
 
 # Let the target's package account write this directory while APT is sandboxed.
 apt_uid=$(chroot "$root" id -u _apt)
-apt_partial="$root/var/lib/apt/lists/partial"
-[[ ! -L "$apt_partial" ]]
-install -d -m 0700 -o "$apt_uid" -g 0 "$apt_partial"
+install -d -m 0700 -o "$apt_uid" -g 0 \
+    "$root/var/lib/apt/lists/partial" "$root/var/cache/apt/archives/partial"
 
 # systemd-networkd passes the installed machine's per-link DNS to resolved.
 # Use the same stub as the installer's static network configuration.

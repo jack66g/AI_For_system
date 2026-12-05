@@ -89,12 +89,21 @@ if [ "$EDITION" != legacy ]; then
         exit 1
     fi
     apt_uid=$(chroot "$FROOT" id -u _apt)
-    apt_partial="$FROOT/var/lib/apt/lists/partial"
-    if [ ! -d "$apt_partial" ] || [ -L "$apt_partial" ] ||
-        [ "$(stat -c '%a:%u:%g' "$apt_partial")" != "700:$apt_uid:0" ]; then
-        echo "edition APT partial directory must be 0700 and owned by the target _apt account" >&2
-        exit 1
-    fi
+    for apt_state in var/lib/apt/lists var/cache/apt/archives; do
+        apt_partial="$FROOT/$apt_state/partial"
+        if [ ! -d "$apt_partial" ] || [ -L "$apt_partial" ] ||
+            [ "$(stat -c '%a:%u:%g' "$apt_partial")" != "700:$apt_uid:0" ]; then
+            echo "$apt_state/partial must be 0700 and owned by the target _apt account" >&2
+            exit 1
+        fi
+        apt_payload=$(awk -v prefix="./$apt_state/" '
+            index($0, prefix) == 1 && $0 != prefix && $0 != prefix "partial/" { print; exit }
+        ' "$TAR_LIST")
+        if [ -n "$apt_payload" ]; then
+            echo "edition includes APT state under $apt_state" >&2
+            exit 1
+        fi
+    done
     edition_mark=$(tar -xOf "$TAR" ./etc/aikernel/edition 2>/dev/null || true)
     [ "$edition_mark" = "$EDITION" ] || {
         echo "edition marker '$edition_mark' != '$EDITION'"; exit 1; }
@@ -272,7 +281,7 @@ if [ "$EDITION" != legacy ]; then
         '^\./var/lib/ollama/\.ollama/id_ed25519'
         '^\./etc/profile\.d/auto-fbterm\.sh\.superseded17(/|$)'
         '^\./home/aiuser/\.aikernel/history(/|$)'
-        '^\./var/lib/apt/lists/partial/.+'
+        '^\./var/cache/apt/(src)?pkgcache\.bin$'
     )
 fi
 # /home 下允许出现的用户：用允许集，不写死打版机用户名

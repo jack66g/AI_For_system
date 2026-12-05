@@ -552,8 +552,12 @@ ISO 构建在复制出厂树前和归档后检查模型内容，允许空目录�
 
 #### 双版 ISO 暂存根卫生
 
-双版入口在暂存副本中过滤退役的 fbterm 脚本、演示账号的 OCC 历史和 APT 未完成索引。
-保留 APT 的 partial 目录及原属主、权限。最终归档检查会拒绝这些残留再进入双版。
+双版入口在暂存副本中过滤退役的 fbterm 脚本、演示账号的 OCC 历史及 APT 索引、下载包和缓存数据库。
+索引与包档目录各保留一个空的 `partial`，按目标 `_apt` 的 UID 设置属主、属组为 root、权限为
+`0700`。归档门禁只允许这两处目录各保留一个空的 `partial`，并检查缓存数据库是否已清理。
+离线根的空 APT 源列表由 `--with-console-files` 填入 [Ubuntu 官方 Jammy 源](https://ubuntu.com/project/docs/how-ubuntu-is-made/concepts/package-archive/)，
+启用 `main` 和 `universe` 的基础、更新、安全更新分支并限定 Ubuntu 归档签名密钥。
+自定义源在预检时报告冲突并保留。打版过程继续使用已验证的锁定包档，装机后可刷新索引。
 暂存副本的 `/etc/resolv.conf` 指向 systemd-resolved 的运行时 stub，DNS 由装机后的网络配置提供。
 控制台候选以 DHCP 交互安装，桌面候选以静态地址、网关和 DNS 交互安装，两版首启后均通过
 resolved 和 libc 两条解析验证。实测记录见[工程日账](docs/ledger/daily/2026/2026-12-04.md#plan-2-e-1--eng-05-双版暂存根裁剪与装机-dns)。

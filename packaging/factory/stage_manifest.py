@@ -48,6 +48,7 @@ SERVICE_FILES = (
     "etc/tmpfiles.d/aikernel-runtime.conf",
     "usr/local/share/aikernel/sme-seed.jsonl",
     "usr/local/share/aikernel/tools.json",
+    "usr/local/share/doc/aik-tls-gateway/README.md",
     "usr/share/aikernel/sme-factory.json",
 )
 CONSOLE_FILES = (
@@ -55,12 +56,14 @@ CONSOLE_FILES = (
     "etc/aikernel/models.d/cloud.toml",
     "etc/aikernel/sme-seed.jsonl",
     "etc/apt/apt.conf.d/51-aik-upgrade-policy",
+    "etc/apt/sources.list",
     "etc/default/locale",
     "etc/fonts/fonts.conf",
     "etc/hosts",
     "etc/modules-load.d/aik-softdog.conf",
     "etc/ssh/sshd_config.d/50-aik-hardening.conf",
     "etc/sysctl.d/50-aik-console-quiet.conf",
+    "etc/sysctl.d/99-aikernel.conf",
     "etc/sysusers.d/aik-gate.conf",
     "etc/tmpfiles.d/aikernel-console.conf",
     "root/.fbtermrc",
@@ -72,9 +75,12 @@ CONSOLE_FILES = (
     "etc/systemd/system/getty@tty1.service.d/autologin.conf",
     "etc/systemd/system/serial-getty@ttyS0.service.d/autologin.conf",
 )
-DISTRO_ROOT_PROFILE = bytes.fromhex(
-    "bbee58b1e0787bb851e7f7a4d0c187a8122d68eb67e5fa464696310398ac005b"
-)
+DISTRO_REPLACEMENTS = {
+    "root/.profile": bytes.fromhex(
+        "bbee58b1e0787bb851e7f7a4d0c187a8122d68eb67e5fa464696310398ac005b"
+    ),
+    "etc/apt/sources.list": hashlib.sha256(b"").digest(),
+}
 
 
 @contextmanager
@@ -173,7 +179,7 @@ def manifest_entries(with_api, with_service_files, with_console_files):
         for path in paths:
             yield dict(path=f"/{path}", src=f"factory/{path}", mode="0644",
                        postprocess="none",
-                       previous=DISTRO_ROOT_PROFILE if path == "root/.profile" else None)
+                       previous=DISTRO_REPLACEMENTS.get(path))
 
 
 def preflight(root, repo, prepared, entries):
