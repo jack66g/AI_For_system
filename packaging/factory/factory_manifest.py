@@ -234,6 +234,31 @@ ENTRIES = [
          commit_paths=["factory/usr/local/sbin/aik-log-trim"],
          note="factory tree script; legacy chain installed it, refresh now "
               "re-installs from the tracked source"),
+    # --- CON-02(g) audit ledger daemon + one-shot migration ---------------
+    dict(path="/usr/local/sbin/aik-auditd", kind="elf",
+         src="user/services/aik-auditd/aik-auditd",
+         recipe="make -C user/services/aik-auditd",
+         postprocess="strip", mode="0755", installer="refresh",
+         commit_paths=["user/services/aik-auditd"],
+         note="CON-02(g) root audit ledger daemon (SO_PEERCRED identity, "
+              "official ledger + per-user shadow copies); units "
+              "aik-auditd.socket/.service ship with the factory tree"),
+    dict(path="/usr/local/sbin/aik-audit-migrate", kind="script",
+         src="factory/usr/local/sbin/aik-audit-migrate",
+         recipe=None, postprocess="none", mode="0755",
+         installer="refresh",
+         commit_paths=["factory/usr/local/sbin/aik-audit-migrate"],
+         note="CON-02(g) one-shot import of legacy shadow logs into the "
+              "official ledger (ExecStartPre; idempotent)"),
+    # --- CON-02(h) per-user lease/confirm store --------------------------
+    dict(path="/usr/local/sbin/aik-user-store-init", kind="script",
+         src="factory/usr/local/sbin/aik-user-store-init",
+         recipe=None, postprocess="none", mode="0755",
+         installer="refresh",
+         commit_paths=["factory/usr/local/sbin/aik-user-store-init"],
+         note="CON-02(h) boot-time one-shot: global -> .d lease migration, "
+              "per-user store backfill, expired pending GC; unit "
+              "aik-user-store.service ships with the factory tree"),
     dict(path="/usr/local/sbin/aik-ac-hook", kind="script",
          src="factory/usr/local/sbin/aik-ac-hook",
          recipe=None, postprocess="none", mode="0755",

@@ -18,6 +18,8 @@
 | `aikernel-aipd.service` | AI 决策影子守护（出厂只 install 不 enable；M2 金丝雀过闸后才自启） |
 | `aik-tls-gateway.service` | mTLS 网关 8443→8761（出厂 disabled；证书就位后启用） |
 | `aik-cron.service` | cron 守护（C-P2b：busybox crond；用户通道=`crontab` 命令，spool=/var/spool/cron/crontabs） |
+| `aik-auditd.socket` / `.service` | 审计正式账本守护（CON-02(g)：`/run/aik-auditd.sock` 0666 收本机用户态报文，身份取内核凭据；账本 `/var/log/aikernel/audit.log` 0600 root，另在各用户家目录留影子副本；启动前 `aik-audit-migrate` 一次性并入旧影子日志） |
+| `aik-user-store.service` | 开机一次性（CON-02(h)）：旧全局租约迁到 `leases.d/<uid>`、按用户补建租约与确认存储目录、清理过期待确认请求 |
 | `aik-desktop.service` | Web 桌面 demo（127.0.0.1:8091；B7-1 起随 `aik-desktop-web` 组件包安装，不由出厂种子复制） |
 | `ollama.service` | 本地模型引擎（127.0.0.1:11434；出厂不预装模型，按需 `aik model install`） |
 | `ssh-keygen.service` | 开机补齐缺失 SSH host key |
@@ -86,7 +88,7 @@ B7-3（17.15.0）起：会话阶段（无 `AIK_CONSOLE_GATE_ONLY`）的包装器
 
 ## 启用关系
 
-出厂 rootfs 的 `multi-user.target.wants`（树内不存 wants 链接）：`aikernel-api`、`autocondense`、`aikernel-memory`、`aikernel-streams`、`ollama`、`ssh-keygen`、`nftables`、`systemd-networkd`、`systemd-resolved`、`systemd-timesyncd`、`ssh`、`aik-cron`。`aik-desktop` 是回环 Web 桌面（unit 在、wants 不在），由 `aik-console` 认证后以席位用户拉起，AI 经同一 OCC；B5 起不再随系统启用。
+出厂 rootfs 的 `multi-user.target.wants`（树内不存 wants 链接）：`aikernel-api`、`autocondense`、`aikernel-memory`、`aikernel-streams`、`ollama`、`ssh-keygen`、`nftables`、`systemd-networkd`、`systemd-resolved`、`systemd-timesyncd`、`ssh`、`aik-cron`、`aik-auditd`、`aik-user-store`。`aik-desktop` 是回环 Web 桌面（unit 在、wants 不在），由 `aik-console` 认证后以席位用户拉起，AI 经同一 OCC；B5 起不再随系统启用。
 `timers.target.wants`：`aikernel-health.timer`、`aikernel-backup.timer`、`aikernel-upgrade-commit.timer`、`aik-disk-check.timer`、`aik-log-trim.timer`。
 
 修改流程：改构建机 rootfs → ISO/qemu 实测 → 按相同相对路径收编回本目录；不要只改本目录当构建层。

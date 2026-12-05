@@ -306,11 +306,40 @@ int main(void)
 		const char *tn = "cccc1111cccc1111cccc1111cccc1111";
 		char buf[16384];
 
+		/* 夹具按生产形状建全：.d 层 0711 root:root，<uid> 与四个子目录
+		 * 0700 65534:65534——root 代批走目录 fd 通道，逐级核形状，
+		 * 缺 approved/ 或父层不存在都会整体失败（合并审阅 root 亲跑
+		 * 咬出：原夹具只建 pending/，且父层未必存在） */
 		ai_lease_confirm_dir_for_uid(65534, udir, sizeof(udir));
+		{
+			char *dot = strstr(udir, ".d/");
+
+			if (dot) {
+				/* "<基>.d/<uid>" → 先建 "<基>.d" */
+				snprintf(usub, sizeof(usub), "%.*s",
+					 (int)(dot - udir) + 2, udir);
+				(void)mkdir(usub, 0711);
+				(void)chown(usub, 0, 0);
+				(void)chmod(usub, 0711);
+			}
+		}
+		(void)mkdir(udir, 0700);
+		(void)chown(udir, 65534, 65534);
+		(void)chmod(udir, 0700);
+		{
+			static const char *subs[] = { "pending", "approved",
+						      "consumed", "denied" };
+			size_t k;
+
+			for (k = 0; k < 4; k++) {
+				snprintf(usub, sizeof(usub), "%s/%s", udir,
+					 subs[k]);
+				(void)mkdir(usub, 0700);
+				(void)chown(usub, 65534, 65534);
+				(void)chmod(usub, 0700);
+			}
+		}
 		snprintf(usub, sizeof(usub), "%s/pending", udir);
-		mkdir(usub, 0700);
-		(void)chown(usub, 65534, 65534);
-		(void)chmod(usub, 0700);
 		snprintf(up, sizeof(up), "%s/%s.json", usub, tn);
 		snprintf(fake, sizeof(fake),
 			 "{\"nonce\":\"%s\",\"tool\":\"procfs_write_"

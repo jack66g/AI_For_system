@@ -849,9 +849,15 @@ static void test_gid_guard(void)
 	snprintf(dir, sizeof(dir), "/tmp/hz-listbase-%u", (unsigned)u);
 	setenv("AIKERNEL_LEASE_DIR", dir, 1);
 	err[0] = '\0';
-	expect(ai_lease_store_list(items, 4, &n, err, sizeof(err)) == -1 &&
-	       strstr(err, "主组共享") != NULL,
-	       "gid-guard: 共享组 store_list 人话 fail-closed");
+	if (getuid() == 0) {
+		/* root 走全局存储面，不受主组守卫约束：本条只对非 root 成立 */
+		printf("SKIP: gid-guard: 共享组 store_list 人话 fail-closed"
+		       "（当前即 root）\n");
+	} else {
+		expect(ai_lease_store_list(items, 4, &n, err, sizeof(err)) ==
+		       -1 && strstr(err, "主组共享") != NULL,
+		       "gid-guard: 共享组 store_list 人话 fail-closed");
+	}
 
 	snprintf(pf, sizeof(pf), "/tmp/hz-passwd-missing");
 	fp = fopen(pf, "w");
@@ -936,6 +942,23 @@ static void test_trust_matrix(const char *base, const char *me)
 		       "trust: 生产形状（无 env）拒用户属主夹具");
 	} else {
 		char pdir[1024], udir[1200], upath[1400];
+		/* 主组独占判定读 passwd：常见系统里 nogroup(65534) 是好几个
+		 * 系统账号的主组，按设计不独占，该 uid 的租约面停用（合并
+		 * 审阅 root 亲跑咬出）。本块只验存储形状，把判定用的 passwd
+		 * 钉成只含 nobody 一行的夹具；块末还原。 */
+		{
+			char pfile[1200];
+			FILE *pf;
+
+			snprintf(pfile, sizeof(pfile), "%s/prod.passwd", base);
+			pf = fopen(pfile, "w");
+			if (pf) {
+				fprintf(pf, "nobody:x:65534:65534:nobody:"
+					"/nonexistent:/usr/sbin/nologin\n");
+				fclose(pf);
+			}
+			setenv("AIKERNEL_PASSWD", pfile, 1);
+		}
 		char marker[1400];
 		struct stat st;
 
@@ -1010,6 +1033,7 @@ static void test_trust_matrix(const char *base, const char *me)
 				     err, sizeof(err)) != 0,
 		       "trust: .revoked 标记优先拒");
 		unlink(marker);
+		unsetenv("AIKERNEL_PASSWD");
 		(void)st;
 	}
 	/* 恢复 env 供后续用例 */

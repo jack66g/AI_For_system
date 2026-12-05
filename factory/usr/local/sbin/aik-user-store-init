@@ -37,6 +37,10 @@ msg() { echo "aik-user-store-init: $*"; }
 # 符号链接会让 root 把任意目录送出去；只有 root 刚新建的条目才定权，
 # chown 用 -h（不解引用），mode 在 mkdir 时一次给足。形状不符 → 跳过
 # 并记日志（occ 侧对坏形状本来就会 fail-closed）。
+# 权限比对：stat %a 不带前导零（0750 → 750），入参带前导零——去掉入参的
+# 前导零再比（合并审阅咬出：曾按字符串比，已存在且形状正确的目录全被
+# 误报「形状不符」；非 root 可测，见 user/services/aikctl/tests/
+# test_store_ensure_dir.sh）。
 ensure_dir() { # <path> <mode> <uid> <gid>
     if [ -L "$1" ]; then
         msg "$1 是符号链接，跳过预建"
@@ -45,7 +49,7 @@ ensure_dir() { # <path> <mode> <uid> <gid>
     if [ -d "$1" ]; then
         if [ "$(stat -c %u "$1" 2>/dev/null)" = "$3" ] && \
            [ "$(stat -c %g "$1" 2>/dev/null)" = "$4" ] && \
-           [ "$(stat -c %a "$1" 2>/dev/null)" = "$2" ]; then
+           [ "$(stat -c %a "$1" 2>/dev/null)" = "${2#0}" ]; then
             return 0
         fi
         msg "$1 形状不符（uid=$(stat -c %u "$1" 2>/dev/null) mode=$(stat -c %a "$1" 2>/dev/null)），跳过"
@@ -86,9 +90,18 @@ gc_user() {
         [ -L "$sd" ] && continue
         [ -d "$sd" ] || continue
         [ "$(stat -c %u "$sd" 2>/dev/null)" = "$1" ] || continue
+        # $sub 归该用户所有：核对与删除之间仍可能被换成符号链接。<uid>
+        # 一层及其祖先归 root，以它的真实路径为准，按解析后的真实路径
+        # 兜底——只删直接落在 <uid>/$sub/ 里的文件。
+        ud=$(readlink -f -- "$CONFIRM_D/$1" 2>/dev/null)
+        [ -n "$ud" ] || continue
         for f in "$sd"/*.json; do
             [ -f "$f" ] || continue
             [ -L "$f" ] && continue
+            case "$(readlink -f -- "$f" 2>/dev/null)" in
+                "$ud/$sub/"*.json) ;;
+                *) continue ;;
+            esac
             exp=$(sed -n 's/^.*"expires_at": *\([0-9]*\).*/\1/p' "$f" \
               2>/dev/null)
             case "${exp:-}" in ''|*[!0-9]*) continue ;; esac

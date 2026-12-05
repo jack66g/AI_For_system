@@ -583,9 +583,35 @@ useradd -m -s /bin/sh "$U2" >/dev/null 2>&1
 uid2=$(id -u "$U2" 2>/dev/null)
 gid2=$(id -g "$U2" 2>/dev/null)
 if [ -n "${uid2:-}" ] && [ -n "${gid2:-}" ] && [ "$uid2" != "$uid" ]; then
+    # 合并审阅修正（root 亲跑咬出两处夹具缺陷）：
+    #  ① 主桩 occ 在门阶段固定认证 $U——原写法拿它跑「U2 登录」，实际登
+    #     进去的是 U，U2 的会话从未起过，本节预建/GC/符号链接断言全是
+    #     空转。改用第二测试号专用桩 occ-u2（门阶段认证 U2）。
+    #  ② 预建对已存在目录只核对不定权（必修 1 口径）：桩目录须按生产
+    #     形状建——confirm.d 0711 root:root、<uid> 与子目录 0700 uid:gid。
+    cat > "$STUBD/occ-u2" <<EOF
+#!/bin/sh
+if [ "\$1" = "--console-gate-version" ]; then
+  echo "occ-console-gate 2"
+  exit 0
+fi
+if [ "\$AIK_CONSOLE_GATE_ONLY" = 1 ]; then
+  echo "gate uid=\$(id -u) seat=\$AIK_CONSOLE_SEAT user=U2" >> "$STUBD/occ.out"
+  printf '%s\n' "$U2" > "\$AIK_CONSOLE_GATE_LAST"
+  printf '2 0 %s\n' "$U2" > "/run/aik-console-gate.\$AIK_CONSOLE_SEAT"
+  exit 0
+fi
+echo "session uid=\$(id -u) authed=\$AIK_CONSOLE_AUTHED user=U2" >> "$STUBD/occ.out"
+exit 71
+EOF
+    chmod 755 "$STUBD/occ-u2"
+    [ -d /run/aikernel/confirm.d ] || mkdir -m 0711 /run/aikernel/confirm.d
     # 预置 U2 的过期/未过期 pending（属主=U2 0600——GC 只删能读且过期者）
-    mkdir -p -m 0700 "/run/aikernel/confirm.d/$uid2/pending"
-    chown "$uid2:$gid2" "/run/aikernel/confirm.d/$uid2/pending"
+    mkdir -p "/run/aikernel/confirm.d/$uid2/pending"
+    chown "$uid2:$gid2" "/run/aikernel/confirm.d/$uid2" \
+        "/run/aikernel/confirm.d/$uid2/pending"
+    chmod 700 "/run/aikernel/confirm.d/$uid2" \
+        "/run/aikernel/confirm.d/$uid2/pending"
     printf '{"nonce":"gcexp1","tool":"t","args_json":"{}","danger":"D1","created_at":1,"expires_at":1,"uid":%s}\n' "$uid2" \
         > "/run/aikernel/confirm.d/$uid2/pending/gcexp1.json"
     printf '{"nonce":"gckeep","tool":"t","args_json":"{}","danger":"D1","created_at":1,"expires_at":9999999999,"uid":%s}\n' "$uid2" \
@@ -598,7 +624,7 @@ if [ -n "${uid2:-}" ] && [ -n "${gid2:-}" ] && [ "$uid2" != "$uid" ]; then
     rm -f /run/aik-console-gate.serial
     set_seat_last serial "$U2"
     out=$(cd / && env -i PATH="$STUBD/ser:$STUBD:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
-          HOME=/root AIK_CONSOLE_TEST=1 AIK_CONSOLE_OCC="$STUBD/occ" \
+          HOME=/root AIK_CONSOLE_TEST=1 AIK_CONSOLE_OCC="$STUBD/occ-u2" \
           timeout 20 sh "$CONSOLE" 2>&1)
     rc=$?
     ck "19.1 U2 登录链正常退出（rc=0）" "[ '$rc' = 0 ]"
@@ -619,7 +645,7 @@ if [ -n "${uid2:-}" ] && [ -n "${gid2:-}" ] && [ "$uid2" != "$uid" ]; then
           timeout 20 sh "$CONSOLE" >/dev/null 2>&1) &
     pa=$!
     (cd / && env -i PATH="$STUBD/ser:$STUBD:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
-          HOME=/root AIK_CONSOLE_TEST=1 AIK_CONSOLE_OCC="$STUBD/occ" \
+          HOME=/root AIK_CONSOLE_TEST=1 AIK_CONSOLE_OCC="$STUBD/occ-u2" \
           timeout 20 sh "$CONSOLE" >/dev/null 2>&1) &
     pb=$!
     wait "$pa"; rca=$?
@@ -641,7 +667,7 @@ if [ -n "${uid2:-}" ] && [ -n "${gid2:-}" ] && [ "$uid2" != "$uid" ]; then
     rm -f /run/aik-console-gate.serial
     set_seat_last serial "$U2"
     out=$(cd / && env -i PATH="$STUBD/ser:$STUBD:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
-          HOME=/root AIK_CONSOLE_TEST=1 AIK_CONSOLE_OCC="$STUBD/occ" \
+          HOME=/root AIK_CONSOLE_TEST=1 AIK_CONSOLE_OCC="$STUBD/occ-u2" \
           timeout 20 sh "$CONSOLE" 2>&1)
     rc=$?
     ck "19.8 pending 为符号链接时登录仍正常退出（不阻塞，rc=0）" \
@@ -669,6 +695,11 @@ fi
 rm -rf "$STUBD"; STUBD=
 rm -rf "/var/ai/work/$U"
 rm -rf "/var/ai/work/$U2"
+# CON-02(h)：真执行链给主测试号预建的按用户存储一并清场（测试号即将删除，
+# 留着就是宿主上的孤儿目录——合并审阅 root 亲跑咬出）
+rm -rf "/run/aikernel/confirm.d/$uid"
+rmdir "/var/lib/aikernel/leases.d/$uid" 2>/dev/null
+rmdir /run/aikernel/confirm.d /var/lib/aikernel/leases.d 2>/dev/null
 rm -f /var/log/aik-console/$U.log /var/log/aik-console/$U.err
 rm -f /var/log/aik-console/$U2.log /var/log/aik-console/$U2.err
 echo

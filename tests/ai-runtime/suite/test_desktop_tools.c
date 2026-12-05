@@ -308,6 +308,8 @@ static int write_text(const char *path, const char *text, mode_t mode)
 static int make_lease(const char *id, const char *ceiling)
 {
 	char path[2048], json[2048], expires[64], principal[64];
+	char dir[1024], parent[1024];
+	char *slash;
 	time_t now = time(NULL) + 3600;
 	struct tm tmv;
 	struct passwd *pw = getpwuid(getuid());
@@ -322,7 +324,22 @@ static int make_lease(const char *id, const char *ceiling)
 		 "\"risk_ceiling\":\"%s\",\"mission\":\"W76 desktop test\","
 		 "\"expires_at\":\"%s\",\"revocable\":true}",
 		 id, principal, ceiling, expires);
-	snprintf(path, sizeof(path), "%s/%s.json", g_lease_dir, id);
+	/* CON-02(h) 合并修正：非 root 的租约面按 uid 分目录（<基>.d/<uid>/），
+	 * 位置由库自己的解析函数给出——手拼 g_lease_dir/<id>.json 在非 root
+	 * 下会落进旧全局目录，加载时按新形状找不到。root 仍是全局目录。 */
+	ai_lease_store_dir_for_uid(getuid(), dir, sizeof(dir));
+	if (getuid() != 0) {
+		snprintf(parent, sizeof(parent), "%s", dir);
+		slash = strrchr(parent, '/');
+		if (!slash)
+			return -1;
+		*slash = '\0';
+		if (mkdir(parent, 0700) != 0 && errno != EEXIST)
+			return -1;
+	}
+	if (mkdir(dir, 0700) != 0 && errno != EEXIST)
+		return -1;
+	snprintf(path, sizeof(path), "%s/%s.json", dir, id);
 	return write_text(path, json, 0600);
 }
 

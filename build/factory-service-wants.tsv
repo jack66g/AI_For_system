@@ -1,6 +1,7 @@
 unit	target
 aik-auditd.service	../aik-auditd.service
 aik-cron.service	../aik-cron.service
+aik-user-store.service	../aik-user-store.service
 aikernel-api.service	../aikernel-api.service
 aikernel-memory.service	../aikernel-memory.service
 aikernel-streams.service	/etc/systemd/system/aikernel-streams.service

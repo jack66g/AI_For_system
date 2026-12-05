@@ -51,6 +51,7 @@ ck() { # ck <描述> <条件（已展开的 test 表达式串）>
 }
 
 cleanup() {
+    [ -n "${U14:-}" ] && id -u "$U14" >/dev/null 2>&1 && userdel -r "$U14" 2>/dev/null
     for u in "$U1" "$U2" "$U3" "$U4" tstp2c$$r*; do
         id -u "$u" >/dev/null 2>&1 && userdel -r "$u" 2>/dev/null
     done
@@ -299,44 +300,62 @@ done
 echo "== 14. aik-user-store-init：迁移三路 + 过期 pending 清理 + 幂等（桩根） =="
 # CON-02(h)：开机一次性件与 user add 第 ⑤ 件同构（迁移/GC 逻辑同源）。
 INIT="$(cd ../../.. && pwd)/factory/usr/local/sbin/aik-user-store-init"
-if [ -f "$INIT" ] && [ -n "${uid1:-}" ]; then
-    ID2=$(mktemp -d /tmp/p2b-init-data.XXXXXX)
-    IR2=$(mktemp -d /tmp/p2b-init-run.XXXXXX)
-    mkdir -p "$ID2/leases" "$IR2/confirm.d/$uid1/pending"
-    printf '{"lease_id":"L-RT","principal":"root"}\n' \
-        > "$ID2/leases/L-RT.json"
-    printf '{"lease_id":"L-MV","principal":"%s"}\n' "$U1" \
-        > "$ID2/leases/L-MV.json"
-    printf '{"lease_id":"L-GH","principal":"tstp2b-ghost"}\n' \
-        > "$ID2/leases/L-GH.json"
-    printf '{"nonce":"gcexp","tool":"t","args_json":"{}","danger":"D1","created_at":1,"expires_at":1,"uid":%s}\n' "$uid1" \
-        > "$IR2/confirm.d/$uid1/pending/gcexp.json"
-    printf '{"nonce":"gckeep","tool":"t","args_json":"{}","danger":"D1","created_at":1,"expires_at":9999999999,"uid":%s}\n' "$uid1" \
-        > "$IR2/confirm.d/$uid1/pending/gckeep.json"
-    chown "$uid1:$gid1" "$IR2/confirm.d/$uid1/pending/gcexp.json" \
-        "$IR2/confirm.d/$uid1/pending/gckeep.json"
-    chmod 600 "$IR2/confirm.d/$uid1/pending/gcexp.json" \
-        "$IR2/confirm.d/$uid1/pending/gckeep.json"
-    AIK_STORE_DATA_ROOT="$ID2" AIK_STORE_RUN_ROOT="$IR2" \
-        sh "$INIT" >/dev/null 2>&1
-    rc14=$?
-    ck "14.1 init rc=0" "[ '$rc14' = 0 ]"
-    ck "14.2 principal=root 的租约留在全局" \
-       "[ -f '$ID2/leases/L-RT.json' ]"
-    ck "14.3 principal 可解析 → 移 leases.d/<uid>（0640 root:<gid>）" \
-       "[ -f '$ID2/leases.d/$uid1/L-MV.json' ] && [ \"\$(stat -c %a '$ID2/leases.d/$uid1/L-MV.json' 2>/dev/null)\" = 640 ] && [ \"\$(stat -c %u '$ID2/leases.d/$uid1/L-MV.json' 2>/dev/null)\" = 0 ] && [ \"\$(stat -c %g '$ID2/leases.d/$uid1/L-MV.json' 2>/dev/null)\" = $gid1 ]"
-    ck "14.4 孤儿（无此号）→ leases.d/unassigned（0700 root）" \
-       "[ -f '$ID2/leases.d/unassigned/L-GH.json' ] && [ \"\$(stat -c %a '$ID2/leases.d/unassigned' 2>/dev/null)\" = 700 ]"
-    ck "14.5 幂等标记 .migrated 落盘（0600）" \
-       "[ -f '$ID2/leases.d/.migrated' ] && [ \"\$(stat -c %a '$ID2/leases.d/.migrated' 2>/dev/null)\" = 600 ]"
-    ck "14.6 过期 pending 物理删除 / 未过期保留" \
-       "[ ! -e '$IR2/confirm.d/$uid1/pending/gcexp.json' ] && [ -f '$IR2/confirm.d/$uid1/pending/gckeep.json' ]"
-    AIK_STORE_DATA_ROOT="$ID2" AIK_STORE_RUN_ROOT="$IR2" \
-        sh "$INIT" >/dev/null 2>&1
-    rc14=$?
-    ck "14.7 重跑幂等（rc=0；全局仅剩 root 一件）" \
-       "[ '$rc14' = 0 ] && [ \"\$(ls '$ID2/leases' | wc -l)\" = 1 ]"
-    rm -rf "$ID2" "$IR2"
+if [ -f "$INIT" ]; then
+    # 合并审阅修正（root 亲跑咬出两处夹具缺陷）：
+    #  ① 本节自带一个专用号——U1 走到此处已被前面的往返用例删掉，租约里的
+    #     principal 解析不到，init 只能按孤儿归档，迁移断言必败；
+    #  ② 桩目录按生产形状建（<uid> 与子目录 0700 uid:gid）——init 对已存在
+    #     目录只核对不定权（必修 1 口径），root 属主的桩目录会被判形状不符
+    #     而跳过，过期清理不跑。
+    U14="tstp2e$(printf '%s' $$)"
+    if useradd -m -s /bin/bash "$U14" 2>/dev/null && id -u "$U14" >/dev/null 2>&1; then
+        uid14=$(id -u "$U14")
+        gid14=$(id -g "$U14")
+        ID2=$(mktemp -d /tmp/p2b-init-data.XXXXXX)
+        IR2=$(mktemp -d /tmp/p2b-init-run.XXXXXX)
+        mkdir -p "$ID2/leases" "$IR2/confirm.d/$uid14/pending"
+        chown "$uid14:$gid14" "$IR2/confirm.d/$uid14" \
+            "$IR2/confirm.d/$uid14/pending"
+        chmod 700 "$IR2/confirm.d/$uid14" "$IR2/confirm.d/$uid14/pending"
+        printf '{"lease_id":"L-RT","principal":"root"}\n' \
+            > "$ID2/leases/L-RT.json"
+        printf '{"lease_id":"L-MV","principal":"%s"}\n' "$U14" \
+            > "$ID2/leases/L-MV.json"
+        printf '{"lease_id":"L-GH","principal":"tstp2b-ghost"}\n' \
+            > "$ID2/leases/L-GH.json"
+        printf '{"nonce":"gcexp","tool":"t","args_json":"{}","danger":"D1","created_at":1,"expires_at":1,"uid":%s}\n' "$uid14" \
+            > "$IR2/confirm.d/$uid14/pending/gcexp.json"
+        printf '{"nonce":"gckeep","tool":"t","args_json":"{}","danger":"D1","created_at":1,"expires_at":9999999999,"uid":%s}\n' "$uid14" \
+            > "$IR2/confirm.d/$uid14/pending/gckeep.json"
+        chown "$uid14:$gid14" "$IR2/confirm.d/$uid14/pending/gcexp.json" \
+            "$IR2/confirm.d/$uid14/pending/gckeep.json"
+        chmod 600 "$IR2/confirm.d/$uid14/pending/gcexp.json" \
+            "$IR2/confirm.d/$uid14/pending/gckeep.json"
+        AIK_STORE_DATA_ROOT="$ID2" AIK_STORE_RUN_ROOT="$IR2" \
+            sh "$INIT" >/dev/null 2>&1
+        rc14=$?
+        ck "14.1 init rc=0" "[ '$rc14' = 0 ]"
+        ck "14.2 principal=root 的租约留在全局" \
+           "[ -f '$ID2/leases/L-RT.json' ]"
+        ck "14.3 principal 可解析 → 移 leases.d/<uid>（0640 root:<gid>）" \
+           "[ -f '$ID2/leases.d/$uid14/L-MV.json' ] && [ \"\$(stat -c %a '$ID2/leases.d/$uid14/L-MV.json' 2>/dev/null)\" = 640 ] && [ \"\$(stat -c %u '$ID2/leases.d/$uid14/L-MV.json' 2>/dev/null)\" = 0 ] && [ \"\$(stat -c %g '$ID2/leases.d/$uid14/L-MV.json' 2>/dev/null)\" = $gid14 ]"
+        ck "14.4 孤儿（无此号）→ leases.d/unassigned（0700 root）" \
+           "[ -f '$ID2/leases.d/unassigned/L-GH.json' ] && [ \"\$(stat -c %a '$ID2/leases.d/unassigned' 2>/dev/null)\" = 700 ]"
+        ck "14.5 幂等标记 .migrated 落盘（0600）" \
+           "[ -f '$ID2/leases.d/.migrated' ] && [ \"\$(stat -c %a '$ID2/leases.d/.migrated' 2>/dev/null)\" = 600 ]"
+        ck "14.6 过期 pending 物理删除 / 未过期保留" \
+           "[ ! -e '$IR2/confirm.d/$uid14/pending/gcexp.json' ] && [ -f '$IR2/confirm.d/$uid14/pending/gckeep.json' ]"
+        AIK_STORE_DATA_ROOT="$ID2" AIK_STORE_RUN_ROOT="$IR2" \
+            sh "$INIT" >/dev/null 2>&1
+        rc14=$?
+        ck "14.7 重跑幂等（rc=0；全局仅剩 root 一件）" \
+           "[ '$rc14' = 0 ] && [ \"\$(ls '$ID2/leases' | wc -l)\" = 1 ]"
+        rm -rf "$ID2" "$IR2"
+        userdel -r "$U14" 2>/dev/null
+        [ -d "/home/$U14" ] && rm -rf "/home/$U14"
+    else
+        echo "  SKIP 14（专用号 $U14 建不出来）"
+    fi
 else
     echo "  SKIP 14（factory/usr/local/sbin/aik-user-store-init 不在）"
 fi

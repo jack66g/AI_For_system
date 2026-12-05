@@ -167,6 +167,20 @@ if [ "$AIK_CONSOLE_TEST" = 1 ] && [ -n "${AIK_CONSOLE_OCC:-}" ]; then
   OCC_BIN=$AIK_CONSOLE_OCC
 fi
 
+# v15（CON-01）：输入到达留痕在控制台链上常开。登录门与会话的 occ 每次
+# stdin read 成功后把累计字节数/事件环丢弃数落 ~/.aikernel/console-input.last
+# （只记计数，不记键内容；occ 侧缺省关闭，只有本链显式打开）。经进程环境
+# 传给两阶段的 occ，不出现在 exec 命令行上（DRY 面与既有契约断言不变）；
+# 其它子进程继承无害——只有 occ 的登录门与视图读路径消费它。
+# 取值只认 0/1（预置 0=关；其余一律 1=缺省位置），不让任意路径经这里
+# 传给 occ。外部读法见 docs/architecture/console/console-stability.md。
+if [ "${AIK_CONSOLE_INPUT_TRACE:-}" = 0 ]; then
+  AIK_CONSOLE_INPUT_TRACE=0			# 预置 0=关（运维开关）
+else
+  AIK_CONSOLE_INPUT_TRACE=1
+fi
+export AIK_CONSOLE_INPUT_TRACE
+
 # 席位（v13）：tty1–3=VGA（fbterm 链）；ttyS*/其它=serial。席位状态文件
 # 与阶段 G marker 都按席位分——VGA 与串口互不覆盖（CON-11 双控制台面）。
 case "$TTY" in
@@ -195,12 +209,23 @@ write_root_file() { # <path> <value>
 
 # v13：用户名净化（与 tui_gate 的 GATE_USER_MAX=32/白名单同口径）。非法/
 # 空 → 空（调用方按 admin 处理=现行为）。
+seat_user_sanitize() {
+  case "$1" in
+    ""|*[!A-Za-z0-9._-]*) return 0 ;;
+  esac
+  [ "${#1}" -le 31 ] || return 0
+  printf '%s' "$1"
+}
 
 # v14（CON-02(h) 必修 1 口径）：预建单条目——已存在的条目只做 lstat 核对
 # （真实目录/属主/权限），绝不按路径 chown/chmod（用户可控层的符号链接
 # 会让 root 把任意目录送出去）；只有 root 刚新建的条目才定权，且 chown
 # 用 -h（不解引用）、mode 在 mkdir 时一次给足。形状不符 → 跳过并记日志
 # （occ 侧对坏形状本来就会 fail-closed，不阻塞登录）。
+# 权限比对：stat %a 不带前导零（0750 → 750），入参带前导零——去掉入参的
+# 前导零再比（合并审阅咬出：曾按字符串比，已存在且形状正确的目录全被
+# 误报「形状不符」，登录 GC 与子目录补建从此不跑；非 root 可测，见
+# user/services/aikctl/tests/test_store_ensure_dir.sh）。
 ensure_dir() { # <path> <mode> <uid> <gid>
   if [ -L "$1" ]; then
     echo "$(date +%s) v14: $1 是符号链接，跳过预建" >> "$GATE_LOGF"
@@ -209,7 +234,7 @@ ensure_dir() { # <path> <mode> <uid> <gid>
   if [ -d "$1" ]; then
     if [ "$(stat -c %u "$1" 2>/dev/null)" = "$3" ] && \
        [ "$(stat -c %g "$1" 2>/dev/null)" = "$4" ] && \
-       [ "$(stat -c %a "$1" 2>/dev/null)" = "$2" ]; then
+       [ "$(stat -c %a "$1" 2>/dev/null)" = "${2#0}" ]; then
       return 0
     fi
     echo "$(date +%s) v14: $1 形状不符（uid=$(stat -c %u "$1" 2>/dev/null) mode=$(stat -c %a "$1" 2>/dev/null)），跳过" \
@@ -219,13 +244,6 @@ ensure_dir() { # <path> <mode> <uid> <gid>
   mkdir -m "$2" "$1" 2>/dev/null || return 1
   chown -h "$3:$4" "$1" 2>/dev/null || return 1
   return 0
-}
-seat_user_sanitize() {
-  case "$1" in
-    ""|*[!A-Za-z0-9._-]*) return 0 ;;
-  esac
-  [ "${#1}" -le 31 ] || return 0
-  printf '%s' "$1"
 }
 
 # v13：per-seat .last 当前值（净化后；缺/坏=空）
@@ -470,17 +488,28 @@ setpriv_session() {
         [ -L "$_gc_sd" ] && continue
         [ -d "$_gc_sd" ] || continue
         [ "$(stat -c %u "$_gc_sd" 2>/dev/null)" = "$t_uid" ] || continue
+        # $sub 归该用户所有：上面的核对与下面的删除之间仍可能被换成符号
+        # 链接。<uid> 这一层及其祖先归 root（用户换不了目录项），以它的
+        # 真实路径为准，每个待删文件按解析后的真实路径兜底——只删直接
+        # 落在 <uid>/$sub/ 里的。残余竞态窗是 readlink 到 rm 之间（微秒
+        # 级），已登记。
+        _gc_ud=$(readlink -f -- "/run/aikernel/confirm.d/$t_uid" 2>/dev/null)
+        [ -n "$_gc_ud" ] || continue
         _gc_now=$(date +%s)
         for f in "$_gc_sd"/*.json; do
           [ -f "$f" ] || continue
           [ -L "$f" ] && continue
+          case "$(readlink -f -- "$f" 2>/dev/null)" in
+            "$_gc_ud/$sub/"*.json) ;;
+            *) continue ;;
+          esac
           _gc_exp=$(sed -n 's/^.*"expires_at": *\([0-9]*\).*/\1/p' "$f" \
             2>/dev/null)
           case "${_gc_exp:-}" in ''|*[!0-9]*) continue ;; esac
           [ "$_gc_exp" -le "$_gc_now" ] && rm -f "$f" 2>/dev/null
         done
       done
-      unset _gc_now _gc_exp _gc_sd
+      unset _gc_now _gc_exp _gc_sd _gc_ud
     fi
   fi
   LOGF="$LOGDIR/$t_user.log"
@@ -637,6 +666,25 @@ phase_gate() {
   [ "$gok" = 0 ]
 }
 
+# CON-01：本轮会话 occ 自退的触发面。fb 链取带外 marker（occ 退 72 时写
+# "72:<kind>"）；串口链 rc 直达、marker 不落——取本轮会话 stderr 新增段里
+# 最后一条看门狗明细行（occ-tui: output-watchdog kind=…，不随语档变）。
+# rc=72 而两处都没有=写出错面（io）；rc=137 且取不到记 ?。
+# 调用前须先置 _err0=本轮 exec 前的 ERRF 长度（防把旧会话的日志行算进来）。
+wd_kind_of() { # <rc> <marker值>
+  case "$2" in
+    72:*) printf '%s' "${2#72:}"; return 0 ;;
+  esac
+  _wkk=$(tail -c +"$((${_err0:-0}+1))" "$ERRF" 2>/dev/null | \
+    grep -a -o 'output-watchdog kind=[a-z-]*' | tail -n 1)
+  if [ -n "$_wkk" ]; then
+    printf '%s' "${_wkk##*=}"
+    return 0
+  fi
+  [ "$1" = 72 ] && { printf 'io'; return 0; }
+  printf '?'
+}
+
 # v13：阶段 S 循环（70 直接重起阶段 S）。返回 2=console 退出 0；1=回阶段 G。
 session_loop() {
   while :; do
@@ -653,9 +701,12 @@ session_loop() {
     seat_last_sync
     log "session-start $TTY user=$t_user uid=${t_uid:-0} seat=$SEAT"
     seat_desktop_start
+    _err0=$(stat -c %s "$ERRF" 2>/dev/null)
+    [ -n "$_err0" ] || _err0=0
     exec_session
     rc=$?
     n=$((n+1))
+    wdk=$(wd_kind_of "$rc" "")
     if [ "$SEAT_FB" = 1 ]; then
       log "occ-exit rc=$rc n=$n tty=fb user=$t_user fb=${FBTERM_BIN:+y}"
       # P-47：fbterm 吞退出码——occ 出带外 marker（读后即焚）
@@ -671,11 +722,15 @@ session_loop() {
         rm -f "$mev_path"
         [ "$mev" = "71" ] && { log "occ-logout-marker 71 tty=fb user=$t_user"; return 2; }
         log "occ-exit-marker $mev tty=fb user=$t_user"
+        # CON-01：marker 带触发面时以它为准（"72:no-progress" 等）
+        case "$mev" in 72:*) wdk=$(wd_kind_of "$rc" "$mev") ;; esac
       fi
       # P-41/P-44：72=occ 输出看门狗自退——留痕，回阶段 G（重新认证）
-      [ "$rc" -eq 72 ] && log "occ-wd rc=72 tty=fb"
+      # CON-01：带触发面 kind=（no-progress 终端楔死 / slow-progress 涓流
+      # 对端 / io 写出错）——此前只有一个光秃秃的 rc，分不清是哪一段
+      [ "$rc" -eq 72 ] && log "occ-wd rc=72 kind=$wdk tty=fb"
       # P-41/P-44d/v7e：137=SIGKILL（fbterm 被楔死收口击毙）
-      [ "$rc" -eq 137 ] && log "occ-wd rc=137 tty=fb"
+      [ "$rc" -eq 137 ] && log "occ-wd rc=137 kind=$wdk tty=fb"
       # P-41 观测线：139=SIGSEGV fbterm 崩溃计数
       [ "$rc" -eq 139 ] && log "fbterm-crash rc=139 tty=fb"
       [ "$rc" -eq 71 ] && { log "occ-logout tty=fb user=$t_user"; return 2; }
@@ -684,7 +739,10 @@ session_loop() {
       return 1
     fi
     log "occ-exit rc=$rc n=$n tty=serial user=$t_user"
-    [ "$rc" -eq 72 ] && log "occ-wd rc=72 tty=serial"
+    [ "$rc" -eq 72 ] && log "occ-wd rc=72 kind=$wdk tty=serial"
+    # CON-01：串口链无 fbterm 转手，信号死码直达——与 fb 链的留痕对齐
+    [ "$rc" -eq 137 ] && log "occ-killed rc=137 tty=serial user=$t_user"
+    [ "$rc" -eq 139 ] && log "occ-crash rc=139 tty=serial user=$t_user"
     [ "$rc" -eq 71 ] && { log "occ-logout tty=serial user=$t_user"; return 2; }
     [ "$rc" -eq 70 ] && continue
     sleep 2

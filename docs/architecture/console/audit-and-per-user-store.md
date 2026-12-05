@@ -1,0 +1,49 @@
+# 审计账本与按用户存储
+
+CON-02(g)/(h)，2026-12-05 第五批。两件事：审计行多一份只有 root 能写的正式账本；普通用户的租约和确认请求按 uid 分目录，root 仍用原全局目录。
+
+## 审计账本
+
+`aik-auditd` 以 root 常驻，监听 `/run/aik-auditd.sock`（0666）。用户态的三族写入口（策略判定、netlink 工具、执行器）把审计行发给它。守护只信内核给的凭据（`SO_PASSCRED`），`uid=`、`user=`、`mode=` 三个身份字段由守护重算，报文里出现身份键整包拒收。
+
+| 项 | 事实 |
+|---|---|
+| 正式账本 | `/var/log/aikernel/audit.log`，文件 `0600`、目录 `0700`，均属 root |
+| 影子副本 | `~/.aikernel/audit.log`，属主 `0600`。`home` 与 `.aikernel` 逐级用目录 fd 加 `O_NOFOLLOW` 打开并核属主；影子写失败不影响账本 |
+| 守护不在时 | 回退到原来的本地写路径，行内容不变 |
+| 限速 | 每 uid 60 秒 600 行，超限丢弃，并在账本记一行 `auditd-rate-limit` |
+| 来源归因 | `src_pid`、`src_exe` 是尽力归因。`/proc/<pid>` 属主与凭据 uid 不符时，`src_exe` 记 `pid-unverified` |
+| 读面 | `aikctl audit tail --user <号>` 读账本里该用户的行；账本不在时回退读该号家目录的影子 |
+| 旧日志 | `aik-audit-migrate` 在守护启动前一次性把旧影子日志并入账本，重复执行无变化 |
+
+同 uid 的用户仍能改自己的影子副本。本件防的是「用户改写审计行的唯一副本」，影子副本不是信任锚，正式账本只有 root 能写。
+
+## 按用户存储
+
+| 位置 | 形状 | 谁写 |
+|---|---|---|
+| `/var/lib/aikernel/leases/` | 文件 `0600` root | root，不变 |
+| `/var/lib/aikernel/leases.d/<uid>/` | 目录 `0750 root:<主组>`，文件 `0640 root:<主组>` | root 签发，该用户只读 |
+| `/run/aikernel/confirm.d/<uid>/{pending,approved,consumed,denied}` | 目录 `0700 <uid>:<主组>` | 用户本人写自己的请求和自批；root 代批的产物是 `0640 root:<主组>` |
+
+- 中间层 `leases.d`、`confirm.d` 是 `0711 root:root`：可穿越，不可列目录。
+- 预建有三处：`aik-console` 登录时、`aik-user-store-init` 开机时、`aikctl user add` 建号时。前两处形状不符就跳过并记日志，不阻塞登录；`aikctl` 是事务面，形状不符则建号失败并回滚。
+- 已存在的目录只核对，不按路径 `chown` 或 `chmod`；只有 root 刚新建的条目才定权。`<uid>` 一层归用户控制，子目录里换成符号链接送不出任何权限。
+- root 代批走目录 fd：从 `confirm.d` 的父目录起逐级 `openat`，任何一级是符号链接就整体失败，待确认的请求保留。
+- 生产路径下用户无法自签租约：租约面是 `0750`，组没有写位。
+
+## 升级、迁移与回滚
+
+| 场景 | 行为 |
+|---|---|
+| 升级，root 已有租约 | 留在全局 `leases/`，root 流程不变 |
+| 升级，全局里有普通用户的租约 | `aik-user-store-init` 移到 `leases.d/<uid>/`，改成 `0640 root:<主组>`；对不上号的移到 `leases.d/unassigned/` |
+| 升级时还在等待确认的请求 | `/run` 重启即清，请求方收到拒绝后重发 |
+| 回滚到旧版 occ 或 aik-console | root 的租约照常；普通用户的租约旧版读不到，加载时报「不存在」，按失败处理。需要时由 root 手工移回：`mv /var/lib/aikernel/leases.d/<uid>/*.json /var/lib/aikernel/leases/`，再 `chown root:root`、`chmod 0600`。不做自动反向迁移，避免两份漂移 |
+| 旧版 aik-console 配新版 occ | 不受影响，租约与确认都在 occ 进程内，console 只多做目录预建 |
+| 回滚审计账本 | 停掉 `aik-auditd.socket`，三族写入口自动回退本地写。账本文件保留 |
+
+## 待定
+
+- `AIKERNEL_LEASE_DIR`、`AIKERNEL_CONFIRM_DIR` 两个环境覆盖对非 root 仍生效，是基线既有的测试口。设置后用户可以自签租约，范围限于能起 shell 的用户；控制台会话的环境由 `aik-console` 给定。是否只对测试构建开放，待用户决定。
+- 主组守卫只查 passwd 里的主组。经补充组持有同一 gid 的用户仍能读 `0640` 的租约文件。

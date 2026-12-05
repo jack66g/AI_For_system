@@ -191,9 +191,10 @@ test_lease_gate: test_lease_gate.c test_sandbox_stubs.c $(SB_EXEC_SRCS) \
 		../../../user/ai-runtime/policy/ai_user_policy.c $(AUDIT_LINE_SRC) -lpthread
 
 # CON-02(h)：确认存储按 uid 隔离（目录级隔离/自批/代批/GC，真 policy 无 executor）
-test_confirm_store: test_confirm_store.c $(LEASE_SRCS)
+# CON-02(g)/(h) 合并：ai_user_policy.c 现链审计发送件（线 G）——补链 AUDIT_LINE_SRC
+test_confirm_store: test_confirm_store.c $(LEASE_SRCS) $(AUDIT_LINE_SRC)
 	$(CC) $(CFLAGS) -I../../../user/ai-runtime -I../runtime -o $@ test_confirm_store.c \
-		$(LEASE_SRCS) -lpthread
+		$(LEASE_SRCS) $(AUDIT_LINE_SRC) -lpthread
 
 # W76：desktop 通道（真 executor/registry/lease/local_http + 本机 mock HTTP）
 # 覆盖 20 件工具注册、D0/D1/D2/D3、NONE 确认、-y/显式租约放行、错误结构化
