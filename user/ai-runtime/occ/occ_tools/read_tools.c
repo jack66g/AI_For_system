@@ -5976,7 +5976,7 @@ static const occ_tool_def READ_DEFS[] = {
 	  "只读连接跟踪：/proc/net/nf_conntrack 解析（proto/src/dst 过滤；不输出 payload）。R。",
 	  SCHEMA_CONNTRACK_LIST },
 	{ OCC_T_FILE_HASH,
-	  "文件 SHA-256（流式；O_NOFOLLOW；拒绝 ~/.occ、/proc、/sys、/dev、shadow、私钥；max_bytes 上限）。R。",
+	  "文件 SHA-256（流式；O_NOFOLLOW；拒绝 ~/.occ、/proc、/sys、/dev、系统口令、私钥、SSH 授权、AI 凭据配置；max_bytes 上限）。R。",
 	  SCHEMA_FILE_HASH },
 	{ OCC_T_POLICY_STATUS,
 	  "只读策略状态：aikctl policy get --json（删除 unparsed[].raw，只留 line+sha256）。R。",

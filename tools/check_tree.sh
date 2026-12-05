@@ -45,7 +45,6 @@ RUN_REPORTS=(
 #   字面量本身）。只许精确到文件，不许按目录或通配放行。
 SECRET_ALLOW=(
     "tests/ai-runtime/suite/test_trace.c|sk|c4a3ff51a72f4cf5d50dc20f67558690a23b9ea7cf586cbb30bb43801b47427b|redaction unit test's fake key literal (source says 'my fake key'); only this exact literal"
-    "tests/ai-runtime/suite/tls_test_certs.h|privkey||self-signed TLS test certificate chain fixture, regenerable via tests/tls_certs_regen.sh, not a production credential"
     "third_party/mbedtls/library/pk_internal.h|privkey||upstream source: macro definitions of the PEM BEGIN marker strings, not keys"
 )
 # 允许存在的嵌套 .gitignore（mbedtls 七件为上游原样；smehttp 一件待并回仓根）。
@@ -92,7 +91,7 @@ MUST_TRACK=(       # 源码、夹具、白名单二进制、冻结基线：不�
     user/ai-runtime/executor/tool_catalog.txt user/ai-runtime/executor/tools.json factory/etc/aikernel/tools.json
     factory/etc/sysctl.d/50-aik-console-quiet.conf factory/etc/apt/apt.conf.d/51-aik-upgrade-policy
     factory/etc/ld.so.conf.d/aik-ime.conf factory/etc/aikernel/models.d/cloud.toml
-    tests/ai-runtime/suite/tls_test_certs.h docs/architecture/engineering/tree-charter.md tools/check_tree_debt_baseline.txt
+    docs/architecture/engineering/tree-charter.md tools/check_tree_debt_baseline.txt
 )
 
 # 硬编码环境地址的正则。家目录路径拆开写，本脚本自身才不会成为债务。

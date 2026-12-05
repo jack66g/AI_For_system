@@ -161,7 +161,7 @@
 
 本棒新发现、待主会话编号：
 
-- **5.11** `tests/ai-runtime/suite/tls_test_certs.h` 是入库的私钥夹具（自签名测试证书链，可由 `tests/tls_certs_regen.sh` 再生）。门禁按文件豁免；建议改为测试期生成。
+- **5.11** ~~`tests/ai-runtime/suite/tls_test_certs.h` 是入库的私钥夹具~~ **已收口（2026-12-05，`2a0fec5`）**：头文件出库，`test_tls_srv` 编译前由 `tls_certs_regen.sh` 生成到 `.tls-certs/`（gitignore），`check_tree.sh` 的 SECRET_ALLOW 与 MUST_TRACK 死项同步删除。
 - **5.12** 出厂镜像的 `/usr/local/bin/aikctl` 是 Python 脚本，依赖镜像内的 `/usr/bin/python3.10`——该二进制不属于任何 dpkg 包（孤儿件）。与「出厂运行时全 C」口径不符。
 - **5.13** `user/sme/service/.gitignore`（仅 `/aikd` 一条）待并回仓根；并入后从 `check_tree.sh` 的 `NESTED_GITIGNORE_OK` 删除。
 
