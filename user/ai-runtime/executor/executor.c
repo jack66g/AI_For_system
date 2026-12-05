@@ -56,6 +56,8 @@
 #include <time.h>
 #include <dirent.h>
 #include <limits.h>
+#include <pwd.h>
+#include <sys/file.h>
 #include <sys/wait.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -63,6 +65,7 @@
 #include "ai_types.h"
 #include "ai_json_util.h"
 #include "ai_lang.h"
+#include "audit/audit_line.h"	/* CON-02(g)：组行+守护发送（共享件） */
 #include "ai_trace.h"
 #include "netlink/ai_netlink_client.h"
 #include "netlink/ai_streams.h"
@@ -308,8 +311,12 @@ static ssize_t read_small_file(const char *path, char *buf, size_t cap)
 }
 
 /*
- * 写审计：~/.aikernel/audit.log 追加一行（old/new 便于回滚）。
- * 与 policy 层 audit.log 同文件、同目录；失败不阻断主操作（stderr 提示）。
+ * 写审计（CON-02(g) 线 G 同改）：先投递 aik-auditd 正式账本；不可达或
+ * 发送失败时回退本地写 ~/.aikernel/audit.log（目录/0600/flock 追加，
+ * 与 policy 族同口径）。行组样走共享 aik_audit_line_build 并补上
+ * uid=/user= 字段（规格 §3(g) 写入口族 3）；mode= 本通道标 "sysctl"
+ * （与 netlink 族 mode=netlink 同口径——执行器不链策略库，正式行的
+ * 档位由守护按 SO_PEERCRED 凭据重算）。失败不阻断主操作（stderr 提示）。
  */
 static void sysctl_audit_record(const char *path, const char *old,
 				const char *newv)
@@ -317,10 +324,62 @@ static void sysctl_audit_record(const char *path, const char *old,
 	const char *home = getenv("HOME");
 	char dir[PATH_MAX];
 	char log[PATH_MAX + 32];
-	FILE *fp;
+	char tstamp[40];
+	char user[64];
+	char args_1l[256];
+	char line[1600];
+	struct passwd pwd;
+	struct passwd *res = NULL;
+	char pwbuf[1024];
+	uid_t uid = getuid();
 	time_t t;
 	struct tm tmv;
+	int fd;
+	int n;
 
+	/* 身份：uid=本进程；user=passwd 名（查无则 uid:%u，netlink 族同口径） */
+	if (getpwuid_r(uid, &pwd, pwbuf, sizeof(pwbuf), &res) == 0 &&
+	    res && res->pw_name)
+		snprintf(user, sizeof(user), "%s", res->pw_name);
+	else
+		snprintf(user, sizeof(user), "uid:%u", (unsigned)uid);
+
+	t = time(NULL);
+	localtime_r(&t, &tmv);
+	strftime(tstamp, sizeof(tstamp), "%Y-%m-%dT%H:%M:%S%z", &tmv);
+	{
+		char old_1l[64];
+		char new_1l[64];
+
+		aik_audit_sanitize(old_1l, sizeof(old_1l), old ? old : "");
+		aik_audit_sanitize(new_1l, sizeof(new_1l), newv ? newv : "");
+		snprintf(args_1l, sizeof(args_1l),
+			 "path=%s old=\"%s\" new=\"%s\"",
+			 path ? path : "-", old_1l, new_1l);
+	}
+	{
+		struct aik_audit_fields f;
+
+		memset(&f, 0, sizeof(f));
+		f.ts = tstamp;
+		f.uid = (unsigned)uid;
+		f.user = user;
+		f.mode = "sysctl";
+		f.tool = "sysctl_write";
+		f.args = args_1l;
+		f.result = "OK";
+		f.lease = "-";
+		f.danger = "-";
+		f.confirm = "none";
+		f.src_pid = -1;		/* 回退行无 src_* 尾段（today 格式面） */
+		f.src_exe = NULL;
+		n = aik_audit_line_build(line, sizeof(line), &f);
+	}
+	if (aik_audit_try_send("sysctl_write", args_1l, "OK", "-", "-",
+			       "none") == 0)
+		return;		/* 守护在位：只落账本+影子，不写本地 */
+
+	/* 回退路径（=今天的方式本地写） */
 	if (!home || !home[0])
 		return;
 	snprintf(dir, sizeof(dir), "%s/.aikernel", home);
@@ -330,20 +389,21 @@ static void sysctl_audit_record(const char *path, const char *old,
 		return;
 	}
 	snprintf(log, sizeof(log), "%s/audit.log", dir);
-	fp = fopen(log, "a");
-	if (!fp) {
+	fd = open(log, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
+	if (fd < 0) {
 		fprintf(stderr, "sysctl audit: open %s: %s\n", log,
 			strerror(errno));
 		return;
 	}
-	t = time(NULL);
-	localtime_r(&t, &tmv);
-	fprintf(fp,
-		"%04d-%02d-%02d %02d:%02d:%02d sysctl_write path=%s old=\"%s\" new=\"%s\"\n",
-		tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday,
-		tmv.tm_hour, tmv.tm_min, tmv.tm_sec, path,
-		old ? old : "", newv ? newv : "");
-	fclose(fp);
+	if (flock(fd, LOCK_EX) != 0) {
+		/* 拿不到锁也继续写（O_APPEND 仍尽量原子） */
+	}
+	if (n > 0 && write(fd, line, (size_t)n) != (ssize_t)n) {
+		fprintf(stderr, "sysctl audit: write %s: %s\n", log,
+			strerror(errno));
+	}
+	flock(fd, LOCK_UN);
+	close(fd);
 }
 
 /* sysctl key → /proc/sys 路径（点号/斜杠两种写法；拒绝穿越与非法字符） */

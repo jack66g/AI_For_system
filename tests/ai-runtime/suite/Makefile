@@ -9,6 +9,10 @@ CFLAGS  := -Wall -Wextra -std=c11 -O2 -I../../../user/shared/include
 RUNTIME := ../../../user/ai-runtime/runtime/ai_json_util.c ../../../user/ai-runtime/runtime/ai_chat_proto.c \
 	   ../../../user/ai-runtime/cloud/toolname_map.c
 LOCAL   := ../../../user/ai-runtime/local/local_http.c
+# CON-02(g) 线 G：审计行共享件（user/shared/audit/）。凡链接 executor.c
+# 或 ai_user_policy.c 的目标一律补链本源（组行/报文/发送单点实现，
+# 客户端回退=今天本地写路径，断言不变）。
+AUDIT_LINE_SRC := ../../../user/shared/audit/audit_line.c
 MBEDTLS_DIR := ../../../third_party/mbedtls
 MBEDTLS_LIBS := $(MBEDTLS_DIR)/library/libmbedtls.a \
 	        $(MBEDTLS_DIR)/library/libmbedx509.a \
@@ -117,58 +121,58 @@ SB_EXEC_SRCS := ../../../user/ai-runtime/executor/executor.c ../../../user/ai-ru
 		 ../../../user/ai-runtime/cloud/toolname_map.c ../../../user/ai-runtime/trace/ai_trace.c ../../../user/ai-runtime/local/local_http.c
 test_sandbox_tools: test_sandbox_tools.c test_sandbox_stubs.c $(SB_EXEC_SRCS)
 	$(CC) $(CFLAGS) -I../../../user/ai-runtime -I../runtime -o $@ test_sandbox_tools.c \
-		test_sandbox_stubs.c $(SB_EXEC_SRCS) -lpthread
+		test_sandbox_stubs.c $(SB_EXEC_SRCS) $(AUDIT_LINE_SRC) -lpthread
 
 # W79：workspace 通道（纯函数校验 + 不存在/非法参数的诚实错误；
 # 真机持久性由 sudo ./test_workspace --live 走真 aik-sandbox 验证）
 test_workspace: test_workspace.c test_sandbox_stubs.c $(SB_EXEC_SRCS)
 	$(CC) $(CFLAGS) -I../../../user/ai-runtime -I../runtime -o $@ test_workspace.c \
-		test_sandbox_stubs.c $(SB_EXEC_SRCS) -lpthread
+		test_sandbox_stubs.c $(SB_EXEC_SRCS) $(AUDIT_LINE_SRC) -lpthread
 
 # W82B：V6 应用兼容（probe/generate/apply/verify）。默认非 root 只测纯函数/
 # 静态探测/注册表接线/诚实错误；真 workspace + /usr overlay + 行为契约由
 # sudo ./test_compat --live 验证（构造样本 A/B，含负向契约自检）。
 test_compat: test_compat.c test_sandbox_stubs.c $(SB_EXEC_SRCS)
 	$(CC) $(CFLAGS) -I../../../user/ai-runtime -I../runtime -o $@ test_compat.c \
-		test_sandbox_stubs.c $(SB_EXEC_SRCS) -lpthread
+		test_sandbox_stubs.c $(SB_EXEC_SRCS) $(AUDIT_LINE_SRC) -lpthread
 
 # W81d：工作区网络（net=veth）。默认非 root 只测纯函数/注册表/元数据往返/
 # 诚实错误；真网络拓扑由 sudo ./test_workspace_net --live 验证（netns +
 # veth + aikbr0 + 缺省拒出站 nft + 零残留 + 宿主 ruleset/路由逐字节一致）
 test_workspace_net: test_workspace_net.c test_sandbox_stubs.c $(SB_EXEC_SRCS)
 	$(CC) $(CFLAGS) -I../../../user/ai-runtime -I../runtime -o $@ test_workspace_net.c \
-		test_sandbox_stubs.c $(SB_EXEC_SRCS) -lpthread
+		test_sandbox_stubs.c $(SB_EXEC_SRCS) $(AUDIT_LINE_SRC) -lpthread
 
 # W82e（V1.8）：sandbox = workspace 的 tmpfs backend。区名映射 / 建区元数据 /
 # run 参数面翻译 / 单一销毁路径 / 持久盘保护 / 长区名历史兼容 / 统一采集。
 # 纯 mock（AIKERNEL_SANDBOX_BIN），无需 root。
 test_workspace_backend: test_workspace_backend.c test_sandbox_stubs.c $(SB_EXEC_SRCS)
 	$(CC) $(CFLAGS) -I../../../user/ai-runtime -I../runtime -o $@ test_workspace_backend.c \
-		test_sandbox_stubs.c $(SB_EXEC_SRCS) -lpthread
+		test_sandbox_stubs.c $(SB_EXEC_SRCS) $(AUDIT_LINE_SRC) -lpthread
 
 # W65 P2-01/P2-03/P2-04/P2-05: exec_run 参数契约 / stdin 别名 / 写回读 /
 # 能力探测（执行器与注册表真实现，policy/netlink/SME 桩）
 test_exec_contract: test_exec_contract.c test_sandbox_stubs.c $(SB_EXEC_SRCS)
 	$(CC) $(CFLAGS) -I../../../user/ai-runtime -I../runtime -o $@ test_exec_contract.c \
-		test_sandbox_stubs.c $(SB_EXEC_SRCS) -lpthread
+		test_sandbox_stubs.c $(SB_EXEC_SRCS) $(AUDIT_LINE_SRC) -lpthread
 
 # W48: sysctl/sysfs 通道路径与风险回归（含 /proc/net realpath 修复）
 test_sysctl_tools: test_sysctl_tools.c test_sandbox_stubs.c $(SB_EXEC_SRCS) \
 		../../../user/ai-runtime/policy/ai_user_policy.c
 	$(CC) $(CFLAGS) -DW42_REAL_POLICY -I../../../user/ai-runtime -I../runtime -o $@ \
 		test_sysctl_tools.c test_sandbox_stubs.c $(SB_EXEC_SRCS) \
-		../../../user/ai-runtime/policy/ai_user_policy.c -lpthread
+		../../../user/ai-runtime/policy/ai_user_policy.c $(AUDIT_LINE_SRC) -lpthread
 
 # W65 P2-03: 参数错误自动纠正重试一次（cmd_ask 真循环 + mock 模型/执行器）
 # W69 round 2: 全 97 命令风险矩阵（R 危险选项/子命令表驱动）
 test_exec_risk_matrix: test_exec_risk_matrix.c test_sandbox_stubs.c $(SB_EXEC_SRCS)
 	$(CC) $(CFLAGS) -I../../../user/ai-runtime -I../runtime -o $@ test_exec_risk_matrix.c \
-		test_sandbox_stubs.c $(SB_EXEC_SRCS) -lpthread
+		test_sandbox_stubs.c $(SB_EXEC_SRCS) $(AUDIT_LINE_SRC) -lpthread
 
 # W72: 沙箱受限表编程冒烟（python3/gcc/cc/which；AIKERNEL_SANDBOX 下）
 test_sandbox_programming: test_sandbox_programming.c test_sandbox_stubs.c $(SB_EXEC_SRCS)
 	$(CC) $(CFLAGS) -I../../../user/ai-runtime -I../runtime -o $@ test_sandbox_programming.c \
-		test_sandbox_stubs.c $(SB_EXEC_SRCS) -lpthread
+		test_sandbox_stubs.c $(SB_EXEC_SRCS) $(AUDIT_LINE_SRC) -lpthread
 
 # W74：租约解析/IO 安全/scope/D0-D4/纯决策（真 policy + 真 trace）
 LEASE_SRCS := ../../../user/ai-runtime/policy/ai_lease.c ../../../user/ai-runtime/policy/ai_user_policy.c \
@@ -176,14 +180,14 @@ LEASE_SRCS := ../../../user/ai-runtime/policy/ai_lease.c ../../../user/ai-runtim
 	      ../../../user/ai-runtime/trace/ai_trace.c
 test_lease: test_lease.c $(LEASE_SRCS)
 	$(CC) $(CFLAGS) -I../../../user/ai-runtime -I../runtime -o $@ test_lease.c \
-		$(LEASE_SRCS) -lpthread
+		$(LEASE_SRCS) $(AUDIT_LINE_SRC) -lpthread
 
 # W74：executor 闸门集成 / -y 短租约 / 显式租约 / 非 TTY pending→approved
 test_lease_gate: test_lease_gate.c test_sandbox_stubs.c $(SB_EXEC_SRCS) \
 		../../../user/ai-runtime/policy/ai_user_policy.c
 	$(CC) $(CFLAGS) -DW42_REAL_POLICY -I../../../user/ai-runtime -I../runtime -o $@ \
 		test_lease_gate.c test_sandbox_stubs.c $(SB_EXEC_SRCS) \
-		../../../user/ai-runtime/policy/ai_user_policy.c -lpthread
+		../../../user/ai-runtime/policy/ai_user_policy.c $(AUDIT_LINE_SRC) -lpthread
 
 # W76：desktop 通道（真 executor/registry/lease/local_http + 本机 mock HTTP）
 # 覆盖 20 件工具注册、D0/D1/D2/D3、NONE 确认、-y/显式租约放行、错误结构化
@@ -191,7 +195,7 @@ test_desktop_tools: test_desktop_tools.c test_sandbox_stubs.c $(SB_EXEC_SRCS) \
 		../../../user/ai-runtime/policy/ai_user_policy.c
 	$(CC) $(CFLAGS) -DW42_REAL_POLICY -I../../../user/ai-runtime -I../runtime -o $@ \
 		test_desktop_tools.c test_sandbox_stubs.c $(SB_EXEC_SRCS) \
-		../../../user/ai-runtime/policy/ai_user_policy.c -lpthread
+		../../../user/ai-runtime/policy/ai_user_policy.c $(AUDIT_LINE_SRC) -lpthread
 
 # W77：模型路由（真 config_manager/local_http/trace；ai_runtime_set_model
 # 由测试 stub，避免拉入通信层）
@@ -214,7 +218,7 @@ test_w77_offline: test_w77_offline.c ../../../user/ai-runtime/local/offline_inte
 # W77：离线/本地路由不绕过 W74 租约（真 policy）
 test_w77_offline_gate: test_w77_offline_gate.c $(LEASE_SRCS)
 	$(CC) $(CFLAGS) -I../../../user/ai-runtime -I../runtime -o $@ test_w77_offline_gate.c \
-		$(LEASE_SRCS) -lpthread
+		$(LEASE_SRCS) $(AUDIT_LINE_SRC) -lpthread
 
 test_ask_repair: test_ask_repair.c test_ask_stubs.c test_ask_stubs.h $(ASK_CORE)
 	$(CC) $(CFLAGS) -I../../../user/ai-runtime -I../runtime -I../../../user/ai-runtime/shell/commands -o $@ \
@@ -230,7 +234,7 @@ test_paste_merge: test_paste_merge.c ../../../user/ai-runtime/shell/repl_paste.c
 DEMO_SRCS := $(SB_EXEC_SRCS) ../../../user/ai-runtime/policy/ai_user_policy.c
 demo_sandbox_chain: demo_sandbox_chain.c test_sandbox_stubs.c $(DEMO_SRCS)
 	$(CC) $(CFLAGS) -DW42_REAL_POLICY -I../../../user/ai-runtime -I../runtime -o $@ \
-		demo_sandbox_chain.c test_sandbox_stubs.c $(DEMO_SRCS) -lpthread
+		demo_sandbox_chain.c test_sandbox_stubs.c $(DEMO_SRCS) $(AUDIT_LINE_SRC) -lpthread
 
 test_http_retry: test_http_retry.c $(LOCAL) ../../../user/ai-runtime/runtime/ai_types.c
 	$(CC) $(CFLAGS) -I../local -o $@ test_http_retry.c $(LOCAL) ../../../user/ai-runtime/runtime/ai_types.c
@@ -264,7 +268,7 @@ test_plan_mode: test_plan_mode.c test_sandbox_stubs.c $(SB_EXEC_SRCS) \
 		../../../user/ai-runtime/policy/ai_user_policy.c
 	$(CC) $(CFLAGS) -DW42_REAL_POLICY -I../../../user/ai-runtime -I../runtime -o $@ \
 		test_plan_mode.c test_sandbox_stubs.c $(SB_EXEC_SRCS) \
-		../../../user/ai-runtime/policy/ai_user_policy.c -lpthread
+		../../../user/ai-runtime/policy/ai_user_policy.c $(AUDIT_LINE_SRC) -lpthread
 
 # W43: SME 失忆降级（真 sme_client；无服务环境快速失败语义+原因码）
 SME_SRCS := ../../../user/sme/client/sme_client.c ../../../user/ai-runtime/local/local_http.c \
@@ -299,7 +303,7 @@ test_memory_degraded_all: test_memory_degraded_all.c test_memory_stubs.c \
 		$(MEM_ALL_SRCS)
 	$(CC) $(CFLAGS) -I../../../user/ai-runtime -I../runtime -I../local -o $@ \
 		test_memory_degraded_all.c test_memory_stubs.c \
-		$(MEM_ALL_SRCS) -lpthread
+		$(MEM_ALL_SRCS) $(AUDIT_LINE_SRC) -lpthread
 
 # W48B: 全轨迹日志（JSONL/脱敏/截断/轮转/并发/降级）
 test_trace: test_trace.c ../../../user/ai-runtime/trace/ai_trace.c $(RUNTIME)
@@ -312,7 +316,7 @@ CLARIFY_SRCS := ../../../user/ai-runtime/shell/commands/ask_clarify.c ../../../u
 		../../../user/ai-runtime/i18n/lang.c ../../../user/ai-runtime/runtime/ai_types.c $(RUNTIME)
 test_clarify: test_clarify.c $(CLARIFY_SRCS)
 	$(CC) $(CFLAGS) -I../../../user/ai-runtime -I../../../user/ai-runtime/shell/commands -o $@ test_clarify.c \
-		$(CLARIFY_SRCS) -lpthread
+		$(CLARIFY_SRCS) $(AUDIT_LINE_SRC) -lpthread
 
 # W77d：本地模型生命周期（真引擎+真 config+mock ollama HTTP）
 ML_SRCS := ../../../user/ai-runtime/shell/commands/model_lifecycle.c ../../../user/ai-runtime/config/config_manager.c \
@@ -402,7 +406,7 @@ test_net_chain: test_net_chain.c ../../../user/ai-runtime/executor/net_chain.c
 # 边界拒绝/纯函数/watchdog；真 netns 靶场由 sudo ./test_range --live 验证。
 test_range: test_range.c test_sandbox_stubs.c $(SB_EXEC_SRCS)
 	$(CC) $(CFLAGS) -I../../../user/ai-runtime -I../runtime -o $@ test_range.c \
-		test_sandbox_stubs.c $(SB_EXEC_SRCS) -lpthread
+		test_sandbox_stubs.c $(SB_EXEC_SRCS) $(AUDIT_LINE_SRC) -lpthread
 
 # W82 V4.4：控制面适配器（probe/call/task；真 tar 任务、失败步骤、取消）
 test_app_ctl: test_app_ctl.c ../../../user/ai-runtime/executor/app_ctl.c ../../../user/ai-runtime/executor/app_policy.c \
@@ -454,7 +458,7 @@ test_app_profile: test_app_profile.c ../../../user/ai-runtime/executor/app_profi
 # 范围校验/读回不一致/未知旋钮/未知 mode/ml 拒绝/快照 save-restore 往返）
 test_sched: test_sched.c test_sandbox_stubs.c $(SB_EXEC_SRCS)
 	$(CC) $(CFLAGS) -I../../../user/ai-runtime -I../runtime -o $@ test_sched.c \
-		test_sandbox_stubs.c $(SB_EXEC_SRCS) -lpthread
+		test_sandbox_stubs.c $(SB_EXEC_SRCS) $(AUDIT_LINE_SRC) -lpthread
 
 # W79：qemu 真内核 live（真 NETLINK_AI 客户端；不用 netlink 桩）。
 # 手动目标，不进 TESTS/run_all（需要 AIKernel 内核与 root）。
@@ -468,7 +472,7 @@ test_sched_live: test_sched.c test_sandbox_stubs.c $(SB_EXEC_SRCS) \
 # root live / nfqueue-e2e 为证据手动目标）
 test_bpf: test_bpf.c test_sandbox_stubs.c $(SB_EXEC_SRCS)
 	$(CC) $(CFLAGS) -I../../../user/ai-runtime -I../runtime -o $@ test_bpf.c \
-		test_sandbox_stubs.c $(SB_EXEC_SRCS) -lpthread
+		test_sandbox_stubs.c $(SB_EXEC_SRCS) $(AUDIT_LINE_SRC) -lpthread
 
 # K2b：ACT_BATCH 嵌套 NLA 编码单测（纯打包，L1 可跑）
 test_netlink_batch: test_netlink_batch.c ../../../user/ai-runtime/runtime/netlink/ai_netlink_client.c \

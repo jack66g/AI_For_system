@@ -50,12 +50,15 @@ packaging:
 
 # B5-3：netlink 人类写面（固定面/审计/非 tty/EACCES）+ 既有 batch 编码。
 # 新套件直接链 cmd_netlink.c 的 NL_CTRL_PARSE_ONLY 纯函数面，无需 AI 内核。
+# CON-02(g) 线 G：cmd_netlink.c 的审计写口改走共享 audit_line（组行/报文/
+# 发送），补链同源；socket 缺席=回退今天本地写路径，断言不变。
 ai-runtime:
 	$(MAKE) -C "$(AI_SUITE)" -j1 test_netlink_batch
 	$(CC) -Wall -Wextra -std=c11 -O2 -I"$(ROOT)/user/shared/include" \
 		-DNL_CTRL_PARSE_ONLY -o "$(AI_SUITE)/test_netlink_audit" \
 		"$(AI_SUITE)/test_netlink_audit.c" \
-		"$(ROOT)/user/ai-runtime/shell/commands/cmd_netlink.c"
+		"$(ROOT)/user/ai-runtime/shell/commands/cmd_netlink.c" \
+		"$(ROOT)/user/shared/audit/audit_line.c"
 	"$(AI_SUITE)/test_netlink_batch"
 	"$(AI_SUITE)/test_netlink_audit"
 
