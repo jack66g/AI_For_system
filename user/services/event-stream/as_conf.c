@@ -2,13 +2,17 @@
 /*
  * as_conf.c - 配置解析（KEY=VALUE，严格校验，坏值拒绝）
  */
-#define _POSIX_C_SOURCE 200809L
+#define _GNU_SOURCE
 
 #include <ctype.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/random.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include "as_conf.h"
 
@@ -87,6 +91,157 @@ void as_conf_defaults(struct as_conf *c)
 	snprintf(c->stats_file, sizeof(c->stats_file), "/run/aistreamd.stats");
 	snprintf(c->pid_file, sizeof(c->pid_file), "/run/aistreamd.pid");
 	snprintf(c->lock_file, sizeof(c->lock_file), "/run/aistreamd.lock");
+}
+
+#define SALT_NAME "sense-redact.salt"
+#define SALT_HEX_SIZE 64
+
+static int salt_error(char *err, size_t cap, const char *reason)
+{
+	if (err && cap)
+		snprintf(err, cap, "%s: %s", reason, strerror(errno));
+	return -1;
+}
+
+static int load_salt(int dir, char out[SALT_HEX_SIZE + 1])
+{
+	struct stat st;
+	char text[SALT_HEX_SIZE + 2];
+	int fd, saved, rc = -1;
+	ssize_t len;
+
+	fd = openat(dir, SALT_NAME, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+	if (fd < 0)
+		return -1;
+	if (fstat(fd, &st) != 0)
+		goto done;
+	if (!S_ISREG(st.st_mode) || st.st_nlink != 1 || st.st_uid != geteuid() ||
+	    st.st_gid != getegid() || (st.st_mode & 07777) != 0600 ||
+	    st.st_size != SALT_HEX_SIZE + 1) {
+		errno = EINVAL;
+		goto done;
+	}
+	do {
+		len = read(fd, text, sizeof(text));
+	} while (len < 0 && errno == EINTR);
+	if (len < 0)
+		goto done;
+	if (len != SALT_HEX_SIZE + 1 || text[SALT_HEX_SIZE] != '\n') {
+		errno = EINVAL;
+		goto done;
+	}
+	for (size_t i = 0; i < SALT_HEX_SIZE; i++) {
+		if ((text[i] < '0' || text[i] > '9') &&
+		    (text[i] < 'a' || text[i] > 'f')) {
+			errno = EINVAL;
+			goto done;
+		}
+	}
+	memcpy(out, text, SALT_HEX_SIZE);
+	out[SALT_HEX_SIZE] = '\0';
+	rc = 0;
+done:
+	saved = errno;
+	explicit_bzero(text, sizeof(text));
+	close(fd);
+	errno = saved;
+	return rc;
+}
+
+static void encode_hex(char *out, const unsigned char *bytes, size_t len)
+{
+	static const char digits[] = "0123456789abcdef";
+
+	for (size_t i = 0; i < len; i++) {
+		out[2 * i] = digits[bytes[i] >> 4];
+		out[2 * i + 1] = digits[bytes[i] & 15];
+	}
+}
+
+static int create_salt(int dir)
+{
+	/* Independent random bytes name the private temporary file. */
+	unsigned char random[40];
+	char tmp[] = ".sense-redact.tmp-0000000000000000";
+	char text[SALT_HEX_SIZE + 1];
+	int fd = -1, saved, rc = -1;
+	ssize_t len;
+
+	do {
+		len = getrandom(random, sizeof(random), 0);
+	} while (len < 0 && errno == EINTR);
+	if (len != (ssize_t)sizeof(random)) {
+		if (len >= 0)
+			errno = EIO;
+		goto done;
+	}
+	encode_hex(text, random, 32);
+	encode_hex(tmp + sizeof(".sense-redact.tmp-") - 1, random + 32, 8);
+	text[SALT_HEX_SIZE] = '\n';
+
+	fd = openat(dir, tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+		    0600);
+	if (fd < 0 || fchmod(fd, 0600) != 0)
+		goto done;
+	do {
+		len = write(fd, text, sizeof(text));
+	} while (len < 0 && errno == EINTR);
+	if (len != (ssize_t)sizeof(text)) {
+		if (len >= 0)
+			errno = EIO;
+		goto done;
+	}
+	if (fsync(fd) != 0)
+		goto done;
+	if (renameat2(dir, tmp, dir, SALT_NAME, RENAME_NOREPLACE) != 0 &&
+	    errno != EEXIST)
+		goto done;
+	if (fsync(dir) != 0)
+		goto done;
+	rc = 0;
+done:
+	saved = errno;
+	explicit_bzero(random, sizeof(random));
+	explicit_bzero(text, sizeof(text));
+	if (fd >= 0) {
+		close(fd);
+		(void)unlinkat(dir, tmp, 0);
+	}
+	errno = saved;
+	return rc;
+}
+
+int as_conf_prepare_salt(struct as_conf *c, const char *state_dir,
+			 char *err, size_t errcap)
+{
+	struct stat st;
+	int dir, rc;
+	const char *reason = "invalid persisted SENSE salt (expected owner-only 0600 hex file)";
+
+	/* Unmanaged invocations and explicit legacy values remain read-only. */
+	if (!state_dir || c->sense_redact_salt[0])
+		return 0;
+	dir = open(state_dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+	if (dir < 0)
+		return salt_error(err, errcap, "open SENSE salt state directory");
+	if (fstat(dir, &st) != 0 || st.st_uid != geteuid() ||
+	    st.st_gid != getegid() || (st.st_mode & 07777) != 0700) {
+		close(dir);
+		errno = EPERM;
+		return salt_error(err, errcap, "SENSE salt state directory must be owner-only 0700");
+	}
+	rc = load_salt(dir, c->sense_redact_salt);
+	if (rc != 0 && errno == ENOENT) {
+		rc = create_salt(dir);
+		if (rc != 0)
+			reason = "create persistent SENSE salt";
+		else
+			rc = load_salt(dir, c->sense_redact_salt);
+	}
+	if (rc != 0)
+		rc = salt_error(err, errcap, reason);
+	close(dir);
+	return rc;
 }
 
 static int bad(char *err, size_t cap, int lineno, const char *fmt,
@@ -628,7 +783,7 @@ int as_conf_load(struct as_conf *c, const char *path, char *err, size_t errcap)
 				fclose(f);
 				return bad(err, errcap, lineno,
 					   "bad SENSE_REDACT_SALT (<=64 chars, "
-					   "no whitespace): ", v, NULL);
+					   "no whitespace)", NULL, NULL);
 			}
 			snprintf(c->sense_redact_salt,
 				 sizeof(c->sense_redact_salt), "%s", v);

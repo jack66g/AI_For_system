@@ -557,6 +557,10 @@ static void build_fixtures(void)
 		    "SECRET-CON03-STREAM\n");
 	put_fixture("etc/aikernel/console-gate", "SECRET-CON03-ETCGATE\n");
 	put_fixture("etc/aikernel/aistreamd.conf", "SECRET-CON03-ETCSTREAM\n");
+	put_fixture("var/lib/aikernel-streams/sense-redact.salt",
+		    "PRIVATE-SENSE-FIXTURE\n");
+	put_fixture("var/lib/aikernel-streams/.sense-redact.tmp-fixture",
+		    "PRIVATE-SENSE-TEMP-FIXTURE\n");
 	put_fixture("var/lib/aikernel/console-gate.last",
 		    "SECRET-CON03-LAST\n");
 	put_fixture("var/lib/aikernel/console-gate.last.vga",
@@ -2215,6 +2219,10 @@ static void test_file_hash_credentials(void)
 		  "SECRET-CON03-STREAM" },
 		{ "/etc/aikernel/console-gate", "SECRET-CON03-ETCGATE" },
 		{ "/etc/aikernel/aistreamd.conf", "SECRET-CON03-ETCSTREAM" },
+		{ "/var/lib/aikernel-streams/sense-redact.salt",
+		  "PRIVATE-SENSE-FIXTURE" },
+		{ "/var/lib/aikernel-streams/.sense-redact.tmp-fixture",
+		  "PRIVATE-SENSE-TEMP-FIXTURE" },
 		{ "/var/lib/aikernel/console-gate.last",
 		  "SECRET-CON03-LAST" },
 		{ "/var/lib/aikernel/console-gate.last.vga",

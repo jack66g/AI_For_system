@@ -1101,7 +1101,7 @@ static int rd_path_denied(const char *logical)
 	const char *home;
 	size_t bl;
 
-	if (!logical || !logical[0])
+	if (!logical || !logical[0] || occ_private_stream_state_path(logical))
 		return 1;
 	if ((!strncmp(logical, "/proc", 5) &&
 	     (logical[5] == '\0' || logical[5] == '/')) ||

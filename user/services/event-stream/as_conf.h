@@ -141,8 +141,7 @@ struct as_conf {
 	 * 多用户前提，出厂默认 off=单用户现状零字节变化 ---- */
 	int sense_redact_level;			/* 0=off 1=soft 2=strict
 							 * （默认 0） */
-	char sense_redact_salt[65];		/* hash 盐（默认空=确定性格式；
-							 * ≤64B 非空白，不落遥测） */
+	char sense_redact_salt[65];	/* explicit or persistent; never logged */
 
 	/* ---- L1 棒①：价值评分器 + curated promotion（as_value.c；设计
 	 * DATA-L1-DESIGN §1；坏值拒绝启动=严格口径同其余键） ---- */
@@ -185,5 +184,10 @@ void as_conf_defaults(struct as_conf *c);
  * 返回 0 成功；-1 失败且 err（容量 errcap）收到 "行号: 原因"。
  */
 int as_conf_load(struct as_conf *c, const char *path, char *err, size_t errcap);
+
+/* Resolve the startup salt only when a managed state directory is supplied.
+ * An explicit nonempty config value always takes precedence. */
+int as_conf_prepare_salt(struct as_conf *c, const char *state_dir,
+			 char *err, size_t errcap);
 
 #endif /* _AS_CONF_H */

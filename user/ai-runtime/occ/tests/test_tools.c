@@ -16,6 +16,7 @@
  * mock/ stub 仅本单测（生产路径走 /usr/local/bin/aik-sandbox 真件）。
  */
 #define _GNU_SOURCE
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -556,6 +557,12 @@ int main(void)
 	OK(exec_rc() != 0 && s && strstr(s, "二进制"), "read-binary-reject");
 	s = (char *)exec_tool("read", "{\"path\":\"no_such_file.txt\"}");
 	OK(exec_rc() != 0 && s && strstr(s, "ERROR"), "read-missing");
+	s = (char *)exec_tool("read",
+	      "{\"path\":\"/var/lib/aikernel-streams/sense-redact.salt\"}");
+	OK(exec_rc() != 0 && s && strstr(s, strerror(EACCES)),
+	   "read-private-stream-state");
+	OK(!occ_private_stream_state_path("/var/lib/aikernel-streams-example/salt"),
+	   "private-stream-state-prefix-boundary");
 	s = (char *)exec_tool("read", "{}");
 	OK(exec_rc() != 0 && s && strstr(s, "缺少参数"), "read-noargs");
 

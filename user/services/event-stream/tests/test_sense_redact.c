@@ -17,11 +17,16 @@
  */
 #define _POSIX_C_SOURCE 200809L
 
+#include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
+#include "as_conf.h"
 #include "as_event.h"
 #include "as_redact.h"
 #include "as_stats.h"
@@ -76,6 +81,188 @@ static void expect_hash(char *out, size_t cap, const char *v)
 		h *= 1099511628211ULL;
 	}
 	snprintf(out, cap, "h:%016llx", (unsigned long long)h);
+}
+
+static int await_release(int fd)
+{
+	char unused;
+	ssize_t n;
+
+	do {
+		n = read(fd, &unused, 1);
+	} while (n < 0 && errno == EINTR);
+	return n == 0;
+}
+
+static void test_concurrent_salt(const char *dir)
+{
+	enum { N = 6 };
+	int start[2], ready[2], verify[2], children = 0;
+	pid_t pids[N];
+
+	if (pipe(start) != 0 || pipe(ready) != 0 || pipe(verify) != 0) {
+		CHECK(0, "create salt test barriers");
+		return;
+	}
+	for (int i = 0; i < N; i++) {
+		pid_t pid = fork();
+
+		if (pid == 0) {
+			struct as_conf first, restart;
+			char err[256];
+			int ok;
+
+			close(start[1]);
+			close(ready[0]);
+			close(verify[1]);
+			as_conf_defaults(&first);
+			as_conf_defaults(&restart);
+			ok = await_release(start[0]) &&
+			     as_conf_prepare_salt(&first, dir, err, sizeof(err)) == 0;
+			close(start[0]);
+			if (write(ready[1], "x", 1) != 1)
+				_exit(1);
+			close(ready[1]);
+			ok = await_release(verify[0]) && ok &&
+			     as_conf_prepare_salt(&restart, dir, err, sizeof(err)) == 0 &&
+			     strlen(first.sense_redact_salt) == 64 &&
+			     strcmp(first.sense_redact_salt, restart.sense_redact_salt) == 0;
+			_exit(ok ? 0 : 1);
+		}
+		if (pid < 0)
+			break;
+		pids[children++] = pid;
+	}
+	CHECK(children == N, "fork competing salt starters");
+	close(start[0]);
+	close(start[1]);
+	close(ready[1]);
+	for (int i = 0; i < children; i++) {
+		char unused;
+		ssize_t n;
+
+		do {
+			n = read(ready[0], &unused, 1);
+		} while (n < 0 && errno == EINTR);
+		CHECK(n == 1, "concurrent salt starter reached verification");
+	}
+	close(ready[0]);
+	close(verify[0]);
+	close(verify[1]);
+	for (int i = 0; i < children; i++) {
+		int status;
+		pid_t pid;
+
+		do {
+			pid = waitpid(pids[i], &status, 0);
+		} while (pid < 0 && errno == EINTR);
+		CHECK(pid == pids[i] && WIFEXITED(status) && WEXITSTATUS(status) == 0,
+		      "concurrent starter reused the persisted winner");
+	}
+}
+
+static void test_persistent_salt(void)
+{
+	const char *base = getenv("TMPDIR");
+	char dir[512], a[544], b[544], file[608], other[608], config[544], link[544];
+	char err[256];
+	struct as_conf first, restart, legacy;
+	struct stat st;
+	FILE *f;
+	int len;
+
+	len = snprintf(dir, sizeof(dir), "%s/as-salt-test-XXXXXX",
+		       base && base[0] ? base : "/tmp");
+	if (len < 0 || (size_t)len >= sizeof(dir) || !mkdtemp(dir)) {
+		CHECK(0, "create private salt fixture");
+		return;
+	}
+	snprintf(a, sizeof(a), "%s/a", dir);
+	snprintf(b, sizeof(b), "%s/b", dir);
+	snprintf(file, sizeof(file), "%s/sense-redact.salt", a);
+	snprintf(other, sizeof(other), "%s/sense-redact.salt", b);
+	snprintf(config, sizeof(config), "%s/legacy.conf", dir);
+	snprintf(link, sizeof(link), "%s/state-link", dir);
+	if (mkdir(a, 0700) != 0 || mkdir(b, 0700) != 0) {
+		CHECK(0, "create independent state directories");
+		goto cleanup;
+	}
+
+	as_conf_defaults(&legacy);
+	f = fopen(config, "w");
+	if (!f) {
+		CHECK(0, "open legacy config fixture");
+		goto cleanup;
+	}
+	fputs("SENSE_REDACT=soft\n", f);
+	fclose(f);
+	CHECK(as_conf_load(&legacy, config, err, sizeof(err)) == 0 &&
+	      as_conf_prepare_salt(&legacy, NULL, err, sizeof(err)) == 0 &&
+	      !legacy.sense_redact_salt[0] && access(file, F_OK) != 0,
+	      "legacy direct invocation loads without creating salt state");
+	f = fopen(config, "w");
+	if (!f) {
+		CHECK(0, "open explicit config fixture");
+		goto cleanup;
+	}
+	fputs("SENSE_REDACT=soft\nSENSE_REDACT_SALT=legacy-fixture\n", f);
+	fclose(f);
+	CHECK(as_conf_load(&legacy, config, err, sizeof(err)) == 0 &&
+	      as_conf_prepare_salt(&legacy, a, err, sizeof(err)) == 0 &&
+	      strcmp(legacy.sense_redact_salt, "legacy-fixture") == 0 &&
+	      access(file, F_OK) != 0, "explicit configured salt wins without touching state");
+
+	as_conf_defaults(&first);
+	CHECK(as_conf_prepare_salt(&first, a, err, sizeof(err)) == 0 &&
+	      strlen(first.sense_redact_salt) == 64 && first.sense_redact_level == AS_REDACT_OFF,
+	      "managed first boot creates a random salt while retaining the OFF policy");
+	CHECK(stat(file, &st) == 0 && (st.st_mode & 07777) == 0600 &&
+	      st.st_uid == geteuid() && st.st_gid == getegid() &&
+	      st.st_nlink == 1 && st.st_size == 65, "private persisted salt metadata");
+	as_conf_defaults(&restart);
+	CHECK(as_conf_prepare_salt(&restart, a, err, sizeof(err)) == 0 &&
+	      strcmp(first.sense_redact_salt, restart.sense_redact_salt) == 0,
+	      "restarted instance reuses salt");
+	test_concurrent_salt(b);
+	as_conf_defaults(&restart);
+	CHECK(as_conf_prepare_salt(&restart, b, err, sizeof(err)) == 0 &&
+	      strcmp(first.sense_redact_salt, restart.sense_redact_salt) != 0,
+	      "independent state directories generate distinct salts");
+	as_conf_defaults(&restart);
+	CHECK(chmod(file, 0644) == 0 &&
+	      as_conf_prepare_salt(&restart, a, err, sizeof(err)) != 0 &&
+	      !restart.sense_redact_salt[0] &&
+	      stat(file, &st) == 0 && (st.st_mode & 07777) == 0644,
+	      "insecure file mode rejects without repairing or replacing it");
+	CHECK(symlink(b, link) == 0 &&
+	      as_conf_prepare_salt(&restart, link, err, sizeof(err)) != 0,
+	      "state directory symlink denied");
+	CHECK(unlink(file) == 0 && symlink(other, file) == 0 &&
+	      as_conf_prepare_salt(&restart, a, err, sizeof(err)) != 0 &&
+	      lstat(file, &st) == 0 && S_ISLNK(st.st_mode), "salt symlink denied and preserved");
+	CHECK(unlink(file) == 0, "remove fixture symlink");
+	f = fopen(file, "w");
+	if (f) {
+		fputs("bad", f);
+		fclose(f);
+		CHECK(chmod(file, 0600) == 0 &&
+		      as_conf_prepare_salt(&restart, a, err, sizeof(err)) != 0 &&
+		      stat(file, &st) == 0 && st.st_size == 3 && !restart.sense_redact_salt[0],
+		      "corrupt salt denied without regeneration");
+	} else {
+		CHECK(0, "create corrupt salt fixture");
+	}
+	CHECK(chmod(a, 0755) == 0 &&
+	      as_conf_prepare_salt(&restart, a, err, sizeof(err)) != 0,
+	      "insecure state directory mode denied");
+cleanup:
+	unlink(link);
+	unlink(config);
+	unlink(file);
+	unlink(other);
+	rmdir(a);
+	rmdir(b);
+	rmdir(dir);
 }
 
 int main(void)
@@ -299,6 +486,7 @@ int main(void)
 
 	/* 收尾复位 off（本进程独占，防御性） */
 	as_redact_set(AS_REDACT_OFF, "");
+	test_persistent_salt();
 
 	if (fails) {
 		printf("test_sense_redact: %d FAIL(s)\n", fails);

@@ -304,9 +304,10 @@ static void reload_scalars(struct g_ctx *g, const char *conf_path)
 static void usage(FILE *out)
 {
 	fprintf(out,
-		"usage: aistreamd [--conf PATH] [--check-conf] [--version]\n"
+		"usage: aistreamd [--conf PATH] [--salt-dir PATH] [--check-conf] [--version]\n"
 		"  --conf PATH     config file (default %s)\n"
-		"  --check-conf    validate config and exit 0/1\n"
+		"  --salt-dir PATH persistent private state directory (managed service)\n"
+		"  --check-conf    validate config and exit 0/1 without writing state\n"
 		"  --version       print version\n",
 		AS_CONF_PATH_DEFAULT);
 }
@@ -314,6 +315,7 @@ static void usage(FILE *out)
 int main(int argc, char **argv)
 {
 	const char *conf_path = AS_CONF_PATH_DEFAULT;
+	const char *salt_dir = NULL;
 	int check_only = 0;
 	char err[256];
 	struct pollfd pfds[AS_NSTREAMS];
@@ -322,6 +324,8 @@ int main(int argc, char **argv)
 	for (int i = 1; i < argc; i++) {
 		if (strcmp(argv[i], "--conf") == 0 && i + 1 < argc) {
 			conf_path = argv[++i];
+		} else if (strcmp(argv[i], "--salt-dir") == 0 && i + 1 < argc) {
+			salt_dir = argv[++i];
 		} else if (strcmp(argv[i], "--check-conf") == 0) {
 			check_only = 1;
 		} else if (strcmp(argv[i], "--version") == 0) {
@@ -395,7 +399,8 @@ int main(int argc, char **argv)
 		       G.conf.sense_redact_level == 1 ? "soft" : "off",
 		       G.conf.sense_redact_level ? "" :
 		       " (factory default; see SENSE-REDACT-DESIGN)",
-		       G.conf.sense_redact_salt[0] ? "set" : "-");
+		       G.conf.sense_redact_salt[0] ? "set" :
+		       salt_dir ? "managed-at-start" : "-");
 		printf("value W1..W6=%.2f/%.2f/%.2f/%.2f/%.2f/%.2f "
 		       "promote=[%.2f,%.2f] curated=%d (schema v3: telemetry "
 		       "13 cols + decisions 32 cols; DATA-L1-DESIGN S1)\n",
@@ -406,6 +411,13 @@ int main(int argc, char **argv)
 		       G.conf.curated_enabled);
 		return 0;
 	}
+
+	if (as_conf_prepare_salt(&G.conf, salt_dir, err, sizeof(err)) != 0) {
+		as_log("FATAL: %s", err);
+		return 1;
+	}
+	if (G.conf.sense_redact_level && !G.conf.sense_redact_salt[0])
+		as_log("WARNING: unmanaged SENSE redaction has no salt; use --salt-dir or configure SENSE_REDACT_SALT");
 
 	as_set_debug(G.conf.log_debug);
 	/* SENSE 脱敏引擎初始化（产生侧；off=零开销恒等；journal 一行——
@@ -429,7 +441,7 @@ int main(int argc, char **argv)
 	as_log("sense_redact=%s%s (producing-side; design SENSE-REDACT-DESIGN)",
 	       G.conf.sense_redact_level == 2 ? "strict" :
 	       G.conf.sense_redact_level == 1 ? "soft" : "off",
-	       G.conf.sense_redact_salt[0] ? " salted" : "");
+	       G.conf.sense_redact_level && G.conf.sense_redact_salt[0] ? " salted" : "");
 
 	as_stats_init(&G.stats, &G.conf);
 	as_stats_set_conf_path(&G.stats, conf_path);

@@ -873,14 +873,38 @@ static int mkdirs(const char *path)
 }
 
 /* 读整文件（上限 max 字节；*out heap NUL 结尾） */
+int occ_private_stream_state_path(const char *path)
+{
+	return occ_path_is_under(path, "/var/lib/aikernel-streams");
+}
+
 static int read_whole(const char *path, size_t max, char **out, size_t *len)
 {
-	FILE *f = fopen(path, "rb");
+	FILE *f;
 	char *buf;
+	char fd_path[64], opened[4096];
+	ssize_t n;
 	long sz;
 
+	if (occ_private_stream_state_path(path)) {
+		errno = EACCES;
+		return -1;
+	}
+	f = fopen(path, "rb");
 	if (!f)
 		return -1;
+	/* read/grep/edit share this path. Check the opened file as well as the
+	 * caller's path, so a renamed directory or alias cannot expose state. */
+	snprintf(fd_path, sizeof(fd_path), "/proc/self/fd/%d", fileno(f));
+	n = readlink(fd_path, opened, sizeof(opened) - 1);
+	if (n >= 0) {
+		opened[n] = '\0';
+		if (occ_private_stream_state_path(opened)) {
+			fclose(f);
+			errno = EACCES;
+			return -1;
+		}
+	}
 	if (fseek(f, 0, SEEK_END)) {
 		fclose(f);
 		return -1;

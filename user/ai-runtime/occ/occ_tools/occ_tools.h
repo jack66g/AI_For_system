@@ -455,6 +455,9 @@ int occ_resolve_path(const char *workdir, const char *raw,
 /* path_is_under - abs 路径是否位于 base 之下（含相等） */
 int occ_path_is_under(const char *abs, const char *base);
 
+/* Private aistreamd state, for both plain and dedicated file readers. */
+int occ_private_stream_state_path(const char *path);
+
 /* 写面守卫（write/edit）：cwd 子树 ∪ /tmp ∪ /var/ai（W1 惯例目标域）；
  * ~/.occ 一律拒绝（会话库完整性）。abs 必须已 realpath 化或以 / 开头。 */
 int occ_write_target_ok(const char *abs, const char *cwd);
