@@ -53,5 +53,23 @@ printf '%s\n%s\n' "$destination" "$failures" > "$staging"
 if [[ -n $event ]]; then
     logger -t aik-console-watch -- "$event"
     printf '%s\n' "$event"
+    # Optional external notification hook. It runs on the monitoring host and
+    # must not depend on the target machine's AI stack. The hook is an absolute
+    # path to an executable and is called exactly once per event with:
+    #   $1 = UNREACHABLE | RECOVERED
+    #   $2 = SSH destination
+    # A missing or failing hook is reported on stderr but never changes the
+    # watcher's exit code, stdout, or state file.
+    if [[ -n ${AIK_CONSOLE_WATCH_NOTIFY:-} ]]; then
+        notify=$AIK_CONSOLE_WATCH_NOTIFY
+        kind=${event%% *}
+        if [[ $notify != /* || ! -f $notify || ! -x $notify ]]; then
+            printf 'Console watch notification hook is not an executable absolute path: %s\n' \
+                "$notify" >&2
+        elif ! timeout --kill-after=2s 15s "$notify" "$kind" "$destination" \
+                >/dev/null 2>&1; then
+            printf 'Console watch notification hook failed for %s.\n' "$kind" >&2
+        fi
+    fi
 fi
 mv -fT -- "$staging" "$state_file"

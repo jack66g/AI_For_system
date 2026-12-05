@@ -1,0 +1,14 @@
+# AIKernel independent console watch -- monitoring-host timer template.
+# NOT part of the AIKernel factory image. Install next to console-watch.service.
+[Unit]
+Description=Run the AIKernel console watch probe periodically
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+AccuracySec=5s
+RandomizedDelaySec=5s
+Unit=console-watch.service
+
+[Install]
+WantedBy=timers.target
