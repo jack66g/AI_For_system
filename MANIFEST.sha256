@@ -1399,7 +1399,7 @@ e5cf95a06655d47fca8f9d2a425ab40e2436bb47c635a3949493e1ca674f84b7  user/ai-runtim
 bf13d69c3ecfcd560a3df38b2885b7dde03a8772a5843c3ec6743f891ddaa1b1  user/ai-runtime/observation/wire.h
 6341aaf5cd07ec8796ae18f59d1a9d36ad69b88ce8789c32c73629c8810b7634  user/ai-runtime/occ/Makefile
 c24c3a15d451c94f6df94795b2db7bce9005bbfd0f13bf604128b837ac7f8696  user/ai-runtime/occ/models.dev.snapshot.json
-594fb199c6840a5d86b8a81424f0f251aab367c33ff292894b35243b089714f4  user/ai-runtime/occ/occ
+dbd93f5d24fe952acc447f7a63ee9fba11c439e8b36d269a11459ae2b16ffc01  user/ai-runtime/occ/occ
 3ff566e9fe55030e0af4bb1ed9d674b0d8017eb25417c68163716755ff3159f0  user/ai-runtime/occ/occ.c
 eff6244e8186d612df681e567755095548598290582bc5acf12c83f420bada75  user/ai-runtime/occ/occ_core/loop.c
 b46d365d45f440640764696c124469e4ea52056cc670c798ccb74095b06c9119  user/ai-runtime/occ/occ_core/occ_ac.c
@@ -1452,7 +1452,7 @@ e6684bfc93bca91cfc2fc69bcb05cae49415a6e8d3e25071cd00dc0fab5044fe  user/ai-runtim
 f3d9ffd631b1d75c50b902600ee4f09757607416f359aa80b63e531434be733e  user/ai-runtime/occ/occ_tools/occ_tools_priv.h
 08a0dbf64127cb04a7dc340d2e0bcfbc5a205e4a4111ed8aee79e2f013a2e960  user/ai-runtime/occ/occ_tools/read_tools.c
 ca092ba3653a0c18a18944b39d44c817e112eada04932fd6645f45cb24547fc5  user/ai-runtime/occ/occ_tools/read_tools.h
-4ed14fd8edc8c3c30f8a30f3910387349e55504e85c090ad12e2c747f178b1e9  user/ai-runtime/occ/occ_tools/sandbox.c
+505f999210e6a04ed22bad8d1be5f9beb2b06e884b6e9aa19b6a1f93db679df6  user/ai-runtime/occ/occ_tools/sandbox.c
 92cc371f8299dcc1187a319c811df5d201020ff52fbfe8a6615003f5f6233876  user/ai-runtime/occ/occ_tools/sha256.c
 6fbb1b6af50fcfb9eb3e1386d929923a0d72de6661298f18bccf24daf2f05365  user/ai-runtime/occ/occ_tools/sha256.h
 e1487c3204dd674002bffbb0838c1f1f7c82d896f95e691a63d34b0c5bc0a09b  user/ai-runtime/occ/occ_tools/tools.c
@@ -1514,7 +1514,7 @@ f1ff3e6ca515bd2db17877044cb030d8b03487ef59915ee566959cf44accb098  user/ai-runtim
 c9e77934f7d17127bfb02b53f34b50a527a2d90f5c5f8656231718382c781b03  user/ai-runtime/occ/tests/test_task.c
 534d5d7dd73c28c5e13ee3ac64863ef49bea3c5337ccbf24976187a8b3b2c1f9  user/ai-runtime/occ/tests/test_telemetry.c
 823db08286bd2cee5288e9bcce968bd0c91408d9ecec3c853878f2f3649b3d8f  user/ai-runtime/occ/tests/test_tokens.c
-b6f7b0f384f7dfb54c9d1a316cf340666a118c930dfdfa0b6a97e4942a6e9c0d  user/ai-runtime/occ/tests/test_tools.c
+4edd491f5ed97f6a01d26f7b2c91e3e47e3715d87b34a6845a1f4a91c6e20150  user/ai-runtime/occ/tests/test_tools.c
 66d63bcb6fee9ce7df0b923e5d3471a4afcfa66599e82c0fca05f964d59b446d  user/ai-runtime/occ/tests/test_tui_data.c
 930c985f8ff5cb1c1b939c6844c26d677a40bee758c6d33f7633d0adbc455ef7  user/ai-runtime/occ/tests/test_w2gate.c
 c5319a7fc40b1bad271b944510ee7ef55d672025fac111c2c2674a3656d666e3  user/ai-runtime/occ/tests/test_zoomrc.c
@@ -1536,7 +1536,7 @@ fb60e7834f41ab12b4984d4b21da9319e23bde93f1be735e707a3978f8275df0  user/ai-runtim
 c341212ef076fdbbde0512d14c928227778f83b6deee1a33db2cbd07302c6ee0  user/ai-runtime/runtime/netlink/ai_netlink_client.c
 2d29321e5669380c3b41cb3e0d4dce6f9b9051a0987c99529cbe30f5917003dd  user/ai-runtime/runtime/netlink/ai_streams.c
 0459f6f18634c65d7c6aa2ec17e4e5a3a27eaea6b9c8c3fcb6414ff4a7eac0b2  user/ai-runtime/runtime/runtime.c
-06876ad1180c367fc67d23b4e74be067d4eaa1699b64acec1193ba806dec8db4  user/ai-runtime/sandbox/aik-sandbox.c
+34348f95d9af0ce7794dcc5ae80217b99d485b5e399ff8d6034de09b8e779f07  user/ai-runtime/sandbox/aik-sandbox.c
 2e8f5707ad7105c5d37b7d698148ab3d1dd56fe7373a5e96877843bd6354fea4  user/ai-runtime/sandbox/build_guest_initramfs.sh
 783bdb39a77f144bd0e979444f98863a015580ac8111138846e61f966083096d  user/ai-runtime/sandbox/qemu/w42-build-initramfs.sh
 99d819240910e668372f382db3afd56d4b6e50c31071edc8330dfd2b734b0013  user/ai-runtime/sandbox/qemu/w42-qemu-drill.sh
@@ -1546,6 +1546,7 @@ ad708f3d5d4e36c316e6054d07b470e4d78e117ec1e9b15ba4113ef423c83ebe  user/ai-runtim
 1d19add215b5d921119b04bea5ec61ab9b6e3623a192fe709135a974d698b998  user/ai-runtime/sandbox/tests/qemu/w64-init.c
 1b7e541e6508e97024cd00e332879e37480c751734576cca01ca92719d530f26  user/ai-runtime/sandbox/tests/qemu/w64-qemu-drill.sh
 376706d33419eef2ee786dad6ac50acca770c121dfd210870b7f8be848626653  user/ai-runtime/sandbox/tests/run.sh
+0ffaaa5cda03ea791f4964919593aa936a950a744ec930496d3c69adcb088edb  user/ai-runtime/sandbox/tests/userns.sh
 1851fe0fe1d1822232451861c662af09b10a193480cd5a6aa4bc8571392554c8  user/ai-runtime/sandbox/w42-sandbox-live-test.sh
 b1036f028f3fe74c6c83a8fb4c1257be8772349ccab61951644fb5d079ed97eb  user/ai-runtime/shell/aikernel_main.c
 ba23d38ec0895c836cff3d1a476ae554aa0d14855b704954e37bdb4f736473a5  user/ai-runtime/shell/commands/README.aikernel_main.txt
