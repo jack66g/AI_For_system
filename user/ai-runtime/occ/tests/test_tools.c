@@ -171,7 +171,7 @@ static void write_stub_ok(const char *path)
  "#!/bin/bash\n"
  "# occ test stub for aik-sandbox (test only)\n"
  "if [ \"$1\" = \"--occ-probe\" ] || [ $# -eq 0 ]; then\n"
- "  echo 'usage: stub create|run|destroy [--rw-path P] [--status-fd N] -- cmd'\n"
+ "  echo 'usage: stub create|run|destroy [--rw-path P] [--status-fd N] [--userns] [--no-cgroup] -- cmd'\n"
  "  exit 1\n"
  "fi\n"
  "case \"$1\" in\n"
@@ -179,16 +179,18 @@ static void write_stub_ok(const char *path)
  "  run)\n"
  "    shift\n"
  "    zone=$1; shift\n"
- "    rw=\"\"; sfd=\"\"\n"
+ "    rw=\"\"; sfd=\"\"; userns=0; nocg=0\n"
  "    while [ $# -gt 0 ]; do\n"
  "      case \"$1\" in\n"
  "        --rw-path) rw=$2; shift 2 ;;\n"
  "        --status-fd) sfd=$2; shift 2 ;;\n"
+ "        --userns) userns=1; shift ;;\n"
+ "        --no-cgroup) nocg=1; shift ;;\n"
  "        --) shift; break ;;\n"
  "        *) shift ;;\n"
  "      esac\n"
  "    done\n"
- "    echo \"stub-zone=$zone rw=$rw\"\n"
+ "    echo \"stub-zone=$zone rw=$rw userns=$userns nocg=$nocg base=${AIKERNEL_SANDBOX_BASE:-none}\"\n"
  "    if [ -n \"$OCC_STUB_SLEEP\" ]; then sleep \"$OCC_STUB_SLEEP\"; fi\n"
  "    if [ -n \"$OCC_STUB_RAW\" ]; then\n"
  "      if [ -n \"$sfd\" ]; then printf '%%s' \"$OCC_STUB_RAW\" >&$sfd; fi\n"
@@ -229,7 +231,7 @@ static void write_stub_legacy(const char *path)
 	fputs("#!/bin/bash\n"
 	      "# 旧版 stub：无状态通道（AIF-09 过渡兼容用例）\n"
 	      "if [ \"$1\" = \"--occ-probe\" ] || [ $# -eq 0 ]; then\n"
-	      "  echo 'usage: legacy create|run|destroy [--rw-path P] -- cmd'\n"
+	      "  echo 'usage: legacy create|run|destroy [--rw-path P] --userns -- cmd'\n"
 	      "  exit 1\n"
 	      "fi\n"
 	      "case \"$1\" in\n"
@@ -272,6 +274,7 @@ static void write_sudo_shim(const char *dir)
 	fputs("#!/bin/sh\n"
 	      "# test-only sudo shim (see test_tools.c)\n"
 	      "[ \"$1\" = \"-n\" ] && shift\n"
+      "if [ -n \"${OCC_SUDO_MARK:-}\" ]; then echo yes > \"$OCC_SUDO_MARK\"; fi\n"
 	      "exec \"$@\"\n", f);
 	fclose(f);
 	chmod(path, 0755);
@@ -307,7 +310,7 @@ static void write_stub_fail_create(const char *path)
 	      "  echo 'stub: cgroup root 不可写' >&2\n"
 	      "  exit 2\n"
 	      "fi\n"
-	      "echo 'usage: stub create|run|destroy --rw-path P -- cmd'\n"
+	      "echo 'usage: stub create|run|destroy --rw-path P --userns -- cmd'\n"
 	      "exit 1\n", f);
 	fclose(f);
 	chmod(path, 0755);
@@ -763,7 +766,8 @@ int main(void)
 	{
 		char stub[512], stub_old[512], stub_fc[512], stub_legacy[512];
 		char shim[520];
-		char *saved_path;
+		char xdg[600], hdir[600], mark[600];
+		char *saved_path, *saved_home, *saved_xdg;
 
 		snprintf(stub, sizeof(stub), "%s/stub-sb.sh", tmpdir);
 		snprintf(stub_old, sizeof(stub_old), "%s/stub-old.sh", tmpdir);
@@ -787,6 +791,21 @@ int main(void)
 				 saved_path ? saved_path : "");
 			setenv("PATH", npath, 1);
 		}
+		/* CON-02(d)：非 root 私有基目录/工作区断言用确定性环境。
+		 * XDG_RUNTIME_DIR 优先；HOME 用作 ~/.aikernel/work 回退。 */
+		snprintf(xdg, sizeof(xdg), "%s/xdg", tmpdir);
+		snprintf(hdir, sizeof(hdir), "%s/home", tmpdir);
+		snprintf(mark, sizeof(mark), "%s/sudo-mark", tmpdir);
+		mkdir(xdg, 0700);
+		mkdir(hdir, 0700);
+		unlink(mark);
+		saved_home = strdup(getenv("HOME") ? getenv("HOME") : "");
+		saved_xdg = strdup(getenv("XDG_RUNTIME_DIR") ?
+				   getenv("XDG_RUNTIME_DIR") : "");
+		setenv("XDG_RUNTIME_DIR", xdg, 1);
+		setenv("HOME", hdir, 1);
+		unsetenv("AIKERNEL_SANDBOX_BASE");
+		setenv("OCC_SUDO_MARK", mark, 1);
 		setenv("OCC_SANDBOX_BIN", stub, 1);
 		occ_sandbox_probe_cache_reset();
 
@@ -797,12 +816,24 @@ int main(void)
 		   strstr(s, "[exit=7]") && strstr(s, "stub-zone=occ"),
 		   "bash1-exec-exit-passthrough");
 		OK(s && strstr(s, tmpdir), "bash1-rwpath-workdir");
+		if (geteuid() != 0) {
+			char expbase[700];
 
-		/* B1b P-2：共享回退路径 per-user 化接线。root：uid==0 不
-		 * 重定向，rw 精确=共享路径（兼容现役）。非 root：/var/ai
-		 * 属 root（0700/0755）→ stat 不可达=诚实人话拒绝（与
-		 * 现状回退路径不可访问同款；重定向成功分支=部署侧 0711+
-		 * 预建 per-user 目录形态，由纯函数+懒建单测覆盖面） */
+			snprintf(expbase, sizeof(expbase),
+				 "base=%s/xdg/aik-sandbox", tmpdir);
+			OK(s && strstr(s, "userns=1") && strstr(s, "nocg=1") &&
+			   strstr(s, expbase), "bash1-nonroot-userns-argv");
+			OK(access(mark, F_OK) != 0, "bash1-nonroot-no-sudo");
+		} else {
+			OK(s && strstr(s, "userns=0") && strstr(s, "nocg=0") &&
+			   strstr(s, "base=none"), "bash1-root-argv-unchanged");
+		}
+
+		/* B1b CON-02(d)：共享回退路径 per-user 化接线。root：
+		 * uid==0 不重定向，rw 精确=共享路径（兼容现役）。非 root：
+		 * /var/ai/work 不可写 → /var/ai/work/<user>（可写才用）→
+		 * $HOME/.aikernel/work（0700 懒建）；绝不 bind 共享根或
+		 * 整个家目录。 */
 		{
 			occ_tool_ctx tc;
 			char rwexp[64];
@@ -819,17 +850,32 @@ int main(void)
 				   strstr(g_res.text, rwexp),
 				   "bash1b-root-shared-rw");
 			} else {
-				/* /var/ai 属 root 两种形态都诚实：0700=
-				 * stat 不可达人话拒；0755=ensure 建不成
-				 * 精确回落共享 rw（绝不 per-user 半态） */
-				int refused = g_res.rc != 0 && g_res.text &&
+				/* CON-02(d)：共享 /var/ai/work → 两级私有回退
+				 * （/var/ai/work/<user> 可写则用它，否则
+				 * $HOME/.aikernel/work 0700 懒建）；绝不把
+				 * 共享根或整个家目录 bind 进沙箱。 */
+				char wd[700];
+				struct stat wst;
+				int home_ok = 0;
+				int udir_ok = g_res.text &&
 					      strstr(g_res.text,
-						     "不可访问");
-				int fellback = g_res.rc == 0 && g_res.text &&
-					       strstr(g_res.text, rwexp);
+						     "rw=/var/ai/work/");
 
-				OK(refused || fellback,
-				   "bash1b-nonroot-shared-or-refuse");
+				snprintf(wd, sizeof(wd),
+					 "%s/home/.aikernel/work", tmpdir);
+				home_ok = g_res.text && strstr(g_res.text, wd);
+				OK(g_res.rc == 0 && g_res.text &&
+				   (home_ok || udir_ok),
+				   "bash1b-nonroot-private-workdir");
+				OK(!(g_res.text &&
+				     strstr(g_res.text, "rw=/var/ai/work\n")),
+				   "bash1b-nonroot-not-shared");
+				if (home_ok)
+					OK(stat(wd, &wst) == 0 &&
+					   S_ISDIR(wst.st_mode) &&
+					   wst.st_uid == geteuid() &&
+					   (wst.st_mode & 0777) == 0700,
+					   "bash1b-nonroot-workdir-0700");
 			}
 			occ_tool_result_free(&g_res);
 			g_res.text = NULL;
@@ -1008,10 +1054,19 @@ int main(void)
 		OK(exec_rc() == 0 && s && strstr(s, "来源未定"),
 		   "bash12-extra-line");
 
-		/* 恢复 PATH（shim 只服务本块） */
+		/* 恢复 PATH/环境（本块专用） */
+		unsetenv("OCC_SUDO_MARK");
 		if (saved_path) {
 			setenv("PATH", saved_path, 1);
 			free(saved_path);
+		}
+		if (saved_home) {
+			setenv("HOME", saved_home, 1);
+			free(saved_home);
+		}
+		if (saved_xdg) {
+			setenv("XDG_RUNTIME_DIR", saved_xdg, 1);
+			free(saved_xdg);
 		}
 	}
 

@@ -120,6 +120,7 @@
 #include <fcntl.h>
 #include <ftw.h>
 #include <limits.h>
+#include <pwd.h>
 #include <sched.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -220,6 +221,7 @@ struct sb_limits {
 struct sb_config {
 	struct sb_limits lim;
 	int net_none;           /* 1 = CLONE_NEWNET */
+	int userns;             /* CON-02(d)：无特权 user namespace（run --userns） */
 	int cgroup;             /* 1 = 尝试 cgroup */
 	int keep;               /* run --keep */
 	/* W82B（V6 L2）：--usr-overlay —— /usr 改为 overlay 挂载
@@ -557,7 +559,93 @@ static int mkdir_p_soft(const char *path, mode_t mode)
 	return 0;
 }
 
-/* 沙盒基目录（默认 /sandbox；测试可覆盖，但拒绝 '/' 与 ".."） */
+/* ---- CON-02(d)：非特权 user namespace（run --userns） ----
+ *
+ * euid!=0 时 run 必须带 --userns：wrapper 先 unshare(CLONE_NEWUSER)，
+ * 只写一行 uid_map/gid_map（内层 0 ↔ 外层调用者 euid/egid，setgroups
+ * deny），然后 clone(CLONE_NEWNS|NEWPID|NEWUTS[|NEWNET]) 组装沙盒。
+ * 外层内核身份不变（kuid 仍是调用者），内层 uid 0 只是该 userns 的
+ * 映射视图；绝不映射第二个 uid、绝不把 0 映射到宿主 0。
+ *
+ * 外层 euid/egid 在 main 入口保存：unshare 后 geteuid() 变为内层 0，
+ * 所有宿主侧所有权/路径判断必须用保存值。 */
+static uid_t sb_outer_euid;
+static gid_t sb_outer_egid;
+
+static int sb_nonroot(void)
+{
+	return sb_outer_euid != 0;
+}
+
+/* 非 root 私有基目录默认值（XDG_RUNTIME_DIR → ~/.cache 回退）。 */
+static const char *sb_default_base_nonroot(void)
+{
+	static char buf[PATH_MAX];
+	const char *xdg = getenv("XDG_RUNTIME_DIR");
+	const char *home = getenv("HOME");
+	struct passwd *pw;
+	struct stat st;
+	int n;
+
+	if (buf[0])
+		return buf;
+	if (xdg && xdg[0] == '/' && !strstr(xdg, "..") &&
+	    stat(xdg, &st) == 0 && S_ISDIR(st.st_mode) &&
+	    st.st_uid == geteuid()) {
+		n = snprintf(buf, sizeof(buf), "%s/aik-sandbox", xdg);
+		if (n > 0 && (size_t)n < sizeof(buf))
+			return buf;
+	}
+	if (!home || home[0] != '/' || strstr(home, "..") ||
+	    stat(home, &st) != 0 || !S_ISDIR(st.st_mode) ||
+	    st.st_uid != geteuid()) {
+		pw = getpwuid(sb_outer_euid);
+		home = (pw && pw->pw_dir && pw->pw_dir[0] == '/') ?
+			pw->pw_dir : NULL;
+	}
+	if (!home)
+		die(1, "非 root 模式无法确定私有沙盒基目录（XDG_RUNTIME_DIR/HOME 均不可用；可用 AIKERNEL_SANDBOX_BASE 显式指定）");
+	n = snprintf(buf, sizeof(buf), "%s/.cache/aik-sandbox", home);
+	if (n < 0 || (size_t)n >= sizeof(buf))
+		die(1, "非 root 私有沙盒基目录路径过长");
+	return buf;
+}
+
+/* 非 root 私有目录硬校验：属主=调用者、权限 0700。不存在则 0700
+ * 创建；已有目录权限更宽则收紧到 0700，收紧失败=诚实拒绝。 */
+static void sb_private_dir_check(const char *path, const char *what)
+{
+	struct stat st;
+
+	if (stat(path, &st) != 0) {
+		if (errno != ENOENT)
+			die(1, "%s %s 不可用: %s", what, path, strerror(errno));
+		if (mkdir_p_soft(path, 0700))
+			die(1, "创建 %s %s 失败: %s", what, path,
+			    strerror(errno));
+		if (stat(path, &st) != 0)
+			die(1, "%s %s 创建后不可访问: %s", what, path,
+			    strerror(errno));
+	}
+	if (!S_ISDIR(st.st_mode))
+		die(1, "%s %s 不是目录", what, path);
+	if (st.st_uid != geteuid())
+		die(1, "%s %s 属主 uid=%u 不是调用者 uid=%u"
+		    "（拒绝把他人目录当沙盒私有目录）", what, path,
+		    (unsigned)st.st_uid, (unsigned)geteuid());
+	if ((st.st_mode & 077) != 0) {
+		if (chmod(path, 0700))
+			die(1, "%s %s 权限 %03o 过宽且无法收紧到 0700: %s",
+			    what, path, (unsigned)(st.st_mode & 0777),
+			    strerror(errno));
+		fprintf(stderr, "aik-sandbox: %s %s 权限已收紧到 0700\n",
+			what, path);
+	}
+}
+
+/* 沙盒基目录（默认 /sandbox；测试可覆盖，但拒绝 '/' 与 ".."）；
+ * 非 root 默认 $XDG_RUNTIME_DIR/aik-sandbox 或 $HOME/.cache/aik-sandbox，
+ * 并强制私有目录校验（0700、属主=调用者）。 */
 static const char *sb_base(void)
 {
 	static char buf[PATH_MAX];
@@ -566,8 +654,12 @@ static const char *sb_base(void)
 
 	if (buf[0])
 		return buf;
-	if (!e || !e[0])
-		e = SB_BASE_DEFAULT;
+	if (!e || !e[0]) {
+		if (sb_nonroot())
+			e = sb_default_base_nonroot();
+		else
+			e = SB_BASE_DEFAULT;
+	}
 	n = strlen(e);
 	if (e[0] != '/' || strstr(e, "..") || n >= sizeof(buf) - 1)
 		die(1, "非法 AIKERNEL_SANDBOX_BASE: %s", e);
@@ -576,6 +668,8 @@ static const char *sb_base(void)
 		buf[--n] = '\0';
 	if (n <= 1)
 		die(1, "AIKERNEL_SANDBOX_BASE 不能是 /");
+	if (sb_nonroot())
+		sb_private_dir_check(buf, "AIKERNEL_SANDBOX_BASE");
 	return buf;
 }
 
@@ -715,10 +809,23 @@ static const char *artifact_root(void)
 
 	if (buf[0])
 		return buf;
-	if (!e || !e[0])
+	if (!e || !e[0]) {
+		if (sb_nonroot()) {
+			int w = snprintf(buf, sizeof(buf), "%s/artifacts",
+					 sb_base());
+
+			if (w < 0 || (size_t)w >= sizeof(buf))
+				die(1, "非 root 产物根路径过长");
+			sb_private_dir_check(buf, "产物根");
+			return buf;
+		}
 		return SB_ARTIFACT_DEFAULT;
+	}
 	n = strlen(e);
 	if (e[0] != '/' || strstr(e, "..") || n >= sizeof(buf) - 1) {
+		if (sb_nonroot())
+			die(1, "非法 AIKERNEL_SANDBOX_ARTIFACTS '%s'"
+			    "（非 root 要求绝对路径且无 ..）", e);
 		fprintf(stderr, "aik-sandbox: 警告: 非法 AIKERNEL_SANDBOX_ARTIFACTS"
 			"（%s），改用 %s\n", e, SB_ARTIFACT_DEFAULT);
 		return SB_ARTIFACT_DEFAULT;
@@ -726,6 +833,8 @@ static const char *artifact_root(void)
 	memcpy(buf, e, n + 1);
 	while (n > 1 && buf[n - 1] == '/')
 		buf[--n] = '\0';
+	if (sb_nonroot())
+		sb_private_dir_check(buf, "AIKERNEL_SANDBOX_ARTIFACTS");
 	return buf;
 }
 
@@ -2050,6 +2159,28 @@ static void bind_rw(const char *src, const char *dst, int restrict_dev)
 }
 
 
+/* CON-02(d)：userns 内的“只读绑定”软失败版。bind 本身可用；但宿主
+ * 文件若落在 tmpfs（如 /etc/resolv.conf → /run/...）或其它非 userns
+ * 属主 superblock 上，MS_REMOUNT|MS_RDONLY 会 EPERM。此时保留 bind
+ * （宿主文件 DAC 仍按外层 uid 判定，沙盒内 uid 0 映射到调用者，写
+ * 不进 root 属主文件），并明确告警——不静默假装只读成功。 */
+static void bind_ro_soft(const char *src, const char *dst, int recursive)
+{
+	unsigned long bind_flag = recursive ? MS_BIND | MS_REC : MS_BIND;
+
+	if (mount(src, dst, NULL, bind_flag, NULL)) {
+		fprintf(stderr, "aik-sandbox: 警告: userns 内 bind %s -> %s "
+			"失败（忽略）: %s\n", src, dst, strerror(errno));
+		return;
+	}
+	if (mount(NULL, dst, NULL,
+		  MS_BIND | MS_REMOUNT | MS_RDONLY | MS_NOSUID | MS_NODEV,
+		  NULL))
+		fprintf(stderr, "aik-sandbox: 警告: userns 内只读 remount %s "
+			"失败（bind 保留；宿主文件仍按外层 uid 做 DAC）: %s\n",
+			dst, strerror(errno));
+}
+
 static void copy_file(const char *src, const char *dst, mode_t mode)
 {
 	char buf[8192];
@@ -2199,6 +2330,7 @@ struct child_args {
 	const char *cgroup_dir;                 /* fallback 自挂载；NULL = 不挂 */
 	const char *artifact_host;              /* 宿主产物目录；NULL = 不挂 */
 	int net_none;
+	int userns;                             /* CON-02(d)：userns 组装路径 */
 	/* W81d：非空 = setns 进该具名 netns（veth 拓扑；net_none 同时为 0） */
 	const char *net_join;
 	/* W79：磁盘根 + 声明式 bind（源与目标同绝对路径） */
@@ -2404,8 +2536,40 @@ static int sandbox_child(void *argp)
 		bind_ro("/usr", path, 0);
 	}
 	snprintf(path, sizeof(path), "%s/sys", mnt);
-	if (mount("sysfs", path, "sysfs",
-		  MS_RDONLY | MS_NOSUID | MS_NODEV, NULL)) {
+	if (a->userns) {
+		/* CON-02(d)：非特权 userns 里新 sysfs 只在 netns 属主于本
+		 * userns 时可挂（--net none 成立）；默认宿主网络下 EPERM。
+		 * 回退宿主 /sys 递归只读绑定（与 root 模式回退同一取舍：
+		 * netns 视图是宿主），remount ro 失败则明示；两者都失败时
+		 * /sys 退化为空 tmpfs（sysfs 不可用，绝不静默假装可用）。 */
+		if (mount("sysfs", path, "sysfs",
+			  MS_RDONLY | MS_NOSUID | MS_NODEV, NULL)) {
+			fprintf(stderr, "aik-sandbox: 警告: userns 内新 sysfs "
+				"挂载失败（%s），回退宿主 /sys ro bind"
+				"（netns 视图为宿主）\n", strerror(errno));
+			if (mount("/sys", path, NULL, MS_BIND | MS_REC,
+				  NULL) == 0) {
+				if (mount(NULL, path, NULL,
+					  MS_BIND | MS_REMOUNT | MS_RDONLY |
+					  MS_NOSUID | MS_NODEV, NULL))
+					fprintf(stderr, "aik-sandbox: 警告: 宿主 "
+						"/sys 只读 remount 失败（%s）；"
+						"嵌套 userns 内 sysfs 写面仍受"
+						"内核能力检查限制\n",
+						strerror(errno));
+			} else {
+				fprintf(stderr, "aik-sandbox: 警告: 宿主 /sys "
+					"也无法挂入（%s），/sys 退化为空 "
+					"tmpfs（sysfs 不可用）\n",
+					strerror(errno));
+				if (mount("tmpfs", path, "tmpfs",
+					  MS_NOSUID | MS_NODEV, "mode=0755"))
+					die(2, "挂载空 /sys: %s",
+					    strerror(errno));
+			}
+		}
+	} else if (mount("sysfs", path, "sysfs",
+			 MS_RDONLY | MS_NOSUID | MS_NODEV, NULL)) {
 		fprintf(stderr, "aik-sandbox: 新 sysfs 挂载失败（%s），回退"
 			"宿主 /sys ro bind（netns 视图仍可能是宿主）\n",
 			strerror(errno));
@@ -2427,12 +2591,18 @@ static int sandbox_child(void *argp)
 		else
 			snprintf(path, sizeof(path), "%s/etc/%s", mnt, base);
 		close(open(path, O_CREAT | O_WRONLY, 0444));
-		bind_ro(f, path, 0);
+		if (a->userns)
+			bind_ro_soft(f, path, 0);
+		else
+			bind_ro(f, path, 0);
 	}
 	if (file_exists("/etc/aikernel")) {
 		snprintf(path, sizeof(path), "%s/etc/aikernel", mnt);
 		mkdir_p(path, 0755);
-		bind_ro("/etc/aikernel", path, 0);
+		if (a->userns)
+			bind_ro_soft("/etc/aikernel", path, 0);
+		else
+			bind_ro("/etc/aikernel", path, 0);
 	}
 	/* O-8：宿主 awk/which 是经 /etc/alternatives 的链（/etc 白名单不
 	 * 含 alternatives 目录，链在沙箱内断头——AI bash 面 awk: not found
@@ -2460,7 +2630,10 @@ static int sandbox_child(void *argp)
 				 "%s/etc/alternatives/%s",
 				 mnt, sb_alt_fixups[k].name);
 			close(open(path, O_CREAT | O_WRONLY, 0444));
-			bind_ro(sb_alt_fixups[k].real, path, 0);
+			if (a->userns)
+				bind_ro_soft(sb_alt_fixups[k].real, path, 0);
+			else
+				bind_ro(sb_alt_fixups[k].real, path, 0);
 		}
 	}
 
@@ -2518,6 +2691,18 @@ static int sandbox_child(void *argp)
 	snprintf(path, sizeof(path), "%s/root/.aikernel/provider.toml", mnt);
 	copy_file(src, path, 0600);
 
+	/* 9b. CON-02(d)：userns 下 procfs 必须在 pivot_root 之前挂到新根
+	 *     （L1 6.8 实证：pivot 之后在 userns 内 mount procfs 返回 EPERM）。
+	 *     procfs superblock 绑定本 PID namespace；pivot 后它就是 /proc，
+	 *     只列沙盒进程，绝不回退宿主 /proc。 */
+	if (a->userns) {
+		snprintf(path, sizeof(path), "%s/proc", mnt);
+		if (mount("proc", path, "proc",
+			  MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL))
+			die(2, "挂载沙盒内新 procfs（pivot 前）: %s",
+			    strerror(errno));
+	}
+
 	/* 10. 切根：优先 pivot_root（常规 rootfs 环境）；失败（如 initramfs
 	 *    rootfs——内核不允许从 rootfs pivot，qemu 演练实证 EINVAL）
 	 *    回退 busybox switch_root 同款 MS_MOVE+chroot */
@@ -2547,10 +2732,15 @@ static int sandbox_child(void *argp)
 	 *      的机会（--net none 的 net sysctl 也一并不给写）。AIKernel 的
 	 *      /proc/ai 是 procfs 顶层节点，新挂后照常可读。失败即失败，
 	 *      绝不回退宿主 /proc bind（否则隔离承诺失效）。 */
-	if (mount("proc", "/proc", "proc",
-		  MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL))
-		die(2, "挂载沙盒内新 procfs: %s（不回退宿主 /proc bind）",
-		    strerror(errno));
+	if (!a->userns) {
+		if (mount("proc", "/proc", "proc",
+			  MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL))
+			die(2, "挂载沙盒内新 procfs: %s（不回退宿主 /proc "
+			    "bind）", strerror(errno));
+	} else if (!file_exists("/proc/self/uid_map")) {
+		/* userns：proc 已在 pivot 前挂入；这里只验证没有丢失 */
+		die(2, "userns 沙盒内 /proc 不可见（pivot 前挂载丢失）");
+	}
 
 	/* 11. 身份与运行时环境 */
 	if (sethostname(a->name, strlen(a->name)))
@@ -2624,6 +2814,7 @@ static void config_defaults(struct sb_config *c)
 	c->lim.mem_mb = SB_DEF_MEM_MB;
 	c->lim.pids_max = SB_DEF_PIDS;
 	c->cgroup = 1;
+	c->userns = 0;
 	c->status_fd = -1;
 }
 
@@ -2694,6 +2885,10 @@ static int parse_opts(struct sb_config *c, int argc, char **argv, int i)
 		}
 		if (strcmp(a, "--usr-overlay") == 0) {
 			c->usr_overlay = 1;
+			continue;
+		}
+		if (strcmp(a, "--userns") == 0) {
+			c->userns = 1;
 			continue;
 		}
 		if (strcmp(a, "--no-cgroup") == 0) {
@@ -2827,6 +3022,63 @@ static int parse_opts(struct sb_config *c, int argc, char **argv, int i)
 	return i;
 }
 
+/* CON-02(d)：进入无特权 user namespace。只写一行 uid/gid 映射：
+ * 内层 0 ↔ 外层调用者 euid/egid；setgroups=deny（非特权 gid_map 前提）。
+ * 不映射第二个 uid，不把 0 映射到宿主 0。 */
+static void sb_userns_enter(void)
+{
+	char buf[64];
+
+	if (unshare(CLONE_NEWUSER))
+		die(2, "unshare(CLONE_NEWUSER): %s（内核未开启非特权 "
+		    "user namespace？）", strerror(errno));
+	snprintf(buf, sizeof(buf), "0 %u 1\n", (unsigned)sb_outer_euid);
+	if (write_file("/proc/self/uid_map", buf))
+		die(2, "写 /proc/self/uid_map（0 -> %u）失败: %s",
+		    (unsigned)sb_outer_euid, strerror(errno));
+	if (write_file("/proc/self/setgroups", "deny\n"))
+		die(2, "写 /proc/self/setgroups=deny 失败: %s",
+		    strerror(errno));
+	snprintf(buf, sizeof(buf), "0 %u 1\n", (unsigned)sb_outer_egid);
+	if (write_file("/proc/self/gid_map", buf))
+		die(2, "写 /proc/self/gid_map（0 -> %u）失败: %s",
+		    (unsigned)sb_outer_egid, strerror(errno));
+}
+
+/* --userns 位置校验：仅 run；非 root 的 run 必须带；root 带=拒绝
+ * （root 模式不需要，且不允许 0->0 映射）。 */
+static void sb_check_userns_opt(const struct sb_config *c, int for_run)
+{
+	if (c->userns && !for_run)
+		die(1, "--userns 仅 run 支持（create 只准备宿主侧目录）");
+	if (sb_nonroot()) {
+		if (for_run && !c->userns)
+			die(1, "需要 root 或 --userns：非 root 必须在无特权 "
+			    "user namespace 内组装沙盒（拒绝在宿主身份下组装）");
+	} else if (c->userns) {
+		die(1, "--userns 仅用于非 root；root 模式既有隔离不变"
+		    "（不允许 0->0 映射）");
+	}
+}
+
+/* 非 root 能力面拒绝：disk 后端（loop/mkfs）、join 宿主 netns、
+ * /usr overlay（userxattr 未验证）；cgroup 自动关闭（调用方打印一次
+ * 降级提示）。 */
+static void sb_check_nonroot_limits(struct sb_config *c)
+{
+	if (!sb_nonroot())
+		return;
+	if (c->backing_disk)
+		die(1, "非 root 模式不支持 --backing=disk：loop/mkfs 需要 root");
+	if (c->net_join[0])
+		die(1, "非 root 模式不支持 --net=join:%s：宿主 netns 不属于"
+		    "该用户命名空间", c->net_join);
+	if (c->usr_overlay)
+		die(1, "非 root 模式不支持 --usr-overlay：overlayfs "
+		    "userxattr 兼容未完成");
+	c->cgroup = 0;
+}
+
 static void lim_from_meta(struct sb_config *c, const struct sb_meta *m)
 {
 	c->lim.cpus_x100 = m->cpus_x100;
@@ -2846,7 +3098,7 @@ static int cmd_create(const char *name, int argc, char **argv, int opti)
 	char dir[PATH_MAX], mnt[PATH_MAX], art[PATH_MAX], info[PATH_MAX];
 	char pids[512], cgdir[PATH_MAX];
 	char netbuf[SB_NETNS_NAME_MAX + 8];
-	int lockfd, cgexists, stop;
+	int lockfd, cgexists, stop, cg_auto_off;
 
 	config_defaults(&cfg);
 	config_env(&cfg);
@@ -2855,6 +3107,9 @@ static int cmd_create(const char *name, int argc, char **argv, int opti)
 		die(1, "create 的多余参数: %s", argv[stop]);
 	if (cfg.status_fd >= 0)
 		die(1, "--status-fd 仅 run 支持（create 无状态可报）");
+	sb_check_userns_opt(&cfg, 0);
+	sb_check_nonroot_limits(&cfg);
+	cg_auto_off = sb_nonroot();
 	if (!valid_name(name))
 		die(1, "非法区名 '%s'（允许 [A-Za-z0-9._-]，不许点开头/连续点）",
 		    name ? name : "");
@@ -2892,6 +3147,11 @@ static int cmd_create(const char *name, int argc, char **argv, int opti)
 	if (cfg.cgroup) {
 		if (cg_setup(name, &cfg.lim, &st, info, sizeof(info)) < 0)
 			snprintf(info, sizeof(info), "cgroup=off");
+	} else if (cg_auto_off) {
+		fprintf(stderr, "aik-sandbox: 非 root userns 模式：cgroup 自动"
+			"关闭，资源限额降级（cpus/mem/pids 不生效）\n");
+		memset(&st, 0, sizeof(st));
+		snprintf(info, sizeof(info), "cgroup=off");
 	} else {
 		fprintf(stderr, "aik-sandbox: 警告: cgroup 已被显式禁用"
 			"（--no-cgroup / AIKERNEL_SANDBOX_NO_CGROUP），"
@@ -3131,7 +3391,7 @@ static int cmd_run(const char *name, int argc, char **argv, int opti)
 	void *stack;
 	pid_t pid;
 	int st_status = 0, lockfd, ephemeral = 0;
-	int sep, have_meta, i, disk = 0;
+	int sep, have_meta, i, disk = 0, cg_auto_off;
 	long created0 = 0;
 	char old_image[PATH_MAX] = "";
 	char image[PATH_MAX] = "";
@@ -3176,12 +3436,15 @@ static int cmd_run(const char *name, int argc, char **argv, int opti)
 	child_argv[child_argc] = NULL;
 	if (child_argc < 1)
 		die(1, "run 需要 -- <cmd> [args...]");
+	sb_check_userns_opt(&cfg, 1);
+	sb_check_nonroot_limits(&cfg);
 	/* 参数面校验通过：此后失败一律归沙箱组装面（phase=setup）。 */
 	if (cfg.status_fd >= 0 && cfg.status_fd != sb_status_fd) {
 		sb_status_init(cfg.status_fd);
 		sb_status_install_sigs();
 	}
 	sb_status_phase = "setup";
+	cg_auto_off = sb_nonroot();
 	for (i = 0; i < cfg.ro_n; i++)
 		ro_ptrs[i] = cfg.ro_paths[i];
 	for (i = 0; i < cfg.rw_n; i++)
@@ -3211,6 +3474,14 @@ static int cmd_run(const char *name, int argc, char **argv, int opti)
 		cfg.backing_disk = 1;
 		snprintf(cfg.image, sizeof(cfg.image), "%s", img);
 	}
+	if (disk && sb_nonroot())
+		die(1, "非 root 模式不支持磁盘后端（--backing=disk 或 "
+		    "create 落盘的镜像）：loop/mkfs 需要 root");
+
+	/* CON-02(d)：非 root 的 run 在宿主侧准备完成后进入 userns；
+	 * 之后的 clone 在新 userns 内建 mount/pid/uts(/net) 命名空间。 */
+	if (cfg.userns)
+		sb_userns_enter();
 
 	snprintf(dir, sizeof(dir), "%s/%s", sb_base(), name);
 	snprintf(mnt, sizeof(mnt), "%s/root", dir);
@@ -3237,8 +3508,14 @@ static int cmd_run(const char *name, int argc, char **argv, int opti)
 	if (cfg.cgroup) {
 		if (cg_setup(name, &cfg.lim, &st, info, sizeof(info)) < 0)
 			snprintf(info, sizeof(info), "cgroup=off");
+	} else if (cg_auto_off) {
+		fprintf(stderr, "aik-sandbox: 非 root userns 模式：cgroup 自动"
+			"关闭，资源限额降级（cpus/mem/pids 不生效）\n");
+		memset(&st, 0, sizeof(st));
+		snprintf(info, sizeof(info), "cgroup=off");
 	} else {
-		fprintf(stderr, "aik-sandbox: 警告: cgroup 已被显式禁用，"
+		fprintf(stderr, "aik-sandbox: 警告: cgroup 已被显式禁用"
+			"（--no-cgroup / AIKERNEL_SANDBOX_NO_CGROUP），"
 			"资源限额降级\n");
 		memset(&st, 0, sizeof(st));
 		snprintf(info, sizeof(info), "cgroup=off");
@@ -3271,6 +3548,7 @@ static int cmd_run(const char *name, int argc, char **argv, int opti)
 	a.cgroup_dir = st.enabled ? st.dir : NULL;
 	a.artifact_host = art[0] ? art : NULL;
 	a.net_none = cfg.net_none;
+	a.userns = cfg.userns;
 	a.net_join = cfg.net_join[0] ? cfg.net_join : NULL;
 	a.backing_disk = disk;
 	a.loopdev = cfg.loopdev;
@@ -3682,6 +3960,10 @@ static void usage(FILE *fp)
 "                   timeout|signal> rc=<n>；可选，写失败不影响退出码与\n"
 "                   输出（调用方据 phase 区分命令结果与沙箱面故障）\n"
 "\n"
+"  --userns         仅 run；非 root 必需。无特权 user namespace：\n"
+"                   内层 uid 0 只映射到调用者外层 uid；禁用\n"
+"                   --backing=disk / --net=join / --usr-overlay；\n"
+"                   cgroup 自动关闭（资源限额降级）\n"
 "环境变量：AIKERNEL_SANDBOX_CPUS/MEM_MB/PIDS/NET/NO_CGROUP，\n"
 "          AIKERNEL_SANDBOX_ARTIFACTS（宿主产物根，默认\n"
 "          /var/ai/sandbox-artifacts；沙盒内固定为\n"
@@ -3690,9 +3972,19 @@ static void usage(FILE *fp)
 
 int main(int argc, char **argv)
 {
+	/* 外层身份必须在任何 unshare 之前保存（userns 内 geteuid()=0） */
+	sb_outer_euid = geteuid();
+	sb_outer_egid = getegid();
 	if (argc < 2) {
 		usage(stderr);
 		return 1;
+	}
+	if (strcmp(argv[1], "--occ-probe") == 0) {
+		/* OCC 能力探针（无副作用）：版本门槛用。旧 occ 认
+		 * --rw-path/--status-fd；CON-02(d) 起加 --userns。 */
+		fputs("aik-sandbox --occ-probe: --rw-path=1 --status-fd=1 "
+		      "--userns=1\n", stdout);
+		return 0;
 	}
 	if (strcmp(argv[1], "create") == 0) {
 		if (argc < 3) {

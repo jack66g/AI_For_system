@@ -41,6 +41,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <poll.h>
 #include <pwd.h>				/* P-2：per-user 回退取名 */
 #include <signal.h>
@@ -254,35 +255,11 @@ static int sb_run_capture(char *const argv[], long long timeout_ms,
 	return sb_run_capture_ex(argv, timeout_ms, res, 0, NULL, 0);
 }
 
-/* ---- sudo 包装（非 root 组装 namespace 用；仅此用途） ---- */
+/* ---- argv 前缀（CON-02(d) 起恒为空：非 root 走 userns，不再 sudo） ---- */
 
-static int sudo_ok(void)
-{
-	char *argv[4];
-	sb_run r;
-	int ok;
-
-	if (geteuid() == 0)
-		return 1;
-	argv[0] = (char *)"sudo";
-	argv[1] = (char *)"-n";
-	argv[2] = (char *)"true";
-	argv[3] = NULL;
-	if (sb_run_capture(argv, 5000, &r))
-		return 0;
-	ok = (r.exit_code == 0);
-	sb_run_free(&r);
-	return ok;
-}
-
-/* sudo 前缀填充（返回 argv 起始下标；euid==0 时无前缀） */
 static int sb_prefix(char **v)
 {
-	if (geteuid() != 0) {
-		v[0] = (char *)"sudo";
-		v[1] = (char *)"-n";
-		return 2;
-	}
+	(void)v;
 	return 0;
 }
 
@@ -398,6 +375,169 @@ int occ_sandbox_ensure_user_workdir(const char *path, uid_t uid, gid_t gid)
 	return 0;
 }
 
+/* ---- CON-02(d)：非 root 无特权 userns 沙盒 ---- */
+
+/* 私有基目录：显式 env 优先；否则 $XDG_RUNTIME_DIR/aik-sandbox，再
+ * $HOME/.cache/aik-sandbox。这里只做与 aik-sandbox 同口径的保守计算；
+ * 真正的绝对路径/属主/0700 硬校验在二进制侧（会再次拒绝）。 */
+static int sb_private_base(char *buf, size_t len)
+{
+	const char *e = getenv("AIKERNEL_SANDBOX_BASE");
+	const char *xdg;
+	const char *home;
+	struct passwd *pw;
+	struct stat st;
+	int n;
+
+	if (e && e[0]) {
+		if (e[0] != '/' || strstr(e, "..") || strlen(e) >= len)
+			return -1;
+		snprintf(buf, len, "%s", e);
+		return 0;
+	}
+	xdg = getenv("XDG_RUNTIME_DIR");
+	if (xdg && xdg[0] == '/' && !strstr(xdg, "..") &&
+	    stat(xdg, &st) == 0 && S_ISDIR(st.st_mode) &&
+	    st.st_uid == geteuid()) {
+		n = snprintf(buf, len, "%s/aik-sandbox", xdg);
+		if (n > 0 && (size_t)n < len)
+			return 0;
+	}
+	home = getenv("HOME");
+	if (!home || home[0] != '/' || strstr(home, "..") ||
+	    stat(home, &st) != 0 || !S_ISDIR(st.st_mode) ||
+	    st.st_uid != geteuid()) {
+		pw = getpwuid(geteuid());
+		home = (pw && pw->pw_dir && pw->pw_dir[0] == '/') ?
+			pw->pw_dir : NULL;
+	}
+	if (!home)
+		return -1;
+	n = snprintf(buf, len, "%s/.cache/aik-sandbox", home);
+	if (n < 0 || (size_t)n >= len)
+		return -1;
+	return 0;
+}
+
+static int sb_home_path(char *buf, size_t len)
+{
+	const char *h = getenv("HOME");
+	struct passwd *pw;
+	int n;
+
+	if (!h || h[0] != '/' || strstr(h, "..")) {
+		pw = getpwuid(geteuid());
+		h = (pw && pw->pw_dir) ? pw->pw_dir : NULL;
+	}
+	if (!h)
+		return -1;
+	n = snprintf(buf, len, "%s", h);
+	return (n > 0 && (size_t)n < len) ? 0 : -1;
+}
+
+/* 非 root 工作区两级回退：/var/ai/work/<user>（控制台登录预建，可写
+ * 且属主=调用者才用）→ $HOME/.aikernel/work（0700 懒建）。两者都不
+ * 可用=诚实拒绝（调用方 fail-closed）。 */
+static int sb_private_workdir(char *buf, size_t len)
+{
+	char udir[256];
+	char home[PATH_MAX];
+	char wdir[PATH_MAX];
+	struct stat st;
+	int n;
+
+	if (occ_sandbox_user_workdir_for(geteuid(), udir, sizeof(udir)) == 0) {
+		if (stat(udir, &st) == 0 && S_ISDIR(st.st_mode) &&
+		    st.st_uid == geteuid() &&
+		    access(udir, W_OK | X_OK) == 0) {
+			snprintf(buf, len, "%s", udir);
+			return 0;
+		}
+		if (occ_sandbox_ensure_user_workdir(udir, geteuid(),
+						    getgid()) == 0 &&
+		    stat(udir, &st) == 0 && S_ISDIR(st.st_mode) &&
+		    st.st_uid == geteuid() &&
+		    access(udir, W_OK | X_OK) == 0) {
+			snprintf(buf, len, "%s", udir);
+			return 0;
+		}
+	}
+	if (sb_home_path(home, sizeof(home)))
+		return -1;
+	n = snprintf(wdir, sizeof(wdir), "%s/.aikernel", home);
+	if (n < 0 || (size_t)n >= sizeof(wdir))
+		return -1;
+	if (mkdir(wdir, 0700) && errno != EEXIST)
+		return -1;
+	if (stat(wdir, &st) || !S_ISDIR(st.st_mode) ||
+	    st.st_uid != geteuid())
+		return -1;
+	if ((st.st_mode & 077) && chmod(wdir, 0700))
+		return -1;
+	n = snprintf(wdir, sizeof(wdir), "%s/.aikernel/work", home);
+	if (n < 0 || (size_t)n >= sizeof(wdir))
+		return -1;
+	if (mkdir(wdir, 0700) && errno != EEXIST)
+		return -1;
+	if (stat(wdir, &st) || !S_ISDIR(st.st_mode) ||
+	    st.st_uid != geteuid() || access(wdir, W_OK | X_OK))
+		return -1;
+	if ((st.st_mode & 077) && chmod(wdir, 0700))
+		return -1;
+	snprintf(buf, len, "%s", wdir);
+	return 0;
+}
+
+/*
+ * 非 root workdir 收口。显式 workdir：属主必须是调用者且可写，且不
+ * 能是整个家目录//home//（只 bind 该目录本身，绝不 bind 整个家目录）。
+ * 默认 workdir：调用者拥有的可写具体目录可用；共享 /var/ai/work、
+ * 系统目录、家目录根、不可写目录一律改走两级私有回退。
+ */
+static int sb_nonroot_workdir(const occ_tool_ctx *ctx,
+			      const char *workdir_arg, char *workdir,
+			      size_t len)
+{
+	int explicit_wd = workdir_arg && workdir_arg[0];
+	struct stat st;
+	char home[PATH_MAX];
+
+	if (explicit_wd) {
+		if (stat(workdir, &st) || !S_ISDIR(st.st_mode) ||
+		    st.st_uid != geteuid() || access(workdir, W_OK | X_OK))
+			return -1;
+	} else {
+		int private_needed = 0;
+
+		if (!ctx->workdir || !ctx->workdir[0] ||
+		    strcmp(workdir, OCC_SANDBOX_SHARED_WORKDIR) == 0)
+			private_needed = 1;
+		else if (stat(workdir, &st) || !S_ISDIR(st.st_mode) ||
+			 st.st_uid != geteuid() ||
+			 access(workdir, W_OK | X_OK))
+			private_needed = 1;
+		if (!private_needed &&
+		    (strcmp(workdir, "/") == 0 ||
+		     strcmp(workdir, "/home") == 0))
+			private_needed = 1;
+		if (!private_needed && sb_home_path(home, sizeof(home)) == 0 &&
+		    strcmp(workdir, home) == 0)
+			private_needed = 1;
+		if (!private_needed)
+			return 0;
+		if (sb_private_workdir(workdir, len))
+			return -1;
+		fprintf(stderr, "occ-bash: non-root workspace %s\n",
+			workdir);
+		return 0;
+	}
+	if (strcmp(workdir, "/") == 0 || strcmp(workdir, "/home") == 0)
+		return -1;
+	if (sb_home_path(home, sizeof(home)) == 0 && strcmp(workdir, home) == 0)
+		return -1;
+	return 0;
+}
+
 /* ---- 能力探测（一次/进程；沙盒版本不足=不可用） ----
  * 一次 --occ-probe 同时判两件事：
  *   --rw-path   → 能把 workdir 挂进沙箱（版本门槛，缺了拒绝执行）
@@ -405,6 +545,7 @@ int occ_sandbox_ensure_user_workdir(const char *path, uid_t uid, gid_t gid)
  */
 #define SB_PROBE_RWPATH   0x1
 #define SB_PROBE_STATUSFD 0x2
+#define SB_PROBE_USERNS   0x4
 
 static int g_sb_probe_cached = -1;
 
@@ -427,6 +568,8 @@ static int sb_probe(void)
 			g_sb_probe_cached |= SB_PROBE_RWPATH;
 		if (strstr(r.out, "--status-fd"))
 			g_sb_probe_cached |= SB_PROBE_STATUSFD;
+		if (strstr(r.out, "--userns"))
+			g_sb_probe_cached |= SB_PROBE_USERNS;
 	}
 	sb_run_free(&r);
 	return g_sb_probe_cached;
@@ -440,6 +583,11 @@ static int sb_supports_rwpath(void)
 static int sb_supports_statusfd(void)
 {
 	return (sb_probe() & SB_PROBE_STATUSFD) != 0;
+}
+
+static int sb_supports_userns(void)
+{
+	return (sb_probe() & SB_PROBE_USERNS) != 0;
 }
 
 /* 测试钩子：清空探测缓存（单测换 stub 沙箱用；生产不调） */
@@ -593,9 +741,18 @@ int occ_sandbox_bash(const occ_tool_ctx *ctx, const char *command,
 		occ_ob_puts(o, L_("ERROR: bash 工具不可用：aik-sandbox 版本过旧（不识别 --rw-path，无法把工作目录挂入沙箱）。请升级 aik-sandbox 或用 OCC_SANDBOX_BIN 指向当前版本（user/ai-runtime/sandbox/aik-sandbox.c 构建）。拒绝执行（不降级裸跑）。"));
 		return -1;
 	}
-	if (!sudo_ok()) {
-		occ_ob_puts(o, L_("ERROR: bash 工具不可用：当前非 root 且 sudo -n 不可用——组装 namespace 需要特权。拒绝执行（不降级裸跑）。"));
-		return -1;
+	if (geteuid() != 0) {
+		char sbase[PATH_MAX];
+
+		if (!sb_supports_userns()) {
+			occ_ob_puts(o, L_("ERROR: bash 工具不可用：当前非 root，且 aik-sandbox 不支持 --userns（无特权 user namespace 沙箱）。请升级 aik-sandbox；拒绝执行（不降级裸跑）。"));
+			return -1;
+		}
+		if (sb_private_base(sbase, sizeof(sbase)) ||
+		    setenv("AIKERNEL_SANDBOX_BASE", sbase, 1)) {
+			occ_ob_puts(o, L_("ERROR: bash 工具不可用：无法确定非 root 私有沙盒基目录（XDG_RUNTIME_DIR / HOME / AIKERNEL_SANDBOX_BASE）。拒绝执行（不降级裸跑）。"));
+			return -1;
+		}
 	}
 
 	/* 1) workdir 解析（默认 occ 启动目录） */
@@ -634,31 +791,25 @@ int occ_sandbox_bash(const occ_tool_ctx *ctx, const char *command,
 			return -1;
 		}
 		if (stat(workdir, &st) || !S_ISDIR(st.st_mode)) {
-			occ_ob_puts(o, L_("ERROR: bash 工作目录不可访问："));
-			occ_ob_puts(o, workdir);
-			return -1;
+			if (geteuid() == 0) {
+				occ_ob_puts(o, L_("ERROR: bash 工作目录不可访问："));
+				occ_ob_puts(o, workdir);
+				return -1;
+			}
+			/* 非 root：共享/不可用目录交给下面的两级私有回退 */
 		}
 	}
 
-	/* 1b) P-2 Phase A：共享回退工作区 per-user 化——workdir 为共享
-	 * 回退路径且调用者非 root 时，实际 rw 面改挂 /var/ai/work/<user>
-	 * （懒建 0700 属 uid:gid，已有目录不重建）。root（uid==0）保持
-	 * 共享路径不变（兼容现役+现有测试）；路径计算或懒建任一失败 =
-	 * 诚实回落共享路径（现状行为，不更糟不炸——部署侧未放开
-	 * /var/ai/work 时即此态）。stderr 一行披露（destroy 同款风格）。 */
-	if (getuid() != 0 &&
-	    strcmp(workdir, OCC_SANDBOX_SHARED_WORKDIR) == 0) {
-		char udir[256];		/* "/var/ai/work/"+登录名(≤64) 余量 */
-
-		if (occ_sandbox_user_workdir_for(getuid(), udir,
-						 sizeof(udir)) == 0 &&
-		    occ_sandbox_ensure_user_workdir(udir, getuid(),
-						    getgid()) == 0 &&
-		    strlen(udir) < sizeof(workdir)) {
-			snprintf(workdir, sizeof(workdir), "%s", udir);
-			fprintf(stderr, "occ-bash: per-user rw-path %s\n",
-				udir);
-		}
+	/* 1b) CON-02(d)：非 root 工作区收口——显式 workdir 须属主=调用
+	 * 者且可写；默认 workdir 为共享 /var/ai/work、系统目录、家目录根
+	 * 或不可写目录时，回退 /var/ai/work/<user>（可写才用）→
+	 * $HOME/.aikernel/work（0700 懒建）。root（euid==0）不进入本块，
+	 * 共享路径语义不变；两级回退都不可用=诚实拒绝（不降级裸跑）。 */
+	if (geteuid() != 0 &&
+	    sb_nonroot_workdir(ctx, workdir_arg, workdir,
+			       sizeof(workdir))) {
+		occ_ob_puts(o, L_("ERROR: bash 工具不可用：非 root 工作区不可用（需属主=调用者的可写目录，或 /var/ai/work/<user> / $HOME/.aikernel/work 可写）。拒绝执行（不降级裸跑）。"));
+		return -1;
 	}
 
 	/* 2) 区名（一调用一区） */
@@ -683,6 +834,8 @@ int occ_sandbox_bash(const occ_tool_ctx *ctx, const char *command,
 		argv[i++] = (char *)bin;
 		argv[i++] = (char *)"create";
 		argv[i++] = (char *)zone;
+		if (geteuid() != 0)
+			argv[i++] = (char *)"--no-cgroup";
 		argv[i] = NULL;
 		if (sb_run_capture(argv, 15000, &rr)) {
 			occ_ob_puts(o, L_("ERROR: bash 工具不可用：无法启动 aik-sandbox create。拒绝执行（不降级裸跑）。"));
@@ -709,6 +862,10 @@ int occ_sandbox_bash(const occ_tool_ctx *ctx, const char *command,
 		argv[i++] = (char *)bin;
 		argv[i++] = (char *)"run";
 		argv[i++] = (char *)zone;
+		if (geteuid() != 0) {
+			argv[i++] = (char *)"--userns";
+			argv[i++] = (char *)"--no-cgroup";
+		}
 		argv[i++] = (char *)"--rw-path";
 		argv[i++] = (char *)workdir;
 		if (want_st) {
@@ -967,11 +1124,22 @@ int occ_sandbox_bash_ex(const occ_tool_ctx *ctx, const char *command,
 		res->rc = -1;
 		return 0;
 	}
-	if (!sudo_ok()) {
-		snprintf(res->err, sizeof(res->err), "%s",
-			 L_("当前非 root 且 sudo -n 不可用——组装 namespace 需要特权；/~ 拒绝执行（不降级裸跑）"));
-		res->rc = -1;
-		return 0;
+	if (geteuid() != 0) {
+		char sbase[PATH_MAX];
+
+		if (!sb_supports_userns()) {
+			snprintf(res->err, sizeof(res->err), "%s",
+				 L_("aik-sandbox 不支持 --userns（非 root 无特权沙箱需要）；/~ 拒绝执行（不降级裸跑）"));
+			res->rc = -1;
+			return 0;
+		}
+		if (sb_private_base(sbase, sizeof(sbase)) ||
+		    setenv("AIKERNEL_SANDBOX_BASE", sbase, 1)) {
+			snprintf(res->err, sizeof(res->err), "%s",
+				 L_("无法确定非 root 私有沙盒基目录；/~ 拒绝执行（不降级裸跑）"));
+			res->rc = -1;
+			return 0;
+		}
 	}
 
 	/* 1) workdir 解析（口径同 occ_sandbox_bash） */
@@ -1018,27 +1186,24 @@ int occ_sandbox_bash_ex(const occ_tool_ctx *ctx, const char *command,
 			return 0;
 		}
 		if (stat(workdir, &st) || !S_ISDIR(st.st_mode)) {
-			snprintf(res->err, sizeof(res->err),
-				 L_("工作目录不可访问：%.300s"), workdir);
-			res->rc = -1;
-			return 0;
+			if (geteuid() == 0) {
+				snprintf(res->err, sizeof(res->err),
+					 L_("工作目录不可访问：%.300s"), workdir);
+				res->rc = -1;
+				return 0;
+			}
+			/* 非 root：交给两级私有回退 */
 		}
 	}
 
-	/* 1b) 共享回退工作区 per-user 化（同旧入口；失败诚实回落） */
-	if (getuid() != 0 &&
-	    strcmp(workdir, OCC_SANDBOX_SHARED_WORKDIR) == 0) {
-		char udir[256];
-
-		if (occ_sandbox_user_workdir_for(getuid(), udir,
-						 sizeof(udir)) == 0 &&
-		    occ_sandbox_ensure_user_workdir(udir, getuid(),
-						    getgid()) == 0 &&
-		    strlen(udir) < sizeof(workdir)) {
-			snprintf(workdir, sizeof(workdir), "%s", udir);
-			fprintf(stderr, "occ-bash: per-user rw-path %s\n",
-				udir);
-		}
+	/* 1b) CON-02(d)：非 root 工作区两级回退（同旧入口；都不可用=拒） */
+	if (geteuid() != 0 &&
+	    sb_nonroot_workdir(ctx, workdir_arg, workdir,
+			       sizeof(workdir))) {
+		snprintf(res->err, sizeof(res->err), "%s",
+			 L_("非 root 工作区不可用（需属主=调用者的可写目录，或 /var/ai/work/<user> / $HOME/.aikernel/work 可写）；/~ 拒绝执行（不降级裸跑）"));
+		res->rc = -1;
+		return 0;
 	}
 
 	/* 2) 区名（一调用一区） */
@@ -1065,6 +1230,8 @@ int occ_sandbox_bash_ex(const occ_tool_ctx *ctx, const char *command,
 		argv[i++] = (char *)bin;
 		argv[i++] = (char *)"create";
 		argv[i++] = (char *)zone;
+		if (geteuid() != 0)
+			argv[i++] = (char *)"--no-cgroup";
 		argv[i] = NULL;
 		if (sb_run_capture(argv, 15000, &rr)) {
 			snprintf(res->err, sizeof(res->err), "%s",
@@ -1119,6 +1286,10 @@ int occ_sandbox_bash_ex(const occ_tool_ctx *ctx, const char *command,
 		argv[i++] = (char *)bin;
 		argv[i++] = (char *)"run";
 		argv[i++] = (char *)zone;
+		if (geteuid() != 0) {
+			argv[i++] = (char *)"--userns";
+			argv[i++] = (char *)"--no-cgroup";
+		}
 		argv[i++] = (char *)"--rw-path";
 		argv[i++] = (char *)workdir;
 		if (statusfd) {
