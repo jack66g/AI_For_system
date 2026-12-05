@@ -139,6 +139,9 @@ known_hosts
 *~
 .DS_Store
 Thumbs.db
+# CON-03：test_tls_srv 编译时由 tls_certs_regen.sh 生成的测试证书
+# （含私钥的一次性测试件；生成物绝不入库）
+/tests/ai-runtime/suite/.tls-certs/
 
 # ---------------------------------------------------------------------------
 # 九、证据与临时工作区（不属于源码基线）

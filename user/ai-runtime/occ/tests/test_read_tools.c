@@ -543,6 +543,30 @@ static void build_fixtures(void)
 	put_fixture("sys/fs/cgroup/notdir", "x\n");
 	put_fixture("tmp/h.txt", "abc");
 	put_fixture("etc/shadow", "TOP-SECRET-R2-SHADOW\n");
+	/* CON-03 凭据面夹具：每个点名的拒绝路径一份带 marker 的文件，
+	 * 另加一份相似但应放行的模板。 */
+	put_fixture("home/alice/.aikernel/model.toml",
+		    "SECRET-CON03-MODEL\n");
+	put_fixture("home/alice/.aikernel/model.toml.example",
+		    "PUBLIC-EXAMPLE\n");
+	put_fixture("home/bob/.aikernel/provider.toml",
+		    "SECRET-CON03-PROVIDER\n");
+	put_fixture("home/alice/.aikernel/console-gate",
+		    "SECRET-CON03-GATE\n");
+	put_fixture("home/alice/.aikernel/aistreamd.conf",
+		    "SECRET-CON03-STREAM\n");
+	put_fixture("etc/aikernel/console-gate", "SECRET-CON03-ETCGATE\n");
+	put_fixture("etc/aikernel/aistreamd.conf", "SECRET-CON03-ETCSTREAM\n");
+	put_fixture("var/lib/aikernel/console-gate.last",
+		    "SECRET-CON03-LAST\n");
+	put_fixture("var/lib/aikernel/console-gate.last.vga",
+		    "SECRET-CON03-VGA\n");
+	put_fixture("var/lib/aikernel/console-gate.last.serial",
+		    "SECRET-CON03-SERIAL\n");
+	put_fixture("home/alice/.ssh/authorized_keys",
+		    "SECRET-CON03-AUTH\n");
+	put_fixture("etc/ssh/ssh_host_ed25519_key",
+		    "SECRET-CON03-HOSTKEY\n");
 	put_fixture("sys/fs/cgroup-evil/memory.current", "1\n");
 	{
 		char l[512], t[512];
@@ -2174,6 +2198,91 @@ static void test_file_hash(void)
 	}
 }
 
+/* CON-03：AI 读文件工具的凭据面。每个新点名路径至少 1 条拒绝；
+ * 相似但允许的模板放行 1 条；父目录软链绕行 1 条（logical 合法、
+ * realpath 落回凭据面）。 */
+static void test_file_hash_credentials(void)
+{
+	static const struct {
+		const char *path;
+		const char *secret;
+	} deny[] = {
+		{ "/home/alice/.aikernel/model.toml", "SECRET-CON03-MODEL" },
+		{ "/home/bob/.aikernel/provider.toml",
+		  "SECRET-CON03-PROVIDER" },
+		{ "/home/alice/.aikernel/console-gate", "SECRET-CON03-GATE" },
+		{ "/home/alice/.aikernel/aistreamd.conf",
+		  "SECRET-CON03-STREAM" },
+		{ "/etc/aikernel/console-gate", "SECRET-CON03-ETCGATE" },
+		{ "/etc/aikernel/aistreamd.conf", "SECRET-CON03-ETCSTREAM" },
+		{ "/var/lib/aikernel/console-gate.last",
+		  "SECRET-CON03-LAST" },
+		{ "/var/lib/aikernel/console-gate.last.vga",
+		  "SECRET-CON03-VGA" },
+		{ "/var/lib/aikernel/console-gate.last.serial",
+		  "SECRET-CON03-SERIAL" },
+		{ "/home/alice/.ssh/authorized_keys",
+		  "SECRET-CON03-AUTH" },
+		{ "/etc/ssh/ssh_host_ed25519_key",
+		  "SECRET-CON03-HOSTKEY" },
+	};
+	char args[600], tag[96];
+	char *txt = NULL;
+	aik_json *j;
+	int rc = 0;
+	size_t i;
+
+	for (i = 0; i < sizeof(deny) / sizeof(deny[0]); i++) {
+		snprintf(tag, sizeof(tag), "hash-cred-%zu", i);
+		snprintf(args, sizeof(args), "{\"path\":\"%s\"}",
+			 deny[i].path);
+		audit_reset();
+		j = run_j(OCC_T_FILE_HASH, args, 0, &txt, &rc);
+		ck_err(tag, j, OCC_T_FILE_HASH, "E_ARG", txt,
+		       deny[i].secret);
+		CK(!audit_find(deny[i].secret), "hash-cred-audit-no-secret");
+		aik_json_free(j);
+		free(txt);
+		txt = NULL;
+	}
+
+	/* 相似但允许：模板文件不是凭据，必须仍可读。 */
+	j = run_j(OCC_T_FILE_HASH,
+		  "{\"path\":\"/home/alice/.aikernel/model.toml.example\"}",
+		  0, &txt, &rc);
+	ck_env("hash-cred-allow-example", j, OCC_T_FILE_HASH);
+	CK(rc == 0 && js(jo(j, "data"), "hash") &&
+	   strlen(js(jo(j, "data"), "hash")) == 64,
+	   "hash-cred-allow-example-ok");
+	aik_json_free(j);
+	free(txt);
+	txt = NULL;
+
+	{
+		/* 父目录软链：/tmp/aiklink -> <root>/home/alice/.aikernel，
+		 * 逻辑路径不含禁止面，realpath 第二判必须拦下。 */
+		char link[512], target[512];
+
+		fixture_path(link, sizeof(link), "tmp/aiklink");
+		fixture_path(target, sizeof(target), "home/alice/.aikernel");
+		(void)unlink(link);
+		if (symlink(target, link) == 0) {
+			audit_reset();
+			j = run_j(OCC_T_FILE_HASH,
+				  "{\"path\":\"/tmp/aiklink/model.toml\"}",
+				  0, &txt, &rc);
+			ck_err("hash-cred-parent-symlink", j,
+			       OCC_T_FILE_HASH, "E_ARG", txt,
+			       "SECRET-CON03-MODEL");
+			CK(!audit_find("SECRET-CON03-MODEL"),
+			   "hash-cred-parent-symlink-audit");
+			aik_json_free(j);
+			free(txt);
+			txt = NULL;
+		}
+	}
+}
+
 static void test_policy_status(void)
 {
 	aik_json *j, *d;
@@ -2583,6 +2692,7 @@ int main(void)
 	test_upgrade_status();
 	test_conntrack_list();
 	test_file_hash();
+	test_file_hash_credentials();
 	test_policy_status();
 	test_audit_status();
 	test_plan_and_audit_failure();

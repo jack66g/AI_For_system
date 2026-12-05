@@ -14,6 +14,11 @@ MBEDTLS_LIBS := $(MBEDTLS_DIR)/library/libmbedtls.a \
 	        $(MBEDTLS_DIR)/library/libmbedx509.a \
 	        $(MBEDTLS_DIR)/library/libmbedcrypto.a
 
+# CON-03：测试私钥不随源码入库。test_tls_srv 编译前由 tls_certs_regen.sh
+# 生成一次性证书头文件；目录被 .gitignore 忽略，生成物不提交。
+TLS_CERT_DIR := $(CURDIR)/.tls-certs
+TLS_CERT_HEADER := $(TLS_CERT_DIR)/tls_test_certs.h
+
 TESTS   := test_workspace test_utf8_body test_http_retry test_cloud_stream test_provider_stream \
 	   test_parallel_toolcalls test_toolcall_backfill test_toolname_map \
 	   test_sandbox_tools test_plan_mode test_sme_degraded test_export_path \
@@ -334,6 +339,7 @@ test-e2e: all
 
 clean:
 	rm -f $(TESTS) test_sched_live netlink_probe test_netlink_batch
+	rm -rf .tls-certs
 
 .PHONY: all test test-e2e clean
 
@@ -343,10 +349,14 @@ test_streams: test_streams.c
 		../../../user/ai-runtime/runtime/netlink/ai_streams.c ../../../user/ai-runtime/runtime/netlink/ai_netlink_client.c ../../../user/ai-runtime/runtime/ai_types.c
 
 # W78 agent-D：mbedtls 服务端能力回归（SSL_SRV_C 回开）。
-# 私钥解析存留 + 回环 mTLS 握手（正/无证书/野CA 三路），内嵌一次性证书。
-test_tls_srv: test_tls_srv.c tls_test_certs.h
-	$(CC) $(CFLAGS) -I../../../user/ai-runtime -DMBEDTLS_CONFIG_FILE=\"mbedtls/mbedtls-trim.h\" \
+# 私钥解析存留 + 回环 mTLS 握手（正/无证书/野CA 三路），证书在编译前
+# 由 tls_certs_regen.sh 一次性生成（生成物 .tls-certs/ 不入库）。
+test_tls_srv: test_tls_srv.c $(TLS_CERT_HEADER)
+	$(CC) $(CFLAGS) -I../../../user/ai-runtime -I$(TLS_CERT_DIR) -DMBEDTLS_CONFIG_FILE=\"mbedtls/mbedtls-trim.h\" \
 		-I$(MBEDTLS_DIR)/include -o $@ test_tls_srv.c $(MBEDTLS_LIBS) -lpthread
+
+$(TLS_CERT_HEADER): tls_certs_regen.sh
+	sh ./tls_certs_regen.sh $(TLS_CERT_HEADER)
 
 # W78：宏工具单测（纯函数+R 件真跑；W 件的 executor 依赖以桩满足链接）
 test_macros: test_macros.c ../../../user/ai-runtime/executor/macro_tools.c \
