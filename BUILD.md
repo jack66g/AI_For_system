@@ -583,6 +583,23 @@ python3 packaging/factory/stage_kernel_modules.py --root "$factory_base_dir" --c
 `modules.builtin.modinfo` 保留构建账号的 UID/GID 1000 与 `0664`，新配方将其规范化。
 无网卡客机用同源内核实测加载和卸载了装配后的 `softdog`。
 
+#### 首启登录入口和共享配置
+
+从已经装配共享服务和内核模块的离线根树继续。选用 `--with-console-files` 可装入首启指南、
+字体、工具清单、SSH 加固、看门狗加载配置、`aik-gate` 系统组声明和控制台登录链。
+
+```sh
+sudo python3 packaging/factory/stage_manifest.py --root "$factory_base_dir" --repo "$build_repo" --with-api --with-service-files --with-console-files
+sudo python3 packaging/factory/stage_manifest.py --root "$factory_base_dir" --repo "$build_repo" --with-api --with-service-files --with-console-files --check
+sudo systemd-tmpfiles --root "$factory_base_dir" --create aikernel-console.conf
+```
+
+此步骤核对 root 的系统口令锁定状态、标准 bash 登录入口和 `aik-gate` 的保留 GID。
+对 `/root/.profile` 的替换只接受锁定发行版基座的原始字节；遇到自定义 profile 或优先级更高
+的 Bash 登录文件时，预检退出。打包前按 tmpfiles 声明准备三处运行目录。启动时 systemd
+创建组和缺失的运行目录，tty1 和 ttyS0 的单元须在 profile、
+`aik-console` 和 OCC 齐备后才能启动。tty2 使用发行版登录，admin 由首启向导设置口令并建立。
+
 ### 打版入口
 
 ```bash

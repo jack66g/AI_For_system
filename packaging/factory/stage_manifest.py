@@ -47,6 +47,30 @@ SERVICE_FILES = (
     "usr/local/share/aikernel/sme-seed.jsonl",
     "usr/local/share/aikernel/tools.json",
 )
+CONSOLE_FILES = (
+    "etc/aikernel/first-boot-guide.txt",
+    "etc/aikernel/models.d/cloud.toml",
+    "etc/aikernel/sme-seed.jsonl",
+    "etc/apt/apt.conf.d/51-aik-upgrade-policy",
+    "etc/default/locale",
+    "etc/fonts/fonts.conf",
+    "etc/modules-load.d/aik-softdog.conf",
+    "etc/ssh/sshd_config.d/50-aik-hardening.conf",
+    "etc/sysctl.d/50-aik-console-quiet.conf",
+    "etc/sysusers.d/aik-gate.conf",
+    "etc/tmpfiles.d/aikernel-console.conf",
+    "root/.fbtermrc",
+    "usr/local/share/aikernel/model-catalog.json",
+    "usr/local/share/aikernel/tool_catalog.txt",
+    "usr/local/share/aikernel/tools-sandbox.json",
+    "usr/local/share/aikernel/tools.openai.json",
+    "root/.profile",
+    "etc/systemd/system/getty@tty1.service.d/autologin.conf",
+    "etc/systemd/system/serial-getty@ttyS0.service.d/autologin.conf",
+)
+DISTRO_ROOT_PROFILE = bytes.fromhex(
+    "bbee58b1e0787bb851e7f7a4d0c187a8122d68eb67e5fa464696310398ac005b"
+)
 
 
 @contextmanager
@@ -77,7 +101,7 @@ def digest(stream, output=None):
     return result.digest()
 
 
-def present(parent, name, mode, expected, mtime_ns=None):
+def present(parent, name, mode, expected, mtime_ns=None, *, previous=None):
     """Return whether the destination exists and matches, or raise on conflict."""
     try:
         before = os.stat(name, dir_fd=parent, follow_symlinks=False)
@@ -94,30 +118,67 @@ def present(parent, name, mode, expected, mtime_ns=None):
             raise ValueError(f"expected root:root and mode {mode:04o}")
         if mtime_ns is not None and info.st_mtime_ns != mtime_ns:
             raise ValueError("destination timestamp differs from the prepared source")
-        if expected is not None and digest(stream) != expected:
-            raise ValueError("destination bytes differ from the prepared manifest source")
+        if expected is not None:
+            actual = digest(stream)
+            if actual != expected:
+                if actual == previous:
+                    return False
+                raise ValueError("destination bytes differ from the prepared manifest source")
     return True
 
 
-def manifest_entries(with_api, with_service_files):
+def read_account_rows(etc, name):
+    fd = os.open(name, FILE, dir_fd=etc)
+    with os.fdopen(fd, "rb") as source:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError(f"etc/{name}: expected a regular account database")
+        return [line.split(b":") for line in source.read().splitlines()]
+
+
+def check_console_accounts(root):
+    with directories(root, ("etc",)) as etc:
+        accounts = [row for row in read_account_rows(etc, "passwd") if row[0] == b"root"]
+        passwords = [row for row in read_account_rows(etc, "shadow") if row[0] == b"root"]
+        for group in read_account_rows(etc, "group"):
+            if len(group) >= 3 and (group[0] == b"aik-gate") != (group[2] == b"942"):
+                raise ValueError("console entry requires GID 942 reserved for aik-gate")
+    if (len(accounts) != 1 or len(accounts[0]) != 7
+            or accounts[0][2:4] != [b"0", b"0"]
+            or accounts[0][5:] != [b"/root", b"/bin/bash"]):
+        raise ValueError("console entry requires the standard root account and bash")
+    if (len(passwords) != 1 or len(passwords[0]) != 9
+            or not passwords[0][1].startswith((b"!", b"*"))):
+        raise ValueError("console entry requires the root password to be locked")
+    with directories(root, ("root",)) as home:
+        for name in (".bash_login", ".bash_profile"):
+            try:
+                os.stat(name, dir_fd=home, follow_symlinks=False)
+            except FileNotFoundError:
+                continue
+            raise ValueError(f"/root/{name} would override the console entry profile")
+
+
+def manifest_entries(with_api, with_service_files, with_console_files):
     for entry in FM.ENTRIES:
         if entry["installer"] == "refresh":
             yield entry
         elif with_api and entry["path"] == API_PATH:
             yield {**entry, "src": entry["rebuild_src"]}
-    if with_service_files:
-        for path in SERVICE_FILES:
+    for paths in (SERVICE_FILES if with_service_files else (),
+                  CONSOLE_FILES if with_console_files else ()):
+        for path in paths:
             yield dict(path=f"/{path}", src=f"factory/{path}", mode="0644",
-                       postprocess="none")
+                       postprocess="none",
+                       previous=DISTRO_ROOT_PROFILE if path == "root/.profile" else None)
 
 
-def preflight(root, repo, prepared, *, with_api=False, with_service_files=False):
+def preflight(root, repo, prepared, entries):
     missing = []
     pending = []
     errors = []
     seen = set()
     count = 0
-    for entry in manifest_entries(with_api, with_service_files):
+    for entry in entries:
         count += 1
         destination = PurePosixPath(entry["path"])
         if (destination.anchor != "/" or len(destination.parts) < 2
@@ -127,6 +188,7 @@ def preflight(root, repo, prepared, *, with_api=False, with_service_files=False)
         seen.add(destination)
 
         mode = int(entry["mode"], 8)
+        previous = entry.get("previous")
         payload = expected = None
         try:
             source = repo / entry["src"]
@@ -141,7 +203,7 @@ def preflight(root, repo, prepared, *, with_api=False, with_service_files=False)
         try:
             try:
                 with directories(root, destination.parts[1:-1]) as parent:
-                    matches = present(parent, destination.name, mode, expected)
+                    matches = present(parent, destination.name, mode, expected, previous=previous)
             except FileNotFoundError:
                 matches = False
         except (OSError, ValueError) as error:
@@ -150,13 +212,13 @@ def preflight(root, repo, prepared, *, with_api=False, with_service_files=False)
         if not matches:
             missing.append(destination)
             if expected is not None:
-                pending.append((destination, mode, payload, expected))
+                pending.append((destination, mode, payload, expected, previous))
     return count, missing, pending, errors
 
 
-def install_one(root, destination, mode, payload, expected, mtime_ns=None):
+def install_one(root, destination, mode, payload, expected, mtime_ns=None, *, previous=None):
     with directories(root, destination.parts[1:-1], create=True) as parent:
-        if present(parent, destination.name, mode, expected, mtime_ns):
+        if present(parent, destination.name, mode, expected, mtime_ns, previous=previous):
             return False
         name = ".aik-stage-" + secrets.token_hex(12)
         fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
@@ -175,12 +237,16 @@ def install_one(root, destination, mode, payload, expected, mtime_ns=None):
                 os.link(name, destination.name, src_dir_fd=parent, dst_dir_fd=parent,
                         follow_symlinks=False)
             except FileExistsError:
-                if present(parent, destination.name, mode, expected, mtime_ns):
+                if present(parent, destination.name, mode, expected, mtime_ns, previous=previous):
                     return False
-                raise
+                if previous is None:
+                    raise
+                os.replace(name, destination.name, src_dir_fd=parent, dst_dir_fd=parent)
+                name = None
             return True
         finally:
-            os.unlink(name, dir_fd=parent)
+            if name is not None:
+                os.unlink(name, dir_fd=parent)
 
 
 @contextmanager
@@ -203,10 +269,13 @@ def offline_root(root_path):
         os.close(host)
 
 
-def stage(root_path, repo, check, *, with_api=False, with_service_files=False):
+def stage(root_path, repo, check, *, with_api=False, with_service_files=False,
+          with_console_files=False):
     with offline_root(root_path) as root, ExitStack() as prepared:
-        count, missing, pending, errors = preflight(
-            root, repo, prepared, with_api=with_api, with_service_files=with_service_files)
+        if with_console_files:
+            check_console_accounts(root)
+        entries = manifest_entries(with_api, with_service_files, with_console_files)
+        count, missing, pending, errors = preflight(root, repo, prepared, entries)
         for error in errors:
             print(f"stage_manifest: {error}", file=sys.stderr)
         if errors or (check and missing):
@@ -217,9 +286,9 @@ def stage(root_path, repo, check, *, with_api=False, with_service_files=False):
             raise ValueError("root is required to stage missing manifest files")
 
         installed = 0
-        for path, mode, payload, expected in pending:
+        for path, mode, payload, expected, previous in pending:
             try:
-                installed += install_one(root, path, mode, payload, expected)
+                installed += install_one(root, path, mode, payload, expected, previous=previous)
             except (OSError, ValueError) as error:
                 raise ValueError(f"{path}: {error}") from error
         print(f"Manifest: {count} files, {installed} staged, {count - installed} already match")
@@ -235,10 +304,13 @@ def main():
                         help="include the separately built API daemon in the offline root")
     parser.add_argument("--with-service-files", action="store_true",
                         help="include shared service units and their tracked inputs")
+    parser.add_argument("--with-console-files", action="store_true",
+                        help="include the offline console entry and its shared configuration")
     args = parser.parse_args()
     try:
         return stage(args.root, args.repo, args.check, with_api=args.with_api,
-                     with_service_files=args.with_service_files)
+                     with_service_files=args.with_service_files,
+                     with_console_files=args.with_console_files)
     except (OSError, ValueError) as error:
         print(f"stage_manifest: {error}", file=sys.stderr)
         return 1
