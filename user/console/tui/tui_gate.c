@@ -21,6 +21,7 @@ static struct termios gate_term_orig;
 
 #include "tui_core.h"
 #include "tui_input.h"
+#include "tui_input_trace.h"
 #include "occ_core/occ_lang.h"
 #include "tui_theme.h"
 #include "tui_utf8.h"
@@ -789,9 +790,12 @@ static void gate_pump_input(tui_input *in, int timeout, int *quit)
 		return;
 	}
 	r = read(STDIN_FILENO, buf, sizeof(buf));
-	if (r > 0)
+	if (r > 0) {
 		(void)tui_input_feed(in, buf, (size_t)r, gate_now_ms());
-	else if (r == 0 || (errno != EINTR && errno != EAGAIN))
+		/* CON-01：输入到达留痕——只记字节数、事件环丢弃数与占用，
+		 * 绝不记键内容 */
+		tui_input_trace_note((size_t)r, in->dropped, in->q_count);
+	} else if (r == 0 || (errno != EINTR && errno != EAGAIN))
 		*quit = 1;
 }
 
@@ -807,10 +811,12 @@ static void gate_sink_fatal(tui_renderer *ren, int frc)
 	/* 楔死终端上缓冲无保序意义：丢弃并还原 fd flags（防 exit 路径
 	 * 再碰非阻塞描述） */
 	tui_sink_drain(&ren->sink);
-	tui_sink_set_blocking(&ren->sink);
-	/* CON-01：日志行由共用函数按触发面落（楔死 / 慢消费 + 明细行）。
-	 * wd 已触发时上面的 drain 粘性立返，不改写触发明细 */
+	/* CON-01（console-stability 登记项）：日志行先于还原阻塞标志落。
+	 * stderr 若与楔死终端是同一打开描述，还原后的阻塞写会永远挂住、
+	 * 72 退不出；此刻 fd 仍非阻塞，写不出去也只是 EAGAIN。 */
 	tui_sink_fatal_log(&ren->sink, frc);
+	tui_sink_set_blocking(&ren->sink);
+	tui_input_trace_flush();	/* CON-01：末次输入计数落盘 */
 	tui_renderer_destroy(ren);
 	/* P-41/P-44d：exit 前击毙楔死的 fbterm 父进程（单点、恰一次；
 	 * 时机取舍同 tui_view_run 收口——人话行已落 stderr 文件） */
@@ -1293,6 +1299,7 @@ static int gate_run_ui(int mode, int *unlocked)
 	/* P-41/P-44：正常退出同样还原 fd flags（后续 occ 主 TUI 自会重置
 	 * 自己的缓冲汇；不留非阻塞描述给无关使用者） */
 	tui_sink_set_blocking(&ren->sink);
+	tui_input_trace_flush();	/* CON-01：末次输入计数落盘 */
 	tui_renderer_destroy(ren);
 	return rc;
 }

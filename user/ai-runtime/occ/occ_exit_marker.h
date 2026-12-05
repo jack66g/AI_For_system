@@ -33,4 +33,15 @@ const char *occ_exit_marker_path(char *buf, size_t buflen, uid_t uid,
 int occ_exit_marker_write(uid_t uid, int code, const char *env_override,
 			  char *path_out, size_t path_out_len);
 
+/*
+ * occ_exit_marker_write_kind - CON-01：带触发面的 marker，内容
+ * "<code>:<kind>"（如 "72:no-progress"）。kind 只收小写字母与连字符，
+ * 越界/为空时退回纯 "<code>"（即 occ_exit_marker_write）。其余同上。
+ * aik-console 只对 "71" 做整串相等判定，其它值原样落
+ * occ-exit-marker 行——旧版 console 读到带种类的新 marker 不会误判。
+ */
+int occ_exit_marker_write_kind(uid_t uid, int code, const char *kind,
+			       const char *env_override,
+			       char *path_out, size_t path_out_len);
+
 #endif /* _OCC_EXIT_MARKER_H */

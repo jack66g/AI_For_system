@@ -150,6 +150,7 @@ typedef struct {
 	unsigned wd_idle_ms;	/* 触发时距最近一次成功写出的毫秒数 */
 	unsigned wd_elapsed_ms;	/* 触发时本帧已耗时（毫秒） */
 	int ovf;		/* 追加超硬上限/OOM（粘性；drain 按消费失败 -1） */
+	int in_drain;		/* CON-01：排空进行中（信号重入防护，见 tui_sink_drain） */
 	char *buf;
 	size_t blen, bcap;	/* 已积字节数/缓冲容量 */
 	long stats_writes;	/* drain 内实际 write(2) 次数（测试断言用） */
@@ -183,6 +184,8 @@ int tui_sink_init_fd_buf(tui_sink *s, int fd);
  *      丢弃未排空缓冲——楔死终端上保序无意义，重启后 need_clear
  *      全量重同步）；
  *  -1=EPIPE/EBADF/EIO 等 IO 错或超缓冲硬上限（消费端已死，同样丢缓冲）。
+ * 重入（信号落在排空途中、致命处理器经 tui_term_leave 再入）立返 0
+ * 且不碰缓冲——绝不从偏移 0 重写整帧（CON-01）。
  */
 int tui_sink_drain(tui_sink *s);
 /*

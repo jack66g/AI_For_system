@@ -5657,17 +5657,27 @@ static void tui_app_on_shutdown(void *ud)
  * P-2a per-uid：uid==0=/run/aik-occ-exit（P-47 原名，兼容不动）；
  * uid!=0=/run/aik-occ-exit.<uid>（aik-console v9 同契约读）；/run
  * 不可写回落 /tmp 同名。写失败只 stderr 警告，绝不影响退出码本身。 */
-static void tui_exit_marker(int code)
+static void tui_exit_marker(int code, const char *kind)
 {
 	const char *fb = getenv("FBTERM");
 	char path[192];
+	int w;
 
 	if (code == 70)
 		return;			/* /zoom：非终局退出不出带外 */
 	if (!fb || !fb[0])
 		return;
-	if (occ_exit_marker_write(getuid(), code, getenv("OCC_EXIT_MARKER"),
-				  path, sizeof(path)) != 0) {
+	/* CON-01：72 自退带触发面（no-progress / slow-progress / io）出带外，
+	 * 登录链日志才分得清楔死、慢消费与 IO 错；其它退出码载荷不变 */
+	if (kind && kind[0])
+		w = occ_exit_marker_write_kind(getuid(), code, kind,
+					       getenv("OCC_EXIT_MARKER"),
+					       path, sizeof(path));
+	else
+		w = occ_exit_marker_write(getuid(), code,
+					  getenv("OCC_EXIT_MARKER"),
+					  path, sizeof(path));
+	if (w != 0) {
 		fprintf(stderr, L_("occ: 退出 marker 写失败（%s）\n"), path);
 		return;
 	}
@@ -5946,7 +5956,7 @@ static int run_interactive(occ_db *db, const char *model_toml,
 		if (g_t4_exit_code) {
 			/* P-47：显式终局退出码出带外（70=/zoom 在助手内判
 			 * 掉——循环内重启非终局，防污染下一轮消费） */
-			tui_exit_marker(g_t4_exit_code);
+			tui_exit_marker(g_t4_exit_code, NULL);
 			return g_t4_exit_code;
 		}
 		/* O-1（UX-O §1）：用户主动退出 TUI=注销语义（aik-console v6
@@ -5954,8 +5964,15 @@ static int run_interactive(occ_db *db, const char *model_toml,
 		if (rc == 0) {
 			/* P-47：71 经 fbterm 转手被吞——marker 出带外给
 			 * aik-console v8 消费；serial/ssh 无 FBTERM=零动作 */
-			tui_exit_marker(71);
+			tui_exit_marker(71, NULL);
 			return 71;
+		}
+		if (rc == 72) {
+			/* CON-01：看门狗/IO 自退同样出带外并带触发面——此前
+			 * 72 无 marker，登录链只能落一个光秃秃的 occ-wd
+			 * rc=137，分不清楔死、慢消费与 IO 错 */
+			tui_exit_marker(72, tui_view_exit_kind());
+			return 72;
 		}
 		return (rc < 0) ? 1 : rc;
 	}

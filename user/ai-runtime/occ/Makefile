@@ -140,7 +140,7 @@ EXITMARK_OBJS := $(EXITMARK_SRCS:%.c=$(OBJ_DIR)/%.o)
 # 交互入口链入；单测走 user/console/tui/Makefile
 # c3：tui_data（/tools /trace /lease 读取器，链 aik_json——只入 occ 与
 #     test_tui_data，不进 occ_tui 库）
-TUI_SRCS := tui_utf8.c tui_core.c tui_input.c \
+TUI_SRCS := tui_utf8.c tui_core.c tui_input.c tui_input_trace.c \
 	    tui_frame.c tui_chat.c tui_inputbox.c \
 	    tui_sidebar.c tui_view.c tui_theme.c \
 	    tui_usage.c tui_keymap.c tui_overlay.c \

@@ -566,7 +566,8 @@ static void sink_wd_fire(tui_sink *s, size_t off, uint64_t idle,
 	s->blen = 0;		/* 丢弃：楔死终端上保序无意义 */
 }
 
-int tui_sink_drain(tui_sink *s)
+/* 排空本体（单次进入；重入防护见 tui_sink_drain） */
+static int sink_drain_once(tui_sink *s)
 {
 	size_t off = 0;
 	long nw = 0;
@@ -651,6 +652,27 @@ int tui_sink_drain(tui_sink *s)
 	s->stats_drains++;
 	s->stats_writes += nw;
 	return 0;
+}
+
+/*
+ * CON-01（console-stability 登记项）：排空重入防护。信号落在排空途中
+ * 时，致命处理器经 tui_term_leave 再次进入本函数——旧实现从偏移 0
+ * 重写整帧（实测 245,760 字节的帧致命收口写到 282,112–287,232 字节）。
+ * in_drain 置位期间再次进入一律立返 0、不碰缓冲：外层排空仍在进行，
+ * 进程随后的 re-raise 会结束它。
+ */
+int tui_sink_drain(tui_sink *s)
+{
+	int rc;
+
+	if (!s || !s->buf_mode)
+		return 0;
+	if (s->in_drain)
+		return 0;
+	s->in_drain = 1;
+	rc = sink_drain_once(s);
+	s->in_drain = 0;
+	return rc;
 }
 
 void tui_sink_fatal_log(const tui_sink *s, int frc)
