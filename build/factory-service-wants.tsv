@@ -1,4 +1,5 @@
 unit	target
+aik-auditd.service	../aik-auditd.service
 aik-cron.service	../aik-cron.service
 aikernel-api.service	../aikernel-api.service
 aikernel-memory.service	../aikernel-memory.service

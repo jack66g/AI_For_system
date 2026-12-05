@@ -9,7 +9,8 @@
  *      （root / sudo 组 / 其他；不经 NSS——静态链接下 getpwuid/
  *      getgrouplist 会 dlopen libnss_*.so 并 SIGSEGV）；
  *   3. ai_policy_check(uid, risk) → ALLOW_AUTO / NEED_CONFIRM / DENY；
- *   4. 工具调用审计（~/.aikernel/audit.log，flock 防交错）；
+ *   4. 工具调用审计（先投递 aik-auditd 正式账本；不可达时回退本地
+ *      ~/.aikernel/audit.log，flock 防交错——CON-02(g) 线 G）；
  *   5. W2 二次确认交互（红色 ANSI 影响面 + y/N）。
  * 兜底原则：任何异常（文件缺失/字段非法/内存不足）一律按 restricted 处理。
  *
@@ -37,6 +38,7 @@
 
 #include "policy/ai_user_policy.h"
 #include "ai_lang.h"
+#include "audit/audit_line.h"	/* CON-02(g)：组行+守护发送（共享件） */
 #include "ai_trace.h"   /* W48B：策略判定轨迹 */
 
 /* ---- 模块内状态 ---- */
@@ -535,7 +537,8 @@ int ai_policy_audit_ex(uid_t uid, enum ai_policy_mode mode,
 	char line[1600];
 	struct ai_pw_ent pw_ent;
 	int have_pw;
-	const char *home = getenv("HOME");
+	const char *home;
+	const char *user;
 	int fd;
 	int n;
 	int rc = 0;
@@ -543,6 +546,7 @@ int ai_policy_audit_ex(uid_t uid, enum ai_policy_mode mode,
 	struct tm tmbuf;
 
 	have_pw = local_passwd_get(uid, &pw_ent);
+	user = have_pw ? pw_ent.name : "?";
 
 	if (!result || !result[0])
 		result = "?";
@@ -557,6 +561,41 @@ int ai_policy_audit_ex(uid_t uid, enum ai_policy_mode mode,
 		 danger : "-");
 	sanitize(confirm_1l, sizeof(confirm_1l), confirm_source &&
 		 confirm_source[0] ? confirm_source : "none");
+
+	/*
+	 * CON-02(g) 线 G：先投递正式审计守护（aik-auditd）。守护按
+	 * SO_PEERCRED 内核凭据重算 uid/user/mode 并盖收包时刻，正式账本
+	 * /var/log/aikernel/audit.log 由 root 独占（普通用户不可自改）；
+	 * 行组样走共享 aik_audit_line_build（与下方回退行逐字节同格式）。
+	 * 投递成功=本行只落账本+影子，不再写本地（每行只落一处）。
+	 */
+	{
+		struct aik_audit_fields f;
+
+		memset(&f, 0, sizeof(f));
+		f.ts = tstamp;
+		f.uid = (unsigned)uid;
+		f.user = user;
+		f.mode = ai_policy_mode_name(mode);
+		f.tool = tool_1l;
+		f.args = args_1l;
+		f.result = result_1l;
+		f.lease = lease_1l;
+		f.danger = danger_1l;
+		f.confirm = confirm_1l;
+		f.src_pid = -1;		/* 回退行无 src_* 尾段（today 格式） */
+		f.src_exe = NULL;
+		n = aik_audit_line_build(line, sizeof(line), &f);
+	}
+	if (aik_audit_try_send(tool_1l, args_1l, result_1l,
+			       lease_1l, danger_1l, confirm_1l) == 0)
+		return 0;
+	/*
+	 * 回退路径（=今天的代码路径，逐字节兼容既有测试）：socket 不存在
+	 * 或发送失败（任何 errno）→ 本地写 $HOME/.aikernel/audit.log。
+	 * 不可达提示由 aik_audit_try_send 按进程一次性给出（G-10）。
+	 */
+	home = getenv("HOME");
 
 	/* 审计落盘到目标用户家目录：优先 HOME，其次 passwd */
 	if (!home || !home[0])
@@ -586,14 +625,6 @@ int ai_policy_audit_ex(uid_t uid, enum ai_policy_mode mode,
 			strerror(errno));
 		/* 拿不到锁也继续写（O_APPEND 仍尽量原子） */
 	}
-	n = snprintf(line, sizeof(line),
-		     "%s uid=%u user=%s mode=%s tool=%s args=%s result=%s"
-		     " lease=%s danger=%s confirm=%s\n",
-		     tstamp, (unsigned)uid,
-		     have_pw ? pw_ent.name : "?",
-		     ai_policy_mode_name(mode),
-		     tool_1l, args_1l, result_1l,
-		     lease_1l, danger_1l, confirm_1l);
 	if (n > 0 && write(fd, line, (size_t)n) != (ssize_t)n) {
 		fprintf(stderr, tr(TR_POLICY_AUDIT_WRITE), strerror(errno));
 		rc = -1;

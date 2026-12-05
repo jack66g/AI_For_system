@@ -44,6 +44,7 @@
 #include "ai_shell.h"
 #include "ai_commands.h"
 #include "ai_lang.h"
+#include "audit/audit_line.h"	/* CON-02(g)：组行+守护发送（共享件） */
 #include "netlink/ai_netlink_client.h"
 
 /*
@@ -299,15 +300,32 @@ NL_TEST_API void nl_audit_build_args(char *buf, size_t cap, const char *op,
 			 op ? op : "-", pbuf, n);
 }
 
+/*
+ * nl_audit_format - 行组样转调共享 aik_audit_line_build（CON-02(g) 线 G
+ * 单点格式）；本族固定 mode=netlink、lease=-、danger=D3+、无 src_* 尾段，
+ * 产出与既有直拼格式逐字节相同。
+ */
 NL_TEST_API int nl_audit_format(char *buf, size_t cap, const char *ts,
 				unsigned int uid, const char *user,
 				const char *tool, const char *args,
 				const char *result, const char *confirm)
 {
-	return snprintf(buf, cap,
-			"%s uid=%u user=%s mode=netlink tool=%s args=%s"
-			" result=%s lease=- danger=D3+ confirm=%s\n",
-			ts, uid, user, tool, args, result, confirm);
+	struct aik_audit_fields f;
+
+	memset(&f, 0, sizeof(f));
+	f.ts = ts;
+	f.uid = uid;
+	f.user = user;
+	f.mode = "netlink";
+	f.tool = tool;
+	f.args = args;
+	f.result = result;
+	f.lease = "-";
+	f.danger = "D3+";
+	f.confirm = confirm;
+	f.src_pid = -1;
+	f.src_exe = NULL;
+	return aik_audit_line_build(buf, cap, &f);
 }
 
 static void nl_audit_user(char *buf, size_t cap, unsigned int uid)
@@ -339,7 +357,11 @@ static const char *nl_audit_home(void)
 }
 
 /*
- * nl_audit_write - 写一行到 $HOME/.aikernel/audit.log（0600）。
+ * nl_audit_write - 写一行审计（CON-02(g) 线 G：先投递 aik-auditd 正式
+ * 账本；不可达/失败时回退按今天的方式写 $HOME/.aikernel/audit.log
+ * （0600，flock 防交错）。两路行组样都走共享 aik_audit_line_build，
+ * 回退行与今天 nl_audit_format 产出逐字节相同（UTC 时间戳、
+ * mode=netlink、lease=- danger=D3+ 原样保留）。
  * 返回 0=成功；-1=失败（stderr 明示“审计不可写”，调用方不得因此阻塞发送）。
  */
 NL_TEST_API int nl_audit_write(const char *tool, const char *args,
@@ -356,7 +378,22 @@ NL_TEST_API int nl_audit_write(const char *tool, const char *args,
 	int fd;
 	int rc = 0;
 	size_t len;
+	int n;
+	unsigned int uid = (unsigned int)getuid();
 
+	/* 组行（守护行与回退行同字节；ts 用本族今天的 UTC 口径） */
+	t = time(NULL);
+	gmtime_r(&t, &tm);
+	strftime(ts, sizeof(ts), "%Y-%m-%dT%H:%M:%S+0000", &tm);
+	nl_audit_user(user, sizeof(user), uid);
+	n = nl_audit_format(line, sizeof(line), ts, uid, user,
+			    tool, args, result, confirm);
+
+	/* 正式面：投递守护（内容字段；身份由守护按凭据重算） */
+	if (aik_audit_try_send(tool, args, result, "-", "D3+", confirm) == 0)
+		return 0;
+
+	/* 回退路径（=今天的代码路径）：本地写家文件 */
 	if (!home || !*home) {
 		fprintf(stderr,
 			"审计不可写：无法确定 HOME，跳过 %s 审计行\n", tool);
@@ -370,13 +407,6 @@ NL_TEST_API int nl_audit_write(const char *tool, const char *args,
 	}
 	snprintf(path, sizeof(path), "%s/audit.log", dir);
 
-	t = time(NULL);
-	gmtime_r(&t, &tm);
-	strftime(ts, sizeof(ts), "%Y-%m-%dT%H:%M:%S+0000", &tm);
-	nl_audit_user(user, sizeof(user), (unsigned int)getuid());
-	nl_audit_format(line, sizeof(line), ts, (unsigned int)getuid(),
-			user, tool, args, result, confirm);
-
 	fd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0600);
 	if (fd < 0) {
 		fprintf(stderr, "审计不可写：open %s 失败（%s）\n",
@@ -384,8 +414,8 @@ NL_TEST_API int nl_audit_write(const char *tool, const char *args,
 		return -1;
 	}
 	(void)flock(fd, LOCK_EX);
-	len = strlen(line);
-	if (write(fd, line, len) != (ssize_t)len) {
+	len = (size_t)(n > 0 ? n : 0);
+	if (n > 0 && write(fd, line, len) != (ssize_t)len) {
 		fprintf(stderr, "审计不可写：write %s 失败（%s）\n",
 			path, strerror(errno));
 		rc = -1;

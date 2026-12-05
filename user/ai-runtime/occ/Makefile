@@ -102,7 +102,8 @@ PQ_REUSE_OBJS := $(REUSE_DIR)/as_parquet.o $(REUSE_DIR)/as_snappy.o \
 POLICY_REUSE_OBJS := $(REUSE_DIR)/ai_user_policy.o \
 		  $(REUSE_DIR)/ai_lease.o \
 		  $(REUSE_DIR)/lang.o \
-		  $(REUSE_DIR)/ai_trace.o
+		  $(REUSE_DIR)/ai_trace.o \
+		  $(REUSE_DIR)/audit_line.o
 
 # occ_tools（T9b1）：六件套 + aik-sandbox 对接 + trace 审计
 # S-FINDING-01：快照完整性 sha256（libc-only 自含）
@@ -274,6 +275,11 @@ $(REUSE_DIR)/sme_client.o: ../../../user/sme/client/sme_client.c
 	$(CC) $(CFLAGS) $(INCLUDES) -c -o $@ $<
 
 $(REUSE_DIR)/ai_user_policy.o: ../policy/ai_user_policy.c
+	@mkdir -p $(REUSE_DIR)
+	$(CC) $(CFLAGS) $(INCLUDES) -c -o $@ $<
+
+# CON-02(g) 线 G：审计行共享件（组行/报文/发送单点；policy 客户端依赖）
+$(REUSE_DIR)/audit_line.o: ../../../user/shared/audit/audit_line.c
 	@mkdir -p $(REUSE_DIR)
 	$(CC) $(CFLAGS) $(INCLUDES) -c -o $@ $<
 
@@ -727,4 +733,4 @@ clean:
 	rm -rf $(OBJ_DIR) $(PURE_BINS) $(NET_BINS) $(CORE_BINS) $(BIN_OCC) tests/*.d
 
 -include $(LLM_OBJS:.o=.d) $(LLM_CALL_OBJ:.o=.d) $(CORE_OBJS:.o=.d) \
-	$(TUI_OBJS:.o=.d) $(LANG_OBJ:.o=.d)
+	$(TUI_OBJS:.o=.d) $(LANG_OBJ:.o=.d) $(POLICY_REUSE_OBJS:.o=.d)

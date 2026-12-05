@@ -1,0 +1,16 @@
+[Unit]
+Description=AIKernel audit datagram socket (CON-02g: aik-auditd socket activation)
+# ListenDatagram：内核代为缓冲 datagram——守护重启窗口内审计行不丢。
+# SocketMode=0666：本机任意用户可投递（身份由守护按 SO_PEERCRED 内核
+# 凭据重算，报文身份字段整包拒收，伪造无意义）。
+# 平铺在 /run 根（与 /run/aik-console-gate.<seat>、/run/aik-occ-exit* 先例
+# 同层），不建子目录、不需 tmpfiles。
+
+[Socket]
+ListenDatagram=/run/aik-auditd.sock
+SocketMode=0666
+RemoveOnStop=true
+Service=aik-auditd.service
+
+[Install]
+WantedBy=sockets.target

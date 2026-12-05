@@ -1,0 +1,100 @@
+#!/bin/sh
+# aik-audit-migrate — CON-02(g) 存量审计迁移（aik-auditd.service 的
+# ExecStartPre；root；幂等，标记文件+改名双判，只跑一次）。
+#
+# 动作（规格 §3(g) 存量迁移）：遍历 /root 与 /home/*，把每户既有
+# <home>/.aikernel/audit.log 并入正式账本 /var/log/aikernel/audit.log：
+#   1) 先向账本追加一行 today 格式标记（tool=audit-migrate，args 内含
+#      migrated-from=<home> rows=<n>——历史 uid= 是自报口径，标记行使其
+#      可辨）；
+#   2) 再逐行原文并入账本；
+#   3) 旧文件改名 audit.log.migrated-<UTC ts> 并 chmod 0400（属主不变，
+#      保留可读）。
+# 兼容：新版装到没有守护的旧系统不装本 unit（客户端走本地回退，审计
+# 照旧落各家）；有守护的机器本件随 unit 首启跑一次。
+# 幂等：全量成功才写标记 <ledger-dir>/audit-migrated.stamp；重跑见标记
+# 即退出；单户以「旧文件是否存在」为判（已改名=已迁移）。
+# 失败语义：账本目录建不了=致命（exit 1，服务不起，客户端走本地回退）；
+# 单户并入后改名失败=致命（不写标记，下次启动重试；同一目录内 rename
+# 失败概率极低，残余风险=该户下次启动被并入两份——如实登记）。
+#
+# 测试覆盖参数（显式命令行，与 aik-auditd 同哲学；不给参数=出厂缺省）：
+#   aik-audit-migrate --ledger-dir <dir> --home-root <dir>
+#   夹具模式下不要求 root（迁移目标钉到临时目录，逐户属主校验/改名
+#   逻辑与出厂完全同路径）。
+LEDGER_DIR=/var/log/aikernel
+STAMP=
+TS=$(date -u +%Y%m%dT%H%M%SZ)
+HOMES=0
+ROWS=0
+
+FIXTURE_HOME_ROOT=
+while [ $# -gt 0 ]; do
+    case "$1" in
+    --ledger-dir) LEDGER_DIR="$2"; shift 2 ;;
+    --home-root)  FIXTURE_HOME_ROOT="$2"; shift 2 ;;
+    *) echo "aik-audit-migrate: 未知参数 $1" >&2; exit 2 ;;
+    esac
+done
+STAMP=$LEDGER_DIR/audit-migrated.stamp
+
+if [ -n "$FIXTURE_HOME_ROOT" ]; then
+    # 夹具模式：遍历 <home-root> 自身（视作 root 户）与其子目录（各户）
+    WALK_SELF=$FIXTURE_HOME_ROOT
+else
+    # 出厂模式：root 专属
+    [ "$(id -u)" = "0" ] || { echo "aik-audit-migrate: 需要 root（或给 --ledger-dir/--home-root 夹具参数）" >&2; exit 1; }
+    WALK_SELF=
+fi
+
+[ -f "$STAMP" ] && exit 0
+
+mkdir -p "$LEDGER_DIR" || { echo "aik-audit-migrate: mkdir $LEDGER_DIR 失败" >&2; exit 1; }
+chmod 0700 "$LEDGER_DIR"
+LEDGER=$LEDGER_DIR/audit.log
+[ -e "$LEDGER" ] || { : > "$LEDGER" || exit 1; }
+chmod 0600 "$LEDGER"
+
+migrate_home() {
+    h="$1"
+    f="$h/.aikernel/audit.log"
+    [ -f "$f" ] || return 0          # 不存在=已迁移或从未有，幂等判
+    [ ! -h "$f" ] || { echo "aik-audit-migrate: 跳过符号链接 $f" >&2; return 0; }
+    owner=$(stat -c %u "$f" 2>/dev/null) || { echo "aik-audit-migrate: stat 失败 $f" >&2; return 0; }
+    name=$(getent passwd "$owner" 2>/dev/null | cut -d: -f1)
+    [ -n "$name" ] || name="uid:$owner"
+    rows=$(( $(wc -l < "$f" 2>/dev/null || echo 0) ))
+    # 1) 标记行（today 格式；mode=migrate 便于聚合读辨识迁移面）
+    printf '%s uid=%s user=%s mode=migrate tool=audit-migrate args="migrated-from=%s rows=%s" result=migrated lease=- danger=- confirm=migrate\n' \
+        "$(date -u +%Y-%m-%dT%H:%M:%S+0000)" "$owner" "$name" "$h" "$rows" >> "$LEDGER" || exit 1
+    # 2) 逐行原文并入
+    while IFS= read -r line || [ -n "$line" ]; do
+        printf '%s\n' "$line" >> "$LEDGER" || exit 1
+    done < "$f"
+    # 3) 改名保留（0400，属主不变、保留可读）
+    mv "$f" "$f.migrated-$TS" || exit 1
+    chmod 0400 "$f.migrated-$TS"
+    HOMES=$((HOMES + 1))
+    ROWS=$((ROWS + rows))
+    echo "migrate $f: $rows rows -> $LEDGER (renamed .migrated-$TS)"
+}
+
+if [ -n "$WALK_SELF" ]; then
+    # 夹具模式：WALK_SELF 是「/home」角色（各子目录=各户）
+    for d in "$WALK_SELF"/*; do
+        [ -d "$d" ] || continue
+        migrate_home "$d"
+    done
+else
+    [ -d /root ] && migrate_home /root
+    for d in /home/*; do
+        [ -d "$d" ] || continue
+        migrate_home "$d"
+    done
+fi
+
+printf 'migrated at=%s homes=%s rows=%s\n' \
+    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$HOMES" "$ROWS" > "$STAMP"
+chmod 0600 "$STAMP"
+echo "aik-audit-migrate: done homes=$HOMES rows=$ROWS stamp=$STAMP"
+exit 0

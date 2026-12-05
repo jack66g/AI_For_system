@@ -131,16 +131,22 @@
                                  挂载缺席=诚实 unavailable（退出码 0——
                                  缺席是合法态不是错误）
   audit tail [--user X] [--all] [-n N]
-                                 用户家 ~/.aikernel/audit.log 尾 N 行原样
-                                 （缺省 20；行已含 uid=/user= 字段；--user/
-                                 --all=root 专；--all 聚合 /root+/home/*，
-                                 行首标用户；文件缺失=人话+rc 0）
+                                 正式账本 /var/log/aikernel/audit.log 尾 N
+                                 行原样（缺省 20；行已含 uid=/user= 字段；
+                                 --user/--all=root 专；--user=账本内按
+                                 uid=/user= 过滤；--all=账本全量；账本缺位
+                                 （无守护旧机/守护未首启）=回退旧版聚合
+                                 /root+/home/* 影子，行首标用户；文件缺失=
+                                 人话+rc 0）；无参=自己 ~/.aikernel/
+                                 audit.log 影子副本（stderr 注明影子性质，
+                                 正式账本由 aik-auditd 保存）
   gate 文件契约（与 occ 读取端一致，AIK_CONSOLE_GATE 可指测试桩）：
     每行 name:$6$hash:unix_ts[:fails]，# 注释/空行忽略，tmp+rename
     原子写 0600
   Phase B 读面环境桩（测试隔离，照 AIK_CONSOLE_GATE 先例）：
     AIK_POLICY_CONF/AIK_SUDOERS/AIK_UTMP/AIK_PROC_MOUNTS/
-    AIK_AUDIT_HOME_DIRS（冒号分隔家目录列表，替 /root+/home/* 扫描）
+    AIK_AUDIT_HOME_DIRS（冒号分隔家目录列表，替 /root+/home/* 扫描）/
+    AIK_AUDIT_LEDGER（替正式账本路径 /var/log/aikernel/audit.log）
 
 节点布局（72B 小端，A 路冻结契约）：
   {u64 seq; u64 ts_ns; u64 prev_hash; u64 self_hash; u32 pid; u16 kind;
@@ -5275,6 +5281,16 @@ def _audit_log_path(home):
     return os.path.join(home, '.aikernel', 'audit.log')
 
 
+# CON-02(g) 线 G：正式账本（root 独占；aik-auditd 写，普通用户不可自改）。
+# 测试桩钩子 AIK_AUDIT_LEDGER 照 AIK_AUDIT_HOME_DIRS 先例（P-2 Phase B
+# 读面环境桩约定）。
+AUDIT_LEDGER_PATH = '/var/log/aikernel/audit.log'
+
+
+def _audit_ledger_path():
+    return os.environ.get('AIK_AUDIT_LEDGER') or AUDIT_LEDGER_PATH
+
+
 def _audit_read_lines(path, n):
     """→ (lines|None, 人话原因|None)。行原样（audit 行已含 uid=/user=）。"""
     try:
@@ -5287,6 +5303,19 @@ def _audit_read_lines(path, n):
     return lines[-n:] if n > 0 else [], None
 
 
+def _audit_line_owner(line):
+    """→ (uid|None, user|None)。行内首个 uid=/user= 字段（行首为时间戳；
+    身份字段一律守护/客户端写在 args 之前的固定位置，取首个即权威值）。"""
+    uid_v = None
+    user_v = None
+    for tok in line.split(' '):
+        if tok.startswith('uid=') and uid_v is None:
+            uid_v = tok[4:]
+        elif tok.startswith('user=') and user_v is None:
+            user_v = tok[5:]
+    return uid_v, user_v
+
+
 def _need_root_audit(sub):
     if os.geteuid() != 0:
         print('拒绝：aikctl audit tail %s 看他人审计日志需要 root。'
@@ -5297,13 +5326,32 @@ def _need_root_audit(sub):
 
 
 def cmd_audit_tail(args):
-    """aikctl audit tail [--user X] [--all] [-n N]——行原样尾读。"""
+    """aikctl audit tail [--user X] [--all] [-n N]——行原样尾读。
+
+    CON-02(g) 线 G：--user/--all 优先读正式账本
+    /var/log/aikernel/audit.log（root 独占；普通用户不可自改）——
+    --user X 变为账本内按 uid=/user= 过滤，--all 为账本全量；账本缺位
+    （无守护旧机/守护未首启）时回退按旧版方式聚合各家影子。无参分支
+    仍读自己 ~/.aikernel/audit.log（影子副本），stderr 注明影子性质。
+    """
     if args.n < 0:
         print('拒绝：-n 不能为负（收到 %d）' % args.n, file=sys.stderr)
         return 2
     if args.all_users:
         if not _need_root_audit('--all'):
             return 1
+        ledger = _audit_ledger_path()
+        lines, rerr = _audit_read_lines(ledger, args.n)
+        if rerr:
+            print(rerr, file=sys.stderr)
+            return 1
+        if lines is not None:
+            for ln in lines:
+                print(ln)
+            print('正式账本 %s 尾 %d 行（共 %d 行）'
+                  % (ledger, args.n, len(lines)), file=sys.stderr)
+            return 0
+        # 账本缺位=合法态（无守护旧机/守护未首启）→ 回退聚合各家影子
         dirs = _audit_home_dirs()
         shown = 0
         missing = []
@@ -5336,6 +5384,21 @@ def cmd_audit_tail(args):
             print('拒绝：OS 无此号 %s（getpwnam 查无）' % args.user,
                   file=sys.stderr)
             return 1
+        ledger = _audit_ledger_path()
+        lines, rerr = _audit_read_lines(ledger, args.n)
+        if rerr:
+            print(rerr, file=sys.stderr)
+            return 1
+        if lines is not None:
+            hits = [ln for ln in lines
+                    if _line_hits_user(ln, pe.pw_uid, args.user)]
+            for ln in hits:
+                print(ln)
+            if not hits:
+                print('正式账本 %s 内无 %s（uid=%s）的行（尾 %d 行范围）'
+                      % (ledger, args.user, pe.pw_uid, args.n))
+            return 0
+        # 账本缺位 → 回退读该用户家影子（今天行为）
         log = _audit_log_path(pe.pw_dir)
         lines, rerr = _audit_read_lines(log, args.n)
         if rerr:
@@ -5349,6 +5412,9 @@ def cmd_audit_tail(args):
         return 0
     home = os.path.expanduser('~')
     log = _audit_log_path(home)
+    print('注：%s 为影子副本（守护在位时由 aik-auditd 同步写入）；'
+          '正式账本：%s（root 经 aikctl audit tail --all 查看）'
+          % (log, _audit_ledger_path()), file=sys.stderr)
     lines, rerr = _audit_read_lines(log, args.n)
     if rerr:
         print(rerr, file=sys.stderr)
@@ -5359,6 +5425,18 @@ def cmd_audit_tail(args):
     for ln in lines:
         print(ln)
     return 0
+
+
+def _line_hits_user(line, uid, name):
+    """账本行是否属于该用户（uid=/user= 字段任一命中；无字段行不命中）。"""
+    line_uid, line_user = _audit_line_owner(line)
+    if line_uid is None and line_user is None:
+        return False
+    if line_uid is not None and line_uid == str(uid):
+        return True
+    if line_user is not None and line_user == name:
+        return True
+    return False
 
 
 def _to_int(v):
@@ -5750,12 +5828,15 @@ def main(argv=None):
                       help='结构化 JSON 输出（G 系口径）')
     p_qg.set_defaults(func=cmd_quota_get)
 
-    p_tl = asub.add_parser('tail', help='用户家 ~/.aikernel/audit.log 尾'
-                           'N 行原样（--user/--all=root 专；P-2 Phase B）')
+    p_tl = asub.add_parser('tail', help='正式账本 /var/log/aikernel/'
+                           'audit.log 尾 N 行原样（--user/--all=root 专；'
+                           '无参=自己家影子副本；P-2 Phase B + CON-02g）')
     p_tl.add_argument('--user', default=None, metavar='NAME',
-                      help='看该号的家（root 专；非 root 请求=人话拒绝）')
+                      help='账本内按 uid=/user= 过滤该号（root 专；账本'
+                           '缺位=回退读该号家影子）')
     p_tl.add_argument('--all', action='store_true', dest='all_users',
-                      help='聚合 /root+/home/*（root 专；行首标用户）')
+                      help='账本全量（root 专；账本缺位=回退聚合 '
+                           '/root+/home/* 影子，行首标用户）')
     p_tl.add_argument('-n', type=int, default=20, metavar='N',
                       help='尾 N 行（缺省 20）')
     p_tl.set_defaults(func=cmd_audit_tail)

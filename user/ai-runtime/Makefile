@@ -317,6 +317,18 @@ $(TARGET_AI): $(POLICY_EXTRA_OBJS)
 $(TARGET_SHELL): $(POLICY_EXTRA_OBJS)
 
 # ============================================================================
+# CON-02(g) 线 G：审计行共享件（user/shared/audit/）——executor.c/
+# cmd_netlink.c/ai_user_policy.c 的客户端发送依赖；对象显式落 build/
+# （不污染源码树），依赖随 -include 汇总。
+# ============================================================================
+AUDIT_LINE_OBJ := $(BUILD_DIR)/shared_audit/audit_line.o
+$(AUDIT_LINE_OBJ): ../../user/shared/audit/audit_line.c $(wildcard $(INCLUDE_DIR)/*.h)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(DEPFLAGS) $(INCLUDES) -c -o $@ $<
+$(TARGET_AI): $(AUDIT_LINE_OBJ)
+$(TARGET_SHELL): $(AUDIT_LINE_OBJ)
+
+# ============================================================================
 # W17-H i18n（user/ai-runtime/i18n/）：追加段，既有规则不修改
 #  - i18n/lang.c（中/英双语字符串表 tr() + 语言状态，见 include/ai_lang.h）
 #  - shell/commands/cmd_lang.c（lang 命令：显示/切换界面语言并持久化）
@@ -392,7 +404,8 @@ $(TARGET_SHELL): $(TRACE_EXTRA_OBJS)
 # W65：自动头文件依赖汇总（必须位于全部 *_OBJS 定义之后；见 DEPFLAGS）。
 -include $(AI_OBJS:.o=.d) $(SHELL_OBJS:.o=.d) $(UI_EXTRA_OBJS:.o=.d) \
 	$(POLICY_EXTRA_OBJS:.o=.d) $(I18N_EXTRA_OBJS:.o=.d) \
-	$(W43_EXTRA_OBJS:.o=.d) $(TRACE_EXTRA_OBJS:.o=.d)
+	$(W43_EXTRA_OBJS:.o=.d) $(TRACE_EXTRA_OBJS:.o=.d) \
+	$(AUDIT_LINE_OBJ:.o=.d)
 # ============================================================================
 # K3c 常驻事件流守护（user/services/event-stream/）：追加段，既有规则不修改
 #  - aistreamd：六路内核事件流常驻订阅（NETLINK_AI REG→EVENT / CN_PROC /
