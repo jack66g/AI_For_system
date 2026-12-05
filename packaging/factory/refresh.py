@@ -158,6 +158,8 @@ print("ENG-14 manifest install: %d pieces md5-asserted" % _n_inst)
 # 1b) P-2 Phase C：conf 双面（产生侧 soft）
 install_file("/etc/aikernel/aistreamd.conf",
              F + "/etc/aikernel/aistreamd.conf", 0o644)
+install_file("/etc/systemd/system/aikernel-streams.service",
+             F + "/etc/systemd/system/aikernel-streams.service", 0o644)
 # P-2 Phase B：policy.conf（[user:名] 注释示例段随厂）
 install_file("/etc/aikernel/policy.conf",
              F + "/etc/aikernel/policy.conf", 0o644)

@@ -617,7 +617,7 @@ USERLAND_STATE=/var/lib/aikernel/userland-state
 USERLAND_STAGE=""
 # 包内件禁入领地：/boot 归 install kernel/commit 槽机制管，/proc /sys /dev
 # 是伪文件系统；备份目录与状态文件自身也不许被包覆盖（自噬防护）。
-USERLAND_FORBIDDEN='/proc /sys /dev /boot /var/lib/aikernel/userland-backups /var/lib/aikernel/userland-state'
+USERLAND_FORBIDDEN='/proc /sys /dev /boot /var/lib/aikernel/userland-backups /var/lib/aikernel/userland-state /var/lib/aikernel-streams'
 DESKTOP_MANAGED='/usr/local/libexec/aikernel/desktop /usr/local/libexec/aikernel/.desktop.installing /usr/local/libexec/aikernel/.desktop.removing /var/lib/aikernel/components'
 
 ul_path() {

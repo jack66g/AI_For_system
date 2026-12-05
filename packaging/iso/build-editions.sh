@@ -56,6 +56,7 @@ tar -C "$seed" \
     --exclude='./etc/ssh/ssh_host_*' \
     --exclude='./root/.ssh/authorized_keys' \
     --exclude='./var/lib/systemd/random-seed' \
+    --exclude='./var/lib/aikernel-streams' \
     --exclude='./var/lib/ollama/.ollama/id_ed25519*' \
     --exclude='./etc/profile.d/auto-fbterm.sh.superseded17' \
     --exclude='./home/aiuser/.aikernel/history' \

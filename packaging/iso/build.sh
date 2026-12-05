@@ -25,6 +25,22 @@ if [ -e "$ISO" ] || [ -L "$ISO" ]; then
     echo "ISO already exists: $ISO" >&2
     exit 1
 fi
+# The installed service creates its machine-specific state on first start.
+streams_state="$FROOT/var/lib/aikernel-streams"
+if [ -e "$streams_state" ] || [ -L "$streams_state" ]; then
+    echo 'telemetry state directory must be absent from the factory root' >&2
+    exit 1
+fi
+if ! awk '
+    /^[[:space:]]*SENSE_REDACT_SALT[[:space:]]*=/ {
+        sub(/^[^=]*=/, "")
+        if ($0 ~ /[^[:space:]]/) bad = 1
+    }
+    END { exit bad }
+' "$FROOT/etc/aikernel/aistreamd.conf"; then
+    echo 'factory telemetry configuration must not contain a preset salt' >&2
+    exit 1
+fi
 python3 "$REPO/packaging/iso/check_model_free.py" --root "$FROOT"
 work=$(mktemp -d "$(dirname -- "$ISO")/.aikernel-iso.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
@@ -68,6 +84,15 @@ fi
 tar -C "$FROOT" -cf "$TAR" .
 python3 "$REPO/packaging/iso/check_model_free.py" --tar "$TAR"
 tar -tf "$TAR" > "$TAR_LIST" || { echo "cannot list factory tar"; exit 1; }
+if grep -Eq '^\./var/lib/aikernel-streams(/|$)' "$TAR_LIST"; then
+    echo 'factory archive contains per-machine telemetry state' >&2
+    exit 1
+fi
+streams_unit=etc/systemd/system/aikernel-streams.service
+if ! tar -xOf "$TAR" "./$streams_unit" | cmp -s - "$REPO/factory/$streams_unit"; then
+    echo 'factory archive telemetry unit differs from source' >&2
+    exit 1
+fi
 chmod 644 "$TAR"; sync
 tar -xOf "$TAR" ./etc/motd | grep -q "$VERSION" || { echo "motd not $VERSION"; exit 1; }
 # B7-1：双 ISO 的 edition 标记必须与本次打版一致（legacy 单版豁免）。
