@@ -529,8 +529,9 @@ def install_round():
             else:
                 mark = len(ser.buf)
                 ser.send(b"y\r")
-        assert wait_after(ser, mark, rb"AIKernel installation complete!", 3000), \
+        assert wait_after(ser, mark, rb"AIKernel installation complete!|Install failed:", 3000), \
             "installer did not complete"
+        assert b"AIKernel installation complete!" in ser.buf[mark:], "installer reported failure"
         if not unattended:
             assert wait_after(ser, mark, rb"Press ENTER to reboot", 30), \
                 "installer did not offer reboot"

@@ -34,6 +34,7 @@ x11:
 
 packaging:
 	python3 "$(ROOT)/packaging/factory/factory_manifest.py" --selftest
+	python3 "$(ROOT)/tests/packaging/test_release_history.py"
 	python3 "$(ROOT)/build/factory_tree_inventory.py" --selftest
 	bash "$(ROOT)/tests/packaging/test_factory_wants.sh"
 	python3 "$(ROOT)/tests/packaging/test_compare_rootfs.py"

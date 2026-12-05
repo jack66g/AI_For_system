@@ -51,12 +51,21 @@ tar -C "$seed" \
     --exclude='./var/lib/aikdesktop' \
     --exclude='./etc/systemd/system/aik-desktop.service' \
     --exclude='./etc/systemd/system/multi-user.target.wants/aik-desktop.service' \
+    --exclude='./etc/machine-id' \
+    --exclude='./var/lib/dbus/machine-id' \
+    --exclude='./etc/ssh/ssh_host_*' \
     --exclude='./root/.ssh/authorized_keys' \
+    --exclude='./var/lib/systemd/random-seed' \
     --exclude='./var/lib/ollama/.ollama/id_ed25519*' \
     --exclude='./etc/profile.d/auto-fbterm.sh.superseded17' \
     --exclude='./home/aiuser/.aikernel/history' \
     --exclude='./var/lib/apt/lists/partial/*' \
     -cf - . | tar -C "$root" -xpf -
+
+# Each installed system gets its machine identity and SSH host keys at boot.
+install -m 0644 /dev/null "$root/etc/machine-id"
+mkdir -p "$root/var/lib/dbus"
+ln -s -- /etc/machine-id "$root/var/lib/dbus/machine-id"
 
 # systemd-networkd passes the installed machine's per-link DNS to resolved.
 # Use the same stub as the installer's static network configuration.

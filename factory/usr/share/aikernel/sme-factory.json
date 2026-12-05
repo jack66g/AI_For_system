@@ -1,0 +1,18 @@
+{
+  "api": {
+    "host": "127.0.0.1",
+    "port": 8000
+  },
+  "embedding": {
+    "provider": "hashing"
+  },
+  "persistence": {
+    "enabled": false
+  },
+  "storage": {
+    "path": "/opt/sme/data/engine.json",
+    "backend": "json",
+    "autosave": true,
+    "compress": true
+  }
+}

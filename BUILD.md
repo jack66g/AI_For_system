@@ -530,6 +530,14 @@ python3 packaging/factory/stage_ollama.py "$ollama_archive" "$factory_base_dir" 
 ```
 
 在干净根树启用仓内 `ollama.service` 前，准备其声明的 `ollama` 系统账号和属主为该账号的空模型目录。
+在装配 `--with-service-files` 后，使用同一份声明初始化空根树的账号、模型目录和记忆配置。
+
+```sh
+sudo systemd-sysusers --root "$factory_base_dir" aikernel-runtime.conf
+sudo systemd-tmpfiles --root "$factory_base_dir" --create aikernel-runtime.conf
+```
+
+重复执行时保留已有记忆配置。默认记忆服务在回环端口启动并自动写快照，增量 WAL 关闭。
 ISO 构建在复制出厂树前和归档后检查模型内容，允许空目录。管理员在装机后按需执行 `ollama pull`，
 模型下载进已安装系统的 `/var/lib/ollama/models`。Ollama、记忆服务和 API 已在无网卡的隔离根联启验证。
 
@@ -599,6 +607,7 @@ sudo systemd-tmpfiles --root "$factory_base_dir" --create aikernel-console.conf
 的 Bash 登录文件时，预检退出。打包前按 tmpfiles 声明准备三处运行目录。启动时 systemd
 创建组和缺失的运行目录，tty1 和 ttyS0 的单元须在 profile、
 `aik-console` 和 OCC 齐备后才能启动。tty2 使用发行版登录，admin 由首启向导设置口令并建立。
+出厂 `/etc/hosts` 提供回环映射，安装器按装机时选择的主机名更新本机条目。
 
 ### 打版入口
 
@@ -612,6 +621,10 @@ sudo make iso
 和 `packaging/iso/build.sh`，需要该机已有的出厂树、冻结内核与 initrd。
 版本号从 `build/VERSION` 读取，版本说明在 `build/RELEASE-NOTES.txt`。
 `make iso` 生成单个控制台 ISO；同源双版交付使用下节的 `build-editions.sh`。
+
+首次用离线重建根树打版时，刷新程序从模板生成 `motd` 和首启说明，生成 W82、K17 和装配清单。
+K17 仅记录本次版本的说明，重跑只保留同版本一条记录。升级旧种子时保留其余历史记录。
+双版介质保留空的机器 ID 文件，SSH 主机密钥和机器 ID 由安装后的系统生成。
 
 - `packaging/factory/factory_manifest.py` 维护一方件出厂清单。17.13.2 刷新（历史）按清单装 29 项：
   `MATCH=16`、`SCRIPT=11`、`NO_RECIPE=2`。打包前 `--audit` 拒绝漂移和缺件，

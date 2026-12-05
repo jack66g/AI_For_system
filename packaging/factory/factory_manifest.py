@@ -64,6 +64,7 @@ WATCH_DIRS = ("usr/bin",)
 #   commit_paths  repo paths whose last commit defines the source vintage
 #   rebuild_src   optional second artifact used only as evidence in --write
 #                 and in the audit detail column (not installed)
+#   optional_legacy  historical entry that a fresh factory root may omit
 #   note        short reason for NO_RECIPE / non-obvious choices
 # ---------------------------------------------------------------------------
 ENTRIES = [
@@ -277,7 +278,7 @@ ENTRIES = [
          note="aikd web asset; installed from the repo"),
     dict(path="/usr/bin/aikctl", kind="elf",
          src=None, recipe=None, postprocess="none", mode="0755",
-         installer="none", commit_paths=[],
+         installer="none", commit_paths=[], optional_legacy=True,
          note="stale C netlink CLI from the pre-repo build tree; source is "
               "outside this repo (linux tree tools/ai).  The live CLI is "
               "/usr/local/bin/aikctl (Python, P-2).  Not installed by any "
@@ -531,7 +532,11 @@ def audit_one(entry, root, repo, rev):
         "detail": "",
     }
     if not os.path.lexists(dst):
-        row["detail"] = "not present in factory tree"
+        if entry.get("optional_legacy"):
+            row["status"] = "NO_RECIPE"
+            row["detail"] = "historical tool absent from the rebuilt tree"
+        else:
+            row["detail"] = "not present in factory tree"
         return row
     row["factory_md5"] = md5_file(dst) if os.path.isfile(dst) else "link"
     row["factory_size"] = size_of(dst)
@@ -928,6 +933,11 @@ def selftest(repo):
               row["status"])
         # NO_RECIPE entry is reported as such when present.
         nr = _pick("/usr/bin/aikctl")
+        row = audit_one(nr, tmp, repo, "")
+        check("optional legacy tool may be absent", row["status"] == "NO_RECIPE",
+              row["status"] + " | " + row["detail"])
+        row = audit_one(_pick("/usr/local/sbin/aikernel-api"), tmp, repo, "")
+        check("API daemon is still required", row["status"] == "MISSING", row["status"])
         if os.path.lexists(factory_path(tmp, nr["path"])):
             pass
         else:

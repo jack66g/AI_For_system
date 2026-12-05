@@ -72,6 +72,18 @@ chmod 644 "$TAR"; sync
 tar -xOf "$TAR" ./etc/motd | grep -q "$VERSION" || { echo "motd not $VERSION"; exit 1; }
 # B7-1：双 ISO 的 edition 标记必须与本次打版一致（legacy 单版豁免）。
 if [ "$EDITION" != legacy ]; then
+    if [ ! -f "$FROOT/etc/hosts" ] || [ -L "$FROOT/etc/hosts" ] ||
+        ! grep -Eq '^127\.0\.0\.1[[:space:]]+localhost([[:space:]]|$)' "$FROOT/etc/hosts"; then
+        echo "edition hosts file is missing its local mapping" >&2
+        exit 1
+    fi
+    if [ ! -f "$FROOT/etc/machine-id" ] || [ -L "$FROOT/etc/machine-id" ] ||
+        [ -s "$FROOT/etc/machine-id" ] ||
+        [ "$(readlink -- "$FROOT/var/lib/dbus/machine-id")" != /etc/machine-id ] ||
+        grep -Eq '^\./(etc/ssh/ssh_host_|var/lib/systemd/random-seed$)' "$TAR_LIST"; then
+        echo "edition contains build-time machine identity state" >&2
+        exit 1
+    fi
     if [ "$(readlink -- "$FROOT/etc/resolv.conf")" != /run/systemd/resolve/stub-resolv.conf ]; then
         echo "edition resolver must use the systemd-resolved stub" >&2
         exit 1

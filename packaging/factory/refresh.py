@@ -3,7 +3,7 @@
 """W17N: rootfs 刷新（现役打版脚本；sudo 于 L1）。
 
 版本号与发布说明是单点：build/VERSION、build/RELEASE-NOTES.txt。
-旧版本串从出厂树 motd 现读（重跑幂等）。
+旧版本串从出厂树 motd 现读。离线重建根树首次打版使用仓内模板。
 
 本版收编清单（HEAD=c97bc3f+，P-2 全量随车）：
   P-2 Phase A: aikctl user 族（add/del/list/passwd+from-gate+回滚器）+
@@ -43,6 +43,7 @@ REPO = os.environ.get("AIK_REPO") or os.path.abspath(os.path.join(_BUILD_DIR, ".
 if _BUILD_DIR not in sys.path:
     sys.path.insert(0, _BUILD_DIR)
 import factory_manifest as FM  # noqa: E402
+from release_history import update_history  # noqa: E402
 
 # --check：零写入，按清单核对出厂树与仓内件；DRIFT/MISSING 退出非零。
 if "--check" in sys.argv[1:]:
@@ -61,7 +62,11 @@ VERSION_FILE = os.environ.get("AIK_VERSION_FILE") or os.path.join(REPO, "build/V
 NEW = open(VERSION_FILE, encoding="utf-8").read().strip()
 RELEASE_NOTES = open(REPO + "/build/RELEASE-NOTES.txt",
                      encoding="utf-8").read().strip()
-_motd = open(ROOT + "/etc/motd", encoding="utf-8").read()
+_motd_path = ROOT + "/etc/motd"
+_motd_source = (_motd_path if os.path.lexists(_motd_path)
+                else REPO + "/factory/etc/motd")
+with open(_motd_source, encoding="utf-8") as fh:
+    _motd = fh.read()
 _m = re.search(r"0\.1\.0-alpha\.[0-9]+(?:\.[0-9]+)*", _motd)
 # B5：motd 改为模板（@VERSION@ 占位，版本单源=build/VERSION）；
 # 写死版本串的旧 seed 继续兼容，避免旧出厂树直接打版失败。
@@ -428,6 +433,8 @@ else:
     print("NOTE: no prov.pubkey — ssh 首启接管需装后 nbd 预种")
 
 # 10) 版本串 OLD → NEW
+if _motd_source != _motd_path:
+    install_file("/etc/motd", _motd_source, 0o644)
 for rel in ("/etc/motd", "/root/README.md"):
     p = ROOT + rel
     s = open(p, encoding="utf-8").read()
@@ -515,35 +522,16 @@ os.chown(_mf, 0, 0)
 # 12) K17 快照追加本版条目（发布说明单点=build/RELEASE-NOTES.txt；
 #     同版本重跑不重复追加）
 snap = ROOT + "/etc/aikernel/ISO-SNAPSHOT-K17.txt"
-_k17 = open(snap, encoding="utf-8").read()
-_entry = "%s version=%s" % (RELEASE_NOTES, NEW)
-# 本版条目以发布说明为准：缺则追加；已有但文字不同（同版本重打、发布说明
-# 改了）则原位替换——只动本版的条目，旧版本的账一字不碰。
-_lines = [ln for ln in _k17.split("\n") if ln != ""]
-_mine = [ln for ln in _lines if ln.endswith(" version=%s" % NEW)]
-if _mine != [_entry]:
-    _keep = [ln for ln in _lines if not ln.endswith(" version=%s" % NEW)]
-    if _mine:
-        _keep.insert(_lines.index(_mine[0]), _entry)
-        print("K17 snapshot: entry replaced for", NEW)
-    else:
-        _keep.append(_entry)
-        print("K17 snapshot: appended", NEW)
+if os.path.lexists(snap):
+    with open(snap, encoding="utf-8") as fh:
+        _k17 = fh.read()
+else:
+    _k17 = ""
+_updated = update_history(_k17, NEW, RELEASE_NOTES)
+if _updated != _k17:
     with open(snap, "w", encoding="utf-8") as fh:
-        fh.write("\n".join(_keep) + "\n")
+        fh.write(_updated)
+    print("K17 snapshot: recorded", NEW)
 else:
     print("K17 snapshot: already up to date for", NEW)
-_LEGACY_17_11 = (
-        "17.11: P-2 multiuser full suite (aikctl user/policy/session/"
-        "quota/audit + aik-console v9 privdrop + v10 per-user workdir "
-        "pre-seed + occ gate multi-entry dual-pane + /su=root door + "
-        "models.d 3-layer + sandbox deny /home + per-user fallback + "
-        "policy.conf [user:] sample) + SENSE factory soft both sides "
-        "(aistreamd.conf producing + model.toml [api] exposure, single "
-        "source = aik-reset heredoc) + aik-pqdump + factory dirs "
-        "(models.d / var/log/aik-console / var/ai/work). kernel #82 "
-        "unchanged. version=0.1.0-alpha.17.11\n")
-# 17.11 的旧条目是 17.11 那次打版写下的（旧脚本每跑一次追加一次）；
-# 这里只断言它在账上——出厂树若从没刷过 17.11 就不该拿本脚本刷补丁版。
-assert _LEGACY_17_11 in _k17, "unexpected K17 state (no 17.11 entry)"
 print("W17N_OK")

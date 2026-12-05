@@ -44,8 +44,11 @@ SERVICE_FILES = (
     "etc/aikernel/aistreamd.conf",
     "etc/aikernel/policy.conf",
     "etc/aikernel/tools.json",
+    "etc/sysusers.d/aikernel-runtime.conf",
+    "etc/tmpfiles.d/aikernel-runtime.conf",
     "usr/local/share/aikernel/sme-seed.jsonl",
     "usr/local/share/aikernel/tools.json",
+    "usr/share/aikernel/sme-factory.json",
 )
 CONSOLE_FILES = (
     "etc/aikernel/first-boot-guide.txt",
@@ -54,6 +57,7 @@ CONSOLE_FILES = (
     "etc/apt/apt.conf.d/51-aik-upgrade-policy",
     "etc/default/locale",
     "etc/fonts/fonts.conf",
+    "etc/hosts",
     "etc/modules-load.d/aik-softdog.conf",
     "etc/ssh/sshd_config.d/50-aik-hardening.conf",
     "etc/sysctl.d/50-aik-console-quiet.conf",
