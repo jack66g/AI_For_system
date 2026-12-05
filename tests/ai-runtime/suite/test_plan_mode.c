@@ -124,7 +124,8 @@ int main(void)
 	char *err = NULL;
 	char *out = NULL;
 	char tmpdir[] = "/tmp/aik-w43sb-XXXXXX";
-	char setbuf[600];
+	char fixture_path[256];
+	char mkdir_args[256];
 	int ok;
 
 	if (!mkdtemp(tmpdir)) {
@@ -132,9 +133,18 @@ int main(void)
 		return 1;
 	}
 	write_mock_sb(tmpdir, "mock-aik-sandbox");
-	snprintf(setbuf, sizeof(setbuf), "AIKERNEL_SANDBOX_BIN=%s/mock-aik-sandbox",
-		 tmpdir);
-	putenv(setbuf);
+	snprintf(fixture_path, sizeof(fixture_path), "%s/mock-aik-sandbox", tmpdir);
+	setenv("AIKERNEL_SANDBOX_BIN", fixture_path, 1);
+	/* The workspace backend owns create/status. Keep its state in the fixture. */
+	snprintf(fixture_path, sizeof(fixture_path), "%s/workspaces", tmpdir);
+	setenv("AIKERNEL_WORKSPACE_ROOT", fixture_path, 1);
+	snprintf(fixture_path, sizeof(fixture_path), "%s/sandbox", tmpdir);
+	setenv("AIKERNEL_SANDBOX_BASE", fixture_path, 1);
+	snprintf(fixture_path, sizeof(fixture_path), "%s/artifacts", tmpdir);
+	setenv("AIKERNEL_SANDBOX_ARTIFACTS", fixture_path, 1);
+	snprintf(fixture_path, sizeof(fixture_path), "%s/no-cgroup", tmpdir);
+	setenv("AIKERNEL_SANDBOX_CGROUP_ROOT", fixture_path, 1);
+	setenv("AIKERNEL_POLICY", "/dev/null", 1);
 	setenv("AIKERNEL_TOOLS_JSON", "../../../user/ai-runtime/executor/tools.json", 1);
 	{
 		char lerr[AI_LEASE_ERR_MAX] = "";
@@ -164,7 +174,7 @@ int main(void)
 
 	CHECK(tool_registry_load(&reg, &err) == AI_OK,
 	      "主注册表加载（AIKERNEL_TOOLS_JSON=../../../user/ai-runtime/executor/tools.json）");
-	CHECK(reg.tool_count == 156, "注册表 156 件（W77d：151+5 model_*）");
+	CHECK(reg.tool_count == 237, "主注册表含 237 件工具");
 
 	/* W69 P2-2：plan 拒绝必须写 policy_decision 事件 */
 	setenv("AIKERNEL_TRACE_DIR", tmpdir, 1);
@@ -185,7 +195,7 @@ int main(void)
 	free(out);
 	ok = run_tool(&reg, "sandbox_status", "{}", &out);
 	CHECK(ok == 1 && strstr(out, "ERROR: plan") == NULL,
-	      "plan 态放行 sandbox_status（R，mock bin 执行成功）");
+	      "plan 态放行 sandbox_status（R，测试工作区可读）");
 	free(out);
 	ok = run_tool(&reg, "procfs_read_status", "{}", &out);
 	CHECK(strstr(out, "ERROR: plan") == NULL,
@@ -206,9 +216,11 @@ int main(void)
 	free(out);
 
 	/* ---- 4. exec 命令级分级 ---- */
+	snprintf(mkdir_args, sizeof(mkdir_args),
+		 "{\"command\":\"mkdir\",\"args\":[\"%s/write-after-plan\"],\"timeout\":5}",
+		 tmpdir);
 	ok = run_tool(&reg, "exec_run",
-		      "{\"command\":\"mkdir\",\"args\":[\"/tmp/w43t-d\"],\"timeout\":5}",
-		      &out);
+		      mkdir_args, &out);
 	CHECK(ok == 0 && strstr(out, "plan") != NULL,
 	      "plan 态拒绝 exec mkdir（W1 命令）");
 	free(out);
@@ -242,13 +254,12 @@ int main(void)
 	CHECK(ai_policy_get_plan_mode() == 0, "set(0) 后 get 为 0");
 	ok = run_tool(&reg, "sandbox_create", "{\"name\":\"w43t\"}", &out);
 	CHECK(ok == 1 && strstr(out, "ERROR: plan") == NULL,
-	      "退出 plan 后 sandbox_create 不被 plan 闸门拦（mock 成功）");
+	      "退出 plan 后 sandbox_create 不被 plan 闸门拦（测试工作区创建成功）");
 	free(out);
 	ok = run_tool(&reg, "exec_run",
-		      "{\"command\":\"mkdir\",\"args\":[\"/tmp/w43t-d\"],\"timeout\":5}",
-		      &out);
-	CHECK(strstr(out, "ERROR: plan") == NULL,
-	      "退出 plan 后 exec mkdir 不被 plan 闸门拦");
+		      mkdir_args, &out);
+	CHECK(ok == 1 && strstr(out, "ERROR: plan") == NULL,
+	      "退出 plan 后 exec mkdir 实际执行成功");
 	free(out);
 
 	ai_trace_shutdown();
@@ -256,7 +267,8 @@ int main(void)
 	      "plan 拒绝写 policy_decision（gate=PLAN decision=DENY）");
 
 	tool_registry_free(&reg);
-	rmdir(tmpdir);
+	snprintf(fixture_path, sizeof(fixture_path), "rm -rf -- %s", tmpdir);
+	CHECK(system(fixture_path) == 0, "释放测试工作区和轨迹文件");
 
 	printf("\n%s\n", g_fail ? "test_plan_mode: FAIL" :
 			  "test_plan_mode: ALL PASS");
