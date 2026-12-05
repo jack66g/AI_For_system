@@ -25,6 +25,7 @@
 # 约定：本脚本只允许执行不允许改——不在任何写路径白名单内，
 # root:root 0755；恢复口：tar -xzf <包> -C /（先停 aikernel-api）。
 set -euo pipefail
+umask 077
 
 SRC1="/root/.aikernel"
 SRC2="/etc/aikernel"
@@ -39,13 +40,19 @@ for arg in "$@"; do
         *) echo "aik-backup: unknown arg: $arg (available: --with-home --with-data)" >&2; exit 2 ;;
     esac
 done
-STAMP="$(date +%Y%m%d-%H%M%S)"
 TAGP=""
 [ "$WITH_HOME" = 1 ] && TAGP="${TAGP}-home"
 [ "$WITH_DATA" = 1 ] && TAGP="${TAGP}-data"
-OUT="${BACKUP_DIR}/aikernel-${STAMP}${TAGP}.tar.gz"
-
 mkdir -p "${BACKUP_DIR}"
+exec 9>"${BACKUP_DIR}/.aikernel-backup.lock"
+flock -x 9
+
+STAMP="$(date -u +%Y%m%d-%H%M%S)"
+OUT="${BACKUP_DIR}/aikernel-${STAMP}${TAGP}.tar.gz"
+if [ -e "${OUT}" ]; then
+    STAMP="$(date -u +%Y%m%d-%H%M%S%N)"
+    OUT="${BACKUP_DIR}/aikernel-${STAMP}${TAGP}.tar.gz"
+fi
 
 SRCS=()
 [ -d "${SRC1}" ] && SRCS+=("${SRC1}")
@@ -72,15 +79,26 @@ if [ "${#SRCS[@]}" -eq 0 ]; then
     exit 1
 fi
 
-# rc=1 容忍：会话文件正在被写入（file changed as we read it）不算失败
+# 同一文件系统内先完成私有归档，再原子发布给恢复与轮换流程。
+staging="$(mktemp -d "${BACKUP_DIR}/.aikernel-backup-XXXXXX")"
+archive="${staging}/backup.tar.gz"
+notes="${staging}/tar.err"
+cleanup() {
+    rm -f -- "${archive}" "${notes}"
+    rmdir -- "${staging}"
+}
+trap cleanup EXIT
+
+# rc=1 容忍：会话文件读取期间变化时，仍保留有效归档。
 rc=0
-tar -czf "${OUT}" -C / "${SRCS[@]#\/}" 2>/tmp/aik-backup.tar.err || rc=$?
+tar -czf "${archive}" -C / "${SRCS[@]#\/}" 2>"${notes}" || rc=$?
 if [ "${rc}" -gt 1 ]; then
     echo "aik-backup: tar failed rc=${rc}" >&2
-    cat /tmp/aik-backup.tar.err >&2 || true
-    rm -f "${OUT}"
+    cat -- "${notes}" >&2
     exit "${rc}"
 fi
+entries="$(tar -tzf "${archive}" | wc -l)"
+mv -T -- "${archive}" "${OUT}"
 
 # 保留最近 KEEP 份/族，超出删除（按修改时间倒序；三族互不挤占：
 # 裸族 aikernel-<ts>.tar.gz / home 族 *-home.tar.gz /
@@ -104,7 +122,6 @@ prune_family "$(ls -1t "${BACKUP_DIR}"/aikernel-*-data.tar.gz 2>/dev/null || tru
 
 remain="$(base_list | wc -l)"
 size="$(du -h "${OUT}" | cut -f1)"
-entries="$(tar -tzf "${OUT}" | wc -l)"
 echo "aik-backup: OK ${OUT} (${size}; base_kept=${remain} deleted=${deleted} entries=${entries})"
-[ -s /tmp/aik-backup.tar.err ] && { echo "aik-backup: tar notes:"; cat /tmp/aik-backup.tar.err; }
+[ -s "${notes}" ] && { echo "aik-backup: tar notes:"; cat -- "${notes}"; }
 exit 0
