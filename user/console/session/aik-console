@@ -1,4 +1,12 @@
 #!/bin/sh
+# aik-console v14 — CON-02(h) 按用户隔离存储的登录预建（v13 全行为不变）。
+#   v14：setpriv_session 的 root 代组装时刻，为该 uid 幂等预建
+#   /var/lib/aikernel/leases.d/<uid>（0750 root:<gid>，用户只读面）与
+#   /run/aikernel/confirm.d/<uid>/{pending,approved,consumed,denied}
+#   （0700 uid:gid），并物理删除该 uid 过期 pending/denied（登录 GC；
+#   只删文件不动属主——approved 可能是 root 代批 0640 产物）。失败一律
+#   不阻塞登录：预建缺席时 occ 侧确认面诚实 fail-closed（与旧盘等价）。
+#   DRY=1 不动作（DRY 打印面零变化，test_console_v9 断言不受扰）。
 # aik-console v13 — CON-11 两阶段控制台 + 席位状态（认证身份=会话身份）。
 #   v13：把控制台拆成两个阶段，身份不再由「上一轮 .last」猜：
 #   ① 阶段 G（gate，root 特权验密）：以 root 起 occ，env
@@ -412,6 +420,43 @@ setpriv_session() {
         fi
         ;;
     esac
+  fi
+  # v14（CON-02(h) 按用户隔离存储）：登录时 root 预建（幂等，失败不
+  # 阻塞登录——三层预建缺席时 occ 侧诚实 fail-closed）：
+  #   leases.d/<uid>  0750 root:<gid>（用户只读面；组无 w=自签不可能）
+  #   confirm.d/<uid>/{pending,approved,consumed,denied} 0700 uid:gid
+  # 并顺手做该 uid 的登录 GC（物理删过期 pending/denied；文件不动——
+  # approved 可能是 root 代批 0640 产物，chown -R 会破坏「可读不可改」）。
+  if [ "$DRY" != 1 ] && [ -n "$t_uid" ] && [ -n "$t_gid" ]; then
+    mkdir -p -m 0711 /var/lib/aikernel/leases.d 2>/dev/null
+    chown 0:0 /var/lib/aikernel/leases.d 2>/dev/null
+    chmod 0711 /var/lib/aikernel/leases.d 2>/dev/null
+    mkdir -p -m 0750 "/var/lib/aikernel/leases.d/$t_uid" 2>/dev/null
+    chown "0:$t_gid" "/var/lib/aikernel/leases.d/$t_uid" 2>/dev/null
+    chmod 0750 "/var/lib/aikernel/leases.d/$t_uid" 2>/dev/null
+    mkdir -p -m 0711 /run/aikernel/confirm.d 2>/dev/null
+    chown 0:0 /run/aikernel/confirm.d 2>/dev/null
+    chmod 0711 /run/aikernel/confirm.d 2>/dev/null
+    mkdir -p -m 0700 "/run/aikernel/confirm.d/$t_uid" 2>/dev/null
+    chown "$t_uid:$t_gid" "/run/aikernel/confirm.d/$t_uid" 2>/dev/null
+    chmod 0700 "/run/aikernel/confirm.d/$t_uid" 2>/dev/null
+    for sub in pending approved consumed denied; do
+      mkdir -p -m 0700 "/run/aikernel/confirm.d/$t_uid/$sub" 2>/dev/null
+      chown "$t_uid:$t_gid" \
+        "/run/aikernel/confirm.d/$t_uid/$sub" 2>/dev/null
+      chmod 0700 "/run/aikernel/confirm.d/$t_uid/$sub" 2>/dev/null
+    done
+    _gc_now=$(date +%s)
+    for sub in pending denied; do
+      for f in "/run/aikernel/confirm.d/$t_uid/$sub"/*.json; do
+        [ -f "$f" ] || continue
+        _gc_exp=$(sed -n 's/^.*"expires_at":\([0-9]*\).*/\1/p' "$f" \
+          2>/dev/null)
+        case "${_gc_exp:-}" in ''|*[!0-9]*) continue ;; esac
+        [ "$_gc_exp" -le "$_gc_now" ] && rm -f "$f" 2>/dev/null
+      done
+    done
+    unset _gc_now _gc_exp
   fi
   LOGF="$LOGDIR/$t_user.log"
   ERRF="$LOGDIR/$t_user.err"

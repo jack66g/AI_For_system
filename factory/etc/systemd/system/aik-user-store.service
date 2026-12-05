@@ -1,0 +1,14 @@
+[Unit]
+Description=AIKernel per-user lease/confirm store init (CON-02(h))
+# 按用户隔离存储：一次性全局->.d 迁移 + 逐户补建 + 过期 pending 清理。
+# 与 aik-console 登录预建、aikctl user add 三层互为兜底（全 root 侧）。
+After=local-fs.target
+Before=multi-user.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/aik-user-store-init
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

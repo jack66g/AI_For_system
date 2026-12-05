@@ -1,0 +1,163 @@
+#!/bin/sh
+# aik-user-store-init - 开机一次性：按用户隔离的租约/确认存储补建 +
+# 全部过期 pending 清理 + 一次性全局 -> .d 租约迁移（CON-02(h)）。
+#
+# 由 aik-user-store.service（oneshot，After=local-fs.target）以 root 跑；
+# 幂等，可重复执行。与 aik-console 登录预建、aikctl user add 第 5 件
+# 同构（三层互为兜底；全部缺席时 occ 确认面诚实 fail-closed）。
+#
+# 动作（全 root 侧）：
+#   1. 一次性迁移：/var/lib/aikernel/leases/*.json 按 principal 分流——
+#      principal=root（或解析失败）留全局；principal 可解析到 uid>0 的
+#      移 leases.d/<uid>/（0640 root:<主组>，.revoked 标记随行）；无此号
+#      移 leases.d/unassigned/（0700 root）。幂等标记 leases.d/.migrated
+#      （0600 root）；标记在=跳过（已移走的文件天然不在全局，重跑零副作用）。
+#   2. 补建：枚举 passwd uid>=1000，逐户补建两层目录（ leases.d/<uid>
+#      0750 root:<gid>；confirm.d/<uid>/{pending,approved,consumed,denied}
+#      0700 uid:gid）。root 自用全局目录不在此列（维持既有 0700 root）。
+#   3. 清理：confirm.d/* 全部用户的过期 pending/denied（/run 为 tmpfs，
+#      重启本就清空，此处兜长时间不关机的场景）。leases/.revoked/consumed
+#      不自动删（追责价值）。
+#
+# 测试钩子：AIK_STORE_DATA_ROOT / AIK_STORE_RUN_ROOT（重定向两层根；
+# 仅显式设置时生效。systemd 单元环境洁净，不构成提权面）。
+set -u
+
+DATA_ROOT=${AIK_STORE_DATA_ROOT:-/var/lib/aikernel}
+RUN_ROOT=${AIK_STORE_RUN_ROOT:-/run/aikernel}
+LEASES="$DATA_ROOT/leases"
+LEASES_D="$DATA_ROOT/leases.d"
+CONFIRM_D="$RUN_ROOT/confirm.d"
+MIGMARK="$LEASES_D/.migrated"
+
+msg() { echo "aik-user-store-init: $*"; }
+
+# 归位基目录（幂等）：leases.d 0711 root:root（可穿越不可列）
+ensure_dotd() {
+    mkdir -p -m 0711 "$LEASES_D" 2>/dev/null || true
+    chown 0:0 "$LEASES_D" 2>/dev/null || true
+    chmod 0711 "$LEASES_D" 2>/dev/null || true
+    mkdir -p -m 0711 "$CONFIRM_D" 2>/dev/null || true
+    chown 0:0 "$CONFIRM_D" 2>/dev/null || true
+    chmod 0711 "$CONFIRM_D" 2>/dev/null || true
+}
+
+# 一户补建：<uid> <gid>
+ensure_user() {
+    uid="$1"; gid="$2"
+    mkdir -p -m 0750 "$LEASES_D/$uid" 2>/dev/null || true
+    chown "0:$gid" "$LEASES_D/$uid" 2>/dev/null || true
+    chmod 0750 "$LEASES_D/$uid" 2>/dev/null || true
+    mkdir -p -m 0700 "$CONFIRM_D/$uid" 2>/dev/null || true
+    chown "$uid:$gid" "$CONFIRM_D/$uid" 2>/dev/null || true
+    chmod 0700 "$CONFIRM_D/$uid" 2>/dev/null || true
+    for sub in pending approved consumed denied; do
+        mkdir -p -m 0700 "$CONFIRM_D/$uid/$sub" 2>/dev/null || true
+        chown "$uid:$gid" "$CONFIRM_D/$uid/$sub" 2>/dev/null || true
+        chmod 0700 "$CONFIRM_D/$uid/$sub" 2>/dev/null || true
+    done
+}
+
+# 该 uid 的过期 pending/denied 物理清理（文件内 expires_at 为 epoch 秒）
+gc_user() {
+    now=$(date +%s)
+    for sub in pending denied; do
+        for f in "$CONFIRM_D/$1/$sub"/*.json; do
+            [ -f "$f" ] || continue
+            exp=$(sed -n 's/^.*"expires_at":\([0-9]*\).*/\1/p' "$f" \
+              2>/dev/null)
+            case "${exp:-}" in ''|*[!0-9]*) continue ;; esac
+            if [ "$exp" -le "$now" ]; then
+                rm -f "$f" 2>/dev/null || true
+            fi
+        done
+    done
+}
+
+migrate_global_leases() {
+    [ -d "$LEASES" ] || return 0
+    ensure_dotd
+    if [ -e "$MIGMARK" ]; then
+        return 0
+    fi
+    mkdir -p -m 0700 "$LEASES_D/unassigned" 2>/dev/null || true
+    chown 0:0 "$LEASES_D/unassigned" 2>/dev/null || true
+    chmod 0700 "$LEASES_D/unassigned" 2>/dev/null || true
+    moved=0; kept=0; orphan=0
+    for f in "$LEASES"/*.json; do
+        [ -f "$f" ] || continue
+        principal=$(sed -n 's/^.*"principal": *"\([^"]*\)".*/\1/p' \
+          "$f" 2>/dev/null | head -n 1)
+        if [ -z "$principal" ] || [ "$principal" = "root" ]; then
+            kept=$((kept + 1))
+            continue
+        fi
+        tuid=$(id -u "$principal" 2>/dev/null) || tuid=
+        tgid=$(id -g "$principal" 2>/dev/null) || tgid=
+        case "${tuid:-}" in
+            ''|*[!0-9]*|0) tuid= ;;
+        esac
+        case "${tgid:-}" in
+            ''|*[!0-9]*) tgid= ;;
+        esac
+        base=$(basename "$f" .json)
+        if [ -n "$tuid" ] && [ -n "$tgid" ]; then
+            mkdir -p -m 0750 "$LEASES_D/$tuid" 2>/dev/null || true
+            chown "0:$tgid" "$LEASES_D/$tuid" 2>/dev/null || true
+            chmod 0750 "$LEASES_D/$tuid" 2>/dev/null || true
+            if mv -f "$f" "$LEASES_D/$tuid/$base.json" 2>/dev/null; then
+                chown "0:$tgid" "$LEASES_D/$tuid/$base.json" 2>/dev/null
+                chmod 0640 "$LEASES_D/$tuid/$base.json" 2>/dev/null
+                [ -f "$LEASES/$base.revoked" ] && \
+                    mv -f "$LEASES/$base.revoked" \
+                        "$LEASES_D/$tuid/$base.revoked" 2>/dev/null
+                moved=$((moved + 1))
+            else
+                orphan=$((orphan + 1))
+            fi
+        else
+            # 无此号/解析失败：孤儿归档（root 可读，列表标 unassigned）
+            if mv -f "$f" "$LEASES_D/unassigned/$base.json" 2>/dev/null; then
+                chown 0:0 "$LEASES_D/unassigned/$base.json" 2>/dev/null
+                chmod 0600 "$LEASES_D/unassigned/$base.json" 2>/dev/null
+                [ -f "$LEASES/$base.revoked" ] && \
+                    mv -f "$LEASES/$base.revoked" \
+                        "$LEASES_D/unassigned/$base.revoked" 2>/dev/null
+                orphan=$((orphan + 1))
+            fi
+        fi
+    done
+    # 标记最后写：中途断电=无标记，下次开机续跑（已移走文件天然不在全局）
+    (
+        umask 077
+        printf 'migrated at=%s moved=%d kept=%d orphan=%d\n' \
+          "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$moved" "$kept" "$orphan" \
+          > "$MIGMARK" 2>/dev/null || true
+    )
+    chown 0:0 "$MIGMARK" 2>/dev/null || true
+    chmod 0600 "$MIGMARK" 2>/dev/null || true
+    msg "migrate: moved=$moved kept=$kept orphan=$orphan (marker=$MIGMARK)"
+}
+
+migrate_global_leases
+ensure_dotd
+
+# 枚举 passwd uid>=1000 逐户补建（uid/gid 取第 3/4 字段）
+while IFS=: read -r _name _pass _uid _gid _rest; do
+    case "${_uid:-}" in ''|*[!0-9]*) continue ;; esac
+    [ "$_uid" -ge 1000 ] || continue
+    case "${_gid:-}" in ''|*[!0-9]*) continue ;; esac
+    ensure_user "$_uid" "$_gid"
+done < /etc/passwd
+
+# 全部用户目录的过期 pending/denied 清理（confirm.d 下数值目录）
+if [ -d "$CONFIRM_D" ]; then
+    for d in "$CONFIRM_D"/*; do
+        [ -d "$d" ] || continue
+        dname=${d##*/}
+        case "$dname" in ''|*[!0-9]*) continue ;; esac
+        gc_user "$dname"
+    done
+fi
+
+exit 0
