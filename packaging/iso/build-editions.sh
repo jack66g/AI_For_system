@@ -67,6 +67,12 @@ install -m 0644 /dev/null "$root/etc/machine-id"
 mkdir -p "$root/var/lib/dbus"
 ln -s -- /etc/machine-id "$root/var/lib/dbus/machine-id"
 
+# Let the target's package account write this directory while APT is sandboxed.
+apt_uid=$(chroot "$root" id -u _apt)
+apt_partial="$root/var/lib/apt/lists/partial"
+[[ ! -L "$apt_partial" ]]
+install -d -m 0700 -o "$apt_uid" -g 0 "$apt_partial"
+
 # systemd-networkd passes the installed machine's per-link DNS to resolved.
 # Use the same stub as the installer's static network configuration.
 ln -sfnT -- /run/systemd/resolve/stub-resolv.conf "$root/etc/resolv.conf"

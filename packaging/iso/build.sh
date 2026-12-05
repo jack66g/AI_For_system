@@ -88,6 +88,13 @@ if [ "$EDITION" != legacy ]; then
         echo "edition resolver must use the systemd-resolved stub" >&2
         exit 1
     fi
+    apt_uid=$(chroot "$FROOT" id -u _apt)
+    apt_partial="$FROOT/var/lib/apt/lists/partial"
+    if [ ! -d "$apt_partial" ] || [ -L "$apt_partial" ] ||
+        [ "$(stat -c '%a:%u:%g' "$apt_partial")" != "700:$apt_uid:0" ]; then
+        echo "edition APT partial directory must be 0700 and owned by the target _apt account" >&2
+        exit 1
+    fi
     edition_mark=$(tar -xOf "$TAR" ./etc/aikernel/edition 2>/dev/null || true)
     [ "$edition_mark" = "$EDITION" ] || {
         echo "edition marker '$edition_mark' != '$EDITION'"; exit 1; }
