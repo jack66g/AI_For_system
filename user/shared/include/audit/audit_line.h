@@ -19,10 +19,14 @@
  *     逐字节相同；
  *   - 上限 AIK_AUDIT_DGRAM_MAX（4096）字节；超限客户端直接回退本地写。
  *
- * 守护校验（aik_audit_payload_decode）：长度 1..4096、不含 NUL、字节
- * 全部可打印 ASCII、恰为六个白名单键（tool/args/result/lease/danger/
- * confirm）各一次；出现 uid=/user=/mode= 等身份键或白名单外的键整包
- * 拒收（防伪造），拒绝细节由守护自行记 stderr（journal）。
+ * 守护校验（aik_audit_payload_decode）：长度 1..4096、不含控制字节与
+ * DEL（<0x20 或 0x7f 拒收；0x80-0xff 放行——UTF-8 中文内容合法，
+ * R-G-1）、恰为六个白名单键（tool/args/result/lease/danger/confirm）
+ * 各一次；出现 uid=/user=/mode= 等身份键或白名单外的键整包拒收（防
+ * 伪造），拒绝细节由守护自行记 stderr（journal）。
+ * 客户端发送前自检（aik_audit_try_send_to，R-G-2）：任一字段超 wire
+ * 容量即拒绝投递（回退本地写，截断口径与 today 本地行一致）；编码后
+ * 按守护同款 decode 自检——「客户端认为发出成功」的包守护一定收。
  *
  * 纯 libc；客户端侧不做任何 passwd/NSS 调用（静态链接约束，身份字符串
  * 由调用方传入）。测试覆盖见 tests/ai-runtime/suite/test_auditd.c。

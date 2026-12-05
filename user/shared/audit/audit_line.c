@@ -174,6 +174,10 @@ static int wire_unescape(char *dst, size_t cap, const char *src, size_t n)
 			/* 尾部残缺 % / %x：客户端不会产出，一律拒收 */
 			return -1;
 		}
+		/* 转义分支同样先查容量（R-G-3：普通字节恰好填到 cap-1 后跟
+		 * %25 时，无检查会把 dst[j]='\0' 写到 dst[cap] 越界） */
+		if (j + 1 >= cap)
+			return -1;
 		if (src[i + 1] == '2' && src[i + 2] == '5') {
 			dst[j++] = '%';
 		} else if (src[i + 1] == '2' && src[i + 2] == '0') {
@@ -183,6 +187,7 @@ static int wire_unescape(char *dst, size_t cap, const char *src, size_t n)
 		}
 		i += 2;
 	}
+	/* j ≤ cap-1 由各分支写入前检查保证；结尾 NUL 落在界内 */
 	dst[j] = '\0';
 	return (int)j;
 }
@@ -204,8 +209,10 @@ int aik_audit_payload_decode(const char *pkt, size_t len,
 	for (size_t i = 0; i < len; i++) {
 		unsigned char c = (unsigned char)pkt[i];
 
-		if (c < 0x20 || c > 0x7e)
-			return -1;	/* 非 NUL 的不可打印/控制字节 */
+		/* 只拒控制字节与 DEL；0x80-0xff 放行（UTF-8 中文内容——
+		 * R-G-1：拒则含中文的审计行会被守护静默丢弃） */
+		if (c < 0x20 || c == 0x7f)
+			return -1;
 	}
 
 	/* 恰六个空分 token；每个 token 首个 '=' 前为键名 */
@@ -298,19 +305,43 @@ static int send_packet(const char *path, const char *pkt, size_t len)
 	return (r == (ssize_t)len) ? 0 : -1;
 }
 
+/* 字段是否超本字段 wire 容量（会被截断→拒绝投递，回退本地写=与 today
+ * 本地行同截断口径，行不静默变形） */
+static int field_oversize(const char *s, size_t cap)
+{
+	return s && strlen(s) >= cap;
+}
+
 int aik_audit_try_send_to(const char *path, const char *tool,
 			  const char *args, const char *result,
 			  const char *lease, const char *danger,
 			  const char *confirm)
 {
 	char pkt[AIK_AUDIT_DGRAM_MAX];
+	char scratch[AIK_AUDIT_DGRAM_MAX];
+	struct aik_audit_msg m;
 	int n;
 
+	/* 发送前自检（R-G-2）：任一字段超 wire 容量（=编码会截断）即拒绝
+	 * 投递，调用方回退本地写 */
+	if (field_oversize(tool, AIK_AUDIT_TOOL_CAP) ||
+	    field_oversize(args, AIK_AUDIT_ARGS_CAP) ||
+	    field_oversize(result, AIK_AUDIT_RESULT_CAP) ||
+	    field_oversize(lease, AIK_AUDIT_LEASE_CAP) ||
+	    field_oversize(danger, AIK_AUDIT_DANGER_CAP) ||
+	    field_oversize(confirm, AIK_AUDIT_CONFIRM_CAP))
+		return -1;
 	n = aik_audit_payload_encode(pkt, sizeof(pkt), tool, args, result,
 				     lease, danger, confirm);
 	if (n <= 0)
 		return -1;	/* 组包失败=超限同径：回退 */
-	if ((size_t)n > AIK_AUDIT_DGRAM_MAX)
+	/* snprintf 截断时 n == cap：发出去的是变形包，拒绝（R-G-2b） */
+	if ((size_t)n >= sizeof(pkt))
+		return -1;
+	/* 客户端按守护同款校验自检（R-G-2a）：确保「客户端认为发出成功」
+	 * 的包守护一定收——两端校验不一致时宁可回退本地写 */
+	if (aik_audit_payload_decode(pkt, (size_t)n, scratch, sizeof(scratch),
+				     &m) != 0)
 		return -1;
 	return send_packet(path, pkt, (size_t)n);
 }
@@ -325,8 +356,16 @@ int aik_audit_try_send(const char *tool, const char *args,
 
 	if (rc != 0 && !hinted) {
 		hinted = 1;
-		fprintf(stderr,
-			"aik-auditd: audit service unreachable, audit line written locally instead (this notice appears only once per process)\n");
+		/*
+		 * TTY 面抑制（对 G-10 字面的一处实现取舍，如实）：occ TUI
+		 * 的 stderr 直接进终端备用屏——打印即污染界面字节流且用户
+		 * 根本看不见；故提示仅对非 TTY 面（occ -p 管道/脚本/服务化
+		 * 调用）按每进程一条打出。TUI 用户面由回退本身保证审计不丢
+		 * （行照写 ~/.aikernel/audit.log）。
+		 */
+		if (!isatty(STDERR_FILENO))
+			fprintf(stderr,
+				"aik-auditd: audit service unreachable, audit line written locally instead (this notice appears only once per process)\n");
 	}
 	return rc;
 }

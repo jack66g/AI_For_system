@@ -33,6 +33,13 @@
  *   <dir>/<basename(passwd pw_dir)>（非 root 夹具把影子树钉到临时目录，
  *   守护主逻辑与出广完全同路径）。
  *
+ * src_pid/src_exe 归因口径（如实）：这是尽力归因，不是证据。Linux 上
+ * 发送方带 SCM_CREDENTIALS 时 uid/gid 由内核校验、pid 却可由发送方
+ * 自填（伪造 pid 需 CAP_SYS_ADMIN；pid 复用窗口内也可能读到另一进程
+ * 的 exe）。守护对 /proc/<pid> 属主与凭据 uid 不符者把 src_exe 诚实
+ * 降级为 "pid-unverified"（src_pid 保留）；readlink 失败写 "-"。
+ * 身份字段 uid=/user=/mode= 只信 SO_PASSCRED 内核凭据，不受此影响。
+ *
  * systemd socket activation：LISTEN_FDS/LISTEN_PID 有效时用 fd 3
  * （systemd 绑定 /run/aik-auditd.sock，SocketMode=0666）；否则自行
  * socket+bind（手工/夹具运行），bind EADDRINUSE 即退出不抢活 socket。
@@ -242,9 +249,10 @@ static void shadow_append(uid_t uid, const char *line, size_t len)
 	struct passwd *res = NULL;
 	char pwbuf[4096];
 	char home[4096];
-	char path[4200];
 	struct stat st;
-	int fd;
+	int homefd = -1;
+	int kfd = -1;
+	int sfd = -1;
 
 	if (getpwuid_r(uid, &pw, pwbuf, sizeof(pwbuf), &res) != 0 || !res ||
 	    !res->pw_dir || !res->pw_dir[0]) {
@@ -280,63 +288,95 @@ static void shadow_append(uid_t uid, const char *line, size_t len)
 		memcpy(home, res->pw_dir, hl + 1);
 	}
 
-	/* 1) <home>：真实目录且属主==该 uid */
-	if (lstat(home, &st) != 0 || !S_ISDIR(st.st_mode) ||
+	/*
+	 * R-G-5（TOCTOU 加固）：全部逐级用目录 fd 钉住已校验的 inode，
+	 * 再 openat 下层——lstat 后、open 前用户把 .aikernel 换成符号
+	 * 链接的窗口被消除。属主/类型检查一律对 fd 做 fstat。
+	 */
+
+	/* 1) <home>：目录 fd（O_NOFOLLOW 拒符号链接）且属主==该 uid */
+	homefd = open(home, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+	if (homefd < 0) {
+		shadow_skip_log(uid, "home missing/not dir/symlink");
+		return;
+	}
+	if (fstat(homefd, &st) != 0 || !S_ISDIR(st.st_mode) ||
 	    st.st_uid != uid) {
-		shadow_skip_log(uid, "home missing/not dir/wrong owner");
-		return;
+		shadow_skip_log(uid, "home not dir/wrong owner");
+		goto out;
 	}
 
-	/* 2) <home>/.aikernel：缺则 0700 建并 chown；在则须真实目录且属主相符 */
-	snprintf(path, sizeof(path), "%s/.aikernel", home);
-	if (lstat(path, &st) != 0) {
-		if (errno != ENOENT) {
-			shadow_skip_log(uid, ".aikernel lstat failed");
-			return;
-		}
-		if (mkdir(path, 0700) != 0) {
+	/* 2) <home>/.aikernel：缺则 mkdirat 0700+fchown；在则须真实目录且
+	 *    属主==该 uid */
+	kfd = openat(homefd, ".aikernel",
+		     O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+	if (kfd < 0 && errno == ENOENT) {
+		if (mkdirat(homefd, ".aikernel", 0700) != 0) {
 			shadow_skip_log(uid, ".aikernel mkdir failed");
-			return;
+			goto out;
 		}
-		if (chown(path, uid, res->pw_gid) != 0 ||
-		    lstat(path, &st) != 0) {
+		kfd = openat(homefd, ".aikernel",
+			     O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+		if (kfd >= 0 && fchown(kfd, uid, res->pw_gid) != 0) {
+			close(kfd);
+			kfd = -1;
 			shadow_skip_log(uid, ".aikernel chown failed");
-			return;
+			goto out;
 		}
 	}
-	if (!S_ISDIR(st.st_mode) || st.st_uid != uid) {
-		shadow_skip_log(uid, ".aikernel symlink/not dir/wrong owner");
-		return;
+	if (kfd < 0) {
+		shadow_skip_log(uid, ".aikernel open failed (symlink?)");
+		goto out;
+	}
+	if (fstat(kfd, &st) != 0 || !S_ISDIR(st.st_mode) ||
+	    st.st_uid != uid) {
+		shadow_skip_log(uid, ".aikernel not dir/wrong owner");
+		goto out;
 	}
 
-	/* 3) audit.log：O_NOFOLLOW|O_APPEND；须该 uid 属主的常规文件 0600；
-	 *    新建即 fchown（出厂=CAP_CHOWN；夹具=chown 自身 uid 合法） */
-	snprintf(path, sizeof(path), "%s/.aikernel/audit.log", home);
-	fd = open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC |
-		  O_NOFOLLOW, 0600);
-	if (fd < 0) {
+	/*
+	 * 3) audit.log：O_NOFOLLOW|O_CREAT|O_APPEND；须该 uid 属主的 0600
+	 *    常规文件。新建件（size==0 且属主==守护 euid）先 fchown 到
+	 *    uid:gid 再重新 fstat 复核（R-G-4：否则 rm 掉影子后守护会留下
+	 *    一个 root 属主的 audit.log 并从此一直 skip——验收 G-3）。
+	 */
+	sfd = openat(kfd, "audit.log",
+		     O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC,
+		     0600);
+	if (sfd < 0) {
 		shadow_skip_log(uid, "audit.log open failed (symlink?)");
-		return;
+		goto out;
 	}
-	if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) ||
-	    st.st_uid != uid || (st.st_mode & 07777) != 0600) {
-		close(fd);
-		shadow_skip_log(uid,
-				"audit.log not regular/owner/mode 0600");
-		return;
+	if (fstat(sfd, &st) != 0) {
+		shadow_skip_log(uid, "audit.log fstat failed");
+		goto out;
 	}
-	if (fchown(fd, uid, res->pw_gid) != 0 && errno != EPERM) {
-		close(fd);
-		shadow_skip_log(uid, "audit.log fchown failed");
-		return;
+	if (st.st_size == 0 && st.st_uid == geteuid()) {
+		if (fchown(sfd, uid, res->pw_gid) != 0 ||
+		    fstat(sfd, &st) != 0) {
+			shadow_skip_log(uid, "audit.log fchown failed");
+			goto out;
+		}
 	}
-	if (flock(fd, LOCK_EX) != 0)
-		dlog("shadow flock %s: %s（O_APPEND 仍尽量原子）", path,
+	if (!S_ISREG(st.st_mode) || st.st_uid != uid ||
+	    (st.st_mode & 07777) != 0600) {
+		shadow_skip_log(uid, "audit.log not regular/owner/mode 0600");
+		goto out;
+	}
+	if (flock(sfd, LOCK_EX) != 0)
+		dlog("shadow flock %s/.aikernel/audit.log: %s"
+		     "（O_APPEND 仍尽量原子）", home, strerror(errno));
+	if (write(sfd, line, len) != (ssize_t)len)
+		dlog("shadow write %s/.aikernel/audit.log: %s", home,
 		     strerror(errno));
-	if (write(fd, line, len) != (ssize_t)len)
-		dlog("shadow write %s: %s", path, strerror(errno));
-	flock(fd, LOCK_UN);
-	close(fd);
+	flock(sfd, LOCK_UN);
+out:
+	if (sfd >= 0)
+		close(sfd);
+	if (kfd >= 0)
+		close(kfd);
+	if (homefd >= 0)
+		close(homefd);
 }
 
 /* ---------------- 监听 socket ---------------- */
@@ -465,6 +505,7 @@ int main(int argc, char **argv)
 		ssize_t n;
 		int episode_start = 0;
 		ssize_t elen;
+		const char *src_exe = NULL;	/* NULL → 行内写 "-" */
 
 		memset(&msg, 0, sizeof(msg));
 		msg.msg_iov = &iov;
@@ -557,14 +598,32 @@ int main(int argc, char **argv)
 				snprintf(user, sizeof(user), "?");
 		}
 		{
+			/* R-G-6：SCM_CREDENTIALS 的 pid 可被发送方自填（非
+			 * 特权伪造会被内核 EPERM 拒，但 pid 复用窗口内可能
+			 * 读到另一进程的 exe）。/proc/<pid> 属主与凭据 uid
+			 * 不符 → src_exe 诚实降级 "pid-unverified"（src_pid
+			 * 保留）；readlink 失败（进程已退等）→ "-"。
+			 * src_* 是尽力归因，不是证据（见文件头注）。 */
 			char exepath[64];
+			struct stat pst;
+			int unverified;
 
-			snprintf(exepath, sizeof(exepath), "/proc/%d/exe",
+			snprintf(exepath, sizeof(exepath), "/proc/%d",
 				 cr->pid);
-			elen = readlink(exepath, exe, sizeof(exe) - 1);
+			unverified = (stat(exepath, &pst) == 0 &&
+				      pst.st_uid != (uid_t)cr->uid);
+			if (unverified) {
+				src_exe = "pid-unverified";
+			} else {
+				snprintf(exepath, sizeof(exepath),
+					 "/proc/%d/exe", cr->pid);
+				elen = readlink(exepath, exe, sizeof(exe) - 1);
+				if (elen >= 0) {
+					exe[elen] = '\0';
+					src_exe = exe;
+				}
+			}
 		}
-		if (elen >= 0)
-			exe[elen] = '\0';
 
 		memset(&f, 0, sizeof(f));
 		f.ts = ts;
@@ -579,7 +638,7 @@ int main(int argc, char **argv)
 		f.danger = m.danger;
 		f.confirm = m.confirm;
 		f.src_pid = cr->pid;
-		f.src_exe = (elen >= 0) ? exe : NULL;
+		f.src_exe = src_exe;
 		{
 			char line[AIK_AUDIT_LINE_CAP];
 			int ln = aik_audit_line_build(line, sizeof(line), &f);
