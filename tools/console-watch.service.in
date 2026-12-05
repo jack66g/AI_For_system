@@ -1,0 +1,23 @@
+# AIKernel independent console watch -- monitoring-host template.
+# NOT part of the AIKernel factory image. Install it on the monitoring host
+# only, after replacing every @...@ placeholder (see tools/README.md).
+[Unit]
+Description=AIKernel console watch probe for @SSH_DESTINATION@
+Documentation=file:@WATCH_SCRIPT@
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=@WATCH_USER@
+# Creates /var/lib/@STATE_DIR_NAME@ owned by User with mode 0700.
+StateDirectory=@STATE_DIR_NAME@
+StateDirectoryMode=0700
+# Optional external notifier: absolute path to an executable. Leave the value
+# empty to disable the hook. The hook is called once per event with
+# "$1=UNREACHABLE|RECOVERED" and "$2=<SSH destination>".
+Environment="AIK_CONSOLE_WATCH_NOTIFY=@NOTIFY_HOOK@"
+ExecStart=/bin/bash @WATCH_SCRIPT@ /var/lib/@STATE_DIR_NAME@ @SSH_DESTINATION@
+Nice=10
+NoNewPrivileges=yes
+PrivateTmp=yes
