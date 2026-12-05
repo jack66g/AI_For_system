@@ -1,13 +1,27 @@
 #!/bin/sh
-# tls_certs_regen.sh —— W78 agent-D：test_tls_srv.c 内嵌证书过期后再生
-# 用法: 在 tests/ai-runtime/suite/ 下执行  sh tls_certs_regen.sh
-# 产物: 重新生成 tls_test_certs.h（30 天有效期的一次性测试证书）
-# 注意: 同步把新证书归档到 ~/aikernel-longterm/evidence/w78/agent-d/certs/
-#       （私钥 600），保持证据与源码一致。
+# tls_certs_regen.sh —— W78 test_tls_srv.c 的一次性测试证书生成器
+# 用法: sh tls_certs_regen.sh [输出头文件路径]
+#   缺省输出 <脚本目录>/.tls-certs/tls_test_certs.h（已被 .gitignore 忽略）。
+# 每次运行生成新的 30 天自签测试证书；私钥只落在临时目录和输出头文件，
+# 不进入 git。umask 077：目录 0700、头文件 0600。
+# 构建时由 tests/ai-runtime/suite/Makefile 调用；不要提交生成物。
 set -e
+
 here=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
+out=${1:-"$here/.tls-certs/tls_test_certs.h"}
+
+command -v openssl >/dev/null 2>&1 || {
+	echo "tls_certs_regen.sh: openssl not found in PATH (required to generate test certs)" >&2
+	exit 1
+}
+
+umask 077
+outdir=$(dirname "$out")
+mkdir -p "$outdir"
+out=$(CDPATH= cd -- "$outdir" && pwd)/$(basename "$out")
+
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 cd "$tmp"
 
 printf 'subjectAltName=IP:127.0.0.1,DNS:localhost\nextendedKeyUsage=serverAuth\nkeyUsage=digitalSignature\n' > san.ext
@@ -36,8 +50,8 @@ emit() {
 }
 
 {
-	echo '/* W78 agent-D：一次性测试证书（内嵌供 test_tls_srv.c 自包含运行）'
-	echo ' * 由 tls_certs_regen.sh 生成（30 天有效期）。仅回环测试用。 */'
+	echo '/* 一次性测试证书（tls_certs_regen.sh 运行时生成，含私钥，勿提交）'
+	echo ' * 仅回环测试用；由构建按需生成，不随源码入库。 */'
 	echo '#ifndef AIK_TLS_TEST_CERTS_H'
 	echo '#define AIK_TLS_TEST_CERTS_H'
 	emit TEST_CA_CRT ca.crt
@@ -51,6 +65,7 @@ emit() {
 	emit TEST_RSA2048_KEY rsa2048.key
 	emit TEST_RSA2048_ENC_KEY rsa2048-enc.key
 	echo '#endif /* AIK_TLS_TEST_CERTS_H */'
-} > "$here/tls_test_certs.h"
+} > "$out"
+chmod 600 "$out"
 
-echo "OK -> $here/tls_test_certs.h （请同步归档到证据目录并重跑 test_tls_srv）"
+echo "OK -> $out"

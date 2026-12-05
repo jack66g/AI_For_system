@@ -1075,6 +1075,25 @@ static void rd_logical_path(const char *path, char *out, size_t cap)
 	snprintf(out, cap, "%s", p ? p : "");
 }
 
+/* 路径是否以 tail 结尾；tail 以 '/' 开头时自带目录边界（不会把
+ * "x.aikernel/..." 这类无边界前缀算进来）。 */
+static int rd_path_tail(const char *path, const char *tail)
+{
+	size_t pl = strlen(path), tl = strlen(tail);
+
+	return pl >= tl && !strcmp(path + pl - tl, tail);
+}
+
+/* ssh_host_*_key 显式规则。通用 "_key" 规则已覆盖，这里显式保留，
+ * 让拒绝面在审计/测试里一眼可见。 */
+static int rd_ssh_host_key(const char *base)
+{
+	size_t bl = strlen(base);
+
+	return bl > 13 && !strncmp(base, "ssh_host_", 9) &&
+	       !strcmp(base + bl - 4, "_key");
+}
+
 /* file_hash 拒绝面（对逻辑路径；realpath 前后各判一次）。1=命中。 */
 static int rd_path_denied(const char *logical)
 {
@@ -1094,11 +1113,31 @@ static int rd_path_denied(const char *logical)
 	if (!strcmp(logical, "/etc/shadow") ||
 	    !strcmp(logical, "/etc/gshadow"))
 		return 1;
+	if (!strcmp(logical, "/etc/aikernel/console-gate") ||
+	    !strcmp(logical, "/etc/aikernel/aistreamd.conf") ||
+	    !strcmp(logical, "/var/lib/aikernel/console-gate.last") ||
+	    !strcmp(logical, "/var/lib/aikernel/console-gate.last.vga") ||
+	    !strcmp(logical, "/var/lib/aikernel/console-gate.last.serial"))
+		return 1;
+	/*
+	 * 任意用户 home 下的 AI/SSH 凭据：按「目录组件 + 固定文件名」匹配，
+	 * 不依赖 HOME 环境（root 与普通用户一致）。只列点名文件，不扩大到
+	 * 整个 ~/.aikernel 或 ~/.ssh；也刻意不做 .bak/.old/~ 后缀扩张——
+	 * 最小集合优先，扩张会误伤 model.toml.example 一类模板。明文备份
+	 * 副本是否另立规则留给审查定夺。
+	 */
+	if (rd_path_tail(logical, "/.aikernel/model.toml") ||
+	    rd_path_tail(logical, "/.aikernel/provider.toml") ||
+	    rd_path_tail(logical, "/.aikernel/console-gate") ||
+	    rd_path_tail(logical, "/.aikernel/aistreamd.conf") ||
+	    rd_path_tail(logical, "/.ssh/authorized_keys"))
+		return 1;
 	base = strrchr(logical, '/');
 	base = base ? base + 1 : logical;
 	bl = strlen(base);
 	if (!strcmp(base, "id_rsa") || !strcmp(base, "id_ed25519") ||
-	    (bl > 5 && !strcmp(base + bl - 5, "_key")))
+	    (bl > 5 && !strcmp(base + bl - 5, "_key")) ||
+	    rd_ssh_host_key(base))
 		return 1;
 	home = getenv("HOME");
 	if (home && home[0]) {
@@ -5359,7 +5398,7 @@ static int rd_file_hash(rd_env *e, rd_args *a, rd_out *r)
 		rd_logical_path(pp, logical, sizeof(logical));
 		if (rd_path_denied(logical))
 			return rd_err(e, "E_ARG",
-				      L_("path 命中禁止面（/proc、/sys、/dev、/etc/shadow、/etc/gshadow、私钥、~/.occ）"));
+				      L_("path 命中禁止面（/proc、/sys、/dev、系统口令、私钥、SSH 授权、AI 凭据配置、~/.occ）"));
 	}
 	{
 		struct stat lst;

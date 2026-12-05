@@ -11,8 +11,8 @@
  *   C. 负路径：客户端不带证书 -> 服务端握手失败
  *   D. 负路径：客户端持野 CA 签发证书 -> 服务端握手失败
  *
- * 证书为一次性测试证书（tls_test_certs.h 内嵌，30 天有效期，
- * 过期用 tests/tls_certs_regen.sh 重新生成头文件）。
+ * 证书为一次性测试证书：编译前由 tls_certs_regen.sh 生成到 .tls-certs/
+ * 目录的 tls_test_certs.h（30 天有效期，生成物不入库；Makefile 自动调用）。
  */
 #include <arpa/inet.h>
 #include <errno.h>
