@@ -92,7 +92,8 @@ class FactoryRootPasswordTest(unittest.TestCase):
 
 
 class FirstAdminTest(unittest.TestCase):
-    def add_user(self, name, from_gate, *, exists=False, gate_group=True, fail_password=False):
+    def add_user(self, name, from_gate, *, exists=False, gate_group=True,
+                 fail_password=False, fail_store=False):
         args = SimpleNamespace(name=name, from_gate=from_gate, wheel=from_gate)
         existing_row = {"name": name, "hash": "fixture"} if from_gate else None
 
@@ -106,6 +107,8 @@ class FirstAdminTest(unittest.TestCase):
                            gate_read=lambda _: ([], []), gate_row_find=lambda *_: existing_row,
                            _os_user_exists=lambda _: exists, _pw_acquire=lambda _: ("fixture", None),
                            _pw_hash=lambda _: "fixture", _home_skeleton=lambda _: ([], None)),
+            patch.object(ctl, "_user_store_dirs",
+                         return_value=([], "fixture store failure" if fail_store else None)) as store_dirs,
             patch.object(ctl, "_run_cmd", side_effect=run) as run_cmd,
             patch.object(ctl, "gate_write", return_value=None) as write_gate,
             patch.object(ctl.grp, "getgrnam", side_effect=None if gate_group else KeyError),
@@ -114,6 +117,8 @@ class FirstAdminTest(unittest.TestCase):
             redirect_stderr(io.StringIO()),
         ):
             status = ctl._user_add_impl(args)
+            if not exists and not fail_password:
+                store_dirs.assert_called_once_with(name)
         return status, [call.args[0] for call in run_cmd.call_args_list], write_gate.call_count
 
     def test_shell_selection_respects_gate_and_user(self):
@@ -136,6 +141,12 @@ class FirstAdminTest(unittest.TestCase):
 
     def test_password_failure_removes_new_account_and_keeps_gate(self):
         status, commands, gate_writes = self.add_user("admin", True, fail_password=True)
+        self.assertEqual(status, 1)
+        self.assertEqual(commands[-1], ["userdel", "-r", "admin"])
+        self.assertEqual(gate_writes, 0)
+
+    def test_store_failure_rolls_back_new_account_and_keeps_gate(self):
+        status, commands, gate_writes = self.add_user("admin", True, fail_store=True)
         self.assertEqual(status, 1)
         self.assertEqual(commands[-1], ["userdel", "-r", "admin"])
         self.assertEqual(gate_writes, 0)
