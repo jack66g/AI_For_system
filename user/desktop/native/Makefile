@@ -14,7 +14,7 @@ endif
 BINARY := $(BUILD_DIR)/aik-desktop-graphics
 CLIENT := ../../ai-runtime/observation/watch.c ../../ai-runtime/observation/wire.c ../../shared/storage/store_json.c
 CANVAS := canvas_layout.c canvas_store.c canvas_ui.c file_browser.c app_catalog.c wallpaper.c ../../../user/ai-runtime/occ/occ_tools/sha256.c
-WALLPAPERS := wallpaper_assets.S wallpapers/fjord.png wallpapers/basalt.png
+ARTWORK := wallpaper_assets.S wallpapers/fjord.png wallpapers/basalt.png edge-companion.png
 CANVAS_HEADERS := canvas_layout.h canvas_store.h canvas_ui.h file_browser.h app_catalog.h wallpaper.h ../../../user/ai-runtime/occ/occ_tools/sha256.h ../../../user/ai-runtime/occ/occ_utf8.h
 SQLITE := ../../shared/storage/libsqlite3.a
 HEADERS := ../../ai-runtime/observation/observer.h ../../ai-runtime/observation/wire.h ../../../user/shared/include/store/store_json.h
@@ -22,7 +22,7 @@ HEADERS := ../../ai-runtime/observation/observer.h ../../ai-runtime/observation/
 .PHONY: all
 all: $(BINARY)
 
-$(BINARY): shell.c chat_process.c chat_process.h ime_process.c ime_process.h model_process.c model_process.h x11_process.c x11_process.h x11_wire.h ../../../user/shared/include/desktop/occ_setup.h ../../../user/shared/include/desktop/ime_protocol.h ../../../user/shared/include/desktop/component_lease.h ../../../user/shared/include/desktop/occ_chat.h workspace.c workspace.h notice_drawer.c notice_drawer.h surface.c surface.h fb_seat.c fb_seat.h $(CLIENT) $(HEADERS) $(CANVAS) $(CANVAS_HEADERS) $(WALLPAPERS) $(SQLITE)
+$(BINARY): shell.c chat_process.c chat_process.h ime_process.c ime_process.h model_process.c model_process.h x11_process.c x11_process.h x11_wire.h ../../../user/shared/include/desktop/occ_setup.h ../../../user/shared/include/desktop/ime_protocol.h ../../../user/shared/include/desktop/component_lease.h ../../../user/shared/include/desktop/occ_chat.h workspace.c workspace.h notice_drawer.c notice_drawer.h surface.c surface.h fb_seat.c fb_seat.h $(CLIENT) $(HEADERS) $(CANVAS) $(CANVAS_HEADERS) $(ARTWORK) $(SQLITE)
 	mkdir -p "$(BUILD_DIR)"
 	$(CC) $(CPPFLAGS) $(DISPLAY_CFLAGS) $(CFLAGS) -DAIK_DESKTOP_GRAPHICS \
 		$(LDFLAGS) shell.c chat_process.c ime_process.c model_process.c x11_process.c workspace.c notice_drawer.c surface.c fb_seat.c $(CANVAS) wallpaper_assets.S $(CLIENT) $(SQLITE) $(DISPLAY_LIBS) $(LDLIBS) -lpthread -ldl -lm -o "$@"

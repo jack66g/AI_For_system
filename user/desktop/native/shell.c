@@ -14,6 +14,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
+#include <png.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -31,6 +32,12 @@ struct x11_grab {
 	size_t slot;
 	unsigned buttons, x, y;
 };
+
+enum { EDGE_ART_SIZE = 96 };
+extern const unsigned char edge_companion_png[], edge_companion_png_end[];
+
+enum edge_state { EDGE_PEEK, EDGE_BALL, EDGE_PANEL };
+enum edge_target { EDGE_OUTSIDE, EDGE_TOGGLE, EDGE_OPEN_AI, EDGE_BODY };
 
 struct stage {
 	struct surface surface;
@@ -57,6 +64,15 @@ struct stage {
 	struct workspace workspace;
 	struct canvas_ui canvases;
 	struct notice_drawer notice;
+	enum edge_state edge;
+	int edge_scroll;
+	int edge_art_ready;
+	unsigned char edge_art[EDGE_ART_SIZE * EDGE_ART_SIZE * 4];
+	enum edge_target edge_pressed;
+	unsigned edge_buttons;
+	int64_t edge_canvas;
+	enum canvas_mode edge_window;
+	size_t edge_x11;
 };
 
 static void model_cancel(struct stage *v);
@@ -75,6 +91,200 @@ static int task_unread(const struct workspace *w)
 	for (size_t i = 0; i < w->activity_count; ++i)
 		count += w->unread[i];
 	return count;
+}
+
+enum {
+	EDGE_DIAMETER = 40, EDGE_Y = DESKTOP_HEIGHT / 2 - EDGE_DIAMETER / 2,
+	EDGE_PANEL_X = DESKTOP_WIDTH - 368, EDGE_PANEL_W = 306,
+	EDGE_PANEL_Y = EDGE_Y - 104, EDGE_PANEL_H = 248,
+	EDGE_BAR_X = 985, EDGE_BAR_W = 114,
+};
+
+static int edge_available(const struct stage *v)
+{
+	if (!v->canvases.store || v->workspace.settings != SETTINGS_CLOSED ||
+	    v->notice.tab != NOTICE_CLOSED)
+		return 0;
+	switch (v->canvases.mode) {
+	case CANVAS_HIDDEN: case CANVAS_DESKTOP: case CANVAS_FILES: case CANVAS_APPS:
+	case CANVAS_X11: case CANVAS_SWITCHER: case CANVAS_MANAGE: case CANVAS_HISTORY:
+		return 1;
+	default:
+		return 0;
+	}
+}
+
+static int edge_ball_x(const struct stage *v)
+{
+	return DESKTOP_WIDTH - (v->edge == EDGE_PEEK ? EDGE_DIAMETER / 2 : EDGE_DIAMETER + 8);
+}
+
+static enum edge_target edge_hit(const struct stage *v, int x, int y)
+{
+	if (!edge_available(v))
+		return EDGE_OUTSIDE;
+	if (v->canvases.mode == CANVAS_HIDDEN)
+		return x >= EDGE_BAR_X && x < EDGE_BAR_X + EDGE_BAR_W &&
+		       y >= DESKTOP_BAR_Y && y < DESKTOP_BAR_Y + DESKTOP_BAR_ITEM_HEIGHT ?
+		       EDGE_OPEN_AI : EDGE_OUTSIDE;
+	int left = edge_ball_x(v);
+	if (x >= left && x < left + EDGE_DIAMETER && y >= EDGE_Y && y < EDGE_Y + EDGE_DIAMETER)
+		return EDGE_TOGGLE;
+	if (v->edge == EDGE_PANEL && x >= EDGE_PANEL_X && x < EDGE_PANEL_X + EDGE_PANEL_W &&
+	    y >= EDGE_PANEL_Y && y < EDGE_PANEL_Y + EDGE_PANEL_H)
+		return y >= EDGE_PANEL_Y + EDGE_PANEL_H - 44 ? EDGE_OPEN_AI : EDGE_BODY;
+	return EDGE_OUTSIDE;
+}
+
+static void edge_toggle_workspace(struct stage *v)
+{
+	struct canvas_ui *ui = &v->canvases;
+
+	if (ui->mode == CANVAS_HIDDEN) {
+		if (!canvas_ui_resume(ui))
+			return;
+		if (ui->current.id == v->edge_canvas) {
+			if (v->edge_window == CANVAS_FILES || v->edge_window == CANVAS_APPS) {
+				ui->mode = v->edge_window;
+			} else if (v->edge_window == CANVAS_X11 && v->edge_x11 < CANVAS_X11_LIMIT &&
+				   ui->x11[v->edge_x11].owner == ui->current.id &&
+				   !ui->x11[v->edge_x11].minimized) {
+				ui->x11_active = v->edge_x11;
+				ui->mode = CANVAS_X11;
+			}
+		}
+		puts("AI workspace tucked away.");
+	} else {
+		v->edge_canvas = ui->current.id;
+		v->edge_window = ui->mode;
+		v->edge_x11 = ui->x11_active;
+		canvas_ui_hide(ui);
+		puts("AI workspace restored.");
+	}
+	v->edge = EDGE_PEEK;
+	v->edge_scroll = 0;
+}
+
+static void edge_box(struct surface *s, int x, int y, int w, int h, int radius, uint32_t color)
+{
+	int left = x * s->width / DESKTOP_WIDTH;
+	int top = y * s->height / DESKTOP_HEIGHT;
+
+	box(s, left, top, (x + w) * s->width / DESKTOP_WIDTH - left,
+	    (y + h) * s->height / DESKTOP_HEIGHT - top,
+	    radius * s->width / DESKTOP_WIDTH, color);
+}
+
+static void edge_label(struct surface *s, int x, int y, int w, int size, uint32_t color, const char *text)
+{
+	int pixels = (size * s->width + DESKTOP_WIDTH / 2) / DESKTOP_WIDTH;
+
+	label(s, x * s->width / DESKTOP_WIDTH, y * s->height / DESKTOP_HEIGHT,
+	      w * s->width / DESKTOP_WIDTH, pixels > 0 ? pixels : 1, 1, color, text);
+}
+
+static void edge_art_read(struct stage *v)
+{
+	png_image image = { .version = PNG_IMAGE_VERSION };
+	size_t size = (uintptr_t)edge_companion_png_end - (uintptr_t)edge_companion_png;
+
+	if (png_image_begin_read_from_memory(&image, edge_companion_png, size) &&
+	    image.width == EDGE_ART_SIZE && image.height == EDGE_ART_SIZE) {
+		image.format = PNG_FORMAT_RGBA;
+		v->edge_art_ready = png_image_finish_read(&image, NULL, v->edge_art, 0, NULL);
+	}
+	png_image_free(&image);
+}
+
+static void edge_companion(struct stage *v, int x, int y, int diameter)
+{
+	struct surface *s = &v->surface;
+	int left = x * s->width / DESKTOP_WIDTH;
+	int top = y * s->height / DESKTOP_HEIGHT;
+	int width = (x + diameter) * s->width / DESKTOP_WIDTH - left;
+	int height = (y + diameter) * s->height / DESKTOP_HEIGHT - top;
+
+	if (!v->edge_art_ready) {
+		edge_box(s, x, y, diameter, diameter, diameter / 2, 0x7695dc);
+		return;
+	}
+	for (int row = 0; row < height && top + row < s->height; ++row) {
+		int sy = row * EDGE_ART_SIZE / height;
+		for (int col = 0; col < width && left + col < s->width; ++col) {
+			int sx = col * EDGE_ART_SIZE / width;
+			const unsigned char *src = v->edge_art + (sy * EDGE_ART_SIZE + sx) * 4;
+			unsigned char *dst = s->rgb + ((size_t)(top + row) * s->width + left + col) * 3;
+			unsigned a = src[3];
+
+			for (int c = 0; c < 3; ++c)
+				dst[c] = (unsigned char)((src[c] * a + dst[c] * (255 - a) + 127) / 255);
+		}
+	}
+}
+
+static void edge_draw(struct stage *v)
+{
+	struct surface *s = &v->surface;
+	struct workspace *w = &v->workspace;
+	enum {
+		PAPER = 0x111e30, BORDER = 0x45617a, TITLE = 0xf1f6ff,
+		BODY = 0xc9d7eb, MUTED = 0x9badc6, ACCENT = 0x99e4ef,
+	};
+
+	if (!edge_available(v))
+		return;
+	if (v->canvases.mode == CANVAS_HIDDEN) {
+		surface_bar_item(s, EDGE_BAR_X, EDGE_BAR_W, "收起 AI · F11", 0);
+		return;
+	}
+
+	int left = edge_ball_x(v);
+	edge_box(s, left - 2, EDGE_Y - 2, EDGE_DIAMETER + 4, EDGE_DIAMETER + 4,
+		 EDGE_DIAMETER / 2 + 2, 0x101c2b);
+	edge_companion(v, left, EDGE_Y, EDGE_DIAMETER);
+	if (v->edge != EDGE_PANEL)
+		return;
+
+	int x = EDGE_PANEL_X, y = EDGE_PANEL_Y;
+	char task[208];
+	edge_box(s, x - 3, y + 4, EDGE_PANEL_W + 6, EDGE_PANEL_H + 2, 20, 0x0a1522);
+	edge_box(s, x - 1, y - 1, EDGE_PANEL_W + 2, EDGE_PANEL_H + 2, 18, BORDER);
+	edge_box(s, x, y, EDGE_PANEL_W, EDGE_PANEL_H, 17, PAPER);
+	edge_companion(v, x + 15, y + 13, 27);
+	edge_label(s, x + 51, y + 15, EDGE_PANEL_W - 69, 19, TITLE,
+		   w->title[0] ? w->title : "AI 工作台");
+	if (w->connected && w->tasks_ready && w->task_count) {
+		const struct task_row *row = &w->tasks[0];
+		for (size_t i = 0; i < w->task_count; ++i)
+			if (!strcmp(w->tasks[i].id, w->selection)) {
+				row = &w->tasks[i];
+				break;
+			}
+		snprintf(task, sizeof(task), "%s · %s", workspace_state_text(row->state), row->title);
+	} else {
+		snprintf(task, sizeof(task), "%s", !w->connected ? "连接已断开" :
+			 w->tasks_ready ? "当前会话没有任务" : "正在同步任务");
+	}
+	edge_box(s, x + 15, y + 49, EDGE_PANEL_W - 30, 28, 7, 0x1b2b42);
+	edge_box(s, x + 25, y + 60, 6, 6, 3, w->connected && w->task_count ? ACCENT : MUTED);
+	edge_label(s, x + 39, y + 53, EDGE_PANEL_W - 61, 14, BODY, task);
+	edge_label(s, x + 16, y + 89, EDGE_PANEL_W - 32, 13, MUTED,
+		   w->history_open ? "当前对话页" : "近期对话");
+	if (w->history_ready && !w->history_stale && w->connected) {
+		size_t start = !v->edge_scroll && w->message_count > 3 ? w->message_count - 3 : 0;
+		for (size_t i = start; i < w->message_count && i - start < 3; ++i) {
+			int row = y + 114 + (int)(i - start) * 25;
+			const struct message_row *message = &w->messages[i];
+
+			edge_box(s, x + 17, row + 5, 3, 11, 1, message->assistant ? ACCENT : BORDER);
+			edge_label(s, x + 28, row, EDGE_PANEL_W - 43, 15, BODY, message->body);
+		}
+	} else {
+		edge_label(s, x + 16, y + 114, EDGE_PANEL_W - 32, 15, BODY, "对话暂不可用");
+	}
+	edge_box(s, x + 15, y + EDGE_PANEL_H - 43, EDGE_PANEL_W - 30, 30, 7, 0x233854);
+	edge_label(s, x + 26, y + EDGE_PANEL_H - 39, EDGE_PANEL_W - 102, 15, TITLE, "打开 AI 工作台");
+	edge_label(s, x + EDGE_PANEL_W - 48, y + EDGE_PANEL_H - 38, 38, 13, ACCENT, "F11");
 }
 
 static int redraw(struct stage *v, const char *announcement)
@@ -111,6 +321,7 @@ static int redraw(struct stage *v, const char *announcement)
 		notice_draw(&v->notice, &v->workspace, &v->canvases, s);
 	else if (v->workspace.settings != SETTINGS_CLOSED)
 		workspace_settings_draw(&v->workspace, s);
+	edge_draw(v);
 	if (v->seat) {
 		if (fb_seat_present(v->seat, s)) {
 			perror("framebuffer draw");
@@ -911,6 +1122,19 @@ static enum dsk_control desktop_sequence(struct stage *v)
 	const unsigned char *key = v->sequence;
 	size_t len = v->key_length;
 
+	if (edge_available(v) &&
+	    ((len == 5 && !memcmp(key, "\x1b[23~", 5)) ||
+	     (len == 8 && (!memcmp(key, "\x1b[97;10u", 8) || !memcmp(key, "\x1b[65;10u", 8))))) {
+		edge_toggle_workspace(v);
+		return DSK_CONTROL_NONE;
+	}
+	if (len == 5 && !memcmp(key, "\x1b[15~", 5) && edge_available(v) &&
+	    v->canvases.mode != CANVAS_HIDDEN) {
+		v->edge = v->edge == EDGE_PANEL ? EDGE_PEEK : EDGE_PANEL;
+		v->edge_scroll = 0;
+		puts(v->edge == EDGE_PANEL ? "AI edge panel opened." : "AI edge panel closed.");
+		return DSK_CONTROL_NONE;
+	}
 	if (len == 5 && !memcmp(key, "\x1b[20~", 5)) {
 		notice_toggle(v);
 		return DSK_CONTROL_NONE;
@@ -1211,6 +1435,46 @@ static enum x11_mouse_result x11_mouse(struct stage *v, const struct seat_mouse_
 	return X11_MOUSE_CONTINUE;
 }
 
+/* Give the shell control a complete press/release before forwarding app input. */
+static int edge_pointer(struct stage *v, enum seat_event event,
+			const struct seat_mouse_report *report)
+{
+	int x, y;
+	enum edge_target at = pointer_location(v, v->seat->x, v->seat->y, &x, &y) ?
+		edge_hit(v, x, y) : EDGE_OUTSIDE;
+
+	if (report->reset) {
+		v->edge_buttons = 0;
+		return 0;
+	}
+	if (!v->x11_grab.buttons && at != EDGE_OUTSIDE) {
+		v->edge_buttons |= report->down;
+		if (report->down & SEAT_LEFT)
+			v->edge_pressed = at;
+	}
+	if (!v->x11_grab.buttons && !v->edge_buttons && v->edge == EDGE_PANEL &&
+	    at == EDGE_BODY && report->wheel) {
+		v->edge_scroll = report->wheel > 0;
+		return 2;
+	}
+	if (!v->edge_buttons)
+		return 0;
+	int click = event == SEAT_CLICK && (v->edge_buttons & SEAT_LEFT) && at == v->edge_pressed;
+
+	v->edge_buttons &= ~report->up;
+	if (click && at == EDGE_OPEN_AI) {
+		edge_toggle_workspace(v);
+		return 2;
+	}
+	if (click && at == EDGE_TOGGLE) {
+		v->edge = v->edge == EDGE_PEEK ? EDGE_BALL :
+			  v->edge == EDGE_BALL ? EDGE_PANEL : EDGE_PEEK;
+		v->edge_scroll = 0;
+		return 2;
+	}
+	return 1;
+}
+
 static enum dsk_control seat_update(struct stage *v, enum seat_event event, const struct seat_mouse_report *report)
 {
 	int x, y;
@@ -1220,6 +1484,11 @@ static enum dsk_control seat_update(struct stage *v, enum seat_event event, cons
 	if (event == SEAT_ERROR)
 		return DSK_CONTROL_ERROR;
 	if (report) {
+		int edge = edge_pointer(v, event, report);
+		if (edge == 2)
+			return repaint(v, DSK_CONTROL_NONE);
+		if (edge == 1)
+			return fb_seat_pointer(v->seat, &v->surface) ? DSK_CONTROL_ERROR : DSK_CONTROL_NONE;
 		enum x11_mouse_result input = x11_mouse(v, report);
 
 		if (input == X11_MOUSE_FOCUSED)
@@ -1494,6 +1763,8 @@ int main(int argc, char **argv)
 		view.model_source = observer.control_count++;
 		observer.control_fds[view.model_source] = -1;
 	}
+	if (view.canvases.store)
+		edge_art_read(&view);
 	rc = dsk_preview_run(argc, argv, first, &observer);
 restore:
 	if (view.terminal_saved && tcsetattr(STDIN_FILENO, TCSANOW, &view.terminal))

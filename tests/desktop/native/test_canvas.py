@@ -84,6 +84,15 @@ def run(root):
                     frames[proof + ".png"] = frame
                 return frame
 
+            tucked = press(b"\x1b[23~", "AI workspace tucked away.", boot + "-edge-peek")
+            assert tucked != ai_root
+            if boot == "reopen":
+                assert query("SELECT last_canvas FROM settings") == [(3,)]
+            expanded = press(b"\x1b[15~", "AI edge panel opened.", boot + "-edge-panel")
+            assert expanded != tucked
+            press(b"\x1b[15~", "AI edge panel closed.")
+            press(b"\x1b[97;10u", "AI workspace restored.", boot + "-edge-restored")
+
             if boot == "first":
                 # The two parts of a terminal escape can arrive in separate reads.
                 os.write(master, b"\x1b[")
@@ -98,7 +107,11 @@ def run(root):
                 press(b"\x15" + "工作画布".encode() + b"\r", "Canvas opened.")
                 assert catalog()[1] == (2, "工作画布", 1)
                 original_catalog = catalog()
+                press(b"\x1b[15~", "AI edge panel opened.")
+                press(b"\x1b[15~", "AI edge panel closed.")
                 press(b"f", "File manager opened.")
+                press(b"\x1b[23~", "AI workspace restored.")
+                press(b"\x1b[23~", "AI workspace tucked away.")
                 for _ in range(3):
                     press(b"\r", "File manager entered a folder.")
                 press(b"-", "File manager minimized.", "first-window-dock")

@@ -365,6 +365,23 @@ static void use_canvas(struct canvas_ui *ui, int64_t id, int select)
 	puts("Canvas opened.");
 }
 
+int canvas_ui_resume(struct canvas_ui *ui)
+{
+	int64_t id;
+
+	if (!ui->store)
+		return 0;
+	if (canvas_current(ui->store, &id) == CANVAS_OK) {
+		use_canvas(ui, id, 0);
+		if (ui->result == CANVAS_OK)
+			return 1;
+	}
+	if (canvas_neighbor(ui->store, 0, 1, &id) != CANVAS_OK)
+		return 0;
+	use_canvas(ui, id, 1);
+	return ui->result == CANVAS_OK;
+}
+
 void canvas_ui_step(struct canvas_ui *ui, int direction)
 {
 	if (!ui->store ||

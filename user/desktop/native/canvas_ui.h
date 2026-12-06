@@ -97,6 +97,7 @@ void canvas_ui_close(struct canvas_ui *);
 void canvas_ui_switcher(struct canvas_ui *);
 void canvas_ui_step(struct canvas_ui *, int direction);
 void canvas_ui_hide(struct canvas_ui *);
+int canvas_ui_resume(struct canvas_ui *);
 void canvas_ui_refresh_reminders(struct canvas_ui *, int show_list);
 enum canvas_result canvas_ui_visit_reminder(struct canvas_ui *, size_t index);
 int canvas_ui_offer(struct canvas_ui *, const char *reply);
