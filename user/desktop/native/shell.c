@@ -137,7 +137,7 @@ static enum edge_target edge_hit(const struct stage *v, int x, int y)
 	    y >= top && y < top + height) {
 		if (y < top + 46 && x >= EDGE_PANEL_X + EDGE_PANEL_W - 64)
 			return EDGE_SETTINGS;
-		if ((v->workspace.edge_items & CANVAS_EDGE_TASK) && workspace_side_task(&v->workspace) &&
+		if ((v->workspace.edge_items & CANVAS_EDGE_TASK) && workspace_side_task(&v->workspace).task &&
 		    x >= EDGE_PANEL_X + 15 && x < EDGE_PANEL_X + EDGE_PANEL_W - 15 &&
 		    y >= top + EDGE_CONTENT_Y && y < top + EDGE_CONTENT_Y + EDGE_TASK_CARD_H)
 			return EDGE_OPEN_TASK;
@@ -263,17 +263,22 @@ static void edge_panel_draw(struct stage *v, int x, int y, int preview)
 		edge_label(s, x + EDGE_PANEL_W - 53, y + 17, 38, 13, ACCENT, "设置");
 	}
 	if (w->edge_items & CANVAS_EDGE_TASK) {
-		const struct task_row *task = workspace_side_task(w);
+		const struct task_row *task = workspace_side_task(w).task;
 
 		edge_box(s, x + 15, content, EDGE_PANEL_W - 30, EDGE_TASK_CARD_H, 7, 0x1b2b42);
 		if (task) {
 			edge_label(s, x + 25, content + 5, EDGE_PANEL_W - 70, 14, BODY, task->title);
-			edge_label(s, x + 25, content + 25, EDGE_PANEL_W - 70, 13, ACCENT, edge_task_phase(task));
+			char phase[112];
+
+			snprintf(phase, sizeof(phase), "%s%s", w->edge_target.sid[0] ? "固定 · " : "", edge_task_phase(task));
+			edge_label(s, x + 25, content + 25, EDGE_PANEL_W - 70, 13, ACCENT, phase);
 			if (!preview)
 				edge_label(s, x + EDGE_PANEL_W - 40, content + 12, 20, 16, ACCENT, "›");
 		} else {
-			edge_label(s, x + 25, content + 14, EDGE_PANEL_W - 50, 14, MUTED, !w->connected ? "连接已断开" :
-				   w->tasks_ready ? "当前会话没有任务" : "正在同步任务");
+			const char *status = !w->connected ? "连接已断开" : w->edge_target.sid[0] ?
+				"固定任务暂不可见" : w->tasks_ready ? "当前会话没有任务" : "正在同步任务";
+
+			edge_label(s, x + 25, content + 14, EDGE_PANEL_W - 50, 14, MUTED, status);
 		}
 		content += WORKSPACE_EDGE_TASK_HEIGHT;
 	}
@@ -426,19 +431,24 @@ static void update_overview(struct workspace *v, const aik_json *data)
 	memcpy(v->sessions, next, sizeof(next));
 	v->session_count = count;
 	v->overview_truncated = aik_json_bool(aik_json_get(data, "truncated"));
+	v->overview_ready = 1;
 }
 
 static void locate_requested_task(struct workspace *v)
 {
 	if (!v->wanted_task[0])
 		return;
-	strcpy(v->selection, v->wanted_task);
-	v->wanted_task[0] = '\0';
-	for (size_t i = 0; i < v->task_count; ++i)
-		if (!strcmp(v->selection, v->tasks[i].id))
-			return;
-	v->selection[0] = '\0';
-	v->feedback = WORK_TASK_MISSING;
+	if (workspace_focus_task(v, v->wanted_task)) {
+		puts("Requested task opened.");
+		v->feedback = WORK_FEEDBACK_NONE;
+	} else {
+		v->selection[0] = 0;
+		v->feedback = WORK_TASK_MISSING;
+		if (!strcmp(v->edge_target.sid, v->sid) && !strcmp(v->edge_target.task, v->wanted_task) &&
+		    strcmp(v->edge_snapshot.task, v->wanted_task))
+			return; /* A pinned task can arrive after the regular task list. */
+	}
+	v->wanted_task[0] = 0;
 }
 
 static void update_task(struct workspace *v, const aik_json *message, int recent)
@@ -506,6 +516,8 @@ static int update(void *context, enum dsk_view_update kind, const aik_json *data
 		snprintf(v->title, sizeof(v->title), "%s", title[0] ? title : "未命名会话");
 		snprintf(v->status, sizeof(v->status), "%s", field(data, "status"));
 		v->connected = 1;
+		v->overview_ready = 0;
+		v->edge_snapshot = (struct canvas_edge_target){0};
 		v->message_count = v->task_count = 0;
 		v->tasks_ready = v->history_ready = v->history_stale = 0;
 		v->history_unavailable = v->more = v->excerpt = 0;
@@ -522,6 +534,35 @@ static int update(void *context, enum dsk_view_update kind, const aik_json *data
 	case DSK_VIEW_OVERVIEW:
 		update_overview(v, data);
 		return redraw(view, "Workspace overview updated.");
+	case DSK_VIEW_PINNED_TASK:
+		if (!v->edge_target.sid[0] || strcmp(v->edge_target.sid, field(data, "task_sid")) ||
+		    strcmp(v->edge_target.task, field(data, "task_id")))
+			break;
+		v->edge_snapshot = v->edge_target;
+		v->edge_snapshot_task = (struct task_row){0};
+		if (aik_json_bool(aik_json_get(data, "available"))) {
+			project_task(&v->edge_snapshot_task, data);
+			puts("AI pinned task updated.");
+		} else {
+			puts("AI pinned task unavailable.");
+		}
+		if (!strcmp(v->sid, v->edge_snapshot.sid)) {
+			for (size_t i = 0; i < v->task_count; ++i) {
+				if (strcmp(v->tasks[i].id, v->edge_snapshot.task))
+					continue;
+				if (v->edge_snapshot_task.id[0]) {
+					v->tasks[i] = v->edge_snapshot_task;
+				} else {
+					--v->task_count;
+					memmove(v->tasks + i, v->tasks + i + 1, (v->task_count - i) * sizeof(v->tasks[0]));
+					if (!strcmp(v->selection, v->edge_snapshot.task))
+						v->selection[0] = 0;
+				}
+				break;
+			}
+		}
+		locate_requested_task(v);
+		break;
 	case DSK_VIEW_SWITCH_FAILED:
 		v->wanted_sid[0] = v->wanted_task[0] = '\0';
 		v->feedback = WORK_SWITCH_FAILED;
@@ -576,6 +617,8 @@ static int update(void *context, enum dsk_view_update kind, const aik_json *data
 		if (!v->connected)
 			return 0;
 		v->connected = 0;
+		v->overview_ready = 0;
+		v->edge_snapshot = (struct canvas_edge_target){0};
 		v->chat.source = 0;
 		break;
 	}
@@ -1047,6 +1090,14 @@ static int connect_bridge(void *context)
 	return endpoints[0];
 }
 
+static void pinned_task(void *context, const char **sid, const char **id)
+{
+	const struct stage *v = context;
+
+	*sid = v->workspace.edge_target.sid;
+	*id = v->workspace.edge_target.task;
+}
+
 static const char *next_session(void *context)
 {
 	const struct stage *v = context;
@@ -1473,7 +1524,7 @@ static enum x11_mouse_result x11_mouse(struct stage *v, const struct seat_mouse_
 
 /* Give the shell control a complete press/release before forwarding app input. */
 static int edge_pointer(struct stage *v, enum seat_event event,
-			const struct seat_mouse_report *report)
+			const struct seat_mouse_report *report, enum dsk_control *command)
 {
 	int x, y;
 	enum edge_target at = pointer_location(v, v->seat->x, v->seat->y, &x, &y) ?
@@ -1488,8 +1539,10 @@ static int edge_pointer(struct stage *v, enum seat_event event,
 		if (report->down & SEAT_LEFT) {
 			v->edge_pressed = at;
 			if (at == EDGE_OPEN_TASK) {
-				strcpy(v->edge_task_press.id, workspace_side_task(&v->workspace)->id);
-				strcpy(v->edge_task_press.sid, v->workspace.sid);
+				const struct workspace_task_ref task = workspace_side_task(&v->workspace);
+
+				strcpy(v->edge_task_press.id, task.task->id);
+				strcpy(v->edge_task_press.sid, task.sid);
 			}
 		}
 	}
@@ -1507,12 +1560,18 @@ static int edge_pointer(struct stage *v, enum seat_event event,
 		edge_toggle_workspace(v);
 		return 2;
 	}
-	if (click && at == EDGE_OPEN_TASK && !strcmp(v->workspace.sid, v->edge_task_press.sid) &&
-	    !strcmp(workspace_side_task(&v->workspace)->id, v->edge_task_press.id) &&
-	    workspace_focus_task(&v->workspace, v->edge_task_press.id)) {
-		edge_toggle_workspace(v);
-		puts("AI edge task opened.");
-		return 2;
+	if (click && at == EDGE_OPEN_TASK) {
+		const struct workspace_task_ref task = workspace_side_task(&v->workspace);
+
+		if (!strcmp(task.sid, v->edge_task_press.sid) && !strcmp(task.task->id, v->edge_task_press.id)) {
+			int current = !strcmp(task.sid, v->workspace.sid);
+
+			edge_toggle_workspace(v);
+			*command = workspace_open_task(&v->workspace, task.sid, task.task->id);
+			if (current)
+				puts("AI edge task opened.");
+			return 2;
+		}
 	}
 	if (click && at == EDGE_SETTINGS) {
 		workspace_open_edge_settings(&v->workspace);
@@ -1536,9 +1595,11 @@ static enum dsk_control seat_update(struct stage *v, enum seat_event event, cons
 	if (event == SEAT_ERROR)
 		return DSK_CONTROL_ERROR;
 	if (report) {
-		int edge = edge_pointer(v, event, report);
+		enum dsk_control command = DSK_CONTROL_NONE;
+		int edge = edge_pointer(v, event, report, &command);
+
 		if (edge == 2)
-			return repaint(v, DSK_CONTROL_NONE);
+			return repaint(v, command);
 		if (edge == 1)
 			return fb_seat_pointer(v->seat, &v->surface) ? DSK_CONTROL_ERROR : DSK_CONTROL_NONE;
 		enum x11_mouse_result input = x11_mouse(v, report);
@@ -1684,7 +1745,7 @@ int main(int argc, char **argv)
 	struct fb_seat seat;
 	struct dsk_observer observer = {
 		.context = &view, .update = update, .history_limit = PAGE_SIZE,
-		.key = keyboard, .next_session = next_session, .control = control,
+		.key = keyboard, .next_session = next_session, .pinned_task = pinned_task, .control = control,
 	};
 	int hardware = argc > 1 && !strcmp(argv[1], "--fb");
 	int font_arg = hardware ? 5 : 2;
@@ -1795,6 +1856,7 @@ int main(int argc, char **argv)
 			view.workspace.canvases = 1;
 			view.workspace.edge_store = view.canvases.store;
 			view.workspace.edge_items = canvas_edge_items(view.canvases.store);
+			(void)canvas_edge_target_get(view.canvases.store, &view.workspace.edge_target);
 			view.canvases.files_root = files_root;
 			view.canvases.x11_available = geteuid() != 0 && !access(view.x11_worker, X_OK) &&
 				!access(view.x11_server ? view.x11_server : "/usr/bin/Xvfb", X_OK);

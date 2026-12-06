@@ -8,6 +8,7 @@ enum dsk_view_update {
 	DSK_VIEW_SESSION,
 	DSK_VIEW_SOURCE,
 	DSK_VIEW_OVERVIEW,
+	DSK_VIEW_PINNED_TASK,
 	DSK_VIEW_SWITCH_FAILED,
 	DSK_VIEW_TASKS,
 	DSK_VIEW_HISTORY,
@@ -50,6 +51,8 @@ struct dsk_observer {
 	size_t history_limit;
 	/* Called only in response to an explicit SWITCH action. */
 	const char *(*next_session)(void *context);
+	/* Borrowed identifiers for the currently pinned task, or two empty strings. */
+	void (*pinned_task)(void *context, const char **sid, const char **id);
 	/* Optional private bridge. The receive loop owns the returned socket. */
 	int (*open_connection)(void *context);
 	enum dsk_control (*key)(void *context, int command);

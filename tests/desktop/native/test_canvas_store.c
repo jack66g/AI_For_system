@@ -341,7 +341,7 @@ int main(int argc, char **argv)
 	puts("Corrupted historical body rejected without advancing the current revision.");
 	/* Emulate an existing v1 file written before this optional table existed. */
 	assert(sqlite3_open(path, &db) == SQLITE_OK);
-	assert(sqlite3_exec(db, "DROP TABLE timer; DROP TABLE edge_settings", NULL, NULL, NULL) == SQLITE_OK);
+	assert(sqlite3_exec(db, "DROP TABLE timer; DROP TABLE edge_settings; DROP TABLE edge_target", NULL, NULL, NULL) == SQLITE_OK);
 	assert(sqlite3_close(db) == SQLITE_OK);
 	canvas_close(s);
 	s = canvas_open(argv[1]);
@@ -355,6 +355,18 @@ int main(int argc, char **argv)
 	assert(canvas_edge_items(other) == CANVAS_EDGE_TASK);
 	assert(canvas_edge_set(other, CANVAS_EDGE_DEFAULT, 1) == CANVAS_INVALID);
 	assert(canvas_edge_items(other) == CANVAS_EDGE_TASK);
+	struct canvas_edge_target pinned = {
+		"ses_0123456789abcdef0123456789abcdef", "tsk_0123456789abcdef0123456789abcdef",
+	}, loaded;
+	assert(canvas_edge_target_get(s, &loaded) == CANVAS_OK && !loaded.sid[0]);
+	assert(canvas_edge_target_set(s, &pinned) == CANVAS_OK);
+	assert(canvas_edge_target_get(other, &loaded) == CANVAS_OK && !strcmp(loaded.sid, pinned.sid) &&
+	       !strcmp(loaded.task, pinned.task));
+	strcpy(loaded.task, "not-a-task");
+	assert(canvas_edge_target_set(other, &loaded) == CANVAS_INVALID);
+	assert(canvas_edge_target_get(other, &loaded) == CANVAS_OK && !strcmp(loaded.task, pinned.task));
+	assert(canvas_edge_target_set(other, NULL) == CANVAS_OK);
+	assert(canvas_edge_target_get(s, &loaded) == CANVAS_OK && !loaded.sid[0]);
 	puts("Edge preferences: v1 defaults, independent updates and shared user store passed.");
 	timer_cases(s, other, path);
 	canvas_close(other);

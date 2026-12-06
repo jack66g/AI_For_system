@@ -67,7 +67,7 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(result["id"], id_)
         return result
 
-    def hello(self, client, reader, tasks=False, replay=False, history=False, overview=False):
+    def hello(self, client, reader, tasks=False, replay=False, history=False, overview=False, pin=False):
         capabilities = ["sessions", "watch-state", "turn-stream"]
         if tasks or replay:
             capabilities.append("watch-tasks")
@@ -77,6 +77,8 @@ class BridgeTests(unittest.TestCase):
             capabilities.append("history-page")
         if overview:
             capabilities.append("workspace-overview")
+        if pin:
+            capabilities.append("workspace-pin")
         return self.rpc(client, reader, "hello", {
             "versions": [0], "caps": capabilities,
             "lang": "zh", "max_line": 65536,
@@ -128,6 +130,51 @@ class BridgeTests(unittest.TestCase):
         self.assertNotIn(b"fixture-brief-hidden", output)
         proc.terminate()
         proc.communicate(timeout=4)
+        _, err = bridge.communicate(timeout=4)
+        self.assertEqual((bridge.returncode, err), (0, b""))
+
+    def test_pinned_task_projection_requires_its_session_and_tracks_removal(self):
+        background = self.fixture("create", self.database).strip()
+        task = self.fixture("task", self.database, background, "固定关注的任务").strip()
+        for number in range(9):
+            self.fixture("create", self.database)
+            self.fixture("task", self.database, background, f"较新的任务 {number}")
+        client, bridge = self.connected()
+        with client.makefile("rb") as reader:
+            self.assertIn("workspace-pin", self.hello(client, reader, overview=True, pin=True)["caps"])
+            self.rpc(client, reader, "session.open", {"sid": self.session, "mode": "watch"}, "2")
+            self.rpc(client, reader, "subscribe", {"sid": self.session}, "3")
+
+            def until(key, value):
+                while line := reader.readline(65538):
+                    packet = json.loads(line)
+                    if packet.get(key) == value:
+                        return packet
+                self.fail(f"missing {key}={value}")
+
+            def pin(sid):
+                client.sendall((json.dumps({"id": "workspace-pin", "method": "workspace.pin",
+                                           "params": {"sid": sid, "task_id": task}}) + "\n").encode())
+                self.assertEqual(until("id", "workspace-pin")["result"], {})
+                return until("event", "workspace.pin")["body"]
+
+            overview = until("event", "workspace.snapshot")["body"]
+            self.assertNotIn(background, [item["sid"] for item in overview["sessions"]])
+            self.assertEqual(pin(self.session), {"sid": self.session, "task_sid": self.session,
+                                                "task_id": task, "available": False})
+            expected = {"sid": self.session, "task_sid": background, "task_id": task,
+                        "available": True, "state": "pending", "title": "固定关注的任务"}
+            self.assertEqual(pin(background), expected)
+            self.fixture("dispatch", self.database, task)
+            expected["state"] = "dispatched"
+            self.assertEqual(until("event", "workspace.pin")["body"], expected)
+            with sqlite3.connect(self.database) as writer:
+                writer.execute("PRAGMA foreign_keys=ON")
+                writer.execute("DELETE FROM occ_session WHERE id=?", (background,))
+            self.assertEqual(until("event", "workspace.pin")["body"], {
+                "sid": self.session, "task_sid": background, "task_id": task, "available": False,
+            })
+        client.close()
         _, err = bridge.communicate(timeout=4)
         self.assertEqual((bridge.returncode, err), (0, b""))
 

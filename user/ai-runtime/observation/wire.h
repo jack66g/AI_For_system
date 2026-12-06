@@ -11,6 +11,8 @@
 #define DSK_WORKSPACE_TASKS 5
 #define DSK_WORKSPACE_SID 37
 #define DSK_WORKSPACE_CAP "workspace-overview"
+#define DSK_PIN_CAP "workspace-pin"
+#define DSK_PIN_METHOD "workspace.pin"
 #define DSK_TASK_DB_ID_CAPACITY 40
 #define DSK_HISTORY_LIMIT 16
 #define DSK_HISTORY_TEXT_BYTES 512
@@ -36,6 +38,7 @@ int dsk_wire_write(int fd, const char *bytes, size_t length);
 
 int64_t dsk_wire_monotonic_ms(void);
 int dsk_wire_session_id(const char *sid);
+int dsk_wire_task_id(const char *id);
 int dsk_wire_sequence(const char *text, uint64_t *number);
 
 #endif

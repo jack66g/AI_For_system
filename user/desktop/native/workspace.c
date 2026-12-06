@@ -2,7 +2,6 @@
 #define _DEFAULT_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #include "workspace.h"
-#include "canvas_store.h"
 
 #include <inttypes.h>
 #include <limits.h>
@@ -90,7 +89,7 @@ static int seek_task(struct workspace *w, size_t index)
 	return 1;
 }
 
-const struct task_row *workspace_side_task(const struct workspace *w)
+static const struct task_row *current_task(const struct workspace *w)
 {
 	if (!w->connected || !w->tasks_ready || !w->task_count)
 		return NULL;
@@ -99,11 +98,54 @@ const struct task_row *workspace_side_task(const struct workspace *w)
 	return &w->tasks[index < w->task_count ? index : 0];
 }
 
+static const struct task_row *find_task(const struct task_row *rows, size_t count, const char *id)
+{
+	for (size_t i = 0; i < count; ++i)
+		if (!strcmp(rows[i].id, id))
+			return &rows[i];
+	return NULL;
+}
+
+struct workspace_task_ref workspace_side_task(const struct workspace *w)
+{
+	const struct canvas_edge_target *pin = &w->edge_target;
+	struct workspace_task_ref target = { .sid = w->sid };
+
+	if (!w->connected)
+		return target;
+	if (!pin->sid[0]) {
+		target.task = current_task(w);
+		return target;
+	}
+	target.sid = pin->sid;
+	if (!strcmp(w->edge_snapshot.sid, pin->sid) && !strcmp(w->edge_snapshot.task, pin->task)) {
+		target.task = w->edge_snapshot_task.id[0] ? &w->edge_snapshot_task : NULL;
+		return target;
+	}
+	if (!strcmp(pin->sid, w->sid) && w->tasks_ready)
+		target.task = find_task(w->tasks, w->task_count, pin->task);
+	if (!target.task && w->overview_ready)
+		for (size_t i = 0; i < w->session_count; ++i)
+			if (!strcmp(w->sessions[i].sid, pin->sid)) {
+				target.task = find_task(w->sessions[i].tasks, w->sessions[i].task_count, pin->task);
+				break;
+			}
+	return target;
+}
+
 int workspace_focus_task(struct workspace *w, const char *id)
 {
 	for (size_t i = 0; i < w->task_count; ++i)
 		if (!strcmp(w->tasks[i].id, id))
 			return seek_task(w, i);
+	if (w->connected && !strcmp(w->edge_snapshot.sid, w->sid) &&
+	    !strcmp(w->edge_target.task, id) && !strcmp(w->edge_snapshot_task.id, id)) {
+		size_t kept = w->task_count < TASK_WINDOW ? w->task_count++ : TASK_WINDOW - 1;
+
+		memmove(w->tasks + 1, w->tasks, kept * sizeof(w->tasks[0]));
+		w->tasks[0] = w->edge_snapshot_task;
+		return seek_task(w, 0);
+	}
 	return 0;
 }
 
@@ -657,8 +699,16 @@ static void settings_edge(struct workspace *w, struct surface *s, int x, int wid
 	button(w, s, x + width - 114, 181, 114, task ? "已显示 T" : "已隐藏 T", WORK_EDGE_TASK, task);
 	paint_label(s, x, 246, 300, 18, 1, INK, "近期对话");
 	button(w, s, x + width - 114, 234, 114, recent ? "已显示 C" : "已隐藏 C", WORK_EDGE_RECENT, recent);
-	paint_box(s, x, 284, width, 1, 0, LINE);
-	paint_label(s, x, 295, width, 15, 1, w->edge_save_error ? WARN : MUTED,
+	const struct workspace_task_ref side = workspace_side_task(w);
+	int pinned = w->edge_target.sid[0] != 0;
+	paint_label(s, x, 291, 290, 18, 1, INK, pinned ? "正在跟踪固定任务" : "跟随当前会话");
+	if (pinned)
+		paint_label(s, x, 315, width - 150, 14, 1, MUTED,
+			    side.task ? side.task->title : "固定任务暂不可见");
+	button(w, s, x + width - 140, 287, 140, pinned ? "取消固定 P" : "固定任务 P", WORK_EDGE_PIN,
+	       pinned ? 1 : current_task(w) ? 0 : -1);
+	paint_box(s, x, 342, width, 1, 0, LINE);
+	paint_label(s, x, 353, width, 15, 1, w->edge_save_error ? WARN : MUTED,
 		    w->edge_save_error ? "保存失败，请重试。" : "实时预览");
 }
 
@@ -733,7 +783,7 @@ void workspace_draw(struct workspace *w, struct surface *s, int64_t notice_count
 		task_queue(w, s);
 }
 
-static enum dsk_control switch_session(struct workspace *w, const char *sid,
+enum dsk_control workspace_open_task(struct workspace *w, const char *sid,
 					const char *task)
 {
 	if (!w->connected || !dsk_wire_session_id(sid))
@@ -760,7 +810,7 @@ static enum dsk_control switch_session(struct workspace *w, const char *sid,
 enum dsk_control workspace_open_activity(struct workspace *w, size_t index)
 {
 	w->chat.editing = 0;
-	return switch_session(w, w->activity[index].sid, w->activity[index].task.id);
+	return workspace_open_task(w, w->activity[index].sid, w->activity[index].task.id);
 }
 
 static enum dsk_control select_settings(struct workspace *w, enum settings_page page)
@@ -771,7 +821,7 @@ static enum dsk_control select_settings(struct workspace *w, enum settings_page 
 		if (!w->edge_store)
 			return DSK_CONTROL_NONE;
 		w->edge_items = canvas_edge_items(w->edge_store);
-		w->edge_save_error = 0;
+		w->edge_save_error = canvas_edge_target_get(w->edge_store, &w->edge_target) != CANVAS_OK;
 	}
 	w->settings = page;
 	if (page == SETTINGS_STATUS)
@@ -798,6 +848,27 @@ static void toggle_edge_item(struct workspace *w, enum canvas_edge_item item)
 	if (!w->edge_save_error) {
 		w->edge_items = canvas_edge_items(w->edge_store);
 		puts("AI edge preferences saved.");
+	}
+}
+
+static void toggle_edge_pin(struct workspace *w)
+{
+	if (w->settings != SETTINGS_EDGE)
+		return;
+	struct canvas_edge_target target = {0};
+	if (!w->edge_target.sid[0]) {
+		const struct task_row *task = current_task(w);
+
+		if (!task || !dsk_wire_task_id(task->id) || !dsk_wire_session_id(w->sid))
+			return;
+		strcpy(target.task, task->id);
+		strcpy(target.sid, w->sid);
+	}
+	w->edge_save_error = canvas_edge_target_set(w->edge_store, target.sid[0] ? &target : NULL) != CANVAS_OK;
+	if (!w->edge_save_error) {
+		w->edge_target = target;
+		w->edge_snapshot = (struct canvas_edge_target){0};
+		puts(target.sid[0] ? "AI edge task pinned." : "AI edge task unpinned.");
 	}
 }
 
@@ -866,6 +937,9 @@ static enum dsk_control apply(struct workspace *w, enum workspace_action action,
 	case WORK_EDGE_TASK:
 	case WORK_EDGE_RECENT:
 		toggle_edge_item(w, action == WORK_EDGE_TASK ? CANVAS_EDGE_TASK : CANVAS_EDGE_RECENT);
+		break;
+	case WORK_EDGE_PIN:
+		toggle_edge_pin(w);
 		break;
 	case WORK_SETTINGS_CLOSE:
 		return select_settings(w, SETTINGS_CLOSED);
@@ -942,7 +1016,7 @@ static enum dsk_control apply(struct workspace *w, enum workspace_action action,
 		break;
 	case WORK_SESSION:
 		if (index < w->session_count)
-			return switch_session(w, w->sessions[index].sid, NULL);
+			return workspace_open_task(w, w->sessions[index].sid, NULL);
 		break;
 	}
 	return DSK_CONTROL_NONE;
@@ -1118,6 +1192,7 @@ enum dsk_control workspace_settings_input(struct workspace *w, int key)
 	case '3': return select_settings(w, SETTINGS_EDGE);
 	case 't': return apply(w, WORK_EDGE_TASK, 0);
 	case 'c': return apply(w, WORK_EDGE_RECENT, 0);
+	case 'p': return apply(w, WORK_EDGE_PIN, 0);
 	case '\t':
 		if (w->settings == SETTINGS_MODEL)
 			return select_settings(w, SETTINGS_STATUS);

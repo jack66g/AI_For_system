@@ -6,6 +6,7 @@
 #include "desktop/ime_protocol.h"
 #include "desktop/occ_setup.h"
 #include "observer.h"
+#include "canvas_store.h"
 #include "surface.h"
 #include "wire.h"
 
@@ -21,6 +22,11 @@ struct message_row {
 
 struct task_row {
 	char id[65], title[160], state[24];
+};
+
+struct workspace_task_ref {
+	const char *sid;
+	const struct task_row *task;
 };
 
 struct workspace_session {
@@ -48,7 +54,7 @@ enum workspace_action {
 	WORK_MODEL_EDIT, WORK_MODEL_FIELD, WORK_MODEL_PROTOCOL, WORK_MODEL_TEST, WORK_MODEL_APPLY, WORK_MODEL_CANCEL, WORK_DESKTOP,
 	WORK_CANVAS_DESIGN, WORK_CANVAS_REVIEW, WORK_STATUS,
 	WORK_SETTINGS_MODEL, WORK_SETTINGS_STATUS, WORK_SETTINGS_EDGE, WORK_SETTINGS_CLOSE,
-	WORK_EDGE_TASK, WORK_EDGE_RECENT,
+	WORK_EDGE_TASK, WORK_EDGE_RECENT, WORK_EDGE_PIN,
 };
 
 struct workspace_target {
@@ -92,7 +98,7 @@ struct workspace {
 	struct workspace_session sessions[DSK_WORKSPACE_SESSIONS];
 	char wanted_sid[DSK_WORKSPACE_SID], wanted_task[65];
 	size_t message_count, task_count, task_start, activity_count, session_count;
-	int overview_truncated;
+	int overview_truncated, overview_ready;
 	enum workspace_feedback feedback;
 	int canvases;
 	int connected, tasks_ready, history_ready, history_stale, history_unavailable;
@@ -102,6 +108,8 @@ struct workspace {
 	enum settings_page settings;
 	struct canvas_store *edge_store;
 	unsigned edge_items;
+	struct canvas_edge_target edge_target, edge_snapshot;
+	struct task_row edge_snapshot_task;
 	int edge_save_error;
 	char ram[56], disk[56], load[24], cpu[24], sampled_at[16];
 	unsigned long long cpu_ticks, cpu_idle;
@@ -112,7 +120,7 @@ struct workspace {
 
 void workspace_draw(struct workspace *w, struct surface *s, int64_t notice_count, int notices_open);
 enum {
-	WORKSPACE_EDGE_PREVIEW_X = 995, WORKSPACE_EDGE_PREVIEW_Y = 328,
+	WORKSPACE_EDGE_PREVIEW_X = 995, WORKSPACE_EDGE_PREVIEW_Y = 386,
 	WORKSPACE_EDGE_TASK_HEIGHT = 58,
 };
 
@@ -122,7 +130,8 @@ int workspace_edge_height(const struct workspace *w);
 enum dsk_control workspace_settings_toggle(struct workspace *w, int status);
 enum dsk_control workspace_settings_input(struct workspace *w, int key);
 const char *workspace_state_text(const char *state);
-const struct task_row *workspace_side_task(const struct workspace *w);
+struct workspace_task_ref workspace_side_task(const struct workspace *w);
+enum dsk_control workspace_open_task(struct workspace *w, const char *sid, const char *id);
 int workspace_focus_task(struct workspace *w, const char *id);
 enum dsk_control workspace_open_activity(struct workspace *w, size_t index);
 const char *workspace_canvas_reply(const struct workspace *w);

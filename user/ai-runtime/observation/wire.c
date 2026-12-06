@@ -118,8 +118,18 @@ int dsk_wire_sequence(const char *text, uint64_t *number)
 	return 1;
 }
 
+static int resource_id(const char *id, const char *prefix)
+{
+	return id && strlen(id) == 36 && !strncmp(id, prefix, 4) &&
+		strspn(id + 4, "0123456789abcdef") == 32;
+}
+
 int dsk_wire_session_id(const char *sid)
 {
-	return sid && strlen(sid) == 36 && !strncmp(sid, "ses_", 4) &&
-		strspn(sid + 4, "0123456789abcdef") == 32;
+	return resource_id(sid, "ses_");
+}
+
+int dsk_wire_task_id(const char *id)
+{
+	return resource_id(id, "tsk_");
 }

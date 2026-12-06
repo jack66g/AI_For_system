@@ -34,6 +34,11 @@ struct task_view {
 	int truncated;
 };
 
+struct pin_view {
+	char sid[DSK_WORKSPACE_SID], task[DSK_WORKSPACE_SID];
+	char previous[2048];
+};
+
 struct history_view {
 	int enabled;
 	uint64_t last_request;
@@ -614,10 +619,83 @@ done:
 	return rc;
 }
 
+static int select_pin(struct pin_view *pin, const aik_json *input)
+{
+	const char *id = text(input, "id");
+	const aik_json *params = aik_json_get(input, "params");
+	const char *sid = text(params, "sid"), *task = text(params, "task_id");
+
+	if (!equal(id, DSK_PIN_CAP) || aik_json_count(input) != 3 ||
+	    aik_json_typeof(params) != AIK_JSON_OBJ)
+		return -1;
+	if (aik_json_count(params) == 0) {
+		*pin = (struct pin_view){0};
+	} else if (aik_json_count(params) == 2 && dsk_wire_session_id(sid) && dsk_wire_task_id(task) &&
+		   strlen(sid) == aik_json_strlen(aik_json_get(params, "sid")) &&
+		   strlen(task) == aik_json_strlen(aik_json_get(params, "task_id"))) {
+		strcpy(pin->sid, sid);
+		strcpy(pin->task, task);
+		pin->previous[0] = 0;
+	} else {
+		return error_reply(id, "E_BAD_PARAMS", "Use a scoped task ID or clear the pin");
+	}
+	return reply(id, "result", aik_json_new_obj());
+}
+
+static int publish_pin(occ_db *db, const char *sid, unsigned long long *seq, struct pin_view *pin)
+{
+	static const char query[] =
+		"SELECT t.title,t.status FROM occ_task t JOIN occ_session s ON t.parent_session=s.id"
+		" WHERE t.id=?1 AND s.id=?2";
+	sqlite3_stmt *stmt = NULL;
+	aik_json *value = aik_json_new_obj();
+	char *bytes = NULL;
+	size_t length;
+	int rc = -1;
+
+	if (!value || sqlite3_prepare_v2(occ_db_sqlite(db), query, -1, &stmt, NULL) != SQLITE_OK ||
+	    sqlite3_bind_text(stmt, 1, pin->task, -1, SQLITE_STATIC) != SQLITE_OK ||
+	    sqlite3_bind_text(stmt, 2, pin->sid, -1, SQLITE_STATIC) != SQLITE_OK)
+		goto done;
+	int step = sqlite3_step(stmt);
+	if (step == SQLITE_ROW) {
+		const char *title = (const char *)sqlite3_column_text(stmt, 0);
+		const char *state = (const char *)sqlite3_column_text(stmt, 1);
+		char visible[DSK_HISTORY_TEXT_BYTES + 1];
+
+		if (!title || !state || strlen(state) > 15)
+			goto done;
+		history_excerpt(visible, title, strnlen(title, 159));
+		if (put(value, "title", aik_json_new_str(visible)) || put(value, "state", aik_json_new_str(state)))
+			goto done;
+	} else if (step != SQLITE_DONE) {
+		goto done;
+	}
+	if (put(value, "sid", aik_json_new_str(sid)) ||
+	    put(value, "task_sid", aik_json_new_str(pin->sid)) ||
+	    put(value, "task_id", aik_json_new_str(pin->task)) ||
+	    put(value, "available", aik_json_new_bool(step == SQLITE_ROW)) ||
+	    aik_json_dump(value, &bytes, &length) || length >= sizeof(pin->previous))
+		goto done;
+	if (!strcmp(bytes, pin->previous)) {
+		rc = 0;
+		goto done;
+	}
+	memcpy(pin->previous, bytes, length + 1);
+	rc = send_event(DSK_PIN_METHOD, ++*seq, value);
+	value = NULL;
+done:
+	sqlite3_finalize(stmt);
+	aik_json_free(value);
+	free(bytes);
+	return rc;
+}
+
 static int stream(struct dsk_reader *reader, occ_db *db, const char *sid,
 		  const char *initial_status, struct task_view *initial_tasks,
-		  struct task_replay replay, struct history_view *history, int overview)
+		  struct task_replay replay, struct history_view *history, int overview, int pin_supported)
 {
+	struct pin_view pin = {0};
 	unsigned long long sequence = 0;
 	char previous[DSK_LINE_LIMIT + 1] = "";
 	occ_session_row row;
@@ -635,7 +713,8 @@ static int stream(struct dsk_reader *reader, occ_db *db, const char *sid,
 		if (rc == DSK_EOF)
 			return 0;
 		if (rc == DSK_FRAME) {
-			int handled = history_request(db, sid, history, input);
+			int handled = pin_supported && equal(text(input, "method"), DSK_PIN_METHOD) ?
+				select_pin(&pin, input) : history_request(db, sid, history, input);
 
 			aik_json_free(input);
 			if (handled)
@@ -649,6 +728,8 @@ static int stream(struct dsk_reader *reader, occ_db *db, const char *sid,
 			return 1;
 		}
 		changed = !observed || current != version;
+		if (pin.sid[0] && (changed || !pin.previous[0]) && publish_pin(db, sid, &sequence, &pin))
+			return 1;
 		if (!changed && !pending)
 			continue;
 		/* Read after sampling the version so a racing commit is seen again. */
@@ -720,7 +801,7 @@ static int serve(occ_db *db, const char *path, const char *database)
 	char sid[OCC_ID_LEN];
 	char boot[48];
 	occ_session_row row;
-	int overview = 0;
+	int overview = 0, pin_supported = 0;
 
 	snprintf(boot, sizeof(boot), "watch-%ld", (long)getpid());
 	for (size_t phase = 0; phase < sizeof(ids) / sizeof(ids[0]); ++phase) {
@@ -786,11 +867,13 @@ static int serve(occ_db *db, const char *path, const char *database)
 				overview = watch_capability(caps, DSK_WORKSPACE_CAP);
 				if ((history.enabled || overview) && !setlocale(LC_CTYPE, "C.UTF-8"))
 					history.enabled = overview = 0;
+				pin_supported = overview && watch_capability(caps, DSK_PIN_CAP);
 				aik_json *chosen = aik_json_parse(supported, strlen(supported), NULL, 0);
 
 				if (!chosen || (history.enabled &&
 				    push(chosen, aik_json_new_str("history-page"))) ||
-				    (overview && push(chosen, aik_json_new_str(DSK_WORKSPACE_CAP)))) {
+				    (overview && push(chosen, aik_json_new_str(DSK_WORKSPACE_CAP))) ||
+				    (pin_supported && push(chosen, aik_json_new_str(DSK_PIN_CAP)))) {
 					aik_json_free(chosen);
 					aik_json_free(input);
 					return 1;
@@ -870,7 +953,7 @@ static int serve(occ_db *db, const char *path, const char *database)
 		if (!result || reply(ids[phase], "result", result))
 			return 1;
 		if (subscribed)
-			return stream(&reader, db, sid, row.status, &tasks, replay, &history, overview);
+			return stream(&reader, db, sid, row.status, &tasks, replay, &history, overview, pin_supported);
 	}
 	return 1;
 }

@@ -15,6 +15,11 @@ enum canvas_edge_item {
 	CANVAS_EDGE_DEFAULT = CANVAS_EDGE_TASK | CANVAS_EDGE_RECENT,
 };
 
+enum { CANVAS_EDGE_ID_SIZE = 37 };
+struct canvas_edge_target {
+	char sid[CANVAS_EDGE_ID_SIZE], task[CANVAS_EDGE_ID_SIZE];
+};
+
 struct canvas_store;
 struct canvas_summary {
 	int64_t id, revision;
@@ -48,6 +53,8 @@ struct canvas_store *canvas_open(const char *directory);
 void canvas_close(struct canvas_store *store);
 unsigned canvas_edge_items(struct canvas_store *);
 enum canvas_result canvas_edge_set(struct canvas_store *, enum canvas_edge_item, int visible);
+enum canvas_result canvas_edge_target_get(struct canvas_store *, struct canvas_edge_target *);
+enum canvas_result canvas_edge_target_set(struct canvas_store *, const struct canvas_edge_target *);
 
 enum canvas_result canvas_list(struct canvas_store *, int64_t offset, struct canvas_summary *, size_t limit, size_t *count);
 enum canvas_result canvas_find(struct canvas_store *, int64_t id, struct canvas_summary *);

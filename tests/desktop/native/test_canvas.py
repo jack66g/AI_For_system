@@ -43,6 +43,7 @@ def run(root):
     seed("title", sid, "继续刚才的工作")
     seed("user", sid, "请保留我的会话。")
     seed("answer", sid, "可以从画布切回来继续。")
+    task = seed("task", sid, "固定测试任务")
 
     for boot in ("first", "reopen"):
         output = bytearray()
@@ -93,7 +94,12 @@ def run(root):
                 all_off = press(b"c", "AI edge preferences saved.", "first-edge-content-hidden")
                 assert all_off != tasks_off and query("SELECT items FROM edge_settings") == [(0,)]
                 press(b"c", "AI edge preferences saved.")
+                press(b"p", "AI edge task pinned.", "first-edge-pinned")
             assert query("SELECT items FROM edge_settings") == [(2,)]
+            assert query("SELECT sid,task_id FROM edge_target") == [(sid, task)]
+            if boot == "reopen":
+                press(b"p", "AI edge task unpinned.")
+                assert query("SELECT sid,task_id FROM edge_target") == []
             press(b"\x1b")
 
             tucked = press(b"\x1b[23~", "AI workspace tucked away.", boot + "-edge-peek")

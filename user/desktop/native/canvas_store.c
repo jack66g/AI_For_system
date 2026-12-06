@@ -43,7 +43,9 @@ static const char timer_schema[] =
 /* Additive schema, also usable by workspaces opened with an older shell. */
 static const char edge_schema[] =
 	"CREATE TABLE IF NOT EXISTS edge_settings(one INTEGER PRIMARY KEY CHECK(one=1),"
-	" items INTEGER NOT NULL CHECK(items BETWEEN 0 AND 3));";
+	" items INTEGER NOT NULL CHECK(items BETWEEN 0 AND 3));"
+	"CREATE TABLE IF NOT EXISTS edge_target(one INTEGER PRIMARY KEY CHECK(one=1),"
+	" sid TEXT NOT NULL, task_id TEXT NOT NULL);";
 
 static int execute(struct canvas_store *s, const char *sql)
 {
@@ -401,6 +403,55 @@ enum canvas_result canvas_edge_set(struct canvas_store *s, enum canvas_edge_item
 		return CANVAS_IO;
 	sqlite3_bind_int(q, 1, (int)mask);
 	sqlite3_bind_int(q, 2, (int)value);
+	return done(q) ? CANVAS_IO : CANVAS_OK;
+}
+
+static int edge_id(const char *id, const char *prefix)
+{
+	return id && strnlen(id, CANVAS_EDGE_ID_SIZE) == CANVAS_EDGE_ID_SIZE - 1 &&
+	       !strncmp(id, prefix, 4) && strspn(id + 4, "0123456789abcdef") == 32;
+}
+
+enum canvas_result canvas_edge_target_get(struct canvas_store *s, struct canvas_edge_target *target)
+{
+	sqlite3_stmt *q = statement(s, "SELECT sid,task_id FROM edge_target WHERE one=1");
+	enum canvas_result result = CANVAS_IO;
+
+	*target = (struct canvas_edge_target){0};
+	if (!q)
+		return result;
+	int rc = sqlite3_step(q);
+	if (rc == SQLITE_DONE) {
+		result = CANVAS_OK;
+	} else if (rc == SQLITE_ROW) {
+		const char *sid = (const char *)sqlite3_column_text(q, 0);
+		const char *task = (const char *)sqlite3_column_text(q, 1);
+
+		if (sqlite3_column_bytes(q, 0) == CANVAS_EDGE_ID_SIZE - 1 &&
+		    sqlite3_column_bytes(q, 1) == CANVAS_EDGE_ID_SIZE - 1 &&
+		    edge_id(sid, "ses_") && edge_id(task, "tsk_")) {
+			strcpy(target->sid, sid);
+			strcpy(target->task, task);
+			result = CANVAS_OK;
+		}
+	}
+	sqlite3_finalize(q);
+	return result;
+}
+
+enum canvas_result canvas_edge_target_set(struct canvas_store *s, const struct canvas_edge_target *target)
+{
+	if (!target)
+		return execute(s, "DELETE FROM edge_target WHERE one=1") == SQLITE_OK ? CANVAS_OK : CANVAS_IO;
+	if (!edge_id(target->sid, "ses_") || !edge_id(target->task, "tsk_"))
+		return CANVAS_INVALID;
+	sqlite3_stmt *q = statement(s, "INSERT INTO edge_target(one,sid,task_id) VALUES(1,?1,?2)"
+		" ON CONFLICT(one) DO UPDATE SET sid=excluded.sid,task_id=excluded.task_id");
+
+	if (!q)
+		return CANVAS_IO;
+	sqlite3_bind_text(q, 1, target->sid, -1, SQLITE_STATIC);
+	sqlite3_bind_text(q, 2, target->task, -1, SQLITE_STATIC);
 	return done(q) ? CANVAS_IO : CANVAS_OK;
 }
 
