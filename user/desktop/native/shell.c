@@ -37,7 +37,7 @@ enum { EDGE_ART_SIZE = 96 };
 extern const unsigned char edge_companion_png[], edge_companion_png_end[];
 
 enum edge_state { EDGE_PEEK, EDGE_BALL, EDGE_PANEL };
-enum edge_target { EDGE_OUTSIDE, EDGE_TOGGLE, EDGE_OPEN_AI, EDGE_BODY, EDGE_SETTINGS };
+enum edge_target { EDGE_OUTSIDE, EDGE_TOGGLE, EDGE_OPEN_AI, EDGE_OPEN_TASK, EDGE_BODY, EDGE_SETTINGS };
 
 struct stage {
 	struct surface surface;
@@ -69,6 +69,7 @@ struct stage {
 	int edge_art_ready;
 	unsigned char edge_art[EDGE_ART_SIZE * EDGE_ART_SIZE * 4];
 	enum edge_target edge_pressed;
+	struct { char id[65], sid[DSK_WORKSPACE_SID]; } edge_task_press;
 	unsigned edge_buttons;
 	int64_t edge_canvas;
 	enum canvas_mode edge_window;
@@ -96,7 +97,7 @@ static int task_unread(const struct workspace *w)
 enum {
 	EDGE_DIAMETER = 40, EDGE_Y = DESKTOP_HEIGHT / 2 - EDGE_DIAMETER / 2,
 	EDGE_PANEL_X = DESKTOP_WIDTH - 368, EDGE_PANEL_W = 306,
-	EDGE_BAR_X = 985, EDGE_BAR_W = 114,
+	EDGE_BAR_X = 985, EDGE_BAR_W = 114, EDGE_CONTENT_Y = 49, EDGE_TASK_CARD_H = 46,
 };
 
 static int edge_available(const struct stage *v)
@@ -136,6 +137,10 @@ static enum edge_target edge_hit(const struct stage *v, int x, int y)
 	    y >= top && y < top + height) {
 		if (y < top + 46 && x >= EDGE_PANEL_X + EDGE_PANEL_W - 64)
 			return EDGE_SETTINGS;
+		if ((v->workspace.edge_items & CANVAS_EDGE_TASK) && workspace_side_task(&v->workspace) &&
+		    x >= EDGE_PANEL_X + 15 && x < EDGE_PANEL_X + EDGE_PANEL_W - 15 &&
+		    y >= top + EDGE_CONTENT_Y && y < top + EDGE_CONTENT_Y + EDGE_TASK_CARD_H)
+			return EDGE_OPEN_TASK;
 		return y >= top + height - 44 ? EDGE_OPEN_AI : EDGE_BODY;
 	}
 	return EDGE_OUTSIDE;
@@ -227,6 +232,15 @@ static void edge_companion(struct stage *v, int x, int y, int diameter)
 	}
 }
 
+static const char *edge_task_phase(const struct task_row *task)
+{
+	if (!strcmp(task->state, "dispatched")) return "已派给子智能体";
+	if (!strcmp(task->state, "in_review")) return "已交回 · 等待主会话验收";
+	if (!strcmp(task->state, "done")) return "主会话验收通过";
+	if (!strcmp(task->state, "rework")) return "验收退回 · 等待返工";
+	return workspace_state_text(task->state);
+}
+
 static void edge_panel_draw(struct stage *v, int x, int y, int preview)
 {
 	struct surface *s = &v->surface;
@@ -236,7 +250,7 @@ static void edge_panel_draw(struct stage *v, int x, int y, int preview)
 		BODY = 0xc9d7eb, MUTED = 0x9badc6, ACCENT = 0x99e4ef,
 	};
 	int height = workspace_edge_height(w);
-	int content = y + 49;
+	int content = y + EDGE_CONTENT_Y;
 
 	edge_box(s, x - 3, y + 4, EDGE_PANEL_W + 6, height + 2, 20, 0x0a1522);
 	edge_box(s, x - 1, y - 1, EDGE_PANEL_W + 2, height + 2, 18, BORDER);
@@ -249,22 +263,18 @@ static void edge_panel_draw(struct stage *v, int x, int y, int preview)
 		edge_label(s, x + EDGE_PANEL_W - 53, y + 17, 38, 13, ACCENT, "设置");
 	}
 	if (w->edge_items & CANVAS_EDGE_TASK) {
-		char task[208];
-		if (w->connected && w->tasks_ready && w->task_count) {
-			const struct task_row *row = &w->tasks[0];
-			for (size_t i = 0; i < w->task_count; ++i)
-				if (!strcmp(w->tasks[i].id, w->selection)) {
-					row = &w->tasks[i];
-					break;
-				}
-			snprintf(task, sizeof(task), "%s · %s", workspace_state_text(row->state), row->title);
+		const struct task_row *task = workspace_side_task(w);
+
+		edge_box(s, x + 15, content, EDGE_PANEL_W - 30, EDGE_TASK_CARD_H, 7, 0x1b2b42);
+		if (task) {
+			edge_label(s, x + 25, content + 5, EDGE_PANEL_W - 70, 14, BODY, task->title);
+			edge_label(s, x + 25, content + 25, EDGE_PANEL_W - 70, 13, ACCENT, edge_task_phase(task));
+			if (!preview)
+				edge_label(s, x + EDGE_PANEL_W - 40, content + 12, 20, 16, ACCENT, "›");
 		} else {
-			snprintf(task, sizeof(task), "%s", !w->connected ? "连接已断开" :
-				 w->tasks_ready ? "当前会话没有任务" : "正在同步任务");
+			edge_label(s, x + 25, content + 14, EDGE_PANEL_W - 50, 14, MUTED, !w->connected ? "连接已断开" :
+				   w->tasks_ready ? "当前会话没有任务" : "正在同步任务");
 		}
-		edge_box(s, x + 15, content, EDGE_PANEL_W - 30, 28, 7, 0x1b2b42);
-		edge_box(s, x + 25, content + 11, 6, 6, 3, w->connected && w->task_count ? ACCENT : MUTED);
-		edge_label(s, x + 39, content + 4, EDGE_PANEL_W - 61, 14, BODY, task);
 		content += WORKSPACE_EDGE_TASK_HEIGHT;
 	}
 	if (w->edge_items & CANVAS_EDGE_RECENT) {
@@ -1150,7 +1160,8 @@ static enum dsk_control desktop_sequence(struct stage *v)
 		edge_toggle_workspace(v);
 		return DSK_CONTROL_NONE;
 	}
-	if (len == 5 && !memcmp(key, "\x1b[15~", 5) && edge_available(v) &&
+	if (((len == 5 && !memcmp(key, "\x1b[15~", 5)) ||
+	     (len == 4 && !memcmp(key, "\x1b[[E", 4))) && edge_available(v) &&
 	    v->canvases.mode != CANVAS_HIDDEN) {
 		v->edge = v->edge == EDGE_PANEL ? EDGE_PEEK : EDGE_PANEL;
 		v->edge_scroll = 0;
@@ -1215,6 +1226,9 @@ static enum dsk_control byte_input(void *context, const unsigned char *bytes, si
 		if (v->key_length >= 2) {
 			if (v->key_length < sizeof(v->sequence))
 				v->sequence[v->key_length++] = key;
+			/* Linux VT function keys F1–F5 use ESC [[ followed by A–E. */
+			if (v->key_length == 3 && v->sequence[1] == '[' && key == '[')
+				continue;
 			if (key >= 0x40 && key <= 0x7e) {
 				action = desktop_sequence(v);
 				v->key_length = 0;
@@ -1471,8 +1485,13 @@ static int edge_pointer(struct stage *v, enum seat_event event,
 	}
 	if (!v->x11_grab.buttons && at != EDGE_OUTSIDE) {
 		v->edge_buttons |= report->down;
-		if (report->down & SEAT_LEFT)
+		if (report->down & SEAT_LEFT) {
 			v->edge_pressed = at;
+			if (at == EDGE_OPEN_TASK) {
+				strcpy(v->edge_task_press.id, workspace_side_task(&v->workspace)->id);
+				strcpy(v->edge_task_press.sid, v->workspace.sid);
+			}
+		}
 	}
 	if (!v->x11_grab.buttons && !v->edge_buttons && v->edge == EDGE_PANEL &&
 	    at == EDGE_BODY && report->wheel && (v->workspace.edge_items & CANVAS_EDGE_RECENT)) {
@@ -1486,6 +1505,13 @@ static int edge_pointer(struct stage *v, enum seat_event event,
 	v->edge_buttons &= ~report->up;
 	if (click && at == EDGE_OPEN_AI) {
 		edge_toggle_workspace(v);
+		return 2;
+	}
+	if (click && at == EDGE_OPEN_TASK && !strcmp(v->workspace.sid, v->edge_task_press.sid) &&
+	    !strcmp(workspace_side_task(&v->workspace)->id, v->edge_task_press.id) &&
+	    workspace_focus_task(&v->workspace, v->edge_task_press.id)) {
+		edge_toggle_workspace(v);
+		puts("AI edge task opened.");
 		return 2;
 	}
 	if (click && at == EDGE_SETTINGS) {

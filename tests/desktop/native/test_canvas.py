@@ -100,7 +100,7 @@ def run(root):
             assert tucked != ai_root
             if boot == "reopen":
                 assert query("SELECT last_canvas FROM settings") == [(3,)]
-            expanded = press(b"\x1b[15~", "AI edge panel opened.", boot + "-edge-panel")
+            expanded = press(b"\x1b[[E", "AI edge panel opened.", boot + "-edge-panel")
             assert expanded != tucked
             press(b"\x1b[15~", "AI edge panel closed.")
             press(b"\x1b[97;10u", "AI workspace restored.", boot + "-edge-restored")

@@ -54,6 +54,7 @@ const char *workspace_state_text(const char *state)
 	if (!strcmp(state, "rework")) return "待返工";
 	if (!strcmp(state, "done")) return "已完成";
 	if (!strcmp(state, "archived")) return "已归档";
+	if (!strcmp(state, "escalated")) return "已转人工";
 	if (!strcmp(state, "interrupted") || !strcmp(state, "cancelled")) return "已中断";
 	if (!strcmp(state, "error") || !strcmp(state, "failed")) return "出错";
 	return state[0] ? state : "待同步";
@@ -87,6 +88,23 @@ static int seek_task(struct workspace *w, size_t index)
 	w->history_open = 0;
 	w->panel = WORKSPACE_MAIN;
 	return 1;
+}
+
+const struct task_row *workspace_side_task(const struct workspace *w)
+{
+	if (!w->connected || !w->tasks_ready || !w->task_count)
+		return NULL;
+	size_t index = selected_index(w);
+
+	return &w->tasks[index < w->task_count ? index : 0];
+}
+
+int workspace_focus_task(struct workspace *w, const char *id)
+{
+	for (size_t i = 0; i < w->task_count; ++i)
+		if (!strcmp(w->tasks[i].id, id))
+			return seek_task(w, i);
+	return 0;
 }
 
 void workspace_record(struct workspace *w, const char *sid, const char *title,
@@ -730,14 +748,8 @@ static enum dsk_control switch_session(struct workspace *w, const char *sid,
 	if (!strcmp(sid, w->sid)) {
 		w->panel = WORKSPACE_MAIN;
 		w->history_open = 0;
-		if (task) {
-			for (size_t i = 0; i < w->task_count; ++i)
-				if (!strcmp(task, w->tasks[i].id)) {
-					seek_task(w, i);
-					return DSK_CONTROL_NONE;
-				}
+		if (task && !workspace_focus_task(w, task))
 			w->feedback = WORK_TASK_MISSING;
-		}
 		return DSK_CONTROL_NONE;
 	}
 	strcpy(w->wanted_sid, sid);

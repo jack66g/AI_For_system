@@ -113,7 +113,7 @@ struct workspace {
 void workspace_draw(struct workspace *w, struct surface *s, int64_t notice_count, int notices_open);
 enum {
 	WORKSPACE_EDGE_PREVIEW_X = 995, WORKSPACE_EDGE_PREVIEW_Y = 328,
-	WORKSPACE_EDGE_TASK_HEIGHT = 40,
+	WORKSPACE_EDGE_TASK_HEIGHT = 58,
 };
 
 void workspace_settings_draw(struct workspace *w, struct surface *s);
@@ -122,6 +122,8 @@ int workspace_edge_height(const struct workspace *w);
 enum dsk_control workspace_settings_toggle(struct workspace *w, int status);
 enum dsk_control workspace_settings_input(struct workspace *w, int key);
 const char *workspace_state_text(const char *state);
+const struct task_row *workspace_side_task(const struct workspace *w);
+int workspace_focus_task(struct workspace *w, const char *id);
 enum dsk_control workspace_open_activity(struct workspace *w, size_t index);
 const char *workspace_canvas_reply(const struct workspace *w);
 void workspace_sample(struct workspace *w);
