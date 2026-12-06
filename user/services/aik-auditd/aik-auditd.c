@@ -71,6 +71,8 @@
 
 /* systemd socket activation 的 fd 起始号（sd_listen_fds 等价手写） */
 #define LISTEN_FDS_START 3
+#define SHADOW_REBUILD_BYTES (1024 * 1024)
+#define SHADOW_REBUILD_INTERVAL 1
 
 static volatile sig_atomic_t g_stop;
 static const char *g_socket_path = AIK_AUDIT_SOCKET_DEFAULT;
@@ -243,7 +245,103 @@ static void shadow_skip_log(uid_t uid, const char *why)
 	dlog("shadow skip uid=%u: %s（账本照写）", (unsigned)uid, why);
 }
 
-static void shadow_append(uid_t uid, const char *line, size_t len)
+/*
+ * Rebuild from the last window of complete authoritative records. Require
+ * the newly appended row to end the user's snapshot before publishing it.
+ */
+static int shadow_copy_history(int out, uid_t uid, const char *latest)
+{
+	int fd = open(g_ledger, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+	struct stat st;
+	FILE *in;
+	char row[AIK_AUDIT_LINE_CAP];
+	char prefix[40];
+	off_t remaining;
+	int result = -1, latest_seen = 0;
+	int partial;
+
+	if (fd < 0)
+		return -1;
+	if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) ||
+	    st.st_uid != geteuid() || (st.st_mode & 07777) != 0600 ||
+	    flock(fd, LOCK_SH | LOCK_NB) != 0) {
+		close(fd);
+		return -1;
+	}
+	in = fdopen(fd, "r");
+	if (!in) {
+		close(fd);
+		return -1;
+	}
+	snprintf(prefix, sizeof(prefix), " uid=%u user=", (unsigned)uid);
+	partial = st.st_size > SHADOW_REBUILD_BYTES;
+	remaining = partial ? SHADOW_REBUILD_BYTES : st.st_size;
+	if (partial && fseeko(in, st.st_size - remaining, SEEK_SET) != 0)
+		goto out;
+	while (remaining > 0) {
+		int capacity = remaining < (off_t)sizeof(row) ? (int)remaining + 1 : (int)sizeof(row);
+		char *identity;
+		int complete;
+		size_t len;
+
+		if (!fgets(row, capacity, in))
+			goto out;
+		len = strlen(row);
+		if (!len)
+			goto out;
+		remaining -= (off_t)len;
+		identity = strchr(row, ' ');
+		complete = row[len - 1] == '\n';
+		if (!partial && complete && identity &&
+		    strncmp(identity, prefix, strlen(prefix)) == 0) {
+			if (write(out, row, len) != (ssize_t)len)
+				goto out;
+			latest_seen = strcmp(row, latest) == 0;
+		}
+		partial = !complete;
+	}
+	if (!ferror(in) && latest_seen)
+		result = 0;
+out:
+	fclose(in);
+	return result;
+}
+
+static int shadow_rebuild(int dir, const struct stat *original, uid_t uid,
+			  gid_t gid, const char *latest)
+{
+	static time_t last_attempt;
+	static unsigned serial;
+	char temporary[80];
+	struct stat current;
+	time_t now = time(NULL);
+	int fd, result = -1;
+
+	if (now >= last_attempt && now - last_attempt < SHADOW_REBUILD_INTERVAL)
+		return -1;
+	last_attempt = now;
+	snprintf(temporary, sizeof(temporary), ".audit-rebuild-%ld-%u",
+		 (long)getpid(), ++serial);
+	fd = openat(dir, temporary, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+	if (fd < 0)
+		return -1;
+	if (shadow_copy_history(fd, uid, latest) == 0 &&
+	    fchown(fd, uid, gid) == 0 && fchmod(fd, 0600) == 0 &&
+	    fsync(fd) == 0 &&
+	    fstatat(dir, "audit.log", &current, AT_SYMLINK_NOFOLLOW) == 0 &&
+	    current.st_dev == original->st_dev && current.st_ino == original->st_ino &&
+	    current.st_mode == original->st_mode && current.st_nlink == 1 &&
+	    current.st_uid == uid &&
+	    renameat(dir, temporary, dir, "audit.log") == 0) {
+		result = 0;
+	} else {
+		unlinkat(dir, temporary, 0);
+	}
+	close(fd);
+	return result;
+}
+
+static void shadow_append(uid_t uid, const char *line, size_t len, int ledger_ok)
 {
 	struct passwd pw;
 	struct passwd *res = NULL;
@@ -334,38 +432,33 @@ static void shadow_append(uid_t uid, const char *line, size_t len)
 		goto out;
 	}
 
-	/*
-	 * 3) audit.log：O_NOFOLLOW|O_CREAT|O_APPEND；须该 uid 属主的 0600
-	 *    常规文件。新建件（size==0 且属主==守护 euid）先 fchown 到
-	 *    uid:gid 再重新 fstat 复核（R-G-4：否则 rm 掉影子后守护会留下
-	 *    一个 root 属主的 audit.log 并从此一直 skip——验收 G-3）。
-	 */
+	/* Existing entries are never opened with blocking FIFO/device semantics. */
 	sfd = openat(kfd, "audit.log",
-		     O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC,
-		     0600);
-	if (sfd < 0) {
-		shadow_skip_log(uid, "audit.log open failed (symlink?)");
-		goto out;
-	}
-	if (fstat(sfd, &st) != 0) {
-		shadow_skip_log(uid, "audit.log fstat failed");
-		goto out;
-	}
-	if (st.st_size == 0 && st.st_uid == geteuid()) {
-		if (fchown(sfd, uid, res->pw_gid) != 0 ||
-		    fstat(sfd, &st) != 0) {
-			shadow_skip_log(uid, "audit.log fchown failed");
+		     O_WRONLY | O_APPEND | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+	if (sfd < 0 && errno == ENOENT) {
+		sfd = openat(kfd, "audit.log",
+			     O_WRONLY | O_APPEND | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+		if (sfd >= 0 && fchown(sfd, uid, res->pw_gid) != 0) {
+			shadow_skip_log(uid, "new shadow ownership failed");
 			goto out;
 		}
 	}
-	if (!S_ISREG(st.st_mode) || st.st_uid != uid ||
-	    (st.st_mode & 07777) != 0600) {
-		shadow_skip_log(uid, "audit.log not regular/owner/mode 0600");
+	if (sfd < 0 || fstat(sfd, &st) != 0 || !S_ISREG(st.st_mode) ||
+	    st.st_uid != uid || st.st_nlink != 1) {
+		shadow_skip_log(uid, "audit.log type, ownership, or link count invalid");
 		goto out;
 	}
-	if (flock(sfd, LOCK_EX) != 0)
-		dlog("shadow flock %s/.aikernel/audit.log: %s"
-		     "（O_APPEND 仍尽量原子）", home, strerror(errno));
+	if ((st.st_mode & 07777) != 0600) {
+		if (ledger_ok && shadow_rebuild(kfd, &st, uid, res->pw_gid, line) == 0)
+			dlog("shadow rebuilt uid=%u from official ledger", (unsigned)uid);
+		else
+			shadow_skip_log(uid, "audit.log mode invalid; rebuild unavailable");
+		goto out;
+	}
+	if (flock(sfd, LOCK_EX | LOCK_NB) != 0) {
+		shadow_skip_log(uid, "audit.log busy");
+		goto out;
+	}
 	if (write(sfd, line, len) != (ssize_t)len)
 		dlog("shadow write %s/.aikernel/audit.log: %s", home,
 		     strerror(errno));
@@ -643,13 +736,14 @@ int main(int argc, char **argv)
 			char line[AIK_AUDIT_LINE_CAP];
 			int ln = aik_audit_line_build(line, sizeof(line), &f);
 
-			if (ln <= 0) {
+			if (ln <= 0 || (size_t)ln >= sizeof(line)) {
 				dlog("line build failed (uid=%u)",
 				     (unsigned)cr->uid);
 				continue;
 			}
-			ledger_append(line, (size_t)ln);
-			shadow_append(cr->uid, line, (size_t)ln);
+			int ledger_ok = ledger_append(line, (size_t)ln) == 0;
+
+			shadow_append(cr->uid, line, (size_t)ln, ledger_ok);
 		}
 	}
 

@@ -168,14 +168,19 @@ int main(void)
 	mkdirs(path);
 	snprintf(path, sizeof(path), "%s/sandbox/sb1/meta", root);
 	write_file(path, "{\"name\":\"sb1\"}\n");
-	snprintf(path, sizeof(path), "%s/leases", root);
-	mkdirs(path);
-	snprintf(path, sizeof(path), "%s/leases/L-test.json", root);
+	if (getuid() == 0) {
+		snprintf(path, sizeof(path), "%s/var/lib/aikernel/leases", root);
+		mkdirs(path);
+		snprintf(path, sizeof(path), "%s/var/lib/aikernel/leases/L-test.json", root);
+	} else {
+		snprintf(path, sizeof(path), "%s/var/lib/aikernel/leases.d/%u", root, (unsigned)getuid());
+		mkdirs(path);
+		snprintf(path, sizeof(path), "%s/var/lib/aikernel/leases.d/%u/L-test.json", root, (unsigned)getuid());
+	}
 	write_file(path, "{\"lease_id\":\"L-test\"}\n");
 	setenv("AIKERNEL_SANDBOX_BASE", (snprintf(path, sizeof(path),
 		"%s/sandbox", root), path), 1);
-	setenv("AIKERNEL_LEASE_DIR", (snprintf(path, sizeof(path),
-		"%s/leases", root), path), 1);
+	unsetenv("AIKERNEL_LEASE_DIR");
 	setenv("SME_URL", "http://127.0.0.1:1", 1);
 
 	/* 配置摘要（不得泄露 key） */

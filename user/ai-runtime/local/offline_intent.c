@@ -41,6 +41,7 @@
 #include "ai_config.h"
 #include "ai_runtime.h"
 #include "memory/sme_client.h"
+#include "policy/ai_lease.h"
 
 #define OI_MAX_TEXT   (32 * 1024)
 #define OI_MAX_JSON   (32 * 1024)
@@ -567,15 +568,20 @@ static int oi_sandbox(struct sbuf *txt, struct sbuf *js, long long *age)
 static int oi_lease(struct sbuf *txt, struct sbuf *js, long long *age)
 {
 	const char *env_id = getenv("AIKERNEL_LEASE");
-	const char *dir_env = getenv("AIKERNEL_LEASE_DIR");
+	const char *base = ai_lease_store_override("AIKERNEL_LEASE_DIR");
+	uid_t uid = getuid();
 	char dir[1024], root[1024];
 	DIR *d;
 	struct dirent *de;
 	int count = 0;
 	long long newest = -1;
 
-	snprintf(dir, sizeof(dir), "%s",
-		 (dir_env && dir_env[0]) ? dir_env : "/var/lib/aikernel/leases");
+	if (!base)
+		base = AI_LEASE_DIR_DEFAULT;
+	if (uid == 0)
+		snprintf(dir, sizeof(dir), "%s", base);
+	else
+		snprintf(dir, sizeof(dir), "%s.d/%u", base, (unsigned)uid);
 	oi_path(dir, root, sizeof(root));
 	d = opendir(root);
 	if (d) {

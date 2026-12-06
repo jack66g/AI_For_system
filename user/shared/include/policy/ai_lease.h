@@ -33,13 +33,12 @@
  *   - 普通用户（uid>0）：兄弟目录按 uid 分层，路径由代码按调用 uid 解析：
  *       /var/lib/aikernel/leases.d          0711 root:root（可穿越不可列）
  *       /var/lib/aikernel/leases.d/<uid>/   0750 root:<主组>，文件 0640
- *       root:<主组>——用户只读；【生产路径（无 env 覆盖）自签不可能；
- *       AIKERNEL_LEASE_DIR/AIKERNEL_CONFIRM_DIR 覆盖是 ca13742 既有
- *       测试口，覆盖下非 root 可自签——已登记待用户决策，本路不关】；
+ *       root:<主组>，普通用户只读。
  *       /run/aikernel/confirm.d/<uid>/{pending,approved,consumed,denied}/
  *       0700 <uid>:<gid>；pending/approved 0600 属主=<uid>，root 代批
  *       产物 0640 root:<主组>（可读不可改）。
- *   - AIKERNEL_LEASE_DIR / AIKERNEL_CONFIRM_DIR 可覆盖（测试/独立部署）；
+ *   - AIKERNEL_LEASE_DIR / AIKERNEL_CONFIRM_DIR 仅 root 部署进程可覆盖；
+ *     非特权测试夹具独立编译，出厂件始终使用普通用户的系统存储。
  *     覆盖时同样加 ".d/<uid>" 段（uid==0 仍走全局根）。
  *   - AIKERNEL_PASSWD（passwd 桩）只服务测试夹具（uid_to_name/
  *     gid_exclusive/user_lookup 三处读取），生产进程不设。
@@ -52,7 +51,9 @@
 #define _AI_LEASE_H
 
 #include <stddef.h>
+#include <stdlib.h>
 #include <sys/types.h>
+#include <unistd.h>
 
 #include "policy/ai_user_policy.h"
 
@@ -75,6 +76,19 @@ extern "C" {
 
 #define AI_LEASE_DIR_DEFAULT     "/var/lib/aikernel/leases"
 #define AI_LEASE_CONFIRM_DEFAULT "/run/aikernel/confirm"
+
+/* Test overrides are enabled only in the fixture targets in tests/. */
+static inline const char *ai_lease_store_override(const char *name)
+{
+	const char *value;
+
+#ifndef AI_LEASE_FIXTURE_OVERRIDES
+	if (getuid() != 0 || geteuid() != 0)
+		return NULL;
+#endif
+	value = getenv(name);
+	return value && value[0] ? value : NULL;
+}
 
 /* 短租约（-y/--yes）与确认请求的有效期（秒） */
 #define AI_LEASE_EPHEMERAL_TTL   3600

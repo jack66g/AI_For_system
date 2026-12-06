@@ -31,7 +31,7 @@ TESTS   := test_workspace test_utf8_body test_http_retry test_cloud_stream test_
 	   test_compact_loop test_ask_repair test_exec_contract test_paste_merge \
 	   test_memory_degraded_all test_exec_risk_matrix test_max_rounds \
 	   test_sandbox_programming test_compact_20turns test_lease test_lease_gate \
-	   test_confirm_store \
+	   test_confirm_store test_lease_store_policy \
 	   test_sysctl_tools \
 	   test_desktop_tools test_w77_route test_w77_offline \
 	   test_w77_offline_gate test_model_lifecycle \
@@ -44,6 +44,9 @@ TESTS   := test_workspace test_utf8_body test_http_retry test_cloud_stream test_
 # W65：Makefile 头依赖回归（shell 脚本，clean 不得删除）
 DEPS_TEST := test_make_deps.sh
 all: $(TESTS)
+
+# Local fixture binaries are never used as shipped executables.
+test_lease test_lease_gate test_confirm_store test_desktop_tools test_exec_contract test_clarify: CFLAGS += -DAI_LEASE_FIXTURE_OVERRIDES
 
 test_utf8_body: test_utf8_body.c $(RUNTIME)
 	$(CC) $(CFLAGS) -o $@ test_utf8_body.c $(RUNTIME)
@@ -182,6 +185,9 @@ LEASE_SRCS := ../../../user/ai-runtime/policy/ai_lease.c ../../../user/ai-runtim
 test_lease: test_lease.c $(LEASE_SRCS)
 	$(CC) $(CFLAGS) -I../../../user/ai-runtime -I../runtime -o $@ test_lease.c \
 		$(LEASE_SRCS) $(AUDIT_LINE_SRC) -lpthread
+
+test_lease_store_policy: test_lease_store_policy.c $(LEASE_SRCS) $(AUDIT_LINE_SRC)
+	$(CC) $(CFLAGS) -I../../../user/ai-runtime -o $@ $^ -lpthread
 
 # W74：executor 闸门集成 / -y 短租约 / 显式租约 / 非 TTY pending→approved
 test_lease_gate: test_lease_gate.c test_sandbox_stubs.c $(SB_EXEC_SRCS) \

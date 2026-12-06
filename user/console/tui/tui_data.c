@@ -20,6 +20,7 @@
 
 #include "occ_core/occ_lang.h"
 
+#include "policy/ai_lease.h"
 #include "store/store_json.h"
 
 #define TD_TOOLS_MAX (32u * 1024u * 1024u)
@@ -640,8 +641,8 @@ static int ls_cmp(const void *a, const void *b)
 /* 全局基根（env 或默认；不带 .d 段） */
 static void ls_base_root(char *buf, size_t cap)
 {
-	const char *env = getenv("AIKERNEL_LEASE_DIR");
-	const char *use = (env && env[0]) ? env : "/var/lib/aikernel/leases";
+	const char *env = ai_lease_store_override("AIKERNEL_LEASE_DIR");
+	const char *use = env ? env : AI_LEASE_DIR_DEFAULT;
 
 	snprintf(buf, cap, "%s", use);
 }

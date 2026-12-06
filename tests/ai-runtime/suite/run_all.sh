@@ -24,7 +24,7 @@ fi
 # B2：ai 入口已退役，旧 shell 也不在构建面（不再为 --agent-dir 造 ai 软链）。
 
 tests=(
-    test_clarify test_lease test_lease_gate
+    test_clarify test_lease test_lease_gate test_lease_store_policy
     test_w77_route test_w77_offline test_w77_offline_gate
     test_workspace test_workspace_backend test_desktop_tools test_sandbox_tools test_exec_contract test_exec_risk_matrix
     test_ask_autocompact test_compact_loop test_compact_20turns

@@ -649,9 +649,7 @@ int ai_lease_path_protected(const char *path)
 
 static int env_override_is_set(const char *name)
 {
-	const char *v = getenv(name);
-
-	return v && v[0];
+	return ai_lease_store_override(name) != NULL;
 }
 
 /*
@@ -971,16 +969,16 @@ static void store_dir_for_uid(const char *base, uid_t uid, char *buf, size_t n)
 
 static const char *lease_base_env(void)
 {
-	const char *v = getenv("AIKERNEL_LEASE_DIR");
+	const char *v = ai_lease_store_override("AIKERNEL_LEASE_DIR");
 
-	return (v && v[0]) ? v : AI_LEASE_DIR_DEFAULT;
+	return v ? v : AI_LEASE_DIR_DEFAULT;
 }
 
 static const char *confirm_base_env(void)
 {
-	const char *v = getenv("AIKERNEL_CONFIRM_DIR");
+	const char *v = ai_lease_store_override("AIKERNEL_CONFIRM_DIR");
 
-	return (v && v[0]) ? v : AI_LEASE_CONFIRM_DEFAULT;
+	return v ? v : AI_LEASE_CONFIRM_DEFAULT;
 }
 
 void ai_lease_store_dir(char *buf, size_t n)
@@ -4361,8 +4359,8 @@ int ai_lease_issue(const char *scope_csv, const char *ceiling,
 	int env = env_override_is_set("AIKERNEL_LEASE_DIR");
 
 	/* 防御纵深：正式存储只允许 root 签发（cmd_lease 已校验 root+TTY；
-	 * 测试目录覆盖时允许调用 uid，便于非 root 单测）。 */
-	if (getuid() != 0 && !env) {
+	 * 测试目标独立编译，可使用当前用户的夹具目录）。 */
+	if ((getuid() != 0 || geteuid() != 0) && !env) {
 		set_err(err, errlen, "只有 root 可以签发租约");
 		return -1;
 	}

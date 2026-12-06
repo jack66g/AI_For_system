@@ -1089,24 +1089,39 @@ static void test_daemon_shadow_safety(void)
 		free(v);
 	}
 
-	/* 态7：audit.log 权限不符（0644，属主本人）→ 跳过 */
+	/* 态7：属主正确但权限不符 → 从正式账本重建。 */
 	CHECK(daemon_start(&d, "s7", NULL) == 0);
 	fixture_home(&d, home, sizeof(home));
 	mkdir_parents(home);
 	snprintf(shadowdir, sizeof(shadowdir), "%s/.aikernel", home);
 	CHECK(mkdir(shadowdir, 0700) == 0);
 	snprintf(shadow, sizeof(shadow), "%s/audit.log", shadowdir);
+	write_text(d.ledger, getuid() == 0 ?
+		   "2026-12-06T00:00:00+0000 uid=1 user=fixture tool=other-user\n" :
+		   "2026-12-06T00:00:00+0000 uid=0 user=fixture tool=other-user\n");
+	CHECK(chmod(d.ledger, 0600) == 0);
+	n = aik_audit_payload_encode(pkt, sizeof(pkt), "s7-prior", "a", "OK", "-",
+				     "-", "none");
+	CHECK(send_pkt(d.sock, pkt, (size_t)n) == 0);
+	CHECK(wait_for_lines(shadow, 1, 3000) == 0);
 	write_text(shadow, "old\n");
 	CHECK(chmod(shadow, 0644) == 0);
 	n = aik_audit_payload_encode(pkt, sizeof(pkt), "s7", "a", "OK", "-",
 				     "-", "none");
 	CHECK(send_pkt(d.sock, pkt, (size_t)n) == 0);
 	CHECK(wait_for_lines(d.ledger, 1, 3000) == 0);
+	CHECK(wait_for_lines(shadow, 2, 3000) == 0);
 	CHECK(daemon_stop(&d) == 0);
 	{
+		struct stat st;
 		char *v = read_text(shadow);
+		char *official = read_text(d.ledger);
 
-		CHECK(v != NULL && strcmp(v, "old\n") == 0);	/* 未追加 */
+		CHECK(stat(shadow, &st) == 0 && (st.st_mode & 07777) == 0600);
+		CHECK(v && official && strchr(official, '\n') &&
+		      strcmp(v, strchr(official, '\n') + 1) == 0);
+		CHECK(v && strstr(v, "tool=s7-prior ") && strstr(v, "tool=s7 "));
+		free(official);
 		free(v);
 	}
 

@@ -1575,13 +1575,22 @@ static int tv_render(tui_view *v, uint64_t now)
 		}
 	}
 
-	/* T9c3 覆盖层：整屏覆盖在底图之上（全屏面板，裁定 1）；
-	 * 列表态隐藏光标、输入态定位到文本尾。 */
+	/* W2 stays modal, but leaves the upper conversation visible. */
 	if (tui_overlay_active(v->ov)) {
+		tui_screen panel = *s;
+		const int w2_rows = 10;
+		int top = 0;
 		int ovr = -1, ovc = -1;
 
-		tui_overlay_render(v->ov, s, &ovr, &ovc);
+		if (tui_overlay_id(v->ov) == TUI_VIEW_OV_W2 && s->rows > w2_rows) {
+			top = s->rows - w2_rows;
+			panel.rows = w2_rows;
+			panel.cells += (size_t)top * s->cols;
+			panel.dirty += top;
+		}
+		tui_overlay_render(v->ov, &panel, &ovr, &ovc);
 		if (ovr >= 0) {
+			ovr += top;
 			if (v->cursor_hidden) {
 				tui_term_show_cursor(&v->term);
 				v->cursor_hidden = 0;
