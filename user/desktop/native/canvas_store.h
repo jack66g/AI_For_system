@@ -10,6 +10,11 @@ enum { CANVAS_NAME = 97 };
 enum canvas_result { CANVAS_OK, CANVAS_IO, CANVAS_INVALID, CANVAS_MISSING, CANVAS_STALE, CANVAS_UNCHANGED };
 enum canvas_origin { CANVAS_TEMPLATE, CANVAS_COPY, CANVAS_APPLY, CANVAS_RESTORE, CANVAS_RESET };
 
+enum canvas_edge_item {
+	CANVAS_EDGE_TASK = 1, CANVAS_EDGE_RECENT = 2,
+	CANVAS_EDGE_DEFAULT = CANVAS_EDGE_TASK | CANVAS_EDGE_RECENT,
+};
+
 struct canvas_store;
 struct canvas_summary {
 	int64_t id, revision;
@@ -41,6 +46,8 @@ enum canvas_result canvas_reminder_open(struct canvas_store *, const struct canv
 
 struct canvas_store *canvas_open(const char *directory);
 void canvas_close(struct canvas_store *store);
+unsigned canvas_edge_items(struct canvas_store *);
+enum canvas_result canvas_edge_set(struct canvas_store *, enum canvas_edge_item, int visible);
 
 enum canvas_result canvas_list(struct canvas_store *, int64_t offset, struct canvas_summary *, size_t limit, size_t *count);
 enum canvas_result canvas_find(struct canvas_store *, int64_t id, struct canvas_summary *);

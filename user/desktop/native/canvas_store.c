@@ -40,6 +40,11 @@ static const char timer_schema[] =
 	" generation INTEGER NOT NULL CHECK(generation>0), deadline INTEGER NOT NULL CHECK(deadline>=0));"
 	"CREATE INDEX IF NOT EXISTS timer_due ON timer(deadline,canvas_id) WHERE deadline>0;";
 
+/* Additive schema, also usable by workspaces opened with an older shell. */
+static const char edge_schema[] =
+	"CREATE TABLE IF NOT EXISTS edge_settings(one INTEGER PRIMARY KEY CHECK(one=1),"
+	" items INTEGER NOT NULL CHECK(items BETWEEN 0 AND 3));";
+
 static int execute(struct canvas_store *s, const char *sql)
 {
 	return sqlite3_exec(s->db, sql, NULL, NULL, NULL);
@@ -241,10 +246,14 @@ static int initialize(struct canvas_store *s, int empty_file)
 		return -1;
 	app = number(s, "PRAGMA application_id");
 	version = number(s, "PRAGMA user_version");
-	if (app == CANVAS_APP_ID && version == 1)
-		return finish(s, execute(s, timer_schema) ? CANVAS_IO : CANVAS_OK) != CANVAS_OK;
+	if (app == CANVAS_APP_ID && version == 1) {
+		enum canvas_result result = execute(s, timer_schema) || execute(s, edge_schema) ? CANVAS_IO : CANVAS_OK;
+
+		return finish(s, result) != CANVAS_OK;
+	}
 	if (app || version || !empty_file || number(s, "SELECT count(*) FROM sqlite_schema") ||
-	    execute(s, schema) || execute(s, timer_schema) || put_layout(s, canvas_template_body(CANVAS_FACTORY), hash) ||
+	    execute(s, schema) || execute(s, timer_schema) || execute(s, edge_schema) ||
+	    put_layout(s, canvas_template_body(CANVAS_FACTORY), hash) ||
 	    create_canvas(s, hash, 0, 0, &id))
 		return finish(s, CANVAS_IO) != CANVAS_OK;
 	return finish(s, CANVAS_OK) != CANVAS_OK;
@@ -357,6 +366,42 @@ enum canvas_result canvas_current(struct canvas_store *s, int64_t *id)
 {
 	*id = number(s, "SELECT last_canvas FROM settings WHERE one=1");
 	return *id > 0 ? CANVAS_OK : CANVAS_IO;
+}
+
+unsigned canvas_edge_items(struct canvas_store *s)
+{
+	sqlite3_stmt *q = statement(s, "SELECT items FROM edge_settings WHERE one=1");
+	unsigned items = 0;
+
+	if (!q)
+		return items;
+	int rc = sqlite3_step(q);
+	if (rc == SQLITE_DONE) {
+		items = CANVAS_EDGE_DEFAULT;
+	} else if (rc == SQLITE_ROW && sqlite3_column_type(q, 0) == SQLITE_INTEGER) {
+		int64_t value = sqlite3_column_int64(q, 0);
+
+		if (value >= 0 && value <= CANVAS_EDGE_DEFAULT)
+			items = (unsigned)value;
+	}
+	sqlite3_finalize(q);
+	return items;
+}
+
+enum canvas_result canvas_edge_set(struct canvas_store *s, enum canvas_edge_item item, int visible)
+{
+	if (item != CANVAS_EDGE_TASK && item != CANVAS_EDGE_RECENT)
+		return CANVAS_INVALID;
+	unsigned mask = CANVAS_EDGE_DEFAULT & ~(unsigned)item;
+	unsigned value = visible ? (unsigned)item : 0;
+	sqlite3_stmt *q = statement(s, "INSERT INTO edge_settings(one,items) VALUES(1,?1 | ?2)"
+		" ON CONFLICT(one) DO UPDATE SET items=(edge_settings.items & ?1) | ?2");
+
+	if (!q)
+		return CANVAS_IO;
+	sqlite3_bind_int(q, 1, (int)mask);
+	sqlite3_bind_int(q, 2, (int)value);
+	return done(q) ? CANVAS_IO : CANVAS_OK;
 }
 
 enum canvas_result canvas_position(struct canvas_store *s, int64_t id, int64_t *offset)

@@ -37,7 +37,7 @@ enum { EDGE_ART_SIZE = 96 };
 extern const unsigned char edge_companion_png[], edge_companion_png_end[];
 
 enum edge_state { EDGE_PEEK, EDGE_BALL, EDGE_PANEL };
-enum edge_target { EDGE_OUTSIDE, EDGE_TOGGLE, EDGE_OPEN_AI, EDGE_BODY };
+enum edge_target { EDGE_OUTSIDE, EDGE_TOGGLE, EDGE_OPEN_AI, EDGE_BODY, EDGE_SETTINGS };
 
 struct stage {
 	struct surface surface;
@@ -96,7 +96,6 @@ static int task_unread(const struct workspace *w)
 enum {
 	EDGE_DIAMETER = 40, EDGE_Y = DESKTOP_HEIGHT / 2 - EDGE_DIAMETER / 2,
 	EDGE_PANEL_X = DESKTOP_WIDTH - 368, EDGE_PANEL_W = 306,
-	EDGE_PANEL_Y = EDGE_Y - 104, EDGE_PANEL_H = 248,
 	EDGE_BAR_X = 985, EDGE_BAR_W = 114,
 };
 
@@ -130,9 +129,15 @@ static enum edge_target edge_hit(const struct stage *v, int x, int y)
 	int left = edge_ball_x(v);
 	if (x >= left && x < left + EDGE_DIAMETER && y >= EDGE_Y && y < EDGE_Y + EDGE_DIAMETER)
 		return EDGE_TOGGLE;
+	int height = workspace_edge_height(&v->workspace);
+	int top = (DESKTOP_HEIGHT - height) / 2;
+
 	if (v->edge == EDGE_PANEL && x >= EDGE_PANEL_X && x < EDGE_PANEL_X + EDGE_PANEL_W &&
-	    y >= EDGE_PANEL_Y && y < EDGE_PANEL_Y + EDGE_PANEL_H)
-		return y >= EDGE_PANEL_Y + EDGE_PANEL_H - 44 ? EDGE_OPEN_AI : EDGE_BODY;
+	    y >= top && y < top + height) {
+		if (y < top + 46 && x >= EDGE_PANEL_X + EDGE_PANEL_W - 64)
+			return EDGE_SETTINGS;
+		return y >= top + height - 44 ? EDGE_OPEN_AI : EDGE_BODY;
+	}
 	return EDGE_OUTSIDE;
 }
 
@@ -222,14 +227,70 @@ static void edge_companion(struct stage *v, int x, int y, int diameter)
 	}
 }
 
-static void edge_draw(struct stage *v)
+static void edge_panel_draw(struct stage *v, int x, int y, int preview)
 {
 	struct surface *s = &v->surface;
-	struct workspace *w = &v->workspace;
+	const struct workspace *w = &v->workspace;
 	enum {
 		PAPER = 0x111e30, BORDER = 0x45617a, TITLE = 0xf1f6ff,
 		BODY = 0xc9d7eb, MUTED = 0x9badc6, ACCENT = 0x99e4ef,
 	};
+	int height = workspace_edge_height(w);
+	int content = y + 49;
+
+	edge_box(s, x - 3, y + 4, EDGE_PANEL_W + 6, height + 2, 20, 0x0a1522);
+	edge_box(s, x - 1, y - 1, EDGE_PANEL_W + 2, height + 2, 18, BORDER);
+	edge_box(s, x, y, EDGE_PANEL_W, height, 17, PAPER);
+	edge_companion(v, x + 15, y + 13, 27);
+	edge_label(s, x + 51, y + 15, EDGE_PANEL_W - (preview ? 69 : 112), 19, TITLE,
+		   w->edge_items && w->title[0] ? w->title : "AI 工作台");
+	if (!preview) {
+		edge_box(s, x + EDGE_PANEL_W - 62, y + 12, 47, 27, 6, 0x233854);
+		edge_label(s, x + EDGE_PANEL_W - 53, y + 17, 38, 13, ACCENT, "设置");
+	}
+	if (w->edge_items & CANVAS_EDGE_TASK) {
+		char task[208];
+		if (w->connected && w->tasks_ready && w->task_count) {
+			const struct task_row *row = &w->tasks[0];
+			for (size_t i = 0; i < w->task_count; ++i)
+				if (!strcmp(w->tasks[i].id, w->selection)) {
+					row = &w->tasks[i];
+					break;
+				}
+			snprintf(task, sizeof(task), "%s · %s", workspace_state_text(row->state), row->title);
+		} else {
+			snprintf(task, sizeof(task), "%s", !w->connected ? "连接已断开" :
+				 w->tasks_ready ? "当前会话没有任务" : "正在同步任务");
+		}
+		edge_box(s, x + 15, content, EDGE_PANEL_W - 30, 28, 7, 0x1b2b42);
+		edge_box(s, x + 25, content + 11, 6, 6, 3, w->connected && w->task_count ? ACCENT : MUTED);
+		edge_label(s, x + 39, content + 4, EDGE_PANEL_W - 61, 14, BODY, task);
+		content += WORKSPACE_EDGE_TASK_HEIGHT;
+	}
+	if (w->edge_items & CANVAS_EDGE_RECENT) {
+		edge_label(s, x + 16, content, EDGE_PANEL_W - 32, 13, MUTED,
+			   w->history_open ? "当前对话页" : "近期对话");
+		if (w->history_ready && !w->history_stale && w->connected) {
+			size_t start = (preview || !v->edge_scroll) && w->message_count > 3 ? w->message_count - 3 : 0;
+			for (size_t i = start; i < w->message_count && i - start < 3; ++i) {
+				int row = content + 25 + (int)(i - start) * 25;
+				const struct message_row *message = &w->messages[i];
+
+				edge_box(s, x + 17, row + 5, 3, 11, 1, message->assistant ? ACCENT : BORDER);
+				edge_label(s, x + 28, row, EDGE_PANEL_W - 43, 15, BODY, message->body);
+			}
+		} else {
+			edge_label(s, x + 16, content + 25, EDGE_PANEL_W - 32, 15, BODY, "对话暂不可用");
+		}
+	}
+	edge_box(s, x + 15, y + height - 43, EDGE_PANEL_W - 30, 30, 7, 0x233854);
+	edge_label(s, x + 26, y + height - 39, EDGE_PANEL_W - 102, 15, TITLE, "打开 AI 工作台");
+	edge_label(s, x + EDGE_PANEL_W - 48, y + height - 38, 38, 13, ACCENT, "F11");
+}
+
+static void edge_draw(struct stage *v)
+{
+	struct surface *s = &v->surface;
 
 	if (!edge_available(v))
 		return;
@@ -237,54 +298,12 @@ static void edge_draw(struct stage *v)
 		surface_bar_item(s, EDGE_BAR_X, EDGE_BAR_W, "收起 AI · F11", 0);
 		return;
 	}
-
 	int left = edge_ball_x(v);
 	edge_box(s, left - 2, EDGE_Y - 2, EDGE_DIAMETER + 4, EDGE_DIAMETER + 4,
 		 EDGE_DIAMETER / 2 + 2, 0x101c2b);
 	edge_companion(v, left, EDGE_Y, EDGE_DIAMETER);
-	if (v->edge != EDGE_PANEL)
-		return;
-
-	int x = EDGE_PANEL_X, y = EDGE_PANEL_Y;
-	char task[208];
-	edge_box(s, x - 3, y + 4, EDGE_PANEL_W + 6, EDGE_PANEL_H + 2, 20, 0x0a1522);
-	edge_box(s, x - 1, y - 1, EDGE_PANEL_W + 2, EDGE_PANEL_H + 2, 18, BORDER);
-	edge_box(s, x, y, EDGE_PANEL_W, EDGE_PANEL_H, 17, PAPER);
-	edge_companion(v, x + 15, y + 13, 27);
-	edge_label(s, x + 51, y + 15, EDGE_PANEL_W - 69, 19, TITLE,
-		   w->title[0] ? w->title : "AI 工作台");
-	if (w->connected && w->tasks_ready && w->task_count) {
-		const struct task_row *row = &w->tasks[0];
-		for (size_t i = 0; i < w->task_count; ++i)
-			if (!strcmp(w->tasks[i].id, w->selection)) {
-				row = &w->tasks[i];
-				break;
-			}
-		snprintf(task, sizeof(task), "%s · %s", workspace_state_text(row->state), row->title);
-	} else {
-		snprintf(task, sizeof(task), "%s", !w->connected ? "连接已断开" :
-			 w->tasks_ready ? "当前会话没有任务" : "正在同步任务");
-	}
-	edge_box(s, x + 15, y + 49, EDGE_PANEL_W - 30, 28, 7, 0x1b2b42);
-	edge_box(s, x + 25, y + 60, 6, 6, 3, w->connected && w->task_count ? ACCENT : MUTED);
-	edge_label(s, x + 39, y + 53, EDGE_PANEL_W - 61, 14, BODY, task);
-	edge_label(s, x + 16, y + 89, EDGE_PANEL_W - 32, 13, MUTED,
-		   w->history_open ? "当前对话页" : "近期对话");
-	if (w->history_ready && !w->history_stale && w->connected) {
-		size_t start = !v->edge_scroll && w->message_count > 3 ? w->message_count - 3 : 0;
-		for (size_t i = start; i < w->message_count && i - start < 3; ++i) {
-			int row = y + 114 + (int)(i - start) * 25;
-			const struct message_row *message = &w->messages[i];
-
-			edge_box(s, x + 17, row + 5, 3, 11, 1, message->assistant ? ACCENT : BORDER);
-			edge_label(s, x + 28, row, EDGE_PANEL_W - 43, 15, BODY, message->body);
-		}
-	} else {
-		edge_label(s, x + 16, y + 114, EDGE_PANEL_W - 32, 15, BODY, "对话暂不可用");
-	}
-	edge_box(s, x + 15, y + EDGE_PANEL_H - 43, EDGE_PANEL_W - 30, 30, 7, 0x233854);
-	edge_label(s, x + 26, y + EDGE_PANEL_H - 39, EDGE_PANEL_W - 102, 15, TITLE, "打开 AI 工作台");
-	edge_label(s, x + EDGE_PANEL_W - 48, y + EDGE_PANEL_H - 38, 38, 13, ACCENT, "F11");
+	if (v->edge == EDGE_PANEL)
+		edge_panel_draw(v, EDGE_PANEL_X, (DESKTOP_HEIGHT - workspace_edge_height(&v->workspace)) / 2, 0);
 }
 
 static int redraw(struct stage *v, const char *announcement)
@@ -319,8 +338,11 @@ static int redraw(struct stage *v, const char *announcement)
 	}
 	if (tab != NOTICE_CLOSED)
 		notice_draw(&v->notice, &v->workspace, &v->canvases, s);
-	else if (v->workspace.settings != SETTINGS_CLOSED)
+	else if (v->workspace.settings != SETTINGS_CLOSED) {
 		workspace_settings_draw(&v->workspace, s);
+		if (v->workspace.settings == SETTINGS_EDGE)
+			edge_panel_draw(v, WORKSPACE_EDGE_PREVIEW_X, WORKSPACE_EDGE_PREVIEW_Y, 1);
+	}
 	edge_draw(v);
 	if (v->seat) {
 		if (fb_seat_present(v->seat, s)) {
@@ -1453,7 +1475,7 @@ static int edge_pointer(struct stage *v, enum seat_event event,
 			v->edge_pressed = at;
 	}
 	if (!v->x11_grab.buttons && !v->edge_buttons && v->edge == EDGE_PANEL &&
-	    at == EDGE_BODY && report->wheel) {
+	    at == EDGE_BODY && report->wheel && (v->workspace.edge_items & CANVAS_EDGE_RECENT)) {
 		v->edge_scroll = report->wheel > 0;
 		return 2;
 	}
@@ -1464,6 +1486,10 @@ static int edge_pointer(struct stage *v, enum seat_event event,
 	v->edge_buttons &= ~report->up;
 	if (click && at == EDGE_OPEN_AI) {
 		edge_toggle_workspace(v);
+		return 2;
+	}
+	if (click && at == EDGE_SETTINGS) {
+		workspace_open_edge_settings(&v->workspace);
 		return 2;
 	}
 	if (click && at == EDGE_TOGGLE) {
@@ -1741,6 +1767,8 @@ int main(int argc, char **argv)
 			fputs("Canvas state is unavailable; the AI workspace remains usable.\n", stderr);
 		else {
 			view.workspace.canvases = 1;
+			view.workspace.edge_store = view.canvases.store;
+			view.workspace.edge_items = canvas_edge_items(view.canvases.store);
 			view.canvases.files_root = files_root;
 			view.canvases.x11_available = geteuid() != 0 && !access(view.x11_worker, X_OK) &&
 				!access(view.x11_server ? view.x11_server : "/usr/bin/Xvfb", X_OK);

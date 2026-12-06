@@ -84,6 +84,18 @@ def run(root):
                     frames[proof + ".png"] = frame
                 return frame
 
+            press(b"s")
+            prefs = press(b"3", proof=boot + "-edge-settings")
+            if boot == "first":
+                assert query("SELECT items FROM edge_settings") == []
+                tasks_off = press(b"t", "AI edge preferences saved.", "first-edge-task-hidden")
+                assert tasks_off != prefs and query("SELECT items FROM edge_settings") == [(2,)]
+                all_off = press(b"c", "AI edge preferences saved.", "first-edge-content-hidden")
+                assert all_off != tasks_off and query("SELECT items FROM edge_settings") == [(0,)]
+                press(b"c", "AI edge preferences saved.")
+            assert query("SELECT items FROM edge_settings") == [(2,)]
+            press(b"\x1b")
+
             tucked = press(b"\x1b[23~", "AI workspace tucked away.", boot + "-edge-peek")
             assert tucked != ai_root
             if boot == "reopen":

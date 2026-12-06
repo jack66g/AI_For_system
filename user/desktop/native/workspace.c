@@ -2,7 +2,7 @@
 #define _DEFAULT_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #include "workspace.h"
-#include "canvas_layout.h"
+#include "canvas_store.h"
 
 #include <inttypes.h>
 #include <limits.h>
@@ -601,10 +601,20 @@ static void model_editor(struct workspace *w, struct surface *s, int x, int widt
 	       m->phase == MODEL_APPLYING ? -1 : 0);
 }
 
+int workspace_edge_height(const struct workspace *w)
+{
+	enum { HEADER_AND_BUTTON = 98, RECENT_ROWS = 110 };
+
+	return HEADER_AND_BUTTON + ((w->edge_items & CANVAS_EDGE_TASK) ? WORKSPACE_EDGE_TASK_HEIGHT : 0) +
+	       ((w->edge_items & CANVAS_EDGE_RECENT) ? RECENT_ROWS : 0);
+}
+
 static int settings_bottom(const struct workspace *w)
 {
 	if (workspace_model_grabs(w))
 		return 705;
+	if (w->settings == SETTINGS_EDGE)
+		return WORKSPACE_EDGE_PREVIEW_Y + workspace_edge_height(w) + 26;
 	return w->settings == SETTINGS_STATUS ? 565 : 385;
 }
 
@@ -618,6 +628,20 @@ static void settings_status(const struct workspace *w, struct surface *s, int x,
 	paint_label(s, x, 525, width, 17, 1, w->connected ? TEAL : MUTED,
 		    w->chat.sending ? "对话回复中" :
 		    w->connected ? workspace_state_text(w->status) : "连接已断开");
+}
+
+static void settings_edge(struct workspace *w, struct surface *s, int x, int width)
+{
+	const int task = !!(w->edge_items & CANVAS_EDGE_TASK);
+	const int recent = !!(w->edge_items & CANVAS_EDGE_RECENT);
+
+	paint_label(s, x, 193, 300, 18, 1, INK, "任务状态");
+	button(w, s, x + width - 114, 181, 114, task ? "已显示 T" : "已隐藏 T", WORK_EDGE_TASK, task);
+	paint_label(s, x, 246, 300, 18, 1, INK, "近期对话");
+	button(w, s, x + width - 114, 234, 114, recent ? "已显示 C" : "已隐藏 C", WORK_EDGE_RECENT, recent);
+	paint_box(s, x, 284, width, 1, 0, LINE);
+	paint_label(s, x, 295, width, 15, 1, w->edge_save_error ? WARN : MUTED,
+		    w->edge_save_error ? "保存失败，请重试。" : "实时预览");
 }
 
 void workspace_settings_draw(struct workspace *w, struct surface *s)
@@ -639,12 +663,19 @@ void workspace_settings_draw(struct workspace *w, struct surface *s)
 	       editing ? -1 : w->settings == SETTINGS_MODEL);
 	button(w, s, x + 139, 125, 129, "系统状态", WORK_SETTINGS_STATUS,
 	       editing ? -1 : w->settings == SETTINGS_STATUS);
+	if (w->edge_store)
+		button(w, s, x + 278, 125, 129, "侧边助手 3", WORK_SETTINGS_EDGE,
+		       editing ? -1 : w->settings == SETTINGS_EDGE);
 	if (editing) {
 		model_editor(w, s, x, width);
 		return;
 	}
 	if (w->settings == SETTINGS_STATUS) {
 		settings_status(w, s, x, width);
+		return;
+	}
+	if (w->settings == SETTINGS_EDGE) {
+		settings_edge(w, s, x, width);
 		return;
 	}
 	unsigned flags = m->current.flags;
@@ -724,6 +755,12 @@ static enum dsk_control select_settings(struct workspace *w, enum settings_page 
 {
 	if (workspace_model_grabs(w) || w->settings == page)
 		return DSK_CONTROL_NONE;
+	if (page == SETTINGS_EDGE) {
+		if (!w->edge_store)
+			return DSK_CONTROL_NONE;
+		w->edge_items = canvas_edge_items(w->edge_store);
+		w->edge_save_error = 0;
+	}
 	w->settings = page;
 	if (page == SETTINGS_STATUS)
 		workspace_sample(w);
@@ -732,6 +769,24 @@ static enum dsk_control select_settings(struct workspace *w, enum settings_page 
 		return DSK_CONTROL_MODEL_STATUS;
 	}
 	return DSK_CONTROL_NONE;
+}
+
+void workspace_open_edge_settings(struct workspace *w)
+{
+	(void)select_settings(w, SETTINGS_EDGE);
+}
+
+static void toggle_edge_item(struct workspace *w, enum canvas_edge_item item)
+{
+	if (w->settings != SETTINGS_EDGE)
+		return;
+	int visible = !(w->edge_items & item);
+
+	w->edge_save_error = canvas_edge_set(w->edge_store, item, visible) != CANVAS_OK;
+	if (!w->edge_save_error) {
+		w->edge_items = canvas_edge_items(w->edge_store);
+		puts("AI edge preferences saved.");
+	}
 }
 
 enum dsk_control workspace_settings_toggle(struct workspace *w, int status)
@@ -794,6 +849,12 @@ static enum dsk_control apply(struct workspace *w, enum workspace_action action,
 	case WORK_SETTINGS_MODEL:
 	case WORK_SETTINGS_STATUS:
 		return select_settings(w, action == WORK_SETTINGS_MODEL ? SETTINGS_MODEL : SETTINGS_STATUS);
+	case WORK_SETTINGS_EDGE:
+		return select_settings(w, SETTINGS_EDGE);
+	case WORK_EDGE_TASK:
+	case WORK_EDGE_RECENT:
+		toggle_edge_item(w, action == WORK_EDGE_TASK ? CANVAS_EDGE_TASK : CANVAS_EDGE_RECENT);
+		break;
 	case WORK_SETTINGS_CLOSE:
 		return select_settings(w, SETTINGS_CLOSED);
 	case WORK_DESKTOP:
@@ -1042,7 +1103,13 @@ enum dsk_control workspace_settings_input(struct workspace *w, int key)
 	case 'z': return workspace_settings_toggle(w, 1);
 	case '1': return select_settings(w, SETTINGS_MODEL);
 	case '2': return select_settings(w, SETTINGS_STATUS);
-	case '\t': return select_settings(w, w->settings == SETTINGS_MODEL ? SETTINGS_STATUS : SETTINGS_MODEL);
+	case '3': return select_settings(w, SETTINGS_EDGE);
+	case 't': return apply(w, WORK_EDGE_TASK, 0);
+	case 'c': return apply(w, WORK_EDGE_RECENT, 0);
+	case '\t':
+		if (w->settings == SETTINGS_MODEL)
+			return select_settings(w, SETTINGS_STATUS);
+		return select_settings(w, w->settings == SETTINGS_STATUS && w->edge_store ? SETTINGS_EDGE : SETTINGS_MODEL);
 	case 'e': return apply(w, WORK_MODEL_EDIT, 0);
 	default: return DSK_CONTROL_NONE;
 	}

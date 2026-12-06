@@ -341,12 +341,21 @@ int main(int argc, char **argv)
 	puts("Corrupted historical body rejected without advancing the current revision.");
 	/* Emulate an existing v1 file written before this optional table existed. */
 	assert(sqlite3_open(path, &db) == SQLITE_OK);
-	assert(sqlite3_exec(db, "DROP TABLE timer", NULL, NULL, NULL) == SQLITE_OK);
+	assert(sqlite3_exec(db, "DROP TABLE timer; DROP TABLE edge_settings", NULL, NULL, NULL) == SQLITE_OK);
 	assert(sqlite3_close(db) == SQLITE_OK);
 	canvas_close(s);
 	s = canvas_open(argv[1]);
 	other = canvas_open(argv[1]);
 	assert(s && other);
+	assert(canvas_edge_items(s) == CANVAS_EDGE_DEFAULT);
+	assert(canvas_edge_set(s, CANVAS_EDGE_TASK, 0) == CANVAS_OK);
+	assert(canvas_edge_set(other, CANVAS_EDGE_RECENT, 0) == CANVAS_OK);
+	assert(canvas_edge_items(s) == 0);
+	assert(canvas_edge_set(s, CANVAS_EDGE_TASK, 1) == CANVAS_OK);
+	assert(canvas_edge_items(other) == CANVAS_EDGE_TASK);
+	assert(canvas_edge_set(other, CANVAS_EDGE_DEFAULT, 1) == CANVAS_INVALID);
+	assert(canvas_edge_items(other) == CANVAS_EDGE_TASK);
+	puts("Edge preferences: v1 defaults, independent updates and shared user store passed.");
 	timer_cases(s, other, path);
 	canvas_close(other);
 	canvas_close(s);
