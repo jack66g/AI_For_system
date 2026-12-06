@@ -22,10 +22,10 @@ HEADERS := ../../ai-runtime/observation/observer.h ../../ai-runtime/observation/
 .PHONY: all
 all: $(BINARY)
 
-$(BINARY): shell.c chat_process.c chat_process.h ime_process.c ime_process.h model_process.c model_process.h x11_process.c x11_process.h x11_wire.h ../../../user/shared/include/desktop/occ_setup.h ../../../user/shared/include/desktop/ime_protocol.h ../../../user/shared/include/desktop/component_lease.h ../../../user/shared/include/desktop/occ_chat.h workspace.c workspace.h notice_drawer.c notice_drawer.h surface.c surface.h fb_seat.c fb_seat.h $(CLIENT) $(HEADERS) $(CANVAS) $(CANVAS_HEADERS) $(ARTWORK) $(SQLITE)
+$(BINARY): shell.c chat_process.c chat_process.h ime_process.c ime_process.h model_process.c model_process.h voice_process.c voice_process.h x11_process.c x11_process.h x11_wire.h ../../../user/shared/include/desktop/occ_setup.h ../../../user/shared/include/desktop/ime_protocol.h ../../../user/shared/include/desktop/component_lease.h ../../../user/shared/include/desktop/occ_chat.h workspace.c workspace.h notice_drawer.c notice_drawer.h surface.c surface.h fb_seat.c fb_seat.h $(CLIENT) $(HEADERS) $(CANVAS) $(CANVAS_HEADERS) $(ARTWORK) $(SQLITE)
 	mkdir -p "$(BUILD_DIR)"
 	$(CC) $(CPPFLAGS) $(DISPLAY_CFLAGS) $(CFLAGS) -DAIK_DESKTOP_GRAPHICS \
-		$(LDFLAGS) shell.c chat_process.c ime_process.c model_process.c x11_process.c workspace.c notice_drawer.c surface.c fb_seat.c $(CANVAS) wallpaper_assets.S $(CLIENT) $(SQLITE) $(DISPLAY_LIBS) $(LDLIBS) -lpthread -ldl -lm -o "$@"
+		$(LDFLAGS) shell.c chat_process.c ime_process.c model_process.c voice_process.c x11_process.c workspace.c notice_drawer.c surface.c fb_seat.c $(CANVAS) wallpaper_assets.S $(CLIENT) $(SQLITE) $(DISPLAY_LIBS) $(LDLIBS) -lpthread -ldl -lm -o "$@"
 
 X11_CFLAGS ?=
 X11_LIBS ?= -lX11 -lXtst
@@ -57,8 +57,15 @@ $(SQLITE): ../../../third_party/sqlite3/sqlite3.c ../../../third_party/sqlite3/s
 FONT ?= /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc
 FONT_FACE ?= 2
 
+VOICE_TEST := $(BUILD_DIR)/test_voice_process
+
+$(VOICE_TEST): ../../../tests/desktop/native/test_voice_process.c voice_process.c voice_process.h ../../ai-runtime/observation/wire.h ../../../user/shared/include/desktop/occ_chat.h ../../ai-runtime/observation/wire.c ../../shared/storage/store_json.c
+	mkdir -p "$(BUILD_DIR)"
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) ../../../tests/desktop/native/test_voice_process.c voice_process.c 		../../ai-runtime/observation/wire.c ../../shared/storage/store_json.c $(LDLIBS) -lm -o "$@"
+
 .PHONY: test
-test: $(BINARY)
+test: $(BINARY) $(VOICE_TEST)
+	"$(abspath $(VOICE_TEST))"
 	$(MAKE) -C ../../ai-runtime/observation BUILD_DIR="$(abspath $(BUILD_DIR))" all \
 		"$(abspath $(BUILD_DIR))/test_occ_database"
 	python3 ../../../tests/desktop/native/test_preview.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \

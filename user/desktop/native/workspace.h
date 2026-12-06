@@ -139,7 +139,9 @@ void workspace_sample(struct workspace *w);
 void workspace_record(struct workspace *w, const char *sid, const char *title,
 		      const struct task_row *task);
 enum dsk_control workspace_click(struct workspace *w, int x, int y);
+int workspace_can_compose(const struct workspace *w);
 void workspace_commit(struct composer *chat, const char *text);
+int workspace_dictation(struct workspace *w, const char *text);
 int workspace_model_grabs(const struct workspace *w);
 enum dsk_control workspace_input(struct workspace *w, unsigned char value);
 enum dsk_control workspace_key(struct workspace *w, int command);

@@ -9,6 +9,7 @@
 #include "notice_drawer.h"
 #include "observer.h"
 #include "workspace.h"
+#include "voice_process.h"
 #include "x11_process.h"
 
 #include <errno.h>
@@ -37,7 +38,7 @@ enum { EDGE_ART_SIZE = 96 };
 extern const unsigned char edge_companion_png[], edge_companion_png_end[];
 
 enum edge_state { EDGE_PEEK, EDGE_BALL, EDGE_PANEL };
-enum edge_target { EDGE_OUTSIDE, EDGE_TOGGLE, EDGE_OPEN_AI, EDGE_OPEN_TASK, EDGE_BODY, EDGE_SETTINGS };
+enum edge_target { EDGE_OUTSIDE, EDGE_TOGGLE, EDGE_OPEN_AI, EDGE_OPEN_TASK, EDGE_BODY, EDGE_SETTINGS, EDGE_DICTATE };
 
 struct stage {
 	struct surface surface;
@@ -57,6 +58,11 @@ struct stage {
 	struct chat_process child;
 	struct ime_process ime;
 	struct model_process model;
+	struct voice_config voice_config;
+	struct voice_process voice;
+	size_t voice_source;
+	int voice_from_edge, voice_error;
+	char voice_sid[DSK_WORKSPACE_SID];
 	struct timespec ime_started;
 	struct termios terminal;
 	sigset_t original_mask;
@@ -98,6 +104,7 @@ enum {
 	EDGE_DIAMETER = 40, EDGE_Y = DESKTOP_HEIGHT / 2 - EDGE_DIAMETER / 2,
 	EDGE_PANEL_X = DESKTOP_WIDTH - 368, EDGE_PANEL_W = 306,
 	EDGE_BAR_X = 985, EDGE_BAR_W = 114, EDGE_CONTENT_Y = 49, EDGE_TASK_CARD_H = 46,
+	VOICE_BAR_X = 692, VOICE_BAR_W = 138, VOICE_PANEL_X = 157,
 };
 
 static int edge_available(const struct stage *v)
@@ -114,6 +121,32 @@ static int edge_available(const struct stage *v)
 	}
 }
 
+static int voice_available(const struct stage *v)
+{
+	return v->voice_config.recorder && v->seat && v->seat->active &&
+	       workspace_can_compose(&v->workspace);
+}
+
+static void voice_cancel(struct stage *v)
+{
+	if (v->voice.phase == VOICE_IDLE)
+		return;
+	v->observer->control_fds[v->voice_source] = -1;
+	voice_process_cancel(&v->voice);
+	puts("Voice dictation cancelled.");
+}
+
+static const char *voice_label(const struct stage *v)
+{
+	switch (v->voice.phase) {
+	case VOICE_RECORDING: return "正在录音";
+	case VOICE_STOPPING: return "正在停止录音";
+	case VOICE_RECORDED: return "松开转写";
+	case VOICE_TRANSCRIBING: return "本地转写中";
+	default: return v->voice_error ? "听写失败 · 重试" : "按住听写";
+	}
+}
+
 static int edge_ball_x(const struct stage *v)
 {
 	return DESKTOP_WIDTH - (v->edge == EDGE_PEEK ? EDGE_DIAMETER / 2 : EDGE_DIAMETER + 8);
@@ -123,10 +156,13 @@ static enum edge_target edge_hit(const struct stage *v, int x, int y)
 {
 	if (!edge_available(v))
 		return EDGE_OUTSIDE;
-	if (v->canvases.mode == CANVAS_HIDDEN)
-		return x >= EDGE_BAR_X && x < EDGE_BAR_X + EDGE_BAR_W &&
-		       y >= DESKTOP_BAR_Y && y < DESKTOP_BAR_Y + DESKTOP_BAR_ITEM_HEIGHT ?
-		       EDGE_OPEN_AI : EDGE_OUTSIDE;
+	if (v->canvases.mode == CANVAS_HIDDEN) {
+		if (y < DESKTOP_BAR_Y || y >= DESKTOP_BAR_Y + DESKTOP_BAR_ITEM_HEIGHT)
+			return EDGE_OUTSIDE;
+		if (voice_available(v) && x >= VOICE_BAR_X && x < VOICE_BAR_X + VOICE_BAR_W)
+			return EDGE_DICTATE;
+		return x >= EDGE_BAR_X && x < EDGE_BAR_X + EDGE_BAR_W ? EDGE_OPEN_AI : EDGE_OUTSIDE;
+	}
 	int left = edge_ball_x(v);
 	if (x >= left && x < left + EDGE_DIAMETER && y >= EDGE_Y && y < EDGE_Y + EDGE_DIAMETER)
 		return EDGE_TOGGLE;
@@ -141,7 +177,12 @@ static enum edge_target edge_hit(const struct stage *v, int x, int y)
 		    x >= EDGE_PANEL_X + 15 && x < EDGE_PANEL_X + EDGE_PANEL_W - 15 &&
 		    y >= top + EDGE_CONTENT_Y && y < top + EDGE_CONTENT_Y + EDGE_TASK_CARD_H)
 			return EDGE_OPEN_TASK;
-		return y >= top + height - 44 ? EDGE_OPEN_AI : EDGE_BODY;
+		if (y >= top + height - 44) {
+			if (voice_available(v) && x >= EDGE_PANEL_X + VOICE_PANEL_X && x < EDGE_PANEL_X + EDGE_PANEL_W - 15)
+				return EDGE_DICTATE;
+			return EDGE_OPEN_AI;
+		}
+		return EDGE_BODY;
 	}
 	return EDGE_OUTSIDE;
 }
@@ -150,6 +191,7 @@ static void edge_toggle_workspace(struct stage *v)
 {
 	struct canvas_ui *ui = &v->canvases;
 
+	voice_cancel(v);
 	if (ui->mode == CANVAS_HIDDEN) {
 		if (!canvas_ui_resume(ui))
 			return;
@@ -299,10 +341,21 @@ static void edge_panel_draw(struct stage *v, int x, int y, int preview)
 			edge_label(s, x + 16, content + 25, EDGE_PANEL_W - 32, 15, BODY, "对话暂不可用");
 		}
 	}
-	edge_box(s, x + 15, y + height - 43, EDGE_PANEL_W - 30, 30, 7, 0x233854);
-	edge_label(s, x + 26, y + height - 39, EDGE_PANEL_W - 102, 15, TITLE, "打开 AI 工作台");
+	int mic = !preview && voice_available(v);
+	int open_width = mic ? VOICE_PANEL_X - 22 : EDGE_PANEL_W - 30;
+	int footer = y + height - 43;
+
+	edge_box(s, x + 15, footer, open_width, 30, 7, 0x233854);
+	edge_label(s, x + 26, footer + 4, open_width - 45, 15, TITLE, mic ? "AI 工作台" : "打开 AI 工作台");
 	snprintf(key, sizeof(key), "F%u", w->edge_key);
-	edge_label(s, x + EDGE_PANEL_W - 48, y + height - 38, 38, 13, ACCENT, key);
+	edge_label(s, x + open_width - 18, footer + 5, 38, 13, ACCENT, key);
+	if (mic) {
+		uint32_t color = v->voice.phase == VOICE_RECORDING ? 0x8f3e4c : 0x264258;
+
+		edge_box(s, x + VOICE_PANEL_X, footer, EDGE_PANEL_W - VOICE_PANEL_X - 15, 30, 7, color);
+		edge_label(s, x + VOICE_PANEL_X + 11, footer + 4, EDGE_PANEL_W - VOICE_PANEL_X - 25,
+			   15, TITLE, voice_label(v));
+	}
 }
 
 static void edge_draw(struct stage *v)
@@ -314,8 +367,10 @@ static void edge_draw(struct stage *v)
 	if (v->canvases.mode == CANVAS_HIDDEN) {
 		char button[48];
 
-		snprintf(button, sizeof(button), "收起 AI · F%u", v->workspace.edge_key);
+		snprintf(button, sizeof(button), "收起 F%u", v->workspace.edge_key);
 		surface_bar_item(s, EDGE_BAR_X, EDGE_BAR_W, button, 0);
+		if (voice_available(v))
+			surface_bar_item(s, VOICE_BAR_X, VOICE_BAR_W, voice_label(v), v->voice.phase != VOICE_IDLE);
 		return;
 	}
 	int left = edge_ball_x(v);
@@ -504,6 +559,7 @@ static int update(void *context, enum dsk_view_update kind, const aik_json *data
 
 	switch (kind) {
 	case DSK_VIEW_SESSION: {
+		voice_cancel(view);
 		const char *sid = field(data, "sid");
 		const char *title = field(data, "title");
 
@@ -618,6 +674,7 @@ static int update(void *context, enum dsk_view_update kind, const aik_json *data
 		snprintf(v->status, sizeof(v->status), "%s", field(data, "status"));
 		break;
 	case DSK_VIEW_DISCONNECTED:
+		voice_cancel(view);
 		model_cancel(view);
 		if (!v->connected)
 			return 0;
@@ -662,6 +719,48 @@ static void cancel_composition(struct stage *v)
 {
 	if (v->workspace.chat.composition.composing)
 		ime_key(v, AIK_IME_RESET);
+}
+
+static void voice_start(struct stage *v)
+{
+	if (!voice_available(v) || v->voice.phase != VOICE_IDLE)
+		return;
+	v->voice_error = !database_matches(v->database, v->source) ||
+		voice_process_start(&v->voice, &v->voice_config) != 0;
+	if (!v->voice_error) {
+		v->voice_from_edge = v->canvases.mode != CANVAS_HIDDEN;
+		strcpy(v->voice_sid, v->workspace.sid);
+		v->observer->control_fds[v->voice_source] = v->voice.ready_fd;
+		puts("Voice capture started.");
+	}
+}
+
+static enum dsk_control voice_update(struct stage *v)
+{
+	if (v->voice.pid <= 0)
+		return DSK_CONTROL_NONE;
+	enum voice_result result = voice_process_update(&v->voice, &v->voice_config);
+
+	v->observer->control_fds[v->voice_source] = v->voice.ready_fd;
+	if (result == VOICE_DRAFT) {
+		struct workspace *w = &v->workspace;
+
+		cancel_composition(v);
+		if (voice_available(v) && !strcmp(v->voice_sid, w->sid) && database_matches(v->database, v->source) &&
+		    workspace_dictation(w, v->voice.text)) {
+			if (v->canvases.mode != CANVAS_HIDDEN)
+				edge_toggle_workspace(v);
+			strcpy(w->chat.notice, "听写已加入草稿，可修改后发送。");
+			puts("Voice transcript added to draft.");
+		} else {
+			v->voice_error = 1;
+		}
+		voice_process_cancel(&v->voice);
+	} else if (result == VOICE_FAILED) {
+		v->voice_error = 1;
+		puts("Voice dictation failed.");
+	}
+	return redraw(v, NULL) ? DSK_CONTROL_ERROR : DSK_CONTROL_NONE;
 }
 
 static void model_disconnect(struct stage *v)
@@ -927,6 +1026,11 @@ static enum dsk_control repaint(struct stage *v, enum dsk_control command)
 	default:
 		break;
 	}
+	if (v->voice.phase != VOICE_IDLE &&
+	    (command == DSK_CONTROL_SWITCH || command == DSK_CONTROL_SEND || !edge_available(v) ||
+	     v->voice_from_edge != (v->canvases.mode != CANVAS_HIDDEN) ||
+	     (v->voice_from_edge && v->edge != EDGE_PANEL)))
+		voice_cancel(v);
 	if (!chat->editing || !chat->pinyin)
 		cancel_composition(v);
 	if (chat->ime_pick) {
@@ -1140,6 +1244,11 @@ static enum dsk_control input_key(struct stage *v, unsigned char key, int *stop)
 {
 	struct composer *chat = &v->workspace.chat;
 
+	if (key == 27 && v->voice.phase != VOICE_IDLE) {
+		voice_cancel(v);
+		*stop = 1;
+		return DSK_CONTROL_NONE;
+	}
 	if (v->notice.tab != NOTICE_CLOSED)
 		return notice_key(v, key);
 	if (v->workspace.settings != SETTINGS_CLOSED)
@@ -1433,6 +1542,10 @@ static enum dsk_control sample_timer(struct stage *v)
 	if (bytes != sizeof(expired))
 		return DSK_CONTROL_ERROR;
 	workspace_sample(&v->workspace);
+	if (v->voice.deadline && dsk_wire_monotonic_ms() >= v->voice.deadline) {
+		voice_cancel(v);
+		v->voice_error = 1;
+	}
 	for (size_t i = 0; i < CANVAS_X11_LIMIT; ++i)
 		if (v->x11[i].release_pending)
 			x11_process_release(&v->x11[i]);
@@ -1552,6 +1665,10 @@ static int edge_pointer(struct stage *v, enum seat_event event,
 
 	if (report->reset) {
 		v->edge_buttons = 0;
+		if (v->voice.phase != VOICE_IDLE) {
+			voice_cancel(v);
+			return 2;
+		}
 		return 0;
 	}
 	if (!v->x11_grab.buttons && at != EDGE_OUTSIDE) {
@@ -1563,6 +1680,14 @@ static int edge_pointer(struct stage *v, enum seat_event event,
 
 				strcpy(v->edge_task_press.id, task.task->id);
 				strcpy(v->edge_task_press.sid, task.sid);
+			}
+			if (at == EDGE_DICTATE) {
+				if (v->voice.phase != VOICE_IDLE)
+					voice_cancel(v);
+				else
+					voice_start(v);
+				if (!(report->up & SEAT_LEFT))
+					return 2;
 			}
 		}
 	}
@@ -1576,6 +1701,18 @@ static int edge_pointer(struct stage *v, enum seat_event event,
 	int click = event == SEAT_CLICK && (v->edge_buttons & SEAT_LEFT) && at == v->edge_pressed;
 
 	v->edge_buttons &= ~report->up;
+	if (v->edge_pressed == EDGE_DICTATE && (report->up & SEAT_LEFT)) {
+		if (v->voice.phase == VOICE_RECORDING || v->voice.phase == VOICE_RECORDED) {
+			if (at == EDGE_DICTATE) {
+				v->voice_error = voice_process_release(&v->voice, &v->voice_config) != 0;
+				v->observer->control_fds[v->voice_source] = v->voice.ready_fd;
+				puts("Voice capture released.");
+			} else {
+				voice_cancel(v);
+			}
+		}
+		return 2;
+	}
 	if (click && at == EDGE_OPEN_AI) {
 		edge_toggle_workspace(v);
 		return 2;
@@ -1703,6 +1840,8 @@ static enum dsk_control control(void *context, size_t source)
 		return ime_update(v);
 	if (v->workspace.model.enabled && source == v->model_source)
 		return model_update(v);
+	if (v->voice_config.recorder && source == v->voice_source)
+		return voice_update(v);
 
 	if (v->canvases.x11_available && source >= v->x11_source && source - v->x11_source < CANVAS_X11_LIMIT) {
 		size_t slot = source - v->x11_source;
@@ -1730,6 +1869,8 @@ static enum dsk_control control(void *context, size_t source)
 		enum seat_event event = fb_seat_signal(v->seat);
 
 		if (was_active && !v->seat->active) {
+			voice_cancel(v);
+			v->edge_buttons = 0;
 			cancel_x11_grab(v);
 			canvas_ui_drag_clear(&v->canvases);
 			cancel_composition(v);
@@ -1758,6 +1899,7 @@ int main(int argc, char **argv)
 		.timer_fd = -1, .key_fd = -1, .input_signal = -1, .bridge_pid = -1,
 		.child = { .fd = -1, .pid = -1 }, .ime = { .fd = -1, .pid = -1 },
 		.model = { .fd = -1, .pid = -1 },
+		.voice = { .ready_fd = -1, .audio_fd = -1, .text_fd = -1, .pid = -1 },
 		.x11_worker = "/usr/local/libexec/aikernel/desktop-x11/aik-x11-compat",
 	};
 	for (size_t slot = 0; slot < CANVAS_X11_LIMIT; ++slot)
@@ -1824,9 +1966,16 @@ int main(int argc, char **argv)
 			first += 2;
 		}
 	}
+	if (argc > first && !strcmp(argv[first], "--voice")) {
+		if (!hardware || !canvas_directory || !view.workspace.chat.enabled || argc <= first + 4 ||
+		    argv[first + 1][0] != '/' || argv[first + 2][0] != '/' || argv[first + 3][0] != '/')
+			return 2;
+		view.voice_config = (struct voice_config){ argv[first + 1], argv[first + 2], argv[first + 3] };
+		first += 4;
+	}
 	if (argc <= first || (hardware && !strcmp(argv[first], "--follow"))) {
 		fprintf(stderr, "Usage: %s frame.png font face-index [--canvas STATE [--files-root DIRECTORY]] [--x11-host WORKER XVFB] [--chat OCC DB [--model-setup] [--ime AIK-IME] [--bridge WATCH]] [--follow] [socket] session-id\n"
-				"       %s --fb /dev/fbN /dev/ttyN /dev/input/eventN font face-index [--canvas STATE [--files-root DIRECTORY]] [--x11-host WORKER XVFB] [--chat OCC DB [--model-setup] [--ime AIK-IME] [--bridge WATCH]] [socket] session-id\n",
+				"       %s --fb /dev/fbN /dev/ttyN /dev/input/eventN font face-index [--canvas STATE [--files-root DIRECTORY]] [--x11-host WORKER XVFB] [--chat OCC DB [--model-setup] [--ime AIK-IME] [--bridge WATCH]] [--voice ARECORD WHISPER MODEL] [socket] session-id\n",
 			argv[0], argv[0]);
 		return 2;
 	}
@@ -1900,10 +2049,15 @@ int main(int argc, char **argv)
 		view.model_source = observer.control_count++;
 		observer.control_fds[view.model_source] = -1;
 	}
+	if (view.voice_config.recorder) {
+		view.voice_source = observer.control_count++;
+		observer.control_fds[view.voice_source] = -1;
+	}
 	if (view.canvases.store)
 		edge_art_read(&view);
 	rc = dsk_preview_run(argc, argv, first, &observer);
 restore:
+	voice_process_cancel(&view.voice);
 	if (view.terminal_saved && tcsetattr(STDIN_FILENO, TCSANOW, &view.terminal))
 		rc = 1;
 	if (view.timer_fd >= 0)

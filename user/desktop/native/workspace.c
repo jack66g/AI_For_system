@@ -448,7 +448,7 @@ static void task_queue(struct workspace *w, struct surface *s)
 	conversation_preview(w, s, action_y + 80, width);
 }
 
-static int can_edit(const struct workspace *w)
+int workspace_can_compose(const struct workspace *w)
 {
 	return w->chat.enabled && w->chat.source && w->connected && w->history_ready &&
 	       !w->chat.sending && !w->history_unavailable;
@@ -489,7 +489,7 @@ static void candidates(struct workspace *w, struct surface *s)
 static void composer(struct workspace *w, struct surface *s)
 {
 	struct composer *chat = &w->chat;
-	int enabled = can_edit(w), width = FRAME_WIDTH - 2 * (LEFT + INSET);
+	int enabled = workspace_can_compose(w), width = FRAME_WIDTH - 2 * (LEFT + INSET);
 	const char *placeholder = chat->composition.composing ? "选字后，按 Enter 发送" :
 		enabled ? (chat->canvas_design ? "描述你想要的画布，Enter 发送" : "输入消息，Enter 发送") :
 		"等待同一会话库的连接";
@@ -908,7 +908,7 @@ static enum dsk_control apply(struct workspace *w, enum workspace_action action,
 		w->chat.editing = 0;
 	switch (action) {
 	case WORK_EDIT:
-		if (can_edit(w)) {
+		if (workspace_can_compose(w)) {
 			w->panel = WORKSPACE_MAIN;
 			w->history_open = 1;
 			w->chat.editing = 1;
@@ -916,7 +916,7 @@ static enum dsk_control apply(struct workspace *w, enum workspace_action action,
 		}
 		break;
 	case WORK_IME:
-		if (w->chat.ime == IME_READY && can_edit(w)) {
+		if (w->chat.ime == IME_READY && workspace_can_compose(w)) {
 			w->chat.pinyin = !w->chat.pinyin;
 			return apply(w, WORK_EDIT, 0);
 		}
@@ -927,7 +927,7 @@ static enum dsk_control apply(struct workspace *w, enum workspace_action action,
 			w->chat.ime_pick = (int)index + AIK_IME_PICK_FIRST;
 		break;
 	case WORK_CANVAS_DESIGN:
-		if (w->canvases && can_edit(w)) {
+		if (w->canvases && workspace_can_compose(w)) {
 			w->chat.canvas_design = !w->chat.canvas_design;
 			return apply(w, WORK_EDIT, 0);
 		}
@@ -937,7 +937,7 @@ static enum dsk_control apply(struct workspace *w, enum workspace_action action,
 			return DSK_CONTROL_CANVAS_REVIEW;
 		break;
 	case WORK_SEND:
-		if (can_edit(w) && !w->chat.composition.composing &&
+		if (workspace_can_compose(w) && !w->chat.composition.composing &&
 		    !w->chat.full && w->chat.length &&
 		    strspn(w->chat.draft, " ") != w->chat.length)
 			return DSK_CONTROL_SEND;
@@ -1149,6 +1149,27 @@ void workspace_commit(struct composer *chat, const char *text)
 	chat->length += size;
 	chat->notice[0] = 0;
 	chat->pending = 0;
+}
+
+int workspace_dictation(struct workspace *w, const char *text)
+{
+	struct composer *chat = &w->chat;
+	size_t before = chat->length, size = strlen(text);
+	int space = before && chat->draft[before - 1] != ' ';
+	char input[AIK_CHAT_PROMPT_BYTES + 1];
+
+	if (!workspace_can_compose(w) || !size || size + space > AIK_CHAT_PROMPT_BYTES - before)
+		return 0;
+	if (space)
+		input[0] = ' ';
+	memcpy(input + space, text, size + 1);
+	workspace_commit(chat, input);
+	if (chat->length == before)
+		return 0;
+	w->panel = WORKSPACE_MAIN;
+	w->history_open = 1;
+	chat->editing = 1;
+	return 1;
 }
 
 int workspace_model_grabs(const struct workspace *w)
