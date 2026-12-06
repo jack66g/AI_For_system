@@ -17,11 +17,22 @@ from test_preview import read_frame, read_until, stop
 DRAFT = {"columns": 12, "items": [
     {"id": "files", "type": "app", "rect": [9, 4, 2, 2], "label": "文件管理器", "value": {"app": "files"}},
 ]}
+WHOLE_CANVAS = {
+    "wallpaper": "basalt", "dock": "top", "notice": "left", "theme": "light", "pointer": "amber",
+    "items": [*DRAFT["items"],
+              {"id": "clock", "type": "card", "rect": [0, 0, 3, 2], "label": "时间", "value": {"bind": "clock"}}],
+    "windows": [{"app": "files", "anchor": "left"}],
+}
+STYLE = {"theme": "light", "pointer": "amber"}
 FENCE = "```aik-canvas\n"
 
 
 def fenced(layout):
     return FENCE + json.dumps(layout, ensure_ascii=False, separators=(",", ":")) + "\n```"
+
+
+def change(revision, changes):
+    return fenced({"canvas": 2, "base": revision, "changes": changes})
 
 
 def run(root):
@@ -32,7 +43,9 @@ def run(root):
     database = root / "sessions.db"
     config = root / "model.toml"
     model = Model((fenced(DRAFT), fenced({"columns": 12, "items": [], "settings": []}),
-                   FENCE + "a" * 525 + "\n```", fenced(DRAFT), fenced({**DRAFT, "wallpaper": "plain"}), fenced({"operation": "timer.add"})))
+                   FENCE + "a" * 525 + "\n```", fenced(DRAFT), fenced({**DRAFT, "wallpaper": "plain"}),
+                   fenced({"operation": "timer.add"}), change(8, WHOLE_CANVAS), change(9, STYLE),
+                   change(10, STYLE)))
     config.write_text(
         '[models.cloud]\nprovider_type="openai_compatible"\nmodel_name="fixture-chat"\n'
         f'base_url="http://127.0.0.1:{model.server.server_port}/v1"\napi_key="fixture-not-a-key"\n',
@@ -233,13 +246,102 @@ def run(root):
             tile = current["items"].pop()
             assert tile["type"] == "timer" and tile["value"] == {"bind": "timer"}
             assert current == {**DRAFT, "wallpaper": "plain"}
+
+            key(b"a")
+            key(b"b")
+            natural = "把这张换成赤岩壁纸，底栏放上面、通知移左，用浅色和琥珀指针，左放文件窗口，提醒换成时间。"
+            key(natural.encode())
+            key(b"\r", "Chat turn saved.", "Recent messages (4)")
+            request = model.calls[6]["messages"][-1]["content"]
+            assert natural in request and "id=2, base revision=8" in request
+            key(b"g", "Canvas draft target requested.", proof="10-bound-target")
+            key(b"1", "Canvas draft target does not match.")
+            whole = key(b"2", "Canvas draft review opened.", proof="11-whole-proposal")
+            assert heads() == [(1,), (8,)]
+            assert key(b"v", proof="12-saved-before") != whole
+            key(b"\r")
+            assert heads() == [(1,), (8,)]
+            key(b"v")
+            partial = key(b"3", "Canvas change selection updated.", proof="13-skip-style")
+            assert whole != partial and heads() == [(1,), (8,)]
+            key(b"\r", "Canvas draft applied.", proof="14-partial-applied")
+            assert heads() == [(1,), (9,)]
+            key(b"f", "File manager opened.", proof="15-file-anchor")
+            key(b"\x1b")
+            layout_query = (
+                "SELECT l.body FROM layout l JOIN revision r ON r.hash=l.hash "
+                "WHERE r.canvas_id=2 AND r.number="
+            )
+            partial_body = json.loads(query(layout_query + "9")[0][0])
+            assert partial_body == {"columns": 12, **{k: v for k, v in WHOLE_CANVAS.items() if k not in STYLE}}
+
+            key(b"a")
+            key(b"b")
+            key("换成浅色和琥珀指针。".encode())
+            key(b"\r", "Chat turn saved.", "Recent messages (4)")
+            key(b"g", "Canvas draft target requested.")
+            key(b"2", "Canvas draft review opened.")
+            with seat("update-wallpaper", 4) as other:
+                other(b"d", "Desktop switcher opened.")
+                other(b"2", "Canvas opened.")
+                other(b"w", "Canvas appearance opened.")
+                other(b"1")
+                other(b"\r", "Canvas wallpaper applied.")
+                other(b"a")
+            assert heads() == [(1,), (10,)]
+            key(b"\r", "Canvas draft base changed.", proof="16-conflict")
+            key(b"\x1b")
+            key(b"2", "Canvas draft base changed.")
+            assert heads() == [(1,), (10,)]
+            # Manual wallpaper changes preserve the other sections.
+            revised = json.loads(query(layout_query + "10")[0][0])
+            assert {k: v for k, v in revised.items() if k != "wallpaper"} == {
+                k: v for k, v in partial_body.items() if k != "wallpaper"
+            }
+            assert revised.get("wallpaper", "fjord") == "fjord"
+
+            key(b"a")
+            key(b"b")
+            key("按当前画布版本换成浅色和琥珀指针。".encode())
+            key(b"\r", "Chat turn saved.", "Recent messages (4)")
+            assert "id=2, base revision=10" in model.calls[8]["messages"][-1]["content"]
+            key(b"g", "Canvas draft target requested.")
+            key(b"2", "Canvas draft review opened.")
+            key(b"\r", "Canvas draft applied.", proof="17-style-applied")
+            assert heads() == [(1,), (11,)]
+            assert json.loads(query(layout_query + "11")[0][0]) == {**revised, **STYLE}
+            key(b"a")
+
+        with seat("reopen-bound", 4) as key:
+            key(b"d", "Desktop switcher opened.")
+            key(b"2", "Canvas opened.", proof="18-restarted")
+            key(b"h")
+            key(b"4", "Canvas revision preview.", proof="19-undo-preview")
+            key(b"\r", "Canvas version committed.", proof="20-undone")
+            assert heads() == [(1,), (12,)]
+            assert query("SELECT hash FROM revision WHERE canvas_id=2 AND number IN (8,12) GROUP BY hash HAVING count(*)=2")
+            assert query("PRAGMA integrity_check") == [("ok",)]
+            assert not query("PRAGMA foreign_key_check")
+            key(b"w", "Canvas appearance opened.", proof="21-manual-before")
+            key(b"4")
+            key(b"5")
+            key(b"6")
+            key(b"6")
+            key(b"7", proof="22-manual-hidden-preview")
+            assert heads() == [(1,), (12,)]
+            key(b"\r", "Canvas appearance applied.", proof="23-manual-saved")
+            assert heads() == [(1,), (13,)]
+            manual = json.loads(query(layout_query + "13")[0][0])
+            assert manual == {**json.loads(query(layout_query + "8")[0][0]),
+                              **STYLE, "dock": "hidden", "notice": "left"}
+            key(b"a")
     finally:
         if evidence := os.environ.get("AIK_CANVAS_DRAFT_PROOF"):
             for name, png in frames.items():
                 (Path(evidence) / name).write_bytes(png)
         model.close()
 
-    print("Canvas draft: natural language OCC turn, restart, review, explicit apply, concurrent conflict, rollback, invalid reply and tty passed.")
+    print("Canvas draft: legacy OCC and target-bound full-canvas rounds, partial apply, wrong target, conflicts, restart, exact rollback and tty passed.")
 
 
 with tempfile.TemporaryDirectory(prefix="aik-canvas-draft-") as location:

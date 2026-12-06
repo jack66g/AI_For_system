@@ -31,6 +31,13 @@ struct canvas_window_box {
 	int x, y, width;
 };
 
+struct canvas_window_binding {
+	struct canvas_window_box previous;
+	enum canvas_anchor anchor;
+	enum canvas_window_size size;
+	int set;
+};
+
 struct canvas_x11_window {
 	int64_t owner;
 	uint64_t order;
@@ -38,6 +45,7 @@ struct canvas_x11_window {
 	struct app_item item;
 	const unsigned char *pixels;
 	struct canvas_window_box box, preview;
+	struct canvas_window_binding layout_binding;
 	int dragging, minimized;
 };
 
@@ -62,6 +70,9 @@ struct canvas_ui {
 	int drag_visible, drag_valid, drag_x, drag_y, drag_width, drag_height;
 	enum canvas_review review;
 	enum canvas_draft_kind draft_kind;
+	struct canvas_change change;
+	unsigned change_selected;
+	char original_draft[CANVAS_DRAFT_BYTES + 1];
 	struct canvas_timer timer_expected;
 	int64_t timer_proposed;
 	char timer_digits[5];
@@ -76,7 +87,6 @@ struct canvas_ui {
 	size_t reminders_count;
 	struct canvas_reminder reminders[CANVAS_PAGE];
 	enum canvas_origin preview_kind;
-	enum canvas_wallpaper wallpaper_choice;
 	struct wallpaper_canvas wallpaper;
 	enum canvas_result result;
 	int64_t list_offset, history_offset, preview_revision;
@@ -121,5 +131,8 @@ int canvas_ui_drag_hint(struct canvas_ui *, int from_x, int from_y, int x, int y
 int canvas_ui_drag_clear(struct canvas_ui *);
 enum desktop_pointer canvas_ui_pointer(struct canvas_ui *, int x, int y, int pressed);
 int canvas_ui_dock_hover(struct canvas_ui *, int x, int y);
+int canvas_ui_dock_y(const struct canvas_ui *);
+int canvas_ui_notice_left(const struct canvas_ui *);
+int canvas_ui_pointer_amber(const struct canvas_ui *);
 enum canvas_control canvas_ui_click(struct canvas_ui *, int x, int y);
 #endif

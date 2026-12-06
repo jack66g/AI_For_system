@@ -41,26 +41,33 @@ static int footer(size_t count)
 	return ROW_Y + (count ? (int)count * ROW_H : 86);
 }
 
-static int drawer_top(size_t count)
+static int drawer_top(const struct canvas_ui *ui, size_t count)
 {
-	return DESKTOP_DOCK_Y - 10 - (footer(count) + 72);
+	int y = canvas_ui_dock_y(ui);
+
+	return y == DESKTOP_DOCK_Y ? y - 10 - (footer(count) + 72) : y + 62;
+}
+
+static int drawer_left(const struct canvas_ui *ui)
+{
+	return canvas_ui_notice_left(ui) ? 40 : X;
 }
 
 void notice_draw(const struct notice_drawer *drawer, const struct workspace *w,
 		 const struct canvas_ui *ui, struct surface *s)
 {
-	int x = X + INSET;
+	int left = drawer_left(ui), x = left + INSET;
 	size_t count = row_count(drawer, w, ui);
 	int bottom = footer(count);
-	int top = drawer_top(count);
+	int top = drawer_top(ui, count);
 	char tab[56];
 
-	frame(s, X + 2, top + (Y + 5), WIDTH, bottom + 76 - Y, 14, 0x171f23);
-	frame(s, X, top + (Y), WIDTH, bottom + 72 - Y, 14, EDGE);
-	frame(s, X + 1, top + (Y + 1), WIDTH - 2, bottom + 70 - Y, 13, PANEL);
+	frame(s, left + 2, top + (Y + 5), WIDTH, bottom + 76 - Y, 14, 0x171f23);
+	frame(s, left, top + (Y), WIDTH, bottom + 72 - Y, 14, EDGE);
+	frame(s, left + 1, top + (Y + 1), WIDTH - 2, bottom + 70 - Y, 13, PANEL);
 	title(s, x, top + (Y + 17), 168, 25, INK, "通知");
-	frame(s, X + WIDTH - 110, top + (Y + 13), 90, 34, 6, ROW);
-	title(s, X + WIDTH - 99, top + (Y + 21), 78, 16, MUTED, "关闭");
+	frame(s, left + WIDTH - 110, top + (Y + 13), 90, 34, 6, ROW);
+	title(s, left + WIDTH - 99, top + (Y + 21), 78, 16, MUTED, "关闭");
 	frame(s, x, top + (TAB_Y), 97, 36, 7, drawer->tab == NOTICE_TASKS ? ACTIVE : ROW);
 	title(s, x + 12, top + (TAB_Y + 9), 78, 18, INK, "任务");
 	if (ui->store) {
@@ -124,14 +131,14 @@ int notice_click(const struct notice_drawer *drawer, const struct workspace *w,
 		 const struct canvas_ui *ui, int x, int y)
 {
 	size_t count = row_count(drawer, w, ui);
-	int bottom = footer(count);
+	int bottom = footer(count), left = drawer_left(ui);
 
-	y -= drawer_top(count);
-	if (x < X || x >= X + WIDTH || y < Y || y >= bottom + 72)
+	y -= drawer_top(ui, count);
+	if (x < left || x >= left + WIDTH || y < Y || y >= bottom + 72)
 		return 27;
-	if (x >= X + WIDTH - 110 && x < X + WIDTH - INSET && y >= Y + 13 && y < Y + 47)
+	if (x >= left + WIDTH - 110 && x < left + WIDTH - INSET && y >= Y + 13 && y < Y + 47)
 		return 27;
-	x -= X + INSET;
+	x -= left + INSET;
 	if (x < 0 || x >= WIDTH - 2 * INSET)
 		return 0;
 	if (y >= TAB_Y && y < TAB_Y + 36) {

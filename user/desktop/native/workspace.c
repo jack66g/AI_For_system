@@ -944,7 +944,8 @@ static void draft_detail(struct workspace *w, struct surface *s)
 	const char *reply = workspace_canvas_reply(w);
 	struct canvas_layout plan;
 	char body[CANVAS_LAYOUT_BYTES + 1];
-	int kind = reply ? canvas_draft_read(reply, body, &plan) : CANVAS_DRAFT_INVALID;
+	struct canvas_change change;
+	int kind = reply ? canvas_draft_read(reply, body, &plan, &change) : CANVAS_DRAFT_INVALID;
 
 	paint_label(s, 1114, 120, 204, 22, 1, INK, "画布草稿");
 	if (kind == CANVAS_DRAFT_INVALID) {
@@ -953,6 +954,9 @@ static void draft_detail(struct workspace *w, struct surface *s)
 	}
 	if (kind == CANVAS_DRAFT_TIMER_ADD) {
 		paint_label(s, 1114, 185, 270, 19, 3, INK, "添加一个定时提醒。其他布局继续沿用。");
+	} else if (kind == CANVAS_DRAFT_CHANGE) {
+		paint_label(s, 1114, 185, 270, 19, 3, INK, "这份改动基于指定画布的已保存版本。");
+		paint_label(s, 1114, 255, 270, 17, 3, MUTED, "可先看整张画布，再选择要应用的改动。");
 	} else {
 		const int x = 1115, y = 180, width = 275, height = 172;
 

@@ -46,6 +46,8 @@ void label(struct surface *s, int x, int y, int width, int size,
 void surface_desktop_icon(struct surface *, enum desktop_icon, int x, int y, uint32_t color);
 void surface_desktop_dock(struct surface *);
 void surface_dock_clock(struct surface *);
+void surface_desktop_dock_at(struct surface *, int y, int light);
+void surface_dock_clock_at(struct surface *, int y, int light);
 void surface_desktop_bar(struct surface *);
 void surface_bar_item(struct surface *, int x, int width, const char *text, int state);
 void surface_bar_clock(struct surface *);

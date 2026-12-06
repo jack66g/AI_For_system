@@ -366,9 +366,11 @@ static void paint_pointer(struct fb_seat *s, const struct surface *frame,
 					continue;
 			}
 			unsigned border = opacity - fill, background = 16 - opacity;
-			uint32_t pixel = encode(m, (247 * fill + 23 * border + rgb[0] * background) / 16,
-						(252 * fill + 34 * border + rgb[1] * background) / 16,
-						(254 * fill + 39 * border + rgb[2] * background) / 16);
+			const unsigned char *ink = s->pointer_amber ?
+				(const unsigned char[]){255, 205, 104} : (const unsigned char[]){247, 252, 254};
+			uint32_t pixel = encode(m, (ink[0] * fill + 23 * border + rgb[0] * background) / 16,
+						(ink[1] * fill + 34 * border + rgb[1] * background) / 16,
+						(ink[2] * fill + 39 * border + rgb[2] * background) / 16);
 
 			memcpy(row + (size_t)x * bytes, &pixel, bytes);
 		}

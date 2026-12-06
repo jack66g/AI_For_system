@@ -29,6 +29,7 @@ struct fb_seat {
 	int x, y, left, top, width, height;
 	int cursor_drawn, cursor_x, cursor_y, cursor_size;
 	enum desktop_pointer pointer, pointer_drawn, pointer_cached;
+	int pointer_amber;
 	int pointer_cache_ready;
 	unsigned char pointer_cover[48 * 48];
 	int pressed, click, dropped, hit_x, hit_y;

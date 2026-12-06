@@ -165,9 +165,68 @@ const char *canvas_wallpaper_title(enum canvas_wallpaper wallpaper)
 	return wallpapers[wallpaper].title;
 }
 
+static const char *const themes[] = { "graphite", "light", NULL };
+static const char *const docks[] = { "bottom", "top", "hidden", NULL };
+static const char *const notices[] = { "right", "left", "hidden", NULL };
+static const char *const cursors[] = { "classic", "amber", NULL };
+static const char *const anchors[] = { "center", "left", "right", NULL };
+static const char *const window_sizes[] = { "normal", "compact", "wide", NULL };
+
+static int option(const aik_json *root, const char *key, const char *const *values)
+{
+	const aik_json *node = aik_json_get(root, key);
+	const char *value = aik_json_str(node);
+
+	if (!node)
+		return 0;
+	for (int i = 0; value && values[i]; ++i)
+		if (!strcmp(value, values[i]))
+			return i;
+	return -1;
+}
+
+const struct canvas_window_plan *canvas_window_find(const struct canvas_layout *layout, const char *app)
+{
+	for (size_t i = 0; i < layout->window_count; ++i)
+		if (!strcmp(layout->windows[i].app, app))
+			return &layout->windows[i];
+	return NULL;
+}
+
+static int window_plans(const aik_json *root, struct canvas_layout *layout)
+{
+	static const char *const names[] = { "app", "anchor", "size" };
+	const aik_json *list = aik_json_get(root, "windows");
+
+	if (!list)
+		return 1;
+	if (aik_json_typeof(list) != AIK_JSON_ARR || aik_json_count(list) > CANVAS_WINDOW_PLANS)
+		return 0;
+	for (size_t i = 0; i < aik_json_count(list); ++i) {
+		const aik_json *item = aik_json_at(list, i);
+		const char *app = aik_json_str(aik_json_get(item, "app"));
+		int anchor = option(item, "anchor", anchors);
+		int size = option(item, "size", window_sizes);
+		struct canvas_window_plan *plan = &layout->windows[i];
+
+		if (!fields(item, names, sizeof(names) / sizeof(names[0])) || !app ||
+		    (strcmp(app, "files") && !canvas_external_app_id(app)) ||
+		    anchor < 0 || size < 0 || (!strcmp(app, "files") && size) ||
+		    canvas_window_find(layout, app))
+			return 0;
+		strcpy(plan->app, app);
+		plan->anchor = anchor;
+		plan->size = size;
+		++layout->window_count;
+	}
+	return 1;
+}
+
 int canvas_layout_read(const char *body, size_t size, struct canvas_layout *out)
 {
-	static const char *const names[] = { "columns", "items", "wallpaper" };
+	static const char *const names[] = {
+		"columns", "items", "wallpaper", "theme", "dock", "notice", "pointer", "windows",
+	};
 	aik_json *root;
 	int rc = -1;
 
@@ -190,6 +249,15 @@ int canvas_layout_read(const char *body, size_t size, struct canvas_layout *out)
 			goto done;
 		out->wallpaper_set = 1;
 	}
+	int theme = option(root, "theme", themes), dock = option(root, "dock", docks);
+	int notice = option(root, "notice", notices), cursor = option(root, "pointer", cursors);
+
+	if (theme < 0 || dock < 0 || notice < 0 || cursor < 0 || !window_plans(root, out))
+		goto done;
+	out->theme = theme;
+	out->dock = dock;
+	out->notice = notice;
+	out->cursor = cursor;
 	out->columns = integer(aik_json_get(root, "columns"), 1, 12);
 	const aik_json *items = aik_json_get(root, "items");
 
@@ -217,37 +285,168 @@ done:
 	return rc;
 }
 
+static int export_layout(aik_json *root, char out[CANVAS_LAYOUT_BYTES + 1], struct canvas_layout *layout);
+
+/* Copy a parsed subtree into another tree. */
+static int copy_field(aik_json *out, const char *key, const aik_json *node)
+{
+	char *serialized = NULL;
+	size_t length = 0;
+
+	if (aik_json_dump(node, &serialized, &length))
+		return -1;
+	aik_json *copy = aik_json_parse(serialized, length, NULL, 0);
+
+	free(serialized);
+	if (!copy || aik_json_obj_set(out, key, copy)) {
+		aik_json_free(copy);
+		return -1;
+	}
+	return 0;
+}
+
+static aik_json *without_wallpaper(aik_json *root)
+{
+	aik_json *others = aik_json_new_obj();
+
+	for (size_t i = 0; others && i < aik_json_count(root); ++i) {
+		const char *key = aik_json_key_at(root, i);
+
+		if (strcmp(key, "wallpaper") && copy_field(others, key, aik_json_get(root, key))) {
+			aik_json_free(others);
+			others = NULL;
+		}
+	}
+	aik_json_free(root);
+	return others;
+}
+
+static int replace_option(aik_json *root, const char *key, const char *name)
+{
+	aik_json *node = aik_json_new_str(name);
+
+	if (!node || aik_json_obj_set(root, key, node)) {
+		aik_json_free(node);
+		return -1;
+	}
+	return 0;
+}
+
+int canvas_layout_set_appearance(const char *body, const struct canvas_layout *style,
+				 char out[CANVAS_LAYOUT_BYTES + 1])
+{
+	struct canvas_layout before;
+	size_t length = body ? strlen(body) : 0;
+
+	if (canvas_layout_read(body, length, &before) || (unsigned)style->wallpaper >= CANVAS_WALLPAPERS ||
+	    (unsigned)style->theme > CANVAS_LIGHT || (unsigned)style->dock > CANVAS_DOCK_HIDDEN ||
+	    (unsigned)style->notice > CANVAS_NOTICE_HIDDEN || (unsigned)style->cursor > CANVAS_CURSOR_AMBER)
+		return -1;
+	aik_json *root = aik_json_parse_strict_object(body, length, NULL, 0);
+	int rc = -1;
+
+	if (root && before.wallpaper != style->wallpaper && style->wallpaper == CANVAS_FJORD)
+		root = without_wallpaper(root);
+	if (root &&
+	    (before.wallpaper == style->wallpaper || style->wallpaper == CANVAS_FJORD ||
+	     !replace_option(root, "wallpaper", wallpapers[style->wallpaper].id)) &&
+	    (before.theme == style->theme || !replace_option(root, "theme", themes[style->theme])) &&
+	    (before.dock == style->dock || !replace_option(root, "dock", docks[style->dock])) &&
+	    (before.notice == style->notice || !replace_option(root, "notice", notices[style->notice])) &&
+	    (before.cursor == style->cursor || !replace_option(root, "pointer", cursors[style->cursor])))
+		rc = export_layout(root, out, &before);
+	aik_json_free(root);
+	return rc;
+}
+
 int canvas_layout_set_wallpaper(const char *body, enum canvas_wallpaper wallpaper,
 				char out[CANVAS_LAYOUT_BYTES + 1])
 {
-	struct canvas_layout layout;
-	size_t length = body ? strlen(body) : 0;
+	struct canvas_layout style;
 
-	if ((unsigned)wallpaper >= CANVAS_WALLPAPERS || canvas_layout_read(body, length, &layout))
+	if (!body || canvas_layout_read(body, strlen(body), &style))
 		return -1;
-	aik_json *root = aik_json_parse_strict_object(body, length, NULL, 0);
-	char *items = NULL;
-	size_t size;
-	int written = -1;
-
-	if (root && !aik_json_dump(aik_json_get(root, "items"), &items, &size)) {
-		if (wallpaper == CANVAS_FJORD)
-			written = snprintf(out, CANVAS_LAYOUT_BYTES + 1, "{\"columns\":%d,\"items\":%s}",
-					   layout.columns, items);
-		else
-			written = snprintf(out, CANVAS_LAYOUT_BYTES + 1, "{\"columns\":%d,\"wallpaper\":\"%s\",\"items\":%s}",
-					   layout.columns, wallpapers[wallpaper].id, items);
-	}
-	free(items);
-	aik_json_free(root);
-	return written >= 0 && written <= CANVAS_LAYOUT_BYTES ? 0 : -1;
+	style.wallpaper = wallpaper;
+	return canvas_layout_set_appearance(body, &style, out);
 }
 
-enum canvas_draft_kind canvas_draft_read(const char *reply, char body[CANVAS_DRAFT_BYTES + 1], struct canvas_layout *out)
+static const struct {
+	const char *key;
+	unsigned section;
+} editable_fields[] = {
+	{ "columns", CANVAS_EDIT_ITEMS }, { "items", CANVAS_EDIT_ITEMS },
+	{ "wallpaper", CANVAS_EDIT_WALLPAPER },
+	{ "dock", CANVAS_EDIT_DOCK }, { "notice", CANVAS_EDIT_DOCK },
+	{ "theme", CANVAS_EDIT_STYLE }, { "pointer", CANVAS_EDIT_STYLE },
+	{ "windows", CANVAS_EDIT_WINDOWS },
+};
+
+static unsigned change_sections(const aik_json *changes)
+{
+	unsigned mask = 0;
+	size_t known = 0;
+
+	if (aik_json_typeof(changes) != AIK_JSON_OBJ)
+		return 0;
+	for (size_t i = 0; i < sizeof(editable_fields) / sizeof(editable_fields[0]); ++i) {
+		if (aik_json_get(changes, editable_fields[i].key)) {
+			mask |= editable_fields[i].section;
+			++known;
+		}
+	}
+	return known == aik_json_count(changes) ? mask : 0;
+}
+
+static int merge_layout(const char *base, const aik_json *changes, unsigned sections,
+			char out[CANVAS_LAYOUT_BYTES + 1], struct canvas_layout *layout)
+{
+	aik_json *root = aik_json_parse_strict_object(base, strlen(base), NULL, 0);
+	int rc = -1;
+
+	if (!root || !changes)
+		goto done;
+	for (size_t i = 0; i < sizeof(editable_fields) / sizeof(editable_fields[0]); ++i) {
+		const char *key = editable_fields[i].key;
+		const aik_json *value = aik_json_get(changes, key);
+
+		if ((editable_fields[i].section & sections) && value && copy_field(root, key, value))
+			goto done;
+	}
+	rc = export_layout(root, out, layout);
+done:
+	aik_json_free(root);
+	return rc;
+}
+
+int canvas_layout_project(const char *base, const char *draft, unsigned sections,
+			  char out[CANVAS_LAYOUT_BYTES + 1], struct canvas_layout *layout)
+{
+	aik_json *root = aik_json_parse_strict_object(draft, strlen(draft), NULL, 0);
+	const aik_json *changes = aik_json_get(root, "changes");
+	int rc = merge_layout(base, changes, sections, out, layout);
+
+	aik_json_free(root);
+	return rc;
+}
+
+int canvas_layout_replace_tiles(const char *base, const char *draft,
+				char out[CANVAS_LAYOUT_BYTES + 1], struct canvas_layout *layout)
+{
+	aik_json *root = aik_json_parse_strict_object(draft, strlen(draft), NULL, 0);
+	int rc = merge_layout(base, root, CANVAS_EDIT_ITEMS | CANVAS_EDIT_WALLPAPER, out, layout);
+
+	aik_json_free(root);
+	return rc;
+}
+
+enum canvas_draft_kind canvas_draft_read(const char *reply, char body[CANVAS_DRAFT_BYTES + 1],
+					struct canvas_layout *out, struct canvas_change *change)
 {
 	static const char fence[] = CANVAS_DRAFT_FENCE;
 	size_t size = strlen(reply);
 
+	*change = (struct canvas_change){0};
+	body[0] = 0;
 	if (size > CANVAS_DRAFT_BYTES || strncmp(reply, fence, sizeof(fence) - 1))
 		return CANVAS_DRAFT_INVALID;
 	const char *begin = reply + sizeof(fence) - 1;
@@ -264,18 +463,32 @@ enum canvas_draft_kind canvas_draft_read(const char *reply, char body[CANVAS_DRA
 		return CANVAS_DRAFT_INVALID;
 	end -= 4;
 	size_t length = (size_t)(end - begin);
+	aik_json *root = aik_json_parse_strict_object(begin, length, NULL, 0);
+	const char *operation = aik_json_str(aik_json_get(root, "operation"));
+	const aik_json *id = aik_json_get(root, "canvas"), *rev = aik_json_get(root, "base");
+	static const char *const legacy_fields[] = { "columns", "items", "wallpaper" };
+	enum canvas_draft_kind kind = CANVAS_DRAFT_INVALID;
 
-	if (canvas_layout_read(begin, length, out)) {
-		aik_json *root = aik_json_parse_strict_object(begin, length, NULL, 0);
-		const char *operation = aik_json_str(aik_json_get(root, "operation"));
-		int add_timer = operation && !strcmp(operation, "timer.add") && aik_json_count(root) == 1;
+	if (operation && !strcmp(operation, "timer.add") && aik_json_count(root) == 1) {
+		kind = CANVAS_DRAFT_TIMER_ADD;
+	} else if (aik_json_count(root) == 3 && aik_json_typeof(id) == AIK_JSON_INT &&
+		   aik_json_typeof(rev) == AIK_JSON_INT && aik_json_int(id) > 0 && aik_json_int(rev) > 0) {
+		unsigned sections = change_sections(aik_json_get(root, "changes"));
 
-		aik_json_free(root);
-		return add_timer ? CANVAS_DRAFT_TIMER_ADD : CANVAS_DRAFT_INVALID;
+		if (sections) {
+			*change = (struct canvas_change){ aik_json_int(id), aik_json_int(rev), sections };
+			kind = CANVAS_DRAFT_CHANGE;
+		}
+	} else if (fields(root, legacy_fields, sizeof(legacy_fields) / sizeof(legacy_fields[0])) &&
+		   !canvas_layout_read(begin, length, out)) {
+		kind = CANVAS_DRAFT_LAYOUT;
 	}
-	memcpy(body, begin, (size_t)(end - begin));
-	body[end - begin] = 0;
-	return CANVAS_DRAFT_LAYOUT;
+	aik_json_free(root);
+	if (kind == CANVAS_DRAFT_LAYOUT || kind == CANVAS_DRAFT_CHANGE) {
+		memcpy(body, begin, length);
+		body[length] = 0;
+	}
+	return kind;
 }
 
 static const struct canvas_tile *tile_by_id(const struct canvas_layout *layout, const char *id)
@@ -298,7 +511,16 @@ struct canvas_diff canvas_layout_diff(const struct canvas_layout *base, const st
 	struct canvas_diff diff = {
 		.grid = base->columns != draft->columns,
 		.wallpaper = base->wallpaper != draft->wallpaper,
+		.dock = base->dock != draft->dock || base->notice != draft->notice,
+		.style = base->theme != draft->theme || base->cursor != draft->cursor,
+		.windows = base->window_count != draft->window_count,
 	};
+	for (size_t i = 0; i < base->window_count && !diff.windows; ++i) {
+		const struct canvas_window_plan *before = &base->windows[i];
+		const struct canvas_window_plan *after = canvas_window_find(draft, before->app);
+
+		diff.windows = !after || before->anchor != after->anchor || before->size != after->size;
+	}
 
 	for (size_t i = 0; i < draft->count; ++i) {
 		const struct canvas_tile *tile = &draft->tiles[i];
@@ -327,6 +549,16 @@ int canvas_draft_keeps_registered_apps(const struct canvas_layout *base, const s
 			    strcmp(tile->app_id, previous->app_id))
 				return 0;
 		}
+	}
+	for (size_t i = 0; i < draft->window_count; ++i) {
+		const char *app = draft->windows[i].app;
+		int known = !strcmp(app, "files") || canvas_window_find(base, app) != NULL;
+
+		for (size_t j = 0; j < draft->count && !known; ++j)
+			known = draft->tiles[j].value == CANVAS_APP_EXTERNAL &&
+				!strcmp(draft->tiles[j].app_id, app);
+		if (!known)
+			return 0;
 	}
 	return 1;
 }

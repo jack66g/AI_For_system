@@ -322,12 +322,17 @@ static void dock_rect(struct surface *s, int x, int y, int width, int height,
 	    radius * s->width / DESKTOP_WIDTH, color);
 }
 
+void surface_desktop_dock_at(struct surface *s, int y, int light)
+{
+	dock_rect(s, 29, y + 2, 1382, 55, 16, 0x101c23);
+	dock_rect(s, 29, y, 1382, 53, 16, light ? 0xb6c9cb : 0x394e59);
+	dock_rect(s, 30, y + 1, 1380, 51, 15, light ? 0xebf2ef : 0x1c2c35);
+	dock_rect(s, 1078, y + 13, 1, 27, 0, light ? 0xa5b9ba : 0x425763);
+}
+
 void surface_desktop_dock(struct surface *s)
 {
-	dock_rect(s, 29, DESKTOP_DOCK_Y + 2, 1382, 55, 16, 0x101c23);
-	dock_rect(s, 29, DESKTOP_DOCK_Y, 1382, 53, 16, 0x394e59);
-	dock_rect(s, 30, DESKTOP_DOCK_Y + 1, 1380, 51, 15, 0x1c2c35);
-	dock_rect(s, 1078, DESKTOP_DOCK_Y + 13, 1, 27, 0, 0x425763);
+	surface_desktop_dock_at(s, DESKTOP_DOCK_Y, 0);
 }
 
 void surface_desktop_icon(struct surface *s, enum desktop_icon icon, int x, int y,
@@ -379,7 +384,7 @@ void surface_desktop_icon(struct surface *s, enum desktop_icon icon, int x, int 
 	}
 }
 
-void surface_dock_clock(struct surface *s)
+void surface_dock_clock_at(struct surface *s, int y, int light)
 {
 	char clock[16];
 	time_t now = time(NULL);
@@ -387,6 +392,11 @@ void surface_dock_clock(struct surface *s)
 	int size = (17 * s->width + DESKTOP_WIDTH / 2) / DESKTOP_WIDTH;
 
 	if (localtime_r(&now, &local) && strftime(clock, sizeof(clock), "%H:%M", &local))
-		label(s, 1321 * s->width / DESKTOP_WIDTH, (DESKTOP_DOCK_Y + 16) * s->height / DESKTOP_HEIGHT,
-		      72 * s->width / DESKTOP_WIDTH, size > 0 ? size : 1, 1, 0xe6eef1, clock);
+		label(s, 1321 * s->width / DESKTOP_WIDTH, (y + 16) * s->height / DESKTOP_HEIGHT,
+		      72 * s->width / DESKTOP_WIDTH, size > 0 ? size : 1, 1, light ? 0x29434a : 0xe6eef1, clock);
+}
+
+void surface_dock_clock(struct surface *s)
+{
+	surface_dock_clock_at(s, DESKTOP_DOCK_Y, 0);
 }

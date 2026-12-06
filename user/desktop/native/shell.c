@@ -426,6 +426,7 @@ static int redraw(struct stage *v, const char *announcement)
 	edge_draw(v);
 	if (v->seat) {
 		update_pointer(v);
+		v->seat->pointer_amber = canvas_ui_pointer_amber(&v->canvases);
 		if (fb_seat_present(v->seat, s)) {
 			perror("framebuffer draw");
 			return -1;
@@ -1063,8 +1064,14 @@ static enum dsk_control repaint(struct stage *v, enum dsk_control command)
 			"For one reminder card use type timer, value {\"bind\":\"timer\"}, at least 3x3. The user sets the time later. "
 			"To only add one timer card use {\"operation\":\"timer.add\"} as the entire fenced JSON. "
 			"Optional style: normal or accent. Optional top-level wallpaper: fjord, basalt or plain. "
-			"Only set wallpaper to change it. A wallpaper-only edit must include the current items and columns. "
-			"Match the user's language. Keep elements unaffected by the request.";
+			"Prefer a version-bound changes object for edits to an existing canvas: "
+			"{\"canvas\":<target id>,\"base\":<target revision>,\"changes\":{\"wallpaper\":\"basalt\"}}. "
+			"Include only changed fields. Allowed changes: wallpaper, columns, items (full array), "
+			"dock (bottom|top|hidden), notice (right|left|hidden), theme (graphite|light), "
+			"pointer (classic|amber), windows (complete list of {app,anchor,size}). "
+			"Window app is files or an existing pinned .desktop ID, anchor center|left|right, "
+			"size normal|compact|wide (files only normal). This sets geometry, it does not open apps. "
+			"Use the supplied canvas id and base revision. Match the user's language.";
 		char design_request[AIK_CHAT_PROMPT_BYTES + 1];
 		const char *prompt = chat->draft;
 
@@ -1074,7 +1081,8 @@ static enum dsk_control repaint(struct stage *v, enum dsk_control command)
 				return redraw(v, "Graphical frame ready.") ? DSK_CONTROL_ERROR : DSK_CONTROL_NONE;
 			}
 			static const char reference[] = "\nCurrent layout of the most recently opened canvas:\n";
-			char base[1537];
+			char base[1537], target[128];
+			struct canvas_summary canvas;
 			int64_t id;
 
 			memcpy(design_request, chat->draft, chat->length);
@@ -1082,10 +1090,21 @@ static enum dsk_control repaint(struct stage *v, enum dsk_control command)
 			size_t used = chat->length + sizeof(canvas_prompt) - 1;
 
 			if (canvas_current(v->canvases.store, &id) == CANVAS_OK &&
-			    canvas_copy_body(v->canvases.store, id, 0, base, sizeof(base)) == CANVAS_OK &&
-			    strlen(base) + sizeof(reference) <= sizeof(design_request) - used) {
-				memcpy(design_request + used, reference, sizeof(reference) - 1);
-				strcpy(design_request + used + sizeof(reference) - 1, base);
+			    canvas_find(v->canvases.store, id, &canvas) == CANVAS_OK) {
+				int length = snprintf(target, sizeof(target),
+						      "\nTarget canvas id=%" PRId64 ", base revision=%" PRId64 ".",
+						      canvas.id, canvas.revision);
+
+				if (length > 0 && (size_t)length < sizeof(target) &&
+				    (size_t)length < sizeof(design_request) - used) {
+					memcpy(design_request + used, target, (size_t)length + 1);
+					used += (size_t)length;
+				}
+				if (canvas_copy_body(v->canvases.store, id, canvas.revision, base, sizeof(base)) == CANVAS_OK &&
+				    strlen(base) + sizeof(reference) <= sizeof(design_request) - used) {
+					memcpy(design_request + used, reference, sizeof(reference) - 1);
+					strcpy(design_request + used + sizeof(reference) - 1, base);
+				}
 			}
 			prompt = design_request;
 		}

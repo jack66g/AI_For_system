@@ -33,11 +33,12 @@ static void draft_cases(void)
 	const char work[] = CANVAS_DRAFT_FENCE "\r\n" WORK "\r\n```";
 	struct canvas_layout base, draft;
 	struct canvas_diff diff;
+	struct canvas_change change;
 	char parsed[CANVAS_DRAFT_BYTES + 1];
 	const char *factory = canvas_template_body(CANVAS_FACTORY);
 
 	assert(!canvas_layout_read(factory, strlen(factory), &base));
-	assert(!canvas_draft_read(work, parsed, &draft));
+	assert(!canvas_draft_read(work, parsed, &draft, &change));
 	diff = canvas_layout_diff(&base, &draft);
 	assert(diff.grid && diff.added == 1 && !diff.removed && diff.changed == 0);
 	diff = canvas_layout_diff(&draft, &draft);
@@ -49,12 +50,26 @@ static void draft_cases(void)
 		"\"rect\":[0,0,2,2],\"label\":\"unknown\",\"value\":{\"app\":\"arbitrary\"}}]}";
 
 	assert(canvas_layout_read(unknown, strlen(unknown), &draft));
-	assert(canvas_draft_read("", parsed, &draft));
-	assert(canvas_draft_read(CANVAS_DRAFT_FENCE, parsed, &draft));
-	assert(canvas_draft_read(CANVAS_DRAFT_FENCE "\n" WORK "\n``` extra", parsed, &draft));
+	assert(canvas_draft_read("", parsed, &draft, &change));
+	assert(canvas_draft_read(CANVAS_DRAFT_FENCE, parsed, &draft, &change));
+	assert(canvas_draft_read(CANVAS_DRAFT_FENCE "\n" WORK "\n``` extra", parsed, &draft, &change));
 	assert(canvas_draft_read(CANVAS_DRAFT_FENCE "\n" WORK "\n```\n" CANVAS_DRAFT_FENCE
-				 "\n" WORK "\n```", parsed, &draft));
-	assert(canvas_draft_read(CANVAS_DRAFT_FENCE "\n{\"columns\":4,\"items\":[],\"action\":3}\n```", parsed, &draft));
+				 "\n" WORK "\n```", parsed, &draft, &change));
+	assert(canvas_draft_read(CANVAS_DRAFT_FENCE "\n{\"columns\":4,\"items\":[],\"action\":3}\n```", parsed, &draft, &change));
+	const char bound[] = CANVAS_DRAFT_FENCE "\n"
+		"{\"canvas\":12,\"base\":9,\"changes\":{\"dock\":\"top\",\"notice\":\"left\","
+		"\"windows\":[{\"app\":\"files\",\"anchor\":\"left\"}]}}\n```";
+	char projected[CANVAS_LAYOUT_BYTES + 1];
+
+	assert(canvas_draft_read(bound, parsed, &draft, &change) == CANVAS_DRAFT_CHANGE);
+	assert(change.id == 12 && change.revision == 9 && change.sections == (CANVAS_EDIT_DOCK | CANVAS_EDIT_WINDOWS));
+	assert(!canvas_layout_project(canvas_template_body(CANVAS_FACTORY), parsed, CANVAS_EDIT_ALL, projected, &draft));
+	assert(draft.dock == CANVAS_TOP && draft.notice == CANVAS_NOTICE_LEFT && draft.window_count == 1);
+	assert(canvas_window_find(&draft, "files")->anchor == CANVAS_ANCHOR_LEFT);
+	assert(!canvas_layout_project(canvas_template_body(CANVAS_FACTORY), parsed, CANVAS_EDIT_WINDOWS, projected, &draft));
+	assert(draft.dock == CANVAS_BOTTOM && draft.notice == CANVAS_NOTICE_RIGHT && draft.window_count == 1);
+	assert(canvas_draft_read(CANVAS_DRAFT_FENCE "\n{\"canvas\":12,\"base\":9,\"changes\":{\"command\":\"example\"}}\n```",
+				 parsed, &draft, &change) == CANVAS_DRAFT_INVALID);
 }
 
 static void wallpaper_cases(void)
