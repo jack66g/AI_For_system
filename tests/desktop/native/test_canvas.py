@@ -95,6 +95,9 @@ def run(root):
                 assert all_off != tasks_off and query("SELECT items FROM edge_settings") == [(0,)]
                 press(b"c", "AI edge preferences saved.")
                 press(b"p", "AI edge task pinned.", "first-edge-pinned")
+                press(b"k", "AI edge shortcut saved: F1.")
+                press(b"k", "AI edge shortcut saved: F2.", "first-edge-key")
+            assert query("SELECT hotkey FROM edge_settings") == [(2,)]
             assert query("SELECT items FROM edge_settings") == [(2,)]
             assert query("SELECT sid,task_id FROM edge_target") == [(sid, task)]
             if boot == "reopen":
@@ -102,7 +105,7 @@ def run(root):
                 assert query("SELECT sid,task_id FROM edge_target") == []
             press(b"\x1b")
 
-            tucked = press(b"\x1b[23~", "AI workspace tucked away.", boot + "-edge-peek")
+            tucked = press(b"\x1b[[B", "AI workspace tucked away.", boot + "-edge-peek")
             assert tucked != ai_root
             if boot == "reopen":
                 assert query("SELECT last_canvas FROM settings") == [(3,)]
@@ -128,8 +131,8 @@ def run(root):
                 press(b"\x1b[15~", "AI edge panel opened.")
                 press(b"\x1b[15~", "AI edge panel closed.")
                 press(b"f", "File manager opened.")
-                press(b"\x1b[23~", "AI workspace restored.")
-                press(b"\x1b[23~", "AI workspace tucked away.")
+                press(b"\x1bOQ", "AI workspace restored.")
+                press(b"\x1b[12~", "AI workspace tucked away.")
                 for _ in range(3):
                     press(b"\r", "File manager entered a folder.")
                 press(b"-", "File manager minimized.", "first-window-dock")

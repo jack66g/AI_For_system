@@ -41,9 +41,10 @@ static const char timer_schema[] =
 	"CREATE INDEX IF NOT EXISTS timer_due ON timer(deadline,canvas_id) WHERE deadline>0;";
 
 /* Additive schema, also usable by workspaces opened with an older shell. */
+#define EDGE_KEY_COLUMN "hotkey INTEGER NOT NULL DEFAULT 11 CHECK(hotkey BETWEEN 1 AND 4 OR hotkey=11)"
 static const char edge_schema[] =
 	"CREATE TABLE IF NOT EXISTS edge_settings(one INTEGER PRIMARY KEY CHECK(one=1),"
-	" items INTEGER NOT NULL CHECK(items BETWEEN 0 AND 3));"
+	" items INTEGER NOT NULL CHECK(items BETWEEN 0 AND 3)," EDGE_KEY_COLUMN ");"
 	"CREATE TABLE IF NOT EXISTS edge_target(one INTEGER PRIMARY KEY CHECK(one=1),"
 	" sid TEXT NOT NULL, task_id TEXT NOT NULL);";
 
@@ -239,6 +240,17 @@ static int create_canvas(struct canvas_store *s, const char *hash, int64_t from_
 	return settings_set(s, *id);
 }
 
+static int initialize_edge_settings(struct canvas_store *s)
+{
+	if (execute(s, edge_schema) != SQLITE_OK)
+		return -1;
+	int64_t columns = number(s, "SELECT count(*) FROM pragma_table_info('edge_settings') WHERE name='hotkey'");
+
+	if (columns == 0)
+		return execute(s, "ALTER TABLE edge_settings ADD COLUMN " EDGE_KEY_COLUMN);
+	return columns == 1 ? 0 : -1;
+}
+
 static int initialize(struct canvas_store *s, int empty_file)
 {
 	int64_t id, app, version;
@@ -249,12 +261,12 @@ static int initialize(struct canvas_store *s, int empty_file)
 	app = number(s, "PRAGMA application_id");
 	version = number(s, "PRAGMA user_version");
 	if (app == CANVAS_APP_ID && version == 1) {
-		enum canvas_result result = execute(s, timer_schema) || execute(s, edge_schema) ? CANVAS_IO : CANVAS_OK;
+		enum canvas_result result = execute(s, timer_schema) || initialize_edge_settings(s) ? CANVAS_IO : CANVAS_OK;
 
 		return finish(s, result) != CANVAS_OK;
 	}
 	if (app || version || !empty_file || number(s, "SELECT count(*) FROM sqlite_schema") ||
-	    execute(s, schema) || execute(s, timer_schema) || execute(s, edge_schema) ||
+	    execute(s, schema) || execute(s, timer_schema) || initialize_edge_settings(s) ||
 	    put_layout(s, canvas_template_body(CANVAS_FACTORY), hash) ||
 	    create_canvas(s, hash, 0, 0, &id))
 		return finish(s, CANVAS_IO) != CANVAS_OK;
@@ -403,6 +415,32 @@ enum canvas_result canvas_edge_set(struct canvas_store *s, enum canvas_edge_item
 		return CANVAS_IO;
 	sqlite3_bind_int(q, 1, (int)mask);
 	sqlite3_bind_int(q, 2, (int)value);
+	return done(q) ? CANVAS_IO : CANVAS_OK;
+}
+
+static int edge_key_valid(int64_t key)
+{
+	return (key >= 1 && key <= 4) || key == CANVAS_EDGE_DEFAULT_KEY;
+}
+
+unsigned canvas_edge_key(struct canvas_store *s)
+{
+	int64_t key = number(s, "SELECT hotkey FROM edge_settings WHERE one=1");
+
+	return edge_key_valid(key) ? (unsigned)key : CANVAS_EDGE_DEFAULT_KEY;
+}
+
+enum canvas_result canvas_edge_key_set(struct canvas_store *s, unsigned key)
+{
+	if (!edge_key_valid(key))
+		return CANVAS_INVALID;
+	sqlite3_stmt *q = statement(s, "INSERT INTO edge_settings(one,items,hotkey) VALUES(1,?1,?2)"
+		" ON CONFLICT(one) DO UPDATE SET hotkey=excluded.hotkey");
+
+	if (!q)
+		return CANVAS_IO;
+	sqlite3_bind_int(q, 1, CANVAS_EDGE_DEFAULT);
+	sqlite3_bind_int(q, 2, (int)key);
 	return done(q) ? CANVAS_IO : CANVAS_OK;
 }
 

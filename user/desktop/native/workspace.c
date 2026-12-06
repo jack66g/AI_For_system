@@ -707,8 +707,13 @@ static void settings_edge(struct workspace *w, struct surface *s, int x, int wid
 			    side.task ? side.task->title : "固定任务暂不可见");
 	button(w, s, x + width - 140, 287, 140, pinned ? "取消固定 P" : "固定任务 P", WORK_EDGE_PIN,
 	       pinned ? 1 : current_task(w) ? 0 : -1);
-	paint_box(s, x, 342, width, 1, 0, LINE);
-	paint_label(s, x, 353, width, 15, 1, w->edge_save_error ? WARN : MUTED,
+	char shortcut[40];
+
+	snprintf(shortcut, sizeof(shortcut), "F%u · 更改 K", w->edge_key);
+	paint_label(s, x, 354, 290, 18, 1, INK, "收起与恢复快捷键");
+	button(w, s, x + width - 140, 342, 140, shortcut, WORK_EDGE_KEY, 0);
+	paint_box(s, x, 393, width, 1, 0, LINE);
+	paint_label(s, x, 404, width, 15, 1, w->edge_save_error ? WARN : MUTED,
 		    w->edge_save_error ? "保存失败，请重试。" : "实时预览");
 }
 
@@ -821,6 +826,7 @@ static enum dsk_control select_settings(struct workspace *w, enum settings_page 
 		if (!w->edge_store)
 			return DSK_CONTROL_NONE;
 		w->edge_items = canvas_edge_items(w->edge_store);
+		w->edge_key = canvas_edge_key(w->edge_store);
 		w->edge_save_error = canvas_edge_target_get(w->edge_store, &w->edge_target) != CANVAS_OK;
 	}
 	w->settings = page;
@@ -869,6 +875,20 @@ static void toggle_edge_pin(struct workspace *w)
 		w->edge_target = target;
 		w->edge_snapshot = (struct canvas_edge_target){0};
 		puts(target.sid[0] ? "AI edge task pinned." : "AI edge task unpinned.");
+	}
+}
+
+static void cycle_edge_key(struct workspace *w)
+{
+	if (w->settings != SETTINGS_EDGE)
+		return;
+	unsigned next = w->edge_key == CANVAS_EDGE_DEFAULT_KEY ? 1 :
+		w->edge_key == 4 ? CANVAS_EDGE_DEFAULT_KEY : w->edge_key + 1;
+
+	w->edge_save_error = canvas_edge_key_set(w->edge_store, next) != CANVAS_OK;
+	if (!w->edge_save_error) {
+		w->edge_key = next;
+		printf("AI edge shortcut saved: F%u.\n", next);
 	}
 }
 
@@ -940,6 +960,9 @@ static enum dsk_control apply(struct workspace *w, enum workspace_action action,
 		break;
 	case WORK_EDGE_PIN:
 		toggle_edge_pin(w);
+		break;
+	case WORK_EDGE_KEY:
+		cycle_edge_key(w);
 		break;
 	case WORK_SETTINGS_CLOSE:
 		return select_settings(w, SETTINGS_CLOSED);
@@ -1193,6 +1216,7 @@ enum dsk_control workspace_settings_input(struct workspace *w, int key)
 	case 't': return apply(w, WORK_EDGE_TASK, 0);
 	case 'c': return apply(w, WORK_EDGE_RECENT, 0);
 	case 'p': return apply(w, WORK_EDGE_PIN, 0);
+	case 'k': return apply(w, WORK_EDGE_KEY, 0);
 	case '\t':
 		if (w->settings == SETTINGS_MODEL)
 			return select_settings(w, SETTINGS_STATUS);

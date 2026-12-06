@@ -251,6 +251,7 @@ static void edge_panel_draw(struct stage *v, int x, int y, int preview)
 	};
 	int height = workspace_edge_height(w);
 	int content = y + EDGE_CONTENT_Y;
+	char key[8];
 
 	edge_box(s, x - 3, y + 4, EDGE_PANEL_W + 6, height + 2, 20, 0x0a1522);
 	edge_box(s, x - 1, y - 1, EDGE_PANEL_W + 2, height + 2, 18, BORDER);
@@ -300,7 +301,8 @@ static void edge_panel_draw(struct stage *v, int x, int y, int preview)
 	}
 	edge_box(s, x + 15, y + height - 43, EDGE_PANEL_W - 30, 30, 7, 0x233854);
 	edge_label(s, x + 26, y + height - 39, EDGE_PANEL_W - 102, 15, TITLE, "打开 AI 工作台");
-	edge_label(s, x + EDGE_PANEL_W - 48, y + height - 38, 38, 13, ACCENT, "F11");
+	snprintf(key, sizeof(key), "F%u", w->edge_key);
+	edge_label(s, x + EDGE_PANEL_W - 48, y + height - 38, 38, 13, ACCENT, key);
 }
 
 static void edge_draw(struct stage *v)
@@ -310,7 +312,10 @@ static void edge_draw(struct stage *v)
 	if (!edge_available(v))
 		return;
 	if (v->canvases.mode == CANVAS_HIDDEN) {
-		surface_bar_item(s, EDGE_BAR_X, EDGE_BAR_W, "收起 AI · F11", 0);
+		char button[48];
+
+		snprintf(button, sizeof(button), "收起 AI · F%u", v->workspace.edge_key);
+		surface_bar_item(s, EDGE_BAR_X, EDGE_BAR_W, button, 0);
 		return;
 	}
 	int left = edge_ball_x(v);
@@ -1200,13 +1205,28 @@ static unsigned x11_edit_sequence(const unsigned char *key, size_t length)
 	return 0;
 }
 
+static unsigned edge_function_key(const unsigned char *key, size_t len)
+{
+	if (len == 3 && key[1] == 'O' && key[2] >= 'P' && key[2] <= 'S')
+		return key[2] - 'P' + 1;
+	if (len == 4 && key[1] == '[' && key[2] == '[' && key[3] >= 'A' && key[3] <= 'D')
+		return key[3] - 'A' + 1;
+	if (len == 5 && key[1] == '[' && key[4] == '~') {
+		if (key[2] == '1' && key[3] >= '1' && key[3] <= '4')
+			return key[3] - '0';
+		if (key[2] == '2' && key[3] == '3')
+			return 11;
+	}
+	return 0;
+}
+
 static enum dsk_control desktop_sequence(struct stage *v)
 {
 	const unsigned char *key = v->sequence;
 	size_t len = v->key_length;
 
 	if (edge_available(v) &&
-	    ((len == 5 && !memcmp(key, "\x1b[23~", 5)) ||
+	    (edge_function_key(key, len) == v->workspace.edge_key ||
 	     (len == 8 && (!memcmp(key, "\x1b[97;10u", 8) || !memcmp(key, "\x1b[65;10u", 8))))) {
 		edge_toggle_workspace(v);
 		return DSK_CONTROL_NONE;
@@ -1856,6 +1876,7 @@ int main(int argc, char **argv)
 			view.workspace.canvases = 1;
 			view.workspace.edge_store = view.canvases.store;
 			view.workspace.edge_items = canvas_edge_items(view.canvases.store);
+			view.workspace.edge_key = canvas_edge_key(view.canvases.store);
 			(void)canvas_edge_target_get(view.canvases.store, &view.workspace.edge_target);
 			view.canvases.files_root = files_root;
 			view.canvases.x11_available = geteuid() != 0 && !access(view.x11_worker, X_OK) &&
