@@ -203,7 +203,7 @@ def verify_graphical(directory, env, model):
 
         press(b"\x1b[19~", "Canvas opened.")
         frames["00-canvas-system-status.png"] = press(b"z")
-        frames["01-model-status.png"] = press(b"\t", "Model settings loaded.")
+        frames["01-model-status.png"] = press(b"1", "Model settings loaded.")
         assert frames["00-canvas-system-status.png"] != frames["01-model-status.png"]
         press(b"e")
         frames["02-masked-key.png"] = press(model.url + b"\tfixture-new-model\t" + BAD.encode())
@@ -225,7 +225,10 @@ def verify_graphical(directory, env, model):
         assert '[ui]\nlang = "en"' in saved and '[models.old]' in saved and 'fixture-old-key' in saved
         assert 'model_name = "fixture-new-model"' in saved and f'api_key = "{GOOD}"' in saved and BAD not in saved
         assert config.stat().st_mode & 0o777 == 0o600
-        assert set(p.name for p in config.parent.iterdir()) == {"model.toml", "model.toml.lock"}
+        files = {p.name for p in config.parent.iterdir()}
+        assert files == {"model.toml", "model.toml.lock", "audit.log"}, files
+        audit = (config.parent / "audit.log").read_text()
+        assert audit and all(secret not in audit for secret in (GOOD, BAD, "fixture-old-key"))
         assert len(history(database, sid)) == 2
         press(b"s")
         press(b"\x1b[18~", "AI workspace opened.")

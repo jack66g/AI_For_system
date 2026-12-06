@@ -122,11 +122,29 @@ def run(root):
                 press(b"\x1b[18~", "AI workspace opened.")
             assert press(b"d", proof=boot + "-01-switcher") != ai_root
             if boot == "first":
-                assert catalog() == [(1, "默认画布", 1)]
+                assert catalog() == [(1, "超级画布", 1)]
                 press(b"n", "Canvas created.")
                 press(b"t")
                 press(b"\x15" + "工作画布".encode() + b"\r", "Canvas opened.")
                 assert catalog()[1] == (2, "工作画布", 1)
+                press(b"d", "Desktop switcher opened.")
+                press(b"h", "Canvas order saved.")
+                assert query("SELECT canvas_id FROM canvas_rank ORDER BY position") == [(2,), (1,)]
+                press(b"1", "Canvas opened.")
+                assert query("SELECT last_canvas FROM settings") == [(2,)]
+                press(b"d", "Desktop switcher opened.")
+                press(b"l", "Canvas order saved.")
+                assert query("SELECT canvas_id FROM canvas_rank ORDER BY position") == [(1,), (2,)]
+                press(b"2", "Canvas opened.")
+                press(b"f", "File manager opened.")
+                press(b"d", "Desktop switcher opened.")
+                press(b"w")
+                press(b"\x1b[D")
+                press(b"\r", "Window moved across canvases.")
+                press(b"1", "Canvas opened.")
+                press(b"\x1b", "File manager closed.")
+                press(b"d", "Desktop switcher opened.")
+                press(b"2", "Canvas opened.")
                 original_catalog = catalog()
                 press(b"\x1b[15~", "AI edge panel opened.")
                 press(b"\x1b[15~", "AI edge panel closed.")
@@ -182,7 +200,7 @@ def run(root):
                 press(b"3", "Canvas opened.", "first-07-independent-copy")
                 assert query("SELECT last_canvas FROM settings") == [(3,)]
             else:
-                assert catalog() == [(1, "默认画布", 1), (2, "工作画布", 5), (3, "画布 3", 1)]
+                assert catalog() == [(1, "超级画布", 1), (2, "工作画布", 5), (3, "画布 3", 1)]
                 assert query("SELECT last_canvas FROM settings") == [(3,)]
                 press(b"r", "Canvas opened.", "reopen-02-latest")
                 press(b"d", "Desktop switcher opened.")

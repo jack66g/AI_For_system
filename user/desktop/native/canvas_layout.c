@@ -10,9 +10,7 @@
 static const struct {
 	const char *title, *body;
 } templates[CANVAS_TEMPLATE_COUNT] = {
-	{ "出厂布局",
-	  "{\"columns\":12,\"items\":["
-	  "{\"id\":\"files\",\"type\":\"app\",\"rect\":[0,0,2,2],\"label\":\"文件管理器\",\"value\":{\"app\":\"files\"}}]}" },
+	{ "出厂布局", "{\"columns\":12,\"items\":[]}" },
 	{ "工作布局",
 	  "{\"columns\":12,\"items\":["
 	  "{\"id\":\"ram\",\"type\":\"card\",\"rect\":[0,0,7,3],\"label\":\"系统内存\",\"style\":\"accent\",\"value\":{\"bind\":\"ram\"}},"

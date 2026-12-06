@@ -11,6 +11,8 @@
 #include <time.h>
 #include <unistd.h>
 
+#define LEGACY_FACTORY "{\"columns\":12,\"items\":[{\"id\":\"files\",\"type\":\"app\"," \
+	"\"rect\":[0,0,2,2],\"label\":\"文件管理器\",\"value\":{\"app\":\"files\"}}]}"
 #define WORK "{\"columns\":2,\"items\":[{\"id\":\"today\",\"type\":\"text\",\"rect\":[0,0,2,1]," \
 	"\"label\":\"便笺\",\"value\":{\"literal\":\"会议前备份\"}}]}"
 
@@ -37,9 +39,11 @@ static void draft_cases(void)
 	assert(!canvas_layout_read(factory, strlen(factory), &base));
 	assert(!canvas_draft_read(work, parsed, &draft));
 	diff = canvas_layout_diff(&base, &draft);
-	assert(diff.grid && diff.added == 1 && diff.removed == 1 && diff.changed == 0);
+	assert(diff.grid && diff.added == 1 && !diff.removed && diff.changed == 0);
 	diff = canvas_layout_diff(&draft, &draft);
 	assert(!diff.grid && !diff.added && !diff.removed && !diff.changed);
+	assert(!base.count);
+	assert(!canvas_layout_read(LEGACY_FACTORY, strlen(LEGACY_FACTORY), &base));
 	assert(base.count == 1 && base.tiles[0].value == CANVAS_APP_FILES && !strcmp(base.tiles[0].id, "files"));
 	const char unknown[] = "{\"columns\":2,\"items\":[{\"id\":\"bad\",\"type\":\"app\","
 		"\"rect\":[0,0,2,2],\"label\":\"unknown\",\"value\":{\"app\":\"arbitrary\"}}]}";
@@ -79,7 +83,7 @@ static void wallpaper_cases(void)
 static void pin_cases(void)
 {
 	static const char *const name = "时钟 \"工作\"";
-	const char *factory = canvas_template_body(CANVAS_FACTORY);
+	const char *factory = LEGACY_FACTORY;
 	struct canvas_layout base, pinned, moved;
 	char body[CANVAS_LAYOUT_BYTES + 1], duplicate[CANVAS_LAYOUT_BYTES + 1];
 	const char *clock = "org.example.Clock.desktop";
@@ -132,7 +136,7 @@ static void timer_cases(struct canvas_store *s, struct canvas_store *other, cons
 	assert(canvas_timer_get(s, 1, &timer) == CANVAS_OK && !timer.generation && !timer.deadline);
 	assert(canvas_timer_set(s, 1, 1, 0, deadline) == CANVAS_INVALID);
 	assert(canvas_layout_add_timer(factory, installed, &layout) == CANVAS_PIN_OK);
-	assert(canvas_layout_has_timer(&layout) && layout.tiles[1].value == CANVAS_TIMER);
+	assert(canvas_layout_has_timer(&layout) && layout.tiles[0].value == CANVAS_TIMER);
 	assert(canvas_layout_add_timer(installed, removed, &layout) == CANVAS_PIN_EXISTS);
 	assert(canvas_layout_add_timer(WORK, removed, &layout) == CANVAS_PIN_FULL);
 	assert(canvas_layout_remove_timer(installed, removed, &layout) == 0);
@@ -167,7 +171,7 @@ static void timer_cases(struct canvas_store *s, struct canvas_store *other, cons
 	assert(canvas_reminder_count(s, deadline, &total) == CANVAS_OK && total == 2);
 	assert(canvas_reminder_list(s, deadline, 0, reminders, 2, &listed) == CANVAS_OK && listed == 2);
 	assert(reminders[0].id == 1 && reminders[1].id == clone && reminders[1].deadline == deadline);
-	assert(!strcmp(reminders[0].title, "默认画布"));
+	assert(!strcmp(reminders[0].title, "超级画布"));
 	assert(canvas_reminder_list(s, deadline, 1, reminders, 1, &listed) == CANVAS_OK && listed == 1);
 	assert(reminders[0].id == clone);
 	assert(canvas_reminder_open(s, &reminders[0], &row, &layout) == CANVAS_STALE);
@@ -256,7 +260,7 @@ int main(int argc, char **argv)
 	s = canvas_open(argv[1]);
 	assert(s && !stat(path, &st) && (st.st_mode & 0777) == 0600);
 	assert(canvas_list(s, 0, rows, 6, &count) == CANVAS_OK && count == 1);
-	assert(rows[0].id == 1 && rows[0].revision == 1 && !strcmp(rows[0].title, "默认画布"));
+	assert(rows[0].id == 1 && rows[0].revision == 1 && !strcmp(rows[0].title, "超级画布"));
 	assert(canvas_current(s, &id) == CANVAS_OK && id == 1);
 	char body[1500];
 

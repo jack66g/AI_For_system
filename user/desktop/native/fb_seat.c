@@ -116,7 +116,7 @@ int fb_seat_close(struct fb_seat *s)
 }
 
 int fb_seat_open(struct fb_seat *s, const char *fb, const char *tty, const char *mouse,
-		 int width, int height)
+		 int width, int height, int fill)
 {
 	static const int signals[] = { SIGUSR1, SIGUSR2, SIGINT, SIGTERM, SIGHUP, SIGTSTP };
 	struct stat info;
@@ -151,7 +151,7 @@ int fb_seat_open(struct fb_seat *s, const char *fb, const char *tty, const char 
 		goto fail;
 	s->pixels = mapped;
 	s->width = (int)s->mode.xres;
-	s->height = s->width * height / width;
+	s->height = fill ? (int)s->mode.yres : s->width * height / width;
 	if (s->height > (int)s->mode.yres) {
 		s->height = (int)s->mode.yres;
 		s->width = s->height * width / height;
@@ -236,66 +236,140 @@ static int visible(const struct fb_seat *s)
 	return console.v_active == minor(tty.st_rdev);
 }
 
-enum { POINTER_WIDTH = 16, POINTER_HEIGHT = 24 };
-/* The first painted pixel is also the click hotspot. */
-static const char pointer_mask[POINTER_HEIGHT][POINTER_WIDTH + 1] = {
-	"#...............",
-	"#O#.............",
-	"#OO#............",
-	"#OOO#...........",
-	"#OOOO#..........",
-	"#OOOOO#.........",
-	"#OOOOOO#........",
-	"#OOOOOOO#.......",
-	"#OOOOOOOO#......",
-	"#OOOOOOOOO#.....",
-	"#OOOOOOOOOO#....",
-	"#OOOOOOOOOOO#...",
-	"#OOOOOOOOOOOO#..",
-	"#OOOOOOOOOOOOO#.",
-	"#OOOOOOOOOO#####",
-	"#OOOOOO#OO#.....",
-	"#OOOO##.#OO#....",
-	"#OOO#...#OO#....",
-	"#OO#.....#OO#...",
-	"#O#......#OO#...",
-	"##........#OO#..",
-	"#.........#OO#..",
-	"...........##...",
-	"............#...",
-};
+struct cursor_point { int x, y; };
 
-static void paint_pointer(struct fb_seat *s, const struct surface *frame, int left, int top, int restore)
+static int inside(const struct cursor_point *points, size_t count, int x, int y)
+{
+	int hit = 0;
+
+	for (size_t i = 0, previous = count - 1; i < count; previous = i++) {
+		int ax = points[previous].x * 16, ay = points[previous].y * 16;
+		int bx = points[i].x * 16, by = points[i].y * 16;
+
+		if ((ay > y) != (by > y)) {
+			int cross = (bx - ax) * (y - ay) - (x - ax) * (by - ay);
+
+			hit ^= (by > ay) ? cross > 0 : cross < 0;
+		}
+	}
+	return hit;
+}
+
+static int cursor_contains(enum desktop_pointer kind, int x, int y)
+{
+	static const struct cursor_point arrow[] = {
+		{1, 1}, {18, 15}, {12, 15}, {16, 21}, {13, 23}, {9, 17}, {4, 22},
+	};
+	static const struct cursor_point hand[] = {
+		{8, 2}, {11, 2}, {12, 10}, {13, 6}, {16, 7}, {17, 9}, {19, 9},
+		{21, 11}, {21, 17}, {18, 22}, {9, 22}, {3, 13}, {4, 11}, {8, 14},
+	};
+	static const struct cursor_point fist[] = {
+		{4, 8}, {7, 5}, {11, 6}, {13, 4}, {18, 5}, {21, 9},
+		{21, 16}, {19, 21}, {8, 21}, {4, 16},
+	};
+	static const struct cursor_point resize[] = {
+		{3, 3}, {11, 3}, {8, 6}, {18, 16}, {21, 13}, {21, 21},
+		{13, 21}, {16, 18}, {6, 8}, {3, 11},
+	};
+	switch (kind) {
+	case DESKTOP_POINTER_ARROW: return inside(arrow, sizeof(arrow) / sizeof(arrow[0]), x, y);
+	case DESKTOP_POINTER_GRAB: return inside(hand, sizeof(hand) / sizeof(hand[0]), x, y);
+	case DESKTOP_POINTER_GRABBING: return inside(fist, sizeof(fist) / sizeof(fist[0]), x, y);
+	case DESKTOP_POINTER_RESIZE: return inside(resize, sizeof(resize) / sizeof(resize[0]), x, y);
+	case DESKTOP_POINTER_TEXT:
+		return (x >= 11 * 16 && x < 13 * 16 && y >= 3 * 16 && y < 21 * 16) ||
+		       (x >= 7 * 16 && x < 17 * 16 &&
+			((y >= 3 * 16 && y < 5 * 16) || (y >= 19 * 16 && y < 21 * 16)));
+	case DESKTOP_POINTER_BLOCKED: {
+		int dx = x - 12 * 16, dy = y - 12 * 16;
+		int distance = dx * dx + dy * dy;
+
+		return distance <= 144 * 144 &&
+		       (distance >= 112 * 112 || (dx - dy >= -21 && dx - dy <= 21));
+	}
+	}
+	return 0;
+}
+
+static void cache_pointer(struct fb_seat *s)
+{
+	int size = s->cursor_size;
+
+	if (s->pointer_cache_ready && s->pointer_cached == s->pointer)
+		return;
+	for (int y = 0; y < size; ++y)
+		for (int x = 0; x < size; ++x) {
+			int coverage = 0;
+
+			for (int j = 0; j < 4; ++j)
+				for (int i = 0; i < 4; ++i)
+					coverage += cursor_contains(s->pointer, (x * 8 + i * 2 + 1) * 48 / size,
+								    (y * 8 + j * 2 + 1) * 48 / size);
+			s->pointer_cover[y * size + x] = (unsigned char)coverage;
+		}
+	s->pointer_cached = s->pointer;
+	s->pointer_cache_ready = 1;
+}
+
+static unsigned cover_at(const struct fb_seat *s, int x, int y)
+{
+	int size = s->cursor_size;
+
+	return x < 0 || y < 0 || x >= size || y >= size ? 0 : s->pointer_cover[y * size + x];
+}
+
+static int pointer_offset(const struct fb_seat *s, enum desktop_pointer kind)
+{
+	return kind == DESKTOP_POINTER_ARROW ? s->cursor_size / 24 : s->cursor_size / 2;
+}
+
+static void paint_pointer(struct fb_seat *s, const struct surface *frame,
+			  int hotspot_x, int hotspot_y, enum desktop_pointer kind, int restore)
 {
 	const struct fb_var_screeninfo *m = &s->mode;
 	unsigned bytes = m->bits_per_pixel / 8;
-	uint32_t dark = encode(m, 18, 24, 27);
-	uint32_t light = encode(m, 250, 252, 251);
-	uint32_t black = encode(m, 0, 0, 0);
-	int height = s->cursor_size;
-	int width = (POINTER_WIDTH * height + POINTER_HEIGHT - 1) / POINTER_HEIGHT;
+	int offset = pointer_offset(s, kind);
+	int left = hotspot_x - offset, top = hotspot_y - offset;
+	int size = s->cursor_size;
 
-	for (int y = top; y < top + height && y < (int)m->yres; ++y) {
+	if (!restore)
+		cache_pointer(s);
+	for (int y = top < 0 ? 0 : top; y < top + size && y < (int)m->yres; ++y) {
 		unsigned char *row = s->pixels + (size_t)(y + m->yoffset) * s->fixed.line_length +
 			(size_t)m->xoffset * bytes;
-		const char *mask = pointer_mask[(y - top) * POINTER_HEIGHT / height];
 
-		for (int x = left; x < left + width && x < (int)m->xres; ++x) {
-			char mark = mask[(x - left) * POINTER_WIDTH / width];
-			uint32_t pixel = black;
+		for (int x = left < 0 ? 0 : left; x < left + size && x < (int)m->xres; ++x) {
+			const unsigned char *rgb = (const unsigned char[]){0, 0, 0};
+			unsigned opacity = 0, fill = 0;
 
-			if (!restore) {
-				if (mark == '.')
-					continue;
-				pixel = mark == 'O' ? light : dark;
-			} else if (x >= s->left && x < s->left + s->width &&
-				   y >= s->top && y < s->top + s->height) {
-				size_t source_x = (x - s->left) * frame->width / s->width;
-				size_t source_y = (y - s->top) * frame->height / s->height;
-				const unsigned char *rgb = frame->rgb + (source_y * frame->width + source_x) * 3;
+			if (x >= s->left && x < s->left + s->width &&
+			    y >= s->top && y < s->top + s->height) {
+				size_t sx = (x - s->left) * frame->width / s->width;
+				size_t sy = (y - s->top) * frame->height / s->height;
 
-				pixel = encode(m, rgb[0], rgb[1], rgb[2]);
+				rgb = frame->rgb + (sy * frame->width + sx) * 3;
 			}
+			if (!restore) {
+				int ux = x - left, uy = y - top;
+
+				fill = cover_at(s, ux, uy);
+				opacity = fill;
+				for (int j = -1; j <= 1; ++j)
+					for (int i = -1; i <= 1; ++i) {
+						unsigned adjacent = cover_at(s, ux + i, uy + j);
+
+						if (adjacent > opacity)
+							opacity = adjacent;
+					}
+				if (!opacity)
+					continue;
+			}
+			unsigned border = opacity - fill, background = 16 - opacity;
+			uint32_t pixel = encode(m, (247 * fill + 23 * border + rgb[0] * background) / 16,
+						(252 * fill + 34 * border + rgb[1] * background) / 16,
+						(254 * fill + 39 * border + rgb[2] * background) / 16);
+
 			memcpy(row + (size_t)x * bytes, &pixel, bytes);
 		}
 	}
@@ -303,9 +377,10 @@ static void paint_pointer(struct fb_seat *s, const struct surface *frame, int le
 
 static void present_pointer(struct fb_seat *s, const struct surface *frame)
 {
-	paint_pointer(s, frame, s->x, s->y, 0);
+	paint_pointer(s, frame, s->x, s->y, s->pointer, 0);
 	s->cursor_x = s->x;
 	s->cursor_y = s->y;
+	s->pointer_drawn = s->pointer;
 	s->cursor_drawn = 1;
 }
 
@@ -317,9 +392,9 @@ int fb_seat_pointer(struct fb_seat *s, const struct surface *frame)
 
 	if (rc <= 0)
 		return rc;
-	if (s->x == s->cursor_x && s->y == s->cursor_y)
+	if (s->x == s->cursor_x && s->y == s->cursor_y && s->pointer == s->pointer_drawn)
 		return 0;
-	paint_pointer(s, frame, s->cursor_x, s->cursor_y, 1);
+	paint_pointer(s, frame, s->cursor_x, s->cursor_y, s->pointer_drawn, 1);
 	present_pointer(s, frame);
 	return 0;
 }

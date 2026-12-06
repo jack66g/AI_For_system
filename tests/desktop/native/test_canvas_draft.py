@@ -113,22 +113,18 @@ def run(root):
             key(b"\x1b")
             key(b"a")
             key(b"b", proof="01-design-in-chat")
-            natural = "把文件管理器快捷方式移到右下角，其他布局照旧。"
+            natural = "在右下角添加文件管理器快捷方式，其他布局照旧。"
             key(natural.encode())
             key(b"\x1b[19~", "Canvas opened.")
             key(b"\x1b[18~", "AI workspace opened.")
             assert not model.calls, "desktop navigation must not send the draft"
             key(b"\r", "Chat turn saved.", "Recent messages (4)", proof="02-saved-draft")
-            assert len(model.calls) == 1 and not model.calls[0].get("tools")
+            assert len(model.calls) == 1
             turns = json.dumps(model.calls[0]["messages"], ensure_ascii=False)
             assert all(value in turns for value in ("蓝杉", natural, "aik-canvas", "<=512"))
             request = model.calls[0]["messages"][-1]["content"]
             reference = request.split("Current layout of the most recently opened canvas:\n", 1)[1]
-            shortcuts = [tile for tile in json.loads(reference)["items"] if tile["type"] == "app"]
-            assert len(shortcuts) == 1 and shortcuts[0]["rect"] == [0, 0, 2, 2]
-            base = json.loads(reference)
-            base["items"][-1]["rect"] = [9, 4, 2, 2]
-            assert base == DRAFT
+            assert json.loads(reference) == {"columns": 12, "items": []}
             assert json.loads(history(database, sid)[-1][1])[0]["text"] == fenced(DRAFT)
             assert heads() == [(1,), (1,)]
 
@@ -184,7 +180,7 @@ def run(root):
             key(b"\r", "Chat turn saved.", "Recent messages (4)")
             key(b"g")
             assert heads() == [(1,), (4,)]
-            assert len(model.calls) == 3 and all(not call.get("tools") for call in model.calls)
+            assert len(model.calls) == 3
 
             key(b"d", "Desktop switcher opened.")
             key(b"2", "Canvas opened.")
@@ -216,7 +212,7 @@ def run(root):
                 "WHERE r.canvas_id=2 AND r.number IN (6,7) ORDER BY r.number"
             )]
             assert bodies == [{**DRAFT, "wallpaper": "basalt"}, {**DRAFT, "wallpaper": "plain"}]
-            assert len(model.calls) == 5 and all(not call.get("tools") for call in model.calls)
+            assert len(model.calls) == 5
 
             key(b"a")
             key(b"b")

@@ -11,7 +11,7 @@
 #include <time.h>
 
 enum {
-	WIDTH = DESKTOP_WIDTH, HEIGHT = DESKTOP_HEIGHT, APP_MOUSE = 256, APP_PIN_MOUSE = APP_MOUSE + APP_PAGE, CANVAS_PIN_MOUSE = 320, DESKTOP_COPY_MOUSE = 400, FILE_PATH_MOUSE = 512, APPS_COLUMNS = 4,
+	WIDTH = DESKTOP_WIDTH, HEIGHT = DESKTOP_HEIGHT, APP_MOUSE = 256, APP_PIN_MOUSE = APP_MOUSE + APP_PAGE, CANVAS_PIN_MOUSE = 320, OVERVIEW_PICK = 400, DOCK_SOUND = 450, FILE_PATH_MOUSE = 512, APPS_COLUMNS = 4,
 	THUMB_WIDTH = 320, THUMB_HEIGHT = 192,
 	FILE_WINDOW_WIDTH = 1100, FILE_WINDOW_HEIGHT = 714, FILE_TITLE_HEIGHT = 54,
 	FILE_MINIMIZE_X = 825,
@@ -29,16 +29,21 @@ struct canvas_file_window {
 	struct file_browser browser;
 	int64_t canvas_id;
 	enum canvas_mode back;
-	int x, y, moving, drag_x, drag_y;
+	int x, y, moving, drag_x, drag_y, minimized;
 };
 
-static struct canvas_file_window **file_window_slot(struct canvas_ui *ui)
+static struct canvas_file_window **file_window_at(struct canvas_ui *ui, int64_t owner)
 {
 	struct canvas_file_window **slot = &ui->file_windows;
 
-	while (*slot && (*slot)->canvas_id != ui->current.id)
+	while (*slot && (*slot)->canvas_id != owner)
 		slot = &(*slot)->next;
 	return slot;
+}
+
+static struct canvas_file_window **file_window_slot(struct canvas_ui *ui)
+{
+	return file_window_at(ui, ui->current.id);
 }
 
 static void close_file_window(struct canvas_file_window **slot)
@@ -108,58 +113,100 @@ static const char *x11_title(const struct canvas_x11_window *window)
 	return window->item.id[0] ? window->item.name : "时钟";
 }
 
-static void desktop_dock(struct canvas_ui *ui, struct surface *s)
+static void dock_item(struct canvas_ui *ui, struct surface *s, int x, int key,
+		      enum desktop_icon icon, const char *name, int active, int running)
 {
-	panel(s, 532, 784, 376, 70, 15, DARK);
-	panel(s, 544, 794, 173, 50, 8, FOCUS);
-	for (int row = 0; row < 2; ++row)
-		for (int column = 0; column < 2; ++column)
-			panel(s, 563 + column * 13, 807 + row * 13, 9, 9, 2, INK);
-	writing(s, 603, 808, 107, 18, 1, INK, "应用");
-	hot(ui, 544, 794, 173, 50, 'm');
-	panel(s, 727, 794, 169, 50, 8, DOCK);
-	folder_icon(s, 740, 801, 35);
-	writing(s, 786, 808, 105, 18, 1, WHITE, "文件");
-	if (*file_window_slot(ui))
-		panel(s, 794, 836, 37, 3, 1, FOCUS);
-	hot(ui, 727, 794, 169, 50, 'f');
-	if (ui->mode != CANVAS_DESKTOP && ui->mode != CANVAS_X11)
-		return;
-	int count = 0;
+	const int hovered = ui->dock_hover == key;
+
+	if (active > 0 || hovered)
+		panel(s, x, DESKTOP_DOCK_Y + 4, 48, 44, 9, active ? 0x405966 : 0x314651);
+	if (icon == DESKTOP_ICON_FILES)
+		folder_icon(s, x + 10, DESKTOP_DOCK_Y + 9, 28);
+	else
+		surface_desktop_icon(s, icon, x + 12, DESKTOP_DOCK_Y + 11, active < 0 ? 0x8a9fa9 : 0xecf3f4);
+	if (running)
+		panel(s, x + 18, DESKTOP_DOCK_Y + 43, 12, 3, 1, 0xa3d8e7);
+	hot(ui, x, DESKTOP_DOCK_Y + 4, 48, 44, key);
+	if (hovered) {
+		int left = x > WIDTH - 236 ? WIDTH - 236 : x;
+
+		panel(s, left, DESKTOP_DOCK_Y - 48, 202, 38, 8, 0x182830);
+		writing(s, left + 12, DESKTOP_DOCK_Y - 39, 180, 16, 1, WHITE, name);
+	}
+}
+
+static void desktop_dock(struct canvas_ui *ui, struct surface *s, const struct desktop_readings *status,
+			 int64_t count, int notices_open, int settings_open)
+{
+	int running = 0;
 
 	for (size_t i = 0; i < CANVAS_X11_LIMIT; ++i)
-		count += x11_on_canvas(ui, &ui->x11[i]);
-	if (!count)
-		return;
-	int step = count <= 2 ? 208 : 124;
-	int left = 915;
+		running += ui->mode != CANVAS_MANAGE && x11_on_canvas(ui, &ui->x11[i]);
+	int files = (WIDTH - 48 - 54 * running) / 2;
+	int x = files + 54;
 
-	panel(s, left - 8, 784, count * step + 10, 70, 15, DARK);
-	for (size_t i = 0; i < CANVAS_X11_LIMIT; ++i) {
-		const struct canvas_x11_window *window = &ui->x11[i];
+	surface_desktop_dock(s);
+	dock_item(ui, s, 48, 'm', DESKTOP_ICON_APPS, "应用 · M", 0, 0);
+	dock_item(ui, s, 103, 'd', DESKTOP_ICON_SPACES, "画布总览 · D", 0, 0);
+	dock_item(ui, s, 158, 'e', DESKTOP_ICON_LAYOUT, "布置画布 · E", ui->mode == CANVAS_MANAGE, 0);
+	dock_item(ui, s, files, 'f', DESKTOP_ICON_FILES, "文件管理器 · F", ui->mode == CANVAS_FILES,
+		  *file_window_slot(ui) != NULL);
+	if (ui->mode != CANVAS_MANAGE)
+		for (size_t i = 0; i < CANVAS_X11_LIMIT; ++i) {
+			const struct canvas_x11_window *window = &ui->x11[i];
 
-		if (!x11_on_canvas(ui, window))
-			continue;
-		int focused = ui->mode == CANVAS_X11 && i == ui->x11_active;
+			if (!x11_on_canvas(ui, window))
+				continue;
+			dock_item(ui, s, x, X11_DOCK_MOUSE + (int)i, DESKTOP_ICON_WINDOW, x11_title(window),
+				  ui->mode == CANVAS_X11 && i == ui->x11_active, 1);
+			x += 54;
+		}
+	dock_item(ui, s, DESKTOP_DOCK_NET_X, 'z', DESKTOP_ICON_NETWORK,
+		  status->network_ready ? "本地网络已连接" : "暂无网络连接", status->network_ready - 1, 0);
+	dock_item(ui, s, DESKTOP_DOCK_SOUND_X, DOCK_SOUND, DESKTOP_ICON_SOUND,
+		  status->audio_ready ? "音频设备已检测到" : "暂无音频设备", status->audio_ready - 1, 0);
+	dock_item(ui, s, DESKTOP_DOCK_SETTINGS_X, 's', DESKTOP_ICON_SETTINGS, "设置 · F10", settings_open, 0);
+	dock_item(ui, s, DESKTOP_DOCK_NOTICE_X, 'n', DESKTOP_ICON_BELL, "通知 · F9", notices_open, 0);
+	if (count > 0)
+		panel(s, DESKTOP_DOCK_NOTICE_X + 32, DESKTOP_DOCK_Y + 9, 8, 8, 4, 0xffc37d);
+	surface_dock_clock(s);
+}
 
-		panel(s, left, 794, step - 8, 50, 8, focused ? FOCUS : DOCK);
-		writing(s, left + 12, 808, step - 32, 18, 1, focused ? INK : WHITE, x11_title(window));
-		if (!window->minimized)
-			panel(s, left + 14, 836, 33, 3, 1, focused ? INK : FOCUS);
-		hot(ui, left, 794, step - 8, 50, X11_DOCK_MOUSE + (int)i);
-		left += step;
-	}
+static int uses_dock(enum canvas_mode mode)
+{
+	return mode == CANVAS_DESKTOP || mode == CANVAS_FILES || mode == CANVAS_X11 ||
+	       mode == CANVAS_MANAGE;
+}
+
+int canvas_ui_dock_hover(struct canvas_ui *ui, int x, int y)
+{
+	int key = 0;
+
+	if (uses_dock(ui->mode) && y >= DESKTOP_DOCK_Y + 4 && y < DESKTOP_DOCK_Y + 48)
+		for (size_t i = 0; i < ui->hit_count; ++i) {
+			const struct canvas_hotspot *hit = &ui->hits[i];
+
+			if (hit->y == DESKTOP_DOCK_Y + 4 && x >= hit->x && x < hit->x + hit->width) {
+				key = hit->key;
+				break;
+			}
+		}
+	if (ui->dock_hover == key)
+		return 0;
+	ui->dock_hover = key;
+	return 1;
 }
 
 static void draw_manage(struct canvas_ui *ui, struct surface *s)
 {
-	panel(s, 782, 60, 265, 334, 12, DARK);
-	writing(s, 800, 75, 229, 17, 1, SUBTLE, ui->current.title);
-	button(ui, s, 798, 111, 233, "外观  W", 'w', 0);
-	button(ui, s, 798, 166, 233, "组件  G", 'g', 0);
-	button(ui, s, 798, 221, 233, "版本历史  H", 'h', 0);
-	button(ui, s, 798, 276, 233, "更换布局  L", 'l', 0);
-	button(ui, s, 798, 331, 233, "画布改名  T", 't', 0);
+	panel(s, 42, 474, 259, 342, 14, DARK);
+	writing(s, 60, 488, 223, 17, 1, SUBTLE, ui->current.title);
+	button(ui, s, 58, 522, 227, "外观", 'w', 0);
+	button(ui, s, 58, 569, 227, "组件", 'g', 0);
+	button(ui, s, 58, 616, 227, "版本历史", 'h', 0);
+	button(ui, s, 58, 663, 227, "更换布局", 'l', 0);
+	button(ui, s, 58, 710, 227, "画布改名", 't', 0);
+	button(ui, s, 58, 757, 227, "返回文字控制台", 'q', 0);
 }
 
 static const char *error_text(enum canvas_result result)
@@ -210,6 +257,8 @@ static void set_list(struct canvas_ui *ui, int64_t offset)
 		ui->count = ui->more = 0;
 	ui->list_offset = offset;
 	ui->selected = 0;
+	ui->overview_focus = 0;
+	ui->overview_menu = 0;
 	if (ui->mode == CANVAS_SWITCHER)
 		for (size_t i = 0; i < ui->count; ++i)
 			ui->overview_loaded[i] = canvas_load(ui->store, ui->list[i].id, ui->list[i].revision,
@@ -262,11 +311,13 @@ void canvas_ui_switcher(struct canvas_ui *ui)
 		ui->mode = ui->overview_back;
 		return;
 	}
-	ui->overview_back = ui->mode == CANVAS_HIDDEN || ui->mode == CANVAS_X11 ?
+	ui->overview_back = ui->mode == CANVAS_HIDDEN || ui->mode == CANVAS_X11 || ui->mode == CANVAS_FILES ?
 		ui->mode : CANVAS_DESKTOP;
 	ui->overview_active = ui->overview_back == CANVAS_HIDDEN ? 0 : ui->current.id;
 	ui->app_notice[0] = 0;
 	ui->mode = CANVAS_SWITCHER;
+	ui->overview_move = 0;
+	ui->overview_drag = 0;
 	int64_t recent = ui->overview_active, offset = 0;
 
 	if (!recent)
@@ -276,7 +327,7 @@ void canvas_ui_switcher(struct canvas_ui *ui)
 	set_list(ui, offset / CANVAS_PAGE * CANVAS_PAGE);
 	for (size_t i = 0; i < ui->count; ++i)
 		if (ui->list[i].id == recent)
-			ui->selected = i;
+			ui->overview_focus = i + 1;
 	puts("Desktop switcher opened.");
 }
 
@@ -634,7 +685,6 @@ static void thumbnail_layout(struct canvas_ui *ui, struct surface *s, size_t ind
 	const struct canvas_layout *layout = &ui->overview_layout[index];
 
 	thumbnail_art(ui, s, layout->wallpaper, x, y, width, height);
-	panel(s, x, y, width, 9, 0, DARK);
 	for (size_t i = 0; i < layout->count; ++i) {
 		const struct canvas_tile *tile = &layout->tiles[i];
 		int left = x + (GRID_LEFT + tile->x * GRID_WIDTH / layout->columns) * width / WIDTH;
@@ -650,57 +700,194 @@ static void thumbnail_layout(struct canvas_ui *ui, struct surface *s, size_t ind
 			panel(s, left, top, right - left, h, 3, tile->accent ? FOCUS : PANEL);
 		}
 	}
-	panel(s, x + width / 3, y + height - 20, width / 3, 11, 3, DARK);
+	panel(s, x + 8, y + height - 12, width - 16, 7, 3, DARK);
+}
+
+enum { OVERVIEW_FILE = CANVAS_X11_LIMIT + 1 };
+struct overview_box { int x, y, w, h; };
+
+static struct overview_box overview_card(const struct canvas_ui *ui, size_t index)
+{
+	int columns = ui->count < 2 ? (int)ui->count + 2 : 4;
+	int width = columns == 3 ? 392 : columns == 2 ? 442 : 320;
+	int height = columns == 4 ? 224 : 278;
+	int start = (WIDTH - columns * width - (columns - 1) * 18) / 2;
+
+	return (struct overview_box){ start + (int)(index % columns) * (width + 18),
+		157 + (int)(index / columns) * (height + 22), width, height };
+}
+
+static int in_box(struct overview_box box, int x, int y)
+{
+	return x >= box.x && x < box.x + box.w && y >= box.y && y < box.y + box.h;
+}
+
+static size_t overview_at(const struct canvas_ui *ui, int x, int y)
+{
+	for (size_t i = 0; i <= ui->count + 1; ++i)
+		if (in_box(overview_card(ui, i), x, y))
+			return i;
+	return CANVAS_PAGE + 2;
+}
+
+static struct overview_box overview_window_box(struct overview_box card, int x, int y, int w, int h)
+{
+	int width = card.w - 14, height = card.h - 55;
+
+	return (struct overview_box){ card.x + 7 + x * width / WIDTH, card.y + 7 + y * height / HEIGHT,
+		w * width / WIDTH, h * height / HEIGHT };
+}
+
+static int x11_outer_height(const struct canvas_ui *, int width);
+
+static struct overview_box overview_x11_box(const struct canvas_ui *ui, struct overview_box card,
+					   const struct canvas_x11_window *w)
+{
+	return overview_window_box(card, w->box.x, w->box.y, w->box.width + 2 * X11_BORDER,
+				   x11_outer_height(ui, w->box.width));
+}
+
+static struct overview_box overview_file_box(struct overview_box card, const struct canvas_file_window *w)
+{
+	return overview_window_box(card, w->x, w->y, FILE_WINDOW_WIDTH, FILE_WINDOW_HEIGHT);
+}
+
+static size_t overview_windows(const struct canvas_ui *ui, int64_t owner, size_t slots[CANVAS_X11_LIMIT])
+{
+	size_t count = 0;
+
+	for (size_t i = 0; i < CANVAS_X11_LIMIT; ++i) {
+		const struct canvas_x11_window *window = &ui->x11[i];
+		size_t slot = count;
+
+		if (window->owner != owner || window->minimized)
+			continue;
+		while (slot && ui->x11[slots[slot - 1]].order > window->order) {
+			slots[slot] = slots[slot - 1];
+			--slot;
+		}
+		slots[slot] = i;
+		++count;
+	}
+	return count;
+}
+
+static void thumbnail_window(struct surface *s, struct overview_box box, const unsigned char *pixels)
+{
+	int x = box.x + 3, y = box.y + 9, w = box.w - 6, h = box.h - 12;
+
+	panel(s, box.x, box.y, box.w, box.h, 4, 0x243942);
+	panel(s, x, y, w, h, 1, 0xdde9e8);
+	if (!pixels || w <= 0 || h <= 0)
+		return;
+	int left = x * s->width / WIDTH, top = y * s->height / HEIGHT;
+	int span = (x + w) * s->width / WIDTH - left;
+	int rows = (y + h) * s->height / HEIGHT - top;
+
+	for (int row = 0; row < rows; ++row) {
+		unsigned char *dst = s->rgb + 3 * ((size_t)(top + row) * s->width + left);
+		const unsigned char *src = pixels + 3 * (size_t)(row * AIK_X11_HEIGHT / rows) * AIK_X11_WIDTH;
+
+		for (int col = 0; col < span; ++col)
+			memcpy(dst + 3 * col, src + 3 * (col * AIK_X11_WIDTH / span), 3);
+	}
+}
+
+static void draw_canvas_thumbnail(struct canvas_ui *ui, struct surface *s, size_t index,
+				  struct overview_box card)
+{
+	int64_t owner = ui->list[index].id;
+	size_t slots[CANVAS_X11_LIMIT];
+	size_t count = overview_windows(ui, owner, slots);
+	struct canvas_file_window *files = *file_window_at(ui, owner);
+
+	thumbnail_layout(ui, s, index, card.x + 7, card.y + 7, card.w - 14, card.h - 55);
+	for (size_t i = 0; i < count; ++i) {
+		const struct canvas_x11_window *window = &ui->x11[slots[i]];
+
+		thumbnail_window(s, overview_x11_box(ui, card, window), window->pixels);
+	}
+	if (files && !files->minimized) {
+		struct overview_box box = overview_file_box(card, files);
+
+		thumbnail_window(s, box, NULL);
+		for (int i = 0; i < 3; ++i)
+			panel(s, box.x + 8, box.y + 15 + i * 6, box.w / 2, 2, 1, 0x798f91);
+	}
+}
+
+static size_t overview_window_at(struct canvas_ui *ui, size_t card, int x, int y)
+{
+	if (!card || card > ui->count)
+		return 0;
+	int64_t owner = ui->list[card - 1].id;
+	struct overview_box box = overview_card(ui, card);
+	struct canvas_file_window *files = *file_window_at(ui, owner);
+	size_t slots[CANVAS_X11_LIMIT], count = overview_windows(ui, owner, slots);
+
+	if (files && !files->minimized && in_box(overview_file_box(box, files), x, y))
+		return OVERVIEW_FILE;
+	while (count) {
+		size_t slot = slots[--count];
+
+		if (in_box(overview_x11_box(ui, box, &ui->x11[slot]), x, y))
+			return slot + 1;
+	}
+	return 0;
 }
 
 static void draw_overview(struct canvas_ui *ui, struct surface *s)
 {
-	size_t total = ui->count + 1;
-	int columns = total < 4 ? (int)total : 4;
-	int width = columns < 3 ? 455 : columns == 3 ? 410 : 318;
-	int image_height = columns < 3 ? 248 : columns == 3 ? 202 : 163;
-	int left = (WIDTH - columns * width - (columns - 1) * 18) / 2;
-	int row_height = image_height + 65;
+	writing(s, 55, 64, 850, 33, 1, WHITE, "画布总览");
+	button(ui, s, 1231, 59, 155, "返回", 27, 0);
+	for (size_t i = 0; i <= ui->count + 1; ++i) {
+		struct overview_box card = overview_card(ui, i);
+		int x = card.x, y = card.y, width = card.w;
+		int title_y = y + card.h - 36;
+		const struct canvas_summary *row = i && i <= ui->count ? &ui->list[i - 1] : NULL;
+		int active = i <= ui->count && ui->overview_active == (row ? row->id : 0);
+		int selected = i == ui->overview_focus || (ui->overview_drag && i == ui->overview_drop);
 
-	writing(s, 54, 72, 970, 28, 1, WHITE, "桌面总览");
-	button(ui, s, 1068, 68, 147, "新建桌面  N", 'n', 1);
-	button(ui, s, 1231, 68, 155, "返回  Esc", 27, 0);
-	for (size_t i = 0; i < total; ++i) {
-		int x = left + (int)(i % columns) * (width + 18);
-		int y = 149 + (int)(i / columns) * (row_height + 23);
-		const struct canvas_summary *row = i ? &ui->list[i - 1] : NULL;
-		int active = ui->overview_active == (row ? row->id : 0);
-		int selected = row && i - 1 == ui->selected;
-		char note[70];
-
-		panel(s, x, y, width, row_height, 10, active ? 0x74bba5 : selected ? 0xa3b9b2 : 0x425259);
-		panel(s, x + 3, y + 3, width - 6, row_height - 6, 8, active ? FOCUS : PANEL);
-		if (row) {
-			thumbnail_layout(ui, s, i - 1, x + 7, y + 7, width - 14, image_height - 4);
-			snprintf(note, sizeof(note), "%s版本 %" PRId64, active ? "当前  ·  " : "", row->revision);
-			writing(s, x + 13, y + image_height + 8, width - 103, 19, 1, INK, row->title);
-			writing(s, x + 13, y + image_height + 36, width - 100, 16, 1, MUTE, note);
-			button(ui, s, x + width - 85, y + image_height + 10, 72, "复制", DESKTOP_COPY_MOUSE + (int)i - 1, 0);
-			hot(ui, x, y, width, row_height, '1' + (int)i - 1);
+		panel(s, x, y, width, card.h, 13, selected ? 0xa3d8e7 : active ? 0x72b2ab : 0x4b5b65);
+		panel(s, x + 2, y + 2, width - 4, card.h - 4, 11, 0x263842);
+		if (!i) {
+			panel(s, x + 7, y + 7, width - 14, card.h - 55, 6, 0xdce8e7);
+			panel(s, x + 14, y + 15, width / 4, card.h - 71, 4, 0x758d92);
+			for (int j = 0; j < 4; ++j)
+				panel(s, x + width / 3, y + 26 + j * 17, width * (j + 4) / 14, 4, 2, 0x7e9396);
+			writing(s, x + 15, title_y, width - 103, 20, 1, WHITE, "专业 AI 桌面");
+		} else if (row) {
+			draw_canvas_thumbnail(ui, s, i - 1, card);
+			writing(s, x + 15, title_y, width - 103, 20, 1, WHITE, row->title);
 		} else {
-			panel(s, x + 7, y + 7, width - 14, image_height - 4, 0, 0xe9ede9);
-			panel(s, x + 7, y + 7, width - 14, 12, 0, DARK);
-			panel(s, x + 22, y + 34, width * 5 / 9, 11, 3, 0x526762);
-			panel(s, x + 22, y + 59, width - 44, image_height - 74, 6, PANEL);
-			for (int j = 0; j < 3; ++j)
-				panel(s, x + 37, y + 72 + j * 19, width * (j + 3) / 8, 6, 2, 0xc2d5ce);
-			writing(s, x + 13, y + image_height + 8, width - 26, 19, 1, INK, "AI 操作台");
-			writing(s, x + 13, y + image_height + 36, width - 26, 16, 1, MUTE,
-				active ? "当前  ·  固定桌面" : "固定桌面");
-			hot(ui, x, y, width, row_height, 'a');
+			int center = x + width / 2, mid = y + card.h / 2 - 19;
+
+			panel(s, center - 23, mid - 23, 46, 46, 13, 0x3b5360);
+			panel(s, center - 10, mid - 1, 20, 2, 1, WHITE);
+			panel(s, center - 1, mid - 10, 2, 20, 1, WHITE);
+			writing(s, center - 43, mid + 42, 95, 21, 1, WHITE, "新建画布");
 		}
+		if (active)
+			writing(s, x + width - 72, title_y + 2, 56, 16, 1, 0xa3d8e7, "当前");
+		hot(ui, x, y, width, card.h, OVERVIEW_PICK + (int)i);
+	}
+	if (ui->overview_menu && ui->overview_menu <= ui->count) {
+		struct overview_box card = overview_card(ui, ui->overview_menu);
+		int x = card.x + card.w - 156, y = card.y + 20;
+
+		panel(s, x, y, 148, 255, 10, 0x14242c);
+		button(ui, s, x + 6, y + 6, 136, "重命名", 't', 0);
+		button(ui, s, x + 6, y + 56, 136, "复制画布", 'c', 0);
+		button(ui, s, x + 6, y + 103, 136, "移动窗口", 'w', 0);
+		button(ui, s, x + 6, y + 151, 136, "前移画布", 'h', 0);
+		button(ui, s, x + 6, y + 199, 136, "后移画布", 'l', 0);
 	}
 	if (ui->list_offset)
-		button(ui, s, 54, 756, 153, "上一页  P", 'p', 0);
+		button(ui, s, 54, 755, 129, "上一页", 'p', 0);
 	if (ui->more)
-		button(ui, s, 226, 756, 155, "下一页  ]", ']', 0);
-	button(ui, s, 401, 756, 178, "最近画布  R", 'r', 0);
-	writing(s, 940, 770, 433, 18, 1, SUBTLE, "F7 上一桌面  ·  F8 下一桌面");
+		button(ui, s, 196, 755, 129, "下一页", ']', 0);
+	if (ui->overview_move)
+		writing(s, 440, 762, 700, 19, 1, 0xa3d8e7, "选择目标画布。回车移动，Esc 取消");
 }
 
 static void draw_switcher(struct canvas_ui *ui, struct surface *s)
@@ -960,9 +1147,8 @@ static void draw_cards(struct canvas_ui *ui, struct surface *s, const char *ram,
 			panel(s, left, top, 3, height, 0, color);
 			panel(s, left + width - 3, top, 3, height, 0, color);
 		}
-		desktop_dock(ui, s);
 		if (ui->pin_selected < ui->layout.count)
-			button(ui, s, 1118, 825, 246, "移出快捷方式  U", 'u', 0);
+			button(ui, s, 1118, 764, 246, "移出快捷方式", 'u', 0);
 	}
 }
 
@@ -1178,14 +1364,26 @@ static void draw_apps(struct canvas_ui *ui, struct surface *s)
 			ui->apps.gio ? "方向键选择   Enter 打开   Ctrl+G 固定" : "此席位可以打开内置应用");
 }
 
-static int x11_content_height(int width)
+static int x11_content_height(const struct canvas_ui *ui, int width)
 {
-	return width * AIK_X11_HEIGHT / AIK_X11_WIDTH;
+	int64_t numerator = (int64_t)AIK_X11_HEIGHT * ui->surface_width * HEIGHT;
+	int64_t denominator = (int64_t)AIK_X11_WIDTH * ui->surface_height * WIDTH;
+
+	if (!denominator || !numerator)
+		return width * AIK_X11_HEIGHT / AIK_X11_WIDTH;
+	return (int)((width * numerator + denominator - 1) / denominator);
 }
 
-static int x11_outer_height(int width)
+static int x11_width_for_height(const struct canvas_ui *ui, int height)
 {
-	return X11_HEADER + x11_content_height(width) + X11_BORDER;
+	int unit = x11_content_height(ui, AIK_X11_WIDTH);
+
+	return height * AIK_X11_WIDTH / unit;
+}
+
+static int x11_outer_height(const struct canvas_ui *ui, int width)
+{
+	return X11_HEADER + x11_content_height(ui, width) + X11_BORDER;
 }
 
 static size_t x11_top(const struct canvas_ui *ui, int include_minimized)
@@ -1229,6 +1427,10 @@ void canvas_ui_x11_opened(struct canvas_ui *ui, size_t slot)
 		count += x11_on_canvas(ui, &ui->x11[i]);
 	window->owner = ui->current.id;
 	window->box = (struct canvas_window_box){ X11_LEFT + count * 70, X11_TOP + count * 34, AIK_X11_WIDTH };
+	int max_width = x11_width_for_height(ui, X11_BOTTOM - window->box.y - X11_HEADER - X11_BORDER);
+
+	if (window->box.width > max_width)
+		window->box.width = max_width;
 	x11_raise(ui, slot);
 	ui->mode = CANVAS_X11;
 }
@@ -1290,7 +1492,7 @@ size_t canvas_ui_x11_hit(const struct canvas_ui *ui, int x, int y)
 		const struct canvas_window_box *box = &window->box;
 
 		if (canvas_ui_x11_visible(ui, i) && x >= box->x && y >= box->y &&
-		    x < box->x + box->width + 2 * X11_BORDER && y < box->y + x11_outer_height(box->width) &&
+		    x < box->x + box->width + 2 * X11_BORDER && y < box->y + x11_outer_height(ui, box->width) &&
 		    (hit == CANVAS_X11_LIMIT || window->order > ui->x11[hit].order))
 			hit = i;
 	}
@@ -1312,7 +1514,7 @@ int canvas_ui_x11_point(struct canvas_ui *ui, int x, int y, int focus, unsigned 
 	if (hit == CANVAS_X11_LIMIT || (!focus && hit != ui->x11_active))
 		return 0;
 	const struct canvas_window_box *box = &ui->x11[hit].box;
-	int width = box->width, height = x11_content_height(width);
+	int width = box->width, height = x11_content_height(ui, width);
 
 	x -= box->x + X11_BORDER;
 	y -= box->y + X11_HEADER;
@@ -1328,7 +1530,7 @@ int canvas_ui_x11_point(struct canvas_ui *ui, int x, int y, int focus, unsigned 
 void canvas_ui_x11_grab_point(const struct canvas_ui *ui, size_t slot, int x, int y, unsigned *app_x, unsigned *app_y)
 {
 	const struct canvas_window_box *box = &ui->x11[slot].box;
-	int width = box->width, height = x11_content_height(width);
+	int width = box->width, height = x11_content_height(ui, width);
 	int local_x = x - box->x - X11_BORDER, local_y = y - box->y - X11_HEADER;
 
 	local_x = local_x < 0 ? 0 : local_x >= width ? width - 1 : local_x;
@@ -1342,11 +1544,11 @@ static void draw_x11(struct canvas_ui *ui, struct surface *s, size_t slot)
 	const struct canvas_x11_window *window = &ui->x11[slot];
 	const struct canvas_window_box *box = window->dragging ? &window->preview : &window->box;
 	int left = box->x + X11_BORDER, top = box->y + X11_HEADER;
-	int right = left + box->width, bottom = top + x11_content_height(box->width);
+	int right = left + box->width, bottom = top + x11_content_height(ui, box->width);
 
 	int active = slot == ui->x11_active;
 
-	panel(s, box->x, box->y, box->width + 2 * X11_BORDER, x11_outer_height(box->width), 13,
+	panel(s, box->x, box->y, box->width + 2 * X11_BORDER, x11_outer_height(ui, box->width), 13,
 	      active ? DARK : NIGHT);
 	writing(s, left, box->y + 20, box->width - X11_CONTROLS - 12, 23, 1, active ? WHITE : SUBTLE,
 		x11_title(window));
@@ -1392,6 +1594,93 @@ static void draw_x11_stack(struct canvas_ui *ui, struct surface *s)
 	}
 	for (size_t i = 0; i < count; ++i)
 		draw_x11(ui, s, sorted[i]);
+}
+
+static void overview_open(struct canvas_ui *ui, size_t index)
+{
+	use_canvas(ui, ui->list[index - 1].id, 1);
+	if (ui->result != CANVAS_OK)
+		return;
+	struct canvas_file_window *files = *file_window_slot(ui);
+	size_t slot = x11_top(ui, 0);
+
+	if (files && !files->minimized)
+		ui->mode = CANVAS_FILES;
+	else if (slot < CANVAS_X11_LIMIT)
+		x11_restore(ui, slot);
+}
+
+static int overview_move_window(struct canvas_ui *ui, size_t window, int64_t source, size_t target)
+{
+	struct canvas_summary row;
+
+	if (!target || target > ui->count || ui->list[target - 1].id == source ||
+	    canvas_find(ui->store, ui->list[target - 1].id, &row) != CANVAS_OK)
+		return 0;
+	if (window == OVERVIEW_FILE) {
+		struct canvas_file_window *files = *file_window_at(ui, source);
+
+		if (!files || *file_window_at(ui, row.id)) {
+			strcpy(ui->app_notice, "目标画布已有文件窗口，或来源窗口已关闭。");
+			return 0;
+		}
+		files->canvas_id = row.id;
+		files->back = CANVAS_DESKTOP;
+		if (ui->overview_active == source && ui->overview_back == CANVAS_FILES)
+			ui->overview_back = CANVAS_DESKTOP;
+	} else if (window && window <= CANVAS_X11_LIMIT) {
+		size_t slot = window - 1;
+
+		if (ui->x11[slot].owner != source)
+			return 0;
+		ui->x11[slot].owner = row.id;
+		ui->x11[slot].back = CANVAS_DESKTOP;
+		if (ui->current.id == source && ui->x11_active == slot) {
+			ui->x11_active = x11_top(ui, 0);
+			if (ui->x11_active == CANVAS_X11_LIMIT && ui->overview_back == CANVAS_X11)
+				ui->overview_back = CANVAS_DESKTOP;
+		}
+	} else {
+		return 0;
+	}
+	ui->overview_focus = target;
+	ui->overview_menu = 0;
+	ui->overview_move = 0;
+	strcpy(ui->app_notice, "窗口已移动。");
+	puts("Window moved across canvases.");
+	return 1;
+}
+
+static void overview_pick_window(struct canvas_ui *ui, size_t index)
+{
+	if (!index || index > ui->count)
+		return;
+	int64_t owner = ui->list[index - 1].id;
+	struct canvas_file_window *files = *file_window_at(ui, owner);
+	size_t slots[CANVAS_X11_LIMIT], count = overview_windows(ui, owner, slots);
+
+	ui->overview_menu = 0;
+	ui->overview_move = files && !files->minimized ? OVERVIEW_FILE : count ? slots[count - 1] + 1 : 0;
+	ui->overview_move_owner = owner;
+	if (!ui->overview_move)
+		strcpy(ui->app_notice, "这张画布没有可移动的窗口。");
+}
+
+static enum canvas_control overview_choose(struct canvas_ui *ui, size_t index)
+{
+	if (ui->overview_move) {
+		overview_move_window(ui, ui->overview_move, ui->overview_move_owner, index);
+		return CANVAS_STAY;
+	}
+	if (!index) {
+		canvas_ui_hide(ui);
+		return CANVAS_BACK_AI;
+	}
+	if (index == ui->count + 1)
+		create(ui, 0, 0);
+	else if (index <= ui->count)
+		overview_open(ui, index);
+	return CANVAS_STAY;
 }
 
 static void draw_timer_panel(struct canvas_ui *ui, struct surface *s)
@@ -1463,37 +1752,22 @@ void canvas_ui_draw(struct canvas_ui *ui, struct surface *s, const struct deskto
 		wallpaper_clear(&ui->wallpaper);
 	if (!show_wallpaper || wallpaper_draw(&ui->wallpaper, choice, s))
 		panel(s, 0, 0, WIDTH, HEIGHT, 0, show_wallpaper || ui->mode == CANVAS_APPS ? 0x173239 : NIGHT);
-	surface_desktop_bar(s);
-	surface_bar_clock(s);
-	if (ui->mode == CANVAS_DESKTOP || ui->mode == CANVAS_MANAGE) {
-		bar_action(ui, s, 28, 115, "桌面 D", 'd', 0);
-		surface_bar_item(s, 157, 547, ui->current.title, 0);
-		bar_action(ui, s, 700, 118, "AI 操作台", 'a', 0);
-		char notices[50];
-
-		surface_notice_label(notices, notice_count);
-		bar_action(ui, s, 829, 113, "布置 E", 'e', ui->mode == CANVAS_MANAGE);
-		bar_action(ui, s, 948, 144, notices, 'n', notices_open || notice_count > 0);
-		bar_action(ui, s, DESKTOP_SETTINGS_X, DESKTOP_SETTINGS_W, "设置", 's', settings_open);
-		bar_action(ui, s, 1222, 101, "退出 Q", 'q', 0);
-	} else if (ui->mode != CANVAS_APPS && ui->mode != CANVAS_RENAME &&
-		   ui->mode != CANVAS_TIMER_PANEL && ui->mode != CANVAS_X11) {
-		bar_action(ui, s, 28, 115, "桌面 D", 'd', 0);
-		bar_action(ui, s, 1100, 113, "AI 操作台", 'a', 0);
-		bar_action(ui, s, 1222, 101, "退出 Q", 'q', 0);
-	}
-	if (ui->mode == CANVAS_APPS || ui->mode == CANVAS_X11) {
-		if (ui->mode == CANVAS_APPS)
-			draw_apps(ui, s);
-		else {
-			draw_cards(ui, s, readings->ram, readings->disk);
-			bar_action(ui, s, 28, 115, "桌面 D", 'd', 0);
-			surface_bar_item(s, 157, 547, ui->current.title, 0);
-			bar_action(ui, s, 948, 144, "应用 F12", 'm', 0);
-			bar_action(ui, s, 1100, 113, "AI 操作台", 'a', 0);
-			draw_x11_stack(ui, s);
-			desktop_dock(ui, s);
+	if (!uses_dock(ui->mode) && ui->mode != CANVAS_SWITCHER) {
+		surface_desktop_bar(s);
+		surface_bar_clock(s);
+		if (ui->mode != CANVAS_APPS && ui->mode != CANVAS_RENAME && ui->mode != CANVAS_TIMER_PANEL) {
+			bar_action(ui, s, 28, 115, "画布总览", 'd', 0);
+			bar_action(ui, s, 1100, 113, "专业 AI", 'a', 0);
 		}
+	}
+	if (ui->mode == CANVAS_APPS) {
+		draw_apps(ui, s);
+		return;
+	}
+	if (ui->mode == CANVAS_X11) {
+		draw_cards(ui, s, readings->ram, readings->disk);
+		draw_x11_stack(ui, s);
+		desktop_dock(ui, s, readings, notice_count, notices_open, settings_open);
 		return;
 	}
 	switch (ui->mode) {
@@ -1502,7 +1776,6 @@ void canvas_ui_draw(struct canvas_ui *ui, struct surface *s, const struct deskto
 	case CANVAS_HISTORY: draw_history(ui, s); break;
 	case CANVAS_MANAGE:
 		draw_cards(ui, s, readings->ram, readings->disk);
-		desktop_dock(ui, s);
 		draw_manage(ui, s);
 		break;
 	case CANVAS_TIMER_PANEL:
@@ -1515,7 +1788,9 @@ void canvas_ui_draw(struct canvas_ui *ui, struct surface *s, const struct deskto
 		break;
 	default: draw_cards(ui, s, readings->ram, readings->disk); break;
 	}
-	writing(s, 54, 831, ui->mode == CANVAS_DESKTOP && ui->pin_selected < ui->layout.count ? 1030 : 1332,
+	if (uses_dock(ui->mode))
+		desktop_dock(ui, s, readings, notice_count, notices_open, settings_open);
+	writing(s, 54, uses_dock(ui->mode) ? 805 : 831, ui->mode == CANVAS_DESKTOP && ui->pin_selected < ui->layout.count ? 1030 : 1332,
 		16, 1, WARN,
 		ui->mode == CANVAS_RENAME && ui->name_overflow ? "名称超过长度限制，请删减。" :
 		ui->app_notice[0] ? ui->app_notice :
@@ -1602,6 +1877,7 @@ static void open_files(struct canvas_ui *ui)
 		*slot = window;
 	}
 	window->back = ui->mode == CANVAS_APPS ? CANVAS_APPS : CANVAS_DESKTOP;
+	window->minimized = 0;
 	ui->mode = CANVAS_FILES;
 	ui->app_notice[0] = 0;
 	ui->result = CANVAS_OK;
@@ -2001,6 +2277,17 @@ void canvas_ui_arrow(struct canvas_ui *ui, enum canvas_arrow arrow)
 					 arrow == CANVAS_UP ? 'k' : arrow == CANVAS_DOWN ? 'j' : 'u');
 		return;
 	}
+	if (ui->mode == CANVAS_SWITCHER) {
+		size_t columns = ui->count < 2 ? ui->count + 2 : 4;
+		int delta = arrow == CANVAS_RIGHT ? 1 : arrow == CANVAS_LEFT ? -1 :
+			arrow == CANVAS_DOWN ? (int)columns : -(int)columns;
+		int next = (int)ui->overview_focus + delta;
+
+		ui->overview_menu = 0;
+		if (next >= 0 && next <= (int)ui->count + 1)
+			ui->overview_focus = (size_t)next;
+		return;
+	}
 	if (ui->mode != CANVAS_APPS || !ui->app_count)
 		return;
 
@@ -2077,39 +2364,40 @@ static int file_window_position(const struct canvas_file_window *window, int fro
 	return 1;
 }
 
-static int x11_window_position(const struct canvas_window_box *box, int from_x, int from_y,
+static int x11_window_position(const struct canvas_ui *ui, const struct canvas_window_box *box, int from_x, int from_y,
 			       int x, int y, struct canvas_window_box *target)
 {
 	int right = box->x + box->width + 2 * X11_BORDER;
-	int bottom = box->y + x11_outer_height(box->width);
+	int bottom = box->y + x11_outer_height(ui, box->width);
 	int dx = x - from_x, dy = y - from_y;
 
 	*target = *box;
 	if (from_x >= box->x && from_x < right - X11_BORDER - X11_CONTROLS &&
 	    from_y >= box->y && from_y < box->y + X11_HEADER) {
 		target->x = limit_coordinate(box->x + dx, 14, WIDTH - 14 - 2 * X11_BORDER - box->width);
-		target->y = limit_coordinate(box->y + dy, DESKTOP_BAR_HEIGHT + 10, X11_BOTTOM - x11_outer_height(box->width));
+		target->y = limit_coordinate(box->y + dy, DESKTOP_BAR_HEIGHT + 10, X11_BOTTOM - x11_outer_height(ui, box->width));
 		return 1;
 	}
 	if (from_x < right - X11_GRIP || from_x >= right ||
 	    from_y < bottom - X11_BORDER || from_y >= bottom)
 		return 0;
-	int by_height = dy * AIK_X11_WIDTH / AIK_X11_HEIGHT;
+	int by_height = x11_width_for_height(ui, dy);
 	int max_width = WIDTH - 14 - box->x - 2 * X11_BORDER;
-	int max_height = (X11_BOTTOM - box->y - X11_HEADER - X11_BORDER) * AIK_X11_WIDTH / AIK_X11_HEIGHT;
+	int max_height = x11_width_for_height(ui, X11_BOTTOM - box->y - X11_HEADER - X11_BORDER);
 	int upper = max_width < max_height ? max_width : max_height;
 	int delta = abs(dx) >= abs(by_height) ? dx : by_height;
 
-	target->width = limit_coordinate(box->width + delta, X11_MIN_WIDTH,
+	target->width = limit_coordinate(box->width + delta, upper < X11_MIN_WIDTH ? upper : X11_MIN_WIDTH,
 					 upper < X11_MAX_WIDTH ? upper : X11_MAX_WIDTH);
 	return 1;
 }
 
 int canvas_ui_drag_clear(struct canvas_ui *ui)
 {
-	int visible = ui->drag_visible;
+	int visible = ui->drag_visible || ui->overview_drag;
 
 	ui->drag_visible = 0;
+	ui->overview_drag = 0;
 	if (ui->x11_active < CANVAS_X11_LIMIT) {
 		visible |= ui->x11[ui->x11_active].dragging;
 		ui->x11[ui->x11_active].dragging = 0;
@@ -2125,11 +2413,23 @@ int canvas_ui_drag_clear(struct canvas_ui *ui)
 
 int canvas_ui_drag_hint(struct canvas_ui *ui, int from_x, int from_y, int x, int y)
 {
+	if (ui->mode == CANVAS_SWITCHER) {
+		size_t source = overview_at(ui, from_x, from_y);
+		size_t dest = overview_at(ui, x, y);
+
+		if (!overview_window_at(ui, source, from_x, from_y))
+			return canvas_ui_drag_clear(ui);
+		if (ui->overview_drag && dest == ui->overview_drop)
+			return 0;
+		ui->overview_drag = 1;
+		ui->overview_drop = dest != source && dest > 0 && dest <= ui->count ? dest : CANVAS_PAGE + 2;
+		return 1;
+	}
 	if (ui->mode == CANVAS_X11) {
 		size_t slot = canvas_ui_x11_hit(ui, from_x, from_y);
 		struct canvas_window_box target;
 
-		if (slot == CANVAS_X11_LIMIT || !x11_window_position(&ui->x11[slot].box, from_x, from_y, x, y, &target))
+		if (slot == CANVAS_X11_LIMIT || !x11_window_position(ui, &ui->x11[slot].box, from_x, from_y, x, y, &target))
 			return canvas_ui_drag_clear(ui);
 		struct canvas_x11_window *window = &ui->x11[slot];
 		struct canvas_window_box *preview = &window->preview;
@@ -2220,14 +2520,67 @@ static void edit_shortcut(struct canvas_ui *ui, size_t index, int remove, int x,
 	}
 }
 
+enum desktop_pointer canvas_ui_pointer(struct canvas_ui *ui, int x, int y, int pressed)
+{
+	if ((ui->drag_visible && !ui->drag_valid) ||
+	    (ui->overview_drag && ui->overview_drop > ui->count))
+		return DESKTOP_POINTER_BLOCKED;
+	if (ui->drag_visible || ui->overview_drag)
+		return DESKTOP_POINTER_GRABBING;
+	if (ui->mode == CANVAS_SWITCHER &&
+	    overview_window_at(ui, overview_at(ui, x, y), x, y))
+		return pressed ? DESKTOP_POINTER_GRABBING : DESKTOP_POINTER_GRAB;
+	if (ui->mode == CANVAS_X11) {
+		size_t slot = canvas_ui_x11_hit(ui, x, y);
+
+		if (slot < CANVAS_X11_LIMIT) {
+			const struct canvas_window_box *box = &ui->x11[slot].box;
+			int right = box->x + box->width + 2 * X11_BORDER;
+			int bottom = box->y + x11_outer_height(ui, box->width);
+
+			if (x >= right - X11_GRIP && y >= bottom - X11_BORDER)
+				return DESKTOP_POINTER_RESIZE;
+			if (y < box->y + X11_HEADER && x < right - X11_BORDER - X11_CONTROLS)
+				return pressed ? DESKTOP_POINTER_GRABBING : DESKTOP_POINTER_GRAB;
+		}
+	}
+	if (ui->mode == CANVAS_FILES) {
+		struct canvas_file_window *window = *file_window_slot(ui);
+
+		if (window && (window->moving ||
+		    (x >= window->x && x < window->x + FILE_MINIMIZE_X &&
+		     y >= window->y && y < window->y + FILE_TITLE_HEIGHT)))
+			return pressed ? DESKTOP_POINTER_GRABBING : DESKTOP_POINTER_GRAB;
+	}
+	return DESKTOP_POINTER_ARROW;
+}
+
 void canvas_ui_context(struct canvas_ui *ui, int x, int y)
 {
+	if (ui->mode == CANVAS_SWITCHER) {
+		size_t index = overview_at(ui, x, y);
+
+		ui->overview_menu = 0;
+		if (index && index <= ui->count) {
+			ui->overview_focus = index;
+			ui->overview_menu = index;
+		}
+		return;
+	}
 	ui->pin_selected = shortcut_at(ui, x, y);
 	ui->app_notice[0] = 0;
 }
 
 void canvas_ui_drop(struct canvas_ui *ui, int from_x, int from_y, int x, int y)
 {
+	if (ui->mode == CANVAS_SWITCHER) {
+		size_t source = overview_at(ui, from_x, from_y);
+		size_t window = overview_window_at(ui, source, from_x, from_y);
+
+		if (window)
+			overview_move_window(ui, window, ui->list[source - 1].id, overview_at(ui, x, y));
+		return;
+	}
 	if (ui->mode == CANVAS_X11) {
 		size_t slot = canvas_ui_x11_hit(ui, from_x, from_y);
 
@@ -2235,7 +2588,7 @@ void canvas_ui_drop(struct canvas_ui *ui, int from_x, int from_y, int x, int y)
 			return;
 		struct canvas_window_box target, *box = &ui->x11[slot].box;
 
-		if (x11_window_position(box, from_x, from_y, x, y, &target)) {
+		if (x11_window_position(ui, box, from_x, from_y, x, y, &target)) {
 			x11_focus(ui, slot);
 			if (target.width != box->width)
 				puts("X11 window resized.");
@@ -2289,6 +2642,12 @@ enum canvas_control canvas_ui_key(struct canvas_ui *ui, unsigned char key)
 			open_apps(ui);
 		else if (key == 'f')
 			open_files(ui);
+		else if (key == 'n')
+			return CANVAS_OPEN_NOTICES;
+		else if (key == 's')
+			return CANVAS_OPEN_SETTINGS;
+		else if (key == 'e')
+			ui->mode = CANVAS_MANAGE;
 		else if (key == 'a') {
 			canvas_ui_hide(ui);
 			return CANVAS_BACK_AI;
@@ -2315,10 +2674,17 @@ enum canvas_control canvas_ui_key(struct canvas_ui *ui, unsigned char key)
 			puts("File manager closed.");
 			return CANVAS_STAY;
 		}
-		if (key == '-' || key == 'a' || key == 'd' || key == 'q') {
+		if (key == 'n')
+			return CANVAS_OPEN_NOTICES;
+		if (key == 's')
+			return CANVAS_OPEN_SETTINGS;
+		if (key == 'f')
+			return CANVAS_STAY;
+		if (key == '-' || key == 'a' || key == 'd' || key == 'q' || key == 'm' || key == 'e') {
 			ui->mode = CANVAS_DESKTOP;
 			clear_app_icons(ui);
 			if (key == '-') {
+				window->minimized = 1;
 				puts("File manager minimized.");
 				return CANVAS_STAY;
 			}
@@ -2334,6 +2700,10 @@ enum canvas_control canvas_ui_key(struct canvas_ui *ui, unsigned char key)
 	if (key == 'q')
 		return CANVAS_EXIT;
 	if (key == 27 && ui->mode == CANVAS_SWITCHER) {
+		if (ui->overview_menu || ui->overview_move) {
+			ui->overview_menu = ui->overview_move = 0;
+			return CANVAS_STAY;
+		}
 		ui->mode = ui->overview_back;
 		ui->result = CANVAS_OK;
 		puts("Desktop switcher closed.");
@@ -2397,22 +2767,55 @@ enum canvas_control canvas_ui_key(struct canvas_ui *ui, unsigned char key)
 			navigation(ui, key);
 		}
 		break;
-	case CANVAS_SWITCHER:
-		if (key == 'r') {
+	case CANVAS_SWITCHER: {
+		size_t focus = ui->overview_focus;
+
+		if ((key == 'h' || key == 'l') && focus && focus <= ui->count && !ui->overview_move) {
+			int64_t id = ui->list[focus - 1].id;
+			int64_t offset = 0;
+			enum canvas_result result = canvas_reorder(ui->store, id, key == 'h' ? -1 : 1);
+
+			ui->overview_menu = 0;
+			if (result == CANVAS_OK && canvas_position(ui->store, id, &offset) == CANVAS_OK) {
+				set_list(ui, offset / CANVAS_PAGE * CANVAS_PAGE);
+				ui->overview_focus = (size_t)(offset % CANVAS_PAGE) + 1;
+				strcpy(ui->app_notice, "画布顺序已保存。");
+				puts("Canvas order saved.");
+			} else {
+				strcpy(ui->app_notice, result == CANVAS_MISSING ? "画布已在这一端。" : "无法保存画布顺序。");
+			}
+		} else if ((key == 'c' || key == 't' || key == 'w') && focus && focus <= ui->count) {
+			if (key == 'w') {
+				overview_pick_window(ui, focus);
+			} else if (key == 'c') {
+				create(ui, ui->list[focus - 1].id, ui->list[focus - 1].revision);
+			} else {
+				overview_open(ui, focus);
+				if (ui->result == CANVAS_OK && ui->mode != CANVAS_DESKTOP)
+					ui->mode = CANVAS_DESKTOP;
+				if (ui->result == CANVAS_OK)
+					return canvas_ui_key(ui, 't');
+			}
+		} else if (key == '\t') {
+			ui->overview_menu = 0;
+			ui->overview_focus = (focus + 1) % (ui->count + 2);
+		} else if (key == 'r' && !ui->overview_move) {
 			int64_t recent;
 
 			ui->result = canvas_current(ui->store, &recent);
 			if (ui->result == CANVAS_OK)
 				use_canvas(ui, recent, 0);
-		} else if (key == 'n')
+		} else if (key == 'n' && !ui->overview_move) {
 			create(ui, 0, 0);
-		else if (pick < ui->count && key == 'c')
-			create(ui, ui->list[pick].id, ui->list[pick].revision);
-		else if (pick < ui->count && activate)
-			use_canvas(ui, ui->list[pick].id, 1);
-		else
+		} else if (activate) {
+			return overview_choose(ui, key >= '1' && key <= '6' ? pick + 1 : focus);
+		} else if (key == 'j' || key == 'k') {
+			canvas_ui_arrow(ui, key == 'j' ? CANVAS_RIGHT : CANVAS_LEFT);
+		} else {
 			navigation(ui, key);
+		}
 		break;
+	}
 	case CANVAS_DESKTOP:
 		if (key == 6)
 			canvas_ui_x11_toggle(ui);
@@ -2509,10 +2912,12 @@ enum canvas_control canvas_ui_click(struct canvas_ui *ui, int x, int y)
 		return CANVAS_STAY;
 	}
 	for (size_t i = 0; i < ui->hit_count; ++i) {
-		const struct canvas_hotspot *hit = &ui->hits[i];
+		const struct canvas_hotspot *hit = &ui->hits[ui->mode == CANVAS_SWITCHER ? ui->hit_count - 1 - i : i];
 
 		if (x >= hit->x && x < hit->x + hit->width && y >= hit->y && y < hit->y + hit->height) {
-			if ((ui->mode == CANVAS_DESKTOP || ui->mode == CANVAS_X11) &&
+			if (uses_dock(ui->mode) && (hit->key == 'z' || hit->key == DOCK_SOUND))
+				return CANVAS_OPEN_STATUS;
+			if ((ui->mode == CANVAS_DESKTOP || ui->mode == CANVAS_X11 || ui->mode == CANVAS_FILES) &&
 			    hit->key >= X11_DOCK_MOUSE && hit->key < X11_DOCK_MOUSE + CANVAS_X11_LIMIT) {
 				size_t dock = (size_t)(hit->key - X11_DOCK_MOUSE);
 
@@ -2532,11 +2937,12 @@ enum canvas_control canvas_ui_click(struct canvas_ui *ui, int x, int y)
 					return run_app(ui, (size_t)(hit->key - APP_MOUSE));
 				return CANVAS_STAY;
 			}
-			if (ui->mode == CANVAS_SWITCHER && hit->key >= DESKTOP_COPY_MOUSE) {
-				const struct canvas_summary *row = &ui->list[hit->key - DESKTOP_COPY_MOUSE];
-
-				create(ui, row->id, row->revision);
-				return CANVAS_STAY;
+			if (ui->mode == CANVAS_SWITCHER && hit->key >= OVERVIEW_PICK) {
+				if (ui->overview_menu) {
+					ui->overview_menu = 0;
+					return CANVAS_STAY;
+				}
+				return overview_choose(ui, (size_t)(hit->key - OVERVIEW_PICK));
 			}
 			if (ui->mode == CANVAS_DESKTOP && hit->key >= CANVAS_PIN_MOUSE)
 				return run_pin(ui, (size_t)(hit->key - CANVAS_PIN_MOUSE));

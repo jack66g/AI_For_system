@@ -310,3 +310,83 @@ void surface_bar_clock(struct surface *s)
 	if (localtime_r(&now, &local) && strftime(clock, sizeof(clock), "%H:%M", &local))
 		surface_bar_item(s, 1332, 85, clock, 0);
 }
+
+static void dock_rect(struct surface *s, int x, int y, int width, int height,
+		      int radius, uint32_t color)
+{
+	int left = x * s->width / DESKTOP_WIDTH;
+	int top = y * s->height / DESKTOP_HEIGHT;
+
+	box(s, left, top, (x + width) * s->width / DESKTOP_WIDTH - left,
+	    (y + height) * s->height / DESKTOP_HEIGHT - top,
+	    radius * s->width / DESKTOP_WIDTH, color);
+}
+
+void surface_desktop_dock(struct surface *s)
+{
+	dock_rect(s, 29, DESKTOP_DOCK_Y + 2, 1382, 55, 16, 0x101c23);
+	dock_rect(s, 29, DESKTOP_DOCK_Y, 1382, 53, 16, 0x394e59);
+	dock_rect(s, 30, DESKTOP_DOCK_Y + 1, 1380, 51, 15, 0x1c2c35);
+	dock_rect(s, 1078, DESKTOP_DOCK_Y + 13, 1, 27, 0, 0x425763);
+}
+
+void surface_desktop_icon(struct surface *s, enum desktop_icon icon, int x, int y,
+			  uint32_t color)
+{
+	switch (icon) {
+	case DESKTOP_ICON_APPS:
+		for (int row = 0; row < 2; ++row)
+			for (int col = 0; col < 2; ++col)
+				dock_rect(s, x + 2 + col * 12, y + 3 + row * 12, 8, 8, 2, color);
+		break;
+	case DESKTOP_ICON_SPACES:
+		dock_rect(s, x + 1, y + 5, 10, 17, 2, color);
+		dock_rect(s, x + 14, y + 5, 10, 17, 2, color);
+		break;
+	case DESKTOP_ICON_LAYOUT:
+		dock_rect(s, x + 2, y + 3, 22, 5, 2, color);
+		dock_rect(s, x + 2, y + 11, 9, 11, 2, color);
+		dock_rect(s, x + 14, y + 11, 10, 11, 2, color);
+		break;
+	case DESKTOP_ICON_SETTINGS:
+		for (int row = 0; row < 3; ++row) {
+			dock_rect(s, x + 2, y + 5 + row * 7, 21, 2, 1, color);
+			dock_rect(s, x + 4 + (row % 2) * 8, y + 3 + row * 7, 5, 6, 1, color);
+		}
+		break;
+	case DESKTOP_ICON_BELL:
+		dock_rect(s, x + 11, y + 2, 3, 4, 1, color);
+		dock_rect(s, x + 5, y + 5, 15, 14, 7, color);
+		dock_rect(s, x + 3, y + 15, 19, 5, 2, color);
+		dock_rect(s, x + 10, y + 22, 5, 3, 1, color);
+		break;
+	case DESKTOP_ICON_WINDOW:
+		dock_rect(s, x + 1, y + 4, 23, 18, 4, color);
+		dock_rect(s, x + 4, y + 10, 17, 9, 1, 0x335766);
+		break;
+	case DESKTOP_ICON_NETWORK:
+		for (int i = 0; i < 4; ++i)
+			dock_rect(s, x + 3 + i * 5, y + 20 - i * 4, 3, 3 + i * 4, 1, color);
+		break;
+	case DESKTOP_ICON_SOUND:
+		dock_rect(s, x + 3, y + 9, 8, 9, 2, color);
+		dock_rect(s, x + 10, y + 5, 5, 17, 2, color);
+		dock_rect(s, x + 18, y + 8, 2, 11, 1, color);
+		dock_rect(s, x + 22, y + 5, 2, 17, 1, color);
+		break;
+	case DESKTOP_ICON_FILES:
+		break;
+	}
+}
+
+void surface_dock_clock(struct surface *s)
+{
+	char clock[16];
+	time_t now = time(NULL);
+	struct tm local;
+	int size = (17 * s->width + DESKTOP_WIDTH / 2) / DESKTOP_WIDTH;
+
+	if (localtime_r(&now, &local) && strftime(clock, sizeof(clock), "%H:%M", &local))
+		label(s, 1321 * s->width / DESKTOP_WIDTH, (DESKTOP_DOCK_Y + 16) * s->height / DESKTOP_HEIGHT,
+		      72 * s->width / DESKTOP_WIDTH, size > 0 ? size : 1, 1, 0xe6eef1, clock);
+}

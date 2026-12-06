@@ -50,6 +50,7 @@ struct canvas_ui {
 	uint64_t x11_order;
 	size_t x11_active, x11_requested;
 	int x11_available, x11_clock;
+	int surface_width, surface_height;
 	enum canvas_mode apps_back;
 	const struct app_item *app_page[APP_PAGE];
 	struct app_icon app_icons[APP_PAGE];
@@ -80,7 +81,10 @@ struct canvas_ui {
 	enum canvas_result result;
 	int64_t list_offset, history_offset, preview_revision;
 	size_t count, selected, preview_template, hit_count;
-	int more, show_base;
+	int more, show_base, dock_hover;
+	size_t overview_focus, overview_menu, overview_move, overview_drop;
+	int overview_drag;
+	int64_t overview_move_owner;
 	struct canvas_diff diff;
 	struct canvas_summary current, list[CANVAS_PAGE + 1];
 	struct canvas_revision history[CANVAS_PAGE + 1];
@@ -115,5 +119,7 @@ void canvas_ui_context(struct canvas_ui *, int x, int y);
 void canvas_ui_drop(struct canvas_ui *, int from_x, int from_y, int x, int y);
 int canvas_ui_drag_hint(struct canvas_ui *, int from_x, int from_y, int x, int y);
 int canvas_ui_drag_clear(struct canvas_ui *);
+enum desktop_pointer canvas_ui_pointer(struct canvas_ui *, int x, int y, int pressed);
+int canvas_ui_dock_hover(struct canvas_ui *, int x, int y);
 enum canvas_control canvas_ui_click(struct canvas_ui *, int x, int y);
 #endif

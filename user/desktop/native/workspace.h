@@ -55,6 +55,7 @@ enum workspace_action {
 	WORK_CANVAS_DESIGN, WORK_CANVAS_REVIEW, WORK_STATUS,
 	WORK_SETTINGS_MODEL, WORK_SETTINGS_STATUS, WORK_SETTINGS_EDGE, WORK_SETTINGS_CLOSE,
 	WORK_EDGE_TASK, WORK_EDGE_RECENT, WORK_EDGE_PIN, WORK_EDGE_KEY,
+	WORK_NAV_TOGGLE, WORK_TASKS, WORK_DETAIL_CLOSE, WORK_DRAFT_DETAIL,
 };
 
 struct workspace_target {
@@ -88,6 +89,9 @@ struct model_settings {
 	unsigned error, overflow;
 };
 
+struct chat_confirmation;
+struct chat_tool_event;
+
 struct workspace {
 	char sid[65], title[160], status[24], selection[65];
 	struct composer chat;
@@ -103,6 +107,10 @@ struct workspace {
 	int canvases;
 	int connected, tasks_ready, history_ready, history_stale, history_unavailable;
 	int earlier, more, excerpt, history_open;
+	int navigation_hidden, detail_open;
+	int voice_present;
+	const char *voice_status;
+	const struct chat_tool_event *tool;
 	int unread[ACTIVITY_WINDOW];
 	enum workspace_panel panel;
 	enum settings_page settings;
@@ -113,11 +121,15 @@ struct workspace {
 	int edge_save_error;
 	char ram[56], disk[56], load[24], cpu[24], sampled_at[16];
 	unsigned long long cpu_ticks, cpu_idle;
-	int cpu_seen, periodic_sample;
-	struct workspace_target targets[24];
+	int cpu_seen, periodic_sample, network_ready, audio_ready;
+	struct workspace_target targets[40];
 	size_t target_count;
 };
 
+enum { WORK_VOICE_X = 978, WORK_VOICE_Y = 709, WORK_VOICE_W = 121, WORK_VOICE_H = 57,
+       WORK_HIDE_X = 124, WORK_HIDE_Y = DESKTOP_DOCK_Y + 4, WORK_HIDE_W = 112, WORK_HIDE_H = 44 };
+void workspace_confirm_draw(struct surface *, const struct chat_confirmation *, int focus);
+int workspace_confirm_action(int x, int y);
 void workspace_draw(struct workspace *w, struct surface *s, int64_t notice_count, int notices_open);
 enum {
 	WORKSPACE_EDGE_PREVIEW_X = 995, WORKSPACE_EDGE_PREVIEW_Y = 437,

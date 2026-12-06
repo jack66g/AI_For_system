@@ -21,6 +21,7 @@
 
 struct canvas_store {
 	sqlite3 *db;
+	int created;
 };
 
 static const char schema[] =
@@ -39,6 +40,16 @@ static const char timer_schema[] =
 	"CREATE TABLE IF NOT EXISTS timer(canvas_id INTEGER PRIMARY KEY REFERENCES canvas(id),"
 	" generation INTEGER NOT NULL CHECK(generation>0), deadline INTEGER NOT NULL CHECK(deadline>=0));"
 	"CREATE INDEX IF NOT EXISTS timer_due ON timer(deadline,canvas_id) WHERE deadline>0;";
+
+static const char order_schema[] =
+	"CREATE TABLE IF NOT EXISTS canvas_rank(canvas_id INTEGER PRIMARY KEY REFERENCES canvas(id),"
+	" position INTEGER NOT NULL CHECK(position>0));";
+
+/* Stored positions only exist for canvases the user rearranged. Older
+ * databases and new canvases naturally read in their original ID order. */
+#define CANVAS_ORDERED "SELECT c.id,c.title,c.head,COALESCE(r.position,c.id) AS position" \
+	" FROM canvas AS c LEFT JOIN canvas_rank AS r ON c.id=r.canvas_id"
+#define CANVAS_POSITION "COALESCE((SELECT position FROM canvas_rank WHERE canvas_id=?1),?1)"
 
 /* Additive schema, also usable by workspaces opened with an older shell. */
 #define EDGE_KEY_COLUMN "hotkey INTEGER NOT NULL DEFAULT 11 CHECK(hotkey BETWEEN 1 AND 4 OR hotkey=11)"
@@ -227,7 +238,7 @@ static int create_canvas(struct canvas_store *s, const char *hash, int64_t from_
 		return -1;
 	*id = sqlite3_last_insert_rowid(s->db);
 	if (*id == 1 && !from_id)
-		strcpy(title, "默认画布");
+		strcpy(title, "超级画布");
 	else
 		snprintf(title, sizeof(title), "画布 %" PRId64, *id);
 	q = statement(s, "UPDATE canvas SET title=? WHERE id=?");
@@ -261,16 +272,24 @@ static int initialize(struct canvas_store *s, int empty_file)
 	app = number(s, "PRAGMA application_id");
 	version = number(s, "PRAGMA user_version");
 	if (app == CANVAS_APP_ID && version == 1) {
-		enum canvas_result result = execute(s, timer_schema) || initialize_edge_settings(s) ? CANVAS_IO : CANVAS_OK;
+		enum canvas_result result = execute(s, timer_schema) || execute(s, order_schema) || initialize_edge_settings(s) ? CANVAS_IO : CANVAS_OK;
 
 		return finish(s, result) != CANVAS_OK;
 	}
 	if (app || version || !empty_file || number(s, "SELECT count(*) FROM sqlite_schema") ||
-	    execute(s, schema) || execute(s, timer_schema) || initialize_edge_settings(s) ||
+	    execute(s, schema) || execute(s, timer_schema) || execute(s, order_schema) || initialize_edge_settings(s) ||
 	    put_layout(s, canvas_template_body(CANVAS_FACTORY), hash) ||
 	    create_canvas(s, hash, 0, 0, &id))
 		return finish(s, CANVAS_IO) != CANVAS_OK;
-	return finish(s, CANVAS_OK) != CANVAS_OK;
+	if (finish(s, CANVAS_OK) != CANVAS_OK)
+		return -1;
+	s->created = 1;
+	return 0;
+}
+
+int canvas_store_created(const struct canvas_store *s)
+{
+	return s && s->created;
 }
 
 struct canvas_store *canvas_open(const char *directory)
@@ -339,7 +358,7 @@ static int summary_read(sqlite3_stmt *q, struct canvas_summary *row)
 
 enum canvas_result canvas_list(struct canvas_store *s, int64_t offset, struct canvas_summary *rows, size_t limit, size_t *count)
 {
-	sqlite3_stmt *q = statement(s, "SELECT id,title,head FROM canvas ORDER BY id LIMIT ? OFFSET ?");
+	sqlite3_stmt *q = statement(s, "SELECT id,title,head FROM (" CANVAS_ORDERED ") ORDER BY position,id LIMIT ? OFFSET ?");
 	int rc;
 
 	*count = 0;
@@ -495,7 +514,7 @@ enum canvas_result canvas_edge_target_set(struct canvas_store *s, const struct c
 
 enum canvas_result canvas_position(struct canvas_store *s, int64_t id, int64_t *offset)
 {
-	sqlite3_stmt *q = statement(s, "SELECT count(*) FROM canvas WHERE id<?");
+	sqlite3_stmt *q = statement(s, "SELECT count(*) FROM (" CANVAS_ORDERED ") WHERE position<" CANVAS_POSITION);
 	enum canvas_result result = CANVAS_IO;
 
 	if (!q)
@@ -511,8 +530,9 @@ enum canvas_result canvas_position(struct canvas_store *s, int64_t id, int64_t *
 
 enum canvas_result canvas_neighbor(struct canvas_store *s, int64_t id, int direction, int64_t *neighbor)
 {
-	sqlite3_stmt *q = statement(s, direction < 0 ? "SELECT id FROM canvas WHERE id<? ORDER BY id DESC LIMIT 1" :
-					      "SELECT id FROM canvas WHERE id>? ORDER BY id LIMIT 1");
+	sqlite3_stmt *q = statement(s, direction < 0 ?
+		"SELECT id FROM (" CANVAS_ORDERED ") WHERE position<" CANVAS_POSITION " ORDER BY position DESC,id DESC LIMIT 1" :
+		"SELECT id FROM (" CANVAS_ORDERED ") WHERE position>" CANVAS_POSITION " ORDER BY position,id LIMIT 1");
 	enum canvas_result result = CANVAS_IO;
 
 	if (!q)
@@ -528,6 +548,46 @@ enum canvas_result canvas_neighbor(struct canvas_store *s, int64_t id, int direc
 	}
 	sqlite3_finalize(q);
 	return result;
+}
+
+enum canvas_result canvas_reorder(struct canvas_store *s, int64_t id, int direction)
+{
+	int64_t neighbor;
+	struct canvas_summary row;
+
+	if (id <= 0 || (direction != -1 && direction != 1))
+		return CANVAS_INVALID;
+	if (execute(s, "BEGIN IMMEDIATE"))
+		return CANVAS_IO;
+	enum canvas_result result = canvas_find(s, id, &row);
+
+	if (result == CANVAS_OK)
+		result = canvas_neighbor(s, id, direction, &neighbor);
+	if (result != CANVAS_OK)
+		return finish(s, result);
+	sqlite3_stmt *q = statement(s, "SELECT " CANVAS_POSITION
+		",COALESCE((SELECT position FROM canvas_rank WHERE canvas_id=?2),?2)");
+
+	if (!q)
+		return finish(s, CANVAS_IO);
+	sqlite3_bind_int64(q, 1, id);
+	sqlite3_bind_int64(q, 2, neighbor);
+	if (sqlite3_step(q) != SQLITE_ROW) {
+		sqlite3_finalize(q);
+		return finish(s, CANVAS_IO);
+	}
+	int64_t own = sqlite3_column_int64(q, 0), next = sqlite3_column_int64(q, 1);
+
+	sqlite3_finalize(q);
+	q = statement(s, "INSERT INTO canvas_rank(canvas_id,position) VALUES(?1,?2),(?3,?4)"
+		      " ON CONFLICT(canvas_id) DO UPDATE SET position=excluded.position");
+	if (!q)
+		return finish(s, CANVAS_IO);
+	sqlite3_bind_int64(q, 1, id);
+	sqlite3_bind_int64(q, 2, next);
+	sqlite3_bind_int64(q, 3, neighbor);
+	sqlite3_bind_int64(q, 4, own);
+	return finish(s, done(q) ? CANVAS_IO : CANVAS_OK);
 }
 
 enum canvas_result canvas_select(struct canvas_store *s, int64_t id)

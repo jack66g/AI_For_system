@@ -80,9 +80,13 @@ struct stage {
 	int64_t edge_canvas;
 	enum canvas_mode edge_window;
 	size_t edge_x11;
+	unsigned confirmation_drawn, confirmation_press;
+	int confirmation_focus, confirmation_button;
+	struct chat_tool_event visible_tool;
 };
 
 static void model_cancel(struct stage *v);
+static void update_pointer(struct stage *v);
 
 static const char *field(const aik_json *object, const char *key)
 {
@@ -109,7 +113,7 @@ enum {
 
 static int edge_available(const struct stage *v)
 {
-	if (!v->canvases.store || v->workspace.settings != SETTINGS_CLOSED ||
+	if (v->child.confirmation.id || !v->canvases.store || v->workspace.settings != SETTINGS_CLOSED ||
 	    v->notice.tab != NOTICE_CLOSED)
 		return 0;
 	switch (v->canvases.mode) {
@@ -157,11 +161,11 @@ static enum edge_target edge_hit(const struct stage *v, int x, int y)
 	if (!edge_available(v))
 		return EDGE_OUTSIDE;
 	if (v->canvases.mode == CANVAS_HIDDEN) {
-		if (y < DESKTOP_BAR_Y || y >= DESKTOP_BAR_Y + DESKTOP_BAR_ITEM_HEIGHT)
-			return EDGE_OUTSIDE;
-		if (voice_available(v) && x >= VOICE_BAR_X && x < VOICE_BAR_X + VOICE_BAR_W)
+		if (voice_available(v) && x >= WORK_VOICE_X && x < WORK_VOICE_X + WORK_VOICE_W &&
+		    y >= WORK_VOICE_Y && y < WORK_VOICE_Y + WORK_VOICE_H)
 			return EDGE_DICTATE;
-		return x >= EDGE_BAR_X && x < EDGE_BAR_X + EDGE_BAR_W ? EDGE_OPEN_AI : EDGE_OUTSIDE;
+		return x >= WORK_HIDE_X && x < WORK_HIDE_X + WORK_HIDE_W &&
+		       y >= WORK_HIDE_Y && y < WORK_HIDE_Y + WORK_HIDE_H ? EDGE_OPEN_AI : EDGE_OUTSIDE;
 	}
 	int left = edge_ball_x(v);
 	if (x >= left && x < left + EDGE_DIAMETER && y >= EDGE_Y && y < EDGE_Y + EDGE_DIAMETER)
@@ -254,7 +258,8 @@ static void edge_companion(struct stage *v, int x, int y, int diameter)
 	int left = x * s->width / DESKTOP_WIDTH;
 	int top = y * s->height / DESKTOP_HEIGHT;
 	int width = (x + diameter) * s->width / DESKTOP_WIDTH - left;
-	int height = (y + diameter) * s->height / DESKTOP_HEIGHT - top;
+	int height = width;
+	top = (top + (y + diameter) * s->height / DESKTOP_HEIGHT - height) / 2;
 
 	if (!v->edge_art_ready) {
 		edge_box(s, x, y, diameter, diameter, diameter / 2, 0x7695dc);
@@ -364,15 +369,8 @@ static void edge_draw(struct stage *v)
 
 	if (!edge_available(v))
 		return;
-	if (v->canvases.mode == CANVAS_HIDDEN) {
-		char button[48];
-
-		snprintf(button, sizeof(button), "收起 F%u", v->workspace.edge_key);
-		surface_bar_item(s, EDGE_BAR_X, EDGE_BAR_W, button, 0);
-		if (voice_available(v))
-			surface_bar_item(s, VOICE_BAR_X, VOICE_BAR_W, voice_label(v), v->voice.phase != VOICE_IDLE);
+	if (v->canvases.mode == CANVAS_HIDDEN)
 		return;
-	}
 	int left = edge_ball_x(v);
 	edge_box(s, left - 2, EDGE_Y - 2, EDGE_DIAMETER + 4, EDGE_DIAMETER + 4,
 		 EDGE_DIAMETER / 2 + 2, 0x101c2b);
@@ -401,11 +399,13 @@ static int redraw(struct stage *v, const char *announcement)
 		memset(v->workspace.unread, 0, sizeof(v->workspace.unread));
 	int64_t count = v->canvases.reminders_total + task_unread(&v->workspace);
 
-	if (v->canvases.mode == CANVAS_HIDDEN)
+	if (v->canvases.mode == CANVAS_HIDDEN) {
+		v->workspace.voice_present = voice_available(v);
+		v->workspace.voice_status = voice_label(v);
 		workspace_draw(&v->workspace, s, count, tab != NOTICE_CLOSED);
-	else {
+	} else {
 		const struct desktop_readings readings = {
-			v->workspace.ram, v->workspace.disk,
+			v->workspace.ram, v->workspace.disk, v->workspace.network_ready, v->workspace.audio_ready,
 		};
 
 		canvas_ui_draw(&v->canvases, s, &readings, count, tab != NOTICE_CLOSED,
@@ -418,8 +418,14 @@ static int redraw(struct stage *v, const char *announcement)
 		if (v->workspace.settings == SETTINGS_EDGE)
 			edge_panel_draw(v, WORKSPACE_EDGE_PREVIEW_X, WORKSPACE_EDGE_PREVIEW_Y, 1);
 	}
+	if (v->child.confirmation.id) {
+		if (v->confirmation_drawn != v->child.confirmation.id)
+			v->confirmation_focus = 0;
+		workspace_confirm_draw(s, &v->child.confirmation, v->confirmation_focus);
+	}
 	edge_draw(v);
 	if (v->seat) {
+		update_pointer(v);
 		if (fb_seat_present(v->seat, s)) {
 			perror("framebuffer draw");
 			return -1;
@@ -428,6 +434,7 @@ static int redraw(struct stage *v, const char *announcement)
 		fprintf(stderr, "Could not publish the graphical frame to %s\n", v->output);
 		return -1;
 	}
+	v->confirmation_drawn = !v->seat || v->seat->active ? v->child.confirmation.id : 0;
 	if (announcement)
 		puts(announcement);
 	return 0;
@@ -499,6 +506,7 @@ static void locate_requested_task(struct workspace *v)
 	if (!v->wanted_task[0])
 		return;
 	if (workspace_focus_task(v, v->wanted_task)) {
+		v->detail_open = 1;
 		puts("Requested task opened.");
 		v->feedback = WORK_FEEDBACK_NONE;
 	} else {
@@ -861,7 +869,6 @@ static int canvas_allows_panel(enum canvas_mode mode)
 	case CANVAS_PREVIEW:
 	case CANVAS_RENAME:
 	case CANVAS_TIMER_PANEL:
-	case CANVAS_X11:
 		return 0;
 	default:
 		return 1;
@@ -997,6 +1004,8 @@ static enum dsk_control repaint(struct stage *v, enum dsk_control command)
 	}
 	case DSK_CONTROL_NOTICES:
 		notice_toggle(v);
+		if (v->notice.tab != NOTICE_CLOSED)
+			cancel_x11_grab(v);
 		command = DSK_CONTROL_NONE;
 		break;
 	case DSK_CONTROL_DESKTOP_SWITCHER:
@@ -1084,7 +1093,7 @@ static enum dsk_control repaint(struct stage *v, enum dsk_control command)
 			chat->source = 0;
 			strcpy(chat->notice, "会话库已变化，请重新打开工作台。");
 		} else if (chat_process_start(&v->child, v->occ, v->database, v->workspace.sid,
-					      v->source, prompt)) {
+					      v->source, prompt, v->canvases.store && !chat->canvas_design)) {
 			strcpy(chat->notice, "无法启动对话进程。草稿已保留。");
 		} else {
 			v->observer->control_fds[v->chat_source] = v->child.fd;
@@ -1113,12 +1122,17 @@ static enum dsk_control chat_update(struct stage *v)
 	v->observer->control_fds[v->chat_source] = v->child.fd;
 	if (result == CHAT_ACTIVE) {
 		int changed = strcmp(chat->live, v->child.live);
+		int tool_changed = memcmp(&v->visible_tool, &v->child.tool, sizeof(v->visible_tool));
+		unsigned pending = v->child.confirmation.id;
 
-		if (changed) {
+		if (changed || tool_changed || pending != v->confirmation_drawn) {
 			int first = !chat->live[0] && v->child.live[0];
 
 			strcpy(chat->live, v->child.live);
-			if (redraw(v, first ? "Chat reply streaming." : NULL))
+			v->visible_tool = v->child.tool;
+			v->workspace.tool = &v->visible_tool;
+			if (redraw(v, pending && pending != v->confirmation_drawn ? "Chat confirmation ready." :
+				   first ? "Chat reply streaming." : NULL))
 				return DSK_CONTROL_ERROR;
 		}
 		return DSK_CONTROL_NONE;
@@ -1240,6 +1254,22 @@ static enum dsk_control canvas_control_result(enum canvas_control action)
 	}
 }
 
+static void answer_confirmation(struct stage *v, int allow)
+{
+	unsigned id = v->child.confirmation.id;
+
+	if (!id || id != v->confirmation_drawn)
+		return;
+	if (chat_process_answer(&v->child, id, allow)) {
+		chat_process_stop(&v->child);
+		strcpy(v->workspace.chat.notice, "确认已失效，本轮已停止。");
+	} else {
+		puts(allow ? "Chat confirmation approved once." : "Chat confirmation declined.");
+	}
+	v->confirmation_focus = 0;
+	v->confirmation_press = 0;
+}
+
 static enum dsk_control input_key(struct stage *v, unsigned char key, int *stop)
 {
 	struct composer *chat = &v->workspace.chat;
@@ -1247,6 +1277,17 @@ static enum dsk_control input_key(struct stage *v, unsigned char key, int *stop)
 	if (key == 27 && v->voice.phase != VOICE_IDLE) {
 		voice_cancel(v);
 		*stop = 1;
+		return DSK_CONTROL_NONE;
+	}
+	if (v->child.confirmation.id) {
+		if (key == '\t')
+			v->confirmation_focus = v->confirmation_focus == 1 ? 2 : 1;
+		else if (key == 27)
+			answer_confirmation(v, 0);
+		else if ((key == '\r' || key == '\n') && v->confirmation_focus) {
+			answer_confirmation(v, v->confirmation_focus == 2);
+			*stop = 1;
+		}
 		return DSK_CONTROL_NONE;
 	}
 	if (v->notice.tab != NOTICE_CLOSED)
@@ -1334,6 +1375,8 @@ static enum dsk_control desktop_sequence(struct stage *v)
 	const unsigned char *key = v->sequence;
 	size_t len = v->key_length;
 
+	if (v->child.confirmation.id)
+		return DSK_CONTROL_NONE;
 	if (edge_available(v) &&
 	    (edge_function_key(key, len) == v->workspace.edge_key ||
 	     (len == 8 && (!memcmp(key, "\x1b[97;10u", 8) || !memcmp(key, "\x1b[65;10u", 8))))) {
@@ -1612,7 +1655,8 @@ static enum x11_mouse_result x11_mouse(struct stage *v, const struct seat_mouse_
 		cancel_x11_grab(v);
 		return X11_MOUSE_CONTINUE;
 	}
-	if (ui->mode != CANVAS_X11 || (!captured && !down && !moved && !wheel))
+	if (ui->mode != CANVAS_X11 || v->notice.tab != NOTICE_CLOSED ||
+	    v->workspace.settings != SETTINGS_CLOSED || (!captured && !down && !moved && !wheel))
 		return X11_MOUSE_CONTINUE;
 	int mapped = pointer_location(v, v->seat->x, v->seat->y, &logical_x, &logical_y);
 	size_t slot = grab->slot;
@@ -1743,6 +1787,29 @@ static int edge_pointer(struct stage *v, enum seat_event event,
 	return 1;
 }
 
+static void update_pointer(struct stage *v)
+{
+	int x, y;
+
+	v->seat->pointer = DESKTOP_POINTER_ARROW;
+	if (!pointer_location(v, v->seat->x, v->seat->y, &x, &y) ||
+	    v->notice.tab != NOTICE_CLOSED || v->workspace.settings != SETTINGS_CLOSED)
+		return;
+	if (v->canvases.mode == CANVAS_HIDDEN) {
+		for (size_t i = 0; i < v->workspace.target_count; ++i) {
+			const struct workspace_target *target = &v->workspace.targets[i];
+
+			if (target->action == WORK_EDIT && x >= target->x && x < target->x + target->width &&
+			    y >= target->y && y < target->y + target->height) {
+				v->seat->pointer = DESKTOP_POINTER_TEXT;
+				break;
+			}
+		}
+	} else {
+		v->seat->pointer = canvas_ui_pointer(&v->canvases, x, y, v->seat->pressed);
+	}
+}
+
 static enum dsk_control seat_update(struct stage *v, enum seat_event event, const struct seat_mouse_report *report)
 {
 	int x, y;
@@ -1752,6 +1819,28 @@ static enum dsk_control seat_update(struct stage *v, enum seat_event event, cons
 	if (event == SEAT_ERROR)
 		return DSK_CONTROL_ERROR;
 	if (report) {
+		update_pointer(v);
+		if (v->child.confirmation.id) {
+			if (report->reset)
+				v->confirmation_press = 0;
+			if (report->down & SEAT_LEFT) {
+				v->confirmation_press = v->confirmation_drawn;
+				v->confirmation_button = pointer_location(v, v->seat->down_x, v->seat->down_y, &x, &y) ?
+					workspace_confirm_action(x, y) : 0;
+			}
+			if (report->up & SEAT_LEFT) {
+				int selected = event == SEAT_CLICK &&
+					pointer_location(v, v->seat->hit_x, v->seat->hit_y, &x, &y) ?
+					workspace_confirm_action(x, y) : 0;
+
+				if (selected && selected == v->confirmation_button &&
+				    v->confirmation_press == v->confirmation_drawn)
+					answer_confirmation(v, selected > 0);
+				v->confirmation_press = 0;
+				return repaint(v, DSK_CONTROL_NONE);
+			}
+			return fb_seat_pointer(v->seat, &v->surface) ? DSK_CONTROL_ERROR : DSK_CONTROL_NONE;
+		}
 		enum dsk_control command = DSK_CONTROL_NONE;
 		int edge = edge_pointer(v, event, report, &command);
 
@@ -1778,7 +1867,7 @@ static enum dsk_control seat_update(struct stage *v, enum seat_event event, cons
 		if (v->notice.tab == NOTICE_CLOSED && v->workspace.settings == SETTINGS_CLOSED &&
 		    mapped) {
 			if (event == SEAT_CONTEXT) {
-				if (v->canvases.mode == CANVAS_DESKTOP)
+				if (v->canvases.mode == CANVAS_DESKTOP || v->canvases.mode == CANVAS_SWITCHER)
 					canvas_ui_context(&v->canvases, x, y);
 			} else if (pointer_location(v, v->seat->from_x, v->seat->from_y, &from_x, &from_y)) {
 				canvas_ui_drop(&v->canvases, from_x, from_y, x, y);
@@ -1795,7 +1884,12 @@ static enum dsk_control seat_update(struct stage *v, enum seat_event event, cons
 
 		if (dragging && canvas_ui_drag_hint(&v->canvases, from_x, from_y, x, y))
 			return redraw(v, NULL) ? DSK_CONTROL_ERROR : DSK_CONTROL_NONE;
-		if (!dragging && canvas_ui_drag_clear(&v->canvases))
+		int over_dock = !dragging && v->notice.tab == NOTICE_CLOSED &&
+			v->workspace.settings == SETTINGS_CLOSED &&
+			pointer_location(v, v->seat->x, v->seat->y, &x, &y);
+		int hover_changed = canvas_ui_dock_hover(&v->canvases, over_dock ? x : -1, over_dock ? y : -1);
+
+		if ((!dragging && canvas_ui_drag_clear(&v->canvases)) || hover_changed)
 			return redraw(v, NULL) ? DSK_CONTROL_ERROR : DSK_CONTROL_NONE;
 	}
 	if (event == SEAT_CLICK && pointer_location(v, v->seat->hit_x, v->seat->hit_y, &x, &y)) {
@@ -1860,7 +1954,7 @@ static enum dsk_control control(void *context, size_t source)
 		const char *announcement = window->pixels ? NULL : "X11 application visible.";
 
 		window->pixels = process->pixels;
-		if (!canvas_ui_x11_visible(&v->canvases, slot))
+		if (!canvas_ui_x11_visible(&v->canvases, slot) && v->canvases.mode != CANVAS_SWITCHER)
 			return DSK_CONTROL_NONE;
 		return redraw(v, announcement) ? DSK_CONTROL_ERROR : DSK_CONTROL_NONE;
 	}
@@ -1869,6 +1963,12 @@ static enum dsk_control control(void *context, size_t source)
 		enum seat_event event = fb_seat_signal(v->seat);
 
 		if (was_active && !v->seat->active) {
+			if (v->child.confirmation.id) {
+				if (chat_process_answer(&v->child, v->child.confirmation.id, 0))
+					chat_process_stop(&v->child);
+				v->confirmation_press = 0;
+				v->confirmation_drawn = 0;
+			}
 			voice_cancel(v);
 			v->edge_buttons = 0;
 			cancel_x11_grab(v);
@@ -1987,7 +2087,7 @@ int main(int argc, char **argv)
 	}
 	view.output = argv[1];
 	if (hardware) {
-		if (fb_seat_open(&seat, argv[2], argv[3], argv[4], FRAME_WIDTH, FRAME_HEIGHT)) {
+		if (fb_seat_open(&seat, argv[2], argv[3], argv[4], FRAME_WIDTH, FRAME_HEIGHT, canvas_directory != NULL)) {
 			perror("Could not take the active framebuffer seat");
 			return 1;
 		}
@@ -2028,6 +2128,10 @@ int main(int argc, char **argv)
 			view.workspace.edge_key = canvas_edge_key(view.canvases.store);
 			(void)canvas_edge_target_get(view.canvases.store, &view.workspace.edge_target);
 			view.canvases.files_root = files_root;
+			view.canvases.surface_width = view.surface.width;
+			view.canvases.surface_height = view.surface.height;
+			if (hardware && canvas_store_created(view.canvases.store))
+				canvas_ui_resume(&view.canvases);
 			view.canvases.x11_available = geteuid() != 0 && !access(view.x11_worker, X_OK) &&
 				!access(view.x11_server ? view.x11_server : "/usr/bin/Xvfb", X_OK);
 			view.canvases.x11_clock = view.canvases.x11_available && !access("/usr/bin/xclock", X_OK);

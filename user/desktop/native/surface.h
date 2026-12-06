@@ -9,11 +9,24 @@
 
 enum {
 	DESKTOP_WIDTH = 1440, DESKTOP_HEIGHT = 900, DESKTOP_BAR_HEIGHT = 48,
+	DESKTOP_DOCK_Y = 831, DESKTOP_DOCK_NET_X = 1090, DESKTOP_DOCK_SOUND_X = 1144, DESKTOP_DOCK_SETTINGS_X = 1198, DESKTOP_DOCK_NOTICE_X = 1253,
 	DESKTOP_BAR_Y = 6, DESKTOP_BAR_ITEM_HEIGHT = 35, DESKTOP_SETTINGS_X = 1104, DESKTOP_SETTINGS_W = 107,
+};
+
+enum desktop_icon {
+	DESKTOP_ICON_APPS, DESKTOP_ICON_SPACES, DESKTOP_ICON_LAYOUT, DESKTOP_ICON_FILES,
+	DESKTOP_ICON_SETTINGS, DESKTOP_ICON_BELL, DESKTOP_ICON_WINDOW,
+	DESKTOP_ICON_NETWORK, DESKTOP_ICON_SOUND,
+};
+
+enum desktop_pointer {
+	DESKTOP_POINTER_ARROW, DESKTOP_POINTER_TEXT, DESKTOP_POINTER_GRAB,
+	DESKTOP_POINTER_GRABBING, DESKTOP_POINTER_RESIZE, DESKTOP_POINTER_BLOCKED,
 };
 
 struct desktop_readings {
 	const char *ram, *disk;
+	int network_ready, audio_ready;
 };
 
 struct surface {
@@ -30,6 +43,9 @@ void box(struct surface *s, int x, int y, int width, int height,
 	 int radius, uint32_t rgb);
 void label(struct surface *s, int x, int y, int width, int size,
 	   int lines, uint32_t color, const char *text);
+void surface_desktop_icon(struct surface *, enum desktop_icon, int x, int y, uint32_t color);
+void surface_desktop_dock(struct surface *);
+void surface_dock_clock(struct surface *);
 void surface_desktop_bar(struct surface *);
 void surface_bar_item(struct surface *, int x, int width, const char *text, int state);
 void surface_bar_clock(struct surface *);

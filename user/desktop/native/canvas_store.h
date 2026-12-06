@@ -49,6 +49,7 @@ enum canvas_result canvas_reminder_list(struct canvas_store *, int64_t now, int6
 enum canvas_result canvas_reminder_open(struct canvas_store *, const struct canvas_reminder *,
 				       struct canvas_summary *, struct canvas_layout *);
 
+int canvas_store_created(const struct canvas_store *);
 struct canvas_store *canvas_open(const char *directory);
 void canvas_close(struct canvas_store *store);
 unsigned canvas_edge_items(struct canvas_store *);
@@ -62,6 +63,7 @@ enum canvas_result canvas_list(struct canvas_store *, int64_t offset, struct can
 enum canvas_result canvas_find(struct canvas_store *, int64_t id, struct canvas_summary *);
 enum canvas_result canvas_current(struct canvas_store *, int64_t *id);
 enum canvas_result canvas_position(struct canvas_store *, int64_t id, int64_t *offset);
+enum canvas_result canvas_reorder(struct canvas_store *, int64_t id, int direction);
 enum canvas_result canvas_neighbor(struct canvas_store *, int64_t id, int direction, int64_t *neighbor);
 enum canvas_result canvas_select(struct canvas_store *, int64_t id);
 enum canvas_result canvas_create(struct canvas_store *, int64_t source_id, int64_t revision, int64_t *id);
