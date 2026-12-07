@@ -95,6 +95,14 @@ make -j3
 （B6/B1 后 md5 `939943c4…`）与同树 `softdog.ko`（`0bb563a6…`）。开发构建所得
 `bzImage` 的校验值还受路径、时间戳与工具链影响。
 
+复验同一版本的重建内核时，在已核验的内核构建目录生成候选清单。
+
+```sh
+sha256sum .config arch/x86/boot/bzImage drivers/watchdog/softdog.ko > kernel-SHA256SUMS
+```
+
+两版打包都传入同一个 `AIK_KERNEL_BUILD` 和 `AIK_KERNEL_SHA256SUMS`。打包检查配置、镜像、软看门狗摘要和内核发行号，并核对光盘归档里的软看门狗与本次构建件相同。桌面版可通过 `AIK_DESKTOP_VOICE_PACKAGE` 传入与本次 OCC 匹配的语音组件。
+
 历史参照保留在原发布线记录中。alpha.12.0 的 #59 发布构建时间为
 `Tue Oct 20 20:46:18 CST 2026`，该历史产物的 MD5 为
 `a50cafa6285bbef0f0a2011923481d8f`。

@@ -28,6 +28,7 @@ USER_STATE_DIRS = (
     "home/admin/.occ",
     "home/admin/.aikernel",
     "home/admin/.autocondense",
+    "home/admin/.local/share/aikernel/voice",
     "opt/sme/data",
 )
 DESKTOP_COMPONENTS = ("aik-desktop", "aik-desktop-x11",
@@ -448,7 +449,7 @@ rm -f "$1/var/log/aik-console/admin.log" "$1/root/aik-console.log"
     return bench.report(checks)
 
 
-def desktop_lifecycle(desktop_package, x11_package, web_package):
+def desktop_lifecycle(desktop_package, x11_package, web_package, voice_package=None):
     """B7-1 桌面版主机侧完整卸载/恢复章（默认仍走主流程删盘）。
 
     1. 卸 native → x11 → x11-runtime → web，验组件状态/运行件/unit/mode
@@ -457,6 +458,11 @@ def desktop_lifecycle(desktop_package, x11_package, web_package):
     3. 从挂载盘 var/tmp 的包重装（先恢复 x11-runtime，再 native/x11/web），
        验桌面件/unit/mode 回来，且用户状态相对重装前不变。
     """
+    components = DESKTOP_COMPONENTS
+    voice = "aik-desktop-voice"
+    voice_root = "usr/local/libexec/aikernel/desktop-voice"
+    if voice_package:
+        components = (*components, voice)
     snapshots = {}
 
     def capture(name):
@@ -469,17 +475,22 @@ def desktop_lifecycle(desktop_package, x11_package, web_package):
     uninstall = {}
 
     def uninstall_stage():
-        for component in DESKTOP_COMPONENTS:
+        if voice_package:
+            uninstall["Factory voice component matches the supplied package"] = (
+                component_state(voice).get("package_sha256") == digest(voice_package))
+        for component in components:
             guest_upgrade("uninstall component " + component)
         states = {component: component_state(component)
-                  for component in DESKTOP_COMPONENTS}
+                  for component in components}
+        if voice_package:
+            uninstall["Voice runtime removed"] = guest_absent(voice_root)
         uninstall["All desktop components uninstalled"] = all(
             not state.get("installed") for state in states.values())
         # X11 运行时卸载后保留 backup 供恢复/回滚，status 会如实标记
         # pending_cleanup；其余三件必须无残留事务。
         uninstall["No component cleanup left pending"] = all(
             not states[component].get("pending_cleanup")
-            for component in DESKTOP_COMPONENTS
+            for component in components
             if component != "aik-desktop-x11-runtime")
         uninstall["X11 runtime backup retained for restore"] = (
             states["aik-desktop-x11-runtime"].get("pending_cleanup") is True)
@@ -528,6 +539,8 @@ def desktop_lifecycle(desktop_package, x11_package, web_package):
                 ("desktop-web.tar.gz", web_package)]
     if x11_package:
         payloads.append(("desktop-x11.tar.gz", x11_package))
+    if voice_package:
+        payloads.append(("desktop-voice.tar.gz", voice_package))
 
     def reinstall_stage():
         bench.run("sudo -n install -d -m 0755 " + mounted_path(stage))
@@ -548,8 +561,15 @@ def desktop_lifecycle(desktop_package, x11_package, web_package):
         guest_upgrade("install userland --component aik-desktop-web %s %s"
                       % (mounted_path(stage + "/desktop-web.tar.gz"),
                          digest(web_package)))
+        if voice_package:
+            guest_upgrade("install userland --component %s %s %s"
+                          % (voice, mounted_path(stage + "/desktop-voice.tar.gz"),
+                             digest(voice_package)))
+            reinstall["Packaged recorder and recognizer restored"] = (
+                guest_executable(voice_root + "/arecord")
+                and guest_executable(voice_root + "/whisper-cli"))
         states = {component: component_state(component)
-                  for component in DESKTOP_COMPONENTS if component !=
+                  for component in components if component !=
                   "aik-desktop-x11" or x11_package}
         reinstall["Desktop components reinstalled"] = all(
             state.get("installed") for state in states.values())
@@ -611,6 +631,7 @@ def main():
     parser.add_argument("--desktop-package", type=Path)
     parser.add_argument("--desktop-x11-package", type=Path)
     parser.add_argument("--desktop-web-package", type=Path)
+    parser.add_argument("--desktop-voice-package", type=Path)
     args = parser.parse_args()
     if bool(args.desktop_fixture_build) != bool(args.desktop_package):
         parser.error("supply the desktop fixture build and component package together")
@@ -622,7 +643,7 @@ def main():
         if not args.desktop_web_package:
             parser.error("--edition desktop requires --desktop-web-package")
     elif (args.desktop_fixture_build or args.desktop_package or
-          args.desktop_x11_package or args.desktop_web_package):
+          args.desktop_x11_package or args.desktop_web_package or args.desktop_voice_package):
         parser.error("--edition console does not take desktop packages")
     if not bench.STATE:
         parser.error("set AIK_BOOT_STATE to an exclusive test directory")
@@ -647,7 +668,7 @@ def main():
             return 1
     if args.edition == "desktop":
         if not desktop_lifecycle(args.desktop_package, args.desktop_x11_package,
-                                 args.desktop_web_package):
+                                 args.desktop_web_package, args.desktop_voice_package):
             print("EDITION_BOOT_FAIL", flush=True)
             return 1
     if not args.keep_disk:

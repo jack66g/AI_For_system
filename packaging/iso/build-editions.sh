@@ -19,11 +19,17 @@ if [[ -z "$kernel_build" || ! -f "$kernel_build/arch/x86/boot/bzImage" ]]; then
     exit 2
 fi
 kernel_build=$(realpath -- "$kernel_build")
+bash "$repo/packaging/iso/verify_kernel_inputs.sh" "$kernel_build" "${AIK_KERNEL_SHA256SUMS:-}"
 seed=$(realpath -- "${AIK_FACTORY_SEED:-$build_home/w7i-rootfs}")
 out=$(realpath -- "$1")
 package=$(realpath -- "$2")
 x11_package=$(realpath -- "$3")
 xvfb_deb=$(realpath -- "$4")
+voice_package=
+if [[ -n "${AIK_DESKTOP_VOICE_PACKAGE:-}" ]]; then
+    voice_package=$(realpath -e -- "$AIK_DESKTOP_VOICE_PACKAGE")
+    [[ -f "$voice_package" ]]
+fi
 version_file=${AIK_VERSION_FILE:-$repo/build/VERSION}
 version=$(cat "$version_file")
 [[ "$version" =~ ^0\.1\.0-alpha\.[0-9]+(\.[0-9]+)*$ ]]
@@ -146,6 +152,10 @@ install_component aik-desktop "$package"
 install_component aik-desktop-x11 "$x11_package"
 python3 "$repo/packaging/desktop/stage_x11_runtime.py" "$root" "$xvfb_deb"
 install_component aik-desktop-web "$web_package"
+if [[ -n "$voice_package" ]]; then
+    check_component_occ aik-desktop-voice "$voice_package"
+    install_component aik-desktop-voice "$voice_package"
+fi
 
 # 桌面版出厂默认模式=desktop（console 版无此文件；desktopd 对 ENOENT
 # 保持存量兼容）。build.sh 会断言 edition 与 default-mode 两处内容。

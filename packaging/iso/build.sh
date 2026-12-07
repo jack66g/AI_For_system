@@ -52,10 +52,7 @@ tmd5() { tar -xOf "$TAR" "$1" | md5sum | cut -d" " -f1; }
 
 echo "== kernel =="
 md5sum "$BZ"; file "$BZ" | head -1
-[ "$(md5sum "$BZ" | cut -d" " -f1)" = "939943c47c68bbc412e576ce550d3a54" ] \
-    || { echo "bzImage not B6/B1 6.18.66 build"; exit 1; }
-[ "$(md5sum "$KO" | cut -d" " -f1)" = "0bb563a6a620dac265ebed7af575c1e6" ] \
-    || { echo "softdog.ko not same-tree 6.18.66 build"; exit 1; }
+bash "$REPO/packaging/iso/verify_kernel_inputs.sh" "$KERNEL_BUILD" "${AIK_KERNEL_SHA256SUMS:-}"
 # Render the default template and leave concrete custom configurations intact.
 edition_suffix=
 if [ "$EDITION" != legacy ]; then edition_suffix=" [$EDITION]"; fi
@@ -214,8 +211,7 @@ tar -xOf "$TAR" ./usr/local/sbin/aistreamd | strings 2>/dev/null | \
     grep -q PARQUET_RETENTION_DAYS || {
     echo "P-32: aistreamd binary unaware of new conf key"; exit 1; }
 # P-33 断言：softdog 同树件
-[ "$(tmd5 ./usr/lib/modules/6.18.66/kernel/drivers/watchdog/softdog.ko)" = \
-   "0bb563a6a620dac265ebed7af575c1e6" ] || {
+tar -xOf "$TAR" ./usr/lib/modules/6.18.66/kernel/drivers/watchdog/softdog.ko | cmp -s -- - "$KO" || {
     echo "P-33: softdog.ko in tar not same-tree 6.18.66"; exit 1; }
 # 17.9 新面断言（P-55/O-8/P-56/O-20）
 for f in usr/local/bin/aik-ime \
@@ -257,13 +253,19 @@ echo "p55+o8+p56 anchors ok"
 TAR_DENY=(
     '^\./opt/w7s(/|$)'
     '^\./opt/aikdesktop/aik-desktop\.service$'
-    '^\./usr/local/libexec/aikernel/\.desktop(-x11)?\.(installing|removing)(/|$)'
+    '^\./usr/local/libexec/aikernel/\.desktop(-x11|-voice)?\.(installing|removing)(/|$)'
     '^\./usr/local/bin/[^/]*\.pre-[^/]*$'
     '\.(bak|old|orig|rej|dpkg-old|dpkg-dist|ucf-old|swp|tmp)$'
     '/[^/]*~$'
 )
 if [ "$EDITION" = desktop ]; then
-    for component in aik-desktop aik-desktop-x11 aik-desktop-web; do
+    components=(aik-desktop aik-desktop-x11 aik-desktop-web)
+    voice_dir="$FROOT/usr/local/libexec/aikernel/desktop-voice"
+    voice_lock="$FROOT/var/lib/aikernel/components/desktop-voice.lock"
+    if [ -e "$voice_dir" ] || [ -L "$voice_dir" ] || [ -e "$voice_lock" ] || [ -L "$voice_lock" ]; then
+        components+=(aik-desktop-voice)
+    fi
+    for component in "${components[@]}"; do
         AIK_UPGRADE_ROOT="$FROOT" "$FROOT/usr/local/sbin/aik-upgrade" status components "$component" |
             python3 -c 'import json, sys; state = json.load(sys.stdin); sys.exit(not(state["installed"] and not state["pending_cleanup"]))'
     done
