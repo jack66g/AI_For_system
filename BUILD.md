@@ -88,7 +88,9 @@ make -j3
 
 `kernel/apply-overlays.sh` 会按 `kernel/overlays/MANIFEST.sha256` 逐文件复制并校验，将框架与内核 Agent 装入 Linux 所需的 `AIKernel/` 与 `agent/`。**不要**用 `rsync -a kernel/overlays/` 整目录覆盖：`kernel/overlays/README.md` 与 `MANIFEST.sha256` 是仓库元数据，不属于内核树。
 
-上述命令构建开发内核。仓根 `.config` 与出厂实配存在差异，实配归档与跨环境复现尚待
+上述命令构建开发内核。开发配置开启通用 HDA、Realtek HDA 编解码器和 USB 音频。两版集成时从同一套内核配置构建，只有桌面版按需装入语音应用组件。沿用预编译内核的旧 ISO 仍使用其原有驱动配置。
+
+仓根 `.config` 与出厂实配存在差异，实配归档与跨环境复现尚待
 完成。当前 ISO 打包由 `packaging/iso/build.sh` 核对打版机存档的 6.18.66 `bzImage`
 （B6/B1 后 md5 `939943c4…`）与同树 `softdog.ko`（`0bb563a6…`）。开发构建所得
 `bzImage` 的校验值还受路径、时间戳与工具链影响。
