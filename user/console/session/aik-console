@@ -710,8 +710,40 @@ seat_desktop_start() {
   log "desktop-start pid=$DESKTOP_PID user=$t_user uid=$t_uid seat=$SEAT port=8091"
 }
 
-# 会话被 TERM/INT/HUP 收走时也要收尸（正常退出走主循环的 seat_desktop_stop）。
-trap 'seat_desktop_stop' EXIT
+# Only the authenticated local seat owns a capture broker. The user receives
+# PCM through the broker, and stays outside the raw audio device ACL.
+SEAT_AUDIO_PID=
+unset AIK_SEAT_AUDIO_TTY
+seat_audio_start() {
+  [ "$TWO_PHASE" = 1 ] && [ "$SEAT_FB" = 1 ] && [ "${t_uid:-0}" -ne 0 ] || return 0
+  [ -z "$SEAT_AUDIO_PID" ] || return 0
+  _audio_bin=/usr/local/libexec/aikernel/aik-seat-audio
+  [ -x "$_audio_bin" ] && [ -x /usr/local/libexec/aikernel/desktop-voice/arecord ] || return 0
+  "$_audio_bin" --serve "$TTY" "$t_uid" </dev/null >/dev/null 2>> "$ERRF" &
+  SEAT_AUDIO_PID=$!
+  for _audio_try in 1 2 3 4 5 6 7 8 9 10; do
+    kill -0 "$SEAT_AUDIO_PID" 2>/dev/null || break
+    if [ -S "/run/aikernel/seat-audio/${TTY##*/}.sock" ]; then
+      export AIK_SEAT_AUDIO_TTY="$TTY"
+      log "audio-seat-ready pid=$SEAT_AUDIO_PID user=$t_user uid=$t_uid tty=$TTY"
+      return 0
+    fi
+    sleep 0.02
+  done
+  seat_audio_stop
+}
+
+seat_audio_stop() {
+  unset AIK_SEAT_AUDIO_TTY
+  if [ -n "$SEAT_AUDIO_PID" ]; then
+    kill "$SEAT_AUDIO_PID" 2>/dev/null
+    wait "$SEAT_AUDIO_PID" 2>/dev/null
+    SEAT_AUDIO_PID=
+  fi
+}
+
+# Also reap workers when the authenticated seat itself exits.
+trap 'seat_audio_stop; seat_desktop_stop' EXIT
 trap 'exit 143' TERM
 trap 'exit 130' INT
 trap 'exit 129' HUP
@@ -770,6 +802,7 @@ session_loop() {
     log "session-start $TTY user=$t_user uid=${t_uid:-0} seat=$SEAT"
     if [ "$native_attempted" = 0 ]; then
       native_attempted=1
+      seat_audio_start
       seat_native_try
     fi
     seat_desktop_start
@@ -901,6 +934,7 @@ while :; do
   fi
   session_loop
   sess_rc=$?
+  seat_audio_stop
   seat_desktop_stop
   [ "$sess_rc" = 2 ] && exit 0
 done

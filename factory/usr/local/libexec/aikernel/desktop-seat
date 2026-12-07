@@ -56,6 +56,11 @@ voice_runtime=$base/desktop-voice
 if [ -x "$voice_runtime/arecord" ] && [ -x "$voice_runtime/whisper-cli" ]; then
     recorder=$voice_runtime/arecord
     recognizer=$voice_runtime/whisper-cli
+    if [ "${AIK_SEAT_AUDIO_TTY:-}" = "$seat_tty" ] &&
+       [ -S "/run/aikernel/seat-audio/${seat_tty##*/}.sock" ] &&
+       [ -x "$base/aik-seat-audio" ]; then
+        recorder=$base/aik-seat-audio
+    fi
 fi
 if [ -x "$recorder" ] && [ -x "$recognizer" ]; then
     if [ -f "$voice" ] && [ -s "$voice" ] && [ -r "$voice" ]; then

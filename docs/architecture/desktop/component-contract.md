@@ -19,7 +19,11 @@
 
 普通用户在装机后执行 `aik-voice-model download`，或将可信的 Whisper tiny 文件带到本机并执行 `aik-voice-model import /path/to/ggml-tiny.bin`。命令校验固定版本的大小和 SHA-256，原子写入本账号私有的 `~/.local/share/aikernel/voice/ggml-tiny.bin`。可用 `aik-voice-model status` 复核，准备完成后重新登录桌面。模型来源为 [whisper.cpp 发布页](https://huggingface.co/ggerganov/whisper.cpp/blob/fb5ed9369c26eaf08392504d8446da431e0fffb9/ggml-tiny.bin)。
 
-ISO 构建拒绝语音模型路径和 `ggml-*.bin`，录音需要当前登录账号具备音频设备访问权。真机声卡与麦克风、扬声器和锁屏按 GUI 里程碑 5 验收。
+ISO 构建拒绝语音模型路径和 `ggml-*.bin`。
+
+图文共用的登录链在本地 VGA 账号认证后创建 `aik-seat-audio`。录音仅接受当前本地会话内、与认证 UID 相符的进程，虚拟终端切走时关闭音频流和录音进程。录音子进程只能使用打包的固定 ALSA 配置和最多 30 秒的 PCM 参数，禁用附加 capabilities。普通账号继续受原有设备节点权限约束。串口及另行登录的同名账号不会接入本地席位的录音流。
+
+真机声卡与麦克风、扬声器以及独立锁屏流程按 GUI 里程碑 5 验收。
 
 ## 请用户核对
 

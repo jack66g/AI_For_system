@@ -50,7 +50,8 @@ WORLD_ARTIFACTS := \
 	user/ai-runtime/context/autocondensed \
 	user/ai-runtime/context/autocondense-mcp \
 	user/ai-runtime/context/autocondense-hook \
-	$(SERVICES)/aikctl/aikctl
+	$(SERVICES)/aikctl/aikctl \
+	user/console/session/aik-seat-audio
 
 # 六套记忆层门禁（各自 make test；engine 依赖其余四库，store 最底层）
 MEM_GATES := engine:user/sme/engine retrieval:user/sme/retrieval \
@@ -98,6 +99,7 @@ world:
 	$(MAKE) -C $(SERVICES)/event-stream -j1 all
 	@echo "== [world] 5/7 occ（occ_tui 对象编入同一二进制）=="
 	$(MAKE) -C $(AI_RUNTIME)/occ -j1 all
+	$(MAKE) -C user/console/session -j1 all
 	@echo "== [world] 6/7 aipd / smehttp(出 aikd) / tlsgw / autocondense 三件 =="
 	$(MAKE) -C $(SERVICES)/aipd -j1 all
 	$(MAKE) -C user/sme/service -j1 all
@@ -227,6 +229,7 @@ clean:
 	$(MAKE) -C $(AI_RUNTIME)/occ clean BIN_OCC=; \
 	echo "-- clean $(AI_RUNTIME)/occ/occ_tui"; \
 	$(MAKE) -C user/console/tui clean; \
+	$(MAKE) -C user/console/session clean; \
 	echo "-- clean $(SERVICES)/event-stream 构建目录（保留入库同源锚 aistreamd 二进制）"; \
 	$(MAKE) -C $(SERVICES)/event-stream clean BIN=; \
 	rm -f $(SERVICES)/event-stream/aik-pqdump; \

@@ -151,3 +151,6 @@ longterm/
 fix-w*/
 .tmp/
 *.bundle
+
+# Authenticated seat audio helper build output.
+/user/console/session/aik-seat-audio
