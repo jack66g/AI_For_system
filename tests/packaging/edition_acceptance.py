@@ -359,7 +359,18 @@ for seat in vga serial; do
     rm -f "$1/var/lib/aikernel/console-gate.last.$seat"
 done
 """)
-    bench.boot_round(tag, bench.ADMIN_DRIVE, b"MU2A_DONE", 600, pre_sleep=15)
+    drive = bench.ADMIN_DRIVE
+    if edition == "desktop":
+        done = "echo MU2A_DONE"
+        assert drive.count(done) == 1
+        probe = (
+            'if pgrep -u "$(id -u admin)" -f '
+            "'^/usr/local/libexec/aikernel/desktop/aik-desktop-graphics --fb ' "
+            '>/dev/null; then echo EDITION_NATIVE_SEAT_READY >/dev/ttyS0; fi; '
+        )
+        drive = drive.replace(done, probe + done)
+    bench.boot_round(tag, drive, b"MU2A_DONE", 600, pre_sleep=15)
+    serial = (Path(bench.EVD) / f"w17o-boot-{tag}-serial.log").read_bytes()
     checks = {}
 
     def inspect():
@@ -381,7 +392,7 @@ done
                                 " 2>/dev/null || true")
         if edition == "desktop":
             checks["Seat desktop launched by console"] = (
-                "desktop-start" in seat_launch)
+                "desktop-start" in seat_launch or b"EDITION_NATIVE_SEAT_READY" in serial)
             # B7-2：图形登录卡随 Web 组件安装；门阶段由底座 fbterm 包装器
             # 转给 greeter，会话阶段仍是真 fbterm。
             checks["Desktop edition ships the graphical login greeter"] = (
