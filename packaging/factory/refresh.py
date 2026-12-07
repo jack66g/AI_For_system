@@ -56,8 +56,8 @@ CFG = os.environ.get("AIK_GRUB_CONFIG") or os.path.join(REPO, "packaging/iso/gru
 K2 = os.environ.get("AIK_KERNEL_BUILD") or os.path.join(BUILD_HOME, "linux-k2")
 KREL = "6.18.66"
 SOFTDOG_REL = "/lib/modules/%s/kernel/drivers/watchdog/softdog.ko" % KREL
-BZ_MD5 = "939943c47c68bbc412e576ce550d3a54"
-SOFTDOG_MD5 = "0bb563a6a620dac265ebed7af575c1e6"
+KERNEL_MANIFEST = os.environ.get("AIK_KERNEL_SHA256SUMS", "")
+KERNEL_ORIGIN = "manifest" if KERNEL_MANIFEST else "B6"
 VERSION_FILE = os.environ.get("AIK_VERSION_FILE") or os.path.join(REPO, "build/VERSION")
 NEW = open(VERSION_FILE, encoding="utf-8").read().strip()
 RELEASE_NOTES = open(REPO + "/build/RELEASE-NOTES.txt",
@@ -126,10 +126,17 @@ print("factory tree hygiene: ok")
 
 # 0) P-33 前置门：#82 树一致性
 bz = K2 + "/arch/x86/boot/bzImage"
-assert md5(bz) == BZ_MD5, "kernel bzImage not B6/B1 6.18.66 build (939943c4)"
 ko = K2 + "/drivers/watchdog/softdog.ko"
-assert md5(ko) == SOFTDOG_MD5, "softdog.ko drifted (expect 0bb563a6)"
-print("P33 gate: bzImage+softdog same-tree B6 6.18.66 verified")
+subprocess.run(["bash", REPO + "/packaging/iso/verify_kernel_inputs.sh", K2, KERNEL_MANIFEST],
+               check=True)
+BZ_MD5, SOFTDOG_MD5 = md5(bz), md5(ko)
+print("P33 gate: validated Linux 6.18.66 image and watchdog")
+if KERNEL_MANIFEST:
+    module_root = "/lib/modules/" + KREL
+    install_file(SOFTDOG_REL, ko, 0o644)
+    for index in ("modules.builtin", "modules.builtin.modinfo"):
+        install_file(module_root + "/" + index, os.path.join(K2, index), 0o644)
+    subprocess.run(["depmod", "-b", ROOT, KREL], check=True)
 
 # 1) ENG-14：清单驱动的二进制/脚本重装面（P-32：conf 键与二进制同刷）
 #    单一清单=packaging/factory/factory_manifest.py；这里只装 installer=="refresh" 的件。
@@ -495,7 +502,7 @@ snap = ROOT + "/etc/aikernel/ISO-SNAPSHOT-W82.txt"
 with open(snap, "w", encoding="utf-8") as fh:
     fh.write(
         "version=%s-w82-%s\n"
-        "kernel=6.18.66 B6 %s (%d bytes)\n"
+        "kernel=6.18.66 %s %s (%d bytes)\n"
         "softdog.ko=%s (same-tree 6.18.66; vermagic \"%s\")\n"
         "refresh_commit=main@%s\n"
         "manifest=packaging/factory/factory_manifest.py entries=%d refresh=%d "
@@ -509,8 +516,8 @@ with open(snap, "w", encoding="utf-8") as fh:
         "correction=2026-11-18: prior entry erroneously said #62 "
         "a667e9160b23036a859ebc8a70aae62b (provenance drift); the "
         "correction=2026-12-01: B6 upgrade 6.18.39(#82) -> 6.18.66; "
-        "the md5 above is the new 6.18.66 bzImage\n"
-        % (NEW, today.replace("-", ""), BZ_MD5, bzsize, SOFTDOG_MD5,
+        "the kernel line records the selected 6.18.66 bzImage\n"
+        % (NEW, today.replace("-", ""), KERNEL_ORIGIN, BZ_MD5, bzsize, SOFTDOG_MD5,
            vr.stdout.strip(), head, len(FM.ENTRIES), _n_refresh,
            _n_norecipe, _tools, _chans, _seed, today, _aikd_md5,
            "".join(ln + "\n" for ln in _norecipe_lines)))

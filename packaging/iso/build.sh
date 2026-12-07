@@ -139,7 +139,17 @@ fi
 # 未跟踪锚路径退役（两处在当前源码上实测同一件，见 FACTORY-PROVENANCE.md）。
 [ -f "$REPO/user/ai-runtime/aik-sandbox" ] || { echo "aik-sandbox build product missing"; exit 1; }
 tar -xOf "$TAR" ./etc/aikernel/ISO-SNAPSHOT-K17.txt | tail -2
-tar -xOf "$TAR" ./etc/aikernel/ISO-SNAPSHOT-W82.txt | head -4
+snapshot=$(tar -xOf "$TAR" ./etc/aikernel/ISO-SNAPSHOT-W82.txt)
+if [ -n "${AIK_KERNEL_SHA256SUMS:-}" ]; then
+    bz_md5=$(md5sum "$BZ" | cut -d " " -f1)
+    ko_md5=$(md5sum "$KO" | cut -d " " -f1)
+    if ! grep -Fxq "kernel=6.18.66 manifest $bz_md5 ($(stat -c%s "$BZ") bytes)" <<< "$snapshot" ||
+        ! grep -Fq "softdog.ko=$ko_md5 (same-tree 6.18.66;" <<< "$snapshot"; then
+        echo "factory kernel snapshot differs from the verified build" >&2
+        exit 1
+    fi
+fi
+head -4 <<< "$snapshot"
 # 既有面全量在位断言（17.7~17.10 沿承 + 17.11 新件）
 for f in usr/local/bin/occ usr/local/bin/aikctl usr/local/bin/aik-compat \
          usr/local/bin/fbterm \
