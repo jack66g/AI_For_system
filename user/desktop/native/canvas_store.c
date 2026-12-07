@@ -57,7 +57,9 @@ static const char edge_schema[] =
 	"CREATE TABLE IF NOT EXISTS edge_settings(one INTEGER PRIMARY KEY CHECK(one=1),"
 	" items INTEGER NOT NULL CHECK(items BETWEEN 0 AND 3)," EDGE_KEY_COLUMN ");"
 	"CREATE TABLE IF NOT EXISTS edge_target(one INTEGER PRIMARY KEY CHECK(one=1),"
-	" sid TEXT NOT NULL, task_id TEXT NOT NULL);";
+	" sid TEXT NOT NULL, task_id TEXT NOT NULL);"
+	"CREATE TABLE IF NOT EXISTS edge_behavior(one INTEGER PRIMARY KEY CHECK(one=1),"
+	" quiet INTEGER NOT NULL CHECK(quiet IN (0,1)));";
 
 static int execute(struct canvas_store *s, const char *sql)
 {
@@ -437,6 +439,22 @@ enum canvas_result canvas_edge_set(struct canvas_store *s, enum canvas_edge_item
 	return done(q) ? CANVAS_IO : CANVAS_OK;
 }
 
+int canvas_edge_quiet(struct canvas_store *s)
+{
+	return number(s, "SELECT quiet FROM edge_behavior WHERE one=1") == 1;
+}
+
+enum canvas_result canvas_edge_quiet_set(struct canvas_store *s, int quiet)
+{
+	sqlite3_stmt *q = statement(s, "INSERT INTO edge_behavior(one,quiet) VALUES(1,?1)"
+				     " ON CONFLICT(one) DO UPDATE SET quiet=excluded.quiet");
+
+	if (!q)
+		return CANVAS_IO;
+	sqlite3_bind_int(q, 1, !!quiet);
+	return done(q) ? CANVAS_IO : CANVAS_OK;
+}
+
 static int edge_key_valid(int64_t key)
 {
 	return (key >= 1 && key <= 4) || key == CANVAS_EDGE_DEFAULT_KEY;
@@ -484,9 +502,11 @@ enum canvas_result canvas_edge_target_get(struct canvas_store *s, struct canvas_
 		const char *sid = (const char *)sqlite3_column_text(q, 0);
 		const char *task = (const char *)sqlite3_column_text(q, 1);
 
-		if (sqlite3_column_bytes(q, 0) == CANVAS_EDGE_ID_SIZE - 1 &&
-		    sqlite3_column_bytes(q, 1) == CANVAS_EDGE_ID_SIZE - 1 &&
-		    edge_id(sid, "ses_") && edge_id(task, "tsk_")) {
+		int bytes = sqlite3_column_bytes(q, 1);
+
+		if (sqlite3_column_bytes(q, 0) == CANVAS_EDGE_ID_SIZE - 1 && edge_id(sid, "ses_") &&
+		    task && ((bytes == 0 && !*task) ||
+			     (bytes == CANVAS_EDGE_ID_SIZE - 1 && edge_id(task, "tsk_")))) {
 			strcpy(target->sid, sid);
 			strcpy(target->task, task);
 			result = CANVAS_OK;
@@ -500,7 +520,7 @@ enum canvas_result canvas_edge_target_set(struct canvas_store *s, const struct c
 {
 	if (!target)
 		return execute(s, "DELETE FROM edge_target WHERE one=1") == SQLITE_OK ? CANVAS_OK : CANVAS_IO;
-	if (!edge_id(target->sid, "ses_") || !edge_id(target->task, "tsk_"))
+	if (!edge_id(target->sid, "ses_") || (target->task[0] && !edge_id(target->task, "tsk_")))
 		return CANVAS_INVALID;
 	sqlite3_stmt *q = statement(s, "INSERT INTO edge_target(one,sid,task_id) VALUES(1,?1,?2)"
 		" ON CONFLICT(one) DO UPDATE SET sid=excluded.sid,task_id=excluded.task_id");

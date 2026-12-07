@@ -26,7 +26,7 @@ struct connection {
 	int watch_tasks;
 	int task_replay;
 	int history_page;
-	int overview, pin_supported, pin_pending;
+	int overview, pin_supported, session_pin_supported, pin_pending;
 	char pin_sid[DSK_WORKSPACE_SID], pin_task[DSK_WORKSPACE_SID];
 	int session_opened;
 	const struct dsk_observer *observer;
@@ -110,10 +110,11 @@ static int hello(struct connection *connection, int history_requested)
 
 	snprintf(params, sizeof(params),
 		 "{\"versions\":[0],\"caps\":[\"sessions\",\"turn-stream\",\"watch-state\","
-		 "\"watch-tasks\",\"task-replay\"%s%s%s],\"lang\":\"zh\",\"max_line\":65536}",
+		 "\"watch-tasks\",\"task-replay\"%s%s%s%s],\"lang\":\"zh\",\"max_line\":65536}",
 		 history_requested ? ",\"history-page\"" : "",
 		 observer && observer->next_session ? ",\"" DSK_WORKSPACE_CAP "\"" : "",
-		 observer && observer->pinned_task ? ",\"" DSK_PIN_CAP "\"" : "");
+		 observer && observer->pinned_task ? ",\"" DSK_PIN_CAP "\"" : "",
+		 observer && observer->pinned_task ? ",\"" DSK_SESSION_PIN_CAP "\"" : "");
 	aik_json *message = request(connection, "1", "hello", params);
 	const aik_json *result = aik_json_get(message, "result");
 	const aik_json *version = aik_json_get(result, "version");
@@ -136,6 +137,7 @@ static int hello(struct connection *connection, int history_requested)
 		connection->history_page |= history_requested && same(name, "history-page");
 		connection->overview |= observer && observer->next_session && same(name, DSK_WORKSPACE_CAP);
 		connection->pin_supported |= observer && observer->pinned_task && same(name, DSK_PIN_CAP);
+		connection->session_pin_supported |= observer && observer->pinned_task && same(name, DSK_SESSION_PIN_CAP);
 	}
 	int valid = aik_json_typeof(version) == AIK_JSON_INT &&
 		aik_json_int(version) == 0 && aik_json_typeof(line) == AIK_JSON_INT &&
@@ -239,18 +241,31 @@ static int valid_overview(const aik_json *body, const char *sid)
 	return 1;
 }
 
+static const char *message_text(const aik_json *item, const char *sid);
+
 static int show_pin_event(const struct connection *connection, const aik_json *body)
 {
 	const char *sid = field(body, "task_sid"), *task = field(body, "task_id");
 	const aik_json *available = aik_json_get(body, "available");
 
-	if (!dsk_wire_session_id(sid) || !dsk_wire_task_id(task) || aik_json_typeof(available) != AIK_JSON_BOOL)
+	if (!dsk_wire_session_id(sid) || !task ||
+	    (!dsk_wire_task_id(task) && (*task || !connection->session_pin_supported)) ||
+	    aik_json_typeof(available) != AIK_JSON_BOOL)
 		return 0;
 	if (!same(sid, connection->pin_sid) || !same(task, connection->pin_task))
 		return 1;
 	if (aik_json_bool(available) && (!workspace_text(body, "title", 159, 0) ||
 	    !workspace_text(body, "state", 15, 1)))
 		return 0;
+	if (!*task && aik_json_bool(available)) {
+		const aik_json *items = aik_json_get(body, "items");
+
+		if (aik_json_typeof(items) != AIK_JSON_ARR || aik_json_count(items) > DSK_SESSION_PIN_MESSAGES)
+			return 0;
+		for (size_t i = 0; i < aik_json_count(items); ++i)
+			if (!message_text(aik_json_at(items, i), sid))
+				return 0;
+	}
 	return observe(connection, DSK_VIEW_PINNED_TASK, body, 0) == 0;
 }
 
@@ -532,10 +547,12 @@ static int sync_pin(struct connection *connection)
 	if (!connection->pin_supported || connection->pin_pending)
 		return 0;
 	observer->pinned_task(observer->context, &sid, &task);
+	if (*sid && !*task && !connection->session_pin_supported)
+		sid = "";
 	if (same(sid, connection->pin_sid) && same(task, connection->pin_task))
 		return 0;
 	if (*sid || *task) {
-		if (!dsk_wire_session_id(sid) || !dsk_wire_task_id(task))
+		if (!dsk_wire_session_id(sid) || (*task && !dsk_wire_task_id(task)))
 			return -1;
 		snprintf(params, sizeof(params), "{\"sid\":\"%s\",\"task_id\":\"%s\"}", sid, task);
 	}

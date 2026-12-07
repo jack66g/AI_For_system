@@ -193,6 +193,35 @@ static int collect_transcript(struct voice_process *p)
 	return used ? 0 : -1;
 }
 
+int voice_process_speak(struct voice_process *p, const char *speaker, const char *text)
+{
+	int64_t now = dsk_wire_monotonic_ms();
+	size_t length = strnlen(text, AIK_CHAT_PROMPT_BYTES + 1);
+
+	if (p->phase != VOICE_IDLE || now < 0 || !speaker || access(speaker, X_OK) ||
+	    !length || length > AIK_CHAT_PROMPT_BYTES)
+		return -1;
+	int sink = open("/dev/null", O_RDWR | O_CLOEXEC);
+	char *const argv[] = { (char *)speaker, "--stdin", "-v", "cmn", NULL };
+
+	p->text_fd = voice_buffer("aik-desktop-speech", (off_t)length);
+	int failed = sink < 0 || p->text_fd < 0 ||
+		pwrite(p->text_fd, text, length, 0) != (ssize_t)length ||
+		fcntl(p->text_fd, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_WRITE) ||
+		voice_spawn(p, p->text_fd, sink, argv);
+
+	if (sink >= 0)
+		close(sink);
+	close_buffer(&p->text_fd);
+	if (failed) {
+		voice_process_cancel(p);
+		return -1;
+	}
+	p->phase = VOICE_SPEAKING;
+	p->deadline = now + 90000;
+	return 0;
+}
+
 enum voice_result voice_process_update(struct voice_process *p, const struct voice_config *config)
 {
 	int status;
@@ -211,6 +240,11 @@ enum voice_result voice_process_update(struct voice_process *p, const struct voi
 		p->phase = VOICE_RECORDED;
 		p->deadline = 0;
 		return VOICE_PENDING;
+	}
+	if (p->phase == VOICE_SPEAKING && WIFEXITED(status) && WEXITSTATUS(status) == 0) {
+		p->phase = VOICE_IDLE;
+		p->deadline = 0;
+		return VOICE_PLAYED;
 	}
 	if (p->phase == VOICE_STOPPING && !start_transcript(p, config))
 		return VOICE_PENDING;

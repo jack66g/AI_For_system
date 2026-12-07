@@ -1,0 +1,54 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+# Invoked with the same identity and groups as the authenticated text session.
+set -eu
+umask 077
+[ "$#" -eq 1 ] && [ "$(id -u)" -ne 0 ] || exit 2
+seat_tty=$1
+case "$seat_tty" in /dev/tty[123]) ;; *) exit 2 ;; esac
+[ "$(tty 2>/dev/null)" = "$seat_tty" ] || exit 2
+case "${HOME:-}" in /*) ;; *) exit 2 ;; esac
+
+base=/usr/local/libexec/aikernel
+native=$base/desktop
+occ=/usr/local/bin/occ
+font=/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc
+fb=/dev/fb0
+[ -x "$native/aik-desktop-graphics" ] && [ -x "$native/aik-occ-watch" ] &&
+    [ -x "$occ" ] && [ -r "$font" ] &&
+    [ -c "$fb" ] && [ -r "$fb" ] && [ -w "$fb" ] || exit 3
+mouse=$("$native/aik-desktop-graphics" --pointer-device) || exit 3
+
+db=$HOME/.occ/sessions.db
+state=$HOME/.local/state/aikernel/canvas
+if [ -e "$db" ] || [ -L "$db" ]; then
+    status=0
+    sid=$("$native/aik-occ-watch" --latest "$db") || status=$?
+    case "$status" in 0) ;; 3) sid= ;; *) exit 3 ;; esac
+else
+    sid=
+fi
+if [ -z "$sid" ]; then
+    created=$("$occ" --desktop-session-new "$db" </dev/null) || exit 3
+    sid=${created%%[[:space:]]*}
+fi
+case "$sid" in ses_*) ;; *) exit 3 ;; esac
+mkdir -p -- "$state"
+
+set -- --fb "$fb" "$seat_tty" "$mouse" "$font" 2 --canvas "$state" --files-root "$HOME"
+if [ -x "$base/desktop-x11/aik-x11-compat" ] && [ -x /usr/bin/Xvfb ]; then
+    set -- "$@" --x11-host "$base/desktop-x11/aik-x11-compat" /usr/bin/Xvfb
+fi
+set -- "$@" --chat "$occ" "$db" --model-setup
+if [ -x "$native/aik-ime" ]; then
+    set -- "$@" --ime "$native/aik-ime"
+fi
+set -- "$@" --bridge "$native/aik-occ-watch"
+voice=$HOME/.local/share/aikernel/voice/ggml-tiny.bin
+if [ -x /usr/bin/arecord ] && [ -x /usr/local/bin/whisper-cli ] && [ -s "$voice" ] && [ -r "$voice" ]; then
+    set -- "$@" --voice /usr/bin/arecord /usr/local/bin/whisper-cli "$voice"
+    if [ -x /usr/bin/espeak-ng ]; then
+        set -- "$@" --speak /usr/bin/espeak-ng
+    fi
+fi
+exec "$native/aik-desktop-graphics" "$@" "$sid"

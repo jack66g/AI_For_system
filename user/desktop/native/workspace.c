@@ -706,6 +706,8 @@ int workspace_edge_height(const struct workspace *w)
 {
 	enum { HEADER_AND_BUTTON = 98, RECENT_ROWS = 110 };
 
+	if (w->edge_quiet)
+		return HEADER_AND_BUTTON + WORKSPACE_EDGE_TASK_HEIGHT;
 	return HEADER_AND_BUTTON + ((w->edge_items & CANVAS_EDGE_TASK) ? WORKSPACE_EDGE_TASK_HEIGHT : 0) +
 	       ((w->edge_items & CANVAS_EDGE_RECENT) ? RECENT_ROWS : 0);
 }
@@ -716,10 +718,10 @@ static int settings_bottom(const struct workspace *w)
 		return 705;
 	if (w->settings == SETTINGS_EDGE)
 		return WORKSPACE_EDGE_PREVIEW_Y + workspace_edge_height(w) + 26;
-	return w->settings == SETTINGS_STATUS ? 633 : 385;
+	return w->settings == SETTINGS_STATUS ? (w->voice_configured ? 727 : 633) : 385;
 }
 
-static void settings_status(const struct workspace *w, struct surface *s, int x, int width)
+static void settings_status(struct workspace *w, struct surface *s, int x, int width)
 {
 	systems(w, s, x, 180, width);
 	paint_box(s, x, 381, width, 1, 0, LINE);
@@ -733,6 +735,13 @@ static void settings_status(const struct workspace *w, struct surface *s, int x,
 		    w->network_ready ? "网络 · 本地连接可用" : "网络 · 暂无可用连接");
 	paint_label(s, x, 588, width, 17, 1, MUTED,
 		    w->audio_ready ? "声音 · 已检测到音频设备" : "声音 · 本席位暂无音频设备");
+	if (w->voice_configured) {
+		paint_label(s, x, 630, width, 16, 1, MUTED, "开启后松手发送，已有文字草稿仍需手动发送");
+		button(w, s, x, 658, 213, w->voice_turn ? "语音对话已开 · V" : "语音对话已关 · V",
+		       WORK_VOICE_TURN, w->voice_turn);
+		button(w, s, x + 224, 658, 213, w->voice_speak ? "播报已开 · Y" : "播报已关 · Y",
+		       WORK_VOICE_SPEAK, w->voice_speaker_available ? w->voice_speak : -1);
+	}
 }
 
 static void settings_edge(struct workspace *w, struct surface *s, int x, int width)
@@ -745,20 +754,27 @@ static void settings_edge(struct workspace *w, struct surface *s, int x, int wid
 	paint_label(s, x, 246, 300, 18, 1, INK, "近期对话");
 	button(w, s, x + width - 114, 234, 114, recent ? "已显示 C" : "已隐藏 C", WORK_EDGE_RECENT, recent);
 	const struct workspace_task_ref side = workspace_side_task(w);
-	int pinned = w->edge_target.sid[0] != 0;
-	paint_label(s, x, 291, 290, 18, 1, INK, pinned ? "正在跟踪固定任务" : "跟随当前会话");
-	if (pinned)
-		paint_label(s, x, 315, width - 150, 14, 1, MUTED,
-			    side.task ? side.task->title : "固定任务暂不可见");
-	button(w, s, x + width - 140, 287, 140, pinned ? "取消固定 P" : "固定任务 P", WORK_EDGE_PIN,
-	       pinned ? 1 : current_task(w) ? 0 : -1);
+	int pinned_task = w->edge_target.task[0] != 0;
+	int pinned_session = w->edge_target.sid[0] && !pinned_task;
+	paint_label(s, x, 291, 215, 18, 1, INK, pinned_task ? "跟踪固定任务" :
+		    pinned_session ? "跟踪固定会话" : "跟随当前会话");
+	if (pinned_task || pinned_session)
+		paint_label(s, x, 315, 212, 14, 1, MUTED, pinned_task ?
+			    (side.task ? side.task->title : "固定任务暂不可见") :
+			    (w->edge_session_available ? w->edge_session_title : "固定会话暂不可见"));
+	button(w, s, x + width - 258, 287, 123, pinned_task ? "取消任务 P" : "固定任务 P",
+	       WORK_EDGE_PIN, pinned_task ? 1 : current_task(w) ? 0 : -1);
+	button(w, s, x + width - 125, 287, 125, pinned_session ? "取消会话 J" : "固定会话 J",
+	       WORK_EDGE_SESSION, pinned_session ? 1 : w->connected ? 0 : -1);
+	paint_label(s, x, 353, 290, 18, 1, INK, "只显示更新通知");
+	button(w, s, x + width - 114, 341, 114, w->edge_quiet ? "已开启 U" : "已关闭 U", WORK_EDGE_QUIET, w->edge_quiet);
 	char shortcut[40];
 
 	snprintf(shortcut, sizeof(shortcut), "F%u · 更改 K", w->edge_key);
-	paint_label(s, x, 354, 290, 18, 1, INK, "收起与恢复快捷键");
-	button(w, s, x + width - 140, 342, 140, shortcut, WORK_EDGE_KEY, 0);
-	paint_box(s, x, 393, width, 1, 0, LINE);
-	paint_label(s, x, 404, width, 15, 1, w->edge_save_error ? WARN : MUTED,
+	paint_label(s, x, 398, 290, 18, 1, INK, "收起与恢复快捷键");
+	button(w, s, x + width - 140, 386, 140, shortcut, WORK_EDGE_KEY, 0);
+	paint_box(s, x, 433, width, 1, 0, LINE);
+	paint_label(s, x, 444, width, 15, 1, w->edge_save_error ? WARN : MUTED,
 		    w->edge_save_error ? "保存失败，请重试。" : "实时预览");
 }
 
@@ -1150,6 +1166,7 @@ static enum dsk_control select_settings(struct workspace *w, enum settings_page 
 			return DSK_CONTROL_NONE;
 		w->edge_items = canvas_edge_items(w->edge_store);
 		w->edge_key = canvas_edge_key(w->edge_store);
+		w->edge_quiet = canvas_edge_quiet(w->edge_store);
 		w->edge_save_error = canvas_edge_target_get(w->edge_store, &w->edge_target) != CANVAS_OK;
 	}
 	w->settings = page;
@@ -1180,24 +1197,42 @@ static void toggle_edge_item(struct workspace *w, enum canvas_edge_item item)
 	}
 }
 
-static void toggle_edge_pin(struct workspace *w)
+static void toggle_edge_pin(struct workspace *w, int session)
 {
 	if (w->settings != SETTINGS_EDGE)
 		return;
 	struct canvas_edge_target target = {0};
-	if (!w->edge_target.sid[0]) {
+	int clear = w->edge_target.sid[0] && (session == !w->edge_target.task[0]);
+
+	if (!clear) {
 		const struct task_row *task = current_task(w);
 
-		if (!task || !dsk_wire_task_id(task->id) || !dsk_wire_session_id(w->sid))
+		if (!w->connected || !dsk_wire_session_id(w->sid) ||
+		    (!session && (!task || !dsk_wire_task_id(task->id))))
 			return;
-		strcpy(target.task, task->id);
+		if (!session)
+			strcpy(target.task, task->id);
 		strcpy(target.sid, w->sid);
 	}
-	w->edge_save_error = canvas_edge_target_set(w->edge_store, target.sid[0] ? &target : NULL) != CANVAS_OK;
+	w->edge_save_error = canvas_edge_target_set(w->edge_store, clear ? NULL : &target) != CANVAS_OK;
 	if (!w->edge_save_error) {
 		w->edge_target = target;
 		w->edge_snapshot = (struct canvas_edge_target){0};
-		puts(target.sid[0] ? "AI edge task pinned." : "AI edge task unpinned.");
+		w->edge_session_available = 0;
+		w->edge_message_count = 0;
+		puts(session ? (clear ? "AI edge session unpinned." : "AI edge session pinned.") :
+		     (clear ? "AI edge task unpinned." : "AI edge task pinned."));
+	}
+}
+
+static void toggle_edge_quiet(struct workspace *w)
+{
+	if (w->settings != SETTINGS_EDGE)
+		return;
+	w->edge_save_error = canvas_edge_quiet_set(w->edge_store, !w->edge_quiet) != CANVAS_OK;
+	if (!w->edge_save_error) {
+		w->edge_quiet = !w->edge_quiet;
+		puts(w->edge_quiet ? "AI edge notifications only." : "AI edge previews enabled.");
 	}
 }
 
@@ -1284,7 +1319,23 @@ static enum dsk_control apply(struct workspace *w, enum workspace_action action,
 		toggle_edge_item(w, action == WORK_EDGE_TASK ? CANVAS_EDGE_TASK : CANVAS_EDGE_RECENT);
 		break;
 	case WORK_EDGE_PIN:
-		toggle_edge_pin(w);
+	case WORK_EDGE_SESSION:
+		toggle_edge_pin(w, action == WORK_EDGE_SESSION);
+		break;
+	case WORK_EDGE_QUIET:
+		toggle_edge_quiet(w);
+		break;
+	case WORK_VOICE_TURN:
+		if (w->settings == SETTINGS_STATUS && w->voice_configured) {
+			w->voice_turn = !w->voice_turn;
+			puts(w->voice_turn ? "Voice turn mode enabled." : "Voice turn mode disabled.");
+		}
+		break;
+	case WORK_VOICE_SPEAK:
+		if (w->settings == SETTINGS_STATUS && w->voice_speaker_available) {
+			w->voice_speak = !w->voice_speak;
+			puts(w->voice_speak ? "Voice playback enabled." : "Voice playback disabled.");
+		}
 		break;
 	case WORK_EDGE_KEY:
 		cycle_edge_key(w);
@@ -1579,6 +1630,10 @@ enum dsk_control workspace_settings_input(struct workspace *w, int key)
 	case 't': return apply(w, WORK_EDGE_TASK, 0);
 	case 'c': return apply(w, WORK_EDGE_RECENT, 0);
 	case 'p': return apply(w, WORK_EDGE_PIN, 0);
+	case 'j': return apply(w, WORK_EDGE_SESSION, 0);
+	case 'u': return apply(w, WORK_EDGE_QUIET, 0);
+	case 'v': return apply(w, WORK_VOICE_TURN, 0);
+	case 'y': return apply(w, WORK_VOICE_SPEAK, 0);
 	case 'k': return apply(w, WORK_EDGE_KEY, 0);
 	case '\t':
 		if (w->settings == SETTINGS_MODEL)

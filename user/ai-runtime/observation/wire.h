@@ -12,6 +12,8 @@
 #define DSK_WORKSPACE_SID 37
 #define DSK_WORKSPACE_CAP "workspace-overview"
 #define DSK_PIN_CAP "workspace-pin"
+#define DSK_SESSION_PIN_CAP "workspace-session-pin"
+#define DSK_SESSION_PIN_MESSAGES 3
 #define DSK_PIN_METHOD "workspace.pin"
 #define DSK_TASK_DB_ID_CAPACITY 40
 #define DSK_HISTORY_LIMIT 16

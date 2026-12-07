@@ -54,8 +54,8 @@ enum workspace_action {
 	WORK_MODEL_EDIT, WORK_MODEL_FIELD, WORK_MODEL_PROTOCOL, WORK_MODEL_TEST, WORK_MODEL_APPLY, WORK_MODEL_CANCEL, WORK_DESKTOP,
 	WORK_CANVAS_DESIGN, WORK_CANVAS_REVIEW, WORK_STATUS,
 	WORK_SETTINGS_MODEL, WORK_SETTINGS_STATUS, WORK_SETTINGS_EDGE, WORK_SETTINGS_CLOSE,
-	WORK_EDGE_TASK, WORK_EDGE_RECENT, WORK_EDGE_PIN, WORK_EDGE_KEY,
-	WORK_NAV_TOGGLE, WORK_TASKS, WORK_DETAIL_CLOSE, WORK_DRAFT_DETAIL,
+	WORK_EDGE_TASK, WORK_EDGE_RECENT, WORK_EDGE_PIN, WORK_EDGE_SESSION, WORK_EDGE_QUIET, WORK_EDGE_KEY,
+	WORK_NAV_TOGGLE, WORK_TASKS, WORK_DETAIL_CLOSE, WORK_DRAFT_DETAIL, WORK_VOICE_TURN, WORK_VOICE_SPEAK,
 };
 
 struct workspace_target {
@@ -108,7 +108,7 @@ struct workspace {
 	int connected, tasks_ready, history_ready, history_stale, history_unavailable;
 	int earlier, more, excerpt, history_open;
 	int navigation_hidden, detail_open;
-	int voice_present;
+	int voice_present, voice_configured, voice_turn, voice_speak, voice_speaker_available;
 	const char *voice_status;
 	const struct chat_tool_event *tool;
 	int unread[ACTIVITY_WINDOW];
@@ -118,7 +118,10 @@ struct workspace {
 	unsigned edge_items, edge_key;
 	struct canvas_edge_target edge_target, edge_snapshot;
 	struct task_row edge_snapshot_task;
-	int edge_save_error;
+	struct message_row edge_messages[DSK_SESSION_PIN_MESSAGES];
+	size_t edge_message_count;
+	char edge_session_title[160], edge_session_state[24];
+	int edge_quiet, edge_session_available, edge_save_error;
 	char ram[56], disk[56], load[24], cpu[24], sampled_at[16];
 	unsigned long long cpu_ticks, cpu_idle;
 	int cpu_seen, periodic_sample, network_ready, audio_ready;
@@ -132,7 +135,7 @@ void workspace_confirm_draw(struct surface *, const struct chat_confirmation *, 
 int workspace_confirm_action(int x, int y);
 void workspace_draw(struct workspace *w, struct surface *s, int64_t notice_count, int notices_open);
 enum {
-	WORKSPACE_EDGE_PREVIEW_X = 995, WORKSPACE_EDGE_PREVIEW_Y = 437,
+	WORKSPACE_EDGE_PREVIEW_X = 995, WORKSPACE_EDGE_PREVIEW_Y = 475,
 	WORKSPACE_EDGE_TASK_HEIGHT = 58,
 };
 

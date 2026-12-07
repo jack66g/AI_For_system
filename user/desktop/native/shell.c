@@ -38,7 +38,7 @@ enum { EDGE_ART_SIZE = 96 };
 extern const unsigned char edge_companion_png[], edge_companion_png_end[];
 
 enum edge_state { EDGE_PEEK, EDGE_BALL, EDGE_PANEL };
-enum edge_target { EDGE_OUTSIDE, EDGE_TOGGLE, EDGE_OPEN_AI, EDGE_OPEN_TASK, EDGE_BODY, EDGE_SETTINGS, EDGE_DICTATE };
+enum edge_target { EDGE_OUTSIDE, EDGE_TOGGLE, EDGE_OPEN_AI, EDGE_OPEN_TASK, EDGE_OPEN_SESSION, EDGE_NOTICE, EDGE_BODY, EDGE_SETTINGS, EDGE_DICTATE };
 
 struct stage {
 	struct surface surface;
@@ -59,9 +59,10 @@ struct stage {
 	struct ime_process ime;
 	struct model_process model;
 	struct voice_config voice_config;
+	const char *speaker;
 	struct voice_process voice;
 	size_t voice_source;
-	int voice_from_edge, voice_error;
+	int voice_from_edge, voice_error, voice_auto_send, voice_round;
 	char voice_sid[DSK_WORKSPACE_SID];
 	struct timespec ime_started;
 	struct termios terminal;
@@ -131,8 +132,16 @@ static int voice_available(const struct stage *v)
 	       workspace_can_compose(&v->workspace);
 }
 
+static int voice_available_in_edge(const struct stage *v)
+{
+	const char *pinned = v->workspace.edge_target.sid;
+
+	return voice_available(v) && (!pinned[0] || !strcmp(pinned, v->workspace.sid));
+}
+
 static void voice_cancel(struct stage *v)
 {
+	v->voice_auto_send = v->voice_round = 0;
 	if (v->voice.phase == VOICE_IDLE)
 		return;
 	v->observer->control_fds[v->voice_source] = -1;
@@ -147,7 +156,9 @@ static const char *voice_label(const struct stage *v)
 	case VOICE_STOPPING: return "正在停止录音";
 	case VOICE_RECORDED: return "松开转写";
 	case VOICE_TRANSCRIBING: return "本地转写中";
-	default: return v->voice_error ? "听写失败 · 重试" : "按住听写";
+	case VOICE_SPEAKING: return "正在播报";
+	default: return v->voice_error ? "听写失败 · 重试" :
+		v->workspace.voice_turn ? "按住对话" : "按住听写";
 	}
 }
 
@@ -177,12 +188,20 @@ static enum edge_target edge_hit(const struct stage *v, int x, int y)
 	    y >= top && y < top + height) {
 		if (y < top + 46 && x >= EDGE_PANEL_X + EDGE_PANEL_W - 64)
 			return EDGE_SETTINGS;
-		if ((v->workspace.edge_items & CANVAS_EDGE_TASK) && workspace_side_task(&v->workspace).task &&
-		    x >= EDGE_PANEL_X + 15 && x < EDGE_PANEL_X + EDGE_PANEL_W - 15 &&
-		    y >= top + EDGE_CONTENT_Y && y < top + EDGE_CONTENT_Y + EDGE_TASK_CARD_H)
-			return EDGE_OPEN_TASK;
+		if (x >= EDGE_PANEL_X + 15 && x < EDGE_PANEL_X + EDGE_PANEL_W - 15 &&
+		    y >= top + EDGE_CONTENT_Y && y < top + EDGE_CONTENT_Y + EDGE_TASK_CARD_H) {
+			const struct workspace *w = &v->workspace;
+
+			if (w->edge_quiet)
+				return EDGE_NOTICE;
+			if (w->edge_target.sid[0] && !w->edge_target.task[0] &&
+			    w->edge_session_available && (w->edge_items & CANVAS_EDGE_TASK))
+				return EDGE_OPEN_SESSION;
+			if ((w->edge_items & CANVAS_EDGE_TASK) && workspace_side_task(w).task)
+				return EDGE_OPEN_TASK;
+		}
 		if (y >= top + height - 44) {
-			if (voice_available(v) && x >= EDGE_PANEL_X + VOICE_PANEL_X && x < EDGE_PANEL_X + EDGE_PANEL_W - 15)
+			if (voice_available_in_edge(v) && x >= EDGE_PANEL_X + VOICE_PANEL_X && x < EDGE_PANEL_X + EDGE_PANEL_W - 15)
 				return EDGE_DICTATE;
 			return EDGE_OPEN_AI;
 		}
@@ -304,14 +323,27 @@ static void edge_panel_draw(struct stage *v, int x, int y, int preview)
 	edge_box(s, x - 1, y - 1, EDGE_PANEL_W + 2, height + 2, 18, BORDER);
 	edge_box(s, x, y, EDGE_PANEL_W, height, 17, PAPER);
 	edge_companion(v, x + 15, y + 13, 27);
+	int session_pin = w->edge_target.sid[0] && !w->edge_target.task[0];
+	int have_session = session_pin && w->connected && w->edge_session_available &&
+		!strcmp(w->edge_target.sid, w->edge_snapshot.sid);
+	const char *heading = w->edge_quiet || !w->edge_items ? "AI 工作台" :
+		session_pin ? (have_session ? w->edge_session_title : "固定会话") : w->title;
+
 	edge_label(s, x + 51, y + 15, EDGE_PANEL_W - (preview ? 69 : 112), 19, TITLE,
-		   w->edge_items && w->title[0] ? w->title : "AI 工作台");
+		   heading[0] ? heading : "AI 工作台");
 	if (!preview) {
 		edge_box(s, x + EDGE_PANEL_W - 62, y + 12, 47, 27, 6, 0x233854);
 		edge_label(s, x + EDGE_PANEL_W - 53, y + 17, 38, 13, ACCENT, "设置");
 	}
-	if (w->edge_items & CANVAS_EDGE_TASK) {
-		const struct task_row *task = workspace_side_task(w).task;
+	if (w->edge_quiet) {
+		char status[85];
+		int count = task_unread(w);
+
+		snprintf(status, sizeof(status), count ? "%d 条任务更新 · 打开通知" : "打开通知", count);
+		edge_box(s, x + 15, content, EDGE_PANEL_W - 30, EDGE_TASK_CARD_H, 7, 0x1b2b42);
+		edge_label(s, x + 25, content + 14, EDGE_PANEL_W - 48, 15, BODY, status);
+	} else if (w->edge_items & CANVAS_EDGE_TASK) {
+		const struct task_row *task = session_pin ? NULL : workspace_side_task(w).task;
 
 		edge_box(s, x + 15, content, EDGE_PANEL_W - 30, EDGE_TASK_CARD_H, 7, 0x1b2b42);
 		if (task) {
@@ -322,6 +354,12 @@ static void edge_panel_draw(struct stage *v, int x, int y, int preview)
 			edge_label(s, x + 25, content + 25, EDGE_PANEL_W - 70, 13, ACCENT, phase);
 			if (!preview)
 				edge_label(s, x + EDGE_PANEL_W - 40, content + 12, 20, 16, ACCENT, "›");
+		} else if (session_pin) {
+			char status[90];
+
+			snprintf(status, sizeof(status), "固定会话 · %s", have_session ?
+				 workspace_state_text(w->edge_session_state) : "暂不可见");
+			edge_label(s, x + 25, content + 14, EDGE_PANEL_W - 50, 14, have_session ? ACCENT : MUTED, status);
 		} else {
 			const char *status = !w->connected ? "连接已断开" : w->edge_target.sid[0] ?
 				"固定任务暂不可见" : w->tasks_ready ? "当前会话没有任务" : "正在同步任务";
@@ -330,14 +368,17 @@ static void edge_panel_draw(struct stage *v, int x, int y, int preview)
 		}
 		content += WORKSPACE_EDGE_TASK_HEIGHT;
 	}
-	if (w->edge_items & CANVAS_EDGE_RECENT) {
+	if (!w->edge_quiet && (w->edge_items & CANVAS_EDGE_RECENT)) {
 		edge_label(s, x + 16, content, EDGE_PANEL_W - 32, 13, MUTED,
-			   w->history_open ? "当前对话页" : "近期对话");
-		if (w->history_ready && !w->history_stale && w->connected) {
-			size_t start = (preview || !v->edge_scroll) && w->message_count > 3 ? w->message_count - 3 : 0;
-			for (size_t i = start; i < w->message_count && i - start < 3; ++i) {
+			   session_pin ? "固定会话近期对话" : w->history_open ? "当前对话页" : "近期对话");
+		if (session_pin ? have_session : w->history_ready && !w->history_stale && w->connected) {
+			const struct message_row *messages = session_pin ? w->edge_messages : w->messages;
+			size_t count = session_pin ? w->edge_message_count : w->message_count;
+			size_t start = (preview || !v->edge_scroll) && count > 3 ? count - 3 : 0;
+
+			for (size_t i = start; i < count && i - start < 3; ++i) {
 				int row = content + 25 + (int)(i - start) * 25;
-				const struct message_row *message = &w->messages[i];
+				const struct message_row *message = &messages[i];
 
 				edge_box(s, x + 17, row + 5, 3, 11, 1, message->assistant ? ACCENT : BORDER);
 				edge_label(s, x + 28, row, EDGE_PANEL_W - 43, 15, BODY, message->body);
@@ -346,7 +387,7 @@ static void edge_panel_draw(struct stage *v, int x, int y, int preview)
 			edge_label(s, x + 16, content + 25, EDGE_PANEL_W - 32, 15, BODY, "对话暂不可用");
 		}
 	}
-	int mic = !preview && voice_available(v);
+	int mic = !preview && voice_available_in_edge(v);
 	int open_width = mic ? VOICE_PANEL_X - 22 : EDGE_PANEL_W - 30;
 	int footer = y + height - 43;
 
@@ -375,6 +416,8 @@ static void edge_draw(struct stage *v)
 	edge_box(s, left - 2, EDGE_Y - 2, EDGE_DIAMETER + 4, EDGE_DIAMETER + 4,
 		 EDGE_DIAMETER / 2 + 2, 0x101c2b);
 	edge_companion(v, left, EDGE_Y, EDGE_DIAMETER);
+	if (v->workspace.edge_quiet && task_unread(&v->workspace))
+		edge_box(s, left + 9, EDGE_Y - 1, 8, 8, 4, 0xffba76);
 	if (v->edge == EDGE_PANEL)
 		edge_panel_draw(v, EDGE_PANEL_X, (DESKTOP_HEIGHT - workspace_edge_height(&v->workspace)) / 2, 0);
 }
@@ -609,6 +652,24 @@ static int update(void *context, enum dsk_view_update kind, const aik_json *data
 		    strcmp(v->edge_target.task, field(data, "task_id")))
 			break;
 		v->edge_snapshot = v->edge_target;
+		if (!v->edge_target.task[0]) {
+			const aik_json *items = aik_json_get(data, "items");
+
+			v->edge_session_available = aik_json_bool(aik_json_get(data, "available"));
+			v->edge_message_count = v->edge_session_available ? aik_json_count(items) : 0;
+			if (v->edge_message_count > DSK_SESSION_PIN_MESSAGES)
+				return -1;
+			snprintf(v->edge_session_title, sizeof(v->edge_session_title), "%s", field(data, "title"));
+			snprintf(v->edge_session_state, sizeof(v->edge_session_state), "%s", field(data, "state"));
+			for (size_t i = 0; i < v->edge_message_count; ++i) {
+				const aik_json *item = aik_json_at(items, i);
+				const aik_json *part = aik_json_at(aik_json_get(item, "parts"), 0);
+
+				snprintf(v->edge_messages[i].body, sizeof(v->edge_messages[i].body), "%s", field(part, "text"));
+				v->edge_messages[i].assistant = !strcmp(field(item, "role"), "assistant");
+			}
+			return redraw(view, v->edge_session_available ? "AI pinned session updated." : "AI pinned session unavailable.");
+		}
 		v->edge_snapshot_task = (struct task_row){0};
 		if (aik_json_bool(aik_json_get(data, "available"))) {
 			project_task(&v->edge_snapshot_task, data);
@@ -738,11 +799,15 @@ static void voice_start(struct stage *v)
 		voice_process_start(&v->voice, &v->voice_config) != 0;
 	if (!v->voice_error) {
 		v->voice_from_edge = v->canvases.mode != CANVAS_HIDDEN;
+		v->voice_auto_send = v->workspace.voice_turn && !v->workspace.chat.length &&
+			!v->workspace.chat.canvas_design && !v->workspace.chat.composition.composing;
 		strcpy(v->voice_sid, v->workspace.sid);
 		v->observer->control_fds[v->voice_source] = v->voice.ready_fd;
 		puts("Voice capture started.");
 	}
 }
+
+static enum dsk_control repaint(struct stage *v, enum dsk_control command);
 
 static enum dsk_control voice_update(struct stage *v)
 {
@@ -754,6 +819,9 @@ static enum dsk_control voice_update(struct stage *v)
 	if (result == VOICE_DRAFT) {
 		struct workspace *w = &v->workspace;
 
+		int send = v->voice_auto_send && w->voice_turn && !w->chat.length &&
+			!w->chat.canvas_design && !w->chat.composition.composing;
+
 		cancel_composition(v);
 		if (voice_available(v) && !strcmp(v->voice_sid, w->sid) && database_matches(v->database, v->source) &&
 		    workspace_dictation(w, v->voice.text)) {
@@ -761,10 +829,21 @@ static enum dsk_control voice_update(struct stage *v)
 				edge_toggle_workspace(v);
 			strcpy(w->chat.notice, "听写已加入草稿，可修改后发送。");
 			puts("Voice transcript added to draft.");
+			if (send) {
+				voice_process_cancel(&v->voice);
+				enum dsk_control command = repaint(v, DSK_CONTROL_SEND);
+
+				v->voice_round = w->chat.sending;
+				if (v->voice_round)
+					puts("Voice turn submitted.");
+				return command;
+			}
 		} else {
 			v->voice_error = 1;
 		}
 		voice_process_cancel(&v->voice);
+	} else if (result == VOICE_PLAYED) {
+		puts("Voice playback finished.");
 	} else if (result == VOICE_FAILED) {
 		v->voice_error = 1;
 		puts("Voice dictation failed.");
@@ -1158,6 +1237,13 @@ static enum dsk_control chat_update(struct stage *v)
 	}
 	chat->sending = 0;
 	chat->live[0] = 0;
+	if (result == CHAT_COMPLETE && v->voice_round && v->workspace.voice_speak &&
+	    v->seat && v->seat->active && v->canvases.mode == CANVAS_HIDDEN &&
+	    v->workspace.settings == SETTINGS_CLOSED && !voice_process_speak(&v->voice, v->speaker, v->child.live)) {
+		v->observer->control_fds[v->voice_source] = v->voice.ready_fd;
+		puts("Voice playback started.");
+	}
+	v->voice_round = 0;
 	switch (result) {
 	case CHAT_COMPLETE:
 		message = "回复已保存到当前会话。";
@@ -1743,6 +1829,9 @@ static int edge_pointer(struct stage *v, enum seat_event event,
 
 				strcpy(v->edge_task_press.id, task.task->id);
 				strcpy(v->edge_task_press.sid, task.sid);
+			} else if (at == EDGE_OPEN_SESSION) {
+				strcpy(v->edge_task_press.sid, v->workspace.edge_target.sid);
+				v->edge_task_press.id[0] = 0;
 			}
 			if (at == EDGE_DICTATE) {
 				if (v->voice.phase != VOICE_IDLE)
@@ -1780,10 +1869,20 @@ static int edge_pointer(struct stage *v, enum seat_event event,
 		edge_toggle_workspace(v);
 		return 2;
 	}
+	if (click && at == EDGE_NOTICE) {
+		*command = DSK_CONTROL_NOTICES;
+		return 2;
+	}
+	if (click && at == EDGE_OPEN_SESSION &&
+	    !strcmp(v->workspace.edge_target.sid, v->edge_task_press.sid) && !v->workspace.edge_target.task[0]) {
+		edge_toggle_workspace(v);
+		*command = workspace_open_task(&v->workspace, v->edge_task_press.sid, NULL);
+		return 2;
+	}
 	if (click && at == EDGE_OPEN_TASK) {
 		const struct workspace_task_ref task = workspace_side_task(&v->workspace);
 
-		if (!strcmp(task.sid, v->edge_task_press.sid) && !strcmp(task.task->id, v->edge_task_press.id)) {
+		if (task.task && !strcmp(task.sid, v->edge_task_press.sid) && !strcmp(task.task->id, v->edge_task_press.id)) {
 			int current = !strcmp(task.sid, v->workspace.sid);
 
 			edge_toggle_workspace(v);
@@ -2040,6 +2139,8 @@ int main(int argc, char **argv)
 		fputs("Desktop package is changing or unavailable.\n", stderr);
 		return 1;
 	}
+	if (argc == 2 && !strcmp(argv[1], "--pointer-device"))
+		return fb_seat_list_pointer();
 	view.observer = &observer;
 	if (argc > first && !strcmp(argv[first], "--canvas")) {
 		if (argc <= first + 2 || argv[first + 1][0] != '/')
@@ -2090,11 +2191,19 @@ int main(int argc, char **argv)
 		    argv[first + 1][0] != '/' || argv[first + 2][0] != '/' || argv[first + 3][0] != '/')
 			return 2;
 		view.voice_config = (struct voice_config){ argv[first + 1], argv[first + 2], argv[first + 3] };
+		view.workspace.voice_configured = 1;
 		first += 4;
+		if (argc > first && !strcmp(argv[first], "--speak")) {
+			if (argc <= first + 2 || argv[first + 1][0] != '/')
+				return 2;
+			view.speaker = argv[first + 1];
+			view.workspace.voice_speaker_available = !access(view.speaker, X_OK);
+			first += 2;
+		}
 	}
 	if (argc <= first || (hardware && !strcmp(argv[first], "--follow"))) {
 		fprintf(stderr, "Usage: %s frame.png font face-index [--canvas STATE [--files-root DIRECTORY]] [--x11-host WORKER XVFB] [--chat OCC DB [--model-setup] [--ime AIK-IME] [--bridge WATCH]] [--follow] [socket] session-id\n"
-				"       %s --fb /dev/fbN /dev/ttyN /dev/input/eventN font face-index [--canvas STATE [--files-root DIRECTORY]] [--x11-host WORKER XVFB] [--chat OCC DB [--model-setup] [--ime AIK-IME] [--bridge WATCH]] [--voice ARECORD WHISPER MODEL] [socket] session-id\n",
+				"       %s --fb /dev/fbN /dev/ttyN /dev/input/eventN font face-index [--canvas STATE [--files-root DIRECTORY]] [--x11-host WORKER XVFB] [--chat OCC DB [--model-setup] [--ime AIK-IME] [--bridge WATCH]] [--voice ARECORD WHISPER MODEL [--speak ESPEAK]] [socket] session-id\n",
 			argv[0], argv[0]);
 		return 2;
 	}
@@ -2145,6 +2254,7 @@ int main(int argc, char **argv)
 			view.workspace.edge_store = view.canvases.store;
 			view.workspace.edge_items = canvas_edge_items(view.canvases.store);
 			view.workspace.edge_key = canvas_edge_key(view.canvases.store);
+			view.workspace.edge_quiet = canvas_edge_quiet(view.canvases.store);
 			(void)canvas_edge_target_get(view.canvases.store, &view.workspace.edge_target);
 			view.canvases.files_root = files_root;
 			view.canvases.surface_width = view.surface.width;

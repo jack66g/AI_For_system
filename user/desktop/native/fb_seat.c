@@ -3,6 +3,7 @@
 #include "fb_seat.h"
 
 #include <errno.h>
+#include <stdio.h>
 #include <fcntl.h>
 #include <linux/input.h>
 #include <linux/kd.h>
@@ -54,6 +55,41 @@ static int mouse_supported(int fd)
 	if (!HAS_BIT(axes, REL_X) || !HAS_BIT(axes, REL_Y) || !HAS_BIT(keys, BTN_LEFT))
 		return invalid();
 	return 0;
+}
+
+int fb_seat_list_pointer(void)
+{
+	char path[40];
+
+	for (unsigned i = 0; i < 256; ++i) {
+		snprintf(path, sizeof(path), "/dev/input/event%u", i);
+		int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+
+		if (fd < 0)
+			continue;
+		int pointer = !mouse_supported(fd);
+
+		close(fd);
+		if (pointer) {
+			puts(path);
+			return 0;
+		}
+	}
+	return 1;
+}
+
+static int open_console(const char *tty)
+{
+	int fd = open(tty, O_RDWR | O_CLOEXEC | O_NOFOLLOW | O_NOCTTY);
+	struct stat input, device;
+
+	if (fd >= 0)
+		return fd;
+	/* The authenticated text seat already passed its TTY to this user. */
+	if (fstat(STDIN_FILENO, &input) || lstat(tty, &device) || !S_ISCHR(device.st_mode) ||
+	    !S_ISCHR(input.st_mode) || input.st_rdev != device.st_rdev)
+		return -1;
+	return fcntl(STDIN_FILENO, F_DUPFD_CLOEXEC, 3);
 }
 
 static int pixel_layout(struct fb_seat *s)
@@ -124,7 +160,7 @@ int fb_seat_open(struct fb_seat *s, const char *fb, const char *tty, const char 
 	int saved_errno;
 
 	*s = (struct fb_seat){ .tty_fd = -1, .fb_fd = -1, .signal_fd = -1, .mouse_fd = -1 };
-	s->tty_fd = open(tty, O_RDWR | O_CLOEXEC | O_NOFOLLOW | O_NOCTTY);
+	s->tty_fd = open_console(tty);
 	if (s->tty_fd < 0 || active_console(s->tty_fd) ||
 	    ioctl(s->tty_fd, VT_GETMODE, &s->saved_vt))
 		goto fail;

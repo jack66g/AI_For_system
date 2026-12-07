@@ -655,6 +655,21 @@ exec_session() {
   fi
 }
 
+# A native seat receives the same account and groups. Device access is
+# tested under that identity. An unavailable seat falls through to the
+# existing per-user desktop and text session.
+seat_native_try() {
+  [ "$TWO_PHASE" = 1 ] && [ "$SEAT_FB" = 1 ] && [ "${t_uid:-0}" -ne 0 ] || return 0
+  seat_launcher=/usr/local/libexec/aikernel/desktop-seat
+  [ -x "$seat_launcher" ] && [ -x /usr/local/libexec/aikernel/desktop/aik-desktop-graphics ] || return 0
+  [ "$(cat /etc/aikernel/console.d/default-mode.conf 2>/dev/null)" = desktop ] || return 0
+  log "native-seat-start user=$t_user uid=$t_uid tty=$TTY"
+  setpriv --reuid="$t_uid" --regid="$t_gid" --init-groups --inh-caps=-all \
+    env HOME="$t_home" USER="$t_user" LOGNAME="$t_user" OCC_NETCFG_TOOLS=1 OCC_READ_TOOLS=1 \
+    OCC_RECALL_TOOL=1 "$seat_launcher" "$TTY" 2>> "$ERRF"
+  log "native-seat-text-fallback rc=$? user=$t_user uid=$t_uid tty=$TTY"
+}
+
 # B5：席位桌面（web 前端 per-seat 用户进程）。desktopd 以**认证后的席位用户**
 # 身份跑，AI 请求由它 spawn 同一用户身份的 occ（--desktop-chat），因此
 # 会话库/trace/审计/工具面都与控制台同源；模型 key 仍在用户自己的
@@ -739,6 +754,7 @@ wd_kind_of() { # <rc> <marker值>
 
 # v13：阶段 S 循环（70 直接重起阶段 S）。返回 2=console 退出 0；1=回阶段 G。
 session_loop() {
+  native_attempted=0
   while :; do
     resolve_target
     if [ "$t_failclosed" = 1 ]; then
@@ -752,6 +768,10 @@ session_loop() {
     fi
     seat_last_sync
     log "session-start $TTY user=$t_user uid=${t_uid:-0} seat=$SEAT"
+    if [ "$native_attempted" = 0 ]; then
+      native_attempted=1
+      seat_native_try
+    fi
     seat_desktop_start
     _err0=$(stat -c %s "$ERRF" 2>/dev/null)
     [ -n "$_err0" ] || _err0=0

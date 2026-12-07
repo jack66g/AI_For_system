@@ -246,6 +246,29 @@ def run_overview(root):
                 time.sleep(0.05)
             assert read_frame(screen) != starting
 
+            # Whole-session pin and quiet preferences share the private canvas state.
+            press(b"z")
+            mark = read_until(preview, output, "Graphical frame ready.", mark)
+            press(b"3")
+            mark = read_until(preview, output, "Graphical frame ready.", mark)
+            press(b"j")
+            mark = read_until(preview, output, "AI edge session pinned.", mark)
+            mark = read_until(preview, output, "AI pinned session updated.", mark)
+            original = read_frame(screen)
+            press(b"u")
+            mark = read_until(preview, output, "AI edge notifications only.", mark)
+            mark = read_until(preview, output, "Graphical frame ready.", mark)
+            quiet = read_frame(screen)
+            assert quiet != original
+            with sqlite3.connect(canvas / "workspaces.db") as settings:
+                assert settings.execute("SELECT quiet FROM edge_behavior").fetchone() == (1,)
+                assert settings.execute("SELECT sid,task_id FROM edge_target").fetchone() == (primary, "")
+            if proof := os.environ.get("AIK_DESKTOP_PROOF"):
+                (Path(proof) / "edge-session-pin.png").write_bytes(original)
+                (Path(proof) / "edge-quiet.png").write_bytes(quiet)
+            os.write(master, b"\x1b")
+            mark = read_until(preview, output, "Graphical frame ready.", mark)
+
             fixture("dispatch", source)
             mark = read_until(preview, output, "Workspace overview updated.", mark)
             fixture("task", secondary, "较新的同会话任务")
@@ -270,15 +293,18 @@ def run_overview(root):
             accept_worker(listener)
             mark = read_until(preview, output, "Session: 后台会话", mark)
             mark = max(read_until(preview, output, "Recent messages (1)", mark),
-                       read_until(preview, output, "Workspace overview updated.", mark))
+                       read_until(preview, output, "Workspace overview updated.", mark),
+                       read_until(preview, output, "AI pinned session updated.", mark))
             assert "从通知定位的任务".encode() in output
+            fixture("user", primary, "固定会话收到新的可见消息")
+            mark = read_until(preview, output, "AI pinned session updated.", mark)
 
             press(b"v")
             mark = read_until(preview, output, "Graphical frame ready.", mark)
             press(b"2")
             accept_worker(listener)
             mark = read_until(preview, output, "Session: 本地会话", mark)
-            mark = max(read_until(preview, output, "Recent messages (1)", mark),
+            mark = max(read_until(preview, output, "Recent messages (2)", mark),
                        read_until(preview, output, "Workspace overview updated.", mark))
 
             press(b"v")
@@ -293,7 +319,7 @@ def run_overview(root):
                                                 env=env))
             accept_worker(listener)
             mark = read_until(preview, output, "Session: 本地会话", mark)
-            read_until(preview, output, "Recent messages (1)", mark)
+            read_until(preview, output, "Recent messages (2)", mark)
             read_until(preview, output, "Workspace overview updated.", mark)
             press(b"q")
             _, errors = preview.communicate(timeout=5)

@@ -1231,11 +1231,15 @@ def source_facts(repo):
     gate_lines = [ln for ln in con.splitlines()
                   if "AIK_CONSOLE_GATE_ONLY=1" in ln and "echo" not in ln
                   and not ln.lstrip().startswith("#")]
-    F("F24", "三入口置 OCC_READ_TOOLS=1/OCC_RECALL_TOOL=1（console 4 条真执行行；"
-             "api 两行 Environment；desktop 入口在 dtchat.c 子进程 env 置位、"
-             "unit 两份保留且逐字一致；gate-only 两行不加）",
-      con.count("OCC_READ_TOOLS=1") == 4
-      and con.count("OCC_RECALL_TOOL=1") == 4
+    native = re.search(r"^seat_native_try\(\) \{\n(.*?)^\}", con, re.M | re.S)
+    native_body = native.group(1) if native else ""
+    text_console = con.replace(native_body, "", 1) if native_body else con
+    F("F24", "出厂入口置 OCC_READ_TOOLS=1/OCC_RECALL_TOOL=1（文字四处与原生席位各显式传入；"
+             "api 与 desktop Web 保留原声明；gate-only 两行不加）",
+      text_console.count("OCC_READ_TOOLS=1") == 4
+      and text_console.count("OCC_RECALL_TOOL=1") == 4
+      and all(flag in native_body for flag in ("OCC_READ_TOOLS=1", "OCC_RECALL_TOOL=1",
+                                                "OCC_NETCFG_TOOLS=1", 'setpriv --reuid="$t_uid"'))
       and len(gate_lines) == 2
       and all("OCC_READ_TOOLS" not in ln and "OCC_RECALL_TOOL" not in ln
               for ln in gate_lines)

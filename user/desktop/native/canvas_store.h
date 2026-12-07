@@ -54,6 +54,8 @@ struct canvas_store *canvas_open(const char *directory);
 void canvas_close(struct canvas_store *store);
 unsigned canvas_edge_items(struct canvas_store *);
 enum canvas_result canvas_edge_set(struct canvas_store *, enum canvas_edge_item, int visible);
+int canvas_edge_quiet(struct canvas_store *);
+enum canvas_result canvas_edge_quiet_set(struct canvas_store *, int quiet);
 unsigned canvas_edge_key(struct canvas_store *);
 enum canvas_result canvas_edge_key_set(struct canvas_store *, unsigned key);
 enum canvas_result canvas_edge_target_get(struct canvas_store *, struct canvas_edge_target *);

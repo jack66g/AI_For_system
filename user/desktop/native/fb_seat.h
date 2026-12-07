@@ -46,6 +46,7 @@ int fb_seat_activate(struct fb_seat *seat);
 int fb_seat_close(struct fb_seat *seat);
 int fb_seat_present(struct fb_seat *seat, const struct surface *frame);
 int fb_seat_pointer(struct fb_seat *seat, const struct surface *frame);
+int fb_seat_list_pointer(void);
 enum seat_event fb_seat_signal(struct fb_seat *seat);
 enum seat_event fb_seat_mouse(struct fb_seat *seat, struct seat_mouse_report *);
 int fb_seat_mouse_pending(const struct fb_seat *seat);

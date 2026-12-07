@@ -114,6 +114,12 @@ int main(int argc, char **argv)
 		return fixture_record();
 	if (argc > 1 && !strcmp(argv[1], "-m"))
 		return fixture_recognize();
+	if (argc > 1 && !strcmp(argv[1], "--stdin")) {
+		char text[64];
+
+		assert(fgets(text, sizeof(text), stdin) && !strcmp(text, "语音回复测试") && getchar() == EOF);
+		return 0;
+	}
 	assert(argc == 1 && argv[0][0] == '/');
 	struct voice_config config = { argv[0], argv[0], argv[0] };
 	struct voice_process p = { .ready_fd = -1, .audio_fd = -1, .text_fd = -1, .pid = -1 };
@@ -138,6 +144,9 @@ int main(int argc, char **argv)
 	assert(until_exit(&p, &config) == VOICE_FAILED && !p.text[0]);
 	config.model = "/dev/null";
 	assert(voice_process_start(&p, &config) && p.phase == VOICE_IDLE);
+	assert(!voice_process_speak(&p, argv[0], "语音回复测试") && p.phase == VOICE_SPEAKING);
+	assert(until_exit(&p, &config) == VOICE_PLAYED && p.phase == VOICE_IDLE);
+	assert(voice_process_speak(&p, argv[0], "") && p.phase == VOICE_IDLE);
 	puts("Voice process: bounded WAV, explicit release, transcript, cancellation, seat death and missing model passed.");
 	return 0;
 }
