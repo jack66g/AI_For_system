@@ -150,7 +150,7 @@ aa5e786287a2352bf8e0a9eb4b3409ddb7b954cb5293c4525edaf11a4a698c3a  factory/usr/lo
 0ff4f6210a56b6c232c1497514a86424279f2250fe8d25ee26f600b3dab0a2b5  factory/usr/local/lib/aik-ime/libyaml-cpp.so.0.7.0
 fb732bb5c12f068b375522d2208a2b9dc97302733666ce202bec5b3b260a53e7  factory/usr/local/libexec/aikernel/desktop-component
 1df84c869d4f724a113b4700900a752e3a5f53566883affb2160cf0248bfba46  factory/usr/local/libexec/aikernel/desktop-extra-component
-07e2f95eaeefbe30c235e397a9e7cb0bbfd878fe9e2e6ce4052bf902ce9b94d3  factory/usr/local/libexec/aikernel/desktop-seat
+8b8049a3f970282191ed6c969b9efcd1212c62a1ef3e433491ea01ce9e3ffe51  factory/usr/local/libexec/aikernel/desktop-seat
 5084d567c256d4108a0426e87712c374efaaec7b5f0b34667818d3ee71d43f7b  factory/usr/local/sbin/aik-ac-hook
 5661afe8e19450280e808a0d37f4fd424840fa5aa9d345f865c85e64754b361f  factory/usr/local/sbin/aik-audit-migrate
 ed238c6c2a83864a1b34472b0937e6bc4bf97926e8c68fec5a27044f53f00705  factory/usr/local/sbin/aik-backup

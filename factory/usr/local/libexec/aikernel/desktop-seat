@@ -13,6 +13,11 @@ base=/usr/local/libexec/aikernel
 native=$base/desktop
 occ=/usr/local/bin/occ
 font=/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc
+font_face=2
+if [ ! -r "$font" ]; then
+    font=/usr/share/fonts/truetype/wqy/wqy-microhei.ttc
+    font_face=0
+fi
 fb=/dev/fb0
 [ -x "$native/aik-desktop-graphics" ] && [ -x "$native/aik-occ-watch" ] &&
     [ -x "$occ" ] && [ -r "$font" ] &&
@@ -35,7 +40,7 @@ fi
 case "$sid" in ses_*) ;; *) exit 3 ;; esac
 mkdir -p -- "$state"
 
-set -- --fb "$fb" "$seat_tty" "$mouse" "$font" 2 --canvas "$state" --files-root "$HOME"
+set -- --fb "$fb" "$seat_tty" "$mouse" "$font" "$font_face" --canvas "$state" --files-root "$HOME"
 if [ -x "$base/desktop-x11/aik-x11-compat" ] && [ -x /usr/bin/Xvfb ]; then
     set -- "$@" --x11-host "$base/desktop-x11/aik-x11-compat" /usr/bin/Xvfb
 fi
