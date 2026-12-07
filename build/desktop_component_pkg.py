@@ -111,6 +111,8 @@ def main():
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--x11", action="store_true", help="package the independent X11 compatibility worker")
     modes.add_argument("--web", action="store_true", help="package the Web desktop as an uninstallable component")
+    modes.add_argument("--voice-runtime", type=Path, metavar="STAGE",
+                       help="package verified voice runtime inputs staged by desktop_voice_runtime.sh")
     parser.add_argument("--source-dir", type=Path)
     parser.add_argument("--unit", type=Path)
     parser.add_argument("--greeter", type=Path,
@@ -119,13 +121,20 @@ def main():
     if args.web:
         build_web(args)
         return
-    if args.build_dir is None:
-        parser.error("--build-dir is required for native component packages")
-    names, destination = SPEC["select_component"]("aik-desktop-x11" if args.x11 else "aik-desktop")
-    source = {"aik-desktop-graphics": args.build_dir / "aik-desktop-graphics",
-              "aik-occ-watch": args.build_dir / "aik-occ-watch", "aik-ime": args.ime,
-              "aik-x11-compat": args.build_dir / "aik-x11-compat"}
-    files = {name: source[name].read_bytes() for name in names}
+    if args.voice_runtime:
+        names, destination = SPEC["select_component"]("aik-desktop-voice")
+        voice = ROOT / "packaging/desktop/voice"
+        source = {name: args.voice_runtime / name for name in names}
+        source.update({"arecord": voice / "run.sh", "whisper-cli": voice / "run.sh",
+                       "alsa.conf": voice / "alsa.conf"})
+    else:
+        if args.build_dir is None:
+            parser.error("--build-dir is required for native component packages")
+        names, destination = SPEC["select_component"]("aik-desktop-x11" if args.x11 else "aik-desktop")
+        source = {"aik-desktop-graphics": args.build_dir / "aik-desktop-graphics",
+                  "aik-occ-watch": args.build_dir / "aik-occ-watch", "aik-ime": args.ime,
+                  "aik-x11-compat": args.build_dir / "aik-x11-compat"}
+    files = {name: (web_file(source[name]) if args.voice_runtime else source[name].read_bytes()) for name in names}
     digest = SPEC["sha"](args.occ.read_bytes())
     meta = json.dumps(SPEC["describe"](digest), sort_keys=True).encode() + b"\n"
     package = {
@@ -141,7 +150,7 @@ def main():
                     for name, data in package.items():
                         member = tarfile.TarInfo(name)
                         member.size = len(data)
-                        member.mode = 0o755 if name.startswith("files/") else 0o644
+                        member.mode = SPEC["payload_mode"](name.rsplit("/", 1)[-1]) if name.startswith("files/") else 0o644
                         tar.addfile(member, io.BytesIO(data))
         digest = SPEC["sha"](staged.read_bytes())
         SPEC["read_package"](staged, digest)

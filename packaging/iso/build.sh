@@ -294,6 +294,8 @@ if [ "$EDITION" = console ]; then
         '^\./usr/bin/Xvfb$'
         # B7-1：console 版不带 Web 组件注册目录与系统默认模式文件。
         '^\./var/lib/aikernel/components/aik-desktop-web(/|$)'
+        '^\./usr/local/libexec/aikernel/(desktop-voice|\.desktop-voice\.(installing|removing))(/|$)'
+        '^\./var/lib/aikernel/components/desktop-voice\.lock$'
         '^\./etc/aikernel/console\.d/default-mode\.conf$'
         # B7-2：图形登录卡（greeter）只随桌面 Web 组件安装；console 版
         # 保留底座 fbterm 包装器，它找不到 greeter 时自动回文字门。

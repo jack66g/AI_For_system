@@ -39,6 +39,7 @@ packaging:
 	bash "$(ROOT)/tests/packaging/test_factory_wants.sh"
 	python3 "$(ROOT)/tests/packaging/test_compare_rootfs.py"
 	python3 "$(ROOT)/tests/packaging/test_desktop_extra_component.py"
+	python3 "$(ROOT)/tests/packaging/test_desktop_voice_component.py"
 	python3 "$(ROOT)/tests/packaging/test_first_boot_guide.py"
 	bash "$(ROOT)/tests/packaging/test_fbterm_splash.sh"
 	python3 "$(ROOT)/tests/packaging/test_install_plan.py"

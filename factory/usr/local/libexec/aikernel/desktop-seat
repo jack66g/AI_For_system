@@ -50,9 +50,16 @@ if [ -x "$native/aik-ime" ]; then
 fi
 set -- "$@" --bridge "$native/aik-occ-watch"
 voice=$HOME/.local/share/aikernel/voice/ggml-tiny.bin
-if [ -x /usr/bin/arecord ] && [ -x /usr/local/bin/whisper-cli ]; then
+recorder=/usr/bin/arecord
+recognizer=/usr/local/bin/whisper-cli
+voice_runtime=$base/desktop-voice
+if [ -x "$voice_runtime/arecord" ] && [ -x "$voice_runtime/whisper-cli" ]; then
+    recorder=$voice_runtime/arecord
+    recognizer=$voice_runtime/whisper-cli
+fi
+if [ -x "$recorder" ] && [ -x "$recognizer" ]; then
     if [ -f "$voice" ] && [ -s "$voice" ] && [ -r "$voice" ]; then
-        set -- "$@" --voice /usr/bin/arecord /usr/local/bin/whisper-cli "$voice"
+        set -- "$@" --voice "$recorder" "$recognizer" "$voice"
         if [ -x /usr/bin/espeak-ng ]; then
             set -- "$@" --speak /usr/bin/espeak-ng
         fi

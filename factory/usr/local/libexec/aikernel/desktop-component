@@ -19,6 +19,9 @@ COMPONENT = "aik-desktop"
 FORMAT = "aikernel.desktop-preview.v1"
 PARENT = "usr/local/libexec/aikernel"
 NAMES = ("aik-desktop-graphics", "aik-occ-watch", "aik-ime")
+VOICE_EXECUTABLES = ("arecord", "whisper-cli", "arecord.bin", "whisper-cli.bin")
+VOICE_DATA = ("libasound.so.2", "alsa.conf", "WHISPER-LICENSE", "ALSA-LICENSE",
+              "ALSA-NOTICES", "SOURCE.txt")
 DESTINATION = f"{PARENT}/desktop"
 REGISTRY = "var/lib/aikernel/components"
 RECEIPT = ".install.json"
@@ -37,12 +40,15 @@ def require(condition, message):
 
 def select_component(name):
     global COMPONENT, FORMAT, NAMES, DESTINATION, STAGING, REMOVING, LOCK
-    require(name in ("aik-desktop", "aik-desktop-x11"), "usage: select aik-desktop or aik-desktop-x11")
+    layouts = {
+        "aik-desktop": ("desktop", "preview", ("aik-desktop-graphics", "aik-occ-watch", "aik-ime")),
+        "aik-desktop-x11": ("desktop-x11", "x11", ("aik-x11-compat",)),
+        "aik-desktop-voice": ("desktop-voice", "voice", (*VOICE_EXECUTABLES, *VOICE_DATA)),
+    }
+    require(name in layouts, "usage: select aik-desktop, aik-desktop-x11 or aik-desktop-voice")
     COMPONENT = name
-    x11 = name == "aik-desktop-x11"
-    leaf = "desktop-x11" if x11 else "desktop"
-    FORMAT = "aikernel.desktop-x11.v1" if x11 else "aikernel.desktop-preview.v1"
-    NAMES = ("aik-x11-compat",) if x11 else ("aik-desktop-graphics", "aik-occ-watch", "aik-ime")
+    leaf, kind, NAMES = layouts[name]
+    FORMAT = f"aikernel.desktop-{kind}.v1"
     DESTINATION = f"{PARENT}/{leaf}"
     STAGING, REMOVING, LOCK = f".{leaf}.installing", f".{leaf}.removing", f"{leaf}.lock"
     return NAMES, DESTINATION
@@ -56,9 +62,13 @@ def digest_text(value):
     return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value)
 
 
+def payload_mode(name):
+    return 0o644 if COMPONENT == "aik-desktop-voice" and name in VOICE_DATA else 0o755
+
+
 def manifest(files):
     return "".join(
-        f"{sha(files[name])}\t0755\troot:root\tf\t/{DESTINATION}/{name}\n"
+        f"{sha(files[name])}\t{payload_mode(name):04o}\troot:root\tf\t/{DESTINATION}/{name}\n"
         for name in NAMES
     ).encode()
 
@@ -93,9 +103,14 @@ def read_package(path, expected):
     require(isinstance(meta, dict) and digest_text(meta.get("occ_sha256")) and
             meta == describe(meta["occ_sha256"]) and platform.machine() == meta["arch"],
             "unsupported component, architecture or dependency")
-    for binary in files.values():
+    elf = ("arecord.bin", "whisper-cli.bin", "libasound.so.2") if COMPONENT == "aik-desktop-voice" else NAMES
+    for name in elf:
+        binary = files[name]
         require(binary[:6] == b"\x7fELF\x02\x01" and binary[18:20] == b"\x3e\x00",
-                "component payload is not a native x86-64 ELF")
+                f"component payload is not a native x86-64 ELF: {name}")
+    if COMPONENT == "aik-desktop-voice":
+        for name in ("arecord", "whisper-cli"):
+            require(files[name].startswith(b"#!/bin/sh\n"), f"invalid voice launcher: {name}")
     return meta, files
 
 
@@ -163,7 +178,7 @@ def launch_lock(registry, owner):
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         os.close(fd)
-        raise ValueError("desktop is active or changing; close its workspace and observation connection first")
+        raise ValueError("desktop is active or changing; close the active workspace or voice operation first")
     except BaseException:
         os.close(fd)
         raise
@@ -184,7 +199,7 @@ def inspect_install(path, owner):
     require(isinstance(metadata, dict) and digest_text(metadata.get("occ_sha256")) and
             metadata == describe(metadata["occ_sha256"]), "invalid desktop receipt")
     for name in NAMES:
-        regular(path / name, owner, 0o755)
+        regular(path / name, owner, payload_mode(name))
         require(sha(read_limit(path / name)) == receipt["files"][name], f"desktop file changed: {name}")
     return receipt
 
@@ -227,13 +242,13 @@ def change(root, owner, args):
     install = args[0] == "install"
     if install:
         require(len(args) == 4 and args[1] == COMPONENT,
-                "usage: aik-upgrade install userland --component aik-desktop PACKAGE SHA256")
+                "usage: aik-upgrade install userland --component COMPONENT PACKAGE SHA256")
         metadata, files = read_package(Path(args[2]), args[3])
         check_console(root, owner)
         require(sha(read_limit(root / CORE)) == metadata["occ_sha256"],
                 "installed occ does not match this desktop preview build")
     else:
-        require(args == ["uninstall", COMPONENT], "usage: aik-upgrade uninstall component aik-desktop")
+        require(args == ["uninstall", COMPONENT], "usage: aik-upgrade uninstall component COMPONENT")
         if not path_exists(root / PARENT):
             component_status(root, owner)
             return
@@ -248,7 +263,7 @@ def change(root, owner, args):
             stage.mkdir(mode=0o755)
             try:
                 for name in NAMES:
-                    write_file(stage / name, files[name], 0o755)
+                    write_file(stage / name, files[name], payload_mode(name))
                 receipt = {"metadata": metadata, "package_sha256": args[3],
                            "files": {name: sha(files[name]) for name in NAMES}}
                 write_file(stage / RECEIPT, json.dumps(receipt, sort_keys=True).encode() + b"\n", 0o644)

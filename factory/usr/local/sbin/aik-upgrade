@@ -620,7 +620,7 @@ USERLAND_STAGE=""
 # CON-02(h)：租约存储（全局与按用户隔离两层）同列禁入——租约面只经
 # root+TTY 门签发/撤销，绝不允许用户态升级包改写。
 USERLAND_FORBIDDEN='/proc /sys /dev /boot /var/lib/aikernel/userland-backups /var/lib/aikernel/userland-state /var/lib/aikernel-streams /var/lib/aikernel/leases /var/lib/aikernel/leases.d'
-DESKTOP_MANAGED='/usr/local/libexec/aikernel/desktop /usr/local/libexec/aikernel/.desktop.installing /usr/local/libexec/aikernel/.desktop.removing /var/lib/aikernel/components'
+DESKTOP_MANAGED='/usr/local/libexec/aikernel/desktop /usr/local/libexec/aikernel/.desktop.installing /usr/local/libexec/aikernel/.desktop.removing /usr/local/libexec/aikernel/desktop-voice /usr/local/libexec/aikernel/.desktop-voice.installing /usr/local/libexec/aikernel/.desktop-voice.removing /var/lib/aikernel/components'
 
 ul_path() {
     # ul_path <绝对路径>：加 AIK_UPGRADE_ROOT 前缀后的实际路径

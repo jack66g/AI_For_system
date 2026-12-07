@@ -13,11 +13,13 @@
 
 ### 本地语音准备
 
-原生席位在「设置 → 系统状态」显示录音／转写依赖或本地模型缺失的原因。系统管理员提供 `/usr/bin/arecord` 和 `/usr/local/bin/whisper-cli`。需要播报时可另外安装 `/usr/bin/espeak-ng`。
+原生席位在「设置 → 系统状态」显示录音／转写组件或本地模型缺失的原因。管理员可用 W-7 组件入口安装或卸载 `aik-desktop-voice`，安装校验包摘要和同版 OCC。运行件入 `/usr/local/libexec/aikernel/desktop-voice`，录音和转写持共享锁，操作期间拒绝卸载。卸载保留账号模型和会话。下一次登录重新探测语音组件。
+
+系统也兼容管理员单独提供的 `/usr/bin/arecord` 和 `/usr/local/bin/whisper-cli`。需要播报时可另外安装 `/usr/bin/espeak-ng`。
 
 普通用户在装机后执行 `aik-voice-model download`，或将可信的 Whisper tiny 文件带到本机并执行 `aik-voice-model import /path/to/ggml-tiny.bin`。命令校验固定版本的大小和 SHA-256，原子写入本账号私有的 `~/.local/share/aikernel/voice/ggml-tiny.bin`。可用 `aik-voice-model status` 复核，准备完成后重新登录桌面。模型来源为 [whisper.cpp 发布页](https://huggingface.co/ggerganov/whisper.cpp/blob/fb5ed9369c26eaf08392504d8446da431e0fffb9/ggml-tiny.bin)。
 
-ISO 构建拒绝语音模型路径和 `ggml-*.bin`，录音需要当前登录账号具备音频设备访问权。录音和转写组件的正式交付与真实设备验收仍登记在 GUI 里程碑 5。
+ISO 构建拒绝语音模型路径和 `ggml-*.bin`，录音需要当前登录账号具备音频设备访问权。真机声卡与麦克风、扬声器和锁屏按 GUI 里程碑 5 验收。
 
 ## 请用户核对
 
