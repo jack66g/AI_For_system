@@ -49,7 +49,8 @@ class ISOModelFreeTest(unittest.TestCase):
                     self.assertIn(rejected, result.stderr)
 
     def test_allows_empty_models_and_ollama_runtime(self):
-        for name in ("var/lib/ollama/models/blobs", "home/aiuser/.ollama/models/manifests"):
+        for name in ("var/lib/ollama/models/blobs", "home/aiuser/.ollama/models/manifests",
+                     "home/admin/.local/share/aikernel/voice"):
             (self.root / name).mkdir(parents=True)
         for name in ("usr/local/bin/ollama", "usr/local/lib/ollama/libggml.so",
                      "etc/systemd/system/ollama.service", "etc/aikernel/models.d/cloud.toml",
@@ -64,7 +65,9 @@ class ISOModelFreeTest(unittest.TestCase):
                      "root/.ollama/models/manifests/name/latest",
                      "var/lib/ollama/.ollama/models/entry",
                      "opt/elsewhere/weight.GGUF",
-                     "opt/elsewhere/shard-00001-of-00002.safetensors"):
+                     "opt/elsewhere/shard-00001-of-00002.safetensors",
+                     "opt/optional/GGML-tiny.BIN",
+                     "home/admin/.local/share/aikernel/voice/cached-transcriber"):
             path = self.write_file(name)
             self.check_tree_and_tar(rejected=name)
             path.unlink()

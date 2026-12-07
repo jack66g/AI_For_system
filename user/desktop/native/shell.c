@@ -2186,7 +2186,17 @@ int main(int argc, char **argv)
 			first += 2;
 		}
 	}
-	if (argc > first && !strcmp(argv[first], "--voice")) {
+	if (argc > first && !strcmp(argv[first], "--voice-setup")) {
+		if (!hardware || !view.workspace.chat.enabled || argc <= first + 2)
+			return 2;
+		if (!strcmp(argv[first + 1], "model"))
+			view.workspace.voice_setup = "语音需要本地转写模型";
+		else if (!strcmp(argv[first + 1], "runtime"))
+			view.workspace.voice_setup = "语音需要录音和转写组件";
+		else
+			return 2;
+		first += 2;
+	} else if (argc > first && !strcmp(argv[first], "--voice")) {
 		if (!hardware || !canvas_directory || !view.workspace.chat.enabled || argc <= first + 4 ||
 		    argv[first + 1][0] != '/' || argv[first + 2][0] != '/' || argv[first + 3][0] != '/')
 			return 2;
@@ -2203,7 +2213,7 @@ int main(int argc, char **argv)
 	}
 	if (argc <= first || (hardware && !strcmp(argv[first], "--follow"))) {
 		fprintf(stderr, "Usage: %s frame.png font face-index [--canvas STATE [--files-root DIRECTORY]] [--x11-host WORKER XVFB] [--chat OCC DB [--model-setup] [--ime AIK-IME] [--bridge WATCH]] [--follow] [socket] session-id\n"
-				"       %s --fb /dev/fbN /dev/ttyN /dev/input/eventN font face-index [--canvas STATE [--files-root DIRECTORY]] [--x11-host WORKER XVFB] [--chat OCC DB [--model-setup] [--ime AIK-IME] [--bridge WATCH]] [--voice ARECORD WHISPER MODEL [--speak ESPEAK]] [socket] session-id\n",
+				"       %s --fb /dev/fbN /dev/ttyN /dev/input/eventN font face-index [--canvas STATE [--files-root DIRECTORY]] [--x11-host WORKER XVFB] [--chat OCC DB [--model-setup] [--ime AIK-IME] [--bridge WATCH]] [--voice ARECORD WHISPER MODEL [--speak ESPEAK] | --voice-setup model|runtime] [socket] session-id\n",
 			argv[0], argv[0]);
 		return 2;
 	}

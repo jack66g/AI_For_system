@@ -718,7 +718,8 @@ static int settings_bottom(const struct workspace *w)
 		return 705;
 	if (w->settings == SETTINGS_EDGE)
 		return WORKSPACE_EDGE_PREVIEW_Y + workspace_edge_height(w) + 26;
-	return w->settings == SETTINGS_STATUS ? (w->voice_configured ? 727 : 633) : 385;
+	return w->settings == SETTINGS_STATUS ?
+		(w->voice_configured || w->voice_setup ? 727 : 633) : 385;
 }
 
 static void settings_status(struct workspace *w, struct surface *s, int x, int width)
@@ -741,6 +742,10 @@ static void settings_status(struct workspace *w, struct surface *s, int x, int w
 		       WORK_VOICE_TURN, w->voice_turn);
 		button(w, s, x + 224, 658, 213, w->voice_speak ? "播报已开 · Y" : "播报已关 · Y",
 		       WORK_VOICE_SPEAK, w->voice_speaker_available ? w->voice_speak : -1);
+	} else if (w->voice_setup) {
+		paint_label(s, x, 629, width, 17, 1, INK, w->voice_setup);
+		paint_label(s, x, 660, width, 16, 1, MUTED, "在文字终端运行 aik-voice-model download");
+		paint_label(s, x, 687, width, 16, 1, MUTED, "准备好后重新登录桌面");
 	}
 }
 

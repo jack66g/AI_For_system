@@ -12,14 +12,20 @@ import tarfile
 
 OLLAMA_MODELS = ("var", "lib", "ollama", "models")
 HOME_MODELS = (".ollama", "models")
+HOME_VOICE = (".local", "share", "aikernel", "voice")
 WEIGHT_SUFFIXES = (".gguf", ".safetensors")
 
 
 def is_model_path(parts):
-    return bool(parts) and (
+    if not parts:
+        return False
+    name = parts[-1].lower()
+    return (
         parts[:len(OLLAMA_MODELS)] == OLLAMA_MODELS
         or any(parts[i:i + 2] == HOME_MODELS for i in range(len(parts) - 1))
-        or parts[-1].lower().endswith(WEIGHT_SUFFIXES)
+        or any(parts[i:i + 4] == HOME_VOICE for i in range(len(parts) - 3))
+        or name.endswith(WEIGHT_SUFFIXES)
+        or (name.startswith("ggml-") and name.endswith(".bin"))
     )
 
 
@@ -37,7 +43,7 @@ def verify_root(root):
 
 
 def verify_tar(archive):
-    with tarfile.open(archive, "r:") as factory:
+    with tarfile.open(archive, "r|*") as factory:
         for entry in factory:
             parts = PurePosixPath(entry.name.lstrip("/")).parts
             if not entry.isdir() and is_model_path(parts):

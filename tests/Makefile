@@ -46,6 +46,7 @@ packaging:
 	python3 "$(ROOT)/tests/packaging/test_install_rescue.py"
 	python3 "$(ROOT)/tests/packaging/test_factory_accounts.py"
 	python3 "$(ROOT)/tests/packaging/test_iso_model_free.py"
+	python3 "$(ROOT)/tests/packaging/test_voice_model.py"
 	python3 "$(ROOT)/tests/packaging/test_ssh_ai.py"
 
 # B5-3：netlink 人类写面（固定面/审计/非 tty/EACCES）+ 既有 batch 编码。

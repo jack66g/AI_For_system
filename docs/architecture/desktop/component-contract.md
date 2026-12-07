@@ -11,6 +11,14 @@
 - **B7-3 首启指南与入场动画**：认证后的会话阶段先播 ≤0.6s ASCII 动画，首次会话打印 `/etc/aikernel/first-boot-guide.txt` 一屏（任意键跳过，最多 1.2s），清屏后 `exec /usr/bin/fbterm`。
 - **默认模式**：`/etc/aikernel/console.d/default-mode.conf` 首行 `desktop` 才拉起桌面席位；`console` 或缺文件回文字控制台。console 版 ISO 不带该文件，desktop 版写 `desktop`；桌面组件全部卸载后回 `console`。串口始终是文字入口。
 
+### 本地语音准备
+
+原生席位在「设置 → 系统状态」显示录音／转写依赖或本地模型缺失的原因。系统管理员提供 `/usr/bin/arecord` 和 `/usr/local/bin/whisper-cli`。需要播报时可另外安装 `/usr/bin/espeak-ng`。
+
+普通用户在装机后执行 `aik-voice-model download`，或将可信的 Whisper tiny 文件带到本机并执行 `aik-voice-model import /path/to/ggml-tiny.bin`。命令校验固定版本的大小和 SHA-256，原子写入本账号私有的 `~/.local/share/aikernel/voice/ggml-tiny.bin`。可用 `aik-voice-model status` 复核，准备完成后重新登录桌面。模型来源为 [whisper.cpp 发布页](https://huggingface.co/ggerganov/whisper.cpp/blob/fb5ed9369c26eaf08392504d8446da431e0fffb9/ggml-tiny.bin)。
+
+ISO 构建拒绝语音模型路径和 `ggml-*.bin`，录音需要当前登录账号具备音频设备访问权。录音和转写组件的正式交付与真实设备验收仍登记在 GUI 里程碑 5。
+
 ## 请用户核对
 
 1. 建议按用户选择“普通桌面 / 桌面一 / 桌面二”，出厂选择普通桌面。系统级启停由机主决定，单个图形客户端崩溃只让该席位回到普通桌面。

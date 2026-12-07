@@ -1,0 +1,135 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-2.0
+"""Provision the desktop's pinned local transcription model for one user."""
+
+import argparse
+from contextlib import contextmanager
+import hashlib
+import os
+import secrets
+import stat
+import sys
+import urllib.parse
+import urllib.request
+
+MODEL = "ggml-tiny.bin"
+EXPECTED_SIZE = 77_691_713
+EXPECTED_SHA = "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21"
+URL = ("https://huggingface.co/ggerganov/whisper.cpp/resolve/"
+       "fb5ed9369c26eaf08392504d8446da431e0fffb9/" + MODEL)
+DIRECTORIES = (".local", "share", "aikernel", "voice")
+BLOCK = 1024 * 1024
+
+
+class HTTPSRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if urllib.parse.urlsplit(newurl).scheme != "https":
+            raise ValueError("model download requires HTTPS")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+@contextmanager
+def model_directory(home, *, create):
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = os.open(home, flags)
+    try:
+        for name in (None, *DIRECTORIES):
+            if name is not None:
+                if create:
+                    try:
+                        os.mkdir(name, 0o700, dir_fd=fd)
+                    except FileExistsError:
+                        pass
+                child = os.open(name, flags, dir_fd=fd)
+                os.close(fd)
+                fd = child
+            info = os.fstat(fd)
+            if info.st_uid != os.geteuid() or info.st_mode & 0o022:
+                raise ValueError("model directory must be owned by your account and writable only by you")
+        if stat.S_IMODE(os.fstat(fd).st_mode) != 0o700:
+            if not create:
+                raise ValueError("model directory must have mode 0700")
+            os.fchmod(fd, 0o700)
+        yield fd
+    finally:
+        os.close(fd)
+
+
+@contextmanager
+def regular_file(path, directory=None):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+    with os.fdopen(fd, "rb") as source:
+        info = os.fstat(source.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size != EXPECTED_SIZE:
+            raise ValueError("file does not match the expected Whisper tiny size")
+        if directory is not None and (info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o600):
+            raise ValueError("installed model must be owned by your account with mode 0600")
+        yield source
+
+
+def verify(source, output=None):
+    size = 0
+    digest = hashlib.sha256()
+    while chunk := source.read(min(BLOCK, EXPECTED_SIZE - size + 1)):
+        size += len(chunk)
+        if size > EXPECTED_SIZE:
+            break
+        digest.update(chunk)
+        if output is not None:
+            output.write(chunk)
+    if size != EXPECTED_SIZE or digest.hexdigest() != EXPECTED_SHA:
+        raise ValueError("model size or SHA-256 does not match Whisper tiny")
+
+
+def install(source, directory):
+    name = ".voice-model-" + secrets.token_hex(12)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+    fd = os.open(name, flags, 0o600, dir_fd=directory)
+    try:
+        with os.fdopen(fd, "wb") as output:
+            verify(source, output)
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(name, MODEL, src_dir_fd=directory, dst_dir_fd=directory)
+        os.fsync(directory)
+    finally:
+        try:
+            os.unlink(name, dir_fd=directory)
+        except FileNotFoundError:
+            pass
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    actions = parser.add_subparsers(dest="action", required=True)
+    actions.add_parser("status", help="verify the local model size, permissions and SHA-256")
+    actions.add_parser("download", help="download the pinned model from its publisher over HTTPS (77.7 MB)")
+    local = actions.add_parser("import", help="install a downloaded copy without a network connection")
+    local.add_argument("file")
+    args = parser.parse_args()
+    home = os.environ.get("HOME", "")
+    try:
+        if not os.path.isabs(home) or os.getuid() == 0 or os.getuid() != os.geteuid():
+            raise ValueError("run it as your normal desktop user with an absolute HOME")
+        os.umask(0o077)
+        with model_directory(home, create=args.action != "status") as directory:
+            if args.action == "status":
+                with regular_file(MODEL, directory) as source:
+                    verify(source)
+            elif args.action == "import":
+                with regular_file(args.file) as source:
+                    install(source, directory)
+            else:
+                print("Downloading Whisper tiny (77.7 MB) over HTTPS...", flush=True)
+                opener = urllib.request.build_opener(HTTPSRedirect)
+                with opener.open(URL, timeout=30) as source:
+                    install(source, directory)
+    except (OSError, ValueError, KeyboardInterrupt) as error:
+        print(f"aik-voice-model: {error or 'interrupted'}", file=sys.stderr)
+        return 1
+    print("Whisper tiny verified for this account.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

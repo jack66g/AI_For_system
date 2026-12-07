@@ -109,7 +109,7 @@ struct workspace {
 	int earlier, more, excerpt, history_open;
 	int navigation_hidden, detail_open;
 	int voice_present, voice_configured, voice_turn, voice_speak, voice_speaker_available;
-	const char *voice_status;
+	const char *voice_status, *voice_setup;
 	const struct chat_tool_event *tool;
 	int unread[ACTIVITY_WINDOW];
 	enum workspace_panel panel;
