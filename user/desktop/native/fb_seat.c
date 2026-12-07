@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 #define _GNU_SOURCE
 #include "fb_seat.h"
+#include "seat_display_protocol.h"
+#include <sys/socket.h>
+#include <stdlib.h>
 
 #include <errno.h>
 #include <stdio.h>
@@ -151,6 +154,26 @@ int fb_seat_close(struct fb_seat *s)
 	return failed;
 }
 
+static int open_broker(struct fb_seat *s)
+{
+	struct aik_display_layout layout;
+	struct stat shared;
+
+	s->fb_fd = fcntl(AIK_DISPLAY_PIXELS_FD, F_DUPFD_CLOEXEC, 10);
+	s->mouse_fd = fcntl(AIK_DISPLAY_CONTROL_FD, F_DUPFD_CLOEXEC, 10);
+	close(AIK_DISPLAY_PIXELS_FD);
+	close(AIK_DISPLAY_CONTROL_FD);
+	if (s->fb_fd < 0 || s->mouse_fd < 0 || fstat(s->fb_fd, &shared) ||
+	    !S_ISREG(shared.st_mode) ||
+	    recv(s->mouse_fd, &layout, sizeof(layout), MSG_DONTWAIT | MSG_TRUNC) != sizeof(layout) ||
+	    (uint64_t)shared.st_size != layout.fixed.smem_len)
+		return -1;
+	s->fixed = layout.fixed;
+	s->mode = layout.mode;
+	s->brokered = 1;
+	return pixel_layout(s);
+}
+
 int fb_seat_open(struct fb_seat *s, const char *fb, const char *tty, const char *mouse,
 		 int width, int height, int fill)
 {
@@ -168,19 +191,26 @@ int fb_seat_open(struct fb_seat *s, const char *fb, const char *tty, const char 
 		errno = EBUSY;
 		goto fail;
 	}
-	s->fb_fd = open(fb, O_RDWR | O_CLOEXEC | O_NOFOLLOW | O_NOCTTY);
-	if (s->fb_fd < 0 || fstat(s->fb_fd, &info))
-		goto fail;
-	if (!S_ISCHR(info.st_mode) || major(info.st_rdev) != FB_MAJOR) {
-		errno = ENODEV;
-		goto fail;
+	const char *broker = getenv("AIK_SEAT_DISPLAY");
+
+	if (broker && !strcmp(broker, "broker")) {
+		if (open_broker(s))
+			goto fail;
+	} else {
+		s->fb_fd = open(fb, O_RDWR | O_CLOEXEC | O_NOFOLLOW | O_NOCTTY);
+		if (s->fb_fd < 0 || fstat(s->fb_fd, &info))
+			goto fail;
+		if (!S_ISCHR(info.st_mode) || major(info.st_rdev) != FB_MAJOR) {
+			errno = ENODEV;
+			goto fail;
+		}
+		if (ioctl(s->fb_fd, FBIOGET_FSCREENINFO, &s->fixed) ||
+		    ioctl(s->fb_fd, FBIOGET_VSCREENINFO, &s->mode) || pixel_layout(s))
+			goto fail;
+		s->mouse_fd = open(mouse, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW | O_NOCTTY);
+		if (s->mouse_fd < 0 || mouse_supported(s->mouse_fd))
+			goto fail;
 	}
-	if (ioctl(s->fb_fd, FBIOGET_FSCREENINFO, &s->fixed) ||
-	    ioctl(s->fb_fd, FBIOGET_VSCREENINFO, &s->mode) || pixel_layout(s))
-		goto fail;
-	s->mouse_fd = open(mouse, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW | O_NOCTTY);
-	if (s->mouse_fd < 0 || mouse_supported(s->mouse_fd))
-		goto fail;
 
 	mapped = mmap(NULL, s->fixed.smem_len, PROT_READ | PROT_WRITE, MAP_SHARED, s->fb_fd, 0);
 	if (mapped == MAP_FAILED)
@@ -413,6 +443,15 @@ static void paint_pointer(struct fb_seat *s, const struct surface *frame,
 	}
 }
 
+static void publish_broker_frame(const struct fb_seat *s)
+{
+	if (s->brokered) {
+		unsigned char command = AIK_DISPLAY_PRESENT;
+
+		(void)send(s->mouse_fd, &command, 1, MSG_DONTWAIT | MSG_NOSIGNAL);
+	}
+}
+
 static void present_pointer(struct fb_seat *s, const struct surface *frame)
 {
 	paint_pointer(s, frame, s->x, s->y, s->pointer, 0);
@@ -420,6 +459,7 @@ static void present_pointer(struct fb_seat *s, const struct surface *frame)
 	s->cursor_y = s->y;
 	s->pointer_drawn = s->pointer;
 	s->cursor_drawn = 1;
+	publish_broker_frame(s);
 }
 
 int fb_seat_pointer(struct fb_seat *s, const struct surface *frame)

@@ -664,10 +664,18 @@ seat_native_try() {
   [ -x "$seat_launcher" ] && [ -x /usr/local/libexec/aikernel/desktop/aik-desktop-graphics ] || return 0
   [ "$(cat /etc/aikernel/console.d/default-mode.conf 2>/dev/null)" = desktop ] || return 0
   log "native-seat-start user=$t_user uid=$t_uid tty=$TTY"
-  setpriv --reuid="$t_uid" --regid="$t_gid" --init-groups --inh-caps=-all \
-    env HOME="$t_home" USER="$t_user" LOGNAME="$t_user" OCC_NETCFG_TOOLS=1 OCC_READ_TOOLS=1 \
-    OCC_RECALL_TOOL=1 "$seat_launcher" "$TTY" 2>> "$ERRF"
-  log "native-seat-text-fallback rc=$? user=$t_user uid=$t_uid tty=$TTY"
+  _display_rc=3
+  if [ -x /usr/local/libexec/aikernel/aik-seat-display ]; then
+    /usr/local/libexec/aikernel/aik-seat-display "$TTY" "$t_user" 2>> "$ERRF"
+    _display_rc=$?
+  fi
+  if [ "$_display_rc" = 3 ]; then
+    setpriv --reuid="$t_uid" --regid="$t_gid" --init-groups --inh-caps=-all \
+      env HOME="$t_home" USER="$t_user" LOGNAME="$t_user" OCC_NETCFG_TOOLS=1 OCC_READ_TOOLS=1 \
+      OCC_RECALL_TOOL=1 "$seat_launcher" "$TTY" 2>> "$ERRF"
+    _display_rc=$?
+  fi
+  log "native-seat-text-fallback rc=$_display_rc user=$t_user uid=$t_uid tty=$TTY"
 }
 
 # B5：席位桌面（web 前端 per-seat 用户进程）。desktopd 以**认证后的席位用户**

@@ -20,9 +20,13 @@ if [ ! -r "$font" ]; then
 fi
 fb=/dev/fb0
 [ -x "$native/aik-desktop-graphics" ] && [ -x "$native/aik-occ-watch" ] &&
-    [ -x "$occ" ] && [ -r "$font" ] &&
+    [ -x "$occ" ] && [ -r "$font" ] || exit 3
+if [ "${AIK_SEAT_DISPLAY:-}" = broker ]; then
+    mouse=broker
+else
     [ -c "$fb" ] && [ -r "$fb" ] && [ -w "$fb" ] || exit 3
-mouse=$("$native/aik-desktop-graphics" --pointer-device) || exit 3
+    mouse=$("$native/aik-desktop-graphics" --pointer-device) || exit 3
+fi
 
 db=$HOME/.occ/sessions.db
 state=$HOME/.local/state/aikernel/canvas

@@ -20,7 +20,7 @@ struct seat_mouse_report {
 
 struct fb_seat {
 	int tty_fd, fb_fd, signal_fd, mouse_fd;
-	int active, graphics, vt_saved, mask_saved;
+	int active, graphics, vt_saved, mask_saved, brokered;
 	struct vt_mode saved_vt;
 	sigset_t watch_mask, saved_mask;
 	struct fb_var_screeninfo mode;

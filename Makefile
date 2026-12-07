@@ -51,7 +51,8 @@ WORLD_ARTIFACTS := \
 	user/ai-runtime/context/autocondense-mcp \
 	user/ai-runtime/context/autocondense-hook \
 	$(SERVICES)/aikctl/aikctl \
-	user/console/session/aik-seat-audio
+	user/console/session/aik-seat-audio \
+	user/console/session/aik-seat-display
 
 # 六套记忆层门禁（各自 make test；engine 依赖其余四库，store 最底层）
 MEM_GATES := engine:user/sme/engine retrieval:user/sme/retrieval \
