@@ -18,6 +18,7 @@
 enum {
 	PCM_RATE = 16000, PCM_BYTES = 2, WAV_HEADER = 44, RECORD_SECONDS = 30,
 	PCM_LIMIT = PCM_RATE * PCM_BYTES * RECORD_SECONDS, PCM_MINIMUM = PCM_RATE * PCM_BYTES / 10,
+	WHISPER_CONTEXT_HZ = 50, WHISPER_TAIL_SECONDS = 4, WHISPER_MIN_CONTEXT_SECONDS = 8,
 };
 
 static int voice_buffer(const char *label, off_t maximum)
@@ -125,8 +126,10 @@ static int start_transcript(struct voice_process *p, const struct voice_config *
 		[36] = 'd', 'a', 't', 'a',
 	};
 	/* A file input keeps segment output on the inherited stdout descriptor. */
+	char audio_context[12];
 	char *const argv[] = {
 		(char *)config->recognizer, "-m", (char *)config->model, "-l", "auto", "-np", "-nt", "-ng",
+		"-ac", audio_context,
 		"/proc/self/fd/0", NULL,
 	};
 	off_t end = lseek(p->audio_fd, 0, SEEK_CUR);
@@ -134,10 +137,21 @@ static int start_transcript(struct voice_process *p, const struct voice_config *
 
 	if (now < 0 || end < WAV_HEADER + PCM_MINIMUM || end > WAV_HEADER + PCM_LIMIT || end % PCM_BYTES)
 		goto fail;
+	/* Whisper consumes one audio context frame per 20 ms. Allow a silent
+	 * tail for short utterances and keep the full window for long audio. */
+	unsigned pcm_bytes = (unsigned)(end - WAV_HEADER);
+	const unsigned frame_bytes = PCM_RATE * PCM_BYTES / WHISPER_CONTEXT_HZ;
+	unsigned context = (pcm_bytes + frame_bytes - 1) / frame_bytes +
+		WHISPER_TAIL_SECONDS * WHISPER_CONTEXT_HZ;
+	if (context < WHISPER_MIN_CONTEXT_SECONDS * WHISPER_CONTEXT_HZ)
+		context = WHISPER_MIN_CONTEXT_SECONDS * WHISPER_CONTEXT_HZ;
+	if (context >= RECORD_SECONDS * WHISPER_CONTEXT_HZ)
+		context = 0;
+	snprintf(audio_context, sizeof(audio_context), "%u", context);
 	little_u32(wav + 4, (uint32_t)(end - 8));
 	little_u32(wav + 24, PCM_RATE);
 	little_u32(wav + 28, PCM_RATE * PCM_BYTES);
-	little_u32(wav + 40, (uint32_t)(end - WAV_HEADER));
+	little_u32(wav + 40, pcm_bytes);
 	if (pwrite(p->audio_fd, wav, sizeof(wav), 0) != sizeof(wav) || ftruncate(p->audio_fd, end) ||
 	    fcntl(p->audio_fd, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_WRITE) || lseek(p->audio_fd, 0, SEEK_SET) < 0)
 		goto fail;

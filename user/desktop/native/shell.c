@@ -1691,6 +1691,8 @@ static enum dsk_control sample_timer(struct stage *v)
 		return DSK_CONTROL_ERROR;
 	workspace_sample(&v->workspace);
 	if (v->voice.deadline && dsk_wire_monotonic_ms() >= v->voice.deadline) {
+		if (v->voice.phase == VOICE_TRANSCRIBING)
+			puts("Voice transcription timed out.");
 		voice_cancel(v);
 		v->voice_error = 1;
 	}

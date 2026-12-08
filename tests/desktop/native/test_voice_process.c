@@ -112,8 +112,10 @@ int main(int argc, char **argv)
 {
 	if (argc > 1 && !strcmp(argv[1], "-q"))
 		return fixture_record();
-	if (argc > 1 && !strcmp(argv[1], "-m"))
+	if (argc > 1 && !strcmp(argv[1], "-m")) {
+		assert(argc == 11 && !strcmp(argv[8], "-ac") && !strcmp(argv[9], "400"));
 		return fixture_recognize();
+	}
 	if (argc > 1 && !strcmp(argv[1], "--stdin")) {
 		char text[64];
 
