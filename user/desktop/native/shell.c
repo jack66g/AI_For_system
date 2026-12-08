@@ -1987,7 +1987,8 @@ static enum dsk_control seat_update(struct stage *v, enum seat_event event, cons
 		if (v->notice.tab == NOTICE_CLOSED && v->workspace.settings == SETTINGS_CLOSED &&
 		    mapped) {
 			if (event == SEAT_CONTEXT) {
-				if (v->canvases.mode == CANVAS_DESKTOP || v->canvases.mode == CANVAS_SWITCHER)
+				if (v->canvases.mode == CANVAS_DESKTOP || v->canvases.mode == CANVAS_SWITCHER ||
+				    v->canvases.mode == CANVAS_FILES || v->canvases.mode == CANVAS_X11)
 					canvas_ui_context(&v->canvases, x, y);
 			} else if (pointer_location(v, v->seat->from_x, v->seat->from_y, &from_x, &from_y)) {
 				canvas_ui_drop(&v->canvases, from_x, from_y, x, y);

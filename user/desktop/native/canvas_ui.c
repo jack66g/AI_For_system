@@ -24,6 +24,15 @@ enum {
 	WARN = 0xf4d2a7, DOCK = 0x34454a,
 };
 
+/* Bottom dock: system entries on the left, running items centred in the task
+ * area, tray on the right. The task area pages horizontally once it overflows. */
+enum {
+	DOCK_ITEM = 48, DOCK_STEP = 54, DOCK_TASK_LEFT = 160, DOCK_TASK_WIDTH = 828, DOCK_ARROW = 28,
+	DOCK_TASKS = 1 + CANVAS_X11_LIMIT, DOCK_MOUSE = 720,
+	DOCK_HOVER_DARK = 0x314651, DOCK_ACTIVE_DARK = 0x405966, DOCK_HOVER_LIGHT = 0xc5d9d9,
+	DOCK_RUNNING = 0xa3d8e7, DOCK_MENU = 0x14242c,
+};
+
 struct canvas_file_window {
 	struct canvas_file_window *next;
 	struct file_browser browser;
@@ -31,6 +40,13 @@ struct canvas_file_window {
 	enum canvas_mode back;
 	int x, y, moving, drag_x, drag_y, minimized;
 	struct canvas_window_binding layout_binding;
+};
+
+struct dock_task {
+	int key, x, left, right;	/* logical edges; left..right is the visible part */
+	const char *name;
+	const struct app_icon *art;	/* the application's own icon, when it has one */
+	int active, running;
 };
 
 static struct canvas_file_window **file_window_at(struct canvas_ui *ui, int64_t owner)
@@ -144,89 +160,317 @@ int canvas_ui_pointer_amber(const struct canvas_ui *ui)
 		ui->mode == CANVAS_APPEARANCE) && visible_layout(ui)->cursor == CANVAS_CURSOR_AMBER;
 }
 
-static void dock_item(struct canvas_ui *ui, struct surface *s, int x, int key,
-		      enum desktop_icon icon, const char *name, int active, int running)
+/* Files keeps its drawn folder when the original artwork is unavailable. */
+static void file_art(struct surface *s, int x, int y, int size)
 {
-	const struct canvas_layout *layout = visible_layout(ui);
-	int y = layout->dock == CANVAS_TOP ? 13 : DESKTOP_DOCK_Y;
-	const int live = uses_dock(ui->mode);
-	const int hovered = live && ui->dock_hover == key;
-	const int light = layout->theme == CANVAS_LIGHT;
-
-	if (active > 0 || hovered)
-		panel(s, x, y + 4, 48, 44, 9, light ? 0xc5d9d9 : active ? 0x405966 : 0x314651);
-	if (icon == DESKTOP_ICON_FILES)
-		folder_icon(s, x + 10, y + 9, 28);
-	else
-		surface_desktop_icon(s, icon, x + 12, y + 11, light ? (active < 0 ? 0x70868d : 0x29444c) : (active < 0 ? 0x8a9fa9 : 0xecf3f4));
-	if (running)
-		panel(s, x + 18, y + 43, 12, 3, 1, 0xa3d8e7);
-	if (live)
-		hot(ui, x, y + 4, 48, 44, key);
-	if (hovered) {
-		int left = x > WIDTH - 236 ? WIDTH - 236 : x;
-
-		int top = layout->dock == CANVAS_TOP ? y + 60 : y - 48;
-
-		panel(s, left, top, 202, 38, 8, 0x182830);
-		writing(s, left + 12, top + 9, 180, 16, 1, WHITE, name);
-	}
+	if (!surface_icon(s, DESKTOP_ICON_FILES, x, y, size, 0))
+		folder_icon(s, x, y, size);
 }
 
-static void desktop_dock(struct canvas_ui *ui, struct surface *s, const struct desktop_readings *status,
-			 int64_t count, int notices_open, int settings_open)
+static void dock_pill(struct surface *s, int x, int y, int width, int active, int hovered, int light)
 {
-	const struct canvas_layout *layout = visible_layout(ui);
-	int y = DESKTOP_DOCK_Y;
-	int x = 192;
+	if (active > 0 || hovered)
+		panel(s, x, y + 4, width, 44, 9, light ? DOCK_HOVER_LIGHT : active > 0 ? DOCK_ACTIVE_DARK : DOCK_HOVER_DARK);
+}
 
-	surface_desktop_dock_at(s, y, layout->theme == CANVAS_LIGHT);
-	dock_item(ui, s, 18, 'm', DESKTOP_ICON_APPS, "应用 · M", 0, 0);
-	dock_item(ui, s, 74, 'f', DESKTOP_ICON_FILES, "文件 · F", ui->mode == CANVAS_FILES,
-		  *file_window_slot(ui) != NULL);
-	dock_item(ui, s, 130, 'd', DESKTOP_ICON_SPACES, "画布总览 · D", 0, 0);
+static void dock_tip(struct surface *s, int x, int y, const char *name)
+{
+	int left = x > WIDTH - 236 ? WIDTH - 236 : x;
+	int top = y - 48;
+
+	panel(s, left, top, 202, 38, 8, 0x182830);
+	writing(s, left + 12, top + 9, 180, 16, 1, WHITE, name);
+}
+
+static uint32_t dock_ink(const struct canvas_ui *ui, int dim)
+{
+	int light = visible_layout(ui)->theme == CANVAS_LIGHT;
+
+	return light ? (dim ? 0x70868d : 0x29444c) : (dim ? 0x8a9fa9 : 0xecf3f4);
+}
+
+/* A system entry or tray button of the dock. */
+static void dock_entry(struct canvas_ui *ui, struct surface *s, int x, int width, int key,
+		       enum desktop_icon icon, const char *name, int active, int dim)
+{
+	int y = DESKTOP_DOCK_Y, light = visible_layout(ui)->theme == CANVAS_LIGHT;
+	int live = uses_dock(ui->mode);
+	int hovered = live && !ui->dock_menu && ui->dock_hover == key;
+	int size = icon == DESKTOP_ICON_SPACES ? 28 : icon == DESKTOP_ICON_SETTINGS ? 26 : 24;
+
+	dock_pill(s, x, y, width, active, hovered, light);
+	surface_icon(s, icon, x + (width - size) / 2, y + (DESKTOP_DOCK_HEIGHT - size) / 2, size, dock_ink(ui, dim));
+	if (live)
+		hot(ui, x, y + 4, width, 44, key);
+	if (hovered)
+		dock_tip(s, x, y, name);
+}
+
+/* The theme icon of a running X11 application, looked up once per slot. */
+static const struct app_icon *x11_dock_art(struct canvas_ui *ui, size_t slot, const struct app_item *item)
+{
+	struct app_icon *icon = &ui->dock_icons[slot];
+
+	if (item->id[0] && !icon->rgba && !ui->dock_art_tried[slot]) {
+		ui->dock_art_tried[slot] = 1;
+		app_catalog_icon(&ui->apps, item, icon);
+	}
+	return icon->rgba ? icon : NULL;
+}
+
+/* Pinned entries first, then the windows of this canvas in launch order. */
+static int dock_tasks(struct canvas_ui *ui, struct dock_task tasks[DOCK_TASKS])
+{
+	struct canvas_file_window *files = *file_window_slot(ui);
+	int count = 0;
+
+	if (ui->files_pinned || files)
+		tasks[count++] = (struct dock_task){ .key = 'f', .name = "文件 · F",
+			.running = files != NULL, .active = ui->mode == CANVAS_FILES };
 	if (ui->mode != CANVAS_MANAGE)
 		for (size_t i = 0; i < CANVAS_X11_LIMIT; ++i) {
 			const struct canvas_x11_window *window = &ui->x11[i];
 
 			if (!x11_on_canvas(ui, window))
 				continue;
-			dock_item(ui, s, x, X11_DOCK_MOUSE + (int)i, DESKTOP_ICON_WINDOW, x11_title(window),
-				  ui->mode == CANVAS_X11 && i == ui->x11_active, 1);
-			x += 54;
+			tasks[count++] = (struct dock_task){ .key = X11_DOCK_MOUSE + (int)i, .name = x11_title(window),
+				.art = x11_dock_art(ui, i, &window->item), .running = 1,
+				.active = ui->mode == CANVAS_X11 && i == ui->x11_active };
 		}
-	/* Right-side system tray: IME indicator, network, sound, settings, notification bell, clock */
-	panel(s, DESKTOP_DOCK_IME_X, y + 9, 54, 34, 7, layout->theme == CANVAS_LIGHT ? 0xc5d9d9 : 0x263a45);
-	writing(s, DESKTOP_DOCK_IME_X + 10, y + 17, 36, 16, 1,
-		layout->theme == CANVAS_LIGHT ? 0x1e353c : 0xecf3f4, "中/英");
-	if (uses_dock(ui->mode))
-		hot(ui, DESKTOP_DOCK_IME_X, y + 4, 54, 44, 'i');
-	dock_item(ui, s, DESKTOP_DOCK_NET_X, 'z', DESKTOP_ICON_NETWORK,
-		  status->network_ready ? "本地网络已连接" : "暂无网络连接", status->network_ready - 1, 0);
-	dock_item(ui, s, DESKTOP_DOCK_SOUND_X, DOCK_SOUND, DESKTOP_ICON_SOUND,
-		  status->audio_ready ? "音频设备已检测到" : "暂无音频设备", status->audio_ready - 1, 0);
-	dock_item(ui, s, DESKTOP_DOCK_SETTINGS_X, 's', DESKTOP_ICON_SETTINGS, "设置 · F10", settings_open, 0);
-	dock_item(ui, s, DESKTOP_DOCK_NOTICE_X, 'n', DESKTOP_ICON_BELL, "通知 · F9", notices_open, 0);
+	return count;
+}
+
+struct dock_view {
+	int left, right;	/* visible span of the task area */
+	int start;		/* logical left edge of the first task */
+	int max_scroll;
+};
+
+static int dock_span(void)
+{
+	return DOCK_TASK_WIDTH - 2 * (DOCK_ARROW + 4);
+}
+
+/* Centre the tasks, or page them between two arrows once they overflow. Keeps dock_scroll in range. */
+static struct dock_view dock_view_get(struct canvas_ui *ui, int count)
+{
+	struct dock_view view = { DOCK_TASK_LEFT, DOCK_TASK_LEFT + DOCK_TASK_WIDTH, 0, 0 };
+	int width = count * DOCK_STEP - (count ? DOCK_STEP - DOCK_ITEM : 0);
+
+	if (width > DOCK_TASK_WIDTH) {
+		view.max_scroll = width - dock_span();
+		if (ui->dock_scroll > view.max_scroll)
+			ui->dock_scroll = view.max_scroll;
+		if (ui->dock_scroll < 0)
+			ui->dock_scroll = 0;
+		view.left += DOCK_ARROW + 4;
+		view.right -= DOCK_ARROW + 4;
+		view.start = view.left - ui->dock_scroll;
+	} else {
+		ui->dock_scroll = 0;
+		view.start = DOCK_TASK_LEFT + (DOCK_TASK_WIDTH - width) / 2;
+	}
+	return view;
+}
+
+static struct dock_view dock_task_items(struct canvas_ui *ui, struct surface *s, struct dock_task *tasks, int count)
+{
+	struct dock_view view = dock_view_get(ui, count);
+	int y = DESKTOP_DOCK_Y, light = visible_layout(ui)->theme == CANVAS_LIGHT;
+	int live = uses_dock(ui->mode);
+
+	for (int i = 0; i < count; ++i) {
+		struct dock_task *task = &tasks[i];
+		int x = view.start + i * DOCK_STEP;
+		int right = x + DOCK_ITEM < view.right ? x + DOCK_ITEM : view.right;
+		int hovered = live && !ui->dock_menu && ui->dock_hover == task->key;
+
+		task->x = x;
+		task->left = x > view.left ? x : view.left;
+		task->right = right;
+		if (task->left >= right)
+			continue;
+		dock_pill(s, x, y, DOCK_ITEM, task->active, hovered || (ui->dock_menu && task->key == 'f'), light);
+		if (task->art)
+			surface_rgba_icon(s, x + 10, y + 10, 28, task->art->rgba,
+					  (int)task->art->width, (int)task->art->height);
+		else if (task->key == 'f')
+			file_art(s, x + 10, y + 10, 28);
+		else
+			surface_icon(s, DESKTOP_ICON_WINDOW, x + 10, y + 10, 28, dock_ink(ui, 0));
+		if (task->running)
+			panel(s, x + (task->active ? 12 : 18), y + 43, task->active ? 24 : 12, 3, 1, DOCK_RUNNING);
+		if (live)
+			hot(ui, task->left, y + 4, task->right - task->left, 44, task->key);
+		if (hovered)
+			dock_tip(s, task->left, y, task->name);
+	}
+	return view;
+}
+
+static void dock_arrow(struct canvas_ui *ui, struct surface *s, int x, int key, const char *glyph, int enabled)
+{
+	int y = DESKTOP_DOCK_Y, light = visible_layout(ui)->theme == CANVAS_LIGHT;
+	int live = uses_dock(ui->mode);
+	int hovered = live && enabled && !ui->dock_menu && ui->dock_hover == key;
+
+	if (hovered)
+		panel(s, x, y + 4, DOCK_ARROW, 44, 9, light ? DOCK_HOVER_LIGHT : DOCK_HOVER_DARK);
+	writing(s, x + 8, y + 16, 14, 18, 1, dock_ink(ui, !enabled), glyph);
+	if (live && enabled)
+		hot(ui, x, y + 4, DOCK_ARROW, 44, key);
+}
+
+/* The input method indicator: keyboard glyph and the active scripts. */
+static void dock_ime(struct canvas_ui *ui, struct surface *s)
+{
+	int x = DESKTOP_DOCK_IME_X, y = DESKTOP_DOCK_Y, live = uses_dock(ui->mode);
+	int light = visible_layout(ui)->theme == CANVAS_LIGHT;
+	int hovered = live && !ui->dock_menu && ui->dock_hover == 'i';
+	int text = x + 27;
+
+	panel(s, x, y + 9, DESKTOP_DOCK_IME_W, 34, 7,
+	      light ? (hovered ? 0xb3cccc : DOCK_HOVER_LIGHT) : (hovered ? DOCK_HOVER_DARK : 0x263a45));
+	if (!surface_icon(s, DESKTOP_ICON_KEYBOARD, x + 6, y + 17, 18, dock_ink(ui, 0)))
+		text = x + 17;
+	writing(s, text, y + 17, DESKTOP_DOCK_IME_W - (text - x) - 1, 16, 1, dock_ink(ui, 0), "中/英");
+	if (live)
+		hot(ui, x, y + 4, DESKTOP_DOCK_IME_W, 44, 'i');
+	if (hovered)
+		dock_tip(s, x, y, "中 / 英");
+}
+
+static void files_pinned_set(struct canvas_ui *ui, int pinned)
+{
+	ui->files_pinned = pinned;
+	snprintf(ui->app_notice, sizeof(ui->app_notice), "%s", pinned ? "已把「文件」固定到任务栏。" :
+		 "已取消固定「文件」。文件窗口打开时它仍会出现在任务栏。");
+	puts(pinned ? "File manager pinned to the taskbar." : "File manager unpinned from the taskbar.");
+}
+
+static int dock_page(void)
+{
+	return dock_span() / DOCK_STEP * DOCK_STEP;
+}
+
+static void dock_scroll_by(struct canvas_ui *ui, int delta)
+{
+	struct dock_task tasks[DOCK_TASKS];
+	int count = dock_tasks(ui, tasks);
+
+	(void)dock_view_get(ui, count);
+	ui->dock_scroll += delta;
+	(void)dock_view_get(ui, count);
+}
+
+int canvas_ui_wheel(struct canvas_ui *ui, int x, int y, int wheel)
+{
+	int before = ui->dock_scroll;
+
+	if (wheel && uses_dock(ui->mode) && x >= DOCK_TASK_LEFT && x < DOCK_TASK_LEFT + DOCK_TASK_WIDTH &&
+	    y >= canvas_ui_dock_y(ui) && y < HEIGHT)
+		dock_scroll_by(ui, -wheel * DOCK_STEP);
+	return ui->dock_scroll != before;
+}
+
+static enum canvas_control dock_control(struct canvas_ui *ui, int key, int menu)
+{
+	if (key == DOCK_MOUSE)
+		dock_scroll_by(ui, -dock_page());
+	else if (key == DOCK_MOUSE + 1)
+		dock_scroll_by(ui, dock_page());
+	else if (menu && key == DOCK_MOUSE + 2)
+		files_pinned_set(ui, 0);
+	else if (menu && key == DOCK_MOUSE + 3)
+		files_pinned_set(ui, 1);
+	return CANVAS_STAY;
+}
+
+/* Right click menu of the Files task: keep it in the task area with or without a window. */
+static void dock_pin_menu(struct canvas_ui *ui, struct surface *s, int anchor_x, int present)
+{
+	int x = anchor_x - 74;
+	int y = DESKTOP_DOCK_Y - 58;
+
+	if (x < 8)
+		x = 8;
+	if (x > WIDTH - 156)
+		x = WIDTH - 156;
+	panel(s, x, y, 148, 58, 10, DOCK_MENU);
+	button(ui, s, x + 6, y + 6, 136,
+	       ui->files_pinned ? "取消固定" : present ? "固定到任务栏" : "固定「文件」",
+	       DOCK_MOUSE + (ui->files_pinned ? 2 : 3), 0);
+}
+
+static void desktop_dock(struct canvas_ui *ui, struct surface *s, const struct desktop_readings *status,
+			 int64_t count, int notices_open, int settings_open)
+{
+	struct dock_task tasks[DOCK_TASKS];
+	int task_count = dock_tasks(ui, tasks);
+	int y = DESKTOP_DOCK_Y, light = visible_layout(ui)->theme == CANVAS_LIGHT;
+	struct dock_view view;
+
+	surface_dock_bar(s, 0, WIDTH, y, light);
+	view = dock_task_items(ui, s, tasks, task_count);
+	/* Repaint outside the task area: running items never reach the system entries or the tray. */
+	surface_dock_bar(s, 0, view.left, y, light);
+	surface_dock_bar(s, view.right, WIDTH - view.right, y, light);
+	surface_dock_divider(s, 140, y, light);
+	surface_dock_divider(s, DESKTOP_DOCK_TRAY_X, y, light);
+	/* Left system entries */
+	dock_entry(ui, s, 18, DOCK_ITEM, 'm', DESKTOP_ICON_APPS, "应用 · M", 0, 0);
+	dock_entry(ui, s, 74, DOCK_ITEM, 'd', DESKTOP_ICON_SPACES, "画布总览 · D", 0, 0);
+	if (view.max_scroll) {
+		dock_arrow(ui, s, DOCK_TASK_LEFT, DOCK_MOUSE, "<", ui->dock_scroll > 0);
+		dock_arrow(ui, s, DOCK_TASK_LEFT + DOCK_TASK_WIDTH - DOCK_ARROW, DOCK_MOUSE + 1, ">",
+			   ui->dock_scroll < view.max_scroll);
+	}
+	/* Right system tray: input method, network, sound, settings, notification bell, clock */
+	dock_ime(ui, s);
+	dock_entry(ui, s, DESKTOP_DOCK_NET_X, DOCK_ITEM, 'z', DESKTOP_ICON_NETWORK,
+		   status->network_ready ? "本地网络已连接" : "暂无网络连接", 0, !status->network_ready);
+	dock_entry(ui, s, DESKTOP_DOCK_SOUND_X, DOCK_ITEM, DOCK_SOUND, DESKTOP_ICON_SOUND,
+		   status->audio_ready ? "音频设备已检测到" : "暂无音频设备", 0, !status->audio_ready);
+	dock_entry(ui, s, DESKTOP_DOCK_SETTINGS_X, DOCK_ITEM, 's', DESKTOP_ICON_SETTINGS, "设置 · F10", settings_open, 0);
+	dock_entry(ui, s, DESKTOP_DOCK_NOTICE_X, DOCK_ITEM, 'n', DESKTOP_ICON_BELL, "通知 · F9", notices_open, 0);
 	if (count > 0)
-		panel(s, DESKTOP_DOCK_NOTICE_X + 32, y + 9, 8, 8, 4, 0xffc37d);
-	surface_dock_clock_at(s, y, layout->theme == CANVAS_LIGHT);
+		panel(s, DESKTOP_DOCK_NOTICE_X + 30, y + 11, 8, 8, 4, 0xffc37d);
+	surface_dock_clock_at(s, y, light);
+	if (uses_dock(ui->mode) && ui->dock_menu) {
+		int found = 0;
+
+		for (int i = 0; i < task_count; ++i)
+			if (tasks[i].key == 'f') {
+				dock_pin_menu(ui, s, tasks[i].x + DOCK_ITEM / 2, 1);
+				found = 1;
+				break;
+			}
+		if (!found && !ui->files_pinned)
+			dock_pin_menu(ui, s, DOCK_TASK_LEFT + DOCK_TASK_WIDTH / 2, 0);
+	}
+}
+
+/* The dock button under the pointer, or 0 when the pointer is elsewhere. */
+static int dock_item_at(const struct canvas_ui *ui, int x, int y)
+{
+	int top = canvas_ui_dock_y(ui);
+
+	if (!uses_dock(ui->mode))
+		return 0;
+	for (size_t i = 0; i < ui->hit_count; ++i) {
+		const struct canvas_hotspot *hit = &ui->hits[i];
+
+		if (hit->y == top + 4 && x >= hit->x && x < hit->x + hit->width &&
+		    y >= top + 4 && y < top + 48)
+			return hit->key;
+	}
+	return 0;
 }
 
 int canvas_ui_dock_hover(struct canvas_ui *ui, int x, int y)
 {
-	int key = 0;
-	int dock_top = canvas_ui_dock_y(ui);
+	int key = x >= 0 ? dock_item_at(ui, x, y) : 0;
 
-	if (uses_dock(ui->mode) && ui->layout.dock != CANVAS_DOCK_HIDDEN &&
-	    y >= dock_top + 4 && y < dock_top + 48)
-		for (size_t i = 0; i < ui->hit_count; ++i) {
-			const struct canvas_hotspot *hit = &ui->hits[i];
-
-			if (hit->y == dock_top + 4 && x >= hit->x && x < hit->x + hit->width) {
-				key = hit->key;
-				break;
-			}
-		}
 	if (ui->dock_hover == key)
 		return 0;
 	ui->dock_hover = key;
@@ -304,6 +548,10 @@ static void set_list(struct canvas_ui *ui, int64_t offset)
 int canvas_ui_open(struct canvas_ui *ui, const char *directory)
 {
 	ui->x11_active = CANVAS_X11_LIMIT;
+	ui->files_pinned = 1;
+	ui->dock_scroll = 0;
+	ui->dock_menu = 0;
+	memset(ui->dock_art_tried, 0, sizeof(ui->dock_art_tried));
 	ui->store = canvas_open(directory);
 	return ui->store ? 0 : -1;
 }
@@ -331,6 +579,8 @@ void canvas_ui_close(struct canvas_ui *ui)
 		close_file_window(&ui->file_windows);
 	clear_app_icons(ui);
 	clear_pins(ui);
+	for (size_t i = 0; i < CANVAS_X11_LIMIT; ++i)
+		app_icon_clear(&ui->dock_icons[i]);
 	wallpaper_clear(&ui->wallpaper);
 	for (size_t i = 0; i < CANVAS_WALLPAPERS; ++i) {
 		free(ui->overview_art[i]);
@@ -343,6 +593,7 @@ void canvas_ui_close(struct canvas_ui *ui)
 
 void canvas_ui_switcher(struct canvas_ui *ui)
 {
+	ui->dock_menu = 0;
 	if (ui->mode == CANVAS_SWITCHER) {
 		ui->mode = ui->overview_back;
 		return;
@@ -429,6 +680,7 @@ void canvas_ui_hide(struct canvas_ui *ui)
 {
 	if (ui->mode == CANVAS_FILES || ui->mode == CANVAS_APPS)
 		clear_app_icons(ui);
+	ui->dock_menu = 0;
 	ui->mode = CANVAS_HIDDEN;
 	wallpaper_clear(&ui->wallpaper);
 }
@@ -440,6 +692,8 @@ static void adopt_canvas(struct canvas_ui *ui, const struct canvas_summary *row,
 	ui->current = *row;
 	ui->layout = *layout;
 	ui->app_notice[0] = 0;
+	ui->dock_menu = 0;
+	ui->dock_scroll = 0;
 	clear_pins(ui);
 	ui->mode = CANVAS_DESKTOP;
 }
@@ -1159,7 +1413,7 @@ static void draw_cards(struct canvas_ui *ui, struct surface *s, const char *ram,
 		if (tile->value == CANVAS_APP_FILES) {
 			if (ui->mode == CANVAS_DESKTOP && ui->pin_selected == i)
 				panel(s, x, y, width, height, 10, DOCK);
-			folder_icon(s, x + (width - 50) / 2, y + 4, 50);
+			file_art(s, x + (width - 50) / 2, y + 4, 50);
 			shortcut_caption(s, x, y, width, tile->title, 1);
 			if (ui->mode == CANVAS_DESKTOP)
 				hot(ui, x, y, width, height, 'f');
@@ -1306,7 +1560,7 @@ static void draw_file_window(struct canvas_ui *ui, struct surface *s)
 	panel(s, left + 8, top + 8, FILE_WINDOW_WIDTH, FILE_WINDOW_HEIGHT, 15, 0x122d31);
 	panel(s, left, top, FILE_WINDOW_WIDTH, FILE_WINDOW_HEIGHT, 15, PANEL);
 	panel(s, left + 1, top + 1, FILE_WINDOW_WIDTH - 2, FILE_TITLE_HEIGHT, 13, DARK);
-	folder_icon(s, left + 22, top + 14, 27);
+	file_art(s, left + 22, top + 14, 27);
 	writing(s, left + 63, top + 13, 745, 24, 1, WHITE, "文件管理器");
 	panel(s, left + FILE_MINIMIZE_X, top + 10, 120, 35, 6, DOCK);
 	writing(s, left + FILE_MINIMIZE_X + 12, top + 17, 96, 17, 1, WHITE, "最小化  -");
@@ -1336,7 +1590,7 @@ static void draw_file_window(struct canvas_ui *ui, struct surface *s)
 			panel(s, left + 35, y + 42, 1032, 1, 0, 0xe5eae4);
 		}
 		if (folder)
-			folder_icon(s, left + 40, y + 7, 27);
+			file_art(s, left + 40, y + 7, 27);
 		else {
 			panel(s, left + 46, y + 8, 16, 23, 2, 0x90aaa0);
 			panel(s, left + 49, y + 15, 10, 2, 1, WHITE);
@@ -1351,7 +1605,7 @@ static void draw_file_window(struct canvas_ui *ui, struct surface *s)
 		hot(ui, left + 24, y, 1053, 42, '1' + (int)i);
 	}
 	if (!b->count) {
-		folder_icon(s, left + 517, top + 232, 56);
+		file_art(s, left + 517, top + 232, 56);
 		centered_caption(s, left + 277, top + 312, 540, 24, 1, INK, PANEL,
 				 b->offset ? "这一页已变化" : "这个文件夹没有可显示的项目");
 		centered_caption(s, left + 249, top + 354, 596, 17, 1, MUTE, PANEL,
@@ -1428,9 +1682,11 @@ static void draw_apps(struct canvas_ui *ui, struct surface *s)
 		if (selected)
 			panel(s, x + 2, y + 26, 3, 120, 1, 0x356b5b);
 		if (native)
-			folder_icon(s, x + 129, y + 16, 50);
+			file_art(s, x + 129, y + 16, 50);
 		else if (ui->app_icons[i].rgba)
 			app_icon_draw(s, x + 129, y + 16, &ui->app_icons[i]);
+		else if (item->terminal && surface_icon(s, DESKTOP_ICON_TERMINAL, x + 129, y + 16, 50, 0))
+			;
 		else
 			app_icon_fallback(s, x + 130, y + 16);
 		if (!native)
@@ -1522,6 +1778,9 @@ void canvas_ui_x11_opened(struct canvas_ui *ui, size_t slot)
 	struct canvas_x11_window *window = &ui->x11[slot];
 	int count = 0;
 
+	app_icon_clear(&ui->dock_icons[slot]);
+	ui->dock_art_tried[slot] = 0;
+	ui->dock_menu = 0;
 	for (size_t i = 0; i < CANVAS_X11_LIMIT; ++i)
 		count += x11_on_canvas(ui, &ui->x11[i]);
 	window->owner = ui->current.id;
@@ -1540,6 +1799,8 @@ void canvas_ui_x11_closed(struct canvas_ui *ui, size_t slot, const char *feedbac
 	int here = x11_on_canvas(ui, window);
 	enum canvas_mode back = window->back;
 
+	app_icon_clear(&ui->dock_icons[slot]);
+	ui->dock_art_tried[slot] = 0;
 	*window = (struct canvas_x11_window){0};
 	if (ui->x11_active == slot) {
 		ui->x11_active = x11_top(ui, 0);
@@ -2755,6 +3016,21 @@ enum desktop_pointer canvas_ui_pointer(struct canvas_ui *ui, int x, int y, int p
 
 void canvas_ui_context(struct canvas_ui *ui, int x, int y)
 {
+	int menu = ui->dock_menu;
+
+	ui->dock_menu = 0;
+	if (uses_dock(ui->mode) && y >= canvas_ui_dock_y(ui) && y < HEIGHT) {
+		int key = dock_item_at(ui, x, y);
+
+		/* Right click on Files (or on the empty task area once unpinned) toggles its pin menu. */
+		if (key == 'f' || (!key && !ui->files_pinned && !*file_window_slot(ui) &&
+				   x >= DOCK_TASK_LEFT && x < DOCK_TASK_LEFT + DOCK_TASK_WIDTH)) {
+			ui->dock_menu = !menu;
+			ui->pin_selected = CANVAS_TILES;
+			ui->app_notice[0] = 0;
+			return;
+		}
+	}
 	if (ui->mode == CANVAS_SWITCHER) {
 		size_t index = overview_at(ui, x, y);
 
@@ -2824,6 +3100,11 @@ void canvas_ui_drop(struct canvas_ui *ui, int from_x, int from_y, int x, int y)
 
 enum canvas_control canvas_ui_key(struct canvas_ui *ui, unsigned char key)
 {
+	if (ui->dock_menu) {
+		ui->dock_menu = 0;
+		if (key == 27)
+			return CANVAS_STAY;
+	}
 	if (ui->mode == CANVAS_APPS) {
 		if (key == 23 && ui->x11_clock)
 			return request_x11(ui, NULL);
@@ -3107,6 +3388,17 @@ enum canvas_control canvas_ui_key(struct canvas_ui *ui, unsigned char key)
 
 enum canvas_control canvas_ui_click(struct canvas_ui *ui, int x, int y)
 {
+	if (ui->dock_menu) {
+		ui->dock_menu = 0;
+		for (size_t i = ui->hit_count; i > 0; --i) {
+			const struct canvas_hotspot *hit = &ui->hits[i - 1];
+
+			if ((hit->key == DOCK_MOUSE + 2 || hit->key == DOCK_MOUSE + 3) &&
+			    x >= hit->x && x < hit->x + hit->width && y >= hit->y && y < hit->y + hit->height)
+				return dock_control(ui, hit->key, 1);
+		}
+		return CANVAS_STAY;
+	}
 	size_t slot = canvas_ui_x11_hit(ui, x, y);
 
 	if (slot < CANVAS_X11_LIMIT) {
@@ -3126,6 +3418,8 @@ enum canvas_control canvas_ui_click(struct canvas_ui *ui, int x, int y)
 		const struct canvas_hotspot *hit = &ui->hits[ui->mode == CANVAS_SWITCHER ? ui->hit_count - 1 - i : i];
 
 		if (x >= hit->x && x < hit->x + hit->width && y >= hit->y && y < hit->y + hit->height) {
+			if (hit->key >= DOCK_MOUSE)
+				return dock_control(ui, hit->key, 0);
 			if (uses_dock(ui->mode) && (hit->key == 'z' || hit->key == DOCK_SOUND))
 				return CANVAS_OPEN_STATUS;
 			if ((ui->mode == CANVAS_DESKTOP || ui->mode == CANVAS_X11 || ui->mode == CANVAS_FILES) &&

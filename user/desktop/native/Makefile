@@ -15,6 +15,13 @@ BINARY := $(BUILD_DIR)/aik-desktop-graphics
 CLIENT := ../../ai-runtime/observation/watch.c ../../ai-runtime/observation/wire.c ../../shared/storage/store_json.c
 CANVAS := canvas_layout.c canvas_store.c canvas_ui.c file_browser.c app_catalog.c wallpaper.c ../../../user/ai-runtime/occ/occ_tools/sha256.c
 ARTWORK := wallpaper_assets.S wallpapers/fjord.png wallpapers/basalt.png edge-companion.png
+# Original dock icons from assets/refresh-2026-12, embedded in the binary. The
+# assembly is generated so that every icon keeps its symbol pair even when its
+# file is absent: the empty range then makes the shell draw its vector glyph.
+ICON_ROOT := assets/refresh-2026-12
+APP_ICONS := files settings terminal ai-workspace workspaces pictures
+STATUS_ICONS := launcher keyboard network volume notifications send microphone
+ICON_ASSEMBLY := $(BUILD_DIR)/dock_assets.S
 CANVAS_HEADERS := canvas_layout.h canvas_store.h canvas_ui.h file_browser.h app_catalog.h wallpaper.h ../../../user/ai-runtime/occ/occ_tools/sha256.h ../../../user/ai-runtime/occ/occ_utf8.h
 SQLITE := ../../shared/storage/libsqlite3.a
 HEADERS := ../../ai-runtime/observation/observer.h ../../ai-runtime/observation/wire.h ../../../user/shared/include/store/store_json.h
@@ -22,10 +29,27 @@ HEADERS := ../../ai-runtime/observation/observer.h ../../ai-runtime/observation/
 .PHONY: all
 all: $(BINARY)
 
-$(BINARY): shell.c chat_process.c chat_process.h ime_process.c ime_process.h model_process.c model_process.h voice_process.c voice_process.h x11_process.c x11_process.h x11_wire.h ../../../user/shared/include/desktop/occ_setup.h ../../../user/shared/include/desktop/ime_protocol.h ../../../user/shared/include/desktop/component_lease.h ../../../user/shared/include/desktop/occ_chat.h workspace.c workspace.h notice_drawer.c notice_drawer.h surface.c surface.h fb_seat.c fb_seat.h $(CLIENT) $(HEADERS) $(CANVAS) $(CANVAS_HEADERS) $(ARTWORK) $(SQLITE)
+$(BINARY): shell.c chat_process.c chat_process.h ime_process.c ime_process.h model_process.c model_process.h voice_process.c voice_process.h x11_process.c x11_process.h x11_wire.h ../../../user/shared/include/desktop/occ_setup.h ../../../user/shared/include/desktop/ime_protocol.h ../../../user/shared/include/desktop/component_lease.h ../../../user/shared/include/desktop/occ_chat.h workspace.c workspace.h notice_drawer.c notice_drawer.h surface.c surface.h fb_seat.c fb_seat.h $(CLIENT) $(HEADERS) $(CANVAS) $(CANVAS_HEADERS) $(ARTWORK) $(ICON_ASSEMBLY) $(SQLITE)
 	mkdir -p "$(BUILD_DIR)"
 	$(CC) $(CPPFLAGS) $(DISPLAY_CFLAGS) $(CFLAGS) -DAIK_DESKTOP_GRAPHICS \
-		$(LDFLAGS) shell.c chat_process.c ime_process.c model_process.c voice_process.c x11_process.c workspace.c notice_drawer.c surface.c fb_seat.c $(CANVAS) wallpaper_assets.S $(CLIENT) $(SQLITE) $(DISPLAY_LIBS) $(LDLIBS) -lpthread -ldl -lm -o "$@"
+		$(LDFLAGS) shell.c chat_process.c ime_process.c model_process.c voice_process.c x11_process.c workspace.c notice_drawer.c surface.c fb_seat.c $(CANVAS) wallpaper_assets.S $(ICON_ASSEMBLY) $(CLIENT) $(SQLITE) $(DISPLAY_LIBS) $(LDLIBS) -lpthread -ldl -lm -o "$@"
+
+$(ICON_ASSEMBLY): Makefile $(wildcard $(ICON_ROOT)/apps/*.png) $(wildcard $(ICON_ROOT)/status/*.png)
+	@mkdir -p "$(BUILD_DIR)"
+	@{ \
+		echo '.section .rodata'; \
+		emit() { \
+			symbol=aik_icon_$$(basename "$$1" .png | tr -c '[:alnum:]\n' '_'); \
+			echo ".globl $${symbol}_png, $${symbol}_png_end"; \
+			echo ".hidden $${symbol}_png, $${symbol}_png_end"; \
+			echo "$${symbol}_png:"; \
+			if [ -f "$(ICON_ROOT)/$$1" ]; then printf '\t.incbin "$(ICON_ROOT)/%s"\n' "$$1"; fi; \
+			echo "$${symbol}_png_end:"; \
+		}; \
+		for icon in $(APP_ICONS); do emit "apps/$$icon.png"; done; \
+		for icon in $(STATUS_ICONS); do emit "status/$$icon.png"; done; \
+		echo '.section .note.GNU-stack, "", %progbits'; \
+	} > "$@"
 
 X11_CFLAGS ?=
 X11_LIBS ?= -lX11 -lXtst

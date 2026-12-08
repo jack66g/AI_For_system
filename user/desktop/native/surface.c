@@ -4,6 +4,7 @@
 
 #include <inttypes.h>
 #include <limits.h>
+#include <math.h>
 #include <png.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -322,11 +323,26 @@ static void dock_rect(struct surface *s, int x, int y, int width, int height,
 	    radius * s->width / DESKTOP_WIDTH, color);
 }
 
+enum {
+	DOCK_DARK = 0x16232b, DOCK_LIGHT = 0xebf2ef, DOCK_EDGE_DARK = 0x394e59,
+	DOCK_EDGE_LIGHT = 0xb6c9cb, DOCK_SPLIT_DARK = 0x425763, DOCK_SPLIT_LIGHT = 0xa5b9ba,
+};
+
+void surface_dock_bar(struct surface *s, int x, int width, int y, int light)
+{
+	dock_rect(s, x, y, width, DESKTOP_HEIGHT - y, 0, light ? DOCK_LIGHT : DOCK_DARK);
+	dock_rect(s, x, y, width, 1, 0, light ? DOCK_EDGE_LIGHT : DOCK_EDGE_DARK);
+}
+
+void surface_dock_divider(struct surface *s, int x, int y, int light)
+{
+	dock_rect(s, x, y + 12, 1, 28, 0, light ? DOCK_SPLIT_LIGHT : DOCK_SPLIT_DARK);
+}
+
 void surface_desktop_dock_at(struct surface *s, int y, int light)
 {
-	dock_rect(s, 0, y, DESKTOP_WIDTH, DESKTOP_HEIGHT - y, 0, light ? 0xebf2ef : 0x16232b);
-	dock_rect(s, 0, y, DESKTOP_WIDTH, 1, 0, light ? 0xb6c9cb : 0x394e59);
-	dock_rect(s, 1008, y + 12, 1, 28, 0, light ? 0xa5b9ba : 0x425763);
+	surface_dock_bar(s, 0, DESKTOP_WIDTH, y, light);
+	surface_dock_divider(s, DESKTOP_DOCK_TRAY_X, y, light);
 }
 
 void surface_desktop_dock(struct surface *s)
@@ -334,53 +350,337 @@ void surface_desktop_dock(struct surface *s)
 	surface_desktop_dock_at(s, DESKTOP_DOCK_Y, 0);
 }
 
-void surface_desktop_icon(struct surface *s, enum desktop_icon icon, int x, int y,
-			  uint32_t color)
+/* Original artwork from assets/refresh-2026-12. The Makefile emits one symbol
+ * pair per icon; a missing file leaves an empty range between the two. */
+#define ICON_RANGE(name) \
+	extern const unsigned char aik_icon_##name##_png[], aik_icon_##name##_png_end[]
+ICON_RANGE(files);
+ICON_RANGE(settings);
+ICON_RANGE(terminal);
+ICON_RANGE(ai_workspace);
+ICON_RANGE(workspaces);
+ICON_RANGE(pictures);
+ICON_RANGE(launcher);
+ICON_RANGE(keyboard);
+ICON_RANGE(network);
+ICON_RANGE(volume);
+ICON_RANGE(notifications);
+ICON_RANGE(send);
+ICON_RANGE(microphone);
+
+static const struct icon_art {
+	enum desktop_icon icon;
+	const unsigned char *begin, *end;
+	int monochrome;
+} icon_art[] = {
+	{ DESKTOP_ICON_APPS, aik_icon_launcher_png, aik_icon_launcher_png_end, 1 },
+	{ DESKTOP_ICON_SPACES, aik_icon_workspaces_png, aik_icon_workspaces_png_end, 0 },
+	{ DESKTOP_ICON_FILES, aik_icon_files_png, aik_icon_files_png_end, 0 },
+	{ DESKTOP_ICON_SETTINGS, aik_icon_settings_png, aik_icon_settings_png_end, 0 },
+	{ DESKTOP_ICON_BELL, aik_icon_notifications_png, aik_icon_notifications_png_end, 1 },
+	{ DESKTOP_ICON_NETWORK, aik_icon_network_png, aik_icon_network_png_end, 1 },
+	{ DESKTOP_ICON_SOUND, aik_icon_volume_png, aik_icon_volume_png_end, 1 },
+	{ DESKTOP_ICON_KEYBOARD, aik_icon_keyboard_png, aik_icon_keyboard_png_end, 1 },
+	{ DESKTOP_ICON_AI, aik_icon_ai_workspace_png, aik_icon_ai_workspace_png_end, 0 },
+	{ DESKTOP_ICON_TERMINAL, aik_icon_terminal_png, aik_icon_terminal_png_end, 0 },
+	{ DESKTOP_ICON_PICTURES, aik_icon_pictures_png, aik_icon_pictures_png_end, 0 },
+	{ DESKTOP_ICON_SEND, aik_icon_send_png, aik_icon_send_png_end, 1 },
+	{ DESKTOP_ICON_MICROPHONE, aik_icon_microphone_png, aik_icon_microphone_png_end, 1 },
+};
+
+static struct {
+	unsigned char *source;
+	int width, height;
+	unsigned char *scaled;
+	int side, out_width, out_height, monochrome, tried;
+} icon_slots[DESKTOP_ICON_COUNT];
+
+/* Decode once. An empty or damaged range leaves the slot empty and the caller
+ * keeps the built-in vector glyph. */
+static void icon_decode(enum desktop_icon icon)
+{
+	const struct icon_art *art = NULL;
+	png_image image = { .version = PNG_IMAGE_VERSION };
+	size_t bytes = 0;
+
+	icon_slots[icon].tried = 1;
+	for (size_t i = 0; i < sizeof(icon_art) / sizeof(icon_art[0]); ++i)
+		if (icon_art[i].icon == icon)
+			art = &icon_art[i];
+	if (art)
+		bytes = (size_t)(art->end - art->begin);
+	if (bytes && png_image_begin_read_from_memory(&image, art->begin, bytes) &&
+	    image.width && image.height && image.width <= 256 && image.height <= 256) {
+		image.format = PNG_FORMAT_RGBA;
+		icon_slots[icon].source = malloc(PNG_IMAGE_SIZE(image));
+		if (icon_slots[icon].source &&
+		    png_image_finish_read(&image, NULL, icon_slots[icon].source, 0, NULL)) {
+			icon_slots[icon].width = (int)image.width;
+			icon_slots[icon].height = (int)image.height;
+			icon_slots[icon].monochrome = art->monochrome;
+		} else {
+			free(icon_slots[icon].source);
+			icon_slots[icon].source = NULL;
+		}
+	}
+	png_image_free(&image);
+}
+
+struct resample_taps {
+	int first, count;
+	float weight[48];
+};
+
+/* Triangle filter of one output sample: a box radius wide, so downscaled icons
+ * keep their outlines instead of dropping every other source pixel. */
+static void resample_taps(struct resample_taps *taps, int source, int target, int index)
+{
+	double centre = (index + 0.5) * source / target;
+	double radius = (double)source / target, total = 0;
+
+	if (radius < 1)
+		radius = 1;
+	if (radius > 23)
+		radius = 23;
+	taps->first = (int)(centre - radius);
+	if (taps->first < 0)
+		taps->first = 0;
+	taps->count = (int)ceil(centre + radius) - taps->first;
+	if (taps->count > source - taps->first)
+		taps->count = source - taps->first;
+	for (int i = 0; i < taps->count; ++i) {
+		double distance = taps->first + i + 0.5 - centre;
+
+		taps->weight[i] = (float)(fabs(distance) > radius ? 0 : 1 - fabs(distance) / radius);
+		total += taps->weight[i];
+	}
+	for (int i = 0; i < taps->count; ++i)
+		taps->weight[i] = (float)(taps->weight[i] / total);
+}
+
+/* Straight alpha in, premultiplied alpha out, fitted inside a side by side square. */
+static unsigned char *resample(const unsigned char *rgba, int width, int height, int side,
+			       int *out_width, int *out_height)
+{
+	int w = side, h = side;
+	unsigned char *out;
+	float *rows;
+	struct resample_taps *plans;
+
+	if (width > height)
+		h = side * height / width;
+	else if (height > width)
+		w = side * width / height;
+	if (w < 1)
+		w = 1;
+	if (h < 1)
+		h = 1;
+	rows = malloc(4 * sizeof(float) * (size_t)w * height);
+	plans = malloc(2 * sizeof(*plans) * (size_t)(w > h ? w : h));
+	out = malloc(4 * (size_t)w * h);
+	if (!rows || !plans || !out) {
+		free(rows);
+		free(plans);
+		free(out);
+		return NULL;
+	}
+	for (int x = 0; x < w; ++x)
+		resample_taps(&plans[x], width, w, x);
+	for (int y = 0; y < h; ++y)
+		resample_taps(&plans[w + y], height, h, y);
+	for (int y = 0; y < height; ++y) {
+		const unsigned char *line = rgba + 4 * (size_t)y * width;
+		float *out_row = rows + 4 * (size_t)y * w;
+
+		for (int x = 0; x < w; ++x, out_row += 4) {
+			const struct resample_taps *taps = &plans[x];
+			float sum[4] = { 0, 0, 0, 0 };
+
+			for (int t = 0; t < taps->count; ++t) {
+				const unsigned char *pixel = line + 4 * (size_t)(taps->first + t);
+				float alpha = taps->weight[t] * pixel[3] / 255;
+
+				sum[0] += alpha * pixel[0];
+				sum[1] += alpha * pixel[1];
+				sum[2] += alpha * pixel[2];
+				sum[3] += taps->weight[t] * pixel[3];
+			}
+			memcpy(out_row, sum, sizeof(sum));
+		}
+	}
+	for (int y = 0; y < h; ++y) {
+		const struct resample_taps *taps = &plans[w + y];
+
+		for (int x = 0; x < w; ++x) {
+			float sum[4] = { 0, 0, 0, 0 };
+			unsigned char *pixel = out + 4 * ((size_t)y * w + x);
+
+			for (int t = 0; t < taps->count; ++t) {
+				const float *row = rows + 4 * ((size_t)(taps->first + t) * w + x);
+
+				for (int c = 0; c < 4; ++c)
+					sum[c] += taps->weight[t] * row[c];
+			}
+			for (int c = 0; c < 4; ++c) {
+				int value = (int)(sum[c] + 0.5f);
+
+				pixel[c] = (unsigned char)(value < 0 ? 0 : value > 255 ? 255 : value);
+			}
+		}
+	}
+	free(rows);
+	free(plans);
+	*out_width = w;
+	*out_height = h;
+	return out;
+}
+
+/* Premultiplied artwork over the surface, centred in a logical square box. The
+ * box height sets the side, so icons stay square on a 4:3 screen as well. */
+static void blit_icon(struct surface *s, int x, int y, int size, const unsigned char *pixels,
+		      int width, int height, int monochrome, uint32_t tint)
+{
+	int left = x * s->width / DESKTOP_WIDTH, top = y * s->height / DESKTOP_HEIGHT;
+	int box_width = size * s->width / DESKTOP_WIDTH, box_height = size * s->height / DESKTOP_HEIGHT;
+	const uint32_t ink[] = { tint >> 16, (tint >> 8) & 255, tint & 255 };
+
+	left += (box_width - width) / 2;
+	top += (box_height - height) / 2;
+	for (int row = 0; row < height; ++row) {
+		int py = top + row;
+		const unsigned char *src = pixels + 4 * (size_t)row * width;
+
+		if (py < 0 || py >= s->height)
+			continue;
+		for (int col = 0; col < width; ++col, src += 4) {
+			int px = left + col, alpha = src[3];
+			unsigned char *dst;
+
+			if (px < 0 || px >= s->width || !alpha)
+				continue;
+			dst = s->rgb + 3 * ((size_t)py * s->width + px);
+			for (int c = 0; c < 3; ++c) {
+				int color = monochrome ? ((int)ink[c] * alpha + 127) / 255 : src[c];
+
+				dst[c] = (unsigned char)((color * 255 + dst[c] * (255 - alpha) + 127) / 255);
+			}
+		}
+	}
+}
+
+/* Built-in vector glyphs of the original 24-unit box: the fallback for absent artwork. */
+static int vector_icon(struct surface *s, enum desktop_icon icon, int x, int y, uint32_t color)
 {
 	switch (icon) {
 	case DESKTOP_ICON_APPS:
 		for (int row = 0; row < 2; ++row)
 			for (int col = 0; col < 2; ++col)
 				dock_rect(s, x + 2 + col * 12, y + 3 + row * 12, 8, 8, 2, color);
-		break;
+		return 1;
 	case DESKTOP_ICON_SPACES:
 		dock_rect(s, x + 1, y + 5, 10, 17, 2, color);
 		dock_rect(s, x + 14, y + 5, 10, 17, 2, color);
-		break;
+		return 1;
 	case DESKTOP_ICON_LAYOUT:
 		dock_rect(s, x + 2, y + 3, 22, 5, 2, color);
 		dock_rect(s, x + 2, y + 11, 9, 11, 2, color);
 		dock_rect(s, x + 14, y + 11, 10, 11, 2, color);
-		break;
+		return 1;
 	case DESKTOP_ICON_SETTINGS:
 		for (int row = 0; row < 3; ++row) {
 			dock_rect(s, x + 2, y + 5 + row * 7, 21, 2, 1, color);
 			dock_rect(s, x + 4 + (row % 2) * 8, y + 3 + row * 7, 5, 6, 1, color);
 		}
-		break;
+		return 1;
 	case DESKTOP_ICON_BELL:
 		dock_rect(s, x + 11, y + 2, 3, 4, 1, color);
 		dock_rect(s, x + 5, y + 5, 15, 14, 7, color);
 		dock_rect(s, x + 3, y + 15, 19, 5, 2, color);
 		dock_rect(s, x + 10, y + 22, 5, 3, 1, color);
-		break;
+		return 1;
 	case DESKTOP_ICON_WINDOW:
 		dock_rect(s, x + 1, y + 4, 23, 18, 4, color);
 		dock_rect(s, x + 4, y + 10, 17, 9, 1, 0x335766);
-		break;
+		return 1;
 	case DESKTOP_ICON_NETWORK:
 		for (int i = 0; i < 4; ++i)
 			dock_rect(s, x + 3 + i * 5, y + 20 - i * 4, 3, 3 + i * 4, 1, color);
-		break;
+		return 1;
 	case DESKTOP_ICON_SOUND:
 		dock_rect(s, x + 3, y + 9, 8, 9, 2, color);
 		dock_rect(s, x + 10, y + 5, 5, 17, 2, color);
 		dock_rect(s, x + 18, y + 8, 2, 11, 1, color);
 		dock_rect(s, x + 22, y + 5, 2, 17, 1, color);
-		break;
-	case DESKTOP_ICON_FILES:
-		break;
+		return 1;
+	default:
+		return 0;
 	}
+}
+
+void surface_rgba_icon(struct surface *s, int x, int y, int size,
+		       const unsigned char *rgba, int width, int height)
+{
+	int side = size * s->height / DESKTOP_HEIGHT, w, h;
+	unsigned char *scaled;
+
+	if (!rgba || width < 1 || height < 1)
+		return;
+	if (side < 1)
+		side = 1;
+	scaled = resample(rgba, width, height, side, &w, &h);
+	if (scaled) {
+		blit_icon(s, x, y, size, scaled, w, h, 0, 0);
+		free(scaled);
+	}
+}
+
+int surface_icon(struct surface *s, enum desktop_icon icon, int x, int y, int size, uint32_t tint)
+{
+	int side = size * s->height / DESKTOP_HEIGHT;
+
+	if ((unsigned)icon >= DESKTOP_ICON_COUNT || size < 1)
+		return 0;
+	if (!icon_slots[icon].tried)
+		icon_decode(icon);
+	if (icon_slots[icon].source) {
+		if (side < 1)
+			side = 1;
+		if (!icon_slots[icon].scaled || icon_slots[icon].side != side) {
+			free(icon_slots[icon].scaled);
+			icon_slots[icon].scaled = resample(icon_slots[icon].source, icon_slots[icon].width,
+							   icon_slots[icon].height, side, &icon_slots[icon].out_width,
+							   &icon_slots[icon].out_height);
+			icon_slots[icon].side = side;
+		}
+		if (icon_slots[icon].scaled) {
+			blit_icon(s, x, y, size, icon_slots[icon].scaled, icon_slots[icon].out_width,
+				  icon_slots[icon].out_height, icon_slots[icon].monochrome, tint);
+			return 1;
+		}
+	}
+	return vector_icon(s, icon, x + (size - 24) / 2, y + (size - 24) / 2, tint);
+}
+
+void surface_desktop_icon(struct surface *s, enum desktop_icon icon, int x, int y,
+			  uint32_t color)
+{
+	(void)surface_icon(s, icon, x, y, 24, color);
+}
+
+static int text_width(struct surface *s, int size, const char *text)
+{
+	mbstate_t state = {0};
+	const char *cursor = text;
+	size_t remaining = strlen(text);
+	int pen = 0;
+
+	if (FT_Set_Pixel_Sizes(s->face, 0, (FT_UInt)size))
+		return 0;
+	while (remaining)
+		if (!FT_Load_Char(s->face, (FT_ULong)visible_rune(read_rune(&cursor, &remaining, &state)),
+				  FT_LOAD_DEFAULT))
+			pen += (int)(s->face->glyph->advance.x >> 6);
+	return pen;
 }
 
 void surface_dock_clock_at(struct surface *s, int y, int light)
@@ -390,9 +690,16 @@ void surface_dock_clock_at(struct surface *s, int y, int light)
 	struct tm local;
 	int size = (17 * s->width + DESKTOP_WIDTH / 2) / DESKTOP_WIDTH;
 
-	if (localtime_r(&now, &local) && strftime(clock, sizeof(clock), "%H:%M", &local))
-		label(s, 1321 * s->width / DESKTOP_WIDTH, (y + 16) * s->height / DESKTOP_HEIGHT,
-		      72 * s->width / DESKTOP_WIDTH, size > 0 ? size : 1, 1, light ? 0x29434a : 0xe6eef1, clock);
+	if (size < 1)
+		size = 1;
+	if (localtime_r(&now, &local) && strftime(clock, sizeof(clock), "%H:%M", &local)) {
+		int width = text_width(s, size, clock);
+
+		/* label() holds back room for an ellipsis while characters remain. */
+		label(s, DESKTOP_DOCK_CLOCK_RIGHT * s->width / DESKTOP_WIDTH - width,
+		      (y + 16) * s->height / DESKTOP_HEIGHT, width + size, size, 1,
+		      light ? 0x29434a : 0xe6eef1, clock);
+	}
 }
 
 void surface_dock_clock(struct surface *s)

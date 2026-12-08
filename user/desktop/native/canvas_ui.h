@@ -6,7 +6,7 @@
 #include "surface.h"
 #include "wallpaper.h"
 
-enum { CANVAS_PAGE = 6, CANVAS_HITS = 40, CANVAS_X11_LIMIT = 4 };
+enum { CANVAS_PAGE = 6, CANVAS_HITS = 64, CANVAS_X11_LIMIT = 4 };
 enum canvas_mode { CANVAS_HIDDEN, CANVAS_SWITCHER, CANVAS_DRAFT_TARGET, CANVAS_DRAFT_REVIEW, CANVAS_DESKTOP, CANVAS_FILES, CANVAS_APPS, CANVAS_X11, CANVAS_APPEARANCE, CANVAS_MANAGE, CANVAS_TIMER_PANEL, CANVAS_HISTORY, CANVAS_PREVIEW, CANVAS_RENAME };
 enum canvas_control { CANVAS_STAY, CANVAS_BACK_AI, CANVAS_EXIT, CANVAS_OPEN_NOTICES, CANVAS_OPEN_SETTINGS, CANVAS_OPEN_STATUS, CANVAS_OPEN_X11, CANVAS_CLOSE_X11 };
 
@@ -104,6 +104,12 @@ struct canvas_ui {
 	char name[CANVAS_NAME];
 	size_t name_len;
 	int name_overflow;
+	/* Bottom dock task area. */
+	int files_pinned;	/* Files stays in the task area without an open window */
+	int dock_scroll;	/* horizontal scroll of the task area, in logical pixels */
+	int dock_menu;		/* the Files pin menu is open */
+	unsigned char dock_art_tried[CANVAS_X11_LIMIT];	/* X11 slots whose theme icon was looked up */
+	struct app_icon dock_icons[CANVAS_X11_LIMIT];	/* theme icons of running X11 apps */
 };
 
 int canvas_ui_open(struct canvas_ui *, const char *directory);
@@ -134,5 +140,9 @@ int canvas_ui_dock_hover(struct canvas_ui *, int x, int y);
 int canvas_ui_dock_y(const struct canvas_ui *);
 int canvas_ui_notice_left(const struct canvas_ui *);
 int canvas_ui_pointer_amber(const struct canvas_ui *);
+/* Mouse wheel over the dock task area: pages dock_scroll while the running
+ * items overflow it. Returns 1 when the frame must be redrawn. The shell
+ * forwards report->wheel from its pointer path. */
+int canvas_ui_wheel(struct canvas_ui *, int x, int y, int wheel);
 enum canvas_control canvas_ui_click(struct canvas_ui *, int x, int y);
 #endif

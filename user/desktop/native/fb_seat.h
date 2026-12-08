@@ -8,6 +8,7 @@
 #include <linux/input.h>
 #include <linux/vt.h>
 #include <signal.h>
+#include <stdint.h>
 
 enum seat_event { SEAT_IDLE, SEAT_POINTER, SEAT_CLICK, SEAT_DRAG, SEAT_CONTEXT, SEAT_EXIT, SEAT_ERROR };
 
@@ -29,9 +30,11 @@ struct fb_seat {
 	int x, y, left, top, width, height;
 	int cursor_drawn, cursor_x, cursor_y, cursor_size;
 	enum desktop_pointer pointer, pointer_drawn, pointer_cached;
-	int pointer_amber;
+	int pointer_amber, pointer_amber_drawn;
 	int pointer_cache_ready;
 	unsigned char pointer_cover[48 * 48];
+	int32_t abs_x_min, abs_x_max;
+	int32_t abs_y_min, abs_y_max;
 	int pressed, click, dropped, hit_x, hit_y;
 	int down_x, down_y, from_x, from_y, dragged, drag_cancelled;
 	int right_pressed, right_click;
@@ -45,6 +48,8 @@ int fb_seat_open(struct fb_seat *seat, const char *fb, const char *tty, const ch
 int fb_seat_activate(struct fb_seat *seat);
 int fb_seat_close(struct fb_seat *seat);
 int fb_seat_present(struct fb_seat *seat, const struct surface *frame);
+int fb_seat_present_rect(struct fb_seat *seat, const struct surface *frame,
+			 int x, int y, int w, int h);
 int fb_seat_pointer(struct fb_seat *seat, const struct surface *frame);
 int fb_seat_list_pointer(void);
 enum seat_event fb_seat_signal(struct fb_seat *seat);

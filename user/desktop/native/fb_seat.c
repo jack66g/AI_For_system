@@ -47,22 +47,63 @@ static int active_console(int fd)
 	return 0;
 }
 
-static int mouse_supported(int fd)
+static int mouse_capabilities(int fd, int *has_rel, int *has_abs)
 {
-	unsigned long axes[REL_MAX / WORD_BITS + 1] = {0};
+	unsigned long ev[EV_MAX / WORD_BITS + 1] = {0};
+	unsigned long rel[REL_MAX / WORD_BITS + 1] = {0};
+	unsigned long abs_bits[ABS_MAX / WORD_BITS + 1] = {0};
 	unsigned long keys[KEY_MAX / WORD_BITS + 1] = {0};
 
-	if (ioctl(fd, EVIOCGBIT(EV_REL, sizeof(axes)), axes) < 0 ||
-	    ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keys)), keys) < 0)
-		return -1;
-	if (!HAS_BIT(axes, REL_X) || !HAS_BIT(axes, REL_Y) || !HAS_BIT(keys, BTN_LEFT))
+	*has_rel = 0;
+	*has_abs = 0;
+	if (ioctl(fd, EVIOCGBIT(0, sizeof(ev)), ev) < 0 ||
+	    !HAS_BIT(ev, EV_KEY) ||
+	    ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keys)), keys) < 0 ||
+	    !HAS_BIT(keys, BTN_LEFT))
+		return invalid();
+	if (HAS_BIT(ev, EV_REL) &&
+	    ioctl(fd, EVIOCGBIT(EV_REL, sizeof(rel)), rel) >= 0 &&
+	    HAS_BIT(rel, REL_X) && HAS_BIT(rel, REL_Y))
+		*has_rel = 1;
+	if (HAS_BIT(ev, EV_ABS) &&
+	    ioctl(fd, EVIOCGBIT(EV_ABS, sizeof(abs_bits)), abs_bits) >= 0 &&
+	    HAS_BIT(abs_bits, ABS_X) && HAS_BIT(abs_bits, ABS_Y))
+		*has_abs = 1;
+	if (!*has_rel && !*has_abs)
 		return invalid();
 	return 0;
 }
 
+static int mouse_supported(int fd)
+{
+	int has_rel, has_abs;
+
+	return mouse_capabilities(fd, &has_rel, &has_abs);
+}
+
+static void init_abs_range(struct fb_seat *s)
+{
+	struct input_absinfo abs_x = {0}, abs_y = {0};
+
+	s->abs_x_min = 0;
+	s->abs_x_max = AIK_DISPLAY_ABS_MAX;
+	s->abs_y_min = 0;
+	s->abs_y_max = AIK_DISPLAY_ABS_MAX;
+	if (ioctl(s->mouse_fd, EVIOCGABS(ABS_X), &abs_x) >= 0 &&
+	    abs_x.maximum > abs_x.minimum) {
+		s->abs_x_min = abs_x.minimum;
+		s->abs_x_max = abs_x.maximum;
+	}
+	if (ioctl(s->mouse_fd, EVIOCGABS(ABS_Y), &abs_y) >= 0 &&
+	    abs_y.maximum > abs_y.minimum) {
+		s->abs_y_min = abs_y.minimum;
+		s->abs_y_max = abs_y.maximum;
+	}
+}
+
 int fb_seat_list_pointer(void)
 {
-	char path[40];
+	char path[40], fallback[40] = {0};
 
 	for (unsigned i = 0; i < 256; ++i) {
 		snprintf(path, sizeof(path), "/dev/input/event%u", i);
@@ -70,13 +111,22 @@ int fb_seat_list_pointer(void)
 
 		if (fd < 0)
 			continue;
-		int pointer = !mouse_supported(fd);
+		int has_rel = 0, has_abs = 0;
+		int supported = !mouse_capabilities(fd, &has_rel, &has_abs);
 
 		close(fd);
-		if (pointer) {
+		if (!supported)
+			continue;
+		if (has_abs) {
 			puts(path);
 			return 0;
 		}
+		if (!fallback[0])
+			snprintf(fallback, sizeof(fallback), "%s", path);
+	}
+	if (fallback[0]) {
+		puts(fallback);
+		return 0;
 	}
 	return 1;
 }
@@ -170,6 +220,10 @@ static int open_broker(struct fb_seat *s)
 		return -1;
 	s->fixed = layout.fixed;
 	s->mode = layout.mode;
+	s->abs_x_min = 0;
+	s->abs_x_max = AIK_DISPLAY_ABS_MAX;
+	s->abs_y_min = 0;
+	s->abs_y_max = AIK_DISPLAY_ABS_MAX;
 	s->brokered = 1;
 	return pixel_layout(s);
 }
@@ -210,6 +264,7 @@ int fb_seat_open(struct fb_seat *s, const char *fb, const char *tty, const char 
 		s->mouse_fd = open(mouse, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW | O_NOCTTY);
 		if (s->mouse_fd < 0 || mouse_supported(s->mouse_fd))
 			goto fail;
+		init_abs_range(s);
 	}
 
 	mapped = mmap(NULL, s->fixed.smem_len, PROT_READ | PROT_WRITE, MAP_SHARED, s->fb_fd, 0);
@@ -443,23 +498,151 @@ static void paint_pointer(struct fb_seat *s, const struct surface *frame,
 	}
 }
 
-static void publish_broker_frame(const struct fb_seat *s)
-{
-	if (s->brokered) {
-		unsigned char command = AIK_DISPLAY_PRESENT;
+struct fb_rect {
+	uint32_t x, y, w, h;
+};
 
-		(void)send(s->mouse_fd, &command, 1, MSG_DONTWAIT | MSG_NOSIGNAL);
-	}
+static struct fb_rect pointer_bounds(const struct fb_seat *s, int hotspot_x, int hotspot_y,
+				     enum desktop_pointer kind)
+{
+	int offset = pointer_offset(s, kind);
+	int x0 = hotspot_x - offset;
+	int y0 = hotspot_y - offset;
+	int x1 = x0 + s->cursor_size;
+	int y1 = y0 + s->cursor_size;
+	int max_x = (int)s->mode.xres;
+	int max_y = (int)s->mode.yres;
+
+	if (x0 < 0)
+		x0 = 0;
+	if (y0 < 0)
+		y0 = 0;
+	if (x1 > max_x)
+		x1 = max_x;
+	if (y1 > max_y)
+		y1 = max_y;
+	if (x0 >= x1 || y0 >= y1)
+		return (struct fb_rect){0, 0, 0, 0};
+	return (struct fb_rect){
+		.x = (uint32_t)x0,
+		.y = (uint32_t)y0,
+		.w = (uint32_t)(x1 - x0),
+		.h = (uint32_t)(y1 - y0),
+	};
 }
 
-static void present_pointer(struct fb_seat *s, const struct surface *frame)
+static struct fb_rect rect_union(struct fb_rect a, struct fb_rect b)
+{
+	if (!a.w || !a.h)
+		return b;
+	if (!b.w || !b.h)
+		return a;
+	uint32_t x0 = a.x < b.x ? a.x : b.x;
+	uint32_t y0 = a.y < b.y ? a.y : b.y;
+	uint32_t ax1 = a.x + a.w, bx1 = b.x + b.w;
+	uint32_t ay1 = a.y + a.h, by1 = b.y + b.h;
+	uint32_t x1 = ax1 > bx1 ? ax1 : bx1;
+	uint32_t y1 = ay1 > by1 ? ay1 : by1;
+
+	return (struct fb_rect){
+		.x = x0,
+		.y = y0,
+		.w = x1 - x0,
+		.h = y1 - y0,
+	};
+}
+
+static int rects_overlap(struct fb_rect a, struct fb_rect b)
+{
+	if (!a.w || !a.h || !b.w || !b.h)
+		return 0;
+	return a.x < b.x + b.w && b.x < a.x + a.w &&
+	       a.y < b.y + b.h && b.y < a.y + a.h;
+}
+
+static void publish_broker_rect(const struct fb_seat *s, uint32_t x, uint32_t y,
+				uint32_t w, uint32_t h)
+{
+	if (!s->brokered)
+		return;
+	struct aik_display_present_rect msg = {
+		.cmd = AIK_DISPLAY_PRESENT_RECT,
+		.pad = {0, 0, 0},
+		.x = x,
+		.y = y,
+		.w = w,
+		.h = h,
+	};
+
+	(void)send(s->mouse_fd, &msg, sizeof(msg), MSG_DONTWAIT | MSG_NOSIGNAL);
+}
+
+static void publish_broker_frame(const struct fb_seat *s)
+{
+	publish_broker_rect(s, 0, 0, 0, 0);
+}
+
+static void draw_pointer(struct fb_seat *s, const struct surface *frame)
 {
 	paint_pointer(s, frame, s->x, s->y, s->pointer, 0);
 	s->cursor_x = s->x;
 	s->cursor_y = s->y;
 	s->pointer_drawn = s->pointer;
+	s->pointer_amber_drawn = s->pointer_amber;
 	s->cursor_drawn = 1;
-	publish_broker_frame(s);
+}
+
+static void blit_frame_rect(const struct fb_seat *s, const struct surface *frame,
+			    int x0, int y0, int x1, int y1)
+{
+	const struct fb_var_screeninfo *m = &s->mode;
+	unsigned bytes = m->bits_per_pixel / 8;
+	uint32_t black = encode(m, 0, 0, 0);
+	int fast32 = m->bits_per_pixel == 32 &&
+		     m->red.length == 8 && m->green.length == 8 && m->blue.length == 8;
+	uint32_t alpha = m->transp.length ? channel(255, m->transp) : 0;
+	unsigned rshift = m->red.offset, gshift = m->green.offset, bshift = m->blue.offset;
+	int col_start = x0 > s->left ? x0 - s->left : 0;
+	int col_end = x1 < s->left + s->width ? x1 - s->left : s->width;
+	size_t columns[8192];
+
+	for (int x = col_start; x < col_end; ++x)
+		columns[x] = (size_t)((int64_t)x * frame->width / s->width) * 3;
+
+	for (int y = y0; y < y1; ++y) {
+		unsigned char *row = s->pixels + (size_t)(y + m->yoffset) * s->fixed.line_length +
+			(size_t)m->xoffset * bytes;
+		const unsigned char *source = y >= s->top && y < s->top + s->height ?
+			frame->rgb + (size_t)((int64_t)(y - s->top) * frame->height / s->height) *
+				(size_t)frame->width * 3 :
+			NULL;
+
+		if (fast32) {
+			for (int x = x0; x < x1; ++x) {
+				uint32_t pixel = black;
+
+				if (source && x >= s->left && x < s->left + s->width) {
+					const unsigned char *rgb = source + columns[x - s->left];
+
+					pixel = ((uint32_t)rgb[0] << rshift) |
+						((uint32_t)rgb[1] << gshift) |
+						((uint32_t)rgb[2] << bshift) | alpha;
+				}
+				memcpy(row + (size_t)x * 4, &pixel, 4);
+			}
+		} else {
+			for (int x = x0; x < x1; ++x) {
+				uint32_t pixel = black;
+
+				if (source && x >= s->left && x < s->left + s->width) {
+					const unsigned char *rgb = source + columns[x - s->left];
+
+					pixel = encode(m, rgb[0], rgb[1], rgb[2]);
+				}
+				memcpy(row + (size_t)x * bytes, &pixel, bytes);
+			}
+		}
+	}
 }
 
 int fb_seat_pointer(struct fb_seat *s, const struct surface *frame)
@@ -470,47 +653,97 @@ int fb_seat_pointer(struct fb_seat *s, const struct surface *frame)
 
 	if (rc <= 0)
 		return rc;
-	if (s->x == s->cursor_x && s->y == s->cursor_y && s->pointer == s->pointer_drawn)
+	if (s->x == s->cursor_x && s->y == s->cursor_y &&
+	    s->pointer == s->pointer_drawn && s->pointer_amber == s->pointer_amber_drawn)
 		return 0;
+	struct fb_rect old_rect = pointer_bounds(s, s->cursor_x, s->cursor_y, s->pointer_drawn);
+	struct fb_rect new_rect = pointer_bounds(s, s->x, s->y, s->pointer);
+	struct fb_rect dirty = rect_union(old_rect, new_rect);
+
 	paint_pointer(s, frame, s->cursor_x, s->cursor_y, s->pointer_drawn, 1);
-	present_pointer(s, frame);
+	draw_pointer(s, frame);
+	if (dirty.w && dirty.h)
+		publish_broker_rect(s, dirty.x, dirty.y, dirty.w, dirty.h);
 	return 0;
 }
 
-int fb_seat_present(struct fb_seat *s, const struct surface *frame)
+int fb_seat_present_rect(struct fb_seat *s, const struct surface *frame,
+			 int x, int y, int w, int h)
 {
-	const struct fb_var_screeninfo *m = &s->mode;
-	unsigned bytes = m->bits_per_pixel / 8;
-	uint32_t black = encode(m, 0, 0, 0);
+	if (!s->cursor_drawn || w <= 0 || h <= 0 || frame->width <= 0 || frame->height <= 0)
+		return fb_seat_present(s, frame);
 	int rc = visible(s);
 
 	if (rc <= 0) {
 		s->cursor_drawn = 0;
 		return rc;
 	}
+	int64_t cx0 = x < 0 ? 0 : x;
+	int64_t cy0 = y < 0 ? 0 : y;
+	int64_t cx1 = (int64_t)x + w;
+	int64_t cy1 = (int64_t)y + h;
 
-	size_t columns[8192];
-	for (int x = 0; x < s->width; ++x)
-		columns[x] = (size_t)(x * frame->width / s->width) * 3;
+	if (cx1 > frame->width)
+		cx1 = frame->width;
+	if (cy1 > frame->height)
+		cy1 = frame->height;
+	if (cx0 >= cx1 || cy0 >= cy1)
+		return fb_seat_pointer(s, frame);
 
-	for (int y = 0; y < (int)m->yres; ++y) {
-		unsigned char *row = s->pixels + (size_t)(y + m->yoffset) * s->fixed.line_length +
-			(size_t)m->xoffset * bytes;
-		const unsigned char *source = y >= s->top && y < s->top + s->height ?
-			frame->rgb + (size_t)((y - s->top) * frame->height / s->height) * frame->width * 3 :
-			NULL;
+	int fx0 = s->left + (int)(cx0 * s->width / frame->width);
+	int fy0 = s->top + (int)(cy0 * s->height / frame->height);
+	int fx1 = s->left + (int)((cx1 * s->width + frame->width - 1) / frame->width);
+	int fy1 = s->top + (int)((cy1 * s->height + frame->height - 1) / frame->height);
 
-		for (int x = 0; x < (int)m->xres; ++x) {
-			uint32_t pixel = black;
+	if (fx0 < 0)
+		fx0 = 0;
+	if (fy0 < 0)
+		fy0 = 0;
+	if (fx1 > (int)s->mode.xres)
+		fx1 = (int)s->mode.xres;
+	if (fy1 > (int)s->mode.yres)
+		fy1 = (int)s->mode.yres;
+	if (fx0 >= fx1 || fy0 >= fy1)
+		return fb_seat_pointer(s, frame);
 
-			if (source && x >= s->left && x < s->left + s->width) {
-				const unsigned char *rgb = source + columns[x - s->left];
-				pixel = encode(m, rgb[0], rgb[1], rgb[2]);
-			}
-			memcpy(row + (size_t)x * bytes, &pixel, bytes);
-		}
+	int pointer_changed = s->x != s->cursor_x || s->y != s->cursor_y ||
+			      s->pointer != s->pointer_drawn ||
+			      s->pointer_amber != s->pointer_amber_drawn;
+	struct fb_rect frame_dirty = {
+		.x = (uint32_t)fx0,
+		.y = (uint32_t)fy0,
+		.w = (uint32_t)(fx1 - fx0),
+		.h = (uint32_t)(fy1 - fy0),
+	};
+	struct fb_rect old_rect = pointer_bounds(s, s->cursor_x, s->cursor_y, s->pointer_drawn);
+	struct fb_rect new_rect = pointer_bounds(s, s->x, s->y, s->pointer);
+	struct fb_rect dirty = frame_dirty;
+
+	if (pointer_changed) {
+		paint_pointer(s, frame, s->cursor_x, s->cursor_y, s->pointer_drawn, 1);
+		dirty = rect_union(dirty, old_rect);
 	}
-	present_pointer(s, frame);
+	blit_frame_rect(s, frame, fx0, fy0, fx1, fy1);
+	if (pointer_changed || rects_overlap(frame_dirty, new_rect)) {
+		draw_pointer(s, frame);
+		dirty = rect_union(dirty, new_rect);
+	}
+	if (dirty.w && dirty.h)
+		publish_broker_rect(s, dirty.x, dirty.y, dirty.w, dirty.h);
+	return 0;
+}
+
+int fb_seat_present(struct fb_seat *s, const struct surface *frame)
+{
+	int rc = visible(s);
+
+	if (rc <= 0) {
+		s->cursor_drawn = 0;
+		return rc;
+	}
+	blit_frame_rect(s, frame, 0, 0, (int)s->mode.xres, (int)s->mode.yres);
+	draw_pointer(s, frame);
+	publish_broker_frame(s);
 	return 0;
 }
 
@@ -549,6 +782,25 @@ static int move_axis(int value, int delta, unsigned limit)
 	return (int)next;
 }
 
+static int map_abs_axis(int32_t value, int32_t min, int32_t max, unsigned limit)
+{
+	if (!limit)
+		return 0;
+	if (limit == 1 || max <= min || value <= min)
+		return 0;
+	if (value >= max)
+		return (int)limit - 1;
+	int64_t span = (int64_t)max - (int64_t)min;
+	int64_t pos = (int64_t)value - (int64_t)min;
+	int64_t mapped = (pos * (int64_t)(limit - 1) + span / 2) / span;
+
+	if (mapped < 0)
+		return 0;
+	if (mapped >= (int64_t)limit)
+		return (int)limit - 1;
+	return (int)mapped;
+}
+
 int fb_seat_mouse_pending(const struct fb_seat *s)
 {
 	return s->mouse_at < s->mouse_count;
@@ -579,6 +831,10 @@ enum seat_event fb_seat_mouse(struct fb_seat *s, struct seat_mouse_report *repor
 			report->reset = 1;
 			return SEAT_POINTER;
 		} else if (ev->type == EV_SYN && ev->code == SYN_REPORT) {
+			if (!s->dropped && (s->mouse_report.down & SEAT_LEFT)) {
+				s->down_x = s->x;
+				s->down_y = s->y;
+			}
 			enum seat_event result = s->mouse_report.moved ? SEAT_POINTER : SEAT_IDLE;
 			int threshold = (int)s->width / 160 + 1;
 			int dx = s->x - s->down_x, dy = s->y - s->down_y;
@@ -612,6 +868,14 @@ enum seat_event fb_seat_mouse(struct fb_seat *s, struct seat_mouse_report *repor
 
 				s->mouse_report.wheel = wheel < -16 ? -16 : wheel > 16 ? 16 : (int)wheel;
 			}
+			s->mouse_report.moved |= s->x != old_x || s->y != old_y;
+		} else if (!s->dropped && ev->type == EV_ABS) {
+			int old_x = s->x, old_y = s->y;
+
+			if (ev->code == ABS_X)
+				s->x = map_abs_axis(ev->value, s->abs_x_min, s->abs_x_max, s->mode.xres);
+			if (ev->code == ABS_Y)
+				s->y = map_abs_axis(ev->value, s->abs_y_min, s->abs_y_max, s->mode.yres);
 			s->mouse_report.moved |= s->x != old_x || s->y != old_y;
 		} else if (!s->dropped && ev->type == EV_KEY && ev->code == BTN_LEFT) {
 			if (ev->value == 0 && s->pressed) {
