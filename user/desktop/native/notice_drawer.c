@@ -9,8 +9,9 @@
 #include <time.h>
 
 enum {
-	X = 911, Y = 0, WIDTH = 474, INSET = 20, TAB_Y = 59, ROW_Y = 114, ROW_H = 66,
-	PANEL = 0x242f34, EDGE = 0x425258, ROW = 0x303c41, ACTIVE = 0x405652,
+	X = DESKTOP_WIDTH - DESKTOP_NOTICE_WIDTH, Y = 0, WIDTH = DESKTOP_NOTICE_WIDTH,
+	INSET = 20, TAB_Y = 64, ROW_Y = 120, ROW_H = 68,
+	PANEL = 0x1b262c, EDGE = 0x394e59, ROW = 0x26353d, ACTIVE = 0x35534e,
 	INK = 0xf0f4ef, MUTED = 0xbecdc7, ACCENT = 0xdbebdf, WARN = 0xffd49d,
 };
 
@@ -43,14 +44,15 @@ static int footer(size_t count)
 
 static int drawer_top(const struct canvas_ui *ui, size_t count)
 {
-	int y = canvas_ui_dock_y(ui);
-
-	return y == DESKTOP_DOCK_Y ? y - 10 - (footer(count) + 72) : y + 62;
+	(void)ui;
+	(void)count;
+	return 0;
 }
 
 static int drawer_left(const struct canvas_ui *ui)
 {
-	return canvas_ui_notice_left(ui) ? 40 : X;
+	(void)ui;
+	return X;
 }
 
 void notice_draw(const struct notice_drawer *drawer, const struct workspace *w,
@@ -60,11 +62,11 @@ void notice_draw(const struct notice_drawer *drawer, const struct workspace *w,
 	size_t count = row_count(drawer, w, ui);
 	int bottom = footer(count);
 	int top = drawer_top(ui, count);
+	int panel_h = canvas_ui_dock_y(ui);
 	char tab[56];
 
-	frame(s, left + 2, top + (Y + 5), WIDTH, bottom + 76 - Y, 14, 0x171f23);
-	frame(s, left, top + (Y), WIDTH, bottom + 72 - Y, 14, EDGE);
-	frame(s, left + 1, top + (Y + 1), WIDTH - 2, bottom + 70 - Y, 13, PANEL);
+	frame(s, left, 0, WIDTH, panel_h, 0, PANEL);
+	frame(s, left, 0, 1, panel_h, 0, EDGE);
 	title(s, x, top + (Y + 17), 168, 25, INK, "通知");
 	frame(s, left + WIDTH - 110, top + (Y + 13), 90, 34, 6, ROW);
 	title(s, left + WIDTH - 99, top + (Y + 21), 78, 16, MUTED, "关闭");
@@ -134,7 +136,7 @@ int notice_click(const struct notice_drawer *drawer, const struct workspace *w,
 	int bottom = footer(count), left = drawer_left(ui);
 
 	y -= drawer_top(ui, count);
-	if (x < left || x >= left + WIDTH || y < Y || y >= bottom + 72)
+	if (x < left || x >= left + WIDTH || y < Y || y >= canvas_ui_dock_y(ui))
 		return 27;
 	if (x >= left + WIDTH - 110 && x < left + WIDTH - INSET && y >= Y + 13 && y < Y + 47)
 		return 27;

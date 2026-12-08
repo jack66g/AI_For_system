@@ -70,3 +70,53 @@ int wallpaper_draw(struct wallpaper_canvas *cache, enum canvas_wallpaper choice,
 	}
 	return 0;
 }
+
+int wallpaper_draw_fit_rect(struct wallpaper_canvas *cache, enum canvas_wallpaper choice,
+			    struct surface *surface, int rx, int ry, int rw, int rh)
+{
+	if (!cache->attempted || cache->current != choice)
+		wallpaper_read(cache, choice);
+	if (!cache->rgb || rw <= 0 || rh <= 0)
+		return -1;
+	if (rx < 0) {
+		rw += rx;
+		rx = 0;
+	}
+	if (ry < 0) {
+		rh += ry;
+		ry = 0;
+	}
+	if (rx + rw > surface->width)
+		rw = surface->width - rx;
+	if (ry + rh > surface->height)
+		rh = surface->height - ry;
+	if (rw <= 0 || rh <= 0)
+		return -1;
+
+	/* Fill viewport letterbox background cleanly without dimming the wallpaper */
+	box(surface, rx, ry, rw, rh, 0, 0x0f1920);
+
+	int draw_w = rw, draw_h = rh;
+	if ((int64_t)cache->width * rh > (int64_t)cache->height * rw)
+		draw_h = (int)((int64_t)rw * cache->height / cache->width);
+	else
+		draw_w = (int)((int64_t)rh * cache->width / cache->height);
+	if (draw_w < 1) draw_w = 1;
+	if (draw_h < 1) draw_h = 1;
+	int ox = rx + (rw - draw_w) / 2;
+	int oy = ry + (rh - draw_h) / 2;
+
+	const unsigned x_step = ((unsigned)cache->width << 16) / (unsigned)draw_w;
+	const unsigned y_step = ((unsigned)cache->height << 16) / (unsigned)draw_h;
+	unsigned row = 0;
+
+	for (int y = 0; y < draw_h; ++y, row += y_step) {
+		const unsigned char *src = cache->rgb + 3 * ((size_t)(row >> 16) * cache->width);
+		unsigned char *dst = surface->rgb + ((size_t)(oy + y) * surface->width + (size_t)ox) * 3;
+		unsigned column = 0;
+
+		for (int x = 0; x < draw_w; ++x, column += x_step, dst += 3)
+			memcpy(dst, src + (size_t)(column >> 16) * 3, 3);
+	}
+	return 0;
+}

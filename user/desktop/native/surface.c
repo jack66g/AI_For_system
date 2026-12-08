@@ -324,10 +324,9 @@ static void dock_rect(struct surface *s, int x, int y, int width, int height,
 
 void surface_desktop_dock_at(struct surface *s, int y, int light)
 {
-	dock_rect(s, 29, y + 2, 1382, 55, 16, 0x101c23);
-	dock_rect(s, 29, y, 1382, 53, 16, light ? 0xb6c9cb : 0x394e59);
-	dock_rect(s, 30, y + 1, 1380, 51, 15, light ? 0xebf2ef : 0x1c2c35);
-	dock_rect(s, 1078, y + 13, 1, 27, 0, light ? 0xa5b9ba : 0x425763);
+	dock_rect(s, 0, y, DESKTOP_WIDTH, DESKTOP_HEIGHT - y, 0, light ? 0xebf2ef : 0x16232b);
+	dock_rect(s, 0, y, DESKTOP_WIDTH, 1, 0, light ? 0xb6c9cb : 0x394e59);
+	dock_rect(s, 1008, y + 12, 1, 28, 0, light ? 0xa5b9ba : 0x425763);
 }
 
 void surface_desktop_dock(struct surface *s)

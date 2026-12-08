@@ -13,4 +13,6 @@ struct wallpaper_canvas {
 
 void wallpaper_clear(struct wallpaper_canvas *);
 int wallpaper_draw(struct wallpaper_canvas *, enum canvas_wallpaper, struct surface *);
+int wallpaper_draw_fit_rect(struct wallpaper_canvas *, enum canvas_wallpaper, struct surface *,
+			    int rx, int ry, int rw, int rh);
 #endif

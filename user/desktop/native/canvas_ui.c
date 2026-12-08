@@ -128,12 +128,14 @@ static const struct canvas_layout *visible_layout(const struct canvas_ui *ui)
 
 int canvas_ui_dock_y(const struct canvas_ui *ui)
 {
-	return uses_dock(ui->mode) && ui->layout.dock == CANVAS_TOP ? 13 : DESKTOP_DOCK_Y;
+	(void)ui;
+	return DESKTOP_DOCK_Y;
 }
 
 int canvas_ui_notice_left(const struct canvas_ui *ui)
 {
-	return uses_dock(ui->mode) && ui->layout.notice == CANVAS_NOTICE_LEFT;
+	(void)ui;
+	return 0;
 }
 
 int canvas_ui_pointer_amber(const struct canvas_ui *ui)
@@ -175,23 +177,14 @@ static void desktop_dock(struct canvas_ui *ui, struct surface *s, const struct d
 			 int64_t count, int notices_open, int settings_open)
 {
 	const struct canvas_layout *layout = visible_layout(ui);
-	int y = layout->dock == CANVAS_TOP ? 13 : DESKTOP_DOCK_Y;
-	int running = 0;
-
-	if (layout->dock == CANVAS_DOCK_HIDDEN)
-		return;
-
-	for (size_t i = 0; i < CANVAS_X11_LIMIT; ++i)
-		running += ui->mode != CANVAS_MANAGE && x11_on_canvas(ui, &ui->x11[i]);
-	int files = (WIDTH - 48 - 54 * running) / 2;
-	int x = files + 54;
+	int y = DESKTOP_DOCK_Y;
+	int x = 192;
 
 	surface_desktop_dock_at(s, y, layout->theme == CANVAS_LIGHT);
-	dock_item(ui, s, 48, 'm', DESKTOP_ICON_APPS, "应用 · M", 0, 0);
-	dock_item(ui, s, 103, 'd', DESKTOP_ICON_SPACES, "画布总览 · D", 0, 0);
-	dock_item(ui, s, 158, 'e', DESKTOP_ICON_LAYOUT, "布置画布 · E", ui->mode == CANVAS_MANAGE, 0);
-	dock_item(ui, s, files, 'f', DESKTOP_ICON_FILES, "文件管理器 · F", ui->mode == CANVAS_FILES,
+	dock_item(ui, s, 18, 'm', DESKTOP_ICON_APPS, "应用 · M", 0, 0);
+	dock_item(ui, s, 74, 'f', DESKTOP_ICON_FILES, "文件 · F", ui->mode == CANVAS_FILES,
 		  *file_window_slot(ui) != NULL);
+	dock_item(ui, s, 130, 'd', DESKTOP_ICON_SPACES, "画布总览 · D", 0, 0);
 	if (ui->mode != CANVAS_MANAGE)
 		for (size_t i = 0; i < CANVAS_X11_LIMIT; ++i) {
 			const struct canvas_x11_window *window = &ui->x11[i];
@@ -202,18 +195,20 @@ static void desktop_dock(struct canvas_ui *ui, struct surface *s, const struct d
 				  ui->mode == CANVAS_X11 && i == ui->x11_active, 1);
 			x += 54;
 		}
+	/* Right-side system tray: IME indicator, network, sound, settings, notification bell, clock */
+	panel(s, DESKTOP_DOCK_IME_X, y + 9, 54, 34, 7, layout->theme == CANVAS_LIGHT ? 0xc5d9d9 : 0x263a45);
+	writing(s, DESKTOP_DOCK_IME_X + 10, y + 17, 36, 16, 1,
+		layout->theme == CANVAS_LIGHT ? 0x1e353c : 0xecf3f4, "中/英");
+	if (uses_dock(ui->mode))
+		hot(ui, DESKTOP_DOCK_IME_X, y + 4, 54, 44, 'i');
 	dock_item(ui, s, DESKTOP_DOCK_NET_X, 'z', DESKTOP_ICON_NETWORK,
 		  status->network_ready ? "本地网络已连接" : "暂无网络连接", status->network_ready - 1, 0);
 	dock_item(ui, s, DESKTOP_DOCK_SOUND_X, DOCK_SOUND, DESKTOP_ICON_SOUND,
 		  status->audio_ready ? "音频设备已检测到" : "暂无音频设备", status->audio_ready - 1, 0);
 	dock_item(ui, s, DESKTOP_DOCK_SETTINGS_X, 's', DESKTOP_ICON_SETTINGS, "设置 · F10", settings_open, 0);
-	if (layout->notice != CANVAS_NOTICE_HIDDEN) {
-		int bell = layout->notice == CANVAS_NOTICE_LEFT ? 213 : DESKTOP_DOCK_NOTICE_X;
-
-		dock_item(ui, s, bell, 'n', DESKTOP_ICON_BELL, "通知 · F9", notices_open, 0);
-		if (count > 0)
-			panel(s, bell + 32, y + 9, 8, 8, 4, 0xffc37d);
-	}
+	dock_item(ui, s, DESKTOP_DOCK_NOTICE_X, 'n', DESKTOP_ICON_BELL, "通知 · F9", notices_open, 0);
+	if (count > 0)
+		panel(s, DESKTOP_DOCK_NOTICE_X + 32, y + 9, 8, 8, 4, 0xffc37d);
 	surface_dock_clock_at(s, y, layout->theme == CANVAS_LIGHT);
 }
 
@@ -1941,7 +1936,17 @@ void canvas_ui_draw(struct canvas_ui *ui, struct surface *s, const struct deskto
 
 	if (!show_wallpaper)
 		wallpaper_clear(&ui->wallpaper);
-	if (!show_wallpaper || wallpaper_draw(&ui->wallpaper, choice, s))
+	int wp_failed = 1;
+	if (show_wallpaper) {
+		if (notices_open) {
+			int wp_w = (DESKTOP_WIDTH - DESKTOP_NOTICE_WIDTH) * s->width / DESKTOP_WIDTH;
+			int wp_h = DESKTOP_DOCK_Y * s->height / DESKTOP_HEIGHT;
+			wp_failed = wallpaper_draw_fit_rect(&ui->wallpaper, choice, s, 0, 0, wp_w, wp_h);
+		} else {
+			wp_failed = wallpaper_draw(&ui->wallpaper, choice, s);
+		}
+	}
+	if (wp_failed)
 		panel(s, 0, 0, WIDTH, HEIGHT, 0, show_wallpaper || ui->mode == CANVAS_APPS ? 0x173239 : NIGHT);
 	if (!show_dock && ui->mode != CANVAS_SWITCHER) {
 		surface_desktop_bar(s);
