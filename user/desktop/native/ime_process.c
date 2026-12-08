@@ -31,10 +31,24 @@ int ime_process_start(struct ime_process *p, const char *binary)
 	return rc;
 }
 
+static int64_t monotonic_ms(void)
+{
+	struct timespec now;
+
+	if (clock_gettime(CLOCK_MONOTONIC, &now))
+		return 0;
+	return (int64_t)now.tv_sec * 1000 + (int64_t)(now.tv_nsec / 1000000);
+}
+
 int ime_process_receive(const struct ime_process *p, struct aik_ime_reply *reply)
 {
-	ssize_t n = recv(p->fd, reply, sizeof(*reply), MSG_DONTWAIT | MSG_TRUNC);
+	ssize_t n;
 
+	if (!p || p->fd < 0 || !reply)
+		return -1;
+	do {
+		n = recv(p->fd, reply, sizeof(*reply), MSG_DONTWAIT | MSG_TRUNC);
+	} while (n < 0 && errno == EINTR);
 	if (n != sizeof(*reply) || reply->version != AIK_IME_VERSION ||
 	    reply->consumed > 1 || reply->composing > 1 || reply->more > 1 ||
 	    reply->count > AIK_IME_CANDIDATES ||
@@ -45,18 +59,59 @@ int ime_process_receive(const struct ime_process *p, struct aik_ime_reply *reply
 	for (size_t i = 0; i < reply->count; ++i)
 		if (!memchr(reply->candidate[i], 0, sizeof(reply->candidate[i])))
 			return -1;
+	if (!reply->count)
+		reply->selected = 0;
 	return 0;
 }
 
 int ime_process_key(const struct ime_process *p, unsigned key, struct aik_ime_reply *reply)
 {
 	const struct aik_ime_request request = { AIK_IME_VERSION, key };
-	struct pollfd ready = { .fd = p->fd, .events = POLLIN };
+	struct pollfd ready;
+	ssize_t sent;
+	int64_t deadline;
 
-	if (send(p->fd, &request, sizeof(request), MSG_DONTWAIT | MSG_NOSIGNAL) != sizeof(request) ||
-	    poll(&ready, 1, 120) != 1 || !(ready.revents & POLLIN))
+	if (!p || p->fd < 0 || !reply)
 		return -1;
+	do {
+		sent = send(p->fd, &request, sizeof(request), MSG_DONTWAIT | MSG_NOSIGNAL);
+	} while (sent < 0 && errno == EINTR);
+	if (sent != sizeof(request))
+		return -1;
+	ready = (struct pollfd){ .fd = p->fd, .events = POLLIN };
+	deadline = monotonic_ms() + 120;
+	for (;;) {
+		int64_t remaining = deadline - monotonic_ms();
+		int rc = poll(&ready, 1, remaining > 0 ? (int)remaining : 0);
+
+		if (rc < 0 && errno == EINTR)
+			continue;
+		if (rc != 1 || !(ready.revents & POLLIN))
+			return -1;
+		break;
+	}
 	return ime_process_receive(p, reply);
+}
+
+int ime_process_reset(const struct ime_process *p, struct aik_ime_reply *reply)
+{
+	struct aik_ime_reply ignored;
+	struct aik_ime_reply *out = reply ? reply : &ignored;
+
+	memset(out, 0, sizeof(*out));
+	if (!p || p->fd < 0)
+		return 0;
+	return ime_process_key(p, AIK_IME_RESET, out);
+}
+
+int ime_reply_is_composing(const struct aik_ime_reply *reply)
+{
+	return reply && reply->composing && (reply->preedit[0] || reply->count);
+}
+
+const char *ime_reply_preedit(const struct aik_ime_reply *reply)
+{
+	return reply && reply->composing && reply->preedit[0] ? reply->preedit : "";
 }
 
 void ime_process_close(struct ime_process *p)

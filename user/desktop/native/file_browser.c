@@ -2,28 +2,955 @@
 #define _XOPEN_SOURCE 700
 #include "file_browser.h"
 #include "canvas_layout.h"
+#include "occ_utf8.h"
 
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <pwd.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
-static int load_page(struct file_browser *b, size_t offset)
+enum {
+	FILE_COPY_BUF = 65536,
+	FILE_MAX_TREE_DEPTH = 128,
+	FILE_RENAME_LIMIT = 100000,
+	FILE_TRASHINFO_SUFFIX_LEN = 10, /* strlen(".trashinfo") */
+};
+
+static unsigned long temp_seq = 0;
+
+/* -------------------------------------------------------------------------
+ * String, UTF-8, path and error helpers
+ * ------------------------------------------------------------------------- */
+
+static unsigned char ascii_tolower(unsigned char c)
 {
-	size_t seen = 0, count = 0;
-	int dir = openat(b->levels[b->depth - 1], ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-	int more = 0, error = 0;
-	struct file_entry rows[FILE_PAGE];
+	return (c >= 'A' && c <= 'Z') ? (unsigned char)(c + ('a' - 'A')) : c;
+}
+
+static size_t utf8_clamp_len(const char *s, size_t max_bytes)
+{
+	size_t len = strlen(s);
+
+	if (len <= max_bytes)
+		return len;
+	len = max_bytes;
+	while (len > 0 && (((unsigned char)s[len] & 0xC0u) == 0x80u))
+		--len;
+	return len;
+}
+
+static int copy_str(char *dst, size_t cap, const char *src)
+{
+	size_t n;
+
+	if (!dst || !cap)
+		return -1;
+	if (!src) {
+		dst[0] = '\0';
+		return 0;
+	}
+	n = strlen(src);
+	if (n >= cap) {
+		size_t clamped = utf8_clamp_len(src, cap - 1);
+
+		memcpy(dst, src, clamped);
+		dst[clamped] = '\0';
+		return -1;
+	}
+	memcpy(dst, src, n + 1);
+	return 0;
+}
+
+static void append_str(char *dst, size_t cap, size_t *pos, const char *src)
+{
+	size_t avail, n;
+
+	if (!dst || !cap || !pos || !src || *pos >= cap - 1)
+		return;
+	avail = cap - 1 - *pos;
+	n = strlen(src);
+	if (n > avail)
+		n = utf8_clamp_len(src, avail);
+	memcpy(dst + *pos, src, n);
+	*pos += n;
+	dst[*pos] = '\0';
+}
+
+static char *strdup_local(const char *s)
+{
+	size_t n;
+	char *copy;
+
+	if (!s)
+		return NULL;
+	n = strlen(s) + 1;
+	copy = malloc(n);
+	if (!copy)
+		return NULL;
+	memcpy(copy, s, n);
+	return copy;
+}
+
+static int utf8_ci_contains(const char *haystack, const char *needle)
+{
+	size_t hlen, nlen;
+
+	if (!needle || !needle[0])
+		return 1;
+	if (!haystack)
+		return 0;
+	hlen = strlen(haystack);
+	nlen = strlen(needle);
+	if (nlen > hlen)
+		return 0;
+	for (size_t i = 0; i <= hlen - nlen; ++i) {
+		size_t j = 0;
+
+		while (j < nlen &&
+		       ascii_tolower((unsigned char)haystack[i + j]) ==
+		       ascii_tolower((unsigned char)needle[j]))
+			++j;
+		if (j == nlen)
+			return 1;
+	}
+	return 0;
+}
+
+static int utf8_ci_strcmp(const char *a, const char *b)
+{
+	const unsigned char *pa = (const unsigned char *)a;
+	const unsigned char *pb = (const unsigned char *)b;
+
+	while (*pa && *pb) {
+		unsigned char ca = ascii_tolower(*pa);
+		unsigned char cb = ascii_tolower(*pb);
+
+		if (ca != cb)
+			return (int)ca - (int)cb;
+		++pa;
+		++pb;
+	}
+	if (*pa || *pb)
+		return (int)*pa - (int)*pb;
+	return strcmp(a, b);
+}
+
+static int valid_entry_name(const char *name)
+{
+	if (!name || !name[0])
+		return 0;
+	if (!strcmp(name, ".") || !strcmp(name, ".."))
+		return 0;
+	if (strchr(name, '/') != NULL)
+		return 0;
+	return canvas_text_valid(name, NAME_MAX + 1);
+}
+
+static int join_path(char *out, size_t cap, const char *dir, const char *name)
+{
+	size_t dlen, nlen;
+	int need_slash;
+
+	if (!out || !cap || !dir || !name) {
+		errno = EINVAL;
+		return -1;
+	}
+	dlen = strlen(dir);
+	nlen = strlen(name);
+	while (dlen > 1 && dir[dlen - 1] == '/')
+		--dlen;
+	while (nlen > 0 && name[0] == '/') {
+		++name;
+		--nlen;
+	}
+	need_slash = (dlen > 0 && dir[dlen - 1] != '/' && nlen > 0) ? 1 : 0;
+	if (dlen + (size_t)need_slash + nlen >= cap) {
+		errno = ENAMETOOLONG;
+		return -1;
+	}
+	memcpy(out, dir, dlen);
+	if (need_slash)
+		out[dlen] = '/';
+	memcpy(out + dlen + (size_t)need_slash, name, nlen);
+	out[dlen + (size_t)need_slash + nlen] = '\0';
+	return 0;
+}
+
+static int split_parent_base(const char *path, char parent[PATH_MAX], char base[NAME_MAX + 1])
+{
+	size_t len, slash;
+	const char *bptr;
+	size_t blen;
+
+	if (!path || !path[0]) {
+		errno = EINVAL;
+		return -1;
+	}
+	len = strlen(path);
+	while (len > 1 && path[len - 1] == '/')
+		--len;
+	if (len == 1 && path[0] == '/') {
+		errno = EINVAL;
+		return -1;
+	}
+	slash = len;
+	while (slash > 0 && path[slash - 1] != '/')
+		--slash;
+	bptr = path + slash;
+	blen = len - slash;
+	if (!blen || blen > NAME_MAX ||
+	    (blen == 1 && bptr[0] == '.') ||
+	    (blen == 2 && bptr[0] == '.' && bptr[1] == '.')) {
+		errno = EINVAL;
+		return -1;
+	}
+	memcpy(base, bptr, blen);
+	base[blen] = '\0';
+	if (slash == 0) {
+		copy_str(parent, PATH_MAX, ".");
+	} else if (slash == 1) {
+		copy_str(parent, PATH_MAX, "/");
+	} else {
+		size_t plen = slash - 1;
+
+		while (plen > 1 && path[plen - 1] == '/')
+			--plen;
+		if (plen >= PATH_MAX) {
+			errno = ENAMETOOLONG;
+			return -1;
+		}
+		memcpy(parent, path, plen);
+		parent[plen] = '\0';
+	}
+	return 0;
+}
+
+static int path_is_same_or_descendant(const char *ancestor, const char *candidate)
+{
+	size_t alen;
+
+	if (!ancestor || !candidate || !ancestor[0] || !candidate[0])
+		return 0;
+	if (!strcmp(ancestor, "/"))
+		return candidate[0] == '/';
+	alen = strlen(ancestor);
+	if (strncmp(candidate, ancestor, alen) != 0)
+		return 0;
+	return candidate[alen] == '\0' || candidate[alen] == '/';
+}
+
+static void format_error_msg(char *out, size_t cap, const char *op, const char *path, int err)
+{
+	size_t pos = 0;
+	const char *desc = strerror(err);
+	char num[32];
+
+	if (!out || !cap)
+		return;
+	out[0] = '\0';
+	if (op && op[0]) {
+		append_str(out, cap, &pos, op);
+		append_str(out, cap, &pos, ": ");
+	}
+	if (path && path[0]) {
+		append_str(out, cap, &pos, path);
+		append_str(out, cap, &pos, " (");
+	} else {
+		append_str(out, cap, &pos, "(");
+	}
+	append_str(out, cap, &pos, desc ? desc : "unknown error");
+	snprintf(num, sizeof(num), ", errno=%d)", err);
+	append_str(out, cap, &pos, num);
+}
+
+static void clear_error(struct file_browser *b)
+{
+	if (!b)
+		return;
+	b->error = 0;
+	b->last_errno = 0;
+	b->last_error_path[0] = '\0';
+	b->last_error[0] = '\0';
+}
+
+static void set_error(struct file_browser *b, const char *op, const char *path, int err)
+{
+	if (!b)
+		return;
+	if (!err)
+		err = EIO;
+	b->error = 1;
+	b->last_errno = err;
+	copy_str(b->last_error_path, sizeof(b->last_error_path), path ? path : "");
+	format_error_msg(b->last_error, sizeof(b->last_error), op, path, err);
+}
+
+static void init_result(struct file_op_result *out)
+{
+	if (out)
+		memset(out, 0, sizeof(*out));
+}
+
+static void record_result_error(struct file_browser *b, struct file_op_result *out,
+				const char *op, const char *path, int err)
+{
+	if (!err)
+		err = EIO;
+	set_error(b, op, path, err);
+	if (out) {
+		out->ok = 0;
+		if (out->failed == 0) {
+			out->err_no = err;
+			copy_str(out->path, sizeof(out->path), path ? path : "");
+			format_error_msg(out->message, sizeof(out->message), op, path, err);
+		}
+		++out->failed;
+	}
+}
+
+static void finalize_single_success(struct file_browser *b, struct file_op_result *out,
+				    const char *path, int skipped)
+{
+	clear_error(b);
+	if (out) {
+		out->ok = 1;
+		out->err_no = 0;
+		if (skipped)
+			out->skipped = 1;
+		else
+			out->succeeded = 1;
+		copy_str(out->path, sizeof(out->path), path ? path : "");
+		out->message[0] = '\0';
+	}
+}
+
+/* -------------------------------------------------------------------------
+ * Home, XDG user dirs, sidebar places and Trash paths
+ * ------------------------------------------------------------------------- */
+
+static int is_zh_locale(void)
+{
+	const char *env = getenv("LC_ALL");
+
+	if (!env || !env[0])
+		env = getenv("LC_MESSAGES");
+	if (!env || !env[0])
+		env = getenv("LANG");
+	return env && strncmp(env, "zh", 2) == 0;
+}
+
+static int is_accessible_dir(const char *path, char canon[PATH_MAX])
+{
+	struct stat st;
+
+	if (!path || path[0] != '/')
+		return 0;
+	if (!realpath(path, canon))
+		return 0;
+	if (stat(canon, &st) != 0 || !S_ISDIR(st.st_mode))
+		return 0;
+	return access(canon, R_OK | X_OK) == 0;
+}
+
+static int dir_has_entries(const char *path)
+{
+	DIR *dir = opendir(path);
+	struct dirent *de;
+	int found = 0;
+
+	if (!dir)
+		return 0;
+	while ((de = readdir(dir)) != NULL) {
+		if (strcmp(de->d_name, ".") != 0 && strcmp(de->d_name, "..") != 0) {
+			found = 1;
+			break;
+		}
+	}
+	closedir(dir);
+	return found;
+}
+
+static int resolve_home_dir(const struct file_browser *b, char out[PATH_MAX])
+{
+	const char *env_home = getenv("HOME");
+	char canon[PATH_MAX];
+	struct stat st;
+
+	if (env_home && env_home[0] == '/' && realpath(env_home, canon) &&
+	    stat(canon, &st) == 0 && S_ISDIR(st.st_mode)) {
+		copy_str(out, PATH_MAX, canon);
+		return 0;
+	}
+	if (b && b->home_path[0] == '/' && realpath(b->home_path, canon) &&
+	    stat(canon, &st) == 0 && S_ISDIR(st.st_mode)) {
+		copy_str(out, PATH_MAX, canon);
+		return 0;
+	}
+	{
+		const struct passwd *pw = getpwuid(getuid());
+
+		if (!pw)
+			pw = getpwuid(geteuid());
+		if (pw && pw->pw_dir && pw->pw_dir[0] == '/' &&
+		    realpath(pw->pw_dir, canon) &&
+		    stat(canon, &st) == 0 && S_ISDIR(st.st_mode)) {
+			copy_str(out, PATH_MAX, canon);
+			return 0;
+		}
+	}
+	out[0] = '\0';
+	errno = ENOENT;
+	return -1;
+}
+
+static int read_xdg_user_dir(const char *home, const char *key, char out[PATH_MAX])
+{
+	const char *xdg_cfg = getenv("XDG_CONFIG_HOME");
+	char cfg_path[PATH_MAX];
+	char line[PATH_MAX + 128];
+	size_t klen;
+	FILE *fp;
+	int found = 0;
+
+	if (!home || !home[0] || !key)
+		return 0;
+	if (xdg_cfg && xdg_cfg[0] == '/') {
+		if (join_path(cfg_path, sizeof(cfg_path), xdg_cfg, "user-dirs.dirs") != 0)
+			return 0;
+	} else {
+		char dot_cfg[PATH_MAX];
+
+		if (join_path(dot_cfg, sizeof(dot_cfg), home, ".config") != 0 ||
+		    join_path(cfg_path, sizeof(cfg_path), dot_cfg, "user-dirs.dirs") != 0)
+			return 0;
+	}
+	fp = fopen(cfg_path, "r");
+	if (!fp)
+		return 0;
+	klen = strlen(key);
+	while (fgets(line, (int)sizeof(line), fp)) {
+		char *p = line;
+		char raw[PATH_MAX];
+		size_t r = 0;
+		char candidate[PATH_MAX];
+		char canon[PATH_MAX];
+
+		while (*p == ' ' || *p == '\t')
+			++p;
+		if (strncmp(p, key, klen) != 0 || p[klen] != '=' || p[klen + 1] != '"')
+			continue;
+		p += klen + 2;
+		while (*p && *p != '"' && *p != '\n' && *p != '\r') {
+			if (*p == '\\' && (p[1] == '"' || p[1] == '\\' || p[1] == '$'))
+				++p;
+			if (r + 1 < sizeof(raw))
+				raw[r++] = *p;
+			++p;
+		}
+		raw[r] = '\0';
+		if (*p != '"' || !r)
+			continue;
+		if (!strcmp(raw, "$HOME")) {
+			copy_str(candidate, sizeof(candidate), home);
+		} else if (strncmp(raw, "$HOME/", 6) == 0) {
+			if (join_path(candidate, sizeof(candidate), home, raw + 6) != 0)
+				continue;
+		} else if (raw[0] == '/') {
+			copy_str(candidate, sizeof(candidate), raw);
+		} else {
+			continue;
+		}
+		if (is_accessible_dir(candidate, canon)) {
+			copy_str(out, PATH_MAX, canon);
+			found = 1;
+			break;
+		}
+	}
+	fclose(fp);
+	return found;
+}
+
+static int resolve_localized_subdir(const char *home, const char *xdg_key,
+				    const char *en_name, const char *zh_name,
+				    char out[PATH_MAX])
+{
+	char p_en[PATH_MAX], p_zh[PATH_MAX], c_en[PATH_MAX], c_zh[PATH_MAX];
+	int ok_en = 0, ok_zh = 0;
+	int zh = is_zh_locale();
+
+	if (!home || !home[0]) {
+		out[0] = '\0';
+		return 0;
+	}
+	if (read_xdg_user_dir(home, xdg_key, out))
+		return 1;
+	if (join_path(p_en, sizeof(p_en), home, en_name) == 0)
+		ok_en = is_accessible_dir(p_en, c_en);
+	else
+		p_en[0] = '\0';
+	if (join_path(p_zh, sizeof(p_zh), home, zh_name) == 0)
+		ok_zh = is_accessible_dir(p_zh, c_zh);
+	else
+		p_zh[0] = '\0';
+	if (ok_en && ok_zh) {
+		copy_str(out, PATH_MAX, zh ? c_zh : c_en);
+		return 1;
+	}
+	if (ok_zh) {
+		copy_str(out, PATH_MAX, c_zh);
+		return 1;
+	}
+	if (ok_en) {
+		copy_str(out, PATH_MAX, c_en);
+		return 1;
+	}
+	copy_str(out, PATH_MAX, zh ? p_zh : p_en);
+	return 0;
+}
+
+static int resolve_trash_paths(const struct file_browser *b,
+			       char base[PATH_MAX], char files[PATH_MAX], char info[PATH_MAX])
+{
+	const char *xdg_data = getenv("XDG_DATA_HOME");
+	char data_dir[PATH_MAX];
+	char tmp_base[PATH_MAX];
+
+	if (xdg_data && xdg_data[0] == '/') {
+		if (copy_str(data_dir, sizeof(data_dir), xdg_data) != 0) {
+			errno = ENAMETOOLONG;
+			return -1;
+		}
+	} else {
+		char home[PATH_MAX];
+		char local_dir[PATH_MAX];
+
+		if (resolve_home_dir(b, home) != 0)
+			return -1;
+		if (join_path(local_dir, sizeof(local_dir), home, ".local") != 0 ||
+		    join_path(data_dir, sizeof(data_dir), local_dir, "share") != 0)
+			return -1;
+	}
+	if (join_path(tmp_base, sizeof(tmp_base), data_dir, "Trash") != 0)
+		return -1;
+	{
+		char canon[PATH_MAX];
+
+		if (realpath(tmp_base, canon))
+			copy_str(tmp_base, sizeof(tmp_base), canon);
+	}
+	if (base)
+		copy_str(base, PATH_MAX, tmp_base);
+	if (files && join_path(files, PATH_MAX, tmp_base, "files") != 0)
+		return -1;
+	if (info && join_path(info, PATH_MAX, tmp_base, "info") != 0)
+		return -1;
+	return 0;
+}
+
+static int mkdir_p(const char *path, mode_t mode, char fail_path[PATH_MAX], int *fail_errno)
+{
+	char buf[PATH_MAX];
+	size_t len;
+	struct stat st;
+
+	if (!path || path[0] != '/') {
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, path ? path : "");
+		if (fail_errno)
+			*fail_errno = EINVAL;
+		return -1;
+	}
+	if (copy_str(buf, sizeof(buf), path) != 0) {
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, path);
+		if (fail_errno)
+			*fail_errno = ENAMETOOLONG;
+		return -1;
+	}
+	len = strlen(buf);
+	while (len > 1 && buf[len - 1] == '/')
+		buf[--len] = '\0';
+	if (stat(buf, &st) == 0) {
+		if (S_ISDIR(st.st_mode))
+			return 0;
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, buf);
+		if (fail_errno)
+			*fail_errno = ENOTDIR;
+		return -1;
+	}
+	for (size_t i = 1; i <= len; ++i) {
+		if (buf[i] != '/' && buf[i] != '\0')
+			continue;
+		char saved = buf[i];
+
+		buf[i] = '\0';
+		if (mkdir(buf, mode) != 0) {
+			int err = errno;
+
+			if (err == EEXIST) {
+				if (stat(buf, &st) != 0 || !S_ISDIR(st.st_mode)) {
+					if (fail_path)
+						copy_str(fail_path, PATH_MAX, buf);
+					if (fail_errno)
+						*fail_errno = ENOTDIR;
+					return -1;
+				}
+			} else {
+				if (fail_path)
+					copy_str(fail_path, PATH_MAX, buf);
+				if (fail_errno)
+					*fail_errno = err;
+				return -1;
+			}
+		}
+		buf[i] = saved;
+	}
+	return 0;
+}
+
+static int ensure_trash_dirs(const struct file_browser *b,
+			     char base[PATH_MAX], char files[PATH_MAX], char info[PATH_MAX],
+			     char fail_path[PATH_MAX], int *fail_errno)
+{
+	char b_raw[PATH_MAX], f_raw[PATH_MAX], i_raw[PATH_MAX];
+	char parent[PATH_MAX], dummy[NAME_MAX + 1];
+
+	if (resolve_trash_paths(b, b_raw, f_raw, i_raw) != 0) {
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, "Trash");
+		if (fail_errno)
+			*fail_errno = errno ? errno : ENOENT;
+		return -1;
+	}
+	if (split_parent_base(b_raw, parent, dummy) == 0) {
+		if (mkdir_p(parent, 0755, fail_path, fail_errno) != 0)
+			return -1;
+	}
+	if (mkdir_p(b_raw, 0700, fail_path, fail_errno) != 0 ||
+	    mkdir_p(f_raw, 0700, fail_path, fail_errno) != 0 ||
+	    mkdir_p(i_raw, 0700, fail_path, fail_errno) != 0)
+		return -1;
+	if (base) {
+		char canon[PATH_MAX];
+
+		copy_str(base, PATH_MAX, realpath(b_raw, canon) ? canon : b_raw);
+	}
+	if (files) {
+		char canon[PATH_MAX];
+
+		copy_str(files, PATH_MAX, realpath(f_raw, canon) ? canon : f_raw);
+	}
+	if (info) {
+		char canon[PATH_MAX];
+
+		copy_str(info, PATH_MAX, realpath(i_raw, canon) ? canon : i_raw);
+	}
+	return 0;
+}
+
+int file_browser_trash_dir(const struct file_browser *b, char files_dir[PATH_MAX],
+			   char info_dir[PATH_MAX])
+{
+	return resolve_trash_paths(b, NULL, files_dir, info_dir);
+}
+
+int file_browser_place_info(const struct file_browser *b, enum file_place place,
+			    struct file_place_info *out)
+{
+	char home[PATH_MAX];
+	int place_id = (int)place;
+
+	if (!out || place_id < 0 || place_id >= FILE_PLACE_COUNT)
+		return -1;
+	memset(out, 0, sizeof(*out));
+	out->id = place;
+	home[0] = '\0';
+	(void)resolve_home_dir(b, home);
+
+	switch (place) {
+	case FILE_PLACE_HOME:
+		copy_str(out->label, sizeof(out->label), "主目录");
+		if (home[0]) {
+			copy_str(out->path, sizeof(out->path), home);
+			out->available = access(home, R_OK | X_OK) == 0;
+		}
+		return 0;
+
+	case FILE_PLACE_DOWNLOADS:
+		copy_str(out->label, sizeof(out->label), "下载");
+		out->available = resolve_localized_subdir(home, "XDG_DOWNLOAD_DIR",
+							  "Downloads", "下载", out->path);
+		return 0;
+
+	case FILE_PLACE_PICTURES:
+		copy_str(out->label, sizeof(out->label), "图片");
+		out->available = resolve_localized_subdir(home, "XDG_PICTURES_DIR",
+							  "Pictures", "图片", out->path);
+		return 0;
+
+	case FILE_PLACE_DEVICES: {
+		char c_media[PATH_MAX], c_mnt[PATH_MAX];
+		int ok_media = is_accessible_dir("/media", c_media);
+		int ok_mnt = is_accessible_dir("/mnt", c_mnt);
+
+		copy_str(out->label, sizeof(out->label), "设备");
+		if (ok_media && (dir_has_entries(c_media) || !ok_mnt || !dir_has_entries(c_mnt))) {
+			copy_str(out->path, sizeof(out->path), c_media);
+			out->available = 1;
+		} else if (ok_mnt) {
+			copy_str(out->path, sizeof(out->path), c_mnt);
+			out->available = 1;
+		} else {
+			copy_str(out->path, sizeof(out->path), "/media");
+			out->available = 0;
+		}
+		return 0;
+	}
+
+	case FILE_PLACE_TRASH: {
+		char files[PATH_MAX];
+		char canon_files[PATH_MAX];
+
+		copy_str(out->label, sizeof(out->label), "回收站");
+		if (resolve_trash_paths(b, NULL, files, NULL) == 0) {
+			copy_str(out->path, sizeof(out->path), files);
+			if (is_accessible_dir(files, canon_files)) {
+				copy_str(out->path, sizeof(out->path), canon_files);
+				out->available = 1;
+			} else if (home[0] && access(home, W_OK | X_OK) == 0) {
+				out->available = 1;
+			} else {
+				const char *xdg = getenv("XDG_DATA_HOME");
+
+				if (xdg && xdg[0] == '/')
+					out->available = 1;
+			}
+		}
+		return 0;
+	}
+
+	case FILE_PLACE_COUNT:
+		break;
+	}
+	return -1;
+}
+
+void file_browser_list_places(const struct file_browser *b,
+			      struct file_place_info out[FILE_PLACE_COUNT])
+{
+	if (!out)
+		return;
+	for (int i = 0; i < FILE_PLACE_COUNT; ++i)
+		(void)file_browser_place_info(b, (enum file_place)i, &out[i]);
+}
+
+static int is_at_trash_root(const struct file_browser *b)
+{
+	char trash_files[PATH_MAX], canon_trash[PATH_MAX];
+	const char *cmp_trash;
+
+	if (!b || !b->depth || !b->current_path[0])
+		return 0;
+	if (resolve_trash_paths(b, NULL, trash_files, NULL) != 0)
+		return 0;
+	cmp_trash = realpath(trash_files, canon_trash) ? canon_trash : trash_files;
+	return strcmp(b->current_path, cmp_trash) == 0;
+}
+
+static void update_location_flags(struct file_browser *b)
+{
+	char trash_files[PATH_MAX], canon_trash[PATH_MAX];
+
+	b->in_trash = 0;
+	b->active_place = -1;
+	if (!b->current_path[0])
+		return;
+	if (resolve_trash_paths(b, NULL, trash_files, NULL) == 0) {
+		const char *cmp_trash = realpath(trash_files, canon_trash) ? canon_trash : trash_files;
+
+		if (path_is_same_or_descendant(cmp_trash, b->current_path)) {
+			b->in_trash = 1;
+			b->active_place = FILE_PLACE_TRASH;
+			return;
+		}
+	}
+	for (int i = 0; i < FILE_PLACE_COUNT; ++i) {
+		struct file_place_info info;
+
+		if (i == FILE_PLACE_TRASH)
+			continue;
+		if (file_browser_place_info(b, (enum file_place)i, &info) == 0 &&
+		    info.path[0] && strcmp(b->current_path, info.path) == 0) {
+			b->active_place = i;
+			return;
+		}
+	}
+	if (path_is_same_or_descendant("/media", b->current_path) ||
+	    path_is_same_or_descendant("/mnt", b->current_path))
+		b->active_place = FILE_PLACE_DEVICES;
+}
+
+/* -------------------------------------------------------------------------
+ * Sorting, filtering, paging and directory reading
+ * ------------------------------------------------------------------------- */
+
+static int cmp_entry(const struct file_entry *a, const struct file_entry *b,
+		     enum file_sort_field field, int desc, int dirs_first)
+{
+	int da = S_ISDIR(a->info.st_mode) ? 1 : 0;
+	int db = S_ISDIR(b->info.st_mode) ? 1 : 0;
+	int cmp = 0;
+
+	if (dirs_first && da != db)
+		return da ? -1 : 1;
+	switch (field) {
+	case FILE_SORT_NAME:
+		cmp = utf8_ci_strcmp(a->name, b->name);
+		break;
+	case FILE_SORT_SIZE:
+		if (a->info.st_size < b->info.st_size)
+			cmp = -1;
+		else if (a->info.st_size > b->info.st_size)
+			cmp = 1;
+		break;
+	case FILE_SORT_MTIME:
+		if (a->info.st_mtim.tv_sec < b->info.st_mtim.tv_sec)
+			cmp = -1;
+		else if (a->info.st_mtim.tv_sec > b->info.st_mtim.tv_sec)
+			cmp = 1;
+		else if (a->info.st_mtim.tv_nsec < b->info.st_mtim.tv_nsec)
+			cmp = -1;
+		else if (a->info.st_mtim.tv_nsec > b->info.st_mtim.tv_nsec)
+			cmp = 1;
+		break;
+	}
+	if (desc && cmp != 0)
+		cmp = -cmp;
+	if (cmp == 0)
+		cmp = utf8_ci_strcmp(a->name, b->name);
+	return cmp;
+}
+
+#define DEFINE_CMP(fn, fld, dsc, df) \
+	static int fn(const void *a, const void *b) \
+	{ \
+		return cmp_entry((const struct file_entry *)a, \
+				 (const struct file_entry *)b, (fld), (dsc), (df)); \
+	}
+
+DEFINE_CMP(cmp_name_asc_df0, FILE_SORT_NAME, 0, 0)
+DEFINE_CMP(cmp_name_asc_df1, FILE_SORT_NAME, 0, 1)
+DEFINE_CMP(cmp_name_dsc_df0, FILE_SORT_NAME, 1, 0)
+DEFINE_CMP(cmp_name_dsc_df1, FILE_SORT_NAME, 1, 1)
+DEFINE_CMP(cmp_size_asc_df0, FILE_SORT_SIZE, 0, 0)
+DEFINE_CMP(cmp_size_asc_df1, FILE_SORT_SIZE, 0, 1)
+DEFINE_CMP(cmp_size_dsc_df0, FILE_SORT_SIZE, 1, 0)
+DEFINE_CMP(cmp_size_dsc_df1, FILE_SORT_SIZE, 1, 1)
+DEFINE_CMP(cmp_time_asc_df0, FILE_SORT_MTIME, 0, 0)
+DEFINE_CMP(cmp_time_asc_df1, FILE_SORT_MTIME, 0, 1)
+DEFINE_CMP(cmp_time_dsc_df0, FILE_SORT_MTIME, 1, 0)
+DEFINE_CMP(cmp_time_dsc_df1, FILE_SORT_MTIME, 1, 1)
+#undef DEFINE_CMP
+
+static int (*sort_comparator(enum file_sort_field field, int desc, int dirs_first))(const void *, const void *)
+{
+	static int (*const table[3][2][2])(const void *, const void *) = {
+		{ { cmp_name_asc_df0, cmp_name_asc_df1 }, { cmp_name_dsc_df0, cmp_name_dsc_df1 } },
+		{ { cmp_size_asc_df0, cmp_size_asc_df1 }, { cmp_size_dsc_df0, cmp_size_dsc_df1 } },
+		{ { cmp_time_asc_df0, cmp_time_asc_df1 }, { cmp_time_dsc_df0, cmp_time_dsc_df1 } },
+	};
+	int f = (int)field;
+	int d = desc ? 1 : 0;
+	int df = dirs_first ? 1 : 0;
+
+	if (f < FILE_SORT_NAME || f > FILE_SORT_MTIME)
+		f = FILE_SORT_NAME;
+	return table[f][d][df];
+}
+
+static void sync_page(struct file_browser *b, size_t offset)
+{
+	size_t count = 0;
+
+	if (offset < b->total_count) {
+		count = b->total_count - offset;
+		if (count > FILE_PAGE)
+			count = FILE_PAGE;
+		memcpy(b->rows, b->entries + offset, count * sizeof(b->rows[0]));
+	}
+	b->offset = offset;
+	b->count = count;
+	b->more = (offset + count < b->total_count) ? 1 : 0;
+	b->selected = 0;
+	b->details = 0;
+}
+
+static void sync_rows_only(struct file_browser *b)
+{
+	if (b->count && b->offset + b->count <= b->total_count)
+		memcpy(b->rows, b->entries + b->offset, b->count * sizeof(b->rows[0]));
+}
+
+static void select_name_on_page(struct file_browser *b, const char *name)
+{
+	if (!name || !name[0])
+		return;
+	for (size_t i = 0; i < b->count; ++i) {
+		if (!strcmp(b->rows[i].name, name)) {
+			b->selected = i;
+			break;
+		}
+	}
+}
+
+static int ensure_entries_cap(struct file_entry **buf, size_t *cap, size_t need)
+{
+	size_t next;
+	struct file_entry *grown;
+
+	if (need <= *cap)
+		return 0;
+	next = *cap ? *cap : 32;
+	while (next < need) {
+		if (next > ((size_t)-1) / 2 / sizeof(**buf)) {
+			errno = ENOMEM;
+			return -1;
+		}
+		next *= 2;
+	}
+	grown = realloc(*buf, next * sizeof(**buf));
+	if (!grown) {
+		errno = ENOMEM;
+		return -1;
+	}
+	*buf = grown;
+	*cap = next;
+	return 0;
+}
+
+static int read_dir_fd(int dirfd, int show_hidden, int in_trash,
+		       struct file_entry **out_items, size_t *out_count, size_t *out_cap)
+{
+	int dir = openat(dirfd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
 	DIR *list;
+	int err = 0;
+	struct file_entry *items = NULL;
+	size_t count = 0, cap = 0;
 
 	if (dir < 0)
 		return -1;
 	list = fdopendir(dir);
 	if (!list) {
+		err = errno;
 		close(dir);
+		errno = err;
 		return -1;
 	}
 	for (;;) {
@@ -33,157 +960,679 @@ static int load_page(struct file_browser *b, size_t offset)
 		errno = 0;
 		entry = readdir(list);
 		if (!entry) {
-			error = errno;
+			err = errno;
 			break;
 		}
-		if (entry->d_name[0] == '.' || !canvas_text_valid(entry->d_name, sizeof(rows[0].name)) ||
-		    fstatat(dir, entry->d_name, &st, AT_SYMLINK_NOFOLLOW) ||
-		    (!S_ISDIR(st.st_mode) && !S_ISREG(st.st_mode)))
+		if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, ".."))
 			continue;
-		if (seen++ < offset)
+		if (entry->d_name[0] == '.' && !show_hidden && !in_trash)
 			continue;
-		if (count == FILE_PAGE) {
-			more = 1;
+		if (!canvas_text_valid(entry->d_name, sizeof(items[0].name)))
+			continue;
+		if (fstatat(dir, entry->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0)
+			continue;
+		if (!S_ISDIR(st.st_mode) && !S_ISREG(st.st_mode) && !(in_trash && S_ISLNK(st.st_mode)))
+			continue;
+		if (ensure_entries_cap(&items, &cap, count + 1) != 0) {
+			err = ENOMEM;
 			break;
 		}
-		strcpy(rows[count].name, entry->d_name);
-		rows[count++].info = st;
+		memset(&items[count], 0, sizeof(items[count]));
+		copy_str(items[count].name, sizeof(items[count].name), entry->d_name);
+		items[count].info = st;
+		++count;
 	}
-	if (closedir(list) || error)
+	if (closedir(list) != 0 && !err)
+		err = errno;
+	if (err) {
+		free(items);
+		errno = err;
 		return -1;
-	memcpy(b->rows, rows, count * sizeof(rows[0]));
-	b->count = count;
-	b->offset = offset;
-	b->selected = 0;
-	b->details = 0;
-	b->more = more;
+	}
+	*out_items = items;
+	*out_count = count;
+	*out_cap = cap;
 	return 0;
+}
+
+static int rebuild_view(struct file_browser *b, const char *focus_name,
+			size_t keep_offset, int use_keep_offset)
+{
+	size_t matched = 0;
+	size_t sel_count = 0;
+
+	if (b->all_count > 0 && ensure_entries_cap(&b->entries, &b->entries_cap, b->all_count) != 0)
+		return -1;
+	for (size_t i = 0; i < b->all_count; ++i) {
+		if (!utf8_ci_contains(b->all_entries[i].name, b->search))
+			continue;
+		b->entries[matched] = b->all_entries[i];
+		if (b->entries[matched].selected)
+			++sel_count;
+		++matched;
+	}
+	b->total_count = matched;
+	b->selected_count = sel_count;
+	if (b->total_count > 1)
+		qsort(b->entries, b->total_count, sizeof(b->entries[0]),
+		      sort_comparator(b->sort_field, b->sort_desc, b->dirs_first));
+	if (b->has_anchor && b->select_anchor >= b->total_count)
+		b->has_anchor = 0;
+	if (use_keep_offset) {
+		sync_page(b, keep_offset);
+		if (focus_name && focus_name[0])
+			select_name_on_page(b, focus_name);
+	} else if (focus_name && focus_name[0]) {
+		size_t found = b->total_count;
+
+		for (size_t i = 0; i < b->total_count; ++i) {
+			if (!strcmp(b->entries[i].name, focus_name)) {
+				found = i;
+				break;
+			}
+		}
+		if (found < b->total_count) {
+			size_t page_off = found - (found % FILE_PAGE);
+
+			sync_page(b, page_off);
+			b->selected = found - page_off;
+		} else {
+			sync_page(b, 0);
+		}
+	} else {
+		sync_page(b, 0);
+	}
+	return 0;
+}
+
+static void sync_selection_to_all(struct file_browser *b)
+{
+	for (size_t i = 0; i < b->all_count; ++i)
+		b->all_entries[i].selected = 0;
+	for (size_t i = 0; i < b->total_count; ++i) {
+		if (!b->entries[i].selected)
+			continue;
+		for (size_t j = 0; j < b->all_count; ++j) {
+			if (!strcmp(b->all_entries[j].name, b->entries[i].name)) {
+				b->all_entries[j].selected = 1;
+				break;
+			}
+		}
+	}
+}
+
+static int reload_dir_ex(struct file_browser *b, const char *focus_name,
+			 size_t target_offset, int use_target_offset, int preserve_selection)
+{
+	struct file_entry *fresh = NULL;
+	size_t fresh_count = 0, fresh_cap = 0;
+	char **saved_sel = NULL;
+	size_t saved_sel_count = 0;
+
+	if (!b || !b->depth) {
+		errno = EINVAL;
+		return -1;
+	}
+	if (preserve_selection && b->selected_count > 0) {
+		saved_sel = calloc(b->selected_count, sizeof(*saved_sel));
+		if (saved_sel) {
+			for (size_t i = 0; i < b->total_count && saved_sel_count < b->selected_count; ++i) {
+				if (b->entries[i].selected) {
+					saved_sel[saved_sel_count] = strdup_local(b->entries[i].name);
+					if (saved_sel[saved_sel_count])
+						++saved_sel_count;
+				}
+			}
+		}
+	}
+	if (read_dir_fd(b->levels[b->depth - 1], b->show_hidden, b->in_trash,
+			&fresh, &fresh_count, &fresh_cap) != 0) {
+		int err = errno;
+
+		for (size_t i = 0; i < saved_sel_count; ++i)
+			free(saved_sel[i]);
+		free(saved_sel);
+		errno = err;
+		return -1;
+	}
+	if (saved_sel_count > 0) {
+		for (size_t i = 0; i < fresh_count; ++i) {
+			for (size_t j = 0; j < saved_sel_count; ++j) {
+				if (!strcmp(fresh[i].name, saved_sel[j])) {
+					fresh[i].selected = 1;
+					break;
+				}
+			}
+		}
+	}
+	for (size_t i = 0; i < saved_sel_count; ++i)
+		free(saved_sel[i]);
+	free(saved_sel);
+
+	free(b->all_entries);
+	b->all_entries = fresh;
+	b->all_count = fresh_count;
+	b->all_cap = fresh_cap;
+	if (!preserve_selection)
+		b->has_anchor = 0;
+	return rebuild_view(b, focus_name, target_offset, use_target_offset);
+}
+
+/* -------------------------------------------------------------------------
+ * History and clipboard helpers
+ * ------------------------------------------------------------------------- */
+
+static void free_string_list(char ***list, size_t *count, size_t *cap)
+{
+	if (*list) {
+		for (size_t i = 0; i < *count; ++i)
+			free((*list)[i]);
+		free(*list);
+	}
+	*list = NULL;
+	*count = 0;
+	*cap = 0;
+}
+
+static void history_push(struct file_browser *b, const char *path)
+{
+	char *dup;
+
+	if (!b || !path || !path[0])
+		return;
+	if (b->history_count > 0 && strcmp(b->history[b->history_pos], path) == 0)
+		return;
+	if (b->history_count > 0 && b->history_pos + 1 < b->history_count) {
+		for (size_t i = b->history_pos + 1; i < b->history_count; ++i)
+			free(b->history[i]);
+		b->history_count = b->history_pos + 1;
+	}
+	dup = strdup_local(path);
+	if (!dup)
+		return;
+	if (b->history_count >= FILE_HISTORY_MAX) {
+		free(b->history[0]);
+		memmove(b->history, b->history + 1, (b->history_count - 1) * sizeof(*b->history));
+		--b->history_count;
+		if (b->history_pos > 0)
+			--b->history_pos;
+	}
+	if (b->history_count >= b->history_cap) {
+		size_t next = b->history_cap ? b->history_cap * 2 : 16;
+		char **grown;
+
+		if (next > FILE_HISTORY_MAX)
+			next = FILE_HISTORY_MAX;
+		grown = realloc(b->history, next * sizeof(*b->history));
+		if (!grown) {
+			free(dup);
+			return;
+		}
+		b->history = grown;
+		b->history_cap = next;
+	}
+	b->history[b->history_count] = dup;
+	b->history_pos = b->history_count;
+	++b->history_count;
+}
+
+/* -------------------------------------------------------------------------
+ * Lifecycle, navigation and legacy API
+ * ------------------------------------------------------------------------- */
+
+static void init_defaults_if_fresh(struct file_browser *b)
+{
+	if (b->depth == 0 && !b->current_path[0]) {
+		b->sort_field = FILE_SORT_NAME;
+		b->sort_desc = 0;
+		b->dirs_first = 1;
+		b->show_hidden = 0;
+		b->active_place = -1;
+		(void)resolve_home_dir(b, b->home_path);
+	}
 }
 
 void file_browser_close(struct file_browser *b)
 {
+	if (!b)
+		return;
 	while (b->depth)
 		close(b->levels[--b->depth]);
+	free(b->all_entries);
+	b->all_entries = NULL;
+	b->all_count = b->all_cap = 0;
+	free(b->entries);
+	b->entries = NULL;
+	b->total_count = b->entries_cap = 0;
+	free_string_list(&b->history, &b->history_count, &b->history_cap);
+	b->history_pos = 0;
+	free_string_list(&b->clipboard, &b->clipboard_count, &b->clipboard_cap);
+	b->clipboard_op = FILE_CLIPBOARD_NONE;
+	b->offset = b->count = b->selected = 0;
+	b->more = b->details = 0;
+	b->selected_count = 0;
+	b->select_anchor = 0;
+	b->has_anchor = 0;
+	b->in_trash = 0;
+	b->active_place = -1;
+	b->current_path[0] = '\0';
+	b->root_path[0] = '\0';
+	b->search[0] = '\0';
+}
+
+static int build_stack_from_anchor(const char *anchor, const char *target,
+				   int new_levels[FILE_DEPTH],
+				   char new_folder[FILE_DEPTH][NAME_MAX + 1],
+				   size_t *out_depth)
+{
+	size_t depth = 0;
+	int fd = open(anchor, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+
+	if (fd < 0)
+		return -1;
+	new_levels[0] = fd;
+	new_folder[0][0] = '\0';
+	depth = 1;
+
+	if (strcmp(anchor, target) != 0) {
+		const char *rel = target + strlen(anchor);
+
+		while (*rel == '/')
+			++rel;
+		while (*rel) {
+			const char *slash = strchr(rel, '/');
+			size_t clen = slash ? (size_t)(slash - rel) : strlen(rel);
+			char comp[NAME_MAX + 1];
+			int next_fd;
+
+			if (depth >= FILE_DEPTH || !clen || clen > NAME_MAX) {
+				errno = ELOOP;
+				goto fail;
+			}
+			memcpy(comp, rel, clen);
+			comp[clen] = '\0';
+			next_fd = openat(new_levels[depth - 1], comp,
+					 O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+			if (next_fd < 0)
+				goto fail;
+			copy_str(new_folder[depth], sizeof(new_folder[depth]), comp);
+			new_levels[depth++] = next_fd;
+			if (!slash)
+				break;
+			rel = slash + 1;
+			while (*rel == '/')
+				++rel;
+		}
+	}
+	*out_depth = depth;
+	return 0;
+
+fail:
+	{
+		int saved = errno;
+
+		while (depth)
+			close(new_levels[--depth]);
+		errno = saved;
+		return -1;
+	}
+}
+
+static int open_canonical_dir(struct file_browser *b, const char *canonical,
+			      int force_anchor, const char *focus_name, int record_history)
+{
+	int new_levels[FILE_DEPTH];
+	char new_folder[FILE_DEPTH][NAME_MAX + 1];
+	size_t new_depth = 0;
+	char new_root[PATH_MAX] = "";
+	char trash_files[PATH_MAX], canon_trash[PATH_MAX];
+	int new_in_trash = 0;
+	struct file_entry *fresh = NULL;
+	size_t fresh_count = 0, fresh_cap = 0;
+	int built = 0;
+
+	new_levels[0] = -1;
+	memset(new_folder, 0, sizeof(new_folder));
+	if (resolve_trash_paths(b, NULL, trash_files, NULL) == 0) {
+		const char *cmp_trash = realpath(trash_files, canon_trash) ? canon_trash : trash_files;
+
+		if (path_is_same_or_descendant(cmp_trash, canonical)) {
+			new_in_trash = 1;
+			if (build_stack_from_anchor(cmp_trash, canonical,
+						    new_levels, new_folder, &new_depth) == 0) {
+				copy_str(new_root, sizeof(new_root), cmp_trash);
+				built = 1;
+			}
+		}
+	}
+	if (!built && !force_anchor && b->root_path[0] &&
+	    path_is_same_or_descendant(b->root_path, canonical)) {
+		if (build_stack_from_anchor(b->root_path, canonical,
+					    new_levels, new_folder, &new_depth) == 0) {
+			copy_str(new_root, sizeof(new_root), b->root_path);
+			built = 1;
+		}
+	}
+	if (!built && !force_anchor && b->home_path[0] &&
+	    path_is_same_or_descendant(b->home_path, canonical)) {
+		if (build_stack_from_anchor(b->home_path, canonical,
+					    new_levels, new_folder, &new_depth) == 0) {
+			copy_str(new_root, sizeof(new_root), b->home_path);
+			built = 1;
+		}
+	}
+	if (!built) {
+		int fd = open(canonical, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+
+		if (fd < 0) {
+			set_error(b, "打开目录失败", canonical, errno);
+			return -1;
+		}
+		new_levels[0] = fd;
+		new_folder[0][0] = '\0';
+		new_depth = 1;
+		copy_str(new_root, sizeof(new_root), canonical);
+	}
+
+	if (read_dir_fd(new_levels[new_depth - 1], b->show_hidden, new_in_trash,
+			&fresh, &fresh_count, &fresh_cap) != 0) {
+		int err = errno;
+
+		while (new_depth)
+			close(new_levels[--new_depth]);
+		set_error(b, "读取目录失败", canonical, err);
+		return -1;
+	}
+
+	while (b->depth)
+		close(b->levels[--b->depth]);
+	memcpy(b->levels, new_levels, new_depth * sizeof(new_levels[0]));
+	memset(b->offsets, 0, sizeof(b->offsets));
+	memcpy(b->folder, new_folder, new_depth * sizeof(new_folder[0]));
+	b->depth = new_depth;
+	copy_str(b->root_path, sizeof(b->root_path), new_root);
+	copy_str(b->current_path, sizeof(b->current_path), canonical);
+	b->search[0] = '\0';
+	b->has_anchor = 0;
+	b->selected_count = 0;
+
+	free(b->all_entries);
+	b->all_entries = fresh;
+	b->all_count = fresh_count;
+	b->all_cap = fresh_cap;
+
+	update_location_flags(b);
+	if (rebuild_view(b, focus_name, 0, 0) != 0) {
+		set_error(b, "构建目录视图失败", canonical, errno);
+		return -1;
+	}
+	clear_error(b);
+	if (record_history)
+		history_push(b, b->current_path);
+	return 0;
 }
 
 int file_browser_open(struct file_browser *b, const char *root)
 {
+	char canonical[PATH_MAX];
+	char home[PATH_MAX];
+
+	if (!b)
+		return -1;
 	file_browser_close(b);
 	memset(b, 0, sizeof(*b));
+	b->sort_field = FILE_SORT_NAME;
+	b->sort_desc = 0;
+	b->dirs_first = 1;
+	b->show_hidden = 0;
+	b->active_place = -1;
+
+	home[0] = '\0';
+	(void)resolve_home_dir(b, home);
+	copy_str(b->home_path, sizeof(b->home_path), home);
+
 	if (!root) {
-		const struct passwd *account = getpwuid(geteuid());
-
-		root = account ? account->pw_dir : NULL;
+		if (!home[0]) {
+			set_error(b, "打开主目录失败", "", ENOENT);
+			return -1;
+		}
+		root = home;
 	}
-	char canonical[PATH_MAX];
+	if (root[0] != '/') {
+		set_error(b, "打开目录失败", root, EINVAL);
+		return -1;
+	}
+	errno = 0;
+	if (!realpath(root, canonical)) {
+		set_error(b, "打开目录失败", root, errno ? errno : ENOENT);
+		return -1;
+	}
+	if (strcmp(root, canonical) != 0) {
+		set_error(b, "目录路径包含符号链接或非规范路径", root, EINVAL);
+		return -1;
+	}
+	if (open_canonical_dir(b, canonical, 1, NULL, 1) != 0) {
+		int err = b->last_errno;
+		char err_path[PATH_MAX];
+		char err_msg[FILE_ERROR_MAX];
 
-	if (!root || root[0] != '/' || !realpath(root, canonical) || strcmp(root, canonical))
-		return -1;
-	b->levels[0] = open(root, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-	if (b->levels[0] < 0)
-		return -1;
-	b->depth = 1;
-	if (load_page(b, 0)) {
+		copy_str(err_path, sizeof(err_path), b->last_error_path);
+		copy_str(err_msg, sizeof(err_msg), b->last_error);
 		file_browser_close(b);
+		b->error = 1;
+		b->last_errno = err;
+		copy_str(b->last_error_path, sizeof(b->last_error_path), err_path);
+		copy_str(b->last_error, sizeof(b->last_error), err_msg);
 		return -1;
 	}
+	return 0;
+}
+
+static int open_entry_internal(struct file_browser *b, struct file_entry *row)
+{
+	struct stat actual;
+	int parent;
+	char next_path[PATH_MAX];
+
+	if (!b || !b->depth || !row)
+		return -1;
+	parent = b->levels[b->depth - 1];
+	if (join_path(next_path, sizeof(next_path), b->current_path, row->name) != 0) {
+		set_error(b, "打开条目失败", row->name, errno);
+		return -1;
+	}
+	if (fstatat(parent, row->name, &actual, AT_SYMLINK_NOFOLLOW) != 0) {
+		set_error(b, "读取条目状态失败", next_path, errno);
+		return -1;
+	}
+	if (actual.st_ino != row->info.st_ino || actual.st_dev != row->info.st_dev ||
+	    S_ISDIR(actual.st_mode) != S_ISDIR(row->info.st_mode) ||
+	    S_ISREG(actual.st_mode) != S_ISREG(row->info.st_mode)) {
+		set_error(b, "条目已变化", next_path, ESTALE);
+		return -1;
+	}
+	if (S_ISREG(actual.st_mode)) {
+		row->info = actual;
+		if (b->offset + b->selected < b->total_count &&
+		    !strcmp(b->entries[b->offset + b->selected].name, row->name))
+			b->entries[b->offset + b->selected].info = actual;
+		b->details = 1;
+		clear_error(b);
+		return 0;
+	}
+	if (!S_ISDIR(actual.st_mode)) {
+		set_error(b, "不支持打开符号链接或特殊文件", next_path, ENOTDIR);
+		return -1;
+	}
+	if (b->depth == FILE_DEPTH) {
+		set_error(b, "目录层级超出上限", next_path, ELOOP);
+		return -1;
+	}
+	int fd = openat(parent, row->name, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+
+	if (fd < 0) {
+		set_error(b, "进入目录失败", next_path, errno);
+		return -1;
+	}
+	if (fstat(fd, &actual) != 0) {
+		int err = errno ? errno : EIO;
+
+		close(fd);
+		set_error(b, "读取目录状态失败", next_path, err);
+		return -1;
+	}
+	if (actual.st_ino != row->info.st_ino || actual.st_dev != row->info.st_dev) {
+		close(fd);
+		set_error(b, "目录已变化", next_path, ESTALE);
+		return -1;
+	}
+
+	char old_path[PATH_MAX];
+	char old_search[FILE_SEARCH_MAX];
+	char entry_name[NAME_MAX + 1];
+
+	copy_str(old_path, sizeof(old_path), b->current_path);
+	copy_str(old_search, sizeof(old_search), b->search);
+	copy_str(entry_name, sizeof(entry_name), row->name);
+
+	copy_str(b->folder[b->depth], sizeof(b->folder[b->depth]), entry_name);
+	b->offsets[b->depth - 1] = b->offset;
+	b->levels[b->depth++] = fd;
+	copy_str(b->current_path, sizeof(b->current_path), next_path);
+	b->search[0] = '\0';
+	update_location_flags(b);
+	if (reload_dir_ex(b, NULL, 0, 1, 0) != 0) {
+		int err = errno;
+
+		close(b->levels[--b->depth]);
+		copy_str(b->current_path, sizeof(b->current_path), old_path);
+		copy_str(b->search, sizeof(b->search), old_search);
+		update_location_flags(b);
+		set_error(b, "读取目录失败", next_path, err);
+		return -1;
+	}
+	clear_error(b);
+	history_push(b, b->current_path);
 	return 0;
 }
 
 static int open_selected(struct file_browser *b)
 {
-	struct file_entry *row = &b->rows[b->selected];
-	struct stat actual;
-	int parent = b->levels[b->depth - 1];
-
-	if (fstatat(parent, row->name, &actual, AT_SYMLINK_NOFOLLOW) ||
-	    actual.st_ino != row->info.st_ino || actual.st_dev != row->info.st_dev ||
-	    S_ISDIR(actual.st_mode) != S_ISDIR(row->info.st_mode) ||
-	    S_ISREG(actual.st_mode) != S_ISREG(row->info.st_mode))
+	if (!b || b->selected >= b->count)
 		return -1;
-	if (S_ISREG(actual.st_mode)) {
-		row->info = actual;
-		b->details = 1;
-		return 0;
-	}
-	if (b->depth == FILE_DEPTH)
-		return -1;
-	int fd = openat(parent, row->name, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
-
-	if (fd < 0)
-		return -1;
-	if (fstat(fd, &actual) || actual.st_ino != row->info.st_ino || actual.st_dev != row->info.st_dev) {
-		close(fd);
-		return -1;
-	}
-	strcpy(b->folder[b->depth], row->name);
-	b->offsets[b->depth - 1] = b->offset;
-	b->levels[b->depth++] = fd;
-	if (load_page(b, 0)) {
-		close(b->levels[--b->depth]);
-		return -1;
-	}
-	return 0;
+	return open_entry_internal(b, &b->rows[b->selected]);
 }
 
-static void select_name(struct file_browser *b, const char *name)
+int file_browser_open_entry(struct file_browser *b, size_t index)
 {
-	for (size_t i = 0; i < b->count; ++i)
-		if (!strcmp(b->rows[i].name, name)) {
-			b->selected = i;
+	size_t page_off;
+
+	if (!b || !b->depth || index >= b->total_count) {
+		set_error(b, "打开条目失败", "", EINVAL);
+		return -1;
+	}
+	page_off = index - (index % FILE_PAGE);
+	sync_page(b, page_off);
+	b->selected = index - page_off;
+	return open_selected(b);
+}
+
+static void rebuild_current_path_from_levels(struct file_browser *b, size_t depth, char out[PATH_MAX])
+{
+	copy_str(out, PATH_MAX, b->root_path);
+	for (size_t i = 1; i < depth; ++i) {
+		char next[PATH_MAX];
+
+		if (join_path(next, sizeof(next), out, b->folder[i]) != 0)
 			break;
-		}
+		copy_str(out, PATH_MAX, next);
+	}
 }
 
 void file_browser_level(struct file_browser *b, size_t level)
 {
-	size_t previous = b->depth;
+	size_t previous;
+	char old_path[PATH_MAX], new_path[PATH_MAX];
+	char old_search[FILE_SEARCH_MAX];
+	char child_name[NAME_MAX + 1];
 
+	if (!b)
+		return;
+	previous = b->depth;
 	if (!previous || level >= previous - 1)
 		return;
+	copy_str(old_path, sizeof(old_path), b->current_path);
+	copy_str(old_search, sizeof(old_search), b->search);
+	copy_str(child_name, sizeof(child_name), b->folder[level + 1]);
+	rebuild_current_path_from_levels(b, level + 1, new_path);
+
 	b->depth = level + 1;
-	b->error = load_page(b, b->offsets[level]) != 0;
-	if (b->error) {
+	copy_str(b->current_path, sizeof(b->current_path), new_path);
+	b->search[0] = '\0';
+	update_location_flags(b);
+	if (reload_dir_ex(b, child_name, b->offsets[level], 1, 0) != 0) {
+		int err = errno;
+
 		b->depth = previous;
+		copy_str(b->current_path, sizeof(b->current_path), old_path);
+		copy_str(b->search, sizeof(b->search), old_search);
+		update_location_flags(b);
+		set_error(b, "返回上级目录失败", new_path, err);
 		return;
 	}
-	select_name(b, b->folder[level + 1]);
+	clear_error(b);
 	while (previous > b->depth)
 		close(b->levels[--previous]);
+	history_push(b, b->current_path);
+}
+
+int file_browser_refresh(struct file_browser *b)
+{
+	char selected[NAME_MAX + 1] = "";
+
+	if (!b || !b->depth)
+		return -1;
+	if (b->selected < b->count)
+		copy_str(selected, sizeof(selected), b->rows[b->selected].name);
+	if (reload_dir_ex(b, selected, b->offset, 1, 1) != 0) {
+		set_error(b, "刷新目录失败", b->current_path, errno);
+		return -1;
+	}
+	if (!b->count && b->offset) {
+		sync_page(b, 0);
+		select_name_on_page(b, selected);
+	}
+	clear_error(b);
+	return 0;
 }
 
 void file_browser_key(struct file_browser *b, int key)
 {
-	if (!b->depth)
+	if (!b || !b->depth)
 		return;
-	b->error = 0;
+	clear_error(b);
 	if ((key == 'u' || key == 8 || key == 127) && b->depth > 1) {
 		file_browser_level(b, b->depth - 2);
 	} else if ((key == 'p' && b->offset) || (key == ']' && b->more)) {
-		size_t offset = key == 'p' ? b->offset - FILE_PAGE : b->offset + FILE_PAGE;
+		size_t offset = key == 'p'
+			? (b->offset >= FILE_PAGE ? b->offset - FILE_PAGE : 0)
+			: b->offset + FILE_PAGE;
 
-		b->error = load_page(b, offset) != 0;
+		sync_page(b, offset);
 	} else if (key == 'r') {
-		char selected[NAME_MAX + 1] = "";
-
-		if (b->selected < b->count)
-			strcpy(selected, b->rows[b->selected].name);
-		b->error = load_page(b, b->offset) != 0;
-		if (!b->error) {
-			if (!b->count && b->offset)
-				b->error = load_page(b, 0) != 0;
-			select_name(b, selected);
-		}
+		(void)file_browser_refresh(b);
 	} else if (key == 'j' || key == 'k') {
-		if (key == 'j' && b->selected + 1 < b->count)
+		if (key == 'j' && b->selected + 1 < b->count) {
 			++b->selected;
-		else if (key == 'k' && b->selected)
+		} else if (key == 'k' && b->selected) {
 			--b->selected;
-		else if (key == 'j' && b->more)
-			b->error = load_page(b, b->offset + FILE_PAGE) != 0;
-		else if (key == 'k' && b->offset) {
-			b->error = load_page(b, b->offset - FILE_PAGE) != 0;
-			if (!b->error && b->count)
+		} else if (key == 'j' && b->more) {
+			sync_page(b, b->offset + FILE_PAGE);
+		} else if (key == 'k' && b->offset) {
+			size_t prev_off = b->offset >= FILE_PAGE ? b->offset - FILE_PAGE : 0;
+
+			sync_page(b, prev_off);
+			if (b->count)
 				b->selected = b->count - 1;
 		}
 		b->details = 0;
@@ -194,7 +1643,2411 @@ void file_browser_key(struct file_browser *b, int key)
 		if (index < b->count && (numbered || key == '\r' || key == '\n')) {
 			b->selected = index;
 			b->details = 0;
-			b->error = open_selected(b) != 0;
+			if (open_selected(b) != 0)
+				b->error = 1;
 		}
 	}
+}
+
+int file_browser_navigate(struct file_browser *b, const char *path)
+{
+	char expanded[PATH_MAX];
+	char canonical[PATH_MAX];
+	struct stat st;
+
+	if (!b || !path || !path[0]) {
+		set_error(b, "路径跳转失败", path ? path : "", EINVAL);
+		return -1;
+	}
+	init_defaults_if_fresh(b);
+	if (path[0] == '~' && (path[1] == '\0' || path[1] == '/')) {
+		char home[PATH_MAX];
+
+		if (resolve_home_dir(b, home) != 0) {
+			set_error(b, "解析主目录失败", path, errno);
+			return -1;
+		}
+		if (path[1] == '\0') {
+			copy_str(expanded, sizeof(expanded), home);
+		} else if (join_path(expanded, sizeof(expanded), home, path + 2) != 0) {
+			set_error(b, "路径过长", path, errno);
+			return -1;
+		}
+	} else if (path[0] == '/') {
+		if (copy_str(expanded, sizeof(expanded), path) != 0) {
+			set_error(b, "路径过长", path, ENAMETOOLONG);
+			return -1;
+		}
+	} else if (b->current_path[0]) {
+		if (join_path(expanded, sizeof(expanded), b->current_path, path) != 0) {
+			set_error(b, "路径过长", path, errno);
+			return -1;
+		}
+	} else {
+		set_error(b, "路径必须为绝对路径", path, EINVAL);
+		return -1;
+	}
+	if (!realpath(expanded, canonical)) {
+		set_error(b, "路径不存在或不可访问", expanded, errno);
+		return -1;
+	}
+	if (stat(canonical, &st) != 0) {
+		set_error(b, "读取路径状态失败", canonical, errno);
+		return -1;
+	}
+	if (!S_ISDIR(st.st_mode)) {
+		set_error(b, "目标不是目录", canonical, ENOTDIR);
+		return -1;
+	}
+	return open_canonical_dir(b, canonical, 0, NULL, 1);
+}
+
+int file_browser_goto_place(struct file_browser *b, enum file_place place)
+{
+	struct file_place_info info;
+	int force_anchor = 0;
+
+	if (!b)
+		return -1;
+	memset(&info, 0, sizeof(info));
+	init_defaults_if_fresh(b);
+	if (place == FILE_PLACE_TRASH) {
+		char files[PATH_MAX];
+		char fail_path[PATH_MAX] = "";
+		int fail_errno = 0;
+
+		if (ensure_trash_dirs(b, NULL, files, NULL, fail_path, &fail_errno) != 0) {
+			set_error(b, "初始化回收站失败", fail_path, fail_errno);
+			return -1;
+		}
+		return open_canonical_dir(b, files, 1, NULL, 1);
+	}
+	if (file_browser_place_info(b, place, &info) != 0 || !info.available || !info.path[0]) {
+		set_error(b, "快捷位置不可用", info.path[0] ? info.path : "", ENOENT);
+		return -1;
+	}
+	if (place == FILE_PLACE_HOME || place == FILE_PLACE_DEVICES)
+		force_anchor = 1;
+	return open_canonical_dir(b, info.path, force_anchor, NULL, 1);
+}
+
+int file_browser_can_up(const struct file_browser *b)
+{
+	if (!b || !b->depth)
+		return 0;
+	if (b->in_trash && b->depth == 1)
+		return 0;
+	return b->depth > 1 || strcmp(b->current_path, "/") != 0;
+}
+
+int file_browser_up(struct file_browser *b)
+{
+	char parent[PATH_MAX], child[NAME_MAX + 1];
+
+	if (!b || !b->depth)
+		return -1;
+	if (b->in_trash && b->depth == 1) {
+		clear_error(b);
+		return 0;
+	}
+	if (b->depth > 1) {
+		file_browser_level(b, b->depth - 2);
+		return b->error ? -1 : 0;
+	}
+	if (strcmp(b->current_path, "/") == 0) {
+		clear_error(b);
+		return 0;
+	}
+	if (split_parent_base(b->current_path, parent, child) != 0) {
+		set_error(b, "计算上级目录失败", b->current_path, errno);
+		return -1;
+	}
+	return open_canonical_dir(b, parent, 0, child, 1);
+}
+
+int file_browser_can_back(const struct file_browser *b)
+{
+	return b && b->depth > 0 && b->history_count > 1 && b->history_pos > 0;
+}
+
+int file_browser_back(struct file_browser *b)
+{
+	if (!file_browser_can_back(b)) {
+		set_error(b, "没有可返回的历史目录", b ? b->current_path : "", ENOENT);
+		return -1;
+	}
+	if (open_canonical_dir(b, b->history[b->history_pos - 1], 0, NULL, 0) != 0)
+		return -1;
+	--b->history_pos;
+	return 0;
+}
+
+int file_browser_can_forward(const struct file_browser *b)
+{
+	return b && b->depth > 0 && b->history_pos + 1 < b->history_count;
+}
+
+int file_browser_forward(struct file_browser *b)
+{
+	if (!file_browser_can_forward(b)) {
+		set_error(b, "没有可前进的历史目录", b ? b->current_path : "", ENOENT);
+		return -1;
+	}
+	if (open_canonical_dir(b, b->history[b->history_pos + 1], 0, NULL, 0) != 0)
+		return -1;
+	++b->history_pos;
+	return 0;
+}
+
+const char *file_browser_path(const struct file_browser *b)
+{
+	return (b && b->depth) ? b->current_path : "";
+}
+
+/* -------------------------------------------------------------------------
+ * Search, sorting, hidden toggle and full-list inspection
+ * ------------------------------------------------------------------------- */
+
+int file_browser_set_search(struct file_browser *b, const char *query)
+{
+	size_t len;
+
+	if (!b)
+		return -1;
+	if (!query)
+		query = "";
+	len = strlen(query);
+	if (len >= sizeof(b->search) || !occ_utf8_valid(query, len)) {
+		set_error(b, "搜索关键词无效", query, EINVAL);
+		return -1;
+	}
+	memcpy(b->search, query, len + 1);
+	if (b->depth) {
+		if (rebuild_view(b, NULL, 0, 0) != 0) {
+			set_error(b, "应用搜索过滤失败", b->current_path, errno);
+			return -1;
+		}
+		sync_selection_to_all(b);
+	}
+	clear_error(b);
+	return 0;
+}
+
+const char *file_browser_search(const struct file_browser *b)
+{
+	return b ? b->search : "";
+}
+
+void file_browser_set_sort(struct file_browser *b, enum file_sort_field field,
+			   int descending, int dirs_first)
+{
+	char focus[NAME_MAX + 1] = "";
+	int f = (int)field;
+
+	if (!b)
+		return;
+	if (f < FILE_SORT_NAME || f > FILE_SORT_MTIME)
+		field = FILE_SORT_NAME;
+	if (b->selected < b->count)
+		copy_str(focus, sizeof(focus), b->rows[b->selected].name);
+	b->sort_field = field;
+	b->sort_desc = descending ? 1 : 0;
+	b->dirs_first = dirs_first ? 1 : 0;
+	if (b->depth) {
+		sync_selection_to_all(b);
+		(void)rebuild_view(b, focus[0] ? focus : NULL, 0, 0);
+	}
+}
+
+int file_browser_set_show_hidden(struct file_browser *b, int show_hidden)
+{
+	if (!b)
+		return -1;
+	b->show_hidden = show_hidden ? 1 : 0;
+	if (!b->depth)
+		return 0;
+	return file_browser_refresh(b);
+}
+
+size_t file_browser_total(const struct file_browser *b)
+{
+	return b ? b->total_count : 0;
+}
+
+const struct file_entry *file_browser_entry(const struct file_browser *b, size_t index)
+{
+	if (!b || index >= b->total_count)
+		return NULL;
+	return &b->entries[index];
+}
+
+/* -------------------------------------------------------------------------
+ * Multi-selection
+ * ------------------------------------------------------------------------- */
+
+static void focus_index(struct file_browser *b, size_t index)
+{
+	size_t page_off = index - (index % FILE_PAGE);
+
+	if (page_off != b->offset)
+		sync_page(b, page_off);
+	else
+		sync_rows_only(b);
+	b->selected = index - b->offset;
+	b->details = 0;
+}
+
+int file_browser_select_single(struct file_browser *b, size_t index)
+{
+	if (!b || index >= b->total_count)
+		return -1;
+	for (size_t i = 0; i < b->total_count; ++i)
+		b->entries[i].selected = 0;
+	b->entries[index].selected = 1;
+	b->selected_count = 1;
+	b->select_anchor = index;
+	b->has_anchor = 1;
+	sync_selection_to_all(b);
+	focus_index(b, index);
+	return 0;
+}
+
+int file_browser_select_toggle(struct file_browser *b, size_t index)
+{
+	if (!b || index >= b->total_count)
+		return -1;
+	if (b->entries[index].selected) {
+		b->entries[index].selected = 0;
+		if (b->selected_count > 0)
+			--b->selected_count;
+	} else {
+		b->entries[index].selected = 1;
+		++b->selected_count;
+	}
+	b->select_anchor = index;
+	b->has_anchor = 1;
+	sync_selection_to_all(b);
+	focus_index(b, index);
+	return 0;
+}
+
+int file_browser_select_range(struct file_browser *b, size_t from, size_t to)
+{
+	size_t lo, hi;
+
+	if (!b || from >= b->total_count || to >= b->total_count)
+		return -1;
+	lo = from < to ? from : to;
+	hi = from < to ? to : from;
+	for (size_t i = 0; i < b->total_count; ++i)
+		b->entries[i].selected = (i >= lo && i <= hi) ? 1 : 0;
+	b->selected_count = hi - lo + 1;
+	b->select_anchor = from;
+	b->has_anchor = 1;
+	sync_selection_to_all(b);
+	focus_index(b, to);
+	return 0;
+}
+
+int file_browser_select_to(struct file_browser *b, size_t index)
+{
+	size_t anchor;
+
+	if (!b || index >= b->total_count)
+		return -1;
+	if (b->has_anchor && b->select_anchor < b->total_count)
+		anchor = b->select_anchor;
+	else if (b->offset + b->selected < b->total_count)
+		anchor = b->offset + b->selected;
+	else
+		anchor = index;
+	return file_browser_select_range(b, anchor, index);
+}
+
+void file_browser_select_all(struct file_browser *b)
+{
+	if (!b)
+		return;
+	for (size_t i = 0; i < b->total_count; ++i)
+		b->entries[i].selected = 1;
+	b->selected_count = b->total_count;
+	sync_selection_to_all(b);
+	sync_rows_only(b);
+}
+
+void file_browser_select_invert(struct file_browser *b)
+{
+	size_t count = 0;
+
+	if (!b)
+		return;
+	for (size_t i = 0; i < b->total_count; ++i) {
+		b->entries[i].selected = b->entries[i].selected ? 0 : 1;
+		if (b->entries[i].selected)
+			++count;
+	}
+	b->selected_count = count;
+	sync_selection_to_all(b);
+	sync_rows_only(b);
+}
+
+void file_browser_select_clear(struct file_browser *b)
+{
+	if (!b)
+		return;
+	for (size_t i = 0; i < b->total_count; ++i)
+		b->entries[i].selected = 0;
+	b->selected_count = 0;
+	b->has_anchor = 0;
+	sync_selection_to_all(b);
+	sync_rows_only(b);
+}
+
+int file_browser_is_selected(const struct file_browser *b, size_t index)
+{
+	if (!b || index >= b->total_count)
+		return 0;
+	return b->entries[index].selected ? 1 : 0;
+}
+
+size_t file_browser_selected_count(const struct file_browser *b)
+{
+	return b ? b->selected_count : 0;
+}
+
+size_t file_browser_get_selected(const struct file_browser *b, size_t *indices, size_t capacity)
+{
+	size_t written = 0;
+
+	if (!b)
+		return 0;
+	if (indices && capacity) {
+		for (size_t i = 0; i < b->total_count && written < capacity; ++i) {
+			if (b->entries[i].selected)
+				indices[written++] = i;
+		}
+	}
+	return b->selected_count;
+}
+
+/* -------------------------------------------------------------------------
+ * Real filesystem primitives: conflict resolution, copy, move, delete
+ * ------------------------------------------------------------------------- */
+
+static int make_autorename_name(const char *orig_name, int is_dir,
+				size_t max_name_len, size_t n, char out[NAME_MAX + 1])
+{
+	char suffix[32];
+	size_t slen, orig_len, stem_len, ext_len;
+	const char *ext = "";
+
+	if (!orig_name || !orig_name[0] || max_name_len > NAME_MAX) {
+		errno = EINVAL;
+		return -1;
+	}
+	orig_len = strlen(orig_name);
+	if (n <= 1) {
+		size_t clamped = utf8_clamp_len(orig_name, max_name_len);
+
+		if (!clamped) {
+			errno = ENAMETOOLONG;
+			return -1;
+		}
+		memcpy(out, orig_name, clamped);
+		out[clamped] = '\0';
+		return 0;
+	}
+	snprintf(suffix, sizeof(suffix), " (%zu)", n);
+	slen = strlen(suffix);
+	if (slen >= max_name_len) {
+		errno = ENAMETOOLONG;
+		return -1;
+	}
+	if (!is_dir) {
+		const char *dot = strrchr(orig_name, '.');
+
+		if (dot && dot > orig_name && dot[1] != '\0')
+			ext = dot;
+	}
+	ext_len = strlen(ext);
+	if (ext_len + slen >= max_name_len) {
+		ext = "";
+		ext_len = 0;
+	}
+	stem_len = orig_len - ext_len;
+	if (stem_len + slen + ext_len > max_name_len)
+		stem_len = utf8_clamp_len(orig_name, max_name_len - slen - ext_len);
+	memcpy(out, orig_name, stem_len);
+	memcpy(out + stem_len, suffix, slen);
+	if (ext_len)
+		memcpy(out + stem_len + slen, ext, ext_len);
+	out[stem_len + slen + ext_len] = '\0';
+	return 0;
+}
+
+static int resolve_conflict_path(const char *dst_dir, const char *base_name, int is_dir,
+				 enum file_conflict_policy policy,
+				 char out_path[PATH_MAX], int *out_skipped, int *out_exists)
+{
+	struct stat st;
+
+	out_path[0] = '\0';
+	*out_skipped = 0;
+	*out_exists = 0;
+	if (join_path(out_path, PATH_MAX, dst_dir, base_name) != 0)
+		return -1;
+	if (lstat(out_path, &st) != 0) {
+		if (errno == ENOENT)
+			return 0;
+		return -1;
+	}
+	if (policy == FILE_CONFLICT_SKIP) {
+		*out_exists = 1;
+		*out_skipped = 1;
+		return 0;
+	}
+	if (policy == FILE_CONFLICT_OVERWRITE) {
+		*out_exists = 1;
+		return 0;
+	}
+	for (size_t n = 2; n <= FILE_RENAME_LIMIT; ++n) {
+		char cand[NAME_MAX + 1];
+
+		if (make_autorename_name(base_name, is_dir, NAME_MAX, n, cand) != 0)
+			return -1;
+		if (join_path(out_path, PATH_MAX, dst_dir, cand) != 0)
+			return -1;
+		if (lstat(out_path, &st) != 0) {
+			if (errno == ENOENT) {
+				*out_exists = 0;
+				return 0;
+			}
+			return -1;
+		}
+	}
+	errno = EEXIST;
+	return -1;
+}
+
+static int resolve_entry_path(const struct file_browser *b, const char *raw_path,
+			      char out[PATH_MAX], char fail_path[PATH_MAX], int *fail_errno)
+{
+	char expanded[PATH_MAX];
+	char parent[PATH_MAX], canon_parent[PATH_MAX];
+	char base[NAME_MAX + 1];
+	struct stat st;
+
+	if (!raw_path || !raw_path[0]) {
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, "");
+		if (fail_errno)
+			*fail_errno = EINVAL;
+		return -1;
+	}
+	if (raw_path[0] == '/') {
+		if (copy_str(expanded, sizeof(expanded), raw_path) != 0) {
+			if (fail_path)
+				copy_str(fail_path, PATH_MAX, raw_path);
+			if (fail_errno)
+				*fail_errno = ENAMETOOLONG;
+			return -1;
+		}
+	} else if (b && b->current_path[0]) {
+		if (join_path(expanded, sizeof(expanded), b->current_path, raw_path) != 0) {
+			if (fail_path)
+				copy_str(fail_path, PATH_MAX, raw_path);
+			if (fail_errno)
+				*fail_errno = errno;
+			return -1;
+		}
+	} else {
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, raw_path);
+		if (fail_errno)
+			*fail_errno = EINVAL;
+		return -1;
+	}
+	if (split_parent_base(expanded, parent, base) != 0) {
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, expanded);
+		if (fail_errno)
+			*fail_errno = errno;
+		return -1;
+	}
+	if (!realpath(parent, canon_parent)) {
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, parent);
+		if (fail_errno)
+			*fail_errno = errno;
+		return -1;
+	}
+	if (join_path(out, PATH_MAX, canon_parent, base) != 0) {
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, expanded);
+		if (fail_errno)
+			*fail_errno = errno;
+		return -1;
+	}
+	if (lstat(out, &st) != 0) {
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, out);
+		if (fail_errno)
+			*fail_errno = errno;
+		return -1;
+	}
+	return 0;
+}
+
+static int write_all(int fd, const void *buf, size_t len)
+{
+	const unsigned char *p = (const unsigned char *)buf;
+	size_t done = 0;
+
+	while (done < len) {
+		ssize_t w = write(fd, p + done, len - done);
+
+		if (w < 0) {
+			if (errno == EINTR)
+				continue;
+			return -1;
+		}
+		done += (size_t)w;
+	}
+	return 0;
+}
+
+static int remove_tree_depth(const char *path, int depth,
+			     char fail_path[PATH_MAX], int *fail_errno)
+{
+	struct stat st;
+
+	if (depth > FILE_MAX_TREE_DEPTH) {
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, path);
+		if (fail_errno)
+			*fail_errno = ELOOP;
+		return -1;
+	}
+	if (lstat(path, &st) != 0) {
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, path);
+		if (fail_errno)
+			*fail_errno = errno;
+		return -1;
+	}
+	if (!S_ISDIR(st.st_mode)) {
+		if (unlink(path) != 0) {
+			if (fail_path)
+				copy_str(fail_path, PATH_MAX, path);
+			if (fail_errno)
+				*fail_errno = errno;
+			return -1;
+		}
+		return 0;
+	}
+	DIR *dir = opendir(path);
+
+	if (!dir) {
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, path);
+		if (fail_errno)
+			*fail_errno = errno;
+		return -1;
+	}
+	for (;;) {
+		struct dirent *de;
+		char child[PATH_MAX];
+
+		errno = 0;
+		de = readdir(dir);
+		if (!de) {
+			if (errno) {
+				int err = errno;
+
+				closedir(dir);
+				if (fail_path)
+					copy_str(fail_path, PATH_MAX, path);
+				if (fail_errno)
+					*fail_errno = err;
+				return -1;
+			}
+			break;
+		}
+		if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, ".."))
+			continue;
+		if (join_path(child, sizeof(child), path, de->d_name) != 0) {
+			int err = errno;
+
+			closedir(dir);
+			if (fail_path)
+				copy_str(fail_path, PATH_MAX, path);
+			if (fail_errno)
+				*fail_errno = err;
+			return -1;
+		}
+		if (remove_tree_depth(child, depth + 1, fail_path, fail_errno) != 0) {
+			closedir(dir);
+			return -1;
+		}
+	}
+	if (closedir(dir) != 0) {
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, path);
+		if (fail_errno)
+			*fail_errno = errno;
+		return -1;
+	}
+	if (rmdir(path) != 0) {
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, path);
+		if (fail_errno)
+			*fail_errno = errno;
+		return -1;
+	}
+	return 0;
+}
+
+static int make_temp_file(const char *dst_dir, char out_path[PATH_MAX], int *out_fd,
+			  char fail_path[PATH_MAX], int *fail_errno)
+{
+	unsigned long pid = (unsigned long)getpid();
+
+	for (unsigned int attempt = 0; attempt < 4096; ++attempt) {
+		char name[64];
+		int fd;
+
+		snprintf(name, sizeof(name), ".aik-tmp-%lu-%lu", pid, ++temp_seq);
+		if (join_path(out_path, PATH_MAX, dst_dir, name) != 0) {
+			if (fail_path)
+				copy_str(fail_path, PATH_MAX, dst_dir);
+			if (fail_errno)
+				*fail_errno = errno;
+			return -1;
+		}
+		fd = open(out_path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+		if (fd >= 0) {
+			*out_fd = fd;
+			return 0;
+		}
+		if (errno != EEXIST) {
+			if (fail_path)
+				copy_str(fail_path, PATH_MAX, out_path);
+			if (fail_errno)
+				*fail_errno = errno;
+			return -1;
+		}
+	}
+	if (fail_path)
+		copy_str(fail_path, PATH_MAX, dst_dir);
+	if (fail_errno)
+		*fail_errno = EEXIST;
+	return -1;
+}
+
+static int make_temp_dir(const char *dst_dir, char out_path[PATH_MAX],
+			 char fail_path[PATH_MAX], int *fail_errno)
+{
+	unsigned long pid = (unsigned long)getpid();
+
+	for (unsigned int attempt = 0; attempt < 4096; ++attempt) {
+		char name[64];
+
+		snprintf(name, sizeof(name), ".aik-dir-%lu-%lu", pid, ++temp_seq);
+		if (join_path(out_path, PATH_MAX, dst_dir, name) != 0) {
+			if (fail_path)
+				copy_str(fail_path, PATH_MAX, dst_dir);
+			if (fail_errno)
+				*fail_errno = errno;
+			return -1;
+		}
+		if (mkdir(out_path, 0700) == 0)
+			return 0;
+		if (errno != EEXIST) {
+			if (fail_path)
+				copy_str(fail_path, PATH_MAX, out_path);
+			if (fail_errno)
+				*fail_errno = errno;
+			return -1;
+		}
+	}
+	if (fail_path)
+		copy_str(fail_path, PATH_MAX, dst_dir);
+	if (fail_errno)
+		*fail_errno = EEXIST;
+	return -1;
+}
+
+static int copy_fd_contents(int src_fd, int dst_fd, const char *src_path, const char *dst_path,
+			    char fail_path[PATH_MAX], int *fail_errno)
+{
+	unsigned char stack_buf[4096];
+	unsigned char *buf = malloc(FILE_COPY_BUF);
+	size_t buf_sz = buf ? FILE_COPY_BUF : sizeof(stack_buf);
+	unsigned char *io_buf = buf ? buf : stack_buf;
+
+	for (;;) {
+		ssize_t r = read(src_fd, io_buf, buf_sz);
+
+		if (r < 0) {
+			if (errno == EINTR)
+				continue;
+			if (fail_path)
+				copy_str(fail_path, PATH_MAX, src_path);
+			if (fail_errno)
+				*fail_errno = errno;
+			free(buf);
+			return -1;
+		}
+		if (r == 0)
+			break;
+		if (write_all(dst_fd, io_buf, (size_t)r) != 0) {
+			if (fail_path)
+				copy_str(fail_path, PATH_MAX, dst_path);
+			if (fail_errno)
+				*fail_errno = errno;
+			free(buf);
+			return -1;
+		}
+	}
+	free(buf);
+	return 0;
+}
+
+static int copy_regular_file(const char *src, const struct stat *src_st,
+			     const char *dst, int overwrite_existing,
+			     char fail_path[PATH_MAX], int *fail_errno)
+{
+	int src_fd = open(src, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+	int dst_fd = -1;
+	char tmp_path[PATH_MAX];
+	const char *write_target = dst;
+	struct timespec times[2];
+
+	if (src_fd < 0) {
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, src);
+		if (fail_errno)
+			*fail_errno = errno;
+		return -1;
+	}
+	tmp_path[0] = '\0';
+	if (overwrite_existing) {
+		char dst_parent[PATH_MAX], dst_base[NAME_MAX + 1];
+
+		if (split_parent_base(dst, dst_parent, dst_base) != 0) {
+			int err = errno;
+
+			close(src_fd);
+			if (fail_path)
+				copy_str(fail_path, PATH_MAX, dst);
+			if (fail_errno)
+				*fail_errno = err;
+			return -1;
+		}
+		if (make_temp_file(dst_parent, tmp_path, &dst_fd, fail_path, fail_errno) != 0) {
+			close(src_fd);
+			return -1;
+		}
+		write_target = tmp_path;
+	} else {
+		dst_fd = open(dst, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+		if (dst_fd < 0) {
+			int err = errno;
+
+			close(src_fd);
+			if (fail_path)
+				copy_str(fail_path, PATH_MAX, dst);
+			if (fail_errno)
+				*fail_errno = err;
+			return -1;
+		}
+	}
+
+	if (copy_fd_contents(src_fd, dst_fd, src, write_target, fail_path, fail_errno) != 0) {
+		close(src_fd);
+		close(dst_fd);
+		unlink(write_target);
+		return -1;
+	}
+	(void)fchmod(dst_fd, src_st->st_mode & 0777);
+	times[0] = src_st->st_atim;
+	times[1] = src_st->st_mtim;
+	(void)futimens(dst_fd, times);
+	close(src_fd);
+	if (close(dst_fd) != 0) {
+		int err = errno;
+
+		unlink(write_target);
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, write_target);
+		if (fail_errno)
+			*fail_errno = err;
+		return -1;
+	}
+	if (overwrite_existing) {
+		struct stat dst_st;
+
+		if (lstat(dst, &dst_st) == 0 && S_ISDIR(dst_st.st_mode)) {
+			if (remove_tree_depth(dst, 0, fail_path, fail_errno) != 0) {
+				unlink(tmp_path);
+				return -1;
+			}
+		}
+		if (rename(tmp_path, dst) != 0) {
+			int err = errno;
+
+			unlink(tmp_path);
+			if (fail_path)
+				copy_str(fail_path, PATH_MAX, dst);
+			if (fail_errno)
+				*fail_errno = err;
+			return -1;
+		}
+	}
+	return 0;
+}
+
+static int copy_symlink(const char *src, const char *dst, int overwrite_existing,
+			char fail_path[PATH_MAX], int *fail_errno)
+{
+	char target[PATH_MAX];
+	ssize_t n = readlink(src, target, sizeof(target) - 1);
+
+	if (n < 0) {
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, src);
+		if (fail_errno)
+			*fail_errno = errno;
+		return -1;
+	}
+	target[n] = '\0';
+	if (overwrite_existing) {
+		struct stat dst_st;
+
+		if (lstat(dst, &dst_st) == 0) {
+			if (remove_tree_depth(dst, 0, fail_path, fail_errno) != 0)
+				return -1;
+		}
+	}
+	if (symlink(target, dst) != 0) {
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, dst);
+		if (fail_errno)
+			*fail_errno = errno;
+		return -1;
+	}
+	return 0;
+}
+
+static int copy_tree_depth(const char *src, const char *dst, int dst_exists,
+			   enum file_conflict_policy conflict, int depth,
+			   char fail_path[PATH_MAX], int *fail_errno)
+{
+	struct stat src_st;
+
+	if (depth > FILE_MAX_TREE_DEPTH) {
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, src);
+		if (fail_errno)
+			*fail_errno = ELOOP;
+		return -1;
+	}
+	if (lstat(src, &src_st) != 0) {
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, src);
+		if (fail_errno)
+			*fail_errno = errno;
+		return -1;
+	}
+	if (S_ISREG(src_st.st_mode))
+		return copy_regular_file(src, &src_st, dst, dst_exists, fail_path, fail_errno);
+	if (S_ISLNK(src_st.st_mode))
+		return copy_symlink(src, dst, dst_exists, fail_path, fail_errno);
+	if (!S_ISDIR(src_st.st_mode)) {
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, src);
+		if (fail_errno)
+			*fail_errno = ENOTSUP;
+		return -1;
+	}
+
+	if (dst_exists) {
+		struct stat dst_st;
+
+		if (lstat(dst, &dst_st) == 0 && !S_ISDIR(dst_st.st_mode)) {
+			if (unlink(dst) != 0) {
+				if (fail_path)
+					copy_str(fail_path, PATH_MAX, dst);
+				if (fail_errno)
+					*fail_errno = errno;
+				return -1;
+			}
+			dst_exists = 0;
+		}
+	}
+	if (!dst_exists) {
+		if (mkdir(dst, (src_st.st_mode & 0777) | 0700) != 0) {
+			if (fail_path)
+				copy_str(fail_path, PATH_MAX, dst);
+			if (fail_errno)
+				*fail_errno = errno;
+			return -1;
+		}
+	}
+
+	DIR *dir = opendir(src);
+
+	if (!dir) {
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, src);
+		if (fail_errno)
+			*fail_errno = errno;
+		return -1;
+	}
+	for (;;) {
+		struct dirent *de;
+		char child_src[PATH_MAX], child_dst[PATH_MAX];
+		struct stat csrc_st;
+		int c_skipped = 0, c_exists = 0;
+
+		errno = 0;
+		de = readdir(dir);
+		if (!de) {
+			if (errno) {
+				int err = errno;
+
+				closedir(dir);
+				if (fail_path)
+					copy_str(fail_path, PATH_MAX, src);
+				if (fail_errno)
+					*fail_errno = err;
+				return -1;
+			}
+			break;
+		}
+		if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, ".."))
+			continue;
+		if (join_path(child_src, sizeof(child_src), src, de->d_name) != 0) {
+			int err = errno;
+
+			closedir(dir);
+			if (fail_path)
+				copy_str(fail_path, PATH_MAX, src);
+			if (fail_errno)
+				*fail_errno = err;
+			return -1;
+		}
+		if (lstat(child_src, &csrc_st) != 0) {
+			int err = errno;
+
+			closedir(dir);
+			if (fail_path)
+				copy_str(fail_path, PATH_MAX, child_src);
+			if (fail_errno)
+				*fail_errno = err;
+			return -1;
+		}
+		if (resolve_conflict_path(dst, de->d_name, S_ISDIR(csrc_st.st_mode) ? 1 : 0,
+					  conflict, child_dst, &c_skipped, &c_exists) != 0) {
+			int err = errno;
+
+			closedir(dir);
+			if (fail_path)
+				copy_str(fail_path, PATH_MAX, dst);
+			if (fail_errno)
+				*fail_errno = err;
+			return -1;
+		}
+		if (c_skipped)
+			continue;
+		if (copy_tree_depth(child_src, child_dst, c_exists, conflict,
+				    depth + 1, fail_path, fail_errno) != 0) {
+			closedir(dir);
+			return -1;
+		}
+	}
+	if (closedir(dir) != 0) {
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, src);
+		if (fail_errno)
+			*fail_errno = errno;
+		return -1;
+	}
+	{
+		struct timespec times[2];
+
+		(void)chmod(dst, src_st.st_mode & 0777);
+		times[0] = src_st.st_atim;
+		times[1] = src_st.st_mtim;
+		(void)utimensat(AT_FDCWD, dst, times, AT_SYMLINK_NOFOLLOW);
+	}
+	return 0;
+}
+
+static int move_entry_internal(const char *canon_src, const char *canon_dst_dir,
+			       const char *dst_base, enum file_conflict_policy conflict,
+			       char final_dst[PATH_MAX], int *out_skipped,
+			       char fail_path[PATH_MAX], int *fail_errno)
+{
+	struct stat src_st, dst_dir_st;
+	int dst_exists = 0;
+
+	final_dst[0] = '\0';
+	*out_skipped = 0;
+	if (lstat(canon_src, &src_st) != 0) {
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, canon_src);
+		if (fail_errno)
+			*fail_errno = errno;
+		return -1;
+	}
+	if (stat(canon_dst_dir, &dst_dir_st) != 0) {
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, canon_dst_dir);
+		if (fail_errno)
+			*fail_errno = errno;
+		return -1;
+	}
+	if (!S_ISDIR(dst_dir_st.st_mode)) {
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, canon_dst_dir);
+		if (fail_errno)
+			*fail_errno = ENOTDIR;
+		return -1;
+	}
+	if (S_ISDIR(src_st.st_mode) && path_is_same_or_descendant(canon_src, canon_dst_dir)) {
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, canon_dst_dir);
+		if (fail_errno)
+			*fail_errno = EINVAL;
+		return -1;
+	}
+	if (resolve_conflict_path(canon_dst_dir, dst_base, S_ISDIR(src_st.st_mode) ? 1 : 0,
+				  conflict, final_dst, out_skipped, &dst_exists) != 0) {
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, final_dst[0] ? final_dst : canon_dst_dir);
+		if (fail_errno)
+			*fail_errno = errno;
+		return -1;
+	}
+	if (*out_skipped)
+		return 0;
+	if (strcmp(canon_src, final_dst) == 0)
+		return 0;
+
+	if (src_st.st_dev == dst_dir_st.st_dev) {
+		if (dst_exists) {
+			struct stat dst_st;
+
+			if (lstat(final_dst, &dst_st) == 0 &&
+			    (S_ISDIR(dst_st.st_mode) || S_ISDIR(src_st.st_mode) ||
+			     (src_st.st_dev == dst_st.st_dev && src_st.st_ino == dst_st.st_ino))) {
+				if (remove_tree_depth(final_dst, 0, fail_path, fail_errno) != 0)
+					return -1;
+			}
+		}
+		if (rename(canon_src, final_dst) == 0)
+			return 0;
+		if (errno != EXDEV) {
+			if (fail_path)
+				copy_str(fail_path, PATH_MAX, final_dst);
+			if (fail_errno)
+				*fail_errno = errno;
+			return -1;
+		}
+	}
+
+	/* Cross-filesystem fallback: copy cleanly, then remove source */
+	if (dst_exists && S_ISDIR(src_st.st_mode)) {
+		char tmp_dir[PATH_MAX];
+
+		if (make_temp_dir(canon_dst_dir, tmp_dir, fail_path, fail_errno) != 0)
+			return -1;
+		if (copy_tree_depth(canon_src, tmp_dir, 1, FILE_CONFLICT_OVERWRITE,
+				    0, fail_path, fail_errno) != 0) {
+			(void)chmod(tmp_dir, 0700);
+			(void)remove_tree_depth(tmp_dir, 0, NULL, NULL);
+			return -1;
+		}
+		if (remove_tree_depth(final_dst, 0, fail_path, fail_errno) != 0) {
+			(void)chmod(tmp_dir, 0700);
+			(void)remove_tree_depth(tmp_dir, 0, NULL, NULL);
+			return -1;
+		}
+		if (rename(tmp_dir, final_dst) != 0) {
+			int err = errno;
+
+			(void)chmod(tmp_dir, 0700);
+			(void)remove_tree_depth(tmp_dir, 0, NULL, NULL);
+			if (fail_path)
+				copy_str(fail_path, PATH_MAX, final_dst);
+			if (fail_errno)
+				*fail_errno = err;
+			return -1;
+		}
+	} else {
+		if (copy_tree_depth(canon_src, final_dst, dst_exists, FILE_CONFLICT_OVERWRITE,
+				    0, fail_path, fail_errno) != 0) {
+			if (!dst_exists)
+				(void)remove_tree_depth(final_dst, 0, NULL, NULL);
+			return -1;
+		}
+	}
+	if (remove_tree_depth(canon_src, 0, fail_path, fail_errno) != 0)
+		return -1;
+	return 0;
+}
+
+static void maybe_reload_view(struct file_browser *b, const char *dir1,
+			      const char *dir2, const char *focus_name)
+{
+	if (!b || !b->depth)
+		return;
+	if ((dir1 && !strcmp(b->current_path, dir1)) ||
+	    (dir2 && !strcmp(b->current_path, dir2))) {
+		if (focus_name && focus_name[0])
+			(void)reload_dir_ex(b, focus_name, 0, 0, 0);
+		else
+			(void)file_browser_refresh(b);
+	}
+}
+
+/* -------------------------------------------------------------------------
+ * Public file operations: mkdir, rename, copy, move, clipboard
+ * ------------------------------------------------------------------------- */
+
+int file_browser_mkdir(struct file_browser *b, const char *name,
+		       enum file_conflict_policy conflict, struct file_op_result *out)
+{
+	char target[PATH_MAX] = "";
+	char final_name[NAME_MAX + 1];
+	char dummy_parent[PATH_MAX];
+	int skipped = 0, exists = 0;
+
+	init_result(out);
+	if (!b || !b->depth || !valid_entry_name(name)) {
+		record_result_error(b, out, "新建目录失败", name ? name : "", EINVAL);
+		return -1;
+	}
+	if (resolve_conflict_path(b->current_path, name, 1, conflict,
+				  target, &skipped, &exists) != 0) {
+		record_result_error(b, out, "新建目录失败", target[0] ? target : name, errno);
+		return -1;
+	}
+	if (skipped) {
+		finalize_single_success(b, out, target, 1);
+		return 0;
+	}
+	if (exists) {
+		struct stat st;
+
+		if (lstat(target, &st) == 0) {
+			if (S_ISDIR(st.st_mode)) {
+				(void)reload_dir_ex(b, name, 0, 0, 0);
+				finalize_single_success(b, out, target, 0);
+				return 0;
+			}
+			if (unlink(target) != 0) {
+				record_result_error(b, out, "覆盖同名文件失败", target, errno);
+				return -1;
+			}
+		}
+	}
+	for (unsigned int attempt = 0; attempt < 1024; ++attempt) {
+		if (mkdir(target, 0755) == 0)
+			goto created;
+		if (errno == EEXIST && conflict == FILE_CONFLICT_AUTORENAME) {
+			if (resolve_conflict_path(b->current_path, name, 1, conflict,
+						  target, &skipped, &exists) != 0) {
+				record_result_error(b, out, "新建目录失败", target, errno);
+				return -1;
+			}
+			continue;
+		}
+		record_result_error(b, out, "新建目录失败", target, errno);
+		return -1;
+	}
+	record_result_error(b, out, "新建目录失败", target, EEXIST);
+	return -1;
+
+created:
+	final_name[0] = '\0';
+	(void)split_parent_base(target, dummy_parent, final_name);
+	(void)reload_dir_ex(b, final_name[0] ? final_name : name, 0, 0, 0);
+	finalize_single_success(b, out, target, 0);
+	return 0;
+}
+
+int file_browser_rename(struct file_browser *b, const char *old_name, const char *new_name,
+			enum file_conflict_policy conflict, struct file_op_result *out)
+{
+	char src[PATH_MAX], dst[PATH_MAX] = "";
+	char final_name[NAME_MAX + 1], dummy_parent[PATH_MAX];
+	struct stat src_st, dst_st;
+	int skipped = 0, exists = 0;
+
+	init_result(out);
+	if (!b || !b->depth || !valid_entry_name(old_name) || !valid_entry_name(new_name)) {
+		record_result_error(b, out, "重命名失败", new_name ? new_name : "", EINVAL);
+		return -1;
+	}
+	if (join_path(src, sizeof(src), b->current_path, old_name) != 0) {
+		record_result_error(b, out, "重命名失败", old_name, errno);
+		return -1;
+	}
+	if (lstat(src, &src_st) != 0) {
+		record_result_error(b, out, "重命名失败", src, errno);
+		return -1;
+	}
+	if (strcmp(old_name, new_name) == 0) {
+		finalize_single_success(b, out, src, 0);
+		return 0;
+	}
+	if (resolve_conflict_path(b->current_path, new_name, S_ISDIR(src_st.st_mode) ? 1 : 0,
+				  conflict, dst, &skipped, &exists) != 0) {
+		record_result_error(b, out, "重命名失败", dst[0] ? dst : new_name, errno);
+		return -1;
+	}
+	if (skipped) {
+		finalize_single_success(b, out, dst, 1);
+		return 0;
+	}
+	if (exists && lstat(dst, &dst_st) == 0) {
+		if (S_ISDIR(dst_st.st_mode) || S_ISDIR(src_st.st_mode) ||
+		    (src_st.st_dev == dst_st.st_dev && src_st.st_ino == dst_st.st_ino)) {
+			char fail_path[PATH_MAX] = "";
+			int fail_errno = 0;
+
+			if (remove_tree_depth(dst, 0, fail_path, &fail_errno) != 0) {
+				record_result_error(b, out, "覆盖目标失败", fail_path, fail_errno);
+				return -1;
+			}
+		}
+	}
+	if (rename(src, dst) != 0) {
+		record_result_error(b, out, "重命名失败", dst, errno);
+		return -1;
+	}
+	final_name[0] = '\0';
+	(void)split_parent_base(dst, dummy_parent, final_name);
+	(void)reload_dir_ex(b, final_name[0] ? final_name : new_name, 0, 0, 0);
+	finalize_single_success(b, out, dst, 0);
+	return 0;
+}
+
+int file_browser_copy_path(struct file_browser *b, const char *src_path, const char *dst_dir,
+			   enum file_conflict_policy conflict, struct file_op_result *out)
+{
+	char canon_src[PATH_MAX], canon_dst_dir[PATH_MAX];
+	char src_parent[PATH_MAX], src_base[NAME_MAX + 1];
+	char final_dst[PATH_MAX] = "", final_base[NAME_MAX + 1], dummy_parent[PATH_MAX];
+	char fail_path[PATH_MAX] = "";
+	int fail_errno = 0;
+	struct stat src_st, dst_dir_st, dst_st;
+	int skipped = 0, exists = 0;
+
+	init_result(out);
+	if (resolve_entry_path(b, src_path, canon_src, fail_path, &fail_errno) != 0) {
+		record_result_error(b, out, "复制失败", fail_path, fail_errno);
+		return -1;
+	}
+	if (!dst_dir || !dst_dir[0]) {
+		record_result_error(b, out, "复制失败", "", EINVAL);
+		return -1;
+	}
+	if (!realpath(dst_dir, canon_dst_dir)) {
+		record_result_error(b, out, "复制目标目录不可用", dst_dir, errno);
+		return -1;
+	}
+	if (stat(canon_dst_dir, &dst_dir_st) != 0) {
+		record_result_error(b, out, "复制目标目录不可用", canon_dst_dir, errno);
+		return -1;
+	}
+	if (!S_ISDIR(dst_dir_st.st_mode)) {
+		record_result_error(b, out, "复制目标不是目录", canon_dst_dir, ENOTDIR);
+		return -1;
+	}
+	if (lstat(canon_src, &src_st) != 0) {
+		record_result_error(b, out, "复制失败", canon_src, errno);
+		return -1;
+	}
+	if (S_ISDIR(src_st.st_mode) && path_is_same_or_descendant(canon_src, canon_dst_dir)) {
+		record_result_error(b, out, "不能将目录复制到其自身或子目录中", canon_dst_dir, EINVAL);
+		return -1;
+	}
+	if (split_parent_base(canon_src, src_parent, src_base) != 0) {
+		record_result_error(b, out, "复制失败", canon_src, errno);
+		return -1;
+	}
+	if (resolve_conflict_path(canon_dst_dir, src_base, S_ISDIR(src_st.st_mode) ? 1 : 0,
+				  conflict, final_dst, &skipped, &exists) != 0) {
+		record_result_error(b, out, "复制失败", final_dst[0] ? final_dst : canon_dst_dir, errno);
+		return -1;
+	}
+	if (skipped) {
+		finalize_single_success(b, out, final_dst, 1);
+		return 0;
+	}
+	if (exists && lstat(final_dst, &dst_st) == 0 &&
+	    src_st.st_dev == dst_st.st_dev && src_st.st_ino == dst_st.st_ino) {
+		record_result_error(b, out, "源路径与目标路径为同一文件", final_dst, EINVAL);
+		return -1;
+	}
+	if (copy_tree_depth(canon_src, final_dst, exists, conflict, 0,
+			    fail_path, &fail_errno) != 0) {
+		record_result_error(b, out, "复制失败", fail_path, fail_errno);
+		return -1;
+	}
+	final_base[0] = '\0';
+	(void)split_parent_base(final_dst, dummy_parent, final_base);
+	maybe_reload_view(b, canon_dst_dir, NULL, final_base);
+	finalize_single_success(b, out, final_dst, 0);
+	return 0;
+}
+
+int file_browser_move_path(struct file_browser *b, const char *src_path, const char *dst_dir,
+			   enum file_conflict_policy conflict, struct file_op_result *out)
+{
+	char canon_src[PATH_MAX], canon_dst_dir[PATH_MAX];
+	char src_parent[PATH_MAX], src_base[NAME_MAX + 1];
+	char final_dst[PATH_MAX] = "", final_base[NAME_MAX + 1], dummy_parent[PATH_MAX];
+	char fail_path[PATH_MAX] = "";
+	int fail_errno = 0;
+	int skipped = 0;
+	struct stat dst_dir_st;
+
+	init_result(out);
+	if (resolve_entry_path(b, src_path, canon_src, fail_path, &fail_errno) != 0) {
+		record_result_error(b, out, "移动失败", fail_path, fail_errno);
+		return -1;
+	}
+	if (!dst_dir || !dst_dir[0]) {
+		record_result_error(b, out, "移动失败", "", EINVAL);
+		return -1;
+	}
+	if (!realpath(dst_dir, canon_dst_dir)) {
+		record_result_error(b, out, "移动目标目录不可用", dst_dir, errno);
+		return -1;
+	}
+	if (stat(canon_dst_dir, &dst_dir_st) != 0) {
+		record_result_error(b, out, "移动目标目录不可用", canon_dst_dir, errno);
+		return -1;
+	}
+	if (!S_ISDIR(dst_dir_st.st_mode)) {
+		record_result_error(b, out, "移动目标不是目录", canon_dst_dir, ENOTDIR);
+		return -1;
+	}
+	if (split_parent_base(canon_src, src_parent, src_base) != 0) {
+		record_result_error(b, out, "移动失败", canon_src, errno);
+		return -1;
+	}
+	if (move_entry_internal(canon_src, canon_dst_dir, src_base, conflict,
+				final_dst, &skipped, fail_path, &fail_errno) != 0) {
+		record_result_error(b, out, "移动失败", fail_path, fail_errno);
+		return -1;
+	}
+	final_base[0] = '\0';
+	(void)split_parent_base(final_dst, dummy_parent, final_base);
+	maybe_reload_view(b, src_parent, canon_dst_dir,
+			  (b && !strcmp(b->current_path, canon_dst_dir)) ? final_base : NULL);
+	finalize_single_success(b, out, final_dst, skipped);
+	return 0;
+}
+
+static int collect_target_names(const struct file_browser *b, char ***out_names, size_t *out_count)
+{
+	char **names = NULL;
+	size_t count = 0;
+
+	*out_names = NULL;
+	*out_count = 0;
+	if (!b || !b->depth || !b->total_count) {
+		errno = ENOENT;
+		return -1;
+	}
+	if (b->selected_count > 0) {
+		names = calloc(b->selected_count, sizeof(*names));
+		if (!names) {
+			errno = ENOMEM;
+			return -1;
+		}
+		for (size_t i = 0; i < b->total_count && count < b->selected_count; ++i) {
+			if (!b->entries[i].selected)
+				continue;
+			names[count] = strdup_local(b->entries[i].name);
+			if (!names[count]) {
+				for (size_t j = 0; j < count; ++j)
+					free(names[j]);
+				free(names);
+				errno = ENOMEM;
+				return -1;
+			}
+			++count;
+		}
+	} else if (b->selected < b->count) {
+		names = calloc(1, sizeof(*names));
+		if (!names) {
+			errno = ENOMEM;
+			return -1;
+		}
+		names[0] = strdup_local(b->rows[b->selected].name);
+		if (!names[0]) {
+			free(names);
+			errno = ENOMEM;
+			return -1;
+		}
+		count = 1;
+	} else {
+		errno = ENOENT;
+		return -1;
+	}
+	*out_names = names;
+	*out_count = count;
+	return 0;
+}
+
+static int clipboard_capture(struct file_browser *b, enum file_clipboard_op op)
+{
+	char **names = NULL;
+	size_t count = 0;
+	char **paths = NULL;
+
+	if (!b || !b->depth) {
+		set_error(b, "剪贴板操作失败", "", EINVAL);
+		return -1;
+	}
+	if (collect_target_names(b, &names, &count) != 0) {
+		set_error(b, "没有可操作的文件项", b->current_path, errno);
+		return -1;
+	}
+	paths = calloc(count, sizeof(*paths));
+	if (!paths) {
+		for (size_t i = 0; i < count; ++i)
+			free(names[i]);
+		free(names);
+		set_error(b, "剪贴板分配内存失败", b->current_path, ENOMEM);
+		return -1;
+	}
+	for (size_t i = 0; i < count; ++i) {
+		char full[PATH_MAX];
+
+		if (join_path(full, sizeof(full), b->current_path, names[i]) != 0 ||
+		    (paths[i] = strdup_local(full)) == NULL) {
+			int err = errno ? errno : ENOMEM;
+
+			for (size_t j = 0; j < i; ++j)
+				free(paths[j]);
+			free(paths);
+			for (size_t j = 0; j < count; ++j)
+				free(names[j]);
+			free(names);
+			set_error(b, "剪贴板记录路径失败", b->current_path, err);
+			return -1;
+		}
+	}
+	for (size_t i = 0; i < count; ++i)
+		free(names[i]);
+	free(names);
+
+	free_string_list(&b->clipboard, &b->clipboard_count, &b->clipboard_cap);
+	b->clipboard = paths;
+	b->clipboard_count = count;
+	b->clipboard_cap = count;
+	b->clipboard_op = op;
+	clear_error(b);
+	return 0;
+}
+
+int file_browser_clipboard_copy(struct file_browser *b)
+{
+	return clipboard_capture(b, FILE_CLIPBOARD_COPY);
+}
+
+int file_browser_clipboard_cut(struct file_browser *b)
+{
+	return clipboard_capture(b, FILE_CLIPBOARD_CUT);
+}
+
+void file_browser_clipboard_clear(struct file_browser *b)
+{
+	if (!b)
+		return;
+	free_string_list(&b->clipboard, &b->clipboard_count, &b->clipboard_cap);
+	b->clipboard_op = FILE_CLIPBOARD_NONE;
+}
+
+size_t file_browser_clipboard_count(const struct file_browser *b)
+{
+	return b ? b->clipboard_count : 0;
+}
+
+enum file_clipboard_op file_browser_clipboard_op(const struct file_browser *b)
+{
+	return b ? b->clipboard_op : FILE_CLIPBOARD_NONE;
+}
+
+int file_browser_clipboard_paste(struct file_browser *b, enum file_conflict_policy conflict,
+				 struct file_op_result *out)
+{
+	struct file_op_result agg;
+	enum file_clipboard_op op;
+	char last_dst[PATH_MAX] = "";
+
+	init_result(out);
+	memset(&agg, 0, sizeof(agg));
+	if (!b || !b->depth || !b->clipboard_count || b->clipboard_op == FILE_CLIPBOARD_NONE) {
+		record_result_error(b, out, "粘贴失败", b ? b->current_path : "", ENOENT);
+		return -1;
+	}
+	op = b->clipboard_op;
+	for (size_t i = 0; i < b->clipboard_count; ++i) {
+		struct file_op_result one;
+		int rc;
+
+		if (op == FILE_CLIPBOARD_COPY)
+			rc = file_browser_copy_path(b, b->clipboard[i], b->current_path, conflict, &one);
+		else
+			rc = file_browser_move_path(b, b->clipboard[i], b->current_path, conflict, &one);
+		if (rc == 0) {
+			agg.succeeded += one.succeeded;
+			agg.skipped += one.skipped;
+			if (one.path[0])
+				copy_str(last_dst, sizeof(last_dst), one.path);
+		} else {
+			if (agg.failed == 0) {
+				agg.err_no = one.err_no;
+				copy_str(agg.path, sizeof(agg.path), one.path);
+				copy_str(agg.message, sizeof(agg.message), one.message);
+			}
+			++agg.failed;
+		}
+	}
+	if (op == FILE_CLIPBOARD_CUT && agg.failed == 0 && agg.skipped == 0)
+		file_browser_clipboard_clear(b);
+	(void)file_browser_refresh(b);
+	if (agg.failed == 0) {
+		agg.ok = 1;
+		copy_str(agg.path, sizeof(agg.path), last_dst);
+		clear_error(b);
+	} else {
+		agg.ok = 0;
+		set_error(b, "粘贴部分失败", agg.path, agg.err_no);
+	}
+	if (out)
+		*out = agg;
+	return agg.failed == 0 ? 0 : -1;
+}
+
+/* -------------------------------------------------------------------------
+ * freedesktop.org Trash 1.0 (URL encode/decode, .trashinfo, trash, restore, delete)
+ * ------------------------------------------------------------------------- */
+
+static int is_url_safe(unsigned char c)
+{
+	return (c >= 'A' && c <= 'Z') ||
+	       (c >= 'a' && c <= 'z') ||
+	       (c >= '0' && c <= '9') ||
+	       c == '-' || c == '_' || c == '.' || c == '~' || c == '/';
+}
+
+static char *url_encode_path(const char *path)
+{
+	static const char hex[] = "0123456789ABCDEF";
+	size_t len = strlen(path);
+	char *out = malloc(len * 3 + 1);
+	size_t w = 0;
+
+	if (!out) {
+		errno = ENOMEM;
+		return NULL;
+	}
+	for (size_t i = 0; i < len; ++i) {
+		unsigned char c = (unsigned char)path[i];
+
+		if (is_url_safe(c)) {
+			out[w++] = (char)c;
+		} else {
+			out[w++] = '%';
+			out[w++] = hex[c >> 4];
+			out[w++] = hex[c & 0x0Fu];
+		}
+	}
+	out[w] = '\0';
+	return out;
+}
+
+static int hex_nibble(char c)
+{
+	if (c >= '0' && c <= '9')
+		return c - '0';
+	if (c >= 'A' && c <= 'F')
+		return c - 'A' + 10;
+	if (c >= 'a' && c <= 'f')
+		return c - 'a' + 10;
+	return -1;
+}
+
+static int url_decode_path(const char *encoded, char out[PATH_MAX])
+{
+	size_t w = 0;
+
+	if (!encoded || !encoded[0]) {
+		errno = EINVAL;
+		return -1;
+	}
+	for (const char *p = encoded; *p; ++p) {
+		unsigned char ch;
+
+		if (*p == '%') {
+			int hi, lo;
+
+			if (!p[1] || !p[2]) {
+				errno = EINVAL;
+				return -1;
+			}
+			hi = hex_nibble(p[1]);
+			lo = hex_nibble(p[2]);
+			if (hi < 0 || lo < 0) {
+				errno = EINVAL;
+				return -1;
+			}
+			ch = (unsigned char)((hi << 4) | lo);
+			if (ch == 0) {
+				errno = EINVAL;
+				return -1;
+			}
+			p += 2;
+		} else {
+			ch = (unsigned char)*p;
+		}
+		if (w + 1 >= PATH_MAX) {
+			errno = ENAMETOOLONG;
+			return -1;
+		}
+		out[w++] = (char)ch;
+	}
+	out[w] = '\0';
+	return 0;
+}
+
+static int trash_info_parse(const char *info_path, const char *trash_parent,
+			    const char *trash_name, struct file_trash_info *out)
+{
+	FILE *fp;
+	char line[PATH_MAX * 3 + 64];
+	int in_section = 0;
+	int got_path = 0;
+	char decoded[PATH_MAX];
+
+	memset(out, 0, sizeof(*out));
+	copy_str(out->trash_name, sizeof(out->trash_name), trash_name);
+	fp = fopen(info_path, "r");
+	if (!fp)
+		return -1;
+	while (fgets(line, (int)sizeof(line), fp)) {
+		size_t n = strlen(line);
+
+		while (n > 0 && (line[n - 1] == '\n' || line[n - 1] == '\r'))
+			line[--n] = '\0';
+		if (!n || line[0] == '#')
+			continue;
+		if (line[0] == '[') {
+			in_section = (strcmp(line, "[Trash Info]") == 0);
+			continue;
+		}
+		if (!in_section)
+			continue;
+		if (strncmp(line, "Path=", 5) == 0 && !got_path) {
+			if (url_decode_path(line + 5, decoded) != 0) {
+				fclose(fp);
+				errno = EINVAL;
+				return -1;
+			}
+			if (decoded[0] == '/') {
+				copy_str(out->original_path, sizeof(out->original_path), decoded);
+			} else if (trash_parent && trash_parent[0]) {
+				if (join_path(out->original_path, sizeof(out->original_path),
+					      trash_parent, decoded) != 0) {
+					fclose(fp);
+					return -1;
+				}
+			} else {
+				fclose(fp);
+				errno = EINVAL;
+				return -1;
+			}
+			got_path = 1;
+		} else if (strncmp(line, "DeletionDate=", 13) == 0 && !out->deletion_date[0]) {
+			copy_str(out->deletion_date, sizeof(out->deletion_date), line + 13);
+		}
+	}
+	fclose(fp);
+	if (!got_path || !out->original_path[0]) {
+		errno = EINVAL;
+		return -1;
+	}
+	return 0;
+}
+
+int file_browser_trash_info(const struct file_browser *b, const char *trash_name,
+			    struct file_trash_info *out)
+{
+	char base[PATH_MAX], info_dir[PATH_MAX], info_file[PATH_MAX];
+	char trash_parent[PATH_MAX], dummy[NAME_MAX + 1];
+	char info_name[NAME_MAX + 1];
+	size_t tlen;
+
+	if (!trash_name || !out || !trash_name[0] ||
+	    !strcmp(trash_name, ".") || !strcmp(trash_name, "..") ||
+	    strchr(trash_name, '/') != NULL) {
+		errno = EINVAL;
+		return -1;
+	}
+	tlen = strlen(trash_name);
+	if (tlen + FILE_TRASHINFO_SUFFIX_LEN > NAME_MAX) {
+		errno = ENAMETOOLONG;
+		return -1;
+	}
+	if (resolve_trash_paths(b, base, NULL, info_dir) != 0)
+		return -1;
+	memcpy(info_name, trash_name, tlen);
+	memcpy(info_name + tlen, ".trashinfo", FILE_TRASHINFO_SUFFIX_LEN + 1);
+	if (join_path(info_file, sizeof(info_file), info_dir, info_name) != 0)
+		return -1;
+	trash_parent[0] = '\0';
+	(void)split_parent_base(base, trash_parent, dummy);
+	return trash_info_parse(info_file, trash_parent, trash_name, out);
+}
+
+static int trash_move_one(struct file_browser *b, const char *raw_path,
+			  char out_trashed[PATH_MAX], char out_src_parent[PATH_MAX],
+			  char out_files_dir[PATH_MAX],
+			  char fail_path[PATH_MAX], int *fail_errno)
+{
+	char canon_src[PATH_MAX], src_parent[PATH_MAX], src_base[NAME_MAX + 1];
+	char trash_base[PATH_MAX], trash_files[PATH_MAX], trash_info[PATH_MAX];
+	struct stat src_st;
+	char *encoded = NULL;
+	char date_buf[32];
+	time_t now;
+	struct tm tm_now;
+
+	if (resolve_entry_path(b, raw_path, canon_src, fail_path, fail_errno) != 0)
+		return -1;
+	if (lstat(canon_src, &src_st) != 0) {
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, canon_src);
+		if (fail_errno)
+			*fail_errno = errno;
+		return -1;
+	}
+	if (split_parent_base(canon_src, src_parent, src_base) != 0) {
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, canon_src);
+		if (fail_errno)
+			*fail_errno = errno;
+		return -1;
+	}
+	if (ensure_trash_dirs(b, trash_base, trash_files, trash_info, fail_path, fail_errno) != 0)
+		return -1;
+	if (path_is_same_or_descendant(canon_src, trash_base) ||
+	    path_is_same_or_descendant(trash_base, canon_src)) {
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, canon_src);
+		if (fail_errno)
+			*fail_errno = EINVAL;
+		return -1;
+	}
+
+	now = time(NULL);
+	if (!localtime_r(&now, &tm_now) ||
+	    strftime(date_buf, sizeof(date_buf), "%Y-%m-%dT%H:%M:%S", &tm_now) == 0)
+		copy_str(date_buf, sizeof(date_buf), "1970-01-01T00:00:00");
+
+	encoded = url_encode_path(canon_src);
+	if (!encoded) {
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, canon_src);
+		if (fail_errno)
+			*fail_errno = ENOMEM;
+		return -1;
+	}
+
+	for (size_t n = 1; n <= FILE_RENAME_LIMIT; ++n) {
+		char cand[NAME_MAX + 1];
+		char info_name[NAME_MAX + 1];
+		char cand_file[PATH_MAX], cand_info[PATH_MAX];
+		size_t clen;
+		struct stat tmp_st;
+		int fd;
+		int skipped = 0;
+
+		if (make_autorename_name(src_base, S_ISDIR(src_st.st_mode) ? 1 : 0,
+					 NAME_MAX - FILE_TRASHINFO_SUFFIX_LEN, n, cand) != 0) {
+			int err = errno;
+
+			free(encoded);
+			if (fail_path)
+				copy_str(fail_path, PATH_MAX, canon_src);
+			if (fail_errno)
+				*fail_errno = err;
+			return -1;
+		}
+		clen = strlen(cand);
+		memcpy(info_name, cand, clen);
+		memcpy(info_name + clen, ".trashinfo", FILE_TRASHINFO_SUFFIX_LEN + 1);
+		if (join_path(cand_file, sizeof(cand_file), trash_files, cand) != 0 ||
+		    join_path(cand_info, sizeof(cand_info), trash_info, info_name) != 0) {
+			int err = errno;
+
+			free(encoded);
+			if (fail_path)
+				copy_str(fail_path, PATH_MAX, trash_files);
+			if (fail_errno)
+				*fail_errno = err;
+			return -1;
+		}
+		if (lstat(cand_file, &tmp_st) == 0)
+			continue;
+		if (errno != ENOENT) {
+			int err = errno;
+
+			free(encoded);
+			if (fail_path)
+				copy_str(fail_path, PATH_MAX, cand_file);
+			if (fail_errno)
+				*fail_errno = err;
+			return -1;
+		}
+
+		fd = open(cand_info, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+		if (fd < 0) {
+			if (errno == EEXIST)
+				continue;
+			int err = errno;
+
+			free(encoded);
+			if (fail_path)
+				copy_str(fail_path, PATH_MAX, cand_info);
+			if (fail_errno)
+				*fail_errno = err;
+			return -1;
+		}
+		{
+			int werr = 0;
+
+			if (write_all(fd, "[Trash Info]\nPath=", 18) != 0 ||
+			    write_all(fd, encoded, strlen(encoded)) != 0 ||
+			    write_all(fd, "\nDeletionDate=", 14) != 0 ||
+			    write_all(fd, date_buf, strlen(date_buf)) != 0 ||
+			    write_all(fd, "\n", 1) != 0)
+				werr = errno ? errno : EIO;
+			if (close(fd) != 0 && !werr)
+				werr = errno ? errno : EIO;
+			if (werr) {
+				unlink(cand_info);
+				free(encoded);
+				if (fail_path)
+					copy_str(fail_path, PATH_MAX, cand_info);
+				if (fail_errno)
+					*fail_errno = werr;
+				return -1;
+			}
+		}
+		if (move_entry_internal(canon_src, trash_files, cand, FILE_CONFLICT_SKIP,
+					out_trashed, &skipped, fail_path, fail_errno) != 0) {
+			unlink(cand_info);
+			free(encoded);
+			return -1;
+		}
+		if (skipped) {
+			unlink(cand_info);
+			continue;
+		}
+		free(encoded);
+		if (out_src_parent)
+			copy_str(out_src_parent, PATH_MAX, src_parent);
+		if (out_files_dir)
+			copy_str(out_files_dir, PATH_MAX, trash_files);
+		return 0;
+	}
+	free(encoded);
+	if (fail_path)
+		copy_str(fail_path, PATH_MAX, trash_files);
+	if (fail_errno)
+		*fail_errno = EEXIST;
+	return -1;
+}
+
+int file_browser_trash_path(struct file_browser *b, const char *path,
+			    struct file_op_result *out)
+{
+	char trashed[PATH_MAX] = "", src_parent[PATH_MAX] = "", files_dir[PATH_MAX] = "";
+	char fail_path[PATH_MAX] = "";
+	int fail_errno = 0;
+
+	init_result(out);
+	if (trash_move_one(b, path, trashed, src_parent, files_dir, fail_path, &fail_errno) != 0) {
+		record_result_error(b, out, "移至回收站失败", fail_path, fail_errno);
+		return -1;
+	}
+	maybe_reload_view(b, src_parent, files_dir, NULL);
+	finalize_single_success(b, out, trashed, 0);
+	return 0;
+}
+
+int file_browser_trash_entry(struct file_browser *b, const char *name,
+			     struct file_op_result *out)
+{
+	char full[PATH_MAX];
+
+	init_result(out);
+	if (!b || !b->depth || !valid_entry_name(name)) {
+		record_result_error(b, out, "移至回收站失败", name ? name : "", EINVAL);
+		return -1;
+	}
+	if (join_path(full, sizeof(full), b->current_path, name) != 0) {
+		record_result_error(b, out, "移至回收站失败", name, errno);
+		return -1;
+	}
+	return file_browser_trash_path(b, full, out);
+}
+
+int file_browser_trash_selected(struct file_browser *b, struct file_op_result *out)
+{
+	char **names = NULL;
+	size_t count = 0;
+	struct file_op_result agg;
+	char last_trashed[PATH_MAX] = "";
+
+	init_result(out);
+	memset(&agg, 0, sizeof(agg));
+	if (!b || !b->depth) {
+		record_result_error(b, out, "移至回收站失败", "", EINVAL);
+		return -1;
+	}
+	if (collect_target_names(b, &names, &count) != 0) {
+		record_result_error(b, out, "没有可移至回收站的条目", b->current_path, errno);
+		return -1;
+	}
+	for (size_t i = 0; i < count; ++i) {
+		char full[PATH_MAX], trashed[PATH_MAX];
+		char fail_path[PATH_MAX] = "";
+		int fail_errno = 0;
+
+		if (join_path(full, sizeof(full), b->current_path, names[i]) != 0) {
+			record_result_error(b, &agg, "移至回收站失败", names[i], errno);
+			continue;
+		}
+		if (trash_move_one(b, full, trashed, NULL, NULL, fail_path, &fail_errno) == 0) {
+			++agg.succeeded;
+			copy_str(last_trashed, sizeof(last_trashed), trashed);
+		} else {
+			record_result_error(b, &agg, "移至回收站失败", fail_path, fail_errno);
+		}
+	}
+	for (size_t i = 0; i < count; ++i)
+		free(names[i]);
+	free(names);
+
+	(void)reload_dir_ex(b, NULL, b->offset, 1, 0);
+	if (!b->count && b->offset)
+		sync_page(b, 0);
+	if (agg.failed == 0) {
+		agg.ok = 1;
+		copy_str(agg.path, sizeof(agg.path), last_trashed);
+		clear_error(b);
+	} else {
+		agg.ok = 0;
+		set_error(b, "移至回收站部分失败", agg.path, agg.err_no);
+	}
+	if (out)
+		*out = agg;
+	return agg.failed == 0 ? 0 : -1;
+}
+
+static int trash_restore_one(struct file_browser *b, const char *trash_name,
+			     enum file_conflict_policy conflict,
+			     char final_dst[PATH_MAX], int *out_skipped,
+			     char out_files_dir[PATH_MAX], char out_dst_parent[PATH_MAX],
+			     char fail_path[PATH_MAX], int *fail_errno)
+{
+	char base[PATH_MAX], files_dir[PATH_MAX], info_dir[PATH_MAX];
+	char trash_file[PATH_MAX], info_file[PATH_MAX];
+	char info_name[NAME_MAX + 1];
+	char orig_parent[PATH_MAX], canon_orig_parent[PATH_MAX], orig_base[NAME_MAX + 1];
+	struct file_trash_info tinfo;
+	struct stat st;
+	size_t tlen;
+
+	*out_skipped = 0;
+	if (!trash_name || !trash_name[0] ||
+	    !strcmp(trash_name, ".") || !strcmp(trash_name, "..") ||
+	    strchr(trash_name, '/') != NULL) {
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, trash_name ? trash_name : "");
+		if (fail_errno)
+			*fail_errno = EINVAL;
+		return -1;
+	}
+	tlen = strlen(trash_name);
+	if (tlen + FILE_TRASHINFO_SUFFIX_LEN > NAME_MAX) {
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, trash_name);
+		if (fail_errno)
+			*fail_errno = ENAMETOOLONG;
+		return -1;
+	}
+	if (resolve_trash_paths(b, base, files_dir, info_dir) != 0) {
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, "Trash");
+		if (fail_errno)
+			*fail_errno = errno ? errno : ENOENT;
+		return -1;
+	}
+	if (file_browser_trash_info(b, trash_name, &tinfo) != 0) {
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, trash_name);
+		if (fail_errno)
+			*fail_errno = errno ? errno : ENOENT;
+		return -1;
+	}
+	memcpy(info_name, trash_name, tlen);
+	memcpy(info_name + tlen, ".trashinfo", FILE_TRASHINFO_SUFFIX_LEN + 1);
+	if (join_path(trash_file, sizeof(trash_file), files_dir, trash_name) != 0 ||
+	    join_path(info_file, sizeof(info_file), info_dir, info_name) != 0) {
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, trash_name);
+		if (fail_errno)
+			*fail_errno = errno;
+		return -1;
+	}
+	if (lstat(trash_file, &st) != 0) {
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, trash_file);
+		if (fail_errno)
+			*fail_errno = errno;
+		return -1;
+	}
+	if (split_parent_base(tinfo.original_path, orig_parent, orig_base) != 0) {
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, tinfo.original_path);
+		if (fail_errno)
+			*fail_errno = errno;
+		return -1;
+	}
+	if (mkdir_p(orig_parent, 0755, fail_path, fail_errno) != 0)
+		return -1;
+	if (!realpath(orig_parent, canon_orig_parent)) {
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, orig_parent);
+		if (fail_errno)
+			*fail_errno = errno;
+		return -1;
+	}
+	if (move_entry_internal(trash_file, canon_orig_parent, orig_base, conflict,
+				final_dst, out_skipped, fail_path, fail_errno) != 0)
+		return -1;
+	if (!*out_skipped)
+		(void)unlink(info_file);
+	if (out_files_dir) {
+		char canon_files[PATH_MAX];
+
+		copy_str(out_files_dir, PATH_MAX,
+			 realpath(files_dir, canon_files) ? canon_files : files_dir);
+	}
+	if (out_dst_parent)
+		copy_str(out_dst_parent, PATH_MAX, canon_orig_parent);
+	return 0;
+}
+
+int file_browser_restore_entry(struct file_browser *b, const char *trash_name,
+			       enum file_conflict_policy conflict, struct file_op_result *out)
+{
+	char final_dst[PATH_MAX] = "", files_dir[PATH_MAX] = "", dst_parent[PATH_MAX] = "";
+	char fail_path[PATH_MAX] = "";
+	int fail_errno = 0, skipped = 0;
+
+	init_result(out);
+	if (trash_restore_one(b, trash_name, conflict, final_dst, &skipped,
+			      files_dir, dst_parent, fail_path, &fail_errno) != 0) {
+		record_result_error(b, out, "从回收站还原失败", fail_path, fail_errno);
+		return -1;
+	}
+	maybe_reload_view(b, files_dir, dst_parent, NULL);
+	finalize_single_success(b, out, final_dst, skipped);
+	return 0;
+}
+
+int file_browser_restore_selected(struct file_browser *b, enum file_conflict_policy conflict,
+				  struct file_op_result *out)
+{
+	char **names = NULL;
+	size_t count = 0;
+	struct file_op_result agg;
+	char last_dst[PATH_MAX] = "";
+
+	init_result(out);
+	memset(&agg, 0, sizeof(agg));
+	if (!b || !b->depth || !is_at_trash_root(b)) {
+		record_result_error(b, out, "仅可在回收站根目录执行还原",
+				    b ? b->current_path : "", EINVAL);
+		return -1;
+	}
+	if (collect_target_names(b, &names, &count) != 0) {
+		record_result_error(b, out, "没有可还原的回收站条目", b->current_path, errno);
+		return -1;
+	}
+	for (size_t i = 0; i < count; ++i) {
+		char final_dst[PATH_MAX] = "", fail_path[PATH_MAX] = "";
+		int fail_errno = 0, skipped = 0;
+
+		if (trash_restore_one(b, names[i], conflict, final_dst, &skipped,
+				      NULL, NULL, fail_path, &fail_errno) == 0) {
+			if (skipped)
+				++agg.skipped;
+			else
+				++agg.succeeded;
+			copy_str(last_dst, sizeof(last_dst), final_dst);
+		} else {
+			record_result_error(b, &agg, "从回收站还原失败", fail_path, fail_errno);
+		}
+	}
+	for (size_t i = 0; i < count; ++i)
+		free(names[i]);
+	free(names);
+
+	(void)reload_dir_ex(b, NULL, b->offset, 1, 0);
+	if (!b->count && b->offset)
+		sync_page(b, 0);
+	if (agg.failed == 0) {
+		agg.ok = 1;
+		copy_str(agg.path, sizeof(agg.path), last_dst);
+		clear_error(b);
+	} else {
+		agg.ok = 0;
+		set_error(b, "还原部分失败", agg.path, agg.err_no);
+	}
+	if (out)
+		*out = agg;
+	return agg.failed == 0 ? 0 : -1;
+}
+
+static void cleanup_matching_trashinfo(const struct file_browser *b, const char *canon_deleted)
+{
+	char files_dir[PATH_MAX], info_dir[PATH_MAX];
+	char canon_files[PATH_MAX], parent[PATH_MAX], base[NAME_MAX + 1];
+	char info_name[NAME_MAX + 1], info_path[PATH_MAX];
+	size_t blen;
+
+	if (resolve_trash_paths(b, NULL, files_dir, info_dir) != 0)
+		return;
+	if (!realpath(files_dir, canon_files))
+		return;
+	if (split_parent_base(canon_deleted, parent, base) != 0)
+		return;
+	if (strcmp(parent, canon_files) != 0)
+		return;
+	blen = strlen(base);
+	if (blen + FILE_TRASHINFO_SUFFIX_LEN > NAME_MAX)
+		return;
+	memcpy(info_name, base, blen);
+	memcpy(info_name + blen, ".trashinfo", FILE_TRASHINFO_SUFFIX_LEN + 1);
+	if (join_path(info_path, sizeof(info_path), info_dir, info_name) == 0)
+		(void)unlink(info_path);
+}
+
+int file_browser_delete_path(struct file_browser *b, const char *path,
+			     struct file_op_result *out)
+{
+	char canon_path[PATH_MAX], parent[PATH_MAX], base[NAME_MAX + 1];
+	char fail_path[PATH_MAX] = "";
+	int fail_errno = 0;
+
+	init_result(out);
+	if (!path || !path[0] || !strcmp(path, "/")) {
+		record_result_error(b, out, "永久删除失败", path ? path : "", EINVAL);
+		return -1;
+	}
+	if (resolve_entry_path(b, path, canon_path, fail_path, &fail_errno) != 0) {
+		record_result_error(b, out, "永久删除失败", fail_path, fail_errno);
+		return -1;
+	}
+	if (strcmp(canon_path, "/") == 0) {
+		record_result_error(b, out, "禁止删除根目录", canon_path, EINVAL);
+		return -1;
+	}
+	parent[0] = '\0';
+	(void)split_parent_base(canon_path, parent, base);
+	if (remove_tree_depth(canon_path, 0, fail_path, &fail_errno) != 0) {
+		record_result_error(b, out, "永久删除失败", fail_path, fail_errno);
+		return -1;
+	}
+	cleanup_matching_trashinfo(b, canon_path);
+	maybe_reload_view(b, parent, NULL, NULL);
+	finalize_single_success(b, out, canon_path, 0);
+	return 0;
+}
+
+int file_browser_delete_entry(struct file_browser *b, const char *name,
+			      struct file_op_result *out)
+{
+	char full[PATH_MAX];
+
+	init_result(out);
+	if (!b || !b->depth || !valid_entry_name(name)) {
+		record_result_error(b, out, "永久删除失败", name ? name : "", EINVAL);
+		return -1;
+	}
+	if (join_path(full, sizeof(full), b->current_path, name) != 0) {
+		record_result_error(b, out, "永久删除失败", name, errno);
+		return -1;
+	}
+	return file_browser_delete_path(b, full, out);
+}
+
+int file_browser_delete_selected(struct file_browser *b, struct file_op_result *out)
+{
+	char **names = NULL;
+	size_t count = 0;
+	struct file_op_result agg;
+	char last_deleted[PATH_MAX] = "";
+
+	init_result(out);
+	memset(&agg, 0, sizeof(agg));
+	if (!b || !b->depth) {
+		record_result_error(b, out, "永久删除失败", "", EINVAL);
+		return -1;
+	}
+	if (collect_target_names(b, &names, &count) != 0) {
+		record_result_error(b, out, "没有可永久删除的条目", b->current_path, errno);
+		return -1;
+	}
+	for (size_t i = 0; i < count; ++i) {
+		char full[PATH_MAX], canon[PATH_MAX], fail_path[PATH_MAX] = "";
+		int fail_errno = 0;
+
+		if (join_path(full, sizeof(full), b->current_path, names[i]) != 0) {
+			record_result_error(b, &agg, "永久删除失败", names[i], errno);
+			continue;
+		}
+		if (resolve_entry_path(b, full, canon, fail_path, &fail_errno) != 0) {
+			record_result_error(b, &agg, "永久删除失败", fail_path, fail_errno);
+			continue;
+		}
+		if (remove_tree_depth(canon, 0, fail_path, &fail_errno) == 0) {
+			cleanup_matching_trashinfo(b, canon);
+			++agg.succeeded;
+			copy_str(last_deleted, sizeof(last_deleted), canon);
+		} else {
+			record_result_error(b, &agg, "永久删除失败", fail_path, fail_errno);
+		}
+	}
+	for (size_t i = 0; i < count; ++i)
+		free(names[i]);
+	free(names);
+
+	(void)reload_dir_ex(b, NULL, b->offset, 1, 0);
+	if (!b->count && b->offset)
+		sync_page(b, 0);
+	if (agg.failed == 0) {
+		agg.ok = 1;
+		copy_str(agg.path, sizeof(agg.path), last_deleted);
+		clear_error(b);
+	} else {
+		agg.ok = 0;
+		set_error(b, "永久删除部分失败", agg.path, agg.err_no);
+	}
+	if (out)
+		*out = agg;
+	return agg.failed == 0 ? 0 : -1;
+}
+
+static void empty_dir_contents(struct file_browser *b, const char *dir_path,
+			       int count_items, struct file_op_result *agg)
+{
+	DIR *dir = opendir(dir_path);
+
+	if (!dir) {
+		if (errno != ENOENT)
+			record_result_error(b, agg, "清空回收站失败", dir_path, errno);
+		return;
+	}
+	for (;;) {
+		struct dirent *de;
+		char child[PATH_MAX], fail_path[PATH_MAX] = "";
+		int fail_errno = 0;
+
+		errno = 0;
+		de = readdir(dir);
+		if (!de) {
+			if (errno)
+				record_result_error(b, agg, "清空回收站失败", dir_path, errno);
+			break;
+		}
+		if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, ".."))
+			continue;
+		if (join_path(child, sizeof(child), dir_path, de->d_name) != 0) {
+			record_result_error(b, agg, "清空回收站失败", dir_path, errno);
+			continue;
+		}
+		if (remove_tree_depth(child, 0, fail_path, &fail_errno) == 0) {
+			if (count_items)
+				++agg->succeeded;
+		} else {
+			record_result_error(b, agg, "清空回收站失败", fail_path, fail_errno);
+		}
+	}
+	closedir(dir);
+}
+
+int file_browser_empty_trash(struct file_browser *b, struct file_op_result *out)
+{
+	char files_dir[PATH_MAX], info_dir[PATH_MAX];
+	struct file_op_result agg;
+
+	init_result(out);
+	memset(&agg, 0, sizeof(agg));
+	if (resolve_trash_paths(b, NULL, files_dir, info_dir) != 0) {
+		record_result_error(b, out, "定位回收站失败", "Trash", errno ? errno : ENOENT);
+		return -1;
+	}
+	empty_dir_contents(b, files_dir, 1, &agg);
+	empty_dir_contents(b, info_dir, 0, &agg);
+	if (b && b->in_trash) {
+		char canon_files[PATH_MAX];
+
+		if (realpath(files_dir, canon_files))
+			(void)open_canonical_dir(b, canon_files, 1, NULL, 0);
+	}
+	if (agg.failed == 0) {
+		agg.ok = 1;
+		copy_str(agg.path, sizeof(agg.path), files_dir);
+		clear_error(b);
+	} else {
+		agg.ok = 0;
+		set_error(b, "清空回收站部分失败", agg.path, agg.err_no);
+	}
+	if (out)
+		*out = agg;
+	return agg.failed == 0 ? 0 : -1;
+}
+
+/* -------------------------------------------------------------------------
+ * Error inspection getters
+ * ------------------------------------------------------------------------- */
+
+int file_browser_last_errno(const struct file_browser *b)
+{
+	return b ? b->last_errno : 0;
+}
+
+const char *file_browser_last_error(const struct file_browser *b)
+{
+	return b ? b->last_error : "";
+}
+
+const char *file_browser_last_error_path(const struct file_browser *b)
+{
+	return b ? b->last_error_path : "";
 }
