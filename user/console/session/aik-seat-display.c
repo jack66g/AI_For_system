@@ -235,6 +235,284 @@ static void launch(const struct passwd *account, const char *tty, int pixels, in
 	_exit(3);
 }
 
+/* A key value is (type << 8) | value, type 1 being a function key F(value). Only F200-F255
+ * are taken, and they are empty by default. */
+#define KEYMAP_FN 0x0100
+#define FUNC_FIRST 200
+#define FUNC_LAST 255
+#define KEYMAP_STRING_MAX 512
+
+/* One keymap entry: keymap table (modifier mask) and keycode -> a sequence the desktop knows. */
+struct combo_key {
+	unsigned char table, key;
+	const char *text;
+};
+
+/*
+ * The built-in keymap translates the Shift and Ctrl chords into the same bytes as the
+ * unmodified keys, so the desktop (aik_input_parse_sequence) cannot tell Shift+arrow from
+ * arrow, or Ctrl+Enter from Enter. Before the desktop starts, the entries below are pointed
+ * at function slots holding the sequences it does know; the old values go back when it exits.
+ * The keymap and the function strings are shared by the whole machine, not kept per VT:
+ * while the desktop session is up, the other consoles (tty2, say) report the same strings
+ * for these chords. That is accepted.
+ */
+static const struct combo_key combo_keys[] = {
+	{ 4, 28, "\x1b[13;5u" },
+	{ 5, 28, "\x1b[13;5u" },
+	{ 4, 96, "\x1b[13;5u" },
+	{ 5, 96, "\x1b[13;5u" },
+	{ 1, 105, "\x1b[1;2D" },
+	{ 1, 106, "\x1b[1;2C" },
+	{ 1, 102, "\x1b[1;2H" },
+	{ 1, 107, "\x1b[1;2F" },
+	{ 1, 15, "\x1b[Z" },
+	/* The desktop does not know a shifted up or down key: report them unshifted, so they
+	 * are at least not dead (Shift+Down is 0x020b by default, which scrolls the console back
+	 * and gives the desktop nothing). */
+	{ 1, 103, "\x1b[A" },
+	{ 1, 104, "\x1b[B" },
+};
+#define COMBO_COUNT (sizeof(combo_keys) / sizeof(combo_keys[0]))
+
+/*
+ * Console keymap access: in the product it is ioctl on /dev/ttyN, the unit test passes a fake.
+ * All four functions return 0 or -1.
+ */
+struct keymap_io {
+	int (*get_entry)(void *ctx, unsigned char table, unsigned char key, unsigned short *value);
+	int (*set_entry)(void *ctx, unsigned char table, unsigned char key, unsigned short value);
+	int (*get_string)(void *ctx, unsigned char func, char *text, size_t size);
+	int (*set_string)(void *ctx, unsigned char func, const char *text);
+};
+
+/* No request completes halfway: one interrupted by a signal (no SA_RESTART) is retried. */
+static int kbd_ioctl(int fd, unsigned long request, void *arg)
+{
+	while (ioctl(fd, request, arg)) {
+		if (errno != EINTR)
+			return -1;
+	}
+	return 0;
+}
+
+static int kbd_get_entry(void *ctx, unsigned char table, unsigned char key, unsigned short *value)
+{
+	struct kbentry entry = { .kb_table = table, .kb_index = key };
+
+	if (kbd_ioctl(*(int *)ctx, KDGKBENT, &entry))
+		return -1;
+	*value = entry.kb_value;
+	return 0;
+}
+
+static int kbd_set_entry(void *ctx, unsigned char table, unsigned char key, unsigned short value)
+{
+	struct kbentry entry = { .kb_table = table, .kb_index = key, .kb_value = value };
+
+	return kbd_ioctl(*(int *)ctx, KDSKBENT, &entry);
+}
+
+static int kbd_get_string(void *ctx, unsigned char func, char *text, size_t size)
+{
+	struct kbsentry entry = { .kb_func = func };
+
+	if (!size || kbd_ioctl(*(int *)ctx, KDGKBSENT, &entry))
+		return -1;
+	memcpy(text, entry.kb_string, size - 1);
+	text[size - 1] = '\0';
+	return 0;
+}
+
+static int kbd_set_string(void *ctx, unsigned char func, const char *text)
+{
+	struct kbsentry entry = { .kb_func = func };
+	size_t length = strlen(text) + 1;
+
+	if (length > sizeof(entry.kb_string))
+		return -1;
+	memcpy(entry.kb_string, text, length);
+	return kbd_ioctl(*(int *)ctx, KDSKBSENT, &entry);
+}
+
+static const struct keymap_io console_keymap = {
+	.get_entry = kbd_get_entry,
+	.set_entry = kbd_set_entry,
+	.get_string = kbd_get_string,
+	.set_string = kbd_set_string,
+};
+
+/*
+ * The installation log. saved is the value found before the install, restore the value
+ * written back once the desktop exits.
+ * Slots: func 0 means no free slot was found, and the entries that use it are skipped;
+ * reused means the old string was already ours (a previous proxy never got to restore it).
+ */
+struct combo_slot {
+	unsigned char func, reused;
+	const char *text;
+};
+
+struct combo_cell {
+	unsigned char table, key;
+	unsigned short saved, restore;
+};
+
+struct combo_keymap {
+	const struct keymap_io *io;
+	void *ctx;
+	size_t slot_count, cell_count;
+	int skipped;		/* entries skipped for want of a free slot */
+	int error;		/* errno of the ioctl that failed */
+	struct combo_slot slots[COMBO_COUNT];
+	struct combo_cell cells[COMBO_COUNT];
+};
+
+/* Is the value one of this feature's own keys, F200-F255? */
+static int combo_own(unsigned short value)
+{
+	return (value & 0xff00) == KEYMAP_FN && (value & 0xff) >= FUNC_FIRST;
+}
+
+static struct combo_slot *combo_slot(struct combo_keymap *state, const char *text)
+{
+	for (size_t i = 0; i < state->slot_count; ++i) {
+		if (!strcmp(state->slots[i].text, text))
+			return &state->slots[i];
+	}
+	return NULL;
+}
+
+/*
+ * Write the logged changes back, in reverse order: the entries leave the function slots
+ * first, then the slots are cleared.
+ * exiting = 0: the install failed halfway, put back what was there before it (saved).
+ * exiting = 1: the desktop has exited, write restore. Every change is attempted before
+ * returning; -1 means something was not written back.
+ */
+static int combo_restore(struct combo_keymap *state, int exiting)
+{
+	const struct keymap_io *io = state->io;
+	int failed = 0;
+
+	while (state->cell_count) {
+		const struct combo_cell *cell = &state->cells[--state->cell_count];
+
+		if (io->set_entry(state->ctx, cell->table, cell->key,
+				  exiting ? cell->restore : cell->saved))
+			failed = 1;
+	}
+	while (state->slot_count) {
+		const struct combo_slot *slot = &state->slots[--state->slot_count];
+
+		/* A used slot was empty or already ours; ours is written back as empty on exit. */
+		if (slot->func && io->set_string(state->ctx, slot->func,
+						 exiting || !slot->reused ? "" : slot->text))
+			failed = 1;
+	}
+	return failed ? -1 : 0;
+}
+
+/*
+ * Returns 1 when installed: combo_restore(state, 1) is due once the desktop exits. Returns 0
+ * when not installed and the console is as it was (an ioctl failure has already undone the
+ * changes made; entries without a free slot are skipped).
+ */
+static int combo_install(struct combo_keymap *state, const struct keymap_io *io, void *ctx)
+{
+	memset(state, 0, sizeof(*state));
+	state->io = io;
+	state->ctx = ctx;
+
+	/* Each distinct string takes one function slot: the first empty one from F200 on. */
+	for (size_t i = 0; i < COMBO_COUNT; ++i) {
+		const char *text = combo_keys[i].text;
+		struct combo_slot slot = { .text = text };
+		char current[KEYMAP_STRING_MAX];
+		unsigned func;
+
+		if (combo_slot(state, text))
+			continue;
+		for (func = FUNC_FIRST; func <= FUNC_LAST; ++func) {
+			if (io->get_string(ctx, (unsigned char)func, current, sizeof(current)))
+				goto failed;
+			/* Empty by default, or already ours from a proxy that did not restore it. */
+			if (!current[0] || !strcmp(current, text))
+				break;
+		}
+		if (func > FUNC_LAST) {
+			state->slots[state->slot_count++] = slot;
+			continue;
+		}
+		slot.func = (unsigned char)func;
+		slot.reused = current[0] != '\0';
+		if (io->set_string(ctx, slot.func, text))
+			goto failed;
+		state->slots[state->slot_count++] = slot;
+	}
+
+	/* Point the entries at the slots and log their old values. */
+	for (size_t i = 0; i < COMBO_COUNT; ++i) {
+		const struct combo_key *key = &combo_keys[i];
+		const struct combo_slot *slot = combo_slot(state, key->text);
+		struct combo_cell cell = { .table = key->table, .key = key->key };
+
+		if (!slot->func) {
+			state->skipped++;
+			continue;
+		}
+		if (io->get_entry(ctx, cell.table, cell.key, &cell.saved))
+			goto failed;
+		cell.restore = cell.saved;
+		/* Already our own key (a previous proxy was SIGKILLed): on exit do not write it
+		 * back as the default, write the same keycode from table 0 instead. */
+		if (combo_own(cell.saved) && io->get_entry(ctx, 0, cell.key, &cell.restore))
+			goto failed;
+		if (io->set_entry(ctx, cell.table, cell.key, KEYMAP_FN | slot->func))
+			goto failed;
+		state->cells[state->cell_count++] = cell;
+	}
+	return state->cell_count != 0;
+
+failed:
+	state->error = errno;
+	combo_restore(state, 0);
+	return 0;
+}
+
+/*
+ * Returns 1 when installed: combo_restore(state, 1) is due once the desktop exits. Returns 0
+ * when the console was left alone or is back as it was: the desktop starts as before, with
+ * at most one line on stderr (no user data).
+ */
+static int combo_setup(struct combo_keymap *state, int *tty)
+{
+	int on = combo_install(state, &console_keymap, tty);
+
+	if (state->error)
+		fprintf(stderr, "aik-seat-display: keymap: combo keys not installed (%s)\n",
+			strerror(state->error));
+	else if (state->skipped)
+		fprintf(stderr, "aik-seat-display: keymap: %d of %zu combo keys skipped"
+			" (function slots full)\n", state->skipped, COMBO_COUNT);
+	return on;
+}
+
+/*
+ * The console's switching (VT_SETMODE) belongs to a program while it runs. The text session
+ * that may have run on this console before (fbterm) leaves it pointing at a process that no
+ * longer exists, and the desktop then refuses the seat with "Device or resource busy" until
+ * the machine restarts. This session is the foreground one on the console (checked above), so
+ * the switching is nobody's to keep: take it back before the desktop starts. Returns 0, or -1
+ * with errno.
+ */
+static int take_switching(int tty)
+{
+	struct vt_mode automatic = { .mode = VT_AUTO };
+
+	return kbd_ioctl(tty, VT_SETMODE, &automatic);
+}
+
 static int relay(int fd, struct pointer_device *pointers, size_t pointer_count,
 		 int tty, unsigned vt, pid_t child,
 		 const struct aik_display_layout *layout, unsigned char *screen,
@@ -462,6 +740,8 @@ int main(int argc, char **argv)
 	if (screen == MAP_FAILED || pixels == MAP_FAILED ||
 	    send(control[0], &layout, sizeof(layout), MSG_NOSIGNAL) != sizeof(layout))
 		return 3;
+	if (take_switching(tty))
+		return 3;
 	pid_t child = fork();
 
 	if (!child)
@@ -469,8 +749,14 @@ int main(int argc, char **argv)
 	if (child < 0)
 		return 3;
 	close(control[1]);
+	/* Touch the keymap only once the desktop is really starting (fork succeeded); every
+	 * return path of relay() passes through the restore below. */
+	struct combo_keymap combos;
+	int combos_on = combo_setup(&combos, &tty);
 	int status = relay(control[0], pointers, pointer_count, tty, vt, child, &layout, screen, pixels);
 
+	if (combos_on && combo_restore(&combos, 1))
+		fprintf(stderr, "aik-seat-display: keymap: combo keys not fully restored\n");
 	if (is_graphical_seat(tty, vt)) {
 		struct vt_mode reset = { .mode = VT_AUTO };
 		(void)ioctl(tty, KDSETMODE, KD_TEXT);
