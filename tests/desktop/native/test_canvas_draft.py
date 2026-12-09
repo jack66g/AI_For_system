@@ -131,7 +131,7 @@ def run(root):
             key(b"\x1b[19~", "Canvas opened.")
             key(b"\x1b[18~", "AI workspace opened.")
             assert not model.calls, "desktop navigation must not send the draft"
-            key(b"\r", "Chat turn saved.", "Recent messages (4)", proof="02-saved-draft")
+            key(b"\n", "Chat turn saved.", "Recent messages (4)", proof="02-saved-draft")
             assert len(model.calls) == 1
             turns = json.dumps(model.calls[0]["messages"], ensure_ascii=False)
             assert all(value in turns for value in ("蓝杉", natural, "aik-canvas", "<=512"))
@@ -190,7 +190,7 @@ def run(root):
             assert heads() == [(1,), (4,)]
             key(b"b")
             key("再简短一点".encode())
-            key(b"\r", "Chat turn saved.", "Recent messages (4)")
+            key(b"\n", "Chat turn saved.", "Recent messages (4)")
             key(b"g")
             assert heads() == [(1,), (4,)]
             assert len(model.calls) == 3
