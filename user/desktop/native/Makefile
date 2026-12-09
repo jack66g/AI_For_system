@@ -115,6 +115,20 @@ test-ime: $(BINARY)
 	AIK_IME_DATA="$(RIME_DATA)" python3 ../../../tests/desktop/native/test_ime.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
 		"$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)" "$(OCC)" "$(IME)"
 
+# What the shell wires for the pointer: the I-beam over text fields, edit keys
+# and mouse selection in Settings and the composer, the wheel, the dock's 中/英
+# pill and the Files pin kept across restarts. Terminal mouse reports drive the
+# pointer path of the frame.png preview; the second script runs the Rime helper.
+.PHONY: test-wire
+test-wire: $(BINARY)
+	$(MAKE) -C ../../../user/input-method/aikime all
+	$(MAKE) -C ../../ai-runtime/observation BUILD_DIR="$(abspath $(BUILD_DIR))" all \
+		"$(abspath $(BUILD_DIR))/test_occ_database"
+	python3 ../../../tests/desktop/native/test_pointer.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
+		"$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)" "$(OCC)"
+	AIK_IME_DATA="$(RIME_DATA)" python3 ../../../tests/desktop/native/test_dock_ime.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
+		"$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)" "$(OCC)" "$(IME)"
+
 # Run the W-7 preview transaction and installed workspace in an isolated root.
 .PHONY: test-component
 test-component: $(BINARY)

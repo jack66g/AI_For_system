@@ -8,7 +8,11 @@
 
 enum { CANVAS_PAGE = 6, CANVAS_HITS = 64, CANVAS_X11_LIMIT = 4 };
 enum canvas_mode { CANVAS_HIDDEN, CANVAS_SWITCHER, CANVAS_DRAFT_TARGET, CANVAS_DRAFT_REVIEW, CANVAS_DESKTOP, CANVAS_FILES, CANVAS_APPS, CANVAS_X11, CANVAS_APPEARANCE, CANVAS_MANAGE, CANVAS_TIMER_PANEL, CANVAS_HISTORY, CANVAS_PREVIEW, CANVAS_RENAME };
-enum canvas_control { CANVAS_STAY, CANVAS_BACK_AI, CANVAS_EXIT, CANVAS_OPEN_NOTICES, CANVAS_OPEN_SETTINGS, CANVAS_OPEN_STATUS, CANVAS_OPEN_X11, CANVAS_CLOSE_X11 };
+/* CANVAS_TOGGLE_IME: the dock's 中/英 pill was clicked. The shell runs the same
+ * switch as the workspace button (the composer's WORK_IME action). */
+enum canvas_control { CANVAS_STAY, CANVAS_BACK_AI, CANVAS_EXIT, CANVAS_OPEN_NOTICES, CANVAS_OPEN_SETTINGS, CANVAS_OPEN_STATUS, CANVAS_OPEN_X11, CANVAS_CLOSE_X11, CANVAS_TOGGLE_IME };
+
+struct sqlite3;
 
 enum canvas_arrow { CANVAS_UP, CANVAS_DOWN, CANVAS_LEFT, CANVAS_RIGHT };
 
@@ -105,7 +109,11 @@ struct canvas_ui {
 	size_t name_len;
 	int name_overflow;
 	/* Bottom dock task area. */
-	int files_pinned;	/* Files stays in the task area without an open window */
+	/* Files stays in the task area without an open window. Kept per user in the
+	 * canvas store's database (workspaces.db, table dock_settings). */
+	int files_pinned;
+	struct sqlite3 *dock;	/* the shell's second connection to that database */
+	int ime;	/* input method the dock shows: 1 Chinese pinyin, 0 English, -1 no pinyin service */
 	int dock_scroll;	/* horizontal scroll of the task area, in logical pixels */
 	int dock_menu;		/* the Files pin menu is open */
 	unsigned char dock_art_tried[CANVAS_X11_LIMIT];	/* X11 slots whose theme icon was looked up */

@@ -3,8 +3,10 @@
 #include "canvas_ui.h"
 #include "file_browser.h"
 #include "x11_wire.h"
+#include "sqlite3.h"
 
 #include <inttypes.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -321,30 +323,90 @@ static void dock_arrow(struct canvas_ui *ui, struct surface *s, int x, int key, 
 		hot(ui, x, y + 4, DOCK_ARROW, 44, key);
 }
 
-/* The input method indicator: keyboard glyph and the active scripts. */
+/* The input method indicator: keyboard glyph and the script in use now. The
+ * shell keeps ui->ime in step with the composer's 中/英 switch, so the pill
+ * says what the workspace button says. Without a pinyin service every field
+ * takes English directly; the pill then says so dimmed. */
 static void dock_ime(struct canvas_ui *ui, struct surface *s)
 {
 	int x = DESKTOP_DOCK_IME_X, y = DESKTOP_DOCK_Y, live = uses_dock(ui->mode);
 	int light = visible_layout(ui)->theme == CANVAS_LIGHT;
 	int hovered = live && !ui->dock_menu && ui->dock_hover == 'i';
-	int text = x + 27;
+	int chinese = ui->ime > 0, absent = ui->ime < 0;
+	int text = x + 27, room;
+	uint32_t ink = chinese ? WHITE : dock_ink(ui, absent);
 
 	panel(s, x, y + 9, DESKTOP_DOCK_IME_W, 34, 7,
+	      chinese ? 0x145647 :
 	      light ? (hovered ? 0xb3cccc : DOCK_HOVER_LIGHT) : (hovered ? DOCK_HOVER_DARK : 0x263a45));
-	if (!surface_icon(s, DESKTOP_ICON_KEYBOARD, x + 6, y + 17, 18, dock_ink(ui, 0)))
+	if (!surface_icon(s, DESKTOP_ICON_KEYBOARD, x + 6, y + 17, 18, ink))
 		text = x + 17;
-	writing(s, text, y + 17, DESKTOP_DOCK_IME_W - (text - x) - 1, 16, 1, dock_ink(ui, 0), "中/英");
+	room = DESKTOP_DOCK_IME_W - (text - x) - 1;
+	/* One ideograph is as wide as the font: centre it in the room after the glyph. */
+	writing(s, text + room / 2 - 8, y + 17, room / 2 + 8, 16, 1, ink, chinese ? "中" : "英");
 	if (live)
 		hot(ui, x, y + 4, DESKTOP_DOCK_IME_W, 44, 'i');
 	if (hovered)
-		dock_tip(s, x, y, "中 / 英");
+		dock_tip(s, x, y, absent ? "英文直接输入 · 拼音输入法不可用" :
+			 chinese ? "中文 · 拼音 · 点击或 Ctrl+空格切到英文" :
+			 "英文直接输入 · 点击或 Ctrl+空格切到拼音");
+}
+
+/* Files stays in the task area across restarts: its row lives in the canvas
+ * store's database beside the edge preferences. The table is additive, so a
+ * workspace written here still opens with an older shell. */
+#define CANVAS_DATABASE "workspaces.db"
+#define DOCK_SCHEMA "CREATE TABLE IF NOT EXISTS dock_settings(one INTEGER PRIMARY KEY CHECK(one=1)," \
+	" files_pinned INTEGER NOT NULL CHECK(files_pinned IN (0,1)))"
+
+static void files_pinned_load(struct canvas_ui *ui, const char *directory)
+{
+	char path[PATH_MAX];
+	sqlite3_stmt *q;
+
+	/* Pinned is what a workspace without a row means. */
+	ui->files_pinned = 1;
+	if (snprintf(path, sizeof(path), "%s/" CANVAS_DATABASE, directory) >= (int)sizeof(path) ||
+	    sqlite3_open_v2(path, &ui->dock, SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOFOLLOW, NULL)) {
+		if (ui->dock)
+			sqlite3_close(ui->dock);
+		ui->dock = NULL;
+		return;
+	}
+	sqlite3_busy_timeout(ui->dock, 600);
+	if (sqlite3_exec(ui->dock, DOCK_SCHEMA, NULL, NULL, NULL) != SQLITE_OK)
+		return;
+	q = NULL;
+	if (sqlite3_prepare_v2(ui->dock, "SELECT files_pinned FROM dock_settings WHERE one=1", -1, &q, NULL) == SQLITE_OK &&
+	    sqlite3_step(q) == SQLITE_ROW)
+		ui->files_pinned = sqlite3_column_int(q, 0) == 1;
+	sqlite3_finalize(q);
 }
 
 static void files_pinned_set(struct canvas_ui *ui, int pinned)
 {
+	sqlite3_stmt *q;
+	size_t used;
+	int saved = 0;
+
 	ui->files_pinned = pinned;
 	snprintf(ui->app_notice, sizeof(ui->app_notice), "%s", pinned ? "已把「文件」固定到任务栏。" :
 		 "已取消固定「文件」。文件窗口打开时它仍会出现在任务栏。");
+	if (ui->dock) {
+		q = NULL;
+		if (sqlite3_prepare_v2(ui->dock, "INSERT INTO dock_settings(one,files_pinned) VALUES(1,?1)"
+					" ON CONFLICT(one) DO UPDATE SET files_pinned=excluded.files_pinned",
+					-1, &q, NULL) == SQLITE_OK) {
+			sqlite3_bind_int(q, 1, pinned);
+			saved = sqlite3_step(q) == SQLITE_DONE;
+		}
+		sqlite3_finalize(q);
+	}
+	if (!saved) {
+		used = strlen(ui->app_notice);
+		snprintf(ui->app_notice + used, sizeof(ui->app_notice) - used, "%s",
+			 "本次有效，但没能写入画布状态。");
+	}
 	puts(pinned ? "File manager pinned to the taskbar." : "File manager unpinned from the taskbar.");
 }
 
@@ -553,6 +615,8 @@ int canvas_ui_open(struct canvas_ui *ui, const char *directory)
 	ui->dock_menu = 0;
 	memset(ui->dock_art_tried, 0, sizeof(ui->dock_art_tried));
 	ui->store = canvas_open(directory);
+	if (ui->store)
+		files_pinned_load(ui, directory);
 	return ui->store ? 0 : -1;
 }
 
@@ -587,6 +651,9 @@ void canvas_ui_close(struct canvas_ui *ui)
 		ui->overview_art[i] = NULL;
 	}
 	app_catalog_close(&ui->apps);
+	if (ui->dock)
+		sqlite3_close(ui->dock);
+	ui->dock = NULL;
 	canvas_close(ui->store);
 	ui->store = NULL;
 }
@@ -3451,6 +3518,8 @@ enum canvas_control canvas_ui_click(struct canvas_ui *ui, int x, int y)
 			}
 			if (ui->mode == CANVAS_DESKTOP && hit->key >= CANVAS_PIN_MOUSE)
 				return run_pin(ui, (size_t)(hit->key - CANVAS_PIN_MOUSE));
+			if (hit->key == 'i' && uses_dock(ui->mode))
+				return CANVAS_TOGGLE_IME;
 			return canvas_ui_key(ui, (unsigned char)hit->key);
 		}
 	}

@@ -43,7 +43,12 @@ enum edge_target { EDGE_OUTSIDE, EDGE_TOGGLE, EDGE_OPEN_AI, EDGE_OPEN_TASK, EDGE
 struct stage {
 	struct surface surface;
 	const char *output;
+	/* The framebuffer seat (--fb), or NULL for the frame.png preview. Pointer
+	 * state is read through pointer_state(): the seat's, or without a seat the
+	 * soft pointer that terminal mouse reports move. */
 	struct fb_seat *seat;
+	struct fb_seat soft;
+	int selection_dirty;	/* a mouse selection changed since the last frame */
 	int timer_fd, key_fd;
 	size_t timer_source, chat_source, signal_source, ime_source, model_source, key_source;
 	size_t key_length, x11_source;
@@ -88,6 +93,8 @@ struct stage {
 
 static void model_cancel(struct stage *v);
 static void update_pointer(struct stage *v);
+static int preview_pointer(struct stage *v, enum dsk_control *action);
+static enum dsk_control seat_update(struct stage *v, enum seat_event event, const struct seat_mouse_report *report);
 
 static const char *field(const aik_json *object, const char *key)
 {
@@ -103,6 +110,20 @@ static int task_unread(const struct workspace *w)
 	for (size_t i = 0; i < w->activity_count; ++i)
 		count += w->unread[i];
 	return count;
+}
+
+/* Pointer state of either input path: the framebuffer seat's, or without one
+ * the soft pointer that terminal mouse reports move over the frame.png preview. */
+static struct fb_seat *pointer_state(struct stage *v)
+{
+	return v->seat ? v->seat : &v->soft;
+}
+
+/* The view on screen has text fields that take edit keys and mouse selection:
+ * Settings over anything, or the AI workspace. */
+static int text_view(const struct stage *v)
+{
+	return v->workspace.settings != SETTINGS_CLOSED || v->canvases.mode == CANVAS_HIDDEN;
 }
 
 enum {
@@ -442,6 +463,8 @@ static int redraw(struct stage *v, const char *announcement)
 		memset(v->workspace.unread, 0, sizeof(v->workspace.unread));
 	int64_t count = v->canvases.reminders_total + task_unread(&v->workspace);
 
+	/* The dock's 中/英 pill reads what the composer's switch last set. */
+	v->canvases.ime = v->workspace.chat.ime == IME_READY ? (v->workspace.chat.pinyin ? 1 : 0) : -1;
 	if (v->canvases.mode == CANVAS_HIDDEN) {
 		v->workspace.voice_present = voice_available(v);
 		v->workspace.voice_status = voice_label(v);
@@ -467,8 +490,8 @@ static int redraw(struct stage *v, const char *announcement)
 		workspace_confirm_draw(s, &v->child.confirmation, v->confirmation_focus);
 	}
 	edge_draw(v);
+	update_pointer(v);
 	if (v->seat) {
-		update_pointer(v);
 		v->seat->pointer_amber = canvas_ui_pointer_amber(&v->canvases);
 		if (fb_seat_present(v->seat, s)) {
 			perror("framebuffer draw");
@@ -479,6 +502,7 @@ static int redraw(struct stage *v, const char *announcement)
 		return -1;
 	}
 	v->confirmation_drawn = !v->seat || v->seat->active ? v->child.confirmation.id : 0;
+	v->selection_dirty = 0;
 	if (announcement)
 		puts(announcement);
 	return 0;
@@ -1024,8 +1048,7 @@ static void cancel_x11_grab(struct stage *v)
 	if (v->x11_grab.buttons) {
 		x11_process_release(&v->x11[v->x11_grab.slot]);
 		v->x11_grab.buttons = 0;
-		if (v->seat)
-			v->seat->drag_cancelled = 1;
+		pointer_state(v)->drag_cancelled = 1;
 	}
 }
 
@@ -1375,6 +1398,14 @@ static void answer_confirmation(struct stage *v, int allow)
 	v->confirmation_press = 0;
 }
 
+/* The desktop has one 中/英 switch, the composer's WORK_IME action: the
+ * workspace button, the Ctrl+Space key and the dock's pill all run it, so
+ * they cannot disagree. */
+static void ime_toggle(struct stage *v)
+{
+	(void)workspace_input(&v->workspace, 0);
+}
+
 static enum dsk_control input_key(struct stage *v, unsigned char key, int *stop)
 {
 	struct composer *chat = &v->workspace.chat;
@@ -1413,7 +1444,15 @@ static enum dsk_control input_key(struct stage *v, unsigned char key, int *stop)
 	if (v->canvases.mode != CANVAS_HIDDEN) {
 		int review_visible = v->canvases.mode == CANVAS_DRAFT_REVIEW && !v->canvases.show_base;
 		int time_visible = v->canvases.mode == CANVAS_TIMER_PANEL && v->canvases.timer_proposed;
-		enum dsk_control action = canvas_control_result(canvas_ui_key(&v->canvases, key));
+		enum dsk_control action;
+
+		if (!key) {
+			/* Ctrl+Space switches 中/英 over a canvas as well. No canvas and
+			 * no X11 window ever took this key. */
+			ime_toggle(v);
+			return DSK_CONTROL_NONE;
+		}
+		action = canvas_control_result(canvas_ui_key(&v->canvases, key));
 
 		/* Draw confirmation before accepting another key from the same input. */
 		*stop = (!review_visible && v->canvases.mode == CANVAS_DRAFT_REVIEW && !v->canvases.show_base) ||
@@ -1502,6 +1541,17 @@ static enum dsk_control desktop_sequence(struct stage *v)
 	}
 	if (len == 5 && !memcmp(key, "\x1b[21~", 5))
 		return DSK_CONTROL_SETTINGS;
+	/* A text field of the view on screen owns the edit sequences: the composer
+	 * while the AI workspace is shown, a field of Settings while it is open.
+	 * They then never reach the canvas arrows. An X11 window, a canvas and the
+	 * notice drawer keep their keys even when the composer is still in its
+	 * editing state underneath. */
+	if (v->notice.tab == NOTICE_CLOSED && text_view(v)) {
+		enum dsk_control action;
+
+		if (workspace_sequence(&v->workspace, key, len, &action))
+			return action;
+	}
 	if (v->notice.tab != NOTICE_CLOSED || v->workspace.settings != SETTINGS_CLOSED)
 		return DSK_CONTROL_NONE;
 	if (len == 5 && !memcmp(key, "\x1b[24~", 5) && v->canvases.mode == CANVAS_X11)
@@ -1537,17 +1587,44 @@ static enum dsk_control desktop_sequence(struct stage *v)
 	return DSK_CONTROL_NONE;
 }
 
+/* Typed keys end a drag in the making: the hints of the canvas go away, and a
+ * button still held no longer counts as dragged when it comes up. */
+static void end_drag(struct stage *v)
+{
+	if (pointer_state(v)->pressed)
+		pointer_state(v)->drag_cancelled = 1;
+	canvas_ui_drag_clear(&v->canvases);
+}
+
+/* Whether the escape sequence still waiting for the rest of it may turn out to
+ * be a terminal mouse report of the preview: it is ESC, ESC [ or begins with
+ * ESC [ <. */
+static int report_pending(const struct stage *v)
+{
+	size_t shown = v->key_length < 3 ? v->key_length : 3;
+
+	return shown > 0 && !memcmp(v->sequence, "\x1b[<", shown);
+}
+
 static enum dsk_control byte_input(void *context, const unsigned char *bytes, size_t size)
 {
 	struct stage *v = context;
 	enum dsk_control action = DSK_CONTROL_NONE;
-	int stop = 0, processed = 0;
+	int stop = 0, processed = 0, pointer = 0;
+	/* What this read held besides mouse reports: plain keys, other escape
+	 * sequences, or its own unfinished one (opening: how much of that one the
+	 * last read had already brought, for when nothing came in front of it). */
+	int plain = 0, sequence = 0;
+	size_t opening = v->key_length;
 
 	if (v->seat && !v->seat->active)
 		return DSK_CONTROL_NONE;
-	if (v->seat && v->seat->pressed)
-		v->seat->drag_cancelled = 1;
-	canvas_ui_drag_clear(&v->canvases);
+	/* Typed keys end a drag in the making. The seat hears its pointer devices
+	 * through their own descriptors, so every byte of its keyboard is typing.
+	 * The preview's terminal mouse reports come in among the keys, and a read
+	 * may cut one in two, so there what was typing is sorted out below. */
+	if (v->seat)
+		end_drag(v);
 	for (size_t i = 0; i < size && action == DSK_CONTROL_NONE && !stop; ++i) {
 		unsigned char key = bytes[i];
 
@@ -1558,9 +1635,28 @@ static enum dsk_control byte_input(void *context, const unsigned char *bytes, si
 			if (v->key_length == 3 && v->sequence[1] == '[' && key == '[')
 				continue;
 			if (key >= 0x40 && key <= 0x7e) {
+				if (!v->seat && report_pending(v)) {
+					/* Keys read in front of a report are painted first: the
+					 * report's answer then comes after them. */
+					if (processed) {
+						action = repaint(v, action);
+						processed = 0;
+						if (action != DSK_CONTROL_NONE) {
+							v->key_length = 0;
+							break;
+						}
+					}
+					if (preview_pointer(v, &action)) {
+						/* A terminal mouse report of the preview: it ran the
+						 * pointer path, which repaints by itself. */
+						v->key_length = 0;
+						pointer = 1;
+						continue;
+					}
+				}
 				action = desktop_sequence(v);
 				v->key_length = 0;
-				processed = 1;
+				processed = sequence = 1;
 			}
 			continue;
 		}
@@ -1571,7 +1667,7 @@ static enum dsk_control byte_input(void *context, const unsigned char *bytes, si
 			}
 			v->key_length = 0;
 			action = input_key(v, 27, &stop);
-			processed = 1;
+			processed = plain = 1;
 			if (action != DSK_CONTROL_NONE || stop)
 				break;
 		}
@@ -1580,14 +1676,26 @@ static enum dsk_control byte_input(void *context, const unsigned char *bytes, si
 			v->key_length = 1;
 		} else {
 			action = input_key(v, key, &stop);
-			processed = 1;
+			processed = plain = 1;
 		}
 	}
-	struct itimerspec timeout = { .it_value.tv_nsec = v->key_length ? 45000000 : 0 };
+	if (!v->seat && (plain || sequence ||
+			 (v->key_length > (plain || sequence || pointer ? 0 : opening) && !report_pending(v))))
+		end_drag(v);
+	/* The deadline sorts out a lone ESC. The preview's terminal may hand a
+	 * mouse report over in pieces: ESC [ and ESC [ < … are the start of one,
+	 * not of a key, and are left for the rest to arrive. */
+	int unsettled = v->key_length && (v->seat || v->key_length < 2 || !report_pending(v));
+	struct itimerspec timeout = { .it_value.tv_nsec = unsettled ? 45000000 : 0 };
 
 	if (timerfd_settime(v->key_fd, 0, &timeout, NULL))
 		return DSK_CONTROL_ERROR;
-	return processed ? repaint(v, action) : DSK_CONTROL_NONE;
+	/* The keys of a read share one repaint, as ever, whatever else the read
+	 * held; a read of nothing but pointer reports comes back as it is, since
+	 * their own path has painted. */
+	if (processed)
+		return repaint(v, action);
+	return action;
 }
 
 static enum dsk_control key_deadline(struct stage *v)
@@ -1599,12 +1707,17 @@ static enum dsk_control key_deadline(struct stage *v)
 		return DSK_CONTROL_NONE;
 	if (bytes != sizeof(expired))
 		return DSK_CONTROL_ERROR;
-	int escape = v->key_length == 1;
+	int escape = v->key_length == 1 && (!v->seat || v->seat->active);
 	int stop = 0;
 
 	v->key_length = 0;
-	return escape && (!v->seat || v->seat->active) ?
-		repaint(v, input_key(v, 27, &stop)) : DSK_CONTROL_NONE;
+	if (!escape)
+		return DSK_CONTROL_NONE;
+	/* The preview leaves it to the keys to say what a byte was: a lone ESC
+	 * that nothing followed is the Escape key, and so is typing. */
+	if (!v->seat)
+		end_drag(v);
+	return repaint(v, input_key(v, 27, &stop));
 }
 
 static int prepare_input(struct stage *v, struct dsk_observer *observer)
@@ -1731,10 +1844,19 @@ static void enable_system_refresh(struct stage *v, struct dsk_observer *observer
 	observer->control_fds[observer->control_count++] = fd;
 }
 
+/* Logical coordinates of a point of the output. On the seat it is a pixel of
+ * the framebuffer; in the preview it is a pixel of the frame itself. */
 static int pointer_location(const struct stage *v, int px, int py, int *x, int *y)
 {
-	if (!fb_seat_map(v->seat, &v->surface, px, py, x, y))
+	if (v->seat) {
+		if (!fb_seat_map(v->seat, &v->surface, px, py, x, y))
+			return 0;
+	} else if (px >= 0 && py >= 0 && px < v->surface.width && py < v->surface.height) {
+		*x = px;
+		*y = py;
+	} else {
 		return 0;
+	}
 	*x = *x * FRAME_WIDTH / v->surface.width;
 	*y = *y * FRAME_HEIGHT / v->surface.height;
 	return 1;
@@ -1751,6 +1873,7 @@ static enum x11_mouse_result x11_mouse(struct stage *v, const struct seat_mouse_
 {
 	struct canvas_ui *ui = &v->canvases;
 	struct x11_grab *grab = &v->x11_grab;
+	struct fb_seat *p = pointer_state(v);
 	unsigned down = x11_buttons(report->down), up = x11_buttons(report->up), x = 0, y = 0;
 	int logical_x, logical_y;
 	int moved = report->moved;
@@ -1765,7 +1888,7 @@ static enum x11_mouse_result x11_mouse(struct stage *v, const struct seat_mouse_
 	if (ui->mode != CANVAS_X11 || v->notice.tab != NOTICE_CLOSED ||
 	    v->workspace.settings != SETTINGS_CLOSED || (!captured && !down && !moved && !wheel))
 		return X11_MOUSE_CONTINUE;
-	int mapped = pointer_location(v, v->seat->x, v->seat->y, &logical_x, &logical_y);
+	int mapped = pointer_location(v, p->x, p->y, &logical_x, &logical_y);
 	size_t slot = grab->slot;
 
 	if (captured) {
@@ -1800,7 +1923,7 @@ static enum x11_mouse_result x11_mouse(struct stage *v, const struct seat_mouse_
 		if (x11_process_input(process, wheel > 0 ? AIK_X11_SCROLL_UP : AIK_X11_SCROLL_DOWN, x, y))
 			break;
 	if (captured || down) {
-		v->seat->drag_cancelled = 1;
+		p->drag_cancelled = 1;
 		return before != ui->x11_active ? X11_MOUSE_FOCUSED : X11_MOUSE_CAPTURED;
 	}
 	return X11_MOUSE_CONTINUE;
@@ -1811,7 +1934,7 @@ static int edge_pointer(struct stage *v, enum seat_event event,
 			const struct seat_mouse_report *report, enum dsk_control *command)
 {
 	int x, y;
-	enum edge_target at = pointer_location(v, v->seat->x, v->seat->y, &x, &y) ?
+	enum edge_target at = pointer_location(v, pointer_state(v)->x, pointer_state(v)->y, &x, &y) ?
 		edge_hit(v, x, y) : EDGE_OUTSIDE;
 
 	if (report->reset) {
@@ -1907,31 +2030,147 @@ static int edge_pointer(struct stage *v, enum seat_event event,
 	return 1;
 }
 
+static const char *pointer_name(enum desktop_pointer pointer)
+{
+	switch (pointer) {
+	case DESKTOP_POINTER_TEXT: return "text";
+	case DESKTOP_POINTER_GRAB: return "grab";
+	case DESKTOP_POINTER_GRABBING: return "grabbing";
+	case DESKTOP_POINTER_RESIZE: return "resize";
+	case DESKTOP_POINTER_BLOCKED: return "blocked";
+	default: return "arrow";
+	}
+}
+
 static void update_pointer(struct stage *v)
 {
+	struct fb_seat *p = pointer_state(v);
 	int x, y;
 
-	v->seat->pointer = DESKTOP_POINTER_ARROW;
-	if (!pointer_location(v, v->seat->x, v->seat->y, &x, &y) ||
-	    v->notice.tab != NOTICE_CLOSED || v->workspace.settings != SETTINGS_CLOSED)
+	p->pointer = DESKTOP_POINTER_ARROW;
+	if (!pointer_location(v, p->x, p->y, &x, &y) || v->notice.tab != NOTICE_CLOSED)
 		return;
-	if (v->canvases.mode == CANVAS_HIDDEN) {
-		for (size_t i = 0; i < v->workspace.target_count; ++i) {
-			const struct workspace_target *target = &v->workspace.targets[i];
+	/* Settings and the AI workspace answer from the hit targets of their last
+	 * draw: over a text field the cursor is the I-beam, elsewhere the arrow. */
+	p->pointer = text_view(v) ? workspace_pointer(&v->workspace, x, y) :
+		canvas_ui_pointer(&v->canvases, x, y, p->pressed);
+}
 
-			if (target->action == WORK_EDIT && x >= target->x && x < target->x + target->width &&
-			    y >= target->y && y < target->y + target->height) {
-				v->seat->pointer = DESKTOP_POINTER_TEXT;
-				break;
-			}
-		}
-	} else {
-		v->seat->pointer = canvas_ui_pointer(&v->canvases, x, y, v->seat->pressed);
+/* The frame after a change only the cursor shows: the seat moves its cursor
+ * over the frame already on screen, the preview has nothing to repaint. */
+static enum dsk_control pointer_frame(struct stage *v)
+{
+	if (!v->seat)
+		return DSK_CONTROL_NONE;
+	return fb_seat_pointer(v->seat, &v->surface) ? DSK_CONTROL_ERROR : DSK_CONTROL_NONE;
+}
+
+/* A mouse selection changed. The seat drains a burst of motion reports first
+ * and paints once at the end of it (see control()); the preview paints now. */
+static enum dsk_control selection_frame(struct stage *v)
+{
+	v->selection_dirty = 1;
+	if (v->seat && fb_seat_mouse_pending(v->seat))
+		return DSK_CONTROL_NONE;
+	return redraw(v, NULL) ? DSK_CONTROL_ERROR : DSK_CONTROL_NONE;
+}
+
+/* One decimal field of a terminal mouse report. */
+static const unsigned char *report_number(const unsigned char *at, const unsigned char *end, unsigned *out)
+{
+	unsigned value = 0;
+	int digits = 0;
+
+	for (; at < end && *at >= '0' && *at <= '9'; ++at) {
+		value = value * 10 + (unsigned)(*at - '0');
+		if (++digits > 6)
+			return NULL;
 	}
+	if (!digits)
+		return NULL;
+	*out = value;
+	return at;
+}
+
+/* A terminal mouse report of the frame.png preview, in the SGR-1006 form
+ * (ESC [ < button ; x ; y M for a press or a move, the same ending in m for a
+ * release; x and y count frame pixels from 1; button 64 and 65 are the wheel).
+ * It moves the soft pointer the way the seat's devices move theirs and runs
+ * the same pointer path, so a script on the terminal can drive the dock, the
+ * selection and the edge panel. Without a framebuffer seat only: the seat
+ * keeps the pointer devices to itself. Returns 1 when the sequence was one. */
+static int preview_pointer(struct stage *v, enum dsk_control *action)
+{
+	const unsigned char *seq = v->sequence, *at, *end;
+	struct seat_mouse_report report = {0};
+	struct fb_seat *p = &v->soft;
+	enum seat_event event = SEAT_POINTER;
+	unsigned button, x, y, width = (unsigned)v->surface.width, height = (unsigned)v->surface.height;
+	int release, wheel, down, moved, threshold;
+
+	*action = DSK_CONTROL_NONE;
+	if (v->key_length < 3 || memcmp(seq, "\x1b[<", 3))
+		return 0;
+	end = seq + v->key_length - 1;
+	release = *end == 'm';
+	if (!release && *end != 'M')
+		return 0;
+	if (!(at = report_number(seq + 3, end, &button)) || *at++ != ';' ||
+	    !(at = report_number(at, end, &x)) || *at++ != ';' ||
+	    !(at = report_number(at, end, &y)) || at != end || !width || !height)
+		return 1;
+	/* Pixels count from 1; a point past an edge stays on the edge, as a pointer does. */
+	x = x > 1 ? x - 1 : 0;
+	y = y > 1 ? y - 1 : 0;
+	x = x < width ? x : width - 1;
+	y = y < height ? y : height - 1;
+	moved = (int)x != p->x || (int)y != p->y;
+	p->x = (int)x;
+	p->y = (int)y;
+
+	/* What fb_seat_mouse() concludes at the end of an event batch. */
+	wheel = (button & 64) != 0;
+	down = !release && !wheel && !(button & 32) && (button == 0 || button == 2);
+	if (wheel) {
+		report.wheel = button & 1 ? -1 : 1;
+	} else if (down) {
+		report.down = button == 0 ? SEAT_LEFT : SEAT_RIGHT;
+		if (button == 0) {
+			p->pressed = 1;
+			p->dragged = p->drag_cancelled = 0;
+		}
+		p->down_x = p->x;
+		p->down_y = p->y;
+	}
+	threshold = v->surface.width / 160 + 1;
+	if (p->pressed && (abs(p->x - p->down_x) >= threshold || abs(p->y - p->down_y) >= threshold))
+		p->dragged = 1;
+	if (release && !wheel && (button == 0 || button == 2)) {
+		report.up = button == 0 ? SEAT_LEFT : SEAT_RIGHT;
+		p->hit_x = p->x;
+		p->hit_y = p->y;
+		p->from_x = p->down_x;
+		p->from_y = p->down_y;
+		if (button == 0) {
+			p->pressed = 0;
+			event = p->drag_cancelled ? SEAT_POINTER : p->dragged ? SEAT_DRAG : SEAT_CLICK;
+		} else {
+			event = p->pressed ? SEAT_POINTER : SEAT_CONTEXT;
+		}
+	}
+	report.moved = moved;
+	if (event == SEAT_POINTER && !moved)
+		event = SEAT_IDLE;
+	*action = seat_update(v, event, &report);
+	/* The preview has no cursor to show: each report is acknowledged with where
+	 * the pointer is and which shape it has there now. */
+	printf("Pointer %d,%d: %s.\n", p->x, p->y, pointer_name(p->pointer));
+	return 1;
 }
 
 static enum dsk_control seat_update(struct stage *v, enum seat_event event, const struct seat_mouse_report *report)
 {
+	struct fb_seat *p = pointer_state(v);
 	int x, y;
 
 	if (event == SEAT_EXIT)
@@ -1945,12 +2184,12 @@ static enum dsk_control seat_update(struct stage *v, enum seat_event event, cons
 				v->confirmation_press = 0;
 			if (report->down & SEAT_LEFT) {
 				v->confirmation_press = v->confirmation_drawn;
-				v->confirmation_button = pointer_location(v, v->seat->down_x, v->seat->down_y, &x, &y) ?
+				v->confirmation_button = pointer_location(v, p->down_x, p->down_y, &x, &y) ?
 					workspace_confirm_action(x, y) : 0;
 			}
 			if (report->up & SEAT_LEFT) {
 				int selected = event == SEAT_CLICK &&
-					pointer_location(v, v->seat->hit_x, v->seat->hit_y, &x, &y) ?
+					pointer_location(v, p->hit_x, p->hit_y, &x, &y) ?
 					workspace_confirm_action(x, y) : 0;
 
 				if (selected && selected == v->confirmation_button &&
@@ -1959,7 +2198,7 @@ static enum dsk_control seat_update(struct stage *v, enum seat_event event, cons
 				v->confirmation_press = 0;
 				return repaint(v, DSK_CONTROL_NONE);
 			}
-			return fb_seat_pointer(v->seat, &v->surface) ? DSK_CONTROL_ERROR : DSK_CONTROL_NONE;
+			return pointer_frame(v);
 		}
 		enum dsk_control command = DSK_CONTROL_NONE;
 		int edge = edge_pointer(v, event, report, &command);
@@ -1967,53 +2206,67 @@ static enum dsk_control seat_update(struct stage *v, enum seat_event event, cons
 		if (edge == 2)
 			return repaint(v, command);
 		if (edge == 1)
-			return fb_seat_pointer(v->seat, &v->surface) ? DSK_CONTROL_ERROR : DSK_CONTROL_NONE;
+			return pointer_frame(v);
 		enum x11_mouse_result input = x11_mouse(v, report);
 
 		if (input == X11_MOUSE_FOCUSED)
 			return repaint(v, DSK_CONTROL_NONE);
 		if (input == X11_MOUSE_CAPTURED)
-			return fb_seat_pointer(v->seat, &v->surface) ? DSK_CONTROL_ERROR : DSK_CONTROL_NONE;
+			return pointer_frame(v);
+		/* The wheel the edge panel and an X11 window left goes to the dock: its
+		 * task area pages sideways once the running items overflow it. */
+		if (report->wheel && v->notice.tab == NOTICE_CLOSED && v->workspace.settings == SETTINGS_CLOSED &&
+		    pointer_location(v, p->x, p->y, &x, &y) && canvas_ui_wheel(&v->canvases, x, y, report->wheel))
+			return redraw(v, "Taskbar scrolled.") ? DSK_CONTROL_ERROR : DSK_CONTROL_NONE;
 	}
 	if (event == SEAT_IDLE)
 		return DSK_CONTROL_NONE;
 
 	if (event == SEAT_DRAG || event == SEAT_CONTEXT) {
 		int from_x, from_y;
+		int mapped = pointer_location(v, p->hit_x, p->hit_y, &x, &y);
+		int from = mapped && pointer_location(v, p->from_x, p->from_y, &from_x, &from_y);
 
 		canvas_ui_drag_clear(&v->canvases);
-		int mapped = pointer_location(v, v->seat->hit_x, v->seat->hit_y, &x, &y);
-
-		if (v->notice.tab == NOTICE_CLOSED && v->workspace.settings == SETTINGS_CLOSED &&
-		    mapped) {
-			if (event == SEAT_CONTEXT) {
-				if (v->canvases.mode == CANVAS_DESKTOP || v->canvases.mode == CANVAS_SWITCHER ||
-				    v->canvases.mode == CANVAS_FILES || v->canvases.mode == CANVAS_X11)
-					canvas_ui_context(&v->canvases, x, y);
-			} else if (pointer_location(v, v->seat->from_x, v->seat->from_y, &from_x, &from_y)) {
-				canvas_ui_drop(&v->canvases, from_x, from_y, x, y);
+		if (v->notice.tab == NOTICE_CLOSED && mapped) {
+			if (v->workspace.settings == SETTINGS_CLOSED) {
+				if (event == SEAT_CONTEXT) {
+					if (v->canvases.mode == CANVAS_DESKTOP || v->canvases.mode == CANVAS_SWITCHER ||
+					    v->canvases.mode == CANVAS_FILES || v->canvases.mode == CANVAS_X11)
+						canvas_ui_context(&v->canvases, x, y);
+				} else if (from) {
+					canvas_ui_drop(&v->canvases, from_x, from_y, x, y);
+				}
 			}
+			/* The selection of a text field follows the drag to where it ended. */
+			if (event == SEAT_DRAG && from && text_view(v))
+				workspace_drag_select(&v->workspace, from_x, from_y, x, y);
 		}
 		return repaint(v, DSK_CONTROL_NONE);
 	}
 	if (event == SEAT_POINTER) {
 		int from_x, from_y;
-		int dragging = v->notice.tab == NOTICE_CLOSED && v->workspace.settings == SETTINGS_CLOSED &&
-			v->seat->pressed && v->seat->dragged && !v->seat->drag_cancelled &&
-			pointer_location(v, v->seat->down_x, v->seat->down_y, &from_x, &from_y) &&
-			pointer_location(v, v->seat->x, v->seat->y, &x, &y);
+		int located = v->notice.tab == NOTICE_CLOSED && p->pressed && p->dragged && !p->drag_cancelled &&
+			pointer_location(v, p->down_x, p->down_y, &from_x, &from_y) &&
+			pointer_location(v, p->x, p->y, &x, &y);
+
+		/* Left button held over a text field of the AI workspace or of
+		 * Settings: the selection grows and shrinks with the pointer. */
+		if (located && text_view(v) && workspace_drag_select(&v->workspace, from_x, from_y, x, y))
+			return selection_frame(v);
+		int dragging = located && v->workspace.settings == SETTINGS_CLOSED;
 
 		if (dragging && canvas_ui_drag_hint(&v->canvases, from_x, from_y, x, y))
 			return redraw(v, NULL) ? DSK_CONTROL_ERROR : DSK_CONTROL_NONE;
 		int over_dock = !dragging && v->notice.tab == NOTICE_CLOSED &&
 			v->workspace.settings == SETTINGS_CLOSED &&
-			pointer_location(v, v->seat->x, v->seat->y, &x, &y);
+			pointer_location(v, p->x, p->y, &x, &y);
 		int hover_changed = canvas_ui_dock_hover(&v->canvases, over_dock ? x : -1, over_dock ? y : -1);
 
 		if ((!dragging && canvas_ui_drag_clear(&v->canvases)) || hover_changed)
 			return redraw(v, NULL) ? DSK_CONTROL_ERROR : DSK_CONTROL_NONE;
 	}
-	if (event == SEAT_CLICK && pointer_location(v, v->seat->hit_x, v->seat->hit_y, &x, &y)) {
+	if (event == SEAT_CLICK && pointer_location(v, p->hit_x, p->hit_y, &x, &y)) {
 		if (v->notice.tab != NOTICE_CLOSED)
 			return repaint(v, notice_key(v, notice_click(&v->notice, &v->workspace, &v->canvases, x, y)));
 		if (v->workspace.settings != SETTINGS_CLOSED)
@@ -2032,11 +2285,17 @@ static enum dsk_control seat_update(struct stage *v, enum seat_event event, cons
 				return repaint(v, DSK_CONTROL_NONE);
 			}
 		}
-		if (v->canvases.mode != CANVAS_HIDDEN)
-			return repaint(v, canvas_control_result(canvas_ui_click(&v->canvases, x, y)));
+		if (v->canvases.mode != CANVAS_HIDDEN) {
+			enum canvas_control action = canvas_ui_click(&v->canvases, x, y);
+
+			/* The dock's 中/英 pill switches through the composer's own action. */
+			if (action == CANVAS_TOGGLE_IME)
+				ime_toggle(v);
+			return repaint(v, canvas_control_result(action));
+		}
 		return repaint(v, workspace_click(&v->workspace, x, y));
 	}
-	return fb_seat_pointer(v->seat, &v->surface) ? DSK_CONTROL_ERROR : DSK_CONTROL_NONE;
+	return pointer_frame(v);
 }
 
 static enum dsk_control control(void *context, size_t source)
@@ -2067,8 +2326,8 @@ static enum dsk_control control(void *context, size_t source)
 		if (!frame)
 			return DSK_CONTROL_NONE;
 		if (frame < 0) {
-			if (v->seat && v->seat->pressed && slot == v->canvases.x11_active)
-				v->seat->drag_cancelled = 1;
+			if (pointer_state(v)->pressed && slot == v->canvases.x11_active)
+				pointer_state(v)->drag_cancelled = 1;
 			close_x11(v, slot, window->pixels ? "X11 应用已退出。" : "未打开图形窗口。请刷新应用列表后重试。");
 			return redraw(v, "X11 application exited.") ? DSK_CONTROL_ERROR : DSK_CONTROL_NONE;
 		}
@@ -2111,6 +2370,9 @@ static enum dsk_control control(void *context, size_t source)
 
 		action = seat_update(v, event, &report);
 	} while (action == DSK_CONTROL_NONE && fb_seat_mouse_pending(v->seat));
+	/* A selection that moved while reports were still queued is painted now. */
+	if (v->selection_dirty && action == DSK_CONTROL_NONE)
+		return redraw(v, NULL) ? DSK_CONTROL_ERROR : DSK_CONTROL_NONE;
 	return action;
 }
 
@@ -2118,6 +2380,7 @@ int main(int argc, char **argv)
 {
 	struct stage view = {
 		.timer_fd = -1, .key_fd = -1, .input_signal = -1, .bridge_pid = -1,
+		.soft = { .active = 1 },
 		.child = { .fd = -1, .pid = -1 }, .ime = { .fd = -1, .pid = -1 },
 		.model = { .fd = -1, .pid = -1 },
 		.voice = { .ready_fd = -1, .audio_fd = -1, .text_fd = -1, .pid = -1 },
@@ -2257,6 +2520,11 @@ int main(int argc, char **argv)
 			 hardware ? seat.height : FRAME_HEIGHT, argv[font_arg], face)) {
 		fputs("Could not open the graphical surface or font.\n", stderr);
 		goto restore;
+	}
+	if (!hardware) {
+		/* The preview's soft pointer waits in the middle, where a seat's starts. */
+		view.soft.x = view.surface.width / 2;
+		view.soft.y = view.surface.height / 2;
 	}
 	enable_system_refresh(&view, &observer);
 	if (canvas_directory) {
