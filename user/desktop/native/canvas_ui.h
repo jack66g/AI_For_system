@@ -5,6 +5,7 @@
 #include "canvas_store.h"
 #include "surface.h"
 #include "wallpaper.h"
+#include <limits.h>
 
 enum { CANVAS_PAGE = 6, CANVAS_HITS = 64, CANVAS_X11_LIMIT = 4 };
 enum canvas_mode { CANVAS_HIDDEN, CANVAS_SWITCHER, CANVAS_DRAFT_TARGET, CANVAS_DRAFT_REVIEW, CANVAS_DESKTOP, CANVAS_FILES, CANVAS_APPS, CANVAS_X11, CANVAS_APPEARANCE, CANVAS_MANAGE, CANVAS_TIMER_PANEL, CANVAS_HISTORY, CANVAS_PREVIEW, CANVAS_RENAME };
@@ -30,6 +31,20 @@ struct canvas_app_pin {
 };
 
 struct canvas_file_window;
+struct files_ui;
+
+/* A text box of the canvas that has the keyboard focus, as the desktop's
+ * input method needs to know it: where the box was in the last frame and the
+ * state of its text. It carries the members of the struct aik_input_field
+ * that describe a box (workspace.h), so the shell fills the one from the
+ * other: flags 0, changed canvas_ui_text_changed and context the canvas. */
+struct canvas_text_field {
+	int x, y, width, height;	/* the box, logical pixels */
+	char *buf;			/* NUL-terminated text, cap bytes including the NUL */
+	size_t cap;
+	size_t *length;			/* text length in bytes */
+	size_t *cursor, *anchor;	/* the caret, and the other end of the selection */
+};
 
 struct canvas_window_box {
 	int x, y, width;
@@ -114,10 +129,22 @@ struct canvas_ui {
 	int files_pinned;
 	struct sqlite3 *dock;	/* the shell's second connection to that database */
 	int ime;	/* input method the dock shows: 1 Chinese pinyin, 0 English, -1 no pinyin service */
+	int ime_retry;	/* the pinyin engine was lost this session but the pill can still start it again; 0 otherwise (the shell sets it every frame) */
 	int dock_scroll;	/* horizontal scroll of the task area, in logical pixels */
 	int dock_menu;		/* the Files pin menu is open */
 	unsigned char dock_art_tried[CANVAS_X11_LIMIT];	/* X11 slots whose theme icon was looked up */
 	struct app_icon dock_icons[CANVAS_X11_LIMIT];	/* theme icons of running X11 apps */
+	/* The Files window picking a picture for the wallpaper, NULL when none. */
+	struct canvas_file_window *picker;
+	/* The picture of the user's own that is the wallpaper of the canvas on show. */
+	struct wallpaper_picture local_picture;
+	int64_t local_canvas;		/* the canvas local_picture was read for, 0 when there is none */
+	char local_name[NAME_MAX + 1];	/* the file it came from */
+	struct wallpaper_picture thumbnail;	/* its small copy in the appearance panel */
+	/* What the input method composes in the canvas text box that has the keys;
+	 * the shell points it at its text before it draws a frame. */
+	const char *preedit;
+	char state_dir[PATH_MAX];	/* where the canvas state is kept */
 };
 
 int canvas_ui_open(struct canvas_ui *, const char *directory);
@@ -153,4 +180,33 @@ int canvas_ui_pointer_amber(const struct canvas_ui *);
  * forwards report->wheel from its pointer path. */
 int canvas_ui_wheel(struct canvas_ui *, int x, int y, int wheel);
 enum canvas_control canvas_ui_click(struct canvas_ui *, int x, int y);
+
+/* ---- What the shell wires for the Files window and for a canvas text box ---- */
+/* A left click with the modifiers the keyboard had when it was made: in the
+ * Files list Ctrl toggles the entry and Shift extends the selection. Without
+ * modifiers it is canvas_ui_click(). */
+enum canvas_control canvas_ui_click_modifiers(struct canvas_ui *, int x, int y, int ctrl, int shift);
+/* An escape sequence for the canvas: the cursor keys with their modifiers,
+ * Home, End, Delete, F2 and Ctrl+Enter. Returns 1 when the canvas took it; the
+ * sequences the canvas does not know are left to the shell. */
+int canvas_ui_sequence(struct canvas_ui *, const unsigned char *seq, size_t len);
+/* The text box of the canvas that has the keyboard (the search box or the
+ * name box of the Files window), for the desktop's input method: 1 and
+ * `field` filled in while one has it, 0 otherwise. The shell answers with it
+ * from canvas_field(), before any box of the workspace. */
+int canvas_ui_focus_field(struct canvas_ui *, struct canvas_text_field *);
+/* The Files window on show, in frame pixels: 1 and its place and size in the
+ * out parameters, 0 when none is (a minimized one counts as none). The shell
+ * keeps the candidates of its text boxes inside it. */
+int canvas_ui_files_bounds(struct canvas_ui *, int *x, int *y, int *width, int *height);
+/* The changed callback of that box's struct aik_input_field: the input method
+ * put text into it through the field, or could not (overflow). Pass the canvas
+ * as the context of the field. */
+void canvas_ui_text_changed(void *context, int overflow);
+/* What the input method is composing in the box that has the keys (what
+ * aik_ime_preedit() answers for the box's buf): drawn before its caret in the
+ * next frame. The text is kept by pointer, not copied. */
+void canvas_ui_set_preedit(struct canvas_ui *, const char *text);
+/* The folder icon of the Files list. */
+void canvas_ui_folder_art(struct surface *, int x, int y, int size);
 #endif

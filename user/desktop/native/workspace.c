@@ -2092,8 +2092,14 @@ static void candidate_strip(struct surface *s, int x, int y, int width)
 void workspace_ime_candidates(struct workspace *w, struct surface *s, const struct aik_input_field *field)
 {
 	int settings = w->settings != SETTINGS_CLOSED;
-	int left = settings ? SETTINGS_X + 20 : 20, right = settings ? SETTINGS_X + SETTINGS_W - 20 : FRAME_WIDTH - 20;
-	int bottom = settings ? SETTINGS_Y + SETTINGS_H - 10 : DESKTOP_DOCK_Y - 10;
+
+	aik_ime_candidates(s, field, settings ? SETTINGS_X + 20 : 20,
+			   settings ? SETTINGS_X + SETTINGS_W - 20 : FRAME_WIDTH - 20,
+			   settings ? SETTINGS_Y + SETTINGS_H - 10 : DESKTOP_DOCK_Y - 10);
+}
+
+void aik_ime_candidates(struct surface *s, const struct aik_input_field *field, int left, int right, int bottom)
+{
 	int x = field->x, y = field->y + field->height + 4;
 	/* As wide as the box where it has room for five candidates, else as wide
 	 * as the composer's strip (a narrow box such as the search box). */
@@ -4089,6 +4095,16 @@ static size_t candidate_at(int x, int y)
 	index = (size_t)(x - first) / (size_t)pitch;
 	at = x - first - (int)index * pitch;
 	return index < count && at < pitch - 9 ? index : count;
+}
+
+int aik_ime_candidate_click(const struct aik_input_field *field, int x, int y)
+{
+	size_t candidate = candidate_at(x, y);
+
+	if (!field || field->buf != desktop_ime.owner || candidate >= desktop_ime.reply.count)
+		return 0;
+	desktop_ime.pick = (int)candidate + AIK_IME_PICK_FIRST;
+	return 1;
 }
 
 enum dsk_control workspace_click(struct workspace *w, int x, int y)

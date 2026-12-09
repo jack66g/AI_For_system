@@ -3507,6 +3507,236 @@ static void test_delete(void)
 }
 
 /* -------------------------------------------------------------------------
+ * View queries of the Files window
+ * ------------------------------------------------------------------------- */
+
+static void test_view_queries(void)
+{
+	struct sandbox s;
+	struct file_browser b, closed;
+	struct file_op_result r;
+	char p[PATH_MAX], q[PATH_MAX], files[PATH_MAX], first[NAME_MAX + 1], many[512];
+	char names[32][NAME_MAX + 1];
+	size_t n;
+	int rc;
+
+	sandbox(&s, "11-view");
+	make_dir(join(p, s.dir, "source"), 0755);
+	for (int i = 0; i < 17; ++i) {
+		char name[NAME_MAX + 1];
+
+		snprintf(name, sizeof(name), "f%02d.txt", i);
+		make_file(join(p, s.work, name), "x\n", 0644);
+	}
+	make_file(join(p, s.work, "Photo.JPG"), "j\n", 0644);
+	make_file(join(p, s.work, "notes.png"), "p\n", 0644);
+	make_file(join(p, s.work, "page.webp"), "w\n", 0644);
+	make_file(join(p, s.work, "plain"), "t\n", 0644);
+	make_file(join(p, s.work, "a.txt"), "dest a\n", 0644);
+	make_file(join(p, s.work, "b.txt"), "dest b\n", 0644);
+	make_dir(join(p, s.work, "Images"), 0755);
+	make_file(join(p, s.work, "Images/a.jpeg"), "a\n", 0644);
+	make_file(join(p, s.dir, "source/a.txt"), "source a\n", 0644);
+	make_file(join(p, s.dir, "source/b.txt"), "source b\n", 0644);
+	make_file(join(p, s.dir, "source/c.txt"), "source c\n", 0644);
+	join(files, s.data, "Trash/files");
+
+	memset(&closed, 0, sizeof(closed));
+	memset(&b, 0, sizeof(b));
+	CHECK(file_browser_open(&b, s.work) == 0, "open the view directory");
+	CHECK_I(file_browser_total(&b), 24, "one directory and 23 files");
+	CHECK_I(b.name_suffixes[0], 0, "no suffix filter after opening");
+
+	/* The keyboard focus moves on its own: the page follows, the selection stays. */
+	CHECK(file_browser_focus(&closed, 0) == -1, "focus without an open directory fails");
+	CHECK_I(closed.error, 1, "focus without an open directory reports an error");
+	CHECK(file_browser_focus(&b, find_index(&b, "f10.txt")) == 0, "focus(f10.txt)");
+	CHECK_I(b.offset, FILE_PAGE, "the page of the focused entry is shown");
+	CHECK_I(b.offset + b.selected, find_index(&b, "f10.txt"), "the focus is on f10.txt");
+	CHECK_S(focused_name(&b), "f10.txt", "the focused row is f10.txt");
+	CHECK_I(b.details, 0, "focus shows no details");
+	CHECK_I(file_browser_selected_count(&b), 0, "focus selects nothing");
+	CHECK_I(b.has_anchor, 0, "focus sets no anchor");
+	CHECK_I(b.error, 0, "focus leaves no error");
+	CHECK(file_browser_select_single(&b, 3) == 0, "select_single(3)");
+	CHECK(file_browser_focus(&b, find_index(&b, "f12.txt")) == 0, "focus(f12.txt)");
+	CHECK_I(file_browser_selected_count(&b), 1, "the selection survives focus");
+	CHECK_I(file_browser_is_selected(&b, 3), 1, "the selected row is still selected");
+	CHECK_I(file_browser_is_selected(&b, find_index(&b, "f12.txt")), 0, "the focused row is not selected");
+	CHECK_I(b.select_anchor, 3, "the anchor survives focus");
+	CHECK_I(b.offset + b.selected, find_index(&b, "f12.txt"), "the focus is on f12.txt");
+	rc = file_browser_focus(&b, file_browser_total(&b));
+	CHECK_I(rc, -1, "focus past the end fails");
+	CHECK_I(file_browser_last_errno(&b), EINVAL, "focus past the end names EINVAL");
+	CHECK_I(b.offset + b.selected, find_index(&b, "f12.txt"), "the focus did not move past the end");
+	CHECK_I(file_browser_selected_count(&b), 1, "the selection survives the failed focus");
+	CHECK(file_browser_refresh(&b) == 0, "refresh clears the error");
+	/* Without a selection the focused row is what an operation takes. */
+	file_browser_select_clear(&b);
+	CHECK_I(file_browser_selected_count(&b), 0, "nothing is selected");
+	CHECK(file_browser_clipboard_copy(&b) == 0, "copy with the focus and no selection");
+	CHECK_I(b.clipboard_count, 1, "the focused row was copied");
+	CHECK_S(b.clipboard[0], join(p, s.work, "f12.txt"), "the copied path is the focused row");
+	file_browser_clipboard_clear(&b);
+
+	/* The suffix filter keeps directories and the matching files, whatever the case. */
+	CHECK(file_browser_set_suffixes(&b, ".jpg,.jpeg, png,WEBP") == 0, "set the suffixes");
+	ORDER(&b, "Images", "notes.png", "page.webp", "Photo.JPG");
+	CHECK_I(b.error, 0, "set_suffixes leaves no error");
+	CHECK(file_browser_select_single(&b, 3) == 0, "select Photo.JPG under the filter");
+	CHECK(file_browser_set_search(&b, "ph") == 0, "search under the filter");
+	ORDER(&b, "Photo.JPG");
+	CHECK_I(file_browser_selected_count(&b), 1, "the selection survives the search");
+	CHECK(file_browser_set_search(&b, "") == 0, "clear the search");
+	ORDER(&b, "Images", "notes.png", "page.webp", "Photo.JPG");
+	CHECK(file_browser_set_suffixes(&b, NULL) == 0, "lift the filter with NULL");
+	CHECK_I(file_browser_total(&b), 24, "every entry is back");
+	CHECK_I(file_browser_selected_count(&b), 1, "the selection survives the filter");
+	n = selected_names(&b, names, 32);
+	CHECK(n == 1 && !strcmp(names[0], "Photo.JPG"), "Photo.JPG is the entry that stays selected");
+	CHECK(file_browser_set_suffixes(&b, "") == 0, "lift the filter with an empty list");
+	CHECK_I(file_browser_total(&b), 24, "an empty list shows every entry");
+	/* A malformed list changes nothing and says why. */
+	CHECK(file_browser_set_suffixes(&b, ".jpg,,.png") == -1, "an empty suffix is refused");
+	CHECK_I(file_browser_last_errno(&b), EINVAL, "an empty suffix names EINVAL");
+	CHECK_I(file_browser_total(&b), 24, "the refused list left the listing alone");
+	CHECK(file_browser_set_suffixes(&b, " ") == -1, "a blank suffix is refused");
+	CHECK_I(file_browser_last_errno(&b), EINVAL, "a blank suffix names EINVAL");
+	many[0] = '\0';
+	for (int i = 0; i < 40; ++i)
+		strcat(many, ".abcdefgh,");
+	CHECK(file_browser_set_suffixes(&b, many) == -1, "a list longer than the buffer is refused");
+	CHECK_I(file_browser_last_errno(&b), E2BIG, "a list longer than the buffer names E2BIG");
+	CHECK_I(file_browser_total(&b), 24, "the long list left the listing alone");
+	CHECK(file_browser_set_suffixes(&b, "jpg") == 0, "a suffix without its dot is accepted");
+	ORDER(&b, "Images", "Photo.JPG");
+	CHECK_I(b.error, 0, "a good list clears a former error");
+	/* The filter holds across a refresh and across navigation. */
+	make_file(join(p, s.work, "new.gif"), "g\n", 0644);
+	make_file(join(p, s.work, "new.jpg"), "n\n", 0644);
+	CHECK(file_browser_refresh(&b) == 0, "refresh under the filter");
+	ORDER(&b, "Images", "new.jpg", "Photo.JPG");
+	CHECK(file_browser_set_suffixes(&b, ".jpg,.jpeg") == 0, "accept both JPEG suffixes");
+	ORDER(&b, "Images", "new.jpg", "Photo.JPG");
+	CHECK(file_browser_open_entry(&b, 0) == 0, "enter Images under the filter");
+	ORDER(&b, "a.jpeg");
+	CHECK(file_browser_up(&b) == 0, "back up under the filter");
+	ORDER(&b, "Images", "new.jpg", "Photo.JPG");
+	CHECK(file_browser_set_suffixes(&b, ".jpg") == 0, "keep only the short JPEG suffix again");
+	ORDER(&b, "Images", "new.jpg", "Photo.JPG");
+	CHECK(file_browser_set_suffixes(&closed, ".png") == 0, "set the suffixes without an open directory");
+	CHECK_I(closed.error, 0, "setting the suffixes needs no open directory");
+	CHECK(file_browser_set_suffixes(NULL, ".png") == -1, "set the suffixes without a browser");
+	file_browser_select_all(&b);
+	CHECK_I(file_browser_selected_count(&b), 3, "select all under the filter");
+	CHECK(file_browser_set_suffixes(&b, NULL) == 0, "lift the filter with a selection");
+	CHECK_I(file_browser_selected_count(&b), 3, "the selection survives lifting the filter");
+	CHECK(selection_is(&b, "Images", "new.jpg", "Photo.JPG", (const char *)NULL), "the same three entries stay selected");
+	file_browser_select_clear(&b);
+	CHECK(file_browser_refresh(&b) == 0, "refresh without the filter");
+	CHECK_I(file_browser_total(&b), 26, "the two new files are listed again");
+	unlink(join(p, s.work, "new.gif"));
+	unlink(join(p, s.work, "new.jpg"));
+	CHECK(file_browser_refresh(&b) == 0, "refresh after removing the two new files");
+	CHECK_I(file_browser_total(&b), 24, "the directory is as it was");
+
+	/* Whether a name is taken does not depend on what the listing shows. */
+	CHECK(file_browser_name_exists(&b, "f00.txt") == 1, "f00.txt exists");
+	CHECK(file_browser_name_exists(&b, "Images") == 1, "a directory is a taken name too");
+	CHECK(file_browser_name_exists(&b, "missing.txt") == 0, "missing.txt is free");
+	CHECK(file_browser_name_exists(&b, "") == -1, "an empty name is no name");
+	CHECK(file_browser_name_exists(&b, NULL) == -1, "NULL is no name");
+	CHECK(file_browser_name_exists(&closed, "f00.txt") == -1, "no open directory to look in");
+	CHECK(file_browser_name_exists(NULL, "f00.txt") == -1, "no browser to ask");
+	make_file(join(p, s.work, ".hidden"), "h\n", 0644);
+	CHECK(!HAS(&b, ".hidden"), "a hidden file is not listed");
+	CHECK(file_browser_name_exists(&b, ".hidden") == 1, "a hidden file is still a taken name");
+	CHECK(file_browser_set_suffixes(&b, ".png") == 0, "filter the listing down to PNG");
+	CHECK(!HAS(&b, "f00.txt"), "f00.txt is filtered out");
+	CHECK(file_browser_name_exists(&b, "f00.txt") == 1, "a filtered-out file is still a taken name");
+	CHECK(file_browser_set_suffixes(&b, NULL) == 0, "lift the filter");
+
+	/* Paste conflicts count the clipboard entries that meet an existing name. */
+	CHECK_I(file_browser_paste_conflicts(&b, first), 0, "no clipboard, no conflict");
+	CHECK_S(first, "", "no conflicting name without a clipboard");
+	CHECK_I(file_browser_paste_conflicts(&closed, first), 0, "no open directory, no conflict");
+	CHECK_I(file_browser_paste_conflicts(NULL, first), 0, "no browser, no conflict");
+	CHECK(file_browser_navigate(&b, join(q, s.dir, "source")) == 0, "navigate to the source");
+	file_browser_select_all(&b);
+	CHECK(file_browser_clipboard_copy(&b) == 0, "copy the three source files");
+	CHECK(file_browser_navigate(&b, s.work) == 0, "navigate to the destination");
+	CHECK_I(file_browser_paste_conflicts(&b, first), 2, "a.txt and b.txt are taken, c.txt is free");
+	CHECK_S(first, "a.txt", "the first conflicting name is a.txt");
+	CHECK_I(file_browser_paste_conflicts(&b, NULL), 2, "the name is optional");
+	CHECK(file_browser_set_suffixes(&b, ".png") == 0, "filter the listing down to PNG");
+	CHECK_I(file_browser_paste_conflicts(&b, first), 2, "the count does not depend on the listing");
+	CHECK_S(first, "a.txt", "nor does the first name");
+	CHECK(file_browser_set_suffixes(&b, NULL) == 0, "lift the filter");
+	rc = file_browser_clipboard_paste(&b, FILE_CONFLICT_SKIP, &r);
+	expect_ok(rc, &r, &b, 1, 2, join(p, s.work, "c.txt"), "paste with the two conflicts skipped");
+	CHECK(text_is(join(p, s.work, "a.txt"), "dest a\n"), "a.txt was skipped");
+	CHECK(text_is(join(p, s.work, "c.txt"), "source c\n"), "c.txt was pasted");
+	CHECK_I(file_browser_paste_conflicts(&b, first), 3, "c.txt is taken as well now");
+	CHECK_I(file_browser_selected_count(&b), 0, "paste selected nothing");
+	CHECK(file_browser_select_single(&b, find_index(&b, "a.txt")) == 0, "select a.txt");
+	CHECK(file_browser_select_toggle(&b, find_index(&b, "b.txt")) == 0, "add b.txt");
+	CHECK(file_browser_clipboard_cut(&b) == 0, "cut a.txt and b.txt where they lie");
+	CHECK_I(file_browser_paste_conflicts(&b, first), 0, "a cut entry pasted where it lies is no conflict");
+	CHECK_S(first, "", "no name without a conflict");
+	file_browser_clipboard_clear(&b);
+	CHECK_I(file_browser_paste_conflicts(&b, first), 0, "a cleared clipboard has no conflict");
+
+	/* The sidebar asks how full the trash is. */
+	CHECK_I(file_browser_trash_count(&b), 0, "the trash starts empty");
+	CHECK_I(file_browser_trash_count(&closed), 0, "a browser that never opened finds the same trash");
+	CHECK_I(file_browser_trash_count(NULL), 0, "no browser, no count");
+	rc = file_browser_trash_entry(&b, "plain", &r);
+	expect_ok(rc, &r, &b, 1, 0, NULL, "trash plain");
+	CHECK_I(file_browser_trash_count(&b), 1, "one entry in the trash");
+	CHECK_I(file_browser_trash_count(&closed), 1, "another browser counts it as well");
+
+	/* Whether the place a trashed entry came from is taken again. */
+	CHECK(file_browser_restore_conflict(&b, "plain") == 0, "the place plain came from is free again");
+	make_file(join(p, s.work, "plain"), "new plain\n", 0644);
+	CHECK(file_browser_restore_conflict(&b, "plain") == 1, "plain is taken again in its old directory");
+	CHECK(file_browser_restore_conflict(&b, "no-such-entry") == -1, "an entry that is not in the trash cannot be restored");
+	CHECK(file_browser_restore_conflict(&b, "") == -1, "an empty name is no entry");
+	CHECK(file_browser_restore_conflict(&b, NULL) == -1, "NULL is no entry");
+	CHECK(file_browser_restore_conflict(NULL, "plain") == -1, "no browser, no answer");
+	rc = file_browser_trash_entry(&b, "plain", &r);
+	expect_ok(rc, &r, &b, 1, 0, NULL, "trash plain a second time");
+	CHECK_I(file_browser_trash_count(&b), 2, "two entries in the trash");
+	CHECK(file_browser_restore_conflict(&b, "plain (2)") == 0, "the second copy is told apart by its name in the trash");
+
+	file_browser_select_clear(&b);
+	CHECK(file_browser_select_single(&b, find_index(&b, "a.txt")) == 0, "select a.txt");
+	CHECK(file_browser_select_toggle(&b, find_index(&b, "b.txt")) == 0, "add b.txt");
+	rc = file_browser_trash_selected(&b, &r);
+	expect_ok(rc, &r, &b, 2, 0, NULL, "trash a.txt and b.txt");
+	CHECK_I(file_browser_trash_count(&b), 4, "four entries in the trash");
+	CHECK(file_browser_restore_conflict(&b, "a.txt") == 0, "a.txt can go back where it was");
+	make_file(join(p, s.work, "a.txt"), "in the way\n", 0644);
+	CHECK(file_browser_restore_conflict(&b, "a.txt") == 1, "something took the place of a.txt");
+	CHECK(file_browser_goto_place(&b, FILE_PLACE_TRASH) == 0, "goto_place(trash)");
+	rc = file_browser_restore_entry(&b, "a.txt", FILE_CONFLICT_OVERWRITE, &r);
+	expect_ok(rc, &r, &b, 1, 0, join(p, s.work, "a.txt"), "restore a.txt");
+	CHECK(text_is(join(p, s.work, "a.txt"), "dest a\n"), "the restored a.txt replaced the one in the way");
+	CHECK(file_browser_restore_conflict(&b, "a.txt") == -1, "a restored entry is no longer in the trash");
+	CHECK_I(file_browser_trash_count(&b), 3, "restoring takes an entry out");
+	rc = file_browser_delete_entry(&b, "b.txt", &r);
+	expect_ok(rc, &r, &b, 1, 0, join(p, files, "b.txt"), "delete b.txt for good");
+	CHECK_I(file_browser_trash_count(&b), 2, "deleting for good takes an entry out");
+	rc = file_browser_empty_trash(&b, &r);
+	expect_ok(rc, &r, &b, 2, 0, files, "empty the trash");
+	CHECK_I(file_browser_trash_count(&b), 0, "an emptied trash counts 0");
+	CHECK_I(file_browser_trash_count(&closed), 0, "the other browser sees it empty too");
+
+	file_browser_close(&b);
+	CHECK_I(b.name_suffixes[0], 0, "close lifts the suffix filter");
+	file_browser_close(&closed);
+}
+
+/* -------------------------------------------------------------------------
  * Main
  * ------------------------------------------------------------------------- */
 
@@ -3542,6 +3772,678 @@ static void find_cross_dir(void)
 		cross_dir[0] = '\0';
 	}
 }
+/* -------------------------------------------------------------------------
+ * Overwrite safety and trash record safety (FIX-04)
+ * ------------------------------------------------------------------------- */
+
+/* A failed operation whose error path is too long to quote in whole: the
+ * result carries the errno, and the message carries only its beginning. */
+static void expect_fail_long_path(int rc, const struct file_op_result *r, const struct file_browser *b,
+				  int err, const char *what)
+{
+	CHECK_I(rc, -1, what);
+	CHECK_I(r->ok, 0, what);
+	CHECK_I(r->failed, 1, what);
+	CHECK_I(r->succeeded, 0, what);
+	CHECK_I(r->skipped, 0, what);
+	CHECK_I(r->err_no, err, what);
+	CHECK(r->message[0] != '\0', "%s: a message is left behind", what);
+	if (b)
+		CHECK_I(file_browser_last_errno(b), err, what);
+}
+
+/* Every entry below `path`, the path itself not counted (0 when it is gone). */
+static size_t count_tree(const char *path)
+{
+	struct stat st;
+	DIR *dir;
+	struct dirent *de;
+	size_t n = 0;
+	char child[PATH_MAX];
+
+	if (lstat(path, &st) != 0)
+		return 0;
+	if (!S_ISDIR(st.st_mode))
+		return 0;	/* nothing lies below a file */
+	dir = opendir(path);
+	if (!dir)
+		return 0;
+	while ((de = readdir(dir)) != NULL) {
+		if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, ".."))
+			continue;
+		n += count_tree(join(child, path, de->d_name)) + 1;
+	}
+	closedir(dir);
+	return n;
+}
+
+/* The remains of a tree whose removal failed halfway: at the source's own
+ * path after an atomic exchange, else in the temporary directories the
+ * operation leaves beside the target. Either way the entries below the name
+ * are what is measured, so both shapes give the same count. */
+static size_t debris_count(const char *src_path, const char *dst_parent)
+{
+	struct name_list l;
+	size_t n = 0;
+
+	n += count_tree(src_path);
+	list_dir(dst_parent, &l);
+	for (size_t i = 0; i < l.count; ++i) {
+		char child[PATH_MAX];
+
+		if (strncmp(l.items[i], ".aik-dir-", 9) != 0)
+			continue;
+		n += count_tree(join(child, dst_parent, l.items[i]));
+	}
+	free_names(&l);
+	return n;
+}
+
+static void disarm_faults(void)
+{
+	file_browser_test_arm_fault(FILE_TEST_FAULT_REMOVE_NTH, 0);
+	file_browser_test_arm_fault(FILE_TEST_FAULT_EXCHANGE, 0);
+	file_browser_test_arm_fault(FILE_TEST_FAULT_SWAP_OLD, 0);
+	file_browser_test_arm_fault(FILE_TEST_FAULT_PLACE, 0);
+}
+
+/* Four files and a directory with one file, whose names carry `mark`, so two
+ * such trees differ in content but not in shape. */
+static void make_tree_marked(const char *dir, const char *mark)
+{
+	char p[PATH_MAX], q[PATH_MAX], text[64];
+
+	snprintf(text, sizeof(text), "a for %s\n", mark);
+	make_file(join(p, dir, "a.txt"), text, 0644);
+	make_file(join(p, dir, "b.txt"), mark, 0644);
+	make_file(join(p, dir, "c.txt"), mark, 0644);
+	make_dir(join(p, dir, "sub"), 0755);
+	make_file(join(q, dir, "sub/d.txt"), mark, 0644);
+}
+
+/* A chain of `levels` directories below `root`, a file at the bottom: deeper
+ * than the engine is allowed to climb. Returns the file at the bottom. The
+ * walkers below go down step by step, not by recursion: the snapshot helpers
+ * keep a 64 KiB buffer on every frame and a chain like this would take the
+ * stack down with it. */
+static const char *make_deep_chain(const char *root, int levels, char out[PATH_MAX])
+{
+	char cur[PATH_MAX], next[PATH_MAX];
+
+	join(cur, root, "d00");
+	make_dir(cur, 0755);
+	for (int i = 1; i < levels; ++i) {
+		char leaf[16];
+
+		snprintf(leaf, sizeof(leaf), "d%d", i);
+		join(next, cur, leaf);
+		make_dir(next, 0755);
+		memcpy(cur, next, strlen(next) + 1);
+	}
+	join(out, cur, "f.txt");
+	make_file(out, "deep\n", 0644);
+	return out;
+}
+
+/* Whether the chain under `root` is whole: every directory of the `levels`
+ * there, each holding only the next one, and the file at the bottom. */
+static int deep_chain_ok(const char *root, int levels)
+{
+	char cur[PATH_MAX], next[PATH_MAX];
+	struct name_list l;
+	int ok = 1;
+
+	join(cur, root, "d00");
+	for (int i = 0; ok && i < levels; ++i) {
+		if (i) {
+			char leaf[16];
+
+			snprintf(leaf, sizeof(leaf), "d%d", i);
+			join(next, cur, leaf);
+			memcpy(cur, next, strlen(next) + 1);
+		}
+		if (!is_dir(cur))
+			return 0;
+		list_dir(cur, &l);
+		ok = l.count == 1;
+		free_names(&l);
+	}
+	join(next, cur, "f.txt");
+	return ok && text_is(next, "deep\n");
+}
+
+static void write_record(const char *info_dir, const char *entry, const char *record)
+{
+	char path[PATH_MAX * 2];
+
+	snprintf(path, sizeof(path), "%s/%s.trashinfo", info_dir, entry);
+	make_file(path, record, 0600);
+}
+
+static void test_overwrite_safety(void)
+{
+	struct sandbox s;
+	struct file_browser b;
+	struct file_op_result r;
+	char p[PATH_MAX], q[PATH_MAX], v[PATH_MAX];
+	char refdir[PATH_MAX], refdir2[PATH_MAX], refx1[PATH_MAX], refx2[PATH_MAX];
+	char deep_file[PATH_MAX];
+	char oldpath[PATH_MAX], srcdeep[PATH_MAX];
+	struct stat a, c;
+	size_t ops_total;
+	int rc;
+
+	sandbox(&s, "12-overwrite-safety");
+	join(refdir, s.dir, "ref");
+	join(refdir2, s.dir, "ref2");
+	make_dir(refdir, 0755);
+	make_dir(refdir2, 0755);
+	make_dir(join(p, s.dir, "other"), 0755);
+	memset(&b, 0, sizeof(b));
+	CHECK(file_browser_navigate(&b, s.work) == 0, "navigate to the work directory");
+	disarm_faults();
+
+	/* --- A tree deeper than the engine climbs: the refusal comes before
+	 * anything is taken down, for the move, the rename and the copy. --- */
+	make_deep_chain(join(q, s.work, "dst"), 130, deep_file);
+	CHECK(deep_chain_ok(join(p, s.work, "dst"), 130), "the deep chain is built");
+
+	make_dir(join(p, s.dir, "other2"), 0755);
+	make_dir(join(q, s.dir, "other2/dst"), 0755);
+	make_file(join(p, join(q, s.dir, "other2"), "dst/f.txt"), "S\n", 0644);
+	rc = file_browser_move_path(&b, join(p, s.dir, "other2/dst"), s.work, FILE_CONFLICT_OVERWRITE, &r);
+	expect_fail_long_path(rc, &r, &b, ELOOP, "a move onto a tree deeper than the engine climbs");
+	CHECK(deep_chain_ok(join(p, s.work, "dst"), 130), "the deep tree stands whole after the refused move");
+	CHECK(text_is(join(p, s.dir, "other2/dst/f.txt"), "S\n"), "the source stands whole too");
+	check_no_temp_files(s.work, "the refused move leaves no temporary names");
+
+	make_dir(join(p, s.work, "src"), 0755);
+	make_file(join(q, s.work, "src/f.txt"), "S\n", 0644);
+	rc = file_browser_rename(&b, "src", "dst", FILE_CONFLICT_OVERWRITE, &r);
+	expect_fail_long_path(rc, &r, &b, ELOOP, "a rename onto a tree deeper than the engine climbs");
+	CHECK(deep_chain_ok(join(p, s.work, "dst"), 130), "the deep tree stands whole after the refused rename");
+	CHECK(text_is(join(p, s.work, "src/f.txt"), "S\n"), "the source stands whole after the refused rename");
+
+	make_file(join(p, s.dir, "other/dst"), "F\n", 0644);
+	rc = file_browser_copy_path(&b, join(p, s.dir, "other/dst"), s.work, FILE_CONFLICT_OVERWRITE, &r);
+	expect_fail_long_path(rc, &r, &b, ELOOP, "a copy of a file onto a tree deeper than the engine climbs");
+	CHECK(deep_chain_ok(join(p, s.work, "dst"), 130), "the deep tree stands whole after the refused copy");
+	CHECK(text_is(join(p, s.dir, "other/dst"), "F\n"), "the copied file stands whole after the refusal");
+	check_no_temp_files(s.work, "the refused copy leaves no temporary names");
+
+	/* --- The exchange step, with the removal of the old tree failing
+	 * halfway: the new content is whole at the target and what is left of
+	 * the old tree waits under one name. The moving source is a directory
+	 * of the same name beside the work tree, so the move lands on the
+	 * old tree. --- */
+	join(oldpath, s.dir, "other2/old");
+	make_dir(oldpath, 0755);
+	make_tree_marked(oldpath, "new ");
+	make_dir(join(p, s.work, "old"), 0755);
+	make_tree_marked(join(p, s.work, "old"), "old ");
+	keep_reference(oldpath, join(q, refdir, "srcmark"));
+	keep_reference(join(p, s.work, "old"), join(q, refdir, "oldmark"));
+	ops_total = count_tree(join(p, s.work, "old")) + 1;	/* entries, then the directory itself */
+	CHECK_I(ops_total, 6, "the old tree counts five entries and its own removal");
+
+	file_browser_test_arm_fault(FILE_TEST_FAULT_REMOVE_NTH, 3);
+	rc = file_browser_move_path(&b, oldpath, s.work, FILE_CONFLICT_OVERWRITE, &r);
+	file_browser_test_arm_fault(FILE_TEST_FAULT_REMOVE_NTH, 0);
+	expect_fail(rc, &r, NULL, EIO, NULL, "a removal that fails halfway fails the move");
+	CHECK_TREE(join(q, refdir, "srcmark"), join(p, s.work, "old"), "the new content sits whole at the target");
+	CHECK_I(debris_count(oldpath, s.work), ops_total - 3,
+		"the remains of the old tree are confined to one name");
+
+	/* --- The rename fallback: a failure while the source is put in place
+	 * puts the old target back, and the source stays where it was. --- */
+	rm_rf(oldpath);
+	rm_rf(join(p, s.work, "old"));
+	make_dir(oldpath, 0755);
+	make_tree_marked(oldpath, "new ");
+	make_dir(join(p, s.work, "old"), 0755);
+	make_tree_marked(join(p, s.work, "old"), "old ");
+	keep_reference(oldpath, join(q, refdir2, "srcmark"));
+	keep_reference(join(p, s.work, "old"), join(q, refdir2, "oldmark"));
+
+	file_browser_test_arm_fault(FILE_TEST_FAULT_EXCHANGE, 1);
+	file_browser_test_arm_fault(FILE_TEST_FAULT_PLACE, 1);
+	rc = file_browser_move_path(&b, oldpath, s.work, FILE_CONFLICT_OVERWRITE, &r);
+	file_browser_test_arm_fault(FILE_TEST_FAULT_EXCHANGE, 0);
+	file_browser_test_arm_fault(FILE_TEST_FAULT_PLACE, 0);
+	expect_fail(rc, &r, &b, EIO, join(p, s.work, "old"), "a failure while the source is put in place");
+	CHECK_TREE(join(q, refdir2, "oldmark"), join(p, s.work, "old"), "the old target stands again at its place");
+	CHECK_TREE(join(q, refdir2, "srcmark"), oldpath, "the source stands again where it was");
+	check_no_temp_files(s.work, "a restored failure leaves no temporary names");
+
+	/* --- The same when the old target cannot step aside. --- */
+	file_browser_test_arm_fault(FILE_TEST_FAULT_EXCHANGE, 1);
+	file_browser_test_arm_fault(FILE_TEST_FAULT_SWAP_OLD, 1);
+	rc = file_browser_move_path(&b, oldpath, s.work, FILE_CONFLICT_OVERWRITE, &r);
+	file_browser_test_arm_fault(FILE_TEST_FAULT_EXCHANGE, 0);
+	file_browser_test_arm_fault(FILE_TEST_FAULT_SWAP_OLD, 0);
+	expect_fail(rc, &r, &b, EIO, join(p, s.work, "old"), "a failure while the old target steps aside");
+	CHECK_TREE(join(q, refdir2, "oldmark"), join(p, s.work, "old"), "the old target stands at its place");
+	CHECK_TREE(join(q, refdir2, "srcmark"), oldpath, "the source stands where it was");
+	check_no_temp_files(s.work, "the refused swap leaves no temporary names");
+
+	/* --- The rename of a directory onto a directory, the same way: the
+	 * source here is work/src, refed before the attempt. --- */
+	keep_reference(join(p, s.work, "src"), join(q, refdir2, "srcrename"));
+	file_browser_test_arm_fault(FILE_TEST_FAULT_EXCHANGE, 1);
+	file_browser_test_arm_fault(FILE_TEST_FAULT_PLACE, 1);
+	rc = file_browser_rename(&b, "src", "old", FILE_CONFLICT_OVERWRITE, &r);
+	file_browser_test_arm_fault(FILE_TEST_FAULT_EXCHANGE, 0);
+	file_browser_test_arm_fault(FILE_TEST_FAULT_PLACE, 0);
+	expect_fail(rc, &r, &b, EIO, join(p, s.work, "old"), "a rename of a directory that cannot be put in place");
+	CHECK_TREE(join(q, refdir2, "oldmark"), join(p, s.work, "old"), "the old target stands at its place");
+	CHECK_TREE(join(q, refdir2, "srcrename"), join(p, s.work, "src"), "the renamed source stands where it was");
+	check_no_temp_files(s.work, "the refused rename leaves no temporary names");
+
+	/* --- A file renamed onto a directory. --- */
+	rm_rf(join(p, s.work, "src"));
+	make_file(join(p, s.work, "src"), "F\n", 0644);
+	file_browser_test_arm_fault(FILE_TEST_FAULT_EXCHANGE, 1);
+	file_browser_test_arm_fault(FILE_TEST_FAULT_PLACE, 1);
+	rc = file_browser_rename(&b, "src", "old", FILE_CONFLICT_OVERWRITE, &r);
+	file_browser_test_arm_fault(FILE_TEST_FAULT_EXCHANGE, 0);
+	file_browser_test_arm_fault(FILE_TEST_FAULT_PLACE, 0);
+	expect_fail(rc, &r, &b, EIO, join(p, s.work, "old"), "a file renamed onto a directory that cannot be filled");
+	CHECK_TREE(join(q, refdir2, "oldmark"), join(p, s.work, "old"), "the old target stands at its place");
+	CHECK(text_is(join(p, s.work, "src"), "F\n"), "the renamed file stands where it was");
+	check_no_temp_files(s.work, "the refused file rename leaves no temporary names");
+
+	/* --- A copied file replacing a directory. --- */
+	make_file(join(p, s.dir, "other/old"), "C\n", 0644);
+	file_browser_test_arm_fault(FILE_TEST_FAULT_EXCHANGE, 1);
+	file_browser_test_arm_fault(FILE_TEST_FAULT_PLACE, 1);
+	rc = file_browser_copy_path(&b, join(p, s.dir, "other/old"), s.work, FILE_CONFLICT_OVERWRITE, &r);
+	file_browser_test_arm_fault(FILE_TEST_FAULT_EXCHANGE, 0);
+	file_browser_test_arm_fault(FILE_TEST_FAULT_PLACE, 0);
+	expect_fail(rc, &r, &b, EIO, join(p, s.work, "old"), "a copied file that cannot be put over a directory");
+	CHECK_TREE(join(q, refdir2, "oldmark"), join(p, s.work, "old"), "the old target stands at its place");
+	CHECK(text_is(join(p, s.dir, "other/old"), "C\n"), "the copied file stands where it was");
+	check_no_temp_files(s.work, "the refused copy leaves no temporary names");
+
+	/* --- A copied link replacing a directory: the link carries the name
+	 * of the directory it is to replace. --- */
+	if (unlink(join(p, s.dir, "other/old")) != 0)
+		die("cannot drop other/old: %s", strerror(errno));
+	join(v, s.dir, "other/dst");
+	if (symlink(v, join(p, s.dir, "other/old")) != 0)
+		die("cannot make the link: %s", strerror(errno));
+	file_browser_test_arm_fault(FILE_TEST_FAULT_SWAP_OLD, 1);
+	rc = file_browser_copy_path(&b, join(p, s.dir, "other/old"), s.work, FILE_CONFLICT_OVERWRITE, &r);
+	file_browser_test_arm_fault(FILE_TEST_FAULT_SWAP_OLD, 0);
+	expect_fail(rc, &r, &b, EIO, join(p, s.work, "old"), "a copied link when the directory cannot step aside");
+	CHECK_TREE(join(q, refdir2, "oldmark"), join(p, s.work, "old"), "the old target stands at its place");
+	check_no_temp_files(s.work, "the refused link copy leaves no temporary names");
+	file_browser_test_arm_fault(FILE_TEST_FAULT_PLACE, 1);
+	rc = file_browser_copy_path(&b, join(p, s.dir, "other/old"), s.work, FILE_CONFLICT_OVERWRITE, &r);
+	file_browser_test_arm_fault(FILE_TEST_FAULT_PLACE, 0);
+	expect_fail(rc, &r, &b, EIO, join(p, s.work, "old"), "a copied link that cannot be made at the place");
+	CHECK_TREE(join(q, refdir2, "oldmark"), join(p, s.work, "old"), "the old target stands at its place");
+	check_no_temp_files(s.work, "the refused link placement leaves no temporary names");
+	if (unlink(join(p, s.dir, "other/old")) != 0)
+		die("cannot drop the link: %s", strerror(errno));
+
+	/* --- Across filesystems: the finished copy is never taken away. --- */
+	if (cross_dir[0]) {
+		char xold[PATH_MAX], xsrc[PATH_MAX];
+
+		join(xold, cross_dir, "xold");
+		join(xsrc, s.work, "xold");	/* the name the move lands on */
+		make_dir(xold, 0755);
+		make_dir(xsrc, 0755);
+		make_tree_marked(xold, "xold ");
+		make_tree_marked(xsrc, "xsrc ");
+		join(refx1, s.dir, "ref-xold");
+		join(refx2, s.dir, "ref-xsrc");
+		keep_reference(xold, refx1);
+		keep_reference(xsrc, refx2);
+		if (stat(xsrc, &a) != 0 || stat(xold, &c) != 0)
+			die("cannot stat the cross source and destination: %s", strerror(errno));
+		if (a.st_dev == c.st_dev) {
+			++g_skip;
+			puts("SKIP the cross-filesystem overwrite cases: both directories are on one filesystem");
+		} else {
+			printf("     cross-filesystem overwrite: source st_dev %lu, destination st_dev %lu\n",
+			       (unsigned long)a.st_dev, (unsigned long)c.st_dev);
+			ops_total = count_tree(xold) + 1;
+
+			file_browser_test_arm_fault(FILE_TEST_FAULT_SWAP_OLD, 1);
+			rc = file_browser_move_path(&b, xsrc, cross_dir, FILE_CONFLICT_OVERWRITE, &r);
+			file_browser_test_arm_fault(FILE_TEST_FAULT_SWAP_OLD, 0);
+			expect_fail(rc, &r, &b, EIO, xold, "a cross move when the old tree cannot step aside");
+			CHECK_TREE(refx1, xold, "the old tree stands on the other filesystem");
+			CHECK_TREE(refx2, xsrc, "the source stands whole");
+			check_no_temp_files(cross_dir, "no temporary names survive the refused cross move");
+
+			file_browser_test_arm_fault(FILE_TEST_FAULT_PLACE, 1);
+			rc = file_browser_move_path(&b, xsrc, cross_dir, FILE_CONFLICT_OVERWRITE, &r);
+			file_browser_test_arm_fault(FILE_TEST_FAULT_PLACE, 0);
+			expect_fail(rc, &r, &b, EIO, xold, "a cross move when the copy cannot be put in place");
+			CHECK_TREE(refx1, xold, "the old tree stands on the other filesystem");
+			CHECK_TREE(refx2, xsrc, "the source stands whole");
+			check_no_temp_files(cross_dir, "no temporary names survive the refused cross placement");
+
+			file_browser_test_arm_fault(FILE_TEST_FAULT_REMOVE_NTH, 2);
+			rc = file_browser_move_path(&b, xsrc, cross_dir, FILE_CONFLICT_OVERWRITE, &r);
+			file_browser_test_arm_fault(FILE_TEST_FAULT_REMOVE_NTH, 0);
+			expect_fail(rc, &r, NULL, EIO, NULL, "a cross move whose old tree fails to be removed");
+			CHECK_TREE(refx2, xold, "the finished copy sits whole at the target");
+			CHECK_I(debris_count(join(p, cross_dir, "no-such"), cross_dir), ops_total - 2,
+				"the remains of the old tree are confined to one name");
+		}
+		rm_rf(xold);
+		rm_rf(xsrc);
+		rm_rf(refx1);
+		rm_rf(refx2);
+	} else {
+		++g_skip;
+		puts("SKIP the cross-filesystem overwrite cases: no second filesystem available");
+	}
+
+	/* --- A copy that this run created is taken back when the copy fails. --- */
+	join(srcdeep, s.work, "srcdeep");
+	make_dir(srcdeep, 0755);
+	make_deep_chain(srcdeep, 130, deep_file);
+	rc = file_browser_copy_path(&b, srcdeep, join(p, s.dir, "other"), FILE_CONFLICT_OVERWRITE, &r);
+	expect_fail_long_path(rc, &r, &b, ELOOP, "a copy that fails deep inside a fresh target");
+	{
+		struct name_list l;
+
+		list_dir(join(p, s.dir, "other"), &l);
+		CHECK_I(list_count_prefix(&l, "srcdeep"), 0, "no half copy survives the failed copy");
+		free_names(&l);
+	}
+	check_no_temp_files(join(p, s.dir, "other"), "the failed copy leaves no temporary names");
+	rm_rf(srcdeep);
+
+	/* --- A merge that fails halfway keeps what the target had. --- */
+	make_dir(join(p, s.work, "mergesrc"), 0755);
+	make_file(join(q, s.work, "mergesrc/new.txt"), "NEW\n", 0644);
+	make_deep_chain(join(v, join(p, s.work, "mergesrc"), "chain"), 130, deep_file);
+	make_dir(join(p, s.dir, "other/mergesrc"), 0755);
+	make_file(join(q, s.dir, "other/mergesrc/keep.txt"), "KEPT\n", 0644);
+	rc = file_browser_copy_path(&b, join(p, s.work, "mergesrc"), join(q, s.dir, "other"), FILE_CONFLICT_OVERWRITE, &r);
+	expect_fail_long_path(rc, &r, &b, ELOOP, "a merge that fails deep inside");
+	CHECK(text_is(join(p, s.dir, "other/mergesrc/keep.txt"), "KEPT\n"), "what the target had is kept");
+	rm_rf(join(p, s.dir, "other/mergesrc"));
+	rm_rf(join(p, s.work, "mergesrc"));
+
+	/* --- Emptying the trash reports a sweep that cannot finish, and a
+	 * second sweep finishes the work. --- */
+	make_file(join(p, s.work, "sweep.txt"), "sweep\n", 0644);
+	CHECK(file_browser_refresh(&b) == 0, "refresh after creating sweep.txt");
+	rc = file_browser_trash_entry(&b, "sweep.txt", &r);
+	expect_ok(rc, &r, &b, 1, 0, NULL, "trash sweep.txt");
+	file_browser_test_arm_fault(FILE_TEST_FAULT_REMOVE_NTH, 1);
+	rc = file_browser_empty_trash(&b, &r);
+	file_browser_test_arm_fault(FILE_TEST_FAULT_REMOVE_NTH, 0);
+	expect_fail(rc, &r, &b, EIO, join(p, s.data, "Trash/files/sweep.txt"), "emptying the trash when a removal fails");
+	CHECK(exists(join(p, s.data, "Trash/files/sweep.txt")), "the entry the removal stumbled on is still there");
+	rc = file_browser_empty_trash(&b, &r);
+	expect_ok(rc, &r, &b, 1, 0, NULL, "the second sweep empties the trash");
+
+	file_browser_close(&b);
+}
+
+static void test_trash_record_safety(void)
+{
+	static const struct {
+		const char *what;
+		const char *record;
+	} broken[] = {
+		{ "a record without a Path=", "[Trash Info]\nDeletionDate=2020-01-01T00:00:00\n" },
+		{ "a record cut off after Path=", "[Trash Info]\nPath=" },
+		{ "a record with a truncated escape", "[Trash Info]\nPath=%E5%9\n" },
+		{ "a record of another section", "[Mozilla]\nPath=/somewhere/x.txt\n" },
+		{ "an empty Path=", "[Trash Info]\nPath=\n" },
+		{ "a Path of no words", "[Trash Info]\nPath=%20%20\n" },
+	};
+	static struct {
+		const char *what;
+		const char *record;
+		int fails_at_parse;
+	} hostile[] = {
+		{ "a relative path with ..", "[Trash Info]\nPath=../../escaped.txt\n", 1 },
+		{ "a plain relative path", "[Trash Info]\nPath=escaped.txt\n", 1 },
+		{ "an absolute path with ..", "[Trash Info]\nPath=/tmp/../etc/passwd\n", 1 },
+		{ "a .. written in escapes", "[Trash Info]\nPath=%2E%2E/escaped.txt\n", 1 },
+		{ "an empty segment", NULL, 1 },
+		{ "a trailing slash", NULL, 1 },
+		{ "the root itself", "[Trash Info]\nPath=/\n", 1 },
+		{ "a path that is not text", "[Trash Info]\nPath=/%FF%FE.txt\n", 1 },
+	};
+	static struct {
+		const char *what;
+		const char *record;
+	} inside[] = {
+		{ "a place inside Trash/files", NULL },
+		{ "Trash/files itself", NULL },
+		{ "a place inside Trash/info", NULL },
+		{ "the directory that holds the trash", NULL },
+	};
+	struct sandbox s;
+	struct file_browser b;
+	struct file_op_result r;
+	struct file_trash_info tinfo;
+	char p[PATH_MAX], q[PATH_MAX], record[PATH_MAX * 2], seg_record[PATH_MAX * 2], trail_record[PATH_MAX * 2];
+	char files[PATH_MAX], info[PATH_MAX];
+	struct name_list before_dir, after_dir, before_work, after_work;
+	struct name_list before_files, after_files, before_info, after_info;
+	int rc;
+
+	sandbox(&s, "13-trash-records");
+	join(files, s.data, "Trash/files");
+	join(info, s.data, "Trash/info");
+	memset(&b, 0, sizeof(b));
+	CHECK(file_browser_navigate(&b, s.work) == 0, "navigate to the work directory");
+
+	/* The entry every record below is tried against. */
+	make_file(join(p, s.work, "victim.txt"), "V\n", 0644);
+	CHECK(file_browser_refresh(&b) == 0, "refresh after creating victim.txt");
+	rc = file_browser_trash_entry(&b, "victim.txt", &r);
+	expect_ok(rc, &r, &b, 1, 0, join(q, files, "victim.txt"), "trash victim.txt");
+
+	/* A decoy outside the work tree, named by a hand-edited record. */
+	make_file(join(p, s.dir, "decoy.txt"), "DECOY\n", 0644);
+	snprintf(record, sizeof(record), "[Trash Info]\nPath=%s\nDeletionDate=2026-12-09T00:00:00\n",
+		 join(q, s.dir, "decoy.txt"));
+	write_record(info, "victim.txt", record);
+	rc = file_browser_trash_info(&b, "victim.txt", &tinfo);
+	CHECK(rc == 0 && !strcmp(tinfo.original_path, join(q, s.dir, "decoy.txt")),
+	      "a record naming a file outside the tree is still read (rc %d)", rc);
+	rc = file_browser_restore_conflict(&b, "victim.txt");
+	CHECK_I(rc, 1, "restore_conflict sees the decoy a restore would meet");
+
+	rc = file_browser_restore_entry(&b, "victim.txt", FILE_CONFLICT_SKIP, &r);
+	expect_ok(rc, &r, &b, 0, 1, join(q, s.dir, "decoy.txt"), "restore with SKIP onto the decoy's place");
+	CHECK(text_is(join(p, s.dir, "decoy.txt"), "DECOY\n"), "the decoy is untouched by SKIP");
+	CHECK(exists(join(p, files, "victim.txt")) && exists(join(p, info, "victim.txt.trashinfo")),
+	      "SKIP keeps the entry and its record");
+
+	rc = file_browser_restore_entry(&b, "victim.txt", FILE_CONFLICT_AUTORENAME, &r);
+	expect_ok(rc, &r, &b, 1, 0, join(q, s.dir, "decoy (2).txt"), "restore with AUTORENAME beside the decoy");
+	CHECK(text_is(join(p, s.dir, "decoy.txt"), "DECOY\n"), "the decoy is untouched by AUTORENAME");
+	CHECK(text_is(join(p, s.dir, "decoy (2).txt"), "V\n"), "the entry came back beside it, whole");
+	CHECK(!exists(join(p, files, "victim.txt")) && !exists(join(p, info, "victim.txt.trashinfo")),
+	      "AUTORENAME empties the trash entry");
+	if (unlink(join(p, s.dir, "decoy (2).txt")) != 0)
+		die("cannot drop the restored copy: %s", strerror(errno));
+
+	/* The entry again: only an explicit OVERWRITE may replace an occupied
+	 * place, and the decoy outside the tree is a place like any other. */
+	make_file(join(p, s.work, "victim.txt"), "V\n", 0644);
+	CHECK(file_browser_refresh(&b) == 0, "refresh");
+	rc = file_browser_trash_entry(&b, "victim.txt", &r);
+	expect_ok(rc, &r, &b, 1, 0, join(q, files, "victim.txt"), "trash victim.txt again");
+	write_record(info, "victim.txt", record);	/* the decoy record again */
+	rc = file_browser_restore_entry(&b, "victim.txt", FILE_CONFLICT_OVERWRITE, &r);
+	expect_ok(rc, &r, &b, 1, 0, join(q, s.dir, "decoy.txt"), "restore with an explicit OVERWRITE onto the decoy");
+	CHECK(text_is(join(p, s.dir, "decoy.txt"), "V\n"), "only the explicit OVERWRITE replaced the decoy");
+	rc = file_browser_restore_entry(&b, "victim.txt", FILE_CONFLICT_OVERWRITE, &r);
+	expect_fail(rc, &r, &b, ENOENT, join(p, files, "victim.txt"), "restore an entry that is gone");
+
+	/* The entry again, for the hostile records below. */
+	make_file(join(p, s.work, "victim.txt"), "V\n", 0644);
+	CHECK(file_browser_refresh(&b) == 0, "refresh");
+	rc = file_browser_trash_entry(&b, "victim.txt", &r);
+	expect_ok(rc, &r, &b, 1, 0, join(q, files, "victim.txt"), "trash victim.txt once more");
+
+	/* Records that must be refused outright, leaving nothing anywhere. */
+	snprintf(seg_record, sizeof(seg_record), "[Trash Info]\nPath=%s//x.txt\n", s.work);
+	hostile[4].record = seg_record;
+	snprintf(trail_record, sizeof(trail_record), "[Trash Info]\nPath=%s/x/\n", s.work);
+	hostile[5].record = trail_record;
+	list_dir(s.dir, &before_dir);
+	list_dir(s.work, &before_work);
+	list_dir(files, &before_files);
+	list_dir(info, &before_info);
+	for (size_t i = 0; i < sizeof(hostile) / sizeof(hostile[0]); ++i) {
+		write_record(info, "victim.txt", hostile[i].record);
+		errno = 0;
+		if (hostile[i].fails_at_parse) {
+			rc = file_browser_trash_info(&b, "victim.txt", &tinfo);
+			CHECK(rc == -1 && errno == EINVAL, "%s: the record is broken (rc %d, errno %d)",
+			      hostile[i].what, rc, errno);
+		} else {
+			CHECK(file_browser_trash_info(&b, "victim.txt", &tinfo) == 0,
+			      "%s: the path is text, so the record reads", hostile[i].what);
+		}
+		errno = 0;
+		rc = file_browser_restore_conflict(&b, "victim.txt");
+		CHECK(rc == -1 && errno == EINVAL, "%s: restore_conflict says the record is broken (rc %d, errno %d)",
+		      hostile[i].what, rc, errno);
+		rc = file_browser_restore_entry(&b, "victim.txt", FILE_CONFLICT_OVERWRITE, &r);
+		expect_fail(rc, &r, &b, EINVAL, join(p, files, "victim.txt"), hostile[i].what);
+	}
+	list_dir(s.dir, &after_dir);
+	list_dir(s.work, &after_work);
+	list_dir(files, &after_files);
+	list_dir(info, &after_info);
+	CHECK(names_equal(&before_dir, &after_dir), "nothing new appeared beside the work tree");
+	CHECK(names_equal(&before_work, &after_work), "nothing new appeared in the work tree");
+	CHECK(names_equal(&before_files, &after_files), "nothing new appeared in the trash");
+	CHECK(names_equal(&before_info, &after_info), "no record was added in the trash");
+	free_names(&before_files);
+	free_names(&after_files);
+	CHECK(exists(join(p, files, "victim.txt")), "the entry the records point with is still there");
+	free_names(&before_dir);
+	free_names(&after_dir);
+	free_names(&before_work);
+	free_names(&after_work);
+	free_names(&before_info);
+	free_names(&after_info);
+
+	/* The trash itself, its files and info directories, and the directory
+	 * above them: no record may name them. */
+	snprintf(record, sizeof(record), "[Trash Info]\nPath=%s/stolen.txt\n", files);
+	inside[0].record = record;
+	snprintf(seg_record, sizeof(seg_record), "[Trash Info]\nPath=%s\n", files);
+	inside[1].record = seg_record;
+	snprintf(trail_record, sizeof(trail_record), "[Trash Info]\nPath=%s/victim.txt.trashinfo\n", info);
+	inside[2].record = trail_record;
+	snprintf(record, sizeof(record), "[Trash Info]\nPath=%s\n", s.data);
+	inside[3].record = record;
+	for (size_t i = 0; i < sizeof(inside) / sizeof(inside[0]); ++i) {
+		write_record(info, "victim.txt", inside[i].record);
+		CHECK(file_browser_trash_info(&b, "victim.txt", &tinfo) == 0, inside[i].what);
+		rc = file_browser_restore_entry(&b, "victim.txt", FILE_CONFLICT_OVERWRITE, &r);
+		expect_fail(rc, &r, &b, EINVAL, tinfo.original_path, inside[i].what);
+	}
+	CHECK(exists(join(p, files, "victim.txt")) && exists(join(p, info, "victim.txt.trashinfo")),
+	      "the entry survives every refused restore");
+
+	/* An alias that only resolves into the trash once the path is
+	 * canonical: the raw path is outside, the real one is not. */
+	if (symlink(files, join(p, s.work, "alias")) != 0)
+		die("cannot make the alias: %s", strerror(errno));
+	snprintf(record, sizeof(record), "[Trash Info]\nPath=%s\n", join(q, s.work, "alias/victim.txt"));
+	write_record(info, "victim.txt", record);
+	rc = file_browser_trash_info(&b, "victim.txt", &tinfo);
+	CHECK_I(rc, 0, "the record through the alias reads as text");
+	list_dir(files, &before_files);
+	rc = file_browser_restore_entry(&b, "victim.txt", FILE_CONFLICT_OVERWRITE, &r);
+	expect_fail(rc, &r, &b, EINVAL, join(p, files, "victim.txt"), "a restore through an alias into the trash");
+	list_dir(files, &after_files);
+	CHECK(names_equal(&before_files, &after_files), "the alias restored nothing into the trash");
+	CHECK(exists(join(p, files, "victim.txt")), "the entry survives the alias restore");
+	free_names(&before_files);
+	free_names(&after_files);
+	if (unlink(join(p, s.work, "alias")) != 0)
+		die("cannot drop the alias: %s", strerror(errno));
+
+	/* Records that are broken in themselves: refused as broken, with an
+	 * errno the caller can tell apart from "cannot look". */
+	for (size_t i = 0; i < sizeof(broken) / sizeof(broken[0]); ++i) {
+		write_record(info, "victim.txt", broken[i].record);
+		errno = 0;
+		rc = file_browser_trash_info(&b, "victim.txt", &tinfo);
+		CHECK(rc == -1 && errno == EINVAL, "%s: broken (rc %d, errno %d)", broken[i].what, rc, errno);
+		errno = 0;
+		rc = file_browser_restore_conflict(&b, "victim.txt");
+		CHECK(rc == -1 && errno == EINVAL, "%s: restore_conflict says broken (rc %d, errno %d)",
+		      broken[i].what, rc, errno);
+	}
+
+	/* What restore_conflict asks about is what a restore would really
+	 * write to: the place behind the symlink, not the symlink's name. */
+	make_dir(join(p, s.work, "realdir"), 0755);
+	make_file(join(p, s.work, "realdir/occ.txt"), "OCCUPIER\n", 0644);
+	join(seg_record, s.work, "realdir");
+	join(trail_record, s.work, "linkdir");
+	if (symlink(seg_record, trail_record) != 0)
+		die("cannot make linkdir: %s", strerror(errno));
+	make_file(join(p, s.work, "tmpocc.txt"), "BACK\n", 0644);
+	CHECK(file_browser_refresh(&b) == 0, "refresh");
+	rc = file_browser_trash_entry(&b, "tmpocc.txt", &r);
+	expect_ok(rc, &r, &b, 1, 0, join(q, files, "tmpocc.txt"), "trash tmpocc.txt");
+	snprintf(record, sizeof(record), "[Trash Info]\nPath=%s\n", join(q, s.work, "linkdir/occ.txt"));
+	write_record(info, "tmpocc.txt", record);
+	rc = file_browser_restore_conflict(&b, "tmpocc.txt");
+	CHECK_I(rc, 1, "restore_conflict follows the symlink to the occupied place");
+	rc = file_browser_restore_entry(&b, "tmpocc.txt", FILE_CONFLICT_SKIP, &r);
+	expect_ok(rc, &r, &b, 0, 1, join(q, s.work, "realdir/occ.txt"), "restore with SKIP behind the symlink");
+	CHECK(text_is(join(p, s.work, "realdir/occ.txt"), "OCCUPIER\n"),
+	      "SKIP leaves the file the probe asked about untouched");
+	rc = file_browser_restore_conflict(&b, "tmpocc.txt");
+	CHECK_I(rc, 1, "the place is still taken after the SKIP");
+	rc = file_browser_restore_entry(&b, "tmpocc.txt", FILE_CONFLICT_AUTORENAME, &r);
+	expect_ok(rc, &r, &b, 1, 0, join(q, s.work, "realdir/occ (2).txt"), "AUTORENAME beside the occupier");
+	CHECK(text_is(join(p, s.work, "realdir/occ (2).txt"), "BACK\n"), "the entry is back with its content");
+	CHECK(text_is(join(p, s.work, "realdir/occ.txt"), "OCCUPIER\n"), "the occupier is untouched");
+
+	/* A place the engine cannot look at is told apart from a broken
+	 * record: another errno, not EINVAL. */
+	if (chmod(join(p, s.work, "realdir"), 0600) != 0)
+		die("cannot close realdir: %s", strerror(errno));
+	make_file(join(p, s.work, "tmpocc2.txt"), "BACK2\n", 0644);
+	CHECK(file_browser_refresh(&b) == 0, "refresh");
+	rc = file_browser_trash_entry(&b, "tmpocc2.txt", &r);
+	expect_ok(rc, &r, &b, 1, 0, NULL, "trash tmpocc2.txt");
+	write_record(info, "tmpocc2.txt", record);
+	errno = 0;
+	rc = file_browser_restore_conflict(&b, "tmpocc2.txt");
+	CHECK(rc == -1 && errno == EACCES, "a place that cannot be looked at is not a broken record (rc %d, errno %d)",
+	      rc, errno);
+	rc = file_browser_restore_entry(&b, "tmpocc2.txt", FILE_CONFLICT_SKIP, &r);
+	expect_fail(rc, &r, &b, EACCES, join(p, s.work, "realdir/occ.txt"), "a restore cannot look behind the symlink either");
+	if (chmod(join(p, s.work, "realdir"), 0755) != 0)
+		die("cannot reopen realdir: %s", strerror(errno));
+
+	/* A place that is free: no conflict, and the restore fills it. */
+	rm_rf(join(p, s.work, "realdir"));
+	rm_rf(join(p, s.work, "linkdir"));
+	rc = file_browser_restore_conflict(&b, "tmpocc2.txt");
+	CHECK_I(rc, 0, "a place that is gone altogether is free");
+	rc = file_browser_restore_entry(&b, "tmpocc2.txt", FILE_CONFLICT_OVERWRITE, &r);
+	expect_ok(rc, &r, &b, 1, 0, join(q, s.work, "linkdir/occ.txt"), "restore over the freed place");
+	CHECK(text_is(join(p, s.work, "linkdir/occ.txt"), "BACK2\n"), "the file is back at its record's place");
+
+	file_browser_close(&b);
+}
+
 
 int main(int argc, char **argv)
 {
@@ -3561,6 +4463,9 @@ int main(int argc, char **argv)
 		{ "clipboard", test_clipboard },
 		{ "trash", test_trash },
 		{ "delete", test_delete },
+		{ "view queries", test_view_queries },
+		{ "overwrite safety", test_overwrite_safety },
+		{ "trash record safety", test_trash_record_safety },
 	};
 
 	if (argc < 2 || argc > 3 || !argv[1][0]) {

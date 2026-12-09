@@ -1,0 +1,1370 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+/* The Files window without a frame. First its text boxes (the search box and
+ * the name box) as the console hands their keys over: one byte at a time, and
+ * the cursor keys as escape sequences. Then the window itself on a real
+ * directory tree under a disposable root, driven the way the desktop drives it
+ * (keys, escape sequences, clicks with their modifiers, the wheel, a drag),
+ * looking at what the window keeps, at its status line, and at what became of
+ * the files. Drawing is not looked at here. */
+#define _POSIX_C_SOURCE 200809L
+#include "files_ui.h"
+
+#include <ctype.h>
+#include <dirent.h>
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+static int checks, failed, skipped;
+
+#define CHECK(condition, what, ...) do {		\
+	++checks;					\
+	if (!(condition)) {				\
+		++failed;				\
+		printf("FAIL line %d: " what "\n", __LINE__, ##__VA_ARGS__); \
+	}						\
+} while (0)
+
+#define CHECK_STR(got, want, what) do {		\
+	++checks;					\
+	if (strcmp((got), (want)) != 0) {		\
+		++failed;				\
+		printf("FAIL line %d: %s: got \"%s\", want \"%s\"\n", __LINE__, what, got, want); \
+	}						\
+} while (0)
+
+#define CHECK_I(got, want, what) do {			\
+	long long got_ = (long long)(got), want_ = (long long)(want);	\
+	++checks;						\
+	if (got_ != want_) {					\
+		++failed;					\
+		printf("FAIL line %d: %s: got %lld, want %lld\n", __LINE__, what, got_, want_); \
+	}							\
+} while (0)
+
+/* Drawing is not looked at here: the two drawing calls of the surface the
+ * window makes, and the folder picture the canvas draws, are empty functions. */
+void box(struct surface *s, int x, int y, int width, int height, int radius, uint32_t rgb)
+{
+	(void)s;
+	(void)x;
+	(void)y;
+	(void)width;
+	(void)height;
+	(void)radius;
+	(void)rgb;
+}
+
+void label(struct surface *s, int x, int y, int width, int size, int lines, uint32_t rgb, const char *text)
+{
+	(void)s;
+	(void)x;
+	(void)y;
+	(void)width;
+	(void)size;
+	(void)lines;
+	(void)rgb;
+	(void)text;
+}
+
+void canvas_ui_folder_art(struct surface *s, int x, int y, int size)
+{
+	(void)s;
+	(void)x;
+	(void)y;
+	(void)size;
+}
+
+/* -------------------------------------------------------------------------
+ * The text boxes
+ * ------------------------------------------------------------------------- */
+
+/* Every byte of `text` typed one after the other. */
+static void type_into(struct files_text *box, const char *text)
+{
+	for (const unsigned char *at = (const unsigned char *)text; *at; ++at)
+		CHECK(files_text_byte(box, *at) == 1, "a byte of text is taken");
+}
+
+static int box_key(struct files_text *box, const char *sequence)
+{
+	return files_text_key(box, (const unsigned char *)sequence, strlen(sequence));
+}
+
+static int named(const char *sequence, int wanted, int modifiers)
+{
+	int code = -1, got = -1;
+
+	return files_cursor_key((const unsigned char *)sequence, strlen(sequence), &code, &got) && code == wanted &&
+	       got == modifiers;
+}
+
+static void test_text_boxes(void)
+{
+	char text[16], small[8];
+	struct files_text box;
+
+	printf("== text boxes\n");
+	/* An empty box takes a character longer than what it holds: the first
+	 * one typed into the search box. */
+	files_text_init(&box, text, sizeof(text));
+	CHECK(text[0] == '\0' && !box.length && !box.cursor && !box.overflow, "a new box is empty");
+	type_into(&box, "笔");
+	CHECK(!strcmp(text, "笔") && box.length == 3 && box.cursor == 3 && box.anchor == 3 && !box.overflow,
+	      "a character typed a byte at a time is whole in the box: %s", text);
+	type_into(&box, "记");
+	CHECK(!strcmp(text, "笔记") && box.cursor == 6, "the second character follows the first: %s", text);
+
+	CHECK(box_key(&box, "\x1b[D") == 1 && box.cursor == 3 && box.anchor == 3, "Left goes back one character");
+	CHECK(box_key(&box, "\x1b[H") == 1 && box.cursor == 0, "Home goes to the start");
+	CHECK(box_key(&box, "\x1b[1~") == 1 && box.cursor == 0, "the other encoding of Home as well");
+	CHECK(box_key(&box, "\x1b[F") == 1 && box.cursor == 6, "End goes to the end");
+	CHECK(box_key(&box, "\x1b[4~") == 1 && box.cursor == 6, "the other encoding of End as well");
+	CHECK(box_key(&box, "\x1b[C") == 1 && box.cursor == 6, "Right stays at the end");
+	CHECK(box_key(&box, "\x1bOC") == 1 && box.cursor == 6, "the arrows as ESC O C are known too");
+	CHECK(box_key(&box, "\x1b[A") == 0 && box.cursor == 6, "Up and Down are not the box's own");
+
+	/* With Shift the cursor keys select; what is typed then replaces the selection. */
+	CHECK(box_key(&box, "\x1b[1;2D") == 1 && box.cursor == 3 && box.anchor == 6,
+	      "Shift+Left selects the character before the caret");
+	type_into(&box, "a");
+	CHECK(!strcmp(text, "笔a") && box.length == 4 && box.cursor == 4 && box.anchor == 4, "typing replaces the selection: %s", text);
+	CHECK(box_key(&box, "\x1b[1;5D") == 1 && box.cursor == 3 && box.anchor == 3, "Ctrl+Shift+Left goes back one character");
+	CHECK(box_key(&box, "\x1b[1;2D") == 1 && box.cursor == 0 && box.anchor == 3, "Shift+Left selects back to the start");
+	CHECK(box_key(&box, "\x1b[127;5u") == 0 && box.cursor == 0 && box.anchor == 3,
+	      "a sequence that is not a cursor key is left alone");
+	type_into(&box, "文");
+	CHECK(!strcmp(text, "文a") && box.length == 4 && box.cursor == 3, "the selection gives way to one character: %s", text);
+
+	CHECK(box_key(&box, "\x1b[3~") == 1 && !strcmp(text, "文") && box.cursor == 3, "Delete takes the character under the caret");
+	CHECK(files_text_byte(&box, 127) == 1 && !strcmp(text, "") && box.length == 0,
+	      "Backspace removes the character before the caret");
+	CHECK(files_text_byte(&box, 8) == 1 && box.length == 0, "Backspace in an empty box is harmless");
+	CHECK(box_key(&box, "\x1b[3~") == 1 && box.length == 0, "Delete in an empty box is harmless");
+	CHECK(box_key(&box, "\x1b[D") == 1 && box.cursor == 0, "Left in an empty box is harmless");
+
+	files_text_set(&box, "旧的名字");
+	CHECK(!strcmp(text, "旧的名字") && box.cursor == box.length, "files_text_set() puts the caret at the end");
+	CHECK(files_text_byte(&box, '\t') == 0 && files_text_byte(&box, 27) == 0 && files_text_byte(&box, '\r') == 0,
+	      "Tab, Esc and Enter are not taken by the box");
+	CHECK(files_text_byte(&box, 1) == 1 && box.cursor == box.length && box.anchor == 0, "Ctrl+A selects all");
+	CHECK(files_text_byte(&box, 21) == 1 && box.length == 0 && text[0] == '\0', "Ctrl+U clears the box");
+
+	/* What does not fit is refused as a whole and says so; the next insertion
+	 * that fits clears the flag. */
+	files_text_init(&box, small, sizeof(small));
+	files_text_set(&box, "abcd");
+	type_into(&box, "中文");
+	CHECK(!strcmp(small, "abcd中") && box.length == 7 && box.overflow, "four bytes hold one character of three, not two: %s", small);
+	files_text_select_all(&box);
+	type_into(&box, "文");
+	CHECK(!strcmp(small, "文") && box.length == 3 && !box.overflow, "in place of the selection it goes in: %s", small);
+	files_text_select_all(&box);
+	CHECK(files_text_insert(&box, "一二三") == -1 && box.overflow && !strcmp(small, "文"), "nine bytes never fit in eight");
+	files_text_select_all(&box);
+	CHECK(files_text_insert(&box, "x") == 0 && !strcmp(small, "x") && !box.overflow && box.cursor == 1,
+	      "what fits after that goes in and clears the flag");
+
+	/* A damaged character is dropped as a whole, the bytes after its lead byte included. */
+	files_text_init(&box, text, sizeof(text));
+	type_into(&box, "a");
+	CHECK(files_text_byte(&box, 0xe7) == 1 && files_text_byte(&box, 'b') == 1 && !strcmp(text, "ab"),
+	      "a lead byte followed by a plain letter drops the broken character and keeps the letter: %s", text);
+	CHECK(files_text_byte(&box, 0x80) == 1 && !strcmp(text, "ab"), "a continuation byte on its own adds nothing");
+	type_into(&box, "\xf0\x9f\x98\x80");
+	CHECK(box.length == 6 && box.cursor == 6 && !strcmp(text, "ab\xf0\x9f\x98\x80"), "a character of four bytes is one character");
+
+	files_text_set(&box, "a笔记z");
+	CHECK(files_text_after(&box, 0) == 1 && files_text_after(&box, 1) == 4 && files_text_after(&box, 4) == 7 &&
+	      files_text_after(&box, 7) == 8 && files_text_after(&box, 8) == 8, "after() steps over whole characters");
+	CHECK(files_text_before(&box, 8) == 7 && files_text_before(&box, 7) == 4 && files_text_before(&box, 4) == 1 &&
+	      files_text_before(&box, 1) == 0 && files_text_before(&box, 0) == 0, "before() steps back over whole characters");
+	CHECK(files_text_before(&box, 99) == 8, "an offset beyond the text is the end");
+
+	CHECK(named("\x1b[A", FILES_KEY_UP, 0), "Up without modifiers");
+	CHECK(named("\x1b[1;5A", FILES_KEY_UP, FILES_MOD_CTRL), "Ctrl+Up");
+	CHECK(named("\x1b[1;2B", FILES_KEY_DOWN, FILES_MOD_SHIFT), "Shift+Down");
+	CHECK(named("\x1b[1;6D", FILES_KEY_LEFT, FILES_MOD_SHIFT | FILES_MOD_CTRL), "Ctrl+Shift+Left");
+	CHECK(named("\x1b[3;3~", FILES_KEY_DELETE, FILES_MOD_ALT), "Alt+Delete");
+	CHECK(named("\x1b" "OF", FILES_KEY_END, 0), "End as ESC O F");
+	CHECK(named("\x1b[7~", FILES_KEY_HOME, 0), "Home as ESC [ 7~");
+	CHECK(!named("\x1b[5~", FILES_KEY_UP, 0), "Page Up is not a cursor key here");
+	CHECK(!named("\x1b[11~", FILES_KEY_UP, 0), "F2 is not a cursor key");
+	CHECK(!named("x", FILES_KEY_UP, 0), "one byte is not a cursor key");
+	CHECK(!named("\x1b[1;2P", FILES_KEY_UP, 0), "a function key with a modifier is not one either");
+}
+
+/* -------------------------------------------------------------------------
+ * The window on a real directory tree
+ * ------------------------------------------------------------------------- */
+
+static struct files_ui *view;
+static const struct files_ui_host host = { NULL, 0, 0 };
+/* top is the root of the tree of the test, resolved, and root_id is what
+ * identifies it as a folder. */
+static char top[PATH_MAX], home[PATH_MAX], project[PATH_MAX], deep[PATH_MAX], trash_files[PATH_MAX],
+	  trash_info[PATH_MAX];
+static struct stat root_id;
+
+/* out takes "<directory>/<name>". A path that would not fit is left empty and
+ * said, never cut short. */
+static void under(char *out, const char *directory, const char *name)
+{
+	size_t a = strlen(directory), b = strlen(name);
+
+	if (a + b + 2 > PATH_MAX) {
+		printf("FAIL: %s/%s is a path too long\n", directory, name);
+		++failed;
+		out[0] = '\0';
+		return;
+	}
+	memcpy(out, directory, a);
+	out[a] = '/';
+	memcpy(out + a + 1, name, b + 1);
+}
+
+static void make_dir(const char *path)
+{
+	if (mkdir(path, 0700) != 0 && errno != EEXIST) {
+		printf("FAIL: %s cannot be made: %s\n", path, strerror(errno));
+		++failed;
+	}
+}
+
+static void make_file(const char *path, const char *text)
+{
+	FILE *file = fopen(path, "w");
+
+	if (!file || !fputs(text, file)) {
+		printf("FAIL: %s cannot be written: %s\n", path, strerror(errno));
+		++failed;
+	}
+	if (file)
+		fclose(file);
+}
+
+static int exists(const char *path)
+{
+	struct stat info;
+
+	return lstat(path, &info) == 0;
+}
+
+static int is_dir(const char *path)
+{
+	struct stat info;
+
+	return lstat(path, &info) == 0 && S_ISDIR(info.st_mode);
+}
+
+/* The content of a small file, or "?" when it cannot be read. */
+static const char *content(const char *path)
+{
+	static char text[64];
+	FILE *file = fopen(path, "r");
+	size_t got;
+
+	if (!file)
+		return "?";
+	got = fread(text, 1, sizeof(text) - 1, file);
+	fclose(file);
+	text[got] = '\0';
+	return text;
+}
+
+/* How many entries a directory has. */
+static int entries_in(const char *path)
+{
+	DIR *directory = opendir(path);
+	struct dirent *entry;
+	int count = 0;
+
+	if (!directory)
+		return -1;
+	while ((entry = readdir(directory)) != NULL)
+		if (strcmp(entry->d_name, ".") && strcmp(entry->d_name, ".."))
+			++count;
+	closedir(directory);
+	return count;
+}
+
+/* The tree the window works on: the folders of the user, and 项目 with a
+ * folder of forty files in it. The trash is where the desktop puts it. */
+static void make_tree(void)
+{
+	char path[PATH_MAX], data[PATH_MAX], config[PATH_MAX];
+
+	under(data, home, ".local");
+	under(config, home, ".config");
+	make_dir(home);
+	make_dir(data);
+	under(data, home, ".local/share");
+	make_dir(data);
+	make_dir(config);
+	for (int i = 0; i < 4; ++i) {
+		static const char *const folders[] = { "下载", "图片", "文档", "音乐" };
+
+		under(path, home, folders[i]);
+		make_dir(path);
+	}
+	make_dir(project);
+	make_dir(deep);
+	under(path, project, "1资料.txt");
+	make_file(path, "资料一");
+	under(path, project, "2计划.md");
+	make_file(path, "计划");
+	under(path, project, "3表格.csv");
+	make_file(path, "表格");
+	for (int i = 1; i <= 40; ++i) {
+		char name[32];
+
+		snprintf(name, sizeof(name), "第%02d号.txt", i);
+		under(path, deep, name);
+		make_file(path, "x");
+	}
+	under(path, home, "自述.txt");
+	make_file(path, "自述");
+	under(path, home, ".隐藏.txt");
+	make_file(path, "隐藏");
+	under(trash_files, data, "Trash/files");
+	under(trash_info, data, "Trash/info");
+	setenv("HOME", home, 1);
+	setenv("XDG_DATA_HOME", data, 1);
+	setenv("XDG_CONFIG_HOME", config, 1);
+}
+
+static int row_of(const char *name)
+{
+	for (size_t i = 0; i < view->browser.total_count; ++i) {
+		const struct file_entry *entry = file_browser_entry(&view->browser, i);
+
+		if (entry && !strcmp(entry->name, name))
+			return (int)i;
+	}
+	return -1;
+}
+
+static int focus_index(void)
+{
+	return view->browser.total_count ? (int)(view->browser.offset + view->browser.selected) : -1;
+}
+
+static int selected_count(void)
+{
+	return (int)file_browser_selected_count(&view->browser);
+}
+
+static int is_selected(const char *name)
+{
+	int index = row_of(name);
+
+	return index >= 0 && file_browser_is_selected(&view->browser, (size_t)index);
+}
+
+/* The list row of entry `index` as it is shown: it has to be on screen. */
+static int row_y(int index)
+{
+	return 152 + 30 + 40 * (index - (int)view->scroll) + 20;
+}
+
+/* -------------------------------------------------------------------------
+ * Guards: the test changes nothing outside the tree it made
+ * ------------------------------------------------------------------------- */
+
+/* The test stops at once, before anything reaches the window, and the tree of
+ * the test is left as it is for whoever runs it to look at. */
+static _Noreturn void stop_test(const char *what, const char *path)
+{
+	char real[PATH_MAX];
+
+	if (!realpath(path, real))
+		snprintf(real, sizeof(real), "? (%s)", strerror(errno));
+	printf("STOP: %s: %s\n", what, path);
+	printf("STOP: that is %s, outside the root of the test, which is %s\n", real, top);
+	printf("STOP: nothing was done there, and the tree of the test is left as it is\n");
+	printf("test_files_ui: FAIL\n");
+	exit(1);
+}
+
+/* Whether a path is the root of the test or inside it, judged by what the files
+ * are and not by how the path is spelled: the path is resolved first, so that
+ * no ".." and no symbolic link is left in it, and then the device and inode of
+ * every folder on the way up are compared with those of the root. */
+static int inside_root(const char *path)
+{
+	char real[PATH_MAX], *slash;
+	struct stat here;
+
+	if (!path[0] || !realpath(path, real) || stat(real, &here) != 0)
+		return 0;
+	for (;;) {
+		if (here.st_dev == root_id.st_dev && here.st_ino == root_id.st_ino)
+			return 1;
+		slash = strrchr(real, '/');
+		if (!slash || (slash == real && !slash[1]))
+			return 0;
+		if (slash == real)
+			slash[1] = '\0';
+		else
+			*slash = '\0';
+		if (stat(real, &here) != 0)
+			return 0;
+	}
+}
+
+/* Whether a file the next input would make or change is inside the root. A
+ * file that is there is judged by inside_root() alone: a link that is there
+ * and leads outside is outside, whatever folder it lies in. One that is not
+ * there yet (the new name of a rename, a folder to be made) would be made in
+ * the folder above it, so that folder is judged instead, and the one above it
+ * up to the first that is there, as long as no step left out goes up again.
+ * What cannot be told is outside. */
+static int target_inside(const char *path)
+{
+	char above[PATH_MAX], *slash;
+	struct stat info;
+
+	if (strlen(path) >= sizeof(above))
+		return 0;
+	strcpy(above, path);
+	for (;;) {
+		if (lstat(above, &info) == 0)
+			return inside_root(above);
+		if (errno != ENOENT && errno != ENOTDIR)
+			return 0;
+		slash = strrchr(above, '/');
+		if (!slash || slash == above || !strcmp(slash + 1, ".."))
+			return 0;
+		*slash = '\0';
+	}
+}
+
+/* The folder the window is in, resolved, is the root of the test or inside it. */
+static void window_inside(void)
+{
+	const char *path = file_browser_path(&view->browser);
+
+	if (!inside_root(path))
+		stop_test("the window is in a folder", path);
+}
+
+/* Where a trashed entry goes back to, as the record the trash keeps of it says
+ * (its Path line, with its %XX escapes undone), resolved: 1 inside the root of
+ * the test, 0 outside it. -1 when no record names a place, `path` then being
+ * the record that would have. The place is judged by target_inside(), not by
+ * inside_root() alone: while an entry waits in the trash its place is often
+ * empty, and a place that is not there is judged by the folder above it. */
+static int restores_inside(const char *name, char path[PATH_MAX])
+{
+	char info[PATH_MAX + 16], line[PATH_MAX], *at, *to;
+	FILE *file;
+
+	if (strlen(name) + 1 + sizeof(".trashinfo") > sizeof(info))
+		goto no_record;
+	under(info, trash_info, name);
+	memcpy(info + strlen(info), ".trashinfo", sizeof(".trashinfo"));
+	file = fopen(info, "r");
+	if (!file)
+		goto no_record;
+	while (fgets(line, sizeof(line), file)) {
+		if (strncmp(line, "Path=", 5))
+			continue;
+		at = line + 5;
+		at[strcspn(at, "\r\n")] = '\0';
+		for (to = path; *at; ++at) {
+			if (at[0] == '%' && isxdigit((unsigned char)at[1]) && isxdigit((unsigned char)at[2])) {
+				int high = isdigit((unsigned char)at[1]) ? at[1] - '0' : (at[1] | 32) - 'a' + 10;
+				int low = isdigit((unsigned char)at[2]) ? at[2] - '0' : (at[2] | 32) - 'a' + 10;
+
+				*to++ = (char)(high * 16 + low);
+				at += 2;
+			} else
+				*to++ = *at;
+			if (to - path >= PATH_MAX - 1)
+				break;
+		}
+		*to = '\0';
+		fclose(file);
+		return target_inside(path);
+	}
+	fclose(file);
+no_record:
+	if (strlen(name) + 1 + sizeof(".trashinfo") <= sizeof(info)) {
+		under(info, trash_info, name);
+		memcpy(info + strlen(info), ".trashinfo", sizeof(".trashinfo"));
+	} else
+		info[0] = '\0';
+	snprintf(path, PATH_MAX, "%s", info);
+	return -1;
+}
+
+/* The name box has the keys, or a dialog is asking about the name in it: what
+ * would be made or renamed is "<the folder on show>/<the name in the box>",
+ * and for a rename the entry the name is given for as well. */
+static void name_inside(void)
+{
+	char path[PATH_MAX];
+	int renaming = view->name_old[0] != 0;
+
+	if (view->focus != FILES_FOCUS_NAME && !(renaming && view->focus == FILES_FOCUS_DIALOG))
+		return;
+	if (view->name_box.buf[0]) {
+		under(path, file_browser_path(&view->browser), view->name_box.buf);
+		if (!target_inside(path))
+			stop_test("the name in the name box would make or change", path);
+	}
+	if (renaming) {
+		under(path, file_browser_path(&view->browser), view->name_old);
+		if (!target_inside(path))
+			stop_test("the next input would rename", path);
+	}
+}
+
+/* The two folders of the trash, as the test made room for them and as the
+ * engine names them: emptying the trash and deleting an entry for good change
+ * both. */
+static void trash_inside(void)
+{
+	const char *folders[4] = { trash_files, trash_info, "", "" };
+	char engine[2][PATH_MAX];
+
+	if (file_browser_trash_dir(&view->browser, engine[0], engine[1]) == 0) {
+		folders[2] = engine[0];
+		folders[3] = engine[1];
+	}
+	for (size_t i = 0; i < 4; ++i)
+		if (folders[i][0] && !target_inside(folders[i]))
+			stop_test("the trash of the window is", folders[i]);
+}
+
+/* Everything the next input could change is inside the root as well, each one
+ * resolved on its own: the folder on show (a new folder is made in it, a paste
+ * goes into it); each entry the window would act on, which is every selected
+ * entry and the entry under the keyboard focus (Enter and a rename take that
+ * one whether it is selected or not); where a trashed one would go back to;
+ * the name in the name box; and the folders of the trash. */
+static void targets_inside(void)
+{
+	const struct file_browser *b = &view->browser;
+	int focus = focus_index(), back;
+	char path[PATH_MAX];
+
+	window_inside();
+	for (size_t i = 0; i < b->total_count; ++i) {
+		const struct file_entry *entry = file_browser_entry(b, i);
+
+		if (!entry || (!file_browser_is_selected(b, i) && (int)i != focus))
+			continue;
+		under(path, file_browser_path(b), entry->name);
+		if (!inside_root(path))
+			stop_test("the next input would act on", path);
+		if (!b->in_trash)
+			continue;
+		back = restores_inside(entry->name, path);
+		if (back < 0)
+			stop_test("the next input would put a trashed entry back, and the record of where cannot be read:",
+				  path);
+		if (!back)
+			stop_test("the next input would put a trashed entry back to", path);
+	}
+	name_inside();
+	trash_inside();
+}
+
+/* Every input of the test goes through one of click(), context(), key(),
+ * sequence() and arrow(), and each of them looks first at what the input
+ * could change. (The wheel and a drag only move the list and its selection:
+ * the input after them looks at that selection.) */
+static void click(int x, int y, int ctrl, int shift)
+{
+	targets_inside();
+	files_ui_click(view, host, x, y, ctrl, shift);
+}
+
+/* A right click, at a point of the window. */
+static void context(int x, int y)
+{
+	targets_inside();
+	files_ui_context(view, host, x, y);
+}
+
+/* A click on the row of `name`, once, or twice at once (which opens it). */
+static void click_entry(const char *name, int ctrl, int shift, int twice)
+{
+	int index = row_of(name);
+
+	CHECK(index >= 0, "the listing has \"%s\"", name);
+	if (index < 0)
+		return;
+	click(600, row_y(index), ctrl, shift);
+	if (twice)
+		click(600, row_y(index), 0, 0);
+}
+
+static void key(int value)
+{
+	targets_inside();
+	files_ui_key(view, host, (unsigned char)value);
+}
+
+static void sequence(const char *bytes)
+{
+	targets_inside();
+	files_ui_sequence(view, host, (const unsigned char *)bytes, strlen(bytes));
+}
+
+/* A cursor key the owner of the window knows itself (the console's arrows). */
+static void arrow(enum files_ui_arrow direction, int shift, int ctrl)
+{
+	targets_inside();
+	files_ui_arrow(view, host, direction, shift, ctrl);
+}
+
+static void type(const char *text)
+{
+	for (const unsigned char *at = (const unsigned char *)text; *at; ++at)
+		key(*at);
+}
+
+/* The tools of the toolbar and the places of the sidebar, in window pixels. */
+static void click_tool(int x)
+{
+	click(x, 78, 0, 0);
+}
+
+static void click_place(int place)
+{
+	click(96, 180 + 44 * place + 19, 0, 0);
+}
+
+/* A context menu on the row of `name` (NULL: the blank part of the list). */
+static void context_on(const char *name)
+{
+	if (!name) {
+		context(600, 700);
+		return;
+	}
+	click_entry(name, 0, 0, 0);
+	context(600, row_y(row_of(name)));
+}
+
+/* Whether the menu on show offers `action`, and which row it is (-1: none). */
+static int menu_row(enum files_action action)
+{
+	for (size_t i = 0; i < view->item_count; ++i)
+		if (view->items[i].action == action)
+			return (int)i;
+	return -1;
+}
+
+/* The row of the menu on show that runs `action`. */
+static void menu_click(enum files_action action)
+{
+	int index = menu_row(action), y = 6;
+
+	CHECK(view->menu != FILES_MENU_NONE && index >= 0, "the menu offers action %d", (int)action);
+	if (view->menu == FILES_MENU_NONE || index < 0)
+		return;
+	for (int i = 0; i < index; ++i)
+		y += 34 + (view->items[i].separator ? 9 : 0);
+	click(view->menu_x + 124, view->menu_y + y + 17, 0, 0);
+}
+
+/* A button of the dialog on show: 0 is the first (覆盖, or the destructive one),
+ * and the last is 取消. */
+static void dialog_choose(int item)
+{
+	int count = view->dialog == FILES_DIALOG_DELETE || view->dialog == FILES_DIALOG_EMPTY ? 2 : 4;
+	int width = count * 124 + (count - 1) * 8;
+
+	CHECK(view->dialog != FILES_DIALOG_NONE, "a dialog is on show");
+	if (view->dialog == FILES_DIALOG_NONE || item >= count)
+		return;
+	click((1100 - width) / 2 + item * 132 + 62, 413 + 22, 0, 0);
+}
+
+/* Opens `name` in the folder on show with Enter. */
+static void open_entry(const char *name)
+{
+	click_entry(name, 0, 0, 0);
+	view->entered = 0;
+	key('\r');
+}
+
+static void test_window(void)
+{
+	static const int errnos[] = { EACCES, EPERM, ENOENT, ENAMETOOLONG, EEXIST, ENOTDIR, EISDIR, ENOTEMPTY, EBUSY,
+				      EROFS, ENOSPC, EDQUOT, EXDEV, ELOOP, ESTALE, EINVAL, ENOMEM, EIO, ENOTSUP, ETXTBSY,
+				      EMFILE, ENFILE, EAGAIN, 999999 };
+	char title[128], wanted[PATH_MAX + 32], path[PATH_MAX], kept[PATH_MAX], locked[PATH_MAX], documents[PATH_MAX];
+	const char *base;
+	struct canvas_text_field field;
+
+	printf("== window\n");
+	make_tree();
+	view = files_ui_open(home, 0);
+	CHECK(view != NULL, "the window opens on the home");
+	if (!view)
+		return;
+	files_ui_title(view, title, sizeof(title));
+	CHECK_STR(title, "文件管理器 · 主目录", "the title names the place");
+	CHECK_I(view->browser.total_count, 6, "six entries at home: the five folders, then one file");
+	CHECK_I(focus_index(), 0, "the first entry has the keyboard focus");
+	CHECK_I(selected_count(), 0, "nothing is selected to begin with");
+	CHECK_I(view->browser.show_hidden, 0, "hidden entries are not shown to begin with");
+
+	/* The arrow keys: Down and Up move, with Shift they extend the selection,
+	 * Home and End go to the ends. */
+	arrow(FILES_ARROW_DOWN, 0, 0);
+	CHECK_I(focus_index(), 1, "Down moves the focus to the second entry");
+	CHECK_I(selected_count(), 1, "and selects that entry alone");
+	sequence("\x1b[1;2B");
+	CHECK_I(focus_index(), 2, "Shift+Down moves the focus on");
+	CHECK_I(selected_count(), 2, "and keeps the entry before selected");
+	sequence("\x1b[H");
+	CHECK_I(focus_index(), 0, "Home goes to the first entry");
+	CHECK_I(selected_count(), 1, "and selects it alone");
+	sequence("\x1b[F");
+	CHECK_I(focus_index(), 5, "End goes to the last entry");
+	sequence("\x1b[A");
+	CHECK_I(focus_index(), 4, "Up moves back one entry");
+	sequence("\x1b[1;2H");
+	CHECK(selected_count() == 5 && is_selected("下载") && is_selected("项目"), "Shift+Home selects back to the first entry: %d",
+	      selected_count());
+
+	/* Enter opens the folder under the focus; Backspace and Left go up. */
+	click_entry("项目", 0, 0, 0);
+	key('\r');
+	CHECK_I(view->entered, 1, "Enter into a folder says so to the owner");
+	CHECK_I(view->browser.depth, 2, "the folder is open");
+	CHECK_STR(file_browser_path(&view->browser), project, "it is the one that had the focus");
+	files_ui_title(view, title, sizeof(title));
+	CHECK_STR(title, "文件管理器 · 项目", "the title names the folder");
+	CHECK_I(view->browser.total_count, 4, "its four entries: the folder first");
+	CHECK_I(focus_index(), 0, "the focus is on the first entry of the folder");
+	key(127);
+	CHECK_I(view->browser.depth, 1, "Backspace goes up to the home");
+	/* Up from the folder the window started in goes to what contains it, with
+	 * the folder under the focus: the engine's way of going up. What contains
+	 * the tree of the test is not the test's, so the window is taken back down
+	 * at once (and the guards would stop the test one step further up). */
+	arrow(FILES_ARROW_LEFT, 0, 0);
+	CHECK_STR(file_browser_path(&view->browser), top, "Left goes up from there too, to the folder that contains it");
+	CHECK_I(focus_index(), 0, "with the folder it came from under the focus");
+	files_ui_title(view, title, sizeof(title));
+	base = strrchr(top, '/');
+	snprintf(wanted, sizeof(wanted), "文件管理器 · %s", base ? base + 1 : top);
+	CHECK_STR(title, wanted, "and the title names the folder on show");
+	open_entry("home");
+	CHECK_STR(file_browser_path(&view->browser), home, "Enter opens it again");
+
+	/* Back and Forward of the toolbar walk the history. */
+	CHECK(file_browser_can_back(&view->browser) && !file_browser_can_forward(&view->browser),
+	      "after coming back down, Back is open and Forward is not");
+	click_tool(36);
+	CHECK_STR(file_browser_path(&view->browser), top, "Back returns to the folder above");
+	click_tool(84);
+	CHECK_STR(file_browser_path(&view->browser), home, "Forward comes back down");
+	for (int step = 0; step < 3 && file_browser_can_back(&view->browser); ++step)
+		click_tool(36);
+	CHECK_STR(file_browser_path(&view->browser), project,
+		  "Back walks back through the history to the folder that was left with Backspace");
+	click_tool(84);
+	CHECK_STR(file_browser_path(&view->browser), home, "and Forward walks it again");
+	click_tool(36);
+	open_entry("子目录");
+	CHECK_STR(file_browser_path(&view->browser), deep, "Enter opens the folder that had the focus");
+	/* The crumbs are placed when the window is painted, so they are clicked
+	 from the frame preview (test_files_ui.py), not here. */
+
+	/* The long folder: the wheel, Home, Ctrl+Down, Shift+End, a drag over the rows. */
+	CHECK_I(view->browser.total_count, 40, "forty files in it");
+	CHECK_I(view->scroll, 0, "the list starts at its top");
+	CHECK_I(files_ui_wheel(view, host, 600, 120, -1), 0, "the wheel above the list is not the list's");
+	CHECK_I(files_ui_wheel(view, host, 600, 400, -1), 1, "the wheel over the list moves it");
+	CHECK_I(view->scroll, 3, "by three rows");
+	for (int i = 0; i < 30; ++i)
+		files_ui_wheel(view, host, 600, 400, -1);
+	CHECK_I(view->scroll, 28, "and it stops at its end");
+	CHECK_I(files_ui_wheel(view, host, 600, 400, -1), 0, "where another notch moves nothing");
+	CHECK_I(files_ui_wheel(view, host, 600, 400, 1), 1, "the other way moves it back");
+	CHECK_I(view->scroll, 25, "to the twenty-fifth row");
+	sequence("\x1b[H");
+	CHECK_I(focus_index(), 0, "Home goes to the first entry");
+	CHECK_I(view->scroll, 0, "and scrolls back to the top");
+	sequence("\x1b[1;5B");
+	CHECK_I(focus_index(), 12, "Ctrl+Down goes down a page");
+	CHECK_I(view->scroll, 1, "and keeps the focus on screen");
+	CHECK_I(files_ui_drag(view, host, 600, row_y(8), 600, row_y(12)), 1, "a drag over the rows selects a range");
+	CHECK_I(selected_count(), 5, "from where it went down to where it is");
+	sequence("\x1b[1;2F");
+	CHECK_I(focus_index(), 39, "Shift+End goes to the last entry");
+	CHECK_I(view->scroll, 28, "scrolling the end of the list into view");
+	CHECK(selected_count() > 5 && is_selected("第40号.txt"), "and the selection reaches it: %d", selected_count());
+	key(' ');
+	CHECK(!is_selected("第40号.txt"), "Space takes the entry under the focus out of the selection");
+	key(1);
+	CHECK_I(selected_count(), 40, "Ctrl+A selects every entry, shown or not");
+	sequence("\x1b[H");
+	CHECK_I(selected_count(), 1, "Home selects the first entry alone");
+	click_entry("第05号.txt", 0, 0, 0);
+	CHECK_I(selected_count(), 1, "a plain click selects that entry alone");
+	CHECK_I(focus_index(), 4, "the one that was clicked");
+
+	/* A click with Ctrl toggles one entry, with Shift it takes a range. */
+	sequence("\x1b[H");
+	click_entry("第02号.txt", 1, 0, 0);
+	CHECK(is_selected("第01号.txt") && is_selected("第02号.txt"), "Ctrl+click adds the entry to the selection");
+	CHECK_I(selected_count(), 2, "so two are selected");
+	click_entry("第02号.txt", 1, 0, 0);
+	CHECK(!is_selected("第02号.txt") && is_selected("第01号.txt"), "Ctrl+click again takes it out");
+	click_entry("第02号.txt", 0, 0, 0);
+	click_entry("第06号.txt", 0, 1, 0);
+	CHECK(!is_selected("第01号.txt") && is_selected("第02号.txt") && is_selected("第06号.txt") && selected_count() == 5,
+	      "Shift+click takes the range from the anchor to the entry");
+	key(127);
+	CHECK_STR(file_browser_path(&view->browser), project, "Backspace goes up");
+
+	/* Delete puts the entry under the focus into the trash; the message names it. */
+	under(kept, project, "3表格.csv");
+	click_entry("3表格.csv", 0, 0, 0);
+	sequence("\x1b[3~");
+	under(path, trash_files, "3表格.csv");
+	CHECK(is_dir(trash_files) && exists(path), "Delete puts the file into the trash");
+	CHECK(!exists(kept), "and it is gone from its folder");
+	under(kept, trash_info, "3表格.csv.trashinfo");
+	CHECK(exists(kept), "with what the trash needs to put it back");
+	CHECK_STR(view->message, "已把「3表格.csv」移到回收站。", "the status line says what became of it");
+	CHECK_I(file_browser_trash_count(&view->browser), 1, "the trash holds one entry");
+	CHECK_I(view->browser.total_count, 3, "the folder has three entries left");
+
+	/* F2 renames the entry under the focus, whichever way the key comes. */
+	under(kept, project, "1资料.txt");
+	under(path, project, "三.txt");
+	click_entry("1资料.txt", 0, 0, 0);
+	sequence("\x1bOQ");
+	CHECK_I(view->focus, FILES_FOCUS_NAME, "F2 puts the keys into the name box");
+	CHECK_STR(view->name_box.buf, "1资料.txt", "with the name in it");
+	CHECK_I(view->name_box.cursor, (int)strlen("1资料"), "the name before the extension is selected");
+	CHECK_I(view->name_box.anchor, 0, "from its start");
+	type("三");
+	CHECK_STR(view->name_box.buf, "三.txt", "typing replaces the selected part");
+	key('\r');
+	CHECK(exists(path), "Enter renames the file on disk");
+	CHECK(!exists(kept), "and under its old name it is gone");
+	CHECK_STR(view->message, "已把「1资料.txt」改名为「三.txt」。", "the status line says what became of it");
+	CHECK_I(view->focus, FILES_FOCUS_LIST, "and the keys are back with the list");
+	sequence("\x1b[[B");
+	CHECK_I(view->focus, FILES_FOCUS_NAME, "F2 as the console sends it renames too");
+	key(27);
+	CHECK_STR(view->message, "已取消重命名。", "Esc leaves the name as it was");
+	CHECK_I(view->focus, FILES_FOCUS_LIST, "and goes back to the list");
+	sequence("\x1b[11~");
+	CHECK_I(view->focus, FILES_FOCUS_NAME, "F2 as ESC [ 11~ renames as well");
+	key(27);
+	CHECK(exists(path), "and the file is still there, with the name it was given");
+
+	/* Rename onto a name that is taken: a dialog with the three policies and 取消. */
+	under(kept, project, "2计划.md");
+	sequence("\x1bOQ");
+	key(1);
+	type("2计划.md");
+	key('\r');
+	CHECK_I(view->dialog, FILES_DIALOG_RENAME, "a rename onto a taken name asks");
+	CHECK_STR(view->dialog_name, "2计划.md", "naming the name that is taken");
+	CHECK_I(view->dialog_item, 2, "starting on 自动重命名");
+	CHECK_I(view->focus, FILES_FOCUS_DIALOG, "the dialog has the keys");
+	CHECK(exists(path) && exists(kept), "nothing has changed yet");
+	key(27);
+	CHECK_I(view->dialog, FILES_DIALOG_NONE, "Esc closes the dialog");
+	CHECK_I(view->focus, FILES_FOCUS_NAME, "and the name box is back");
+	CHECK_STR(view->name_box.buf, "2计划.md", "with the name that was being typed");
+	CHECK_STR(content(kept), "计划", "the file that is in the way is as it was");
+	key('\r');
+	CHECK_I(view->dialog, FILES_DIALOG_RENAME, "Enter asks again");
+	sequence("\x1b[D");
+	CHECK_I(view->dialog_item, 1, "Left moves to 跳过");
+	key('\r');
+	CHECK_STR(view->message, "名字没有改：这里已经有「2计划.md」。", "skipping leaves both files alone");
+	CHECK(exists(path), "the file keeps its name");
+	CHECK_STR(content(kept), "计划", "and the other keeps its own");
+	CHECK_I(view->focus, FILES_FOCUS_LIST, "the name box is gone");
+	sequence("\x1bOQ");
+	key(1);
+	type("2计划.md");
+	key('\r');
+	dialog_choose(0);
+	CHECK(!exists(path), "覆盖 removes the file that was being renamed");
+	CHECK_STR(content(kept), "资料一", "and its content stands under the taken name");
+	CHECK_STR(view->message, "已把「三.txt」改名为「2计划.md」。", "the status line says what became of it");
+
+	/* A folder is renamed with all of its name selected. */
+	under(path, project, "资料库");
+	click_entry("子目录", 0, 0, 0);
+	sequence("\x1bOQ");
+	CHECK_I(view->name_box.anchor, 0, "a folder's name is selected whole");
+	CHECK_I(view->name_box.cursor, (int)strlen("子目录"), "to its end");
+	type("资料库");
+	sequence("\x1b[13;5u");
+	CHECK(is_dir(path), "Ctrl+Enter renames the folder on disk, like Enter");
+	CHECK_STR(view->message, "已把「子目录」改名为「资料库」。", "the status line says what became of it");
+	under(deep, project, "资料库");
+
+	/* A new folder: the name offered is selected, so typing replaces it. */
+	under(path, project, "二零二六");
+	key(14);
+	CHECK_I(view->focus, FILES_FOCUS_NAME, "Ctrl+N opens the name box");
+	CHECK_STR(view->name_box.buf, "新建文件夹", "with a name offered");
+	CHECK_I(view->name_box.anchor, 0, "selected whole");
+	type("二零二六");
+	CHECK_STR(view->name_box.buf, "二零二六", "typing replaces the name offered");
+	key('\r');
+	CHECK(is_dir(path), "Enter makes the folder with its Chinese name");
+	CHECK_STR(view->message, "已新建文件夹「二零二六」。", "the status line says so");
+	CHECK_I(view->focus, FILES_FOCUS_LIST, "and the keys are back with the list");
+	CHECK_I(row_of("二零二六"), 0, "it sorts before the other folder");
+	/* The name cannot be empty, have a slash, be . or .., or be taken. */
+	key(14);
+	key(21);
+	key('\r');
+	CHECK_STR(view->message, "名字不能为空。", "an empty name is refused with a reason");
+	CHECK_I(view->name_error, 1, "the box shows that it was refused");
+	CHECK_I(view->focus, FILES_FOCUS_NAME, "and stays");
+	CHECK_I(entries_in(project), 3, "no folder was made");
+	key(27);
+	CHECK_STR(view->message, "已取消，没有新建文件夹。", "Esc gives up on the folder");
+	key(14);
+	type("/");
+	key('\r');
+	CHECK_STR(view->message, "名字里不能有「/」。", "a slash in a name is refused with a reason");
+	CHECK_I(view->focus, FILES_FOCUS_NAME, "the box stays for another name");
+	key(27);
+	key(14);
+	key(21);
+	type(".");
+	key('\r');
+	CHECK_STR(view->message, "「.」和「..」是系统保留的名字，请换一个。", "a dot is refused with a reason");
+	type(".");
+	key('\r');
+	CHECK_STR(view->message, "「.」和「..」是系统保留的名字，请换一个。", "and two dots");
+	key(27);
+	key(14);
+	key(21);
+	type("资料库");
+	key('\r');
+	CHECK_STR(view->message, "这里已经有叫「资料库」的项目，请换一个名字。", "a name that is taken is refused with a reason");
+	key(27);
+	CHECK_I(view->focus, FILES_FOCUS_LIST, "Esc closes the box");
+	/* The keys of the name box: Home, Delete, Shift+Left, Backspace, and what
+	 * the input method is told about the box. */
+	key(14);
+	type("甲乙丙");
+	sequence("\x1b[H");
+	type("丁");
+	CHECK_STR(view->name_box.buf, "丁甲乙丙", "Home puts the caret at the start");
+	sequence("\x1b[3~");
+	CHECK_STR(view->name_box.buf, "丁乙丙", "Delete takes the character under the caret");
+	sequence("\x1b[1;2D");
+	type("戊");
+	CHECK_STR(view->name_box.buf, "戊乙丙", "Shift+Left selects the character before the caret, typing replaces it");
+	files_ui_focus_field(view, 0, 0, &field);
+	CHECK(field.buf == view->name_box.buf && *field.length == strlen(view->name_box.buf) && *field.cursor == 3 &&
+	      field.x == 194 && field.y == 184 && field.width == 882, "the input method is told where the name box is and what it holds");
+	sequence("\x1b[F");
+	key(127);
+	key(127);
+	key(127);
+	CHECK_STR(view->name_box.buf, "", "End, then Backspace three times, empties it");
+	CHECK(files_ui_key(view, host, '\t') == FILES_UI_HANDLED && view->focus == FILES_FOCUS_NAME, "Tab does nothing in the box");
+	key(27);
+	CHECK(!files_ui_focus_field(view, 0, 0, &field), "nothing is told while the list has the keys");
+	CHECK_I(entries_in(project), 3, "still no other folder was made");
+
+	/* Copy and paste into another folder. */
+	under(kept, project, "甲.txt");
+	make_file(kept, "甲甲");
+	key(18);
+	CHECK_I(view->browser.total_count, 4, "Ctrl+R shows the file made behind the window");
+	click_entry("甲.txt", 0, 0, 0);
+	key(3);
+	CHECK_STR(view->message, "已复制 1 项。", "Ctrl+C copies the selection");
+	click_entry("二零二六", 0, 0, 1);
+	CHECK_STR(file_browser_path(&view->browser), path, "a double click opens the folder");
+	CHECK_I(view->browser.total_count, 0, "it is empty");
+	key(22);
+	under(kept, file_browser_path(&view->browser), "甲.txt");
+	CHECK(exists(kept), "Ctrl+V pastes the copy into the other folder");
+	CHECK_STR(content(kept), "甲甲", "with its content");
+	CHECK_STR(view->message, "已粘贴 1 项。", "the status line says so");
+	/* The same name again: 取消, 覆盖, 跳过 and 自动重命名. */
+	make_file(kept, "改过");
+	key(22);
+	CHECK_I(view->dialog, FILES_DIALOG_PASTE, "pasting onto a taken name asks");
+	CHECK_STR(view->dialog_name, "甲.txt", "naming it");
+	CHECK_I(view->dialog_count, 1, "one name is taken");
+	CHECK_I(view->dialog_item, 2, "starting on 自动重命名");
+	key(27);
+	CHECK_I(view->dialog, FILES_DIALOG_NONE, "取消 closes the dialog");
+	CHECK_STR(content(kept), "改过", "and changes nothing");
+	key(22);
+	dialog_choose(0);
+	CHECK_STR(content(kept), "甲甲", "覆盖 puts the copy over the file");
+	CHECK_STR(view->message, "已粘贴 1 项。", "the status line says so");
+	make_file(kept, "改过");
+	key(22);
+	dialog_choose(1);
+	CHECK_STR(content(kept), "改过", "跳过 leaves the file alone");
+	CHECK_STR(view->message, "没有粘贴任何项目：同名的项目都跳过了。", "and the status line says so");
+	CHECK_I(view->browser.total_count, 1, "nothing was added");
+	key(22);
+	key('\r');
+	CHECK_I(view->browser.total_count, 2, "自动重命名 pastes the copy under another name");
+	CHECK_STR(content(kept), "改过", "and the file that was in the way is as it was");
+	CHECK_STR(view->message, "已粘贴 1 项。", "the status line says so");
+	/* Cut, then paste: a move. */
+	key(127);
+	under(path, project, "二零二六");
+	CHECK_STR(file_browser_path(&view->browser), project, "Backspace goes up");
+	under(kept, project, "2计划.md");
+	click_entry("2计划.md", 0, 0, 0);
+	key(24);
+	CHECK_STR(view->message, "已剪切 1 项，粘贴时会把它们移动过去。", "Ctrl+X cuts the selection");
+	CHECK_I(file_browser_clipboard_op(&view->browser), FILE_CLIPBOARD_CUT, "the clipboard says it is a move");
+	click_entry("二零二六", 0, 0, 1);
+	key(22);
+	under(kept, path, "2计划.md");
+	CHECK(exists(kept), "the cut file is pasted into the other folder");
+	under(kept, project, "2计划.md");
+	CHECK(!exists(kept), "and is gone from where it was");
+	CHECK_STR(view->message, "已移动 1 项。", "the status line says it was moved");
+	key(127);
+
+	/* The trash: the toolbar, restore, restore onto a taken place, delete for
+	 * good, and emptying it from its row of the sidebar. */
+	under(path, trash_files, "资料库");
+	under(kept, project, "资料库");
+	click_entry("资料库", 0, 0, 0);
+	click_tool(530);
+	CHECK(is_dir(path), "the toolbar's 删除 puts the folder into the trash");
+	CHECK_STR(view->message, "已把「资料库」移到回收站。", "the status line says so");
+	CHECK_I(file_browser_trash_count(&view->browser), 2, "the trash holds two entries");
+	click_entry("二零二六", 0, 0, 0);
+	key(3);
+	click_place(4);
+	CHECK_I(view->browser.in_trash, 1, "the sidebar's trash opens the trash");
+	files_ui_title(view, title, sizeof(title));
+	CHECK_STR(title, "文件管理器 · 回收站", "the title names it");
+	CHECK_I(view->browser.total_count, 2, "with its two entries");
+	key(22);
+	CHECK_STR(view->message, "回收站里不能粘贴；要把项目放回原处，请用「还原」。", "nothing is pasted into the trash");
+	key(14);
+	sequence("\x1bOQ");
+	CHECK_I(view->focus, FILES_FOCUS_LIST, "no folder is made in the trash, and nothing in it is renamed");
+	context_on("资料库");
+	CHECK_I(view->menu, FILES_MENU_CONTEXT, "a context menu opens on the entry");
+	CHECK(menu_row(ACT_RESTORE) == 0 && menu_row(ACT_DELETE) == 1 && menu_row(ACT_TRASH) < 0 && menu_row(ACT_RENAME) < 0,
+	      "it offers 还原 and 彻底删除, and nothing of a folder outside the trash");
+	menu_click(ACT_RESTORE);
+	CHECK(is_dir(kept), "还原 puts the folder back where it was");
+	CHECK_STR(view->message, "已把 1 项还原到原来的位置。", "the status line says so");
+	CHECK(!exists(path) && file_browser_trash_count(&view->browser) == 1, "and it is out of the trash");
+	/* Restore where a folder of that name is back again: asked. */
+	click_place(0);
+	open_entry("项目");
+	click_entry("资料库", 0, 0, 0);
+	sequence("\x1b[3~");
+	CHECK(is_dir(path), "Delete puts the folder into the trash");
+	make_dir(kept);
+	under(path, kept, "占位");
+	make_file(path, "占位");
+	CHECK(exists(path), "a folder of the same name is back in its place");
+	click_place(4);
+	context_on("资料库");
+	menu_click(ACT_RESTORE);
+	CHECK_I(view->dialog, FILES_DIALOG_RESTORE, "restoring onto a taken place asks");
+	CHECK_STR(view->dialog_name, "资料库", "naming the folder");
+	key(27);
+	CHECK_I(view->dialog, FILES_DIALOG_NONE, "Esc keeps it in the trash");
+	CHECK_I(file_browser_trash_count(&view->browser), 2, "both entries are still there");
+	context_on("资料库");
+	menu_click(ACT_RESTORE);
+	dialog_choose(2);
+	CHECK_I(file_browser_trash_count(&view->browser), 1, "自动重命名 puts it back under another name");
+	CHECK_I(entries_in(project), 4, "beside the folder in the way, with the copy and the new folder");
+	CHECK_STR(view->message, "已把 1 项还原到原来的位置。", "the status line says so");
+	/* Delete for good asks first. */
+	under(path, trash_files, "3表格.csv");
+	click_entry("3表格.csv", 0, 0, 0);
+	sequence("\x1b[3~");
+	CHECK_I(view->dialog, FILES_DIALOG_DELETE, "Delete in the trash asks before deleting for good");
+	CHECK_STR(view->dialog_name, "3表格.csv", "naming the entry");
+	CHECK_I(view->dialog_item, 1, "starting on 取消");
+	key('\r');
+	CHECK(exists(path), "Enter on 取消 keeps it");
+	sequence("\x1b[3~");
+	dialog_choose(0);
+	CHECK(!exists(path), "彻底删除 removes it from the trash for good");
+	under(kept, trash_info, "3表格.csv.trashinfo");
+	CHECK(!exists(kept), "and what the trash knew about it");
+	CHECK_STR(view->message, "已彻底删除 1 项。", "the status line says so");
+	/* Emptying the trash from its row of the sidebar asks first as well. */
+	click_place(0);
+	click_entry("自述.txt", 0, 0, 0);
+	click_tool(530);
+	under(path, trash_files, "自述.txt");
+	CHECK(exists(path), "the file is in the trash");
+	click_place(4);
+	context(30, 360);
+	CHECK_I(view->menu, FILES_MENU_CONTEXT, "a context menu opens on the trash of the sidebar");
+	CHECK_I(view->menu_target, -2, "it is about the trash itself");
+	CHECK(menu_row(ACT_EMPTY) == 0 && view->items[0].enabled, "and offers 清空回收站");
+	menu_click(ACT_EMPTY);
+	CHECK_I(view->dialog, FILES_DIALOG_EMPTY, "emptying asks first");
+	CHECK_I(view->dialog_count, 1, "for the one entry in the trash");
+	key(27);
+	CHECK_I(file_browser_trash_count(&view->browser), 1, "Esc keeps the one entry the trash holds");
+	context(30, 360);
+	menu_click(ACT_EMPTY);
+	dialog_choose(0);
+	CHECK_I(entries_in(trash_files), 0, "清空回收站 empties it");
+	CHECK_STR(view->message, "回收站已清空。", "the status line says so");
+	CHECK_I(file_browser_trash_count(&view->browser), 0, "and nothing is in the trash");
+	context(30, 360);
+	CHECK(!view->items[0].enabled, "清空回收站 is dimmed while the trash is empty");
+	key(27);
+	CHECK_I(view->menu, FILES_MENU_NONE, "Esc closes the menu");
+
+	/* The search box filters the folder on show. */
+	click_place(0);
+	key(6);
+	CHECK_I(view->focus, FILES_FOCUS_SEARCH, "Ctrl+F puts the keys into the search box");
+	files_ui_focus_field(view, 0, 0, &field);
+	CHECK(field.buf == view->search && field.x == 608 && field.y == 60, "the input method is told where the search box is");
+	type("图");
+	CHECK_STR(view->search_box.buf, "图", "what is typed is in the box");
+	CHECK_I(view->browser.total_count, 1, "and filters the listing");
+	CHECK_I(row_of("图片"), 0, "to the entries whose name has it");
+	sequence("\x1b[H");
+	type("看");
+	CHECK_STR(view->search_box.buf, "看图", "Home puts the caret at the start of the search box too");
+	CHECK_I(view->browser.total_count, 0, "nothing matches");
+	CHECK_STR(file_browser_path(&view->browser), home, "and the window stays in the folder");
+	/* The caret stands after 看, which Home put at the start: End first, so
+	 * that the two Backspaces take the word away from its end. */
+	sequence("\x1b[F");
+	key(127);
+	key(127);
+	CHECK_I(view->browser.total_count, 5, "with the box empty the listing is whole again");
+	type("文档");
+	CHECK_I(view->browser.total_count, 1, "a Chinese word filters as well");
+	arrow(FILES_ARROW_DOWN, 0, 0);
+	CHECK_I(view->focus, FILES_FOCUS_LIST, "Down leaves the search box for the list");
+	under(documents, home, "文档");
+	key('\r');
+	CHECK_STR(file_browser_path(&view->browser), documents, "and Enter opens the folder that matched");
+	key(127);
+	key(6);
+	CHECK_I(view->focus, FILES_FOCUS_SEARCH, "Ctrl+F takes the keys back to the box");
+	CHECK_I(view->search_box.cursor, view->search_box.length, "with its text selected whole");
+	key(27);
+	CHECK_STR(view->search, "", "Esc clears the search first");
+	CHECK_I(view->focus, FILES_FOCUS_SEARCH, "and stays in the box");
+	CHECK_I(view->browser.total_count, 5, "the listing is whole again");
+	key(27);
+	CHECK_I(view->focus, FILES_FOCUS_LIST, "then Esc leaves the box");
+	CHECK(files_ui_key(view, host, 27) == FILES_UI_IGNORED, "a third Esc is the owner's, to close the window");
+	CHECK(files_ui_key(view, host, 'x') == FILES_UI_IGNORED, "a letter the window does not use is the owner's");
+	key(1);
+	CHECK_I(selected_count(), 5, "Ctrl+A selects the whole listing, 自述.txt having gone with the emptied trash");
+
+	/* Hidden entries, from the toolbar and from the menu on the blank part.
+	 * With them shown, the folders the tree keeps its state in are listed too. */
+	click_tool(1041);
+	CHECK_I(view->browser.total_count, 8, "隐藏文件 shows the hidden entry and the hidden folders");
+	CHECK_I(row_of(".隐藏.txt"), 7, "at its place in the order");
+	click_tool(1041);
+	CHECK_I(view->browser.total_count, 5, "and hides it again");
+	context(600, 700);
+	CHECK_I(view->menu_target, -1, "a context menu on the blank part is about no entry");
+	CHECK(menu_row(ACT_NEW) == 0, "it offers 新建文件夹 first");
+	menu_click(ACT_HIDDEN);
+	CHECK_I(view->browser.show_hidden, 1, "显示隐藏文件 of the menu shows them");
+
+	/* The sort: the menu of the toolbar, and a click on a column. */
+	click_tool(896);
+	CHECK_I(view->menu, FILES_MENU_SORT, "the toolbar opens the sort menu");
+	CHECK_I(view->item_count, 6, "with its six rows");
+	menu_click(ACT_SORT_MTIME);
+	CHECK_I(view->browser.sort_field, FILE_SORT_MTIME, "按修改时间排序 sorts by the modification time");
+	CHECK_STR(view->message, "已按修改时间升序排列。", "the status line says so");
+	click_tool(896);
+	menu_click(ACT_SORT_DESC);
+	CHECK_I(view->browser.sort_desc, 1, "降序排列 turns the order around");
+	click_tool(896);
+	menu_click(ACT_SORT_DIRS);
+	CHECK_I(view->browser.dirs_first, 0, "文件夹排在前面 is a choice");
+	click_tool(896);
+	menu_click(ACT_SORT_DESC);
+	click(300, 152 + 15, 0, 0);
+	CHECK_I(view->browser.sort_field, FILE_SORT_NAME, "a click on the column of names sorts by name");
+	CHECK_I(view->browser.sort_desc, 0, "ascending");
+	click(1000, 152 + 15, 0, 0);
+	CHECK_I(view->browser.sort_field, FILE_SORT_MTIME, "a click on the column of times sorts by time");
+	click(300, 152 + 15, 0, 0);
+	click(300, 152 + 15, 0, 0);
+	CHECK_I(view->browser.sort_desc, 1, "the same column again sorts the other way");
+
+	/* An error is told in Chinese, from what the errno means, without its number. */
+	under(locked, home, "锁住");
+	make_dir(locked);
+	if (chmod(locked, 0000) == 0 && access(locked, R_OK) != 0) {
+		key(18);
+		click_entry("锁住", 0, 0, 0);
+		view->entered = 0;
+		key('\r');
+		CHECK(!view->entered && view->message_error, "a folder that cannot be read is not entered, and it is said");
+		CHECK(strstr(view->message, "没有权限访问") != NULL, "in words: %s", view->message);
+		CHECK(strpbrk(view->message, "0123456789") == NULL && !strstr(view->message, "errno"),
+		      "without the number of the error: %s", view->message);
+	} else {
+		++skipped;
+		printf("skipped: the folder could not be made unreadable (running as root?)\n");
+	}
+	(void)chmod(locked, 0700);
+	for (size_t i = 0; i < sizeof(errnos) / sizeof(errnos[0]); ++i) {
+		const char *text = files_ui_errno_text(errnos[i]);
+
+		CHECK(text[0] != '\0' && strpbrk(text, "0123456789") == NULL, "errno %d is said in words: %s", errnos[i], text);
+	}
+	CHECK_STR(files_ui_errno_text(999999), "操作没有完成", "an errno that is not known has words of its own");
+
+	files_ui_close(view);
+}
+
+/* For whoever wants to see the guards work. A decoy (a file that is not the
+ * test's) is put beside the tree of the test. "--leave up" takes the window up
+ * out of the tree with the engine's own going up (which changes nothing).
+ * "--leave trash" puts into the trash of the tree a copy of the decoy whose
+ * record says it came from the decoy's place, outside the tree, and opens the
+ * trash with the copy under the keyboard focus. "--leave link" puts into the
+ * trash a link that leads to the decoy, with a record naming a place inside
+ * the tree, so that the link is the only thing of the entry that is outside
+ * (the engine lists links in the trash alone, so the trash is where the
+ * window can act on one). Either way the next ordinary input is the Delete
+ * key over an entry that is not the test's: the guards have to stop the test
+ * before the key reaches the window, and the decoy has to be still there
+ * afterwards. */
+static int leave(const char *how)
+{
+	char parent[PATH_MAX], trash[PATH_MAX], path[PATH_MAX], record[PATH_MAX + 64], *slash;
+	FILE *file;
+	int index;
+
+	make_tree();
+	strcpy(parent, top);
+	slash = strrchr(parent, '/');
+	if (!slash)
+		return 2;
+	*slash = '\0';
+	if (!parent[0])
+		strcpy(parent, "/");
+	/* The decoy beside the tree of the test. */
+	under(path, parent, "decoy-of-the-test");
+	make_dir(path);
+	under(path, path, "keep.txt");
+	make_file(path, "not the test's: the Delete key must never reach it");
+	printf("== the guards, --leave %s: the window is put where it must not act\n", how);
+	printf("the tree of the test is %s\n", top);
+	printf("the decoy is %s\n", path);
+	view = files_ui_open(home, 0);
+	if (!view)
+		return 2;
+	if (!strcmp(how, "up")) {
+		if (file_browser_up(&view->browser) != 0 || file_browser_up(&view->browser) != 0)
+			return 2;
+	} else {
+		/* The trash of the tree, the folder between it and the share made first. */
+		under(trash, home, ".local/share/Trash");
+		make_dir(trash);
+		make_dir(trash_files);
+		make_dir(trash_info);
+		/* The entry, in the trash of the tree, and its record. */
+		under(record, trash_files, "not-mine.txt");
+		if (!strcmp(how, "link")) {
+			if (symlink(path, record) != 0)
+				return 2;
+		} else {
+			file = fopen(record, "w");
+			if (!file)
+				return 2;
+			fputs("a copy of the decoy, in the trash of the tree\n", file);
+			fclose(file);
+		}
+		under(record, trash_info, "not-mine.txt");
+		strcat(record, ".trashinfo");
+		file = fopen(record, "w");
+		if (!file)
+			return 2;
+		if (!strcmp(how, "link"))
+			/* The record says the link came from a place inside the
+			 * tree: what leads outside is the link alone. */
+			fprintf(file, "[Trash Info]\nPath=%s/not-mine.txt\nDeletionDate=2026-12-09T17:00:00\n", home);
+		else
+			fprintf(file, "[Trash Info]\nPath=%s\nDeletionDate=2026-12-09T17:00:00\n", path);
+		fclose(file);
+		if (file_browser_goto_place(&view->browser, FILE_PLACE_TRASH) != 0)
+			return 2;
+		index = row_of("not-mine.txt");
+		if (index < 0 || file_browser_select_single(&view->browser, (size_t)index) != 0)
+			return 2;
+	}
+	printf("the window says it is in %s\n", file_browser_path(&view->browser));
+	index = focus_index();
+	printf("the entry under its keyboard focus is \"%s\"\n",
+	       index >= 0 ? file_browser_entry(&view->browser, (size_t)index)->name : "(none)");
+	sequence("\x1b[3~");
+	/* Had the key reached the window, the trash would have asked; Enter says yes. */
+	key('\r');
+	printf("FAIL: the Delete key reached the window: the guards did not stop the test\n");
+	printf("test_files_ui: FAIL\n");
+	return 1;
+}
+
+int main(int argc, char **argv)
+{
+	int leaving = argc == 4 && !strcmp(argv[1], "--leave") &&
+		     (!strcmp(argv[2], "up") || !strcmp(argv[2], "link") || !strcmp(argv[2], "trash"));
+
+	if ((argc != 2 && !leaving) || !argv[argc - 1][0]) {
+		printf("usage: %s <tree> [--leave up|link|trash]\n", argv[0]);
+		return 2;
+	}
+	if (!realpath(argv[argc - 1], top)) {
+		size_t length = strlen(argv[argc - 1]);
+
+		if (length < sizeof(top))
+			memcpy(top, argv[argc - 1], length + 1);
+	}
+	if (stat(top, &root_id) != 0) {
+		printf("FAIL: the root of the test, %s, is not there: %s\n", top, strerror(errno));
+		return 2;
+	}
+	under(home, top, "home");
+	under(project, home, "项目");
+	under(deep, project, "子目录");
+	if (leaving)
+		return leave(argv[2]);
+	test_text_boxes();
+	test_window();
+	printf("test_files_ui: %d checks, %d passed, %d failed, %d skipped\n", checks, checks - failed - skipped, failed,
+	       skipped);
+	if (failed) {
+		printf("test_files_ui: FAIL\n");
+		return 1;
+	}
+	printf("test_files_ui: PASS\n");
+	return 0;
+}

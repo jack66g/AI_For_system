@@ -426,12 +426,22 @@ const char *aik_ime_preedit(const char *buf);
  * its selection, as the composer always took a candidate. Returns 1 when it
  * went in; 0, with changed(..., 1) when it did not fit. */
 int aik_input_commit(const struct aik_input_field *field, const char *text);
+/* A click at (x, y) on a candidate of the composition in the box `field`
+ * describes: the candidate is picked for the shell to hand to the input method
+ * before its next frame, and 1 is returned. 0 when the point is on none or the
+ * composition on show is another box's. The strip lies over the page, so a
+ * click on it is answered before the targets it covers. */
+int aik_ime_candidate_click(const struct aik_input_field *field, int x, int y);
 /* The candidates of the composition in the box `field` describes, in the strip
  * the composer uses: under the box, as wide as the box or as the composer's
  * strip, kept inside the Settings window while it is open and above the dock
  * otherwise, and over the box when the window ends right under it. The
  * composer and Settings draw theirs where they are. */
 void workspace_ime_candidates(struct workspace *w, struct surface *s, const struct aik_input_field *field);
+/* The same strip for a box outside workspace.c and Settings, kept inside the
+ * frame from `left` to `right` and above `bottom`: the shell uses it for the
+ * text boxes of the Files window, so that their candidates stay in it. */
+void aik_ime_candidates(struct surface *s, const struct aik_input_field *field, int left, int right, int bottom);
 int workspace_model_grabs(const struct workspace *w);
 enum dsk_control workspace_input(struct workspace *w, unsigned char value);
 enum dsk_control workspace_key(struct workspace *w, int command);

@@ -38,6 +38,10 @@ struct fb_seat {
 	int pressed, click, dropped, hit_x, hit_y;
 	int down_x, down_y, from_x, from_y, dragged, drag_cancelled;
 	int right_pressed, right_click;
+	/* Ctrl and Shift held with the last press of the left button, where they
+	 * are known: the preview reads them off the terminal's report. The seat's
+	 * devices do not tell them, so there they stay 0. */
+	int click_ctrl, click_shift;
 	struct input_event mouse_events[32];
 	size_t mouse_at, mouse_count;
 	struct seat_mouse_report mouse_report;

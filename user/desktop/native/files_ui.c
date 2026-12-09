@@ -1,0 +1,2208 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+#define _POSIX_C_SOURCE 200809L
+#include "files_ui.h"
+#include "wallpaper_pick.h"
+
+#include <errno.h>
+#include <inttypes.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <time.h>
+
+/* The window below its title bar, in logical pixels from the window's corner. */
+enum {
+	FW_WIDTH = 1100, FW_HEIGHT = 714, FW_TITLE = 54,
+	FW_TOOLBAR_Y = 58, FW_TOOLBAR_H = 40,
+	FW_PATH_Y = 108, FW_PATH_H = 32,
+	FW_BODY_Y = 152, FW_PLACE_X = 12, FW_PLACE_W = 168, FW_PLACE_STEP = 44,
+	FW_LIST_X = 188, FW_LIST_W = 900, FW_HEADER_H = 30, FW_ROW_H = 40, FW_ROWS = 12,
+	FW_STATUS_Y = FW_BODY_Y + FW_HEADER_H + FW_ROWS * FW_ROW_H + 12,
+	FW_MENU_W = 248, FW_MENU_ROW = 34, FW_MENU_GAP = 9,
+	FW_DIALOG_W = 560, FW_DIALOG_H = 240, FW_BUTTON_W = 124, FW_BUTTON_H = 44,
+	FW_NAME_W = 470, FW_CLICK_MS = 450,
+};
+
+enum {
+	PANEL = 0xf6f7f2, INK = 0x24352f, FOCUS = 0xdcebe6, MUTE = 0x485c54, ACCENT = 0x356b5b,
+	DIM = 0xa3b2ad, SIDE = 0xecefe8, HOVER = 0xe8eee9, MENU = 0xfbfcf8,
+	WARN = 0x924525, SELECTED = 0x1b6e5d, RING = 0x356b5b, IDLE = 0xb9c9c3, SHADOW = 0xd5ddd8,
+	BLANK = 0xf2f4ef, RULE = 0xd9e2dc, THUMB = 0x9fb5ae,
+};
+
+enum files_tool { TOOL_BACK, TOOL_FORWARD, TOOL_UP, TOOL_NEW, TOOL_COPY, TOOL_CUT, TOOL_PASTE, TOOL_DELETE,
+		  TOOL_USE, TOOL_SEARCH, TOOL_SORT, TOOL_REFRESH, TOOL_HIDDEN, TOOL_COUNT };
+
+/* The toolbar, from the left. */
+static const struct { int x, width; const char *label; } tools[TOOL_COUNT] = {
+	[TOOL_BACK] = { 14, 44, NULL }, [TOOL_FORWARD] = { 62, 44, NULL }, [TOOL_UP] = { 110, 44, NULL },
+	[TOOL_NEW] = { 174, 128, "新建文件夹" }, [TOOL_COPY] = { 310, 56, "复制" }, [TOOL_CUT] = { 374, 56, "剪切" },
+	[TOOL_PASTE] = { 438, 56, "粘贴" }, [TOOL_DELETE] = { 502, 56, "删除" }, [TOOL_USE] = { 174, 128, "设为壁纸" },
+	[TOOL_SEARCH] = { 574, 284, NULL }, [TOOL_SORT] = { 866, 60, "排序" }, [TOOL_REFRESH] = { 932, 56, "刷新" },
+	[TOOL_HIDDEN] = { 994, 94, "隐藏文件" },
+};
+
+static struct files_rect rect(int x, int y, int width, int height)
+{
+	return (struct files_rect){ x, y, width, height };
+}
+
+static int inside(struct files_rect r, int x, int y)
+{
+	return x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height;
+}
+
+static struct files_rect tool_rect(int tool)
+{
+	return rect(tools[tool].x, FW_TOOLBAR_Y, tools[tool].width, FW_TOOLBAR_H);
+}
+
+static struct files_rect search_rect(void)
+{
+	return rect(tools[TOOL_SEARCH].x + 2, FW_TOOLBAR_Y + 2, tools[TOOL_SEARCH].width - 4, FW_TOOLBAR_H - 4);
+}
+
+static struct files_rect place_rect(int place)
+{
+	return rect(FW_PLACE_X + 6, 180 + place * FW_PLACE_STEP, FW_PLACE_W - 12, 38);
+}
+
+static struct files_rect list_rect(void)
+{
+	return rect(FW_LIST_X, FW_BODY_Y, FW_LIST_W, FW_HEADER_H + FW_ROWS * FW_ROW_H);
+}
+
+static struct files_rect row_rect(int row)
+{
+	return rect(FW_LIST_X + 6, FW_BODY_Y + FW_HEADER_H + row * FW_ROW_H + 2, FW_LIST_W - 18, FW_ROW_H - 4);
+}
+
+/* -------------------------------------------------------------------------
+ * Painting: the surface and the window's corner
+ * ------------------------------------------------------------------------- */
+
+struct paint { struct surface *s; int x, y; };
+
+static void fill(const struct paint *p, struct files_rect r, int radius, uint32_t color)
+{
+	struct surface *s = p->s;
+	int left = (p->x + r.x) * s->width / DESKTOP_WIDTH, top = (p->y + r.y) * s->height / DESKTOP_HEIGHT;
+
+	box(s, left, top, (p->x + r.x + r.width) * s->width / DESKTOP_WIDTH - left,
+	    (p->y + r.y + r.height) * s->height / DESKTOP_HEIGHT - top,
+	    radius * s->width / DESKTOP_WIDTH, color);
+}
+
+static void lines(const struct paint *p, int x, int y, int width, int size, int count, uint32_t color, const char *value)
+{
+	int pixels = size * p->s->width / DESKTOP_WIDTH;
+
+	label(p->s, (p->x + x) * p->s->width / DESKTOP_WIDTH, (p->y + y) * p->s->height / DESKTOP_HEIGHT,
+	      width * p->s->width / DESKTOP_WIDTH, pixels < 1 ? 1 : pixels, count, color, value);
+}
+
+static void text(const struct paint *p, int x, int y, int width, int size, uint32_t color, const char *value)
+{
+	lines(p, x, y, width, size, 1, color, value);
+}
+
+/* The width of a line of text, in logical pixels. */
+static int measure(const struct paint *p, int size, const char *value)
+{
+	int pixels = size * p->s->width / DESKTOP_WIDTH;
+
+	return (int)((int64_t)files_text_width(p->s, pixels < 1 ? 1 : pixels, value, 0, strlen(value)) *
+		     DESKTOP_WIDTH / (p->s->width ? p->s->width : 1));
+}
+
+static void text_right(const struct paint *p, int right, int y, int size, uint32_t color, const char *value)
+{
+	int width = measure(p, size, value);
+
+	/* The room is a glyph wider than the text: label() keeps that much for
+	 * an ellipsis and gives it up only when the text does not fit. */
+	text(p, right - width - 2, y, width + size + 2, size, color, value);
+}
+
+static int absolute(int value)
+{
+	return value < 0 ? -value : value;
+}
+
+/* A stroke of the colour, in the manner of the dock's icons: round ends and
+ * a width given in logical pixels. */
+static void stroke(const struct paint *p, int x0, int y0, int x1, int y1, int width, uint32_t color)
+{
+	struct surface *s = p->s;
+	int ax = (p->x + x0) * s->width / DESKTOP_WIDTH, ay = (p->y + y0) * s->height / DESKTOP_HEIGHT;
+	int bx = (p->x + x1) * s->width / DESKTOP_WIDTH, by = (p->y + y1) * s->height / DESKTOP_HEIGHT;
+	int radius = width * s->width / DESKTOP_WIDTH / 2;
+	int travel = absolute(bx - ax) > absolute(by - ay) ? absolute(bx - ax) : absolute(by - ay);
+	int steps = travel * 2 + 1;
+
+	if (radius < 1)
+		radius = 1;
+	for (int i = 0; i <= steps; ++i)
+		/* A dot of two pixels has no corner to round off: as a rounded
+		 * box, nothing of it would remain. */
+		box(s, ax + (bx - ax) * i / steps - radius, ay + (by - ay) * i / steps - radius,
+		    2 * radius, 2 * radius, radius > 1 ? radius : 0, color);
+}
+
+/* A filled disc; a ring of `color` when `inner` is above zero. */
+static void disc(const struct paint *p, int cx, int cy, int outer, int inner, uint32_t color, uint32_t paper)
+{
+	struct surface *s = p->s;
+	int x = (p->x + cx) * s->width / DESKTOP_WIDTH, y = (p->y + cy) * s->height / DESKTOP_HEIGHT;
+	int a = outer * s->width / DESKTOP_WIDTH, b = inner * s->width / DESKTOP_WIDTH;
+
+	if (a < 2)
+		a = 2;
+	box(s, x - a / 2, y - a / 2, a, a, a / 2, color);
+	if (inner > 0) {
+		if (b < 1)
+			b = 1;
+		box(s, x - b / 2, y - b / 2, b, b, b / 2, paper);
+	}
+}
+
+/* A rounded outline `unit` thick: the shape in `color`, its inside back in `paper`. */
+static void outline(const struct paint *p, int x, int y, int width, int height, int radius, int unit,
+		    uint32_t color, uint32_t paper)
+{
+	fill(p, rect(x, y, width, height), radius, color);
+	if (width > 2 * unit && height > 2 * unit)
+		fill(p, rect(x + unit, y + unit, width - 2 * unit, height - 2 * unit),
+		     radius > unit ? radius - unit : 0, paper);
+}
+
+enum files_glyph { GLYPH_BACK, GLYPH_FORWARD, GLYPH_UP, GLYPH_DOWN, GLYPH_FOLDER, GLYPH_NEW, GLYPH_COPY, GLYPH_CUT,
+		   GLYPH_PASTE, GLYPH_TRASH, GLYPH_SORT, GLYPH_REFRESH, GLYPH_SEARCH, GLYPH_PICTURE, GLYPH_HOME,
+		   GLYPH_DOWNLOAD, GLYPH_DEVICE, GLYPH_FILE, GLYPH_CHECK };
+
+/* Line icons of the original 24-unit box. `paper` is the colour behind the
+ * icon: it clears the inside of an outline. */
+static void glyph(const struct paint *p, int kind, int x, int y, int size, uint32_t color, uint32_t paper)
+{
+	const int t = 2 * size / 24 < 2 ? 2 : 2 * size / 24;
+#define X(v) (x + (v) * size / 24)
+#define Y(v) (y + (v) * size / 24)
+#define U(v) ((v) * size / 24)
+	switch (kind) {
+	case GLYPH_BACK:
+		stroke(p, X(20), Y(12), X(5), Y(12), t, color);
+		stroke(p, X(10), Y(6), X(4), Y(12), t, color);
+		stroke(p, X(10), Y(18), X(4), Y(12), t, color);
+		break;
+	case GLYPH_FORWARD:
+		stroke(p, X(4), Y(12), X(19), Y(12), t, color);
+		stroke(p, X(14), Y(6), X(20), Y(12), t, color);
+		stroke(p, X(14), Y(18), X(20), Y(12), t, color);
+		break;
+	case GLYPH_UP:
+		stroke(p, X(12), Y(20), X(12), Y(5), t, color);
+		stroke(p, X(6), Y(10), X(12), Y(4), t, color);
+		stroke(p, X(18), Y(10), X(12), Y(4), t, color);
+		break;
+	case GLYPH_DOWN:
+		stroke(p, X(12), Y(4), X(12), Y(19), t, color);
+		stroke(p, X(6), Y(14), X(12), Y(20), t, color);
+		stroke(p, X(18), Y(14), X(12), Y(20), t, color);
+		break;
+	case GLYPH_FOLDER:
+		outline(p, X(2), Y(7), U(20), U(14), U(3), t, color, paper);
+		fill(p, rect(X(2), Y(4), U(8), U(4)), U(2), color);
+		break;
+	case GLYPH_NEW:
+		outline(p, X(2), Y(9), U(17), U(13), U(3), t, color, paper);
+		stroke(p, X(19), Y(1), X(19), Y(8), t, color);
+		stroke(p, X(15), Y(4), X(23), Y(4), t, color);
+		break;
+	case GLYPH_COPY:
+		outline(p, X(8), Y(3), U(13), U(15), U(2), t, color, paper);
+		outline(p, X(3), Y(7), U(13), U(14), U(2), t, color, paper);
+		break;
+	case GLYPH_CUT:
+		stroke(p, X(7), Y(3), X(18), Y(16), t, color);
+		stroke(p, X(17), Y(3), X(6), Y(16), t, color);
+		disc(p, X(5), Y(19), U(7), U(3), color, paper);
+		disc(p, X(19), Y(19), U(7), U(3), color, paper);
+		break;
+	case GLYPH_PASTE:
+		outline(p, X(5), Y(5), U(14), U(17), U(3), t, color, paper);
+		fill(p, rect(X(9), Y(2), U(6), U(5)), U(2), color);
+		stroke(p, X(9), Y(12), X(15), Y(12), t, color);
+		stroke(p, X(9), Y(16), X(15), Y(16), t, color);
+		break;
+	case GLYPH_TRASH:
+		stroke(p, X(4), Y(7), X(20), Y(7), t, color);
+		stroke(p, X(10), Y(4), X(14), Y(4), t, color);
+		outline(p, X(6), Y(8), U(12), U(13), U(2), t, color, paper);
+		stroke(p, X(10), Y(11), X(10), Y(18), t, color);
+		stroke(p, X(14), Y(11), X(14), Y(18), t, color);
+		break;
+	case GLYPH_SORT:
+		stroke(p, X(4), Y(7), X(17), Y(7), t, color);
+		stroke(p, X(4), Y(12), X(13), Y(12), t, color);
+		stroke(p, X(4), Y(17), X(9), Y(17), t, color);
+		stroke(p, X(19), Y(5), X(19), Y(19), t, color);
+		stroke(p, X(15), Y(15), X(19), Y(20), t, color);
+		break;
+	case GLYPH_REFRESH:
+		disc(p, X(12), Y(12), U(17), U(12), color, paper);
+		fill(p, rect(X(13), Y(3), U(10), U(5)), 0, paper);
+		stroke(p, X(16), Y(2), X(20), Y(6), t, color);
+		stroke(p, X(20), Y(6), X(22), Y(1), t, color);
+		break;
+	case GLYPH_SEARCH:
+		disc(p, X(10), Y(10), U(14), U(10), color, paper);
+		stroke(p, X(15), Y(15), X(21), Y(21), t, color);
+		break;
+	case GLYPH_PICTURE:
+		outline(p, X(3), Y(4), U(18), U(16), U(2), t, color, paper);
+		disc(p, X(8), Y(9), U(4), 0, color, paper);
+		stroke(p, X(5), Y(17), X(11), Y(11), t, color);
+		stroke(p, X(11), Y(11), X(15), Y(15), t, color);
+		stroke(p, X(15), Y(15), X(20), Y(11), t, color);
+		break;
+	case GLYPH_HOME:
+		stroke(p, X(3), Y(12), X(12), Y(4), t, color);
+		stroke(p, X(12), Y(4), X(21), Y(12), t, color);
+		outline(p, X(6), Y(11), U(12), U(10), U(1), t, color, paper);
+		break;
+	case GLYPH_DOWNLOAD:
+		outline(p, X(3), Y(13), U(18), U(8), U(2), t, color, paper);
+		stroke(p, X(12), Y(3), X(12), Y(13), t, color);
+		stroke(p, X(7), Y(9), X(12), Y(14), t, color);
+		stroke(p, X(17), Y(9), X(12), Y(14), t, color);
+		break;
+	case GLYPH_DEVICE:
+		outline(p, X(3), Y(4), U(18), U(12), U(2), t, color, paper);
+		stroke(p, X(12), Y(16), X(12), Y(20), t, color);
+		stroke(p, X(8), Y(20), X(16), Y(20), t, color);
+		break;
+	case GLYPH_FILE:
+		outline(p, X(6), Y(3), U(12), U(18), U(2), t, color, paper);
+		stroke(p, X(9), Y(10), X(15), Y(10), t, color);
+		stroke(p, X(9), Y(14), X(15), Y(14), t, color);
+		break;
+	case GLYPH_CHECK:
+		stroke(p, X(5), Y(12), X(10), Y(17), t, color);
+		stroke(p, X(10), Y(17), X(19), Y(6), t, color);
+		break;
+	default:
+		break;
+	}
+#undef X
+#undef Y
+#undef U
+}
+
+/* A button: an icon, or an icon with a label, or a label alone. */
+static void button(const struct paint *p, struct files_rect r, const char *label, int kind, int enabled,
+		   int active, int primary)
+{
+	uint32_t colour = primary ? ACCENT : active ? FOCUS : HOVER;
+	uint32_t ink = !enabled ? DIM : primary ? BLANK : active ? ACCENT : INK;
+	uint32_t behind = enabled ? colour : PANEL;
+
+	if (enabled)
+		fill(p, r, 8, colour);
+	if (label) {
+		if (kind >= 0) {
+			glyph(p, kind, r.x + 10, r.y + (r.height - 22) / 2, 22, ink, behind);
+			text(p, r.x + 40, r.y + (r.height - 16) / 2, r.width - 48, 16, ink, label);
+		} else {
+			text(p, r.x + 10, r.y + (r.height - 16) / 2, r.width - 20, 16, ink, label);
+		}
+	} else if (kind >= 0) {
+		glyph(p, kind, r.x + (r.width - 22) / 2, r.y + (r.height - 22) / 2, 22, ink, behind);
+	}
+}
+
+/* -------------------------------------------------------------------------
+ * State
+ * ------------------------------------------------------------------------- */
+
+static int focused(const struct files_ui *view)
+{
+	const struct file_browser *b = &view->browser;
+
+	return b->total_count ? (int)(b->offset + b->selected) : -1;
+}
+
+/* How many entries the next operation takes: the selection, or the entry
+ * under the keyboard focus when nothing is selected. */
+static size_t targets(const struct files_ui *view)
+{
+	size_t selected = file_browser_selected_count(&view->browser);
+
+	return selected ? selected : (view->browser.total_count ? 1 : 0);
+}
+
+/* The name of entry `at` of those targets. */
+static const char *target_name(const struct files_ui *view, size_t at)
+{
+	const struct file_browser *b = &view->browser;
+	const struct file_entry *entry;
+	size_t seen = 0;
+
+	if (!file_browser_selected_count(b)) {
+		entry = at ? NULL : file_browser_entry(b, (size_t)(focused(view) < 0 ? 0 : focused(view)));
+		return entry ? entry->name : NULL;
+	}
+	for (size_t i = 0; i < b->total_count; ++i) {
+		entry = file_browser_entry(b, i);
+		if (entry && file_browser_is_selected(b, i) && seen++ == at)
+			return entry->name;
+	}
+	return NULL;
+}
+
+/* Scrolls the list so the row of entry `index` is shown. Returns 1 when it moved. */
+static int shown(struct files_ui *view, int index)
+{
+	if (index < 0)
+		return 0;
+	if (index < (int)view->scroll) {
+		view->scroll = (size_t)index;
+		return 1;
+	}
+	if (index >= (int)view->scroll + FW_ROWS) {
+		view->scroll = (size_t)index - FW_ROWS + 1;
+		return 1;
+	}
+	return 0;
+}
+
+void files_ui_settle(struct files_ui *view)
+{
+	size_t total = view->browser.total_count;
+
+	/* The engine empties the search of its own when the folder changes, and
+	 * the search box's buffer is the engine's: the box follows it. */
+	files_text_resync(&view->search_box);
+	if (view->scroll + FW_ROWS > total)
+		view->scroll = total > FW_ROWS ? total - FW_ROWS : 0;
+	(void)shown(view, focused(view));
+}
+
+static int64_t now_ms(void)
+{
+	struct timespec now;
+
+	return clock_gettime(CLOCK_MONOTONIC, &now) ? 0 : (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
+
+static const char *base_name(const char *path)
+{
+	const char *slash = strrchr(path, '/');
+
+	return slash ? slash + 1 : path;
+}
+
+static void size_text(char *out, size_t size, uintmax_t bytes)
+{
+	static const char *const units[] = { "B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB" };
+	double value = (double)bytes;
+	size_t unit = 0;
+
+	while (value >= 1024 && unit + 1 < sizeof(units) / sizeof(units[0])) {
+		value /= 1024;
+		++unit;
+	}
+	if (unit)
+		snprintf(out, size, "%.1f %s", value, units[unit]);
+	else
+		snprintf(out, size, "%ju B", bytes);
+}
+
+/* The text into a buffer of the window's own: when it does not fit, the end
+ * is left out on the edge of a whole character and "…" says so. */
+static void copy_short(char *out, size_t cap, const char *value)
+{
+	size_t length = strlen(value), keep;
+
+	if (length < cap) {
+		memcpy(out, value, length + 1);
+		return;
+	}
+	if (cap < 5) {
+		if (cap)
+			out[0] = '\0';
+		return;
+	}
+	keep = cap - 4;
+	while (keep && ((unsigned char)value[keep] & 0xc0) == 0x80)
+		--keep;
+	memcpy(out, value, keep);
+	memcpy(out + keep, "…", 4);
+}
+
+static void say(struct files_ui *view, int error, const char *format, ...)
+{
+	va_list ap;
+
+	va_start(ap, format);
+	vsnprintf(view->message, sizeof(view->message), format, ap);
+	va_end(ap);
+	view->message_error = error;
+}
+
+/* What an errno means to the person at the desk. */
+const char *files_ui_errno_text(int err)
+{
+	switch (err) {
+	case EACCES: return "没有权限访问";
+	case EPERM: return "系统不允许这样做";
+	case ENOENT: return "它已经不在原来的位置";
+	case ENAMETOOLONG: return "名字太长";
+	case EEXIST: return "已经有同名的项目";
+	case ENOTDIR: return "它不是文件夹";
+	case EISDIR: return "它是一个文件夹";
+	case ENOTEMPTY: return "文件夹不是空的";
+	case EBUSY: return "它正被使用";
+	case EROFS: return "所在的文件系统是只读的";
+	case ENOSPC: return "存储空间已满";
+	case EDQUOT: return "超过了磁盘配额";
+	case EXDEV: return "不能跨设备移动";
+	case ELOOP: return "链接层级太深";
+	case ESTALE: return "项目已经变化，请刷新";
+	case EINVAL: return "这个名字或操作无效";
+	case ENOMEM: return "内存不足";
+	case EIO: return "读写时出错";
+	case ENOTSUP: return "不支持这种操作";
+	case ETXTBSY: return "文件正被执行";
+	case EMFILE: case ENFILE: return "打开的文件太多";
+	case EAGAIN: return "请稍后再试";
+	default: return "操作没有完成";
+	}
+}
+
+/* The engine's last error as one Chinese sentence: what was tried, why it
+ * failed and which entry, never the number of the error. The engine words
+ * its errors as "操作失败: 路径 (原因, errno=N)"; the operation is kept, the
+ * rest is said in Chinese. */
+void files_ui_engine_error(struct files_ui *view, const char *fallback, const struct file_op_result *result)
+{
+	const struct file_browser *b = &view->browser;
+	const char *message = file_browser_last_error(b), *path = file_browser_last_error_path(b);
+	const char *colon = strchr(message, ':'), *what = fallback;
+	char operation[96], subject[NAME_MAX + 12];
+	size_t length = colon && colon > message ? (size_t)(colon - message) : 0;
+	int err = file_browser_last_errno(b);
+
+	if (!err && result)
+		err = result->err_no;
+	if (length) {
+		if (length >= sizeof(operation))
+			length = sizeof(operation) - 1;
+		memcpy(operation, message, length);
+		operation[length] = '\0';
+		what = operation;
+	}
+	subject[0] = '\0';
+	if (path && path[0] && strcmp(path, b->current_path))
+		snprintf(subject, sizeof(subject), "「%s」", base_name(path));
+	if (result && result->failed > 1)
+		say(view, 1, "有 %zu 项没有完成。%s：%s%s。", result->failed, what, files_ui_errno_text(err), subject);
+	else
+		say(view, 1, "%s：%s%s。", what, files_ui_errno_text(err), subject);
+}
+
+/* The first crumb: the name of the place the path starts from. */
+static void root_label(const struct files_ui *view, char *out, size_t cap)
+{
+	const struct file_browser *b = &view->browser;
+	struct file_place_info info;
+	const char *base;
+
+	if (b->depth == 1 && b->active_place >= 0 &&
+	    file_browser_place_info(b, (enum file_place)b->active_place, &info) == 0) {
+		snprintf(out, cap, "%s", info.label);
+		return;
+	}
+	if (!strcmp(b->root_path, "/")) {
+		snprintf(out, cap, "/");
+		return;
+	}
+	if (b->home_path[0] && !strcmp(b->root_path, b->home_path)) {
+		snprintf(out, cap, "主目录");
+		return;
+	}
+	if (view->root[0] && !strcmp(b->root_path, view->root)) {
+		snprintf(out, cap, "%s", view->rooted ? "工作目录" : "主目录");
+		return;
+	}
+	base = strrchr(b->root_path, '/');
+	copy_short(out, cap, base ? base + 1 : b->root_path);
+}
+
+static struct files_rect dialog_button_rect(const struct files_ui *view, int item);
+
+static int dialog_count(const struct files_ui *view)
+{
+	if (view->dialog == FILES_DIALOG_NONE)
+		return 0;
+	return view->dialog == FILES_DIALOG_DELETE || view->dialog == FILES_DIALOG_EMPTY ? 2 : 4;
+}
+
+static const char *dialog_label(const struct files_ui *view, int item)
+{
+	static const char *const conflict[] = { "覆盖", "跳过", "自动重命名", "取消" };
+
+	if (view->dialog == FILES_DIALOG_DELETE)
+		return item ? "取消" : "彻底删除";
+	if (view->dialog == FILES_DIALOG_EMPTY)
+		return item ? "取消" : "清空回收站";
+	return item >= 0 && item < 4 ? conflict[item] : "";
+}
+
+/* -------------------------------------------------------------------------
+ * Actions
+ * ------------------------------------------------------------------------- */
+
+static enum files_ui_result enter(struct files_ui *view, const struct files_ui_host host, int index);
+static void paste_apply(struct files_ui *view, enum file_conflict_policy policy);
+static void rename_apply(struct files_ui *view, enum file_conflict_policy policy);
+static void restore_apply(struct files_ui *view, enum file_conflict_policy policy);
+static enum files_ui_result act(struct files_ui *view, const struct files_ui_host host, enum files_action action);
+static void new_folder(struct files_ui *view);
+static void rename_start(struct files_ui *view);
+static void ask_delete(struct files_ui *view);
+
+static void dialog_open(struct files_ui *view, enum files_ui_dialog dialog, const char *name, size_t count)
+{
+	view->dialog = dialog;
+	snprintf(view->dialog_name, sizeof(view->dialog_name), "%s", name ? name : "");
+	view->dialog_count = count;
+	/* A question that destroys starts on 取消; one about a name starts on 自动重命名. */
+	view->dialog_item = dialog_count(view) - 1;
+	if (dialog_count(view) == 4)
+		view->dialog_item = 2;
+	view->focus = FILES_FOCUS_DIALOG;
+}
+
+/* After the engine moved elsewhere: report a failure, else follow the listing. */
+static void moved(struct files_ui *view, int rc, const char *what)
+{
+	if (rc != 0)
+		files_ui_engine_error(view, what, NULL);
+	files_ui_settle(view);
+}
+
+static void up(struct files_ui *view)
+{
+	if (!file_browser_can_up(&view->browser))
+		return;
+	moved(view, file_browser_up(&view->browser), "回到上一级失败");
+}
+
+static void move(struct files_ui *view, int step, int shift)
+{
+	struct file_browser *b = &view->browser;
+	int index = focused(view), target;
+
+	if (index < 0)
+		return;
+	target = index + step;
+	if (target < 0)
+		target = 0;
+	if (target >= (int)b->total_count)
+		target = (int)b->total_count - 1;
+	(void)(shift ? file_browser_select_to(b, (size_t)target) : file_browser_select_single(b, (size_t)target));
+	(void)shown(view, target);
+}
+
+static void pick(struct files_ui *view, int index, int shift)
+{
+	struct file_browser *b = &view->browser;
+
+	if (index < 0 || index >= (int)b->total_count)
+		return;
+	(void)(shift ? file_browser_select_to(b, (size_t)index) : file_browser_select_single(b, (size_t)index));
+	(void)shown(view, index);
+}
+
+static void select_row(struct files_ui *view, int index, int ctrl, int shift)
+{
+	struct file_browser *b = &view->browser;
+
+	if (index < 0) {
+		file_browser_select_clear(b);
+		return;
+	}
+	(void)(ctrl ? file_browser_select_toggle(b, (size_t)index) :
+	       shift ? file_browser_select_to(b, (size_t)index) : file_browser_select_single(b, (size_t)index));
+	(void)shown(view, index);
+}
+
+static enum files_ui_result choose(struct files_ui *view, const struct files_ui_host host, const struct file_entry *entry)
+{
+	char path[PATH_MAX], reason[256];
+
+	if (snprintf(path, sizeof(path), "%s/%s", file_browser_path(&view->browser), entry->name) >= (int)sizeof(path)) {
+		say(view, 1, "这张图片的路径太长。");
+		return FILES_UI_HANDLED;
+	}
+	if (wallpaper_pick_choose(host.ui, path, reason, sizeof(reason)) != 0) {
+		say(view, 1, "%s", reason);
+		return FILES_UI_HANDLED;
+	}
+	return FILES_UI_CLOSE;
+}
+
+/* Enter on an entry: a folder is entered, a picture is chosen in the picker,
+ * any other file is described in the status line. */
+static enum files_ui_result enter(struct files_ui *view, const struct files_ui_host host, int index)
+{
+	const struct file_entry *entry = index >= 0 ? file_browser_entry(&view->browser, (size_t)index) : NULL;
+	char size[32], when[48];
+	struct tm local;
+
+	if (!entry)
+		return FILES_UI_HANDLED;
+	if (S_ISDIR(entry->info.st_mode)) {
+		if (file_browser_open_entry(&view->browser, (size_t)index) != 0)
+			files_ui_engine_error(view, "打开文件夹失败", NULL);
+		else
+			view->entered = 1;
+		files_ui_settle(view);
+		return FILES_UI_HANDLED;
+	}
+	if (view->wallpaper)
+		return choose(view, host, entry);
+	size_text(size, sizeof(size), (uintmax_t)entry->info.st_size);
+	if (!localtime_r(&entry->info.st_mtime, &local) || !strftime(when, sizeof(when), "%Y-%m-%d %H:%M", &local))
+		snprintf(when, sizeof(when), "时间未知");
+	say(view, 0, "「%s」是文件：%s，修改于 %s。", entry->name, size, when);
+	return FILES_UI_HANDLED;
+}
+
+static void refresh(struct files_ui *view)
+{
+	if (file_browser_refresh(&view->browser) != 0)
+		files_ui_engine_error(view, "刷新失败", NULL);
+	else if (view->message_error)
+		view->message[0] = '\0';
+	files_ui_settle(view);
+}
+
+static void hidden(struct files_ui *view)
+{
+	(void)file_browser_set_show_hidden(&view->browser, !view->browser.show_hidden);
+	refresh(view);
+}
+
+/* The column is sorted by; the same column again turns the order around. */
+static void sort(struct files_ui *view, enum file_sort_field field)
+{
+	struct file_browser *b = &view->browser;
+	int descending = b->sort_field == field ? !b->sort_desc : 0;
+
+	file_browser_set_sort(b, field, descending, b->dirs_first);
+	say(view, 0, "已按%s%s。", field == FILE_SORT_NAME ? "名称" : field == FILE_SORT_SIZE ? "大小" : "修改时间",
+	    descending ? "降序排列" : "升序排列");
+	files_ui_settle(view);
+}
+
+static void resort(struct files_ui *view, int descending, int dirs_first)
+{
+	struct file_browser *b = &view->browser;
+
+	file_browser_set_sort(b, b->sort_field, descending, dirs_first);
+	files_ui_settle(view);
+}
+
+static void copy_out(struct files_ui *view, int cut)
+{
+	struct file_browser *b = &view->browser;
+
+	if (!targets(view))
+		return;
+	if ((cut ? file_browser_clipboard_cut(b) : file_browser_clipboard_copy(b)) != 0)
+		files_ui_engine_error(view, cut ? "剪切失败" : "复制失败", NULL);
+	else
+		say(view, 0, cut ? "已剪切 %zu 项，粘贴时会把它们移动过去。" : "已复制 %zu 项。", file_browser_clipboard_count(b));
+}
+
+static void paste(struct files_ui *view)
+{
+	struct file_browser *b = &view->browser;
+	char first[NAME_MAX + 1];
+	size_t conflicts;
+
+	if (!file_browser_clipboard_count(b)) {
+		say(view, 1, "剪贴板是空的：先复制或剪切一些项目。");
+		return;
+	}
+	if (b->in_trash) {
+		say(view, 1, "回收站里不能粘贴；要把项目放回原处，请用「还原」。");
+		return;
+	}
+	conflicts = file_browser_paste_conflicts(b, first);
+	if (conflicts) {
+		dialog_open(view, FILES_DIALOG_PASTE, first, conflicts);
+		return;
+	}
+	paste_apply(view, FILE_CONFLICT_OVERWRITE);
+}
+
+static void paste_apply(struct files_ui *view, enum file_conflict_policy policy)
+{
+	struct file_op_result result;
+	int cut = file_browser_clipboard_op(&view->browser) == FILE_CLIPBOARD_CUT;
+
+	if (file_browser_clipboard_paste(&view->browser, policy, &result) != 0)
+		files_ui_engine_error(view, "粘贴失败", &result);
+	else if (!result.succeeded)
+		say(view, 0, "%s：同名的项目都跳过了。", cut ? "没有移动任何项目" : "没有粘贴任何项目");
+	else
+		say(view, 0, cut ? "已移动 %zu 项%s。" : "已粘贴 %zu 项%s。", result.succeeded,
+		    result.skipped ? "，同名的项目跳过了" : "");
+	files_ui_settle(view);
+}
+
+static void trash(struct files_ui *view)
+{
+	struct file_op_result result;
+	size_t count = targets(view);
+	/* The name is kept in a buffer of the window's: the listing is read again
+	 * once the entry is in the trash, and a name inside the old listing
+	 * would then be the name of whichever entry took its place. */
+	char name[NAME_MAX + 1] = "";
+	const char *first = target_name(view, 0);
+
+	if (!count)
+		return;
+	if (first)
+		snprintf(name, sizeof(name), "%s", first);
+	if (file_browser_trash_selected(&view->browser, &result) != 0)
+		files_ui_engine_error(view, "移到回收站失败", &result);
+	else if (count == 1 && name[0])
+		say(view, 0, "已把「%s」移到回收站。", name);
+	else
+		say(view, 0, "已把 %zu 项移到回收站。", count);
+	files_ui_settle(view);
+}
+
+static void ask_delete(struct files_ui *view)
+{
+	const char *name = target_name(view, 0);
+
+	if (targets(view))
+		dialog_open(view, FILES_DIALOG_DELETE, name ? name : "", targets(view));
+}
+
+static void delete_forever(struct files_ui *view)
+{
+	struct file_op_result result;
+	size_t count = targets(view);
+
+	if (!count)
+		return;
+	if (file_browser_delete_selected(&view->browser, &result) != 0)
+		files_ui_engine_error(view, "彻底删除失败", &result);
+	else
+		say(view, 0, "已彻底删除 %zu 项。", count);
+	files_ui_settle(view);
+}
+
+static void empty_trash(struct files_ui *view)
+{
+	struct file_op_result result;
+
+	if (file_browser_empty_trash(&view->browser, &result) != 0)
+		files_ui_engine_error(view, "清空回收站失败", &result);
+	else
+		say(view, 0, "回收站已清空。");
+	files_ui_settle(view);
+}
+
+static void restore(struct files_ui *view)
+{
+	struct file_browser *b = &view->browser;
+	size_t count = targets(view), at;
+	const char *name;
+
+	if (b->depth != 1 || !b->in_trash) {
+		say(view, 1, "只能在回收站的顶层还原项目。");
+		return;
+	}
+	if (!count)
+		return;
+	/* The first entry whose old place is taken again names the question. */
+	for (at = 0; at < count; ++at) {
+		name = target_name(view, at);
+		if (name && file_browser_restore_conflict(b, name) == 1) {
+			dialog_open(view, FILES_DIALOG_RESTORE, name, 0);
+			return;
+		}
+	}
+	restore_apply(view, FILE_CONFLICT_OVERWRITE);
+}
+
+static void restore_apply(struct files_ui *view, enum file_conflict_policy policy)
+{
+	struct file_op_result result;
+
+	if (file_browser_restore_selected(&view->browser, policy, &result) != 0)
+		files_ui_engine_error(view, "从回收站还原失败", &result);
+	else if (!result.succeeded)
+		say(view, 0, "没有还原任何项目：原位置被占用的都跳过了。");
+	else
+		say(view, 0, "已把 %zu 项还原到原来的位置。", result.succeeded);
+	files_ui_settle(view);
+}
+
+/* A place of the sidebar. */
+static void goto_place(struct files_ui *view, enum file_place place)
+{
+	struct file_place_info info;
+
+	memset(&info, 0, sizeof(info));
+	if (file_browser_place_info(&view->browser, place, &info) != 0 || !info.available) {
+		say(view, 1, "「%s」现在不可用。", info.label[0] ? info.label : "这个位置");
+		return;
+	}
+	moved(view, file_browser_goto_place(&view->browser, place), "打开位置失败");
+}
+
+/* A crumb of the path: the folder `level` levels below the first. */
+static void crumb(struct files_ui *view, int level)
+{
+	struct file_browser *b = &view->browser;
+
+	if (level < 0 || level + 1 >= (int)b->depth)
+		return;
+	file_browser_level(b, (size_t)level);
+	if (b->error)
+		files_ui_engine_error(view, "打开位置失败", NULL);
+	else if (view->message_error)
+		view->message[0] = '\0';
+	files_ui_settle(view);
+}
+
+static enum files_ui_result act(struct files_ui *view, const struct files_ui_host host, enum files_action action)
+{
+	struct file_browser *b = &view->browser;
+	int index = focused(view);
+	const struct file_entry *entry = index >= 0 ? file_browser_entry(b, (size_t)index) : NULL;
+
+	switch (action) {
+	case ACT_OPEN: return enter(view, host, index);
+	case ACT_USE: return entry && !S_ISDIR(entry->info.st_mode) ? choose(view, host, entry) : FILES_UI_HANDLED;
+	case ACT_RENAME: rename_start(view); break;
+	case ACT_COPY: copy_out(view, 0); break;
+	case ACT_CUT: copy_out(view, 1); break;
+	case ACT_PASTE: paste(view); break;
+	case ACT_TRASH: trash(view); break;
+	case ACT_DELETE: ask_delete(view); break;
+	case ACT_RESTORE: restore(view); break;
+	case ACT_EMPTY:
+		if (file_browser_trash_count(b))
+			dialog_open(view, FILES_DIALOG_EMPTY, "", file_browser_trash_count(b));
+		break;
+	case ACT_NEW: new_folder(view); break;
+	case ACT_ALL: file_browser_select_all(b); files_ui_settle(view); break;
+	case ACT_REFRESH: refresh(view); break;
+	case ACT_HIDDEN: hidden(view); break;
+	case ACT_SORT_NAME: sort(view, FILE_SORT_NAME); break;
+	case ACT_SORT_SIZE: sort(view, FILE_SORT_SIZE); break;
+	case ACT_SORT_MTIME: sort(view, FILE_SORT_MTIME); break;
+	case ACT_SORT_DESC: resort(view, !b->sort_desc, b->dirs_first); break;
+	case ACT_SORT_DIRS: resort(view, b->sort_desc, !b->dirs_first); break;
+	default: break;
+	}
+	return FILES_UI_HANDLED;
+}
+
+/* -------------------------------------------------------------------------
+ * The name box of a new folder or of a rename
+ * ------------------------------------------------------------------------- */
+
+/* Why the name cannot be used, or NULL when it can. A name that is taken is
+ * left to the caller: a new folder is told, a rename is asked. */
+static const char *name_problem(const char *name)
+{
+	size_t length = strlen(name);
+
+	if (!length || strspn(name, " ") == length)
+		return "名字不能为空。";
+	if (!strcmp(name, ".") || !strcmp(name, ".."))
+		return "「.」和「..」是系统保留的名字，请换一个。";
+	if (strchr(name, '/'))
+		return "名字里不能有「/」。";
+	if (!canvas_text_valid(name, NAME_MAX + 1))
+		return "名字里有这里不能用的字符。";
+	return NULL;
+}
+
+static struct files_rect name_rect(const struct files_ui *view)
+{
+	int row;
+
+	if (!view->name_old[0])
+		return rect(FW_LIST_X + 6, FW_BODY_Y + FW_HEADER_H + 2, FW_LIST_W - 18, FW_ROW_H - 4);
+	row = focused(view) - (int)view->scroll;
+	if (row < 0)
+		row = 0;
+	if (row >= FW_ROWS)
+		row = FW_ROWS - 1;
+	return rect(FW_LIST_X + 6 + 46, FW_BODY_Y + FW_HEADER_H + row * FW_ROW_H + 1, FW_NAME_W, FW_ROW_H - 2);
+}
+
+static void new_folder(struct files_ui *view)
+{
+	struct file_browser *b = &view->browser;
+	char name[NAME_MAX + 1];
+
+	if (b->in_trash)
+		return;
+	/* The first free name of the series. */
+	for (int n = 1; n < 1000; ++n) {
+		snprintf(name, sizeof(name), n == 1 ? "新建文件夹" : "新建文件夹 (%d)", n);
+		if (file_browser_name_exists(b, name) != 1)
+			break;
+	}
+	files_text_set(&view->name_box, name);
+	/* The name offered is selected whole: what is typed replaces it. */
+	files_text_select_all(&view->name_box);
+	view->name_old[0] = '\0';
+	view->name_error = 0;
+	view->focus = FILES_FOCUS_NAME;
+	say(view, 0, "输入文件夹的名称：Enter 确认，Esc 取消。");
+}
+
+static void rename_start(struct files_ui *view)
+{
+	int index = focused(view);
+	const struct file_entry *entry = index >= 0 ? file_browser_entry(&view->browser, (size_t)index) : NULL;
+	const char *dot;
+
+	if (!entry || view->browser.in_trash)
+		return;
+	(void)shown(view, index);
+	strcpy(view->name_old, entry->name);
+	files_text_set(&view->name_box, entry->name);
+	view->name_error = 0;
+	/* A file keeps its extension: the name before the last dot is selected
+	 * and what is typed replaces it. A folder has none to keep: all of its
+	 * name is selected, as with a file that has no extension. */
+	dot = S_ISDIR(entry->info.st_mode) ? NULL : strrchr(entry->name, '.');
+	if (dot && dot > entry->name) {
+		view->name_box.cursor = (size_t)(dot - entry->name);
+		view->name_box.anchor = 0;
+	} else {
+		files_text_select_all(&view->name_box);
+	}
+	view->focus = FILES_FOCUS_NAME;
+	say(view, 0, "输入新的名称：Enter 确认，Esc 取消。");
+}
+
+/* The name was refused: the box stays and says why, or closes and says why
+ * (when the click that caused it was elsewhere). */
+static void name_refused(struct files_ui *view, const char *problem, int leaving)
+{
+	say(view, 1, "%s", problem);
+	view->name_error = !leaving;
+	if (leaving)
+		view->focus = FILES_FOCUS_LIST;
+}
+
+/* Enter in the name box, or a click elsewhere (which closes the box either
+ * way). A rename onto a taken name asks; a new folder is told. */
+static void name_confirm(struct files_ui *view, int leaving)
+{
+	struct file_browser *b = &view->browser;
+	struct file_op_result result;
+	const char *name = view->name_box.buf, *problem;
+	char message[NAME_MAX + 96];
+
+	if (view->name_box.overflow) {
+		snprintf(message, sizeof(message), "名字太长：最多 %d 个字节（一个汉字占 3 个字节）。", NAME_MAX);
+		name_refused(view, message, leaving);
+		return;
+	}
+	problem = name_problem(name);
+	if (problem) {
+		name_refused(view, problem, leaving);
+		return;
+	}
+	if (!view->name_old[0]) {
+		if (file_browser_name_exists(b, name) == 1) {
+			snprintf(message, sizeof(message), "这里已经有叫「%s」的项目，请换一个名字。", name);
+			name_refused(view, message, leaving);
+			return;
+		}
+		if (file_browser_mkdir(b, name, FILE_CONFLICT_SKIP, &result) != 0)
+			files_ui_engine_error(view, "新建文件夹失败", &result);
+		else
+			say(view, 0, "已新建文件夹「%s」。", base_name(result.path));
+		view->focus = FILES_FOCUS_LIST;
+		files_ui_settle(view);
+		return;
+	}
+	if (!strcmp(name, view->name_old)) {
+		view->focus = FILES_FOCUS_LIST;
+		view->name_old[0] = '\0';
+		return;
+	}
+	if (file_browser_name_exists(b, name) == 1) {
+		dialog_open(view, FILES_DIALOG_RENAME, name, 1);
+		return;
+	}
+	rename_apply(view, FILE_CONFLICT_OVERWRITE);
+}
+
+static void rename_apply(struct files_ui *view, enum file_conflict_policy policy)
+{
+	struct file_op_result result;
+	char old[NAME_MAX + 1];
+
+	strcpy(old, view->name_old);
+	if (file_browser_rename(&view->browser, view->name_old, view->name_box.buf, policy, &result) != 0)
+		files_ui_engine_error(view, "重命名失败", &result);
+	else if (result.skipped)
+		say(view, 0, "名字没有改：这里已经有「%s」。", view->name_box.buf);
+	else
+		say(view, 0, "已把「%s」改名为「%s」。", old, base_name(result.path));
+	view->name_old[0] = '\0';
+	view->name_error = 0;
+	view->focus = FILES_FOCUS_LIST;
+	files_ui_settle(view);
+}
+
+/* Every key of the name box comes through here, a byte (length 1) or an
+ * escape sequence. It is the one place the desktop's input method deals with
+ * as well: what it commits goes into view->name_box and canvas_ui_text_changed()
+ * is told. */
+static void name_input(struct files_ui *view, const unsigned char *input, size_t length)
+{
+	int renaming = view->name_old[0] != 0;
+
+	if (length == 1 && input[0] == 27) {
+		view->name_old[0] = '\0';
+		view->name_error = 0;
+		view->focus = FILES_FOCUS_LIST;
+		say(view, 0, renaming ? "已取消重命名。" : "已取消，没有新建文件夹。");
+	} else if ((length == 1 && (input[0] == '\r' || input[0] == '\n')) ||
+		   (length >= 7 && !memcmp(input, "\x1b[13;", 5) && input[length - 1] == 'u')) {
+		name_confirm(view, 0);
+	} else if (length == 1 && input[0] == '\t') {
+		;
+	} else if (files_text_key(&view->name_box, input, length)) {
+		view->name_error = 0;
+		if (view->message_error)
+			view->message[0] = '\0';
+	}
+}
+
+/* -------------------------------------------------------------------------
+ * Menus
+ * ------------------------------------------------------------------------- */
+
+static void item_add(struct files_ui *view, enum files_action action, const char *label, const char *hint,
+		     int enabled, int checked, int separator)
+{
+	struct files_item *item;
+
+	if (view->item_count >= sizeof(view->items) / sizeof(view->items[0]))
+		return;
+	item = &view->items[view->item_count++];
+	item->action = action;
+	item->enabled = enabled;
+	item->checked = checked;
+	item->separator = separator;
+	snprintf(item->label, sizeof(item->label), "%s", label);
+	snprintf(item->hint, sizeof(item->hint), "%s", hint ? hint : "");
+}
+
+/* What the menu on show offers, from the top. */
+static void menu_build(struct files_ui *view)
+{
+	const struct file_browser *b = &view->browser;
+	int target = view->menu_target, count = (int)targets(view);
+	int clipboard = file_browser_clipboard_count(b) > 0;
+	const struct file_entry *entry = target >= 0 ? file_browser_entry(b, (size_t)target) : NULL;
+	int folder = entry && S_ISDIR(entry->info.st_mode);
+
+	view->item_count = 0;
+	if (view->menu == FILES_MENU_SORT) {
+		item_add(view, ACT_SORT_NAME, "按名称排序", NULL, 1, b->sort_field == FILE_SORT_NAME, 0);
+		item_add(view, ACT_SORT_SIZE, "按大小排序", NULL, 1, b->sort_field == FILE_SORT_SIZE, 0);
+		item_add(view, ACT_SORT_MTIME, "按修改时间排序", NULL, 1, b->sort_field == FILE_SORT_MTIME, 0);
+		item_add(view, ACT_SORT_DESC, "降序排列", NULL, 1, b->sort_desc, 1);
+		item_add(view, ACT_SORT_DIRS, "文件夹排在前面", NULL, 1, b->dirs_first, 0);
+		item_add(view, ACT_HIDDEN, "显示隐藏文件", NULL, 1, b->show_hidden, 1);
+		return;
+	}
+	if (target == -2) {
+		item_add(view, ACT_EMPTY, "清空回收站", NULL, file_browser_trash_count(b) > 0, 0, 0);
+		return;
+	}
+	if (b->in_trash) {
+		if (entry) {
+			item_add(view, ACT_RESTORE, "还原", "Enter", count > 0, 0, 0);
+			item_add(view, ACT_DELETE, "彻底删除", "Delete", count > 0, 0, 0);
+		} else {
+			item_add(view, ACT_EMPTY, "清空回收站", NULL, file_browser_trash_count(b) > 0, 0, 0);
+			item_add(view, ACT_ALL, "全选", "Ctrl+A", b->total_count > 0, 0, 1);
+			item_add(view, ACT_REFRESH, "刷新", "Ctrl+R", 1, 0, 0);
+		}
+		return;
+	}
+	if (entry) {
+		if (view->wallpaper) {
+			item_add(view, ACT_USE, "设为壁纸", "Enter", !folder && count > 0, 0, 0);
+			item_add(view, ACT_OPEN, "打开", "Enter", folder, 0, 0);
+		} else {
+			item_add(view, ACT_OPEN, "打开", "Enter", folder, 0, 0);
+			item_add(view, ACT_RENAME, "重命名", "F2", count > 0, 0, 0);
+			item_add(view, ACT_COPY, "复制", "Ctrl+C", count > 0, 0, 0);
+			item_add(view, ACT_CUT, "剪切", "Ctrl+X", count > 0, 0, 0);
+			item_add(view, ACT_PASTE, "粘贴", "Ctrl+V", clipboard, 0, 0);
+			item_add(view, ACT_TRASH, "移到回收站", "Delete", count > 0, 0, 0);
+		}
+		item_add(view, ACT_ALL, "全选", "Ctrl+A", b->total_count > 0, 0, 1);
+		return;
+	}
+	if (!view->wallpaper)
+		item_add(view, ACT_NEW, "新建文件夹", "Ctrl+N", 1, 0, 0);
+	item_add(view, ACT_HIDDEN, "显示隐藏文件", NULL, 1, b->show_hidden, 0);
+	item_add(view, ACT_ALL, "全选", "Ctrl+A", b->total_count > 0, 0, 0);
+	item_add(view, ACT_REFRESH, "刷新", "Ctrl+R", 1, 0, 0);
+}
+
+/* The top of menu row `index` from the menu's own top edge. */
+static int menu_row_y(const struct files_ui *view, int index)
+{
+	int y = 6;
+
+	for (int i = 0; i < index && i < (int)view->item_count; ++i)
+		y += (view->items[i].separator ? FW_MENU_GAP : 0) + FW_MENU_ROW;
+	return y;
+}
+
+static int menu_height(const struct files_ui *view)
+{
+	return menu_row_y(view, (int)view->item_count) + 6;
+}
+
+static struct files_rect menu_rect(const struct files_ui *view)
+{
+	return rect(view->menu_x, view->menu_y, FW_MENU_W, menu_height(view));
+}
+
+static struct files_rect menu_row_rect(const struct files_ui *view, int index)
+{
+	return rect(view->menu_x + 4, view->menu_y + menu_row_y(view, index), FW_MENU_W - 8, FW_MENU_ROW);
+}
+
+/* The menu opens with its corner at (x, y), kept inside the window. */
+static void menu_open(struct files_ui *view, enum files_ui_menu menu, int target, int x, int y)
+{
+	int left = 8, top = FW_TITLE + 4, bottom = FW_HEIGHT - 8, right = FW_WIDTH - 8;
+
+	view->menu = menu;
+	view->menu_target = target;
+	menu_build(view);
+	if (x + FW_MENU_W > right)
+		x = right - FW_MENU_W;
+	if (x < left)
+		x = left;
+	if (y + menu_height(view) > bottom)
+		y = bottom - menu_height(view);
+	if (y < top)
+		y = top;
+	view->menu_x = x;
+	view->menu_y = y;
+	view->menu_item = -1;
+	for (size_t i = 0; i < view->item_count; ++i)
+		if (view->items[i].enabled) {
+			view->menu_item = (int)i;
+			break;
+		}
+	view->focus = FILES_FOCUS_MENU;
+}
+
+static void menu_close(struct files_ui *view)
+{
+	view->menu = FILES_MENU_NONE;
+	view->menu_item = -1;
+	if (view->focus == FILES_FOCUS_MENU)
+		view->focus = FILES_FOCUS_LIST;
+}
+
+static void menu_move(struct files_ui *view, int step)
+{
+	int index = view->menu_item;
+
+	if (index < 0)
+		index = step > 0 ? -1 : 0;
+	for (int tries = 0; tries < (int)view->item_count; ++tries) {
+		index += step;
+		if (index < 0)
+			index = (int)view->item_count - 1;
+		if (index >= (int)view->item_count)
+			index = 0;
+		if (view->items[index].enabled) {
+			view->menu_item = index;
+			return;
+		}
+	}
+}
+
+static enum files_ui_result menu_run(struct files_ui *view, const struct files_ui_host host, int index)
+{
+	enum files_action action;
+
+	if (index < 0 || index >= (int)view->item_count || !view->items[index].enabled)
+		return FILES_UI_HANDLED;
+	action = view->items[index].action;
+	menu_close(view);
+	return act(view, host, action);
+}
+
+/* -------------------------------------------------------------------------
+ * The dialog: a name that is taken, or a question before deleting for good
+ * ------------------------------------------------------------------------- */
+
+static struct files_rect dialog_button_rect(const struct files_ui *view, int item)
+{
+	int count = dialog_count(view), width = count * FW_BUTTON_W + (count - 1) * 8;
+
+	return rect((FW_WIDTH - width) / 2 + item * (FW_BUTTON_W + 8),
+		    (FW_HEIGHT + FW_DIALOG_H) / 2 - FW_BUTTON_H - 20, FW_BUTTON_W, FW_BUTTON_H);
+}
+
+static enum files_ui_result dialog_run(struct files_ui *view, const struct files_ui_host host, int item)
+{
+	enum files_ui_dialog dialog = view->dialog;
+	int count = dialog_count(view);
+
+	(void)host;
+	if (item < 0 || item >= count)
+		return FILES_UI_HANDLED;
+	view->dialog = FILES_DIALOG_NONE;
+	/* 取消: back to the name box when a rename asked, else to the list. */
+	if (item == count - 1) {
+		view->focus = view->name_old[0] ? FILES_FOCUS_NAME : FILES_FOCUS_LIST;
+		return FILES_UI_HANDLED;
+	}
+	switch (dialog) {
+	case FILES_DIALOG_PASTE: paste_apply(view, (enum file_conflict_policy)item); break;
+	case FILES_DIALOG_RENAME: rename_apply(view, (enum file_conflict_policy)item); break;
+	case FILES_DIALOG_RESTORE: restore_apply(view, (enum file_conflict_policy)item); break;
+	case FILES_DIALOG_DELETE: delete_forever(view); break;
+	case FILES_DIALOG_EMPTY: empty_trash(view); break;
+	default: break;
+	}
+	if (view->focus == FILES_FOCUS_DIALOG)
+		view->focus = FILES_FOCUS_LIST;
+	return FILES_UI_HANDLED;
+}
+
+static enum files_ui_result dialog_click(struct files_ui *view, const struct files_ui_host host, int x, int y)
+{
+	for (int item = 0; item < dialog_count(view); ++item)
+		if (inside(dialog_button_rect(view, item), x, y))
+			return dialog_run(view, host, item);
+	return FILES_UI_HANDLED;
+}
+
+/* -------------------------------------------------------------------------
+ * Drawing
+ * ------------------------------------------------------------------------- */
+
+static int tool_shown(const struct files_ui *view, int tool)
+{
+	if (tool == TOOL_USE)
+		return view->wallpaper;
+	if (view->wallpaper && (tool == TOOL_NEW || tool == TOOL_COPY || tool == TOOL_CUT ||
+				tool == TOOL_PASTE || tool == TOOL_DELETE))
+		return 0;
+	return 1;
+}
+
+static int tool_enabled(const struct files_ui *view, int tool)
+{
+	const struct file_browser *b = &view->browser;
+	const struct file_entry *entry;
+	int index = focused(view);
+
+	switch (tool) {
+	case TOOL_BACK: return file_browser_can_back(b);
+	case TOOL_FORWARD: return file_browser_can_forward(b);
+	case TOOL_UP: return file_browser_can_up(b);
+	case TOOL_NEW: return !b->in_trash;
+	case TOOL_COPY: case TOOL_CUT: return (int)targets(view) > 0 && !b->in_trash;
+	case TOOL_PASTE: return file_browser_clipboard_count(b) > 0 && !b->in_trash;
+	case TOOL_DELETE: return (int)targets(view) > 0;
+	case TOOL_USE:
+		entry = index >= 0 ? file_browser_entry(b, (size_t)index) : NULL;
+		return entry && !S_ISDIR(entry->info.st_mode);
+	default: return 1;
+	}
+}
+
+static int tool_glyph(int tool)
+{
+	switch (tool) {
+	case TOOL_BACK: return GLYPH_BACK;
+	case TOOL_FORWARD: return GLYPH_FORWARD;
+	case TOOL_UP: return GLYPH_UP;
+	case TOOL_NEW: return GLYPH_NEW;
+	case TOOL_USE: return GLYPH_PICTURE;
+	case TOOL_SORT: return -1;
+	default: return -1;
+	}
+}
+
+static void toolbar_draw(const struct paint *p, struct files_ui *view, const char *preedit)
+{
+	struct files_rect search = search_rect();
+	struct files_text_style style = { INK, BLANK, view->focus == FILES_FOCUS_SEARCH ? RING : IDLE,
+					  SELECTED, DIM, ACCENT, 16 };
+
+	for (int tool = 0; tool < TOOL_COUNT; ++tool) {
+		if (!tool_shown(view, tool))
+			continue;
+		if (tool == TOOL_SEARCH)
+			continue;
+		button(p, tool_rect(tool), tools[tool].label, tool_glyph(tool), tool_enabled(view, tool),
+		       tool == TOOL_HIDDEN && view->browser.show_hidden, tool == TOOL_USE);
+	}
+	glyph(p, GLYPH_SEARCH, search.x + 9, search.y + (search.height - 20) / 2, 20,
+	      view->search_box.length ? MUTE : DIM, PANEL);
+	files_text_draw(p->s, &view->search_box, p->x + search.x + 32, p->y + search.y, search.width - 36, search.height,
+			&style, view->focus == FILES_FOCUS_SEARCH, view->focus == FILES_FOCUS_SEARCH ? NULL : "搜索当前文件夹  Ctrl+F",
+			view->focus == FILES_FOCUS_SEARCH ? preedit : NULL);
+}
+
+/* The path as crumbs, the current folder last; the deepest ones that fit. */
+static void path_draw(struct paint *p, struct files_ui *view)
+{
+	const struct file_browser *b = &view->browser;
+	struct files_rect bar = rect(FW_PLACE_X, FW_PATH_Y, FW_WIDTH - 24, FW_PATH_H);
+	char root[NAME_MAX + 1];
+	int right = bar.x + bar.width - 4;
+
+	fill(p, bar, 8, SIDE);
+	root_label(view, root, sizeof(root));
+	view->crumb_count = 0;
+	for (size_t level = b->depth; level-- > 0;) {
+		const char *label = level ? b->folder[level] : root;
+		int width = measure(p, 16, label) + 22, x = right - width;
+		struct files_rect chip;
+
+		if (width > 240)
+			width = 240;
+		x = right - width;
+		if (x < bar.x + 6)
+			break;
+		chip = rect(x, FW_PATH_Y + 3, width, FW_PATH_H - 6);
+		view->crumbs[view->crumb_count] = chip;
+		view->crumb_level[view->crumb_count] = (unsigned char)level;
+		++view->crumb_count;
+		if (level + 1 == b->depth)
+			fill(p, chip, 7, FOCUS);
+		text(p, chip.x + 10, chip.y + (chip.height - 16) / 2, chip.width - 16, 16,
+		     level + 1 == b->depth ? INK : MUTE, label);
+		right = chip.x;
+		if (level) {
+			text(p, right - 16, chip.y + (chip.height - 16) / 2, 16, 16, DIM, "›");
+			right -= 16;
+		}
+	}
+	if (view->crumb_count < b->depth)
+		text(p, bar.x + 6, FW_PATH_Y + (FW_PATH_H - 16) / 2, 16, 16, DIM, "…");
+}
+
+static void sidebar_draw(struct paint *p, struct files_ui *view)
+{
+	const struct file_browser *b = &view->browser;
+	static const int glyphs[FILE_PLACE_COUNT] = { GLYPH_HOME, GLYPH_DOWNLOAD, GLYPH_PICTURE, GLYPH_DEVICE, GLYPH_TRASH };
+	static const char *const hints[] = {
+		"Enter 打开", "Backspace 上一级", "空格 增选 · Ctrl+A 全选", "Ctrl+C / X / V", "复制、剪切、粘贴",
+		"Delete 移到回收站", "F2 重命名", "Ctrl+F 搜索", "Ctrl+N 新建文件夹",
+	};
+	static const char *const picking[] = {
+		"Enter 或「设为壁纸」", "使用选中的图片。", "支持 JPG、PNG、", "BMP 和 WebP。"
+	};
+	struct file_place_info places[FILE_PLACE_COUNT];
+	size_t trashed = file_browser_trash_count(b);
+	int y = 180 + FILE_PLACE_COUNT * FW_PLACE_STEP + 14;
+
+	file_browser_list_places(b, places);
+	fill(p, rect(FW_PLACE_X, FW_BODY_Y, FW_PLACE_W, FW_HEADER_H + FW_ROWS * FW_ROW_H), 10, SIDE);
+	text(p, FW_PLACE_X + 14, FW_BODY_Y + 6, 100, 13, MUTE, "位置");
+	for (int place = 0; place < FILE_PLACE_COUNT; ++place) {
+		struct files_rect r = place_rect(place);
+		const struct file_place_info *info = &places[place];
+		int current = b->active_place == place;
+		uint32_t ink = !info->available ? DIM : current ? ACCENT : INK, paper = SIDE;
+		char count[32];
+
+		if (current) {
+			fill(p, r, 8, FOCUS);
+			fill(p, rect(r.x, r.y + 8, 3, r.height - 16), 1, ACCENT);
+			paper = FOCUS;
+		}
+		glyph(p, glyphs[place], r.x + 9, r.y + (r.height - 22) / 2, 22, ink, paper);
+		text(p, r.x + 42, r.y + (r.height - 16) / 2, 76, 16, ink, info->label);
+		/* The sidebar says whether the trash holds anything. */
+		if (place == FILE_PLACE_TRASH) {
+			if (trashed)
+				snprintf(count, sizeof(count), "%zu 项", trashed);
+			else
+				snprintf(count, sizeof(count), "空");
+			text_right(p, r.x + r.width - 8, r.y + (r.height - 14) / 2, 13, trashed ? MUTE : DIM, count);
+		}
+	}
+	fill(p, rect(FW_PLACE_X + 14, y, FW_PLACE_W - 28, 1), 0, RULE);
+	y += 12;
+	for (size_t i = 0; i < sizeof(hints) / sizeof(hints[0]); ++i) {
+		const char *line = view->wallpaper ? (i < sizeof(picking) / sizeof(picking[0]) ? picking[i] : NULL) : hints[i];
+		if (line)
+			text(p, FW_PLACE_X + 14, y + (int)i * 22, FW_PLACE_W - 28, 13, MUTE, line);
+	}
+}
+
+/* The entry is on the clipboard to be moved: it is shown dimmed. */
+static int is_cut(const struct files_ui *view, const struct file_entry *entry)
+{
+	const struct file_browser *b = &view->browser;
+	size_t length;
+	char path[PATH_MAX];
+
+	if (file_browser_clipboard_op(b) != FILE_CLIPBOARD_CUT)
+		return 0;
+	length = (size_t)snprintf(path, sizeof(path), "%s/%s", b->current_path, entry->name);
+	if (length >= sizeof(path))
+		return 0;
+	for (size_t i = 0; i < b->clipboard_count; ++i)
+		if (b->clipboard[i] && !strcmp(b->clipboard[i], path))
+			return 1;
+	return 0;
+}
+
+static int picture(const char *name)
+{
+	const char *dot = strrchr(name, '.');
+
+	return dot && (!strcasecmp(dot, ".jpg") || !strcasecmp(dot, ".jpeg") || !strcasecmp(dot, ".png") ||
+		       !strcasecmp(dot, ".bmp") || !strcasecmp(dot, ".webp") || !strcasecmp(dot, ".gif"));
+}
+
+static void list_draw(struct paint *p, struct files_ui *view)
+{
+	const struct file_browser *b = &view->browser;
+	struct files_rect list = list_rect(), track, thumb;
+	size_t total = b->total_count;
+	int focus = focused(view), height;
+	char size[32], when[48];
+	struct tm local;
+	const char *empty = b->search[0] ? "没有找到匹配的项目。" : view->wallpaper ? "这个文件夹里没有图片。" : "这个文件夹是空的。";
+
+	fill(p, list, 10, BLANK);
+	text(p, list.x + 52, list.y + 7, 300, 14, b->sort_field == FILE_SORT_NAME ? ACCENT : MUTE, "名称");
+	if (b->sort_field == FILE_SORT_NAME)
+		glyph(p, b->sort_desc ? GLYPH_DOWN : GLYPH_UP, list.x + 88, list.y + 4, 20, ACCENT, BLANK);
+	text_right(p, list.x + 566, list.y + 7, 14, b->sort_field == FILE_SORT_SIZE ? ACCENT : MUTE, "大小");
+	if (b->sort_field == FILE_SORT_SIZE)
+		glyph(p, b->sort_desc ? GLYPH_DOWN : GLYPH_UP, list.x + 420, list.y + 4, 20, ACCENT, BLANK);
+	text(p, list.x + 590, list.y + 7, 200, 14, b->sort_field == FILE_SORT_MTIME ? ACCENT : MUTE, "修改时间");
+	if (b->sort_field == FILE_SORT_MTIME)
+		glyph(p, b->sort_desc ? GLYPH_DOWN : GLYPH_UP, list.x + 670, list.y + 4, 20, ACCENT, BLANK);
+	fill(p, rect(list.x + 4, list.y + FW_HEADER_H - 1, list.width - 8, 1), 0, RULE);
+	for (int row = 0; row < FW_ROWS; ++row) {
+		size_t index = view->scroll + (size_t)row;
+		const struct file_entry *entry = file_browser_entry(b, index);
+		struct files_rect r = row_rect(row);
+		int selected, is_focus, folder, faint;
+		uint32_t ink, paper;
+
+		if (!entry)
+			break;
+		folder = S_ISDIR(entry->info.st_mode);
+		selected = file_browser_is_selected(b, index);
+		is_focus = (int)index == focus;
+		paper = selected ? FOCUS : BLANK;
+		if (is_focus) {
+			fill(p, r, 7, ACCENT);
+			fill(p, rect(r.x + 1, r.y + 1, r.width - 2, r.height - 2), 6, paper);
+		} else if (selected) {
+			fill(p, r, 7, paper);
+		}
+		if (selected)
+			fill(p, rect(r.x, r.y + 8, 3, r.height - 16), 1, ACCENT);
+		if (folder)
+			canvas_ui_folder_art(p->s, p->x + r.x + 10, p->y + r.y + 5, 26);
+		else
+			glyph(p, picture(entry->name) ? GLYPH_PICTURE : GLYPH_FILE, r.x + 12, r.y + 7, 24, MUTE, paper);
+		faint = entry->name[0] == '.' || is_cut(view, entry);
+		ink = faint ? DIM : INK;
+		text(p, r.x + 46, r.y + (r.height - 17) / 2, 400, 17, ink, entry->name);
+		if (!folder) {
+			size_text(size, sizeof(size), (uintmax_t)entry->info.st_size);
+			text_right(p, list.x + 566, r.y + (r.height - 15) / 2, 15, faint ? DIM : MUTE, size);
+		}
+		if (localtime_r(&entry->info.st_mtime, &local))
+			strftime(when, sizeof(when), "%Y-%m-%d %H:%M", &local);
+		else
+			snprintf(when, sizeof(when), "时间未知");
+		text(p, list.x + 590, r.y + (r.height - 15) / 2, 230, 15, faint ? DIM : MUTE, when);
+	}
+	if (total > FW_ROWS) {
+		track = rect(list.x + list.width - 10, list.y + FW_HEADER_H + 4, 6, FW_ROWS * FW_ROW_H - 8);
+		height = track.height * FW_ROWS / (int)total;
+		if (height < 24)
+			height = 24;
+		thumb = rect(track.x, track.y + (track.height - height) * (int)view->scroll / ((int)total - FW_ROWS),
+			     track.width, height);
+		fill(p, track, 3, RULE);
+		fill(p, thumb, 3, THUMB);
+	}
+	if (!total) {
+		int width = measure(p, 18, empty);
+
+		text(p, list.x + (list.width - width) / 2, list.y + 190, width + 4, 18, b->error ? WARN : MUTE, empty);
+		if (b->error) {
+			const char *reason = files_ui_errno_text(file_browser_last_errno(b));
+
+			width = measure(p, 15, reason);
+			text(p, list.x + (list.width - width) / 2, list.y + 222, width + 4, 15, WARN, reason);
+		}
+	}
+}
+
+static void name_draw(struct paint *p, struct files_ui *view, const char *preedit)
+{
+	struct files_rect r = name_rect(view);
+	struct files_text_style style = { INK, BLANK, view->name_error ? WARN : RING, SELECTED, DIM, ACCENT, 17 };
+
+	if (!view->name_old[0]) {
+		/* A new folder is named in a row of its own above the list. */
+		fill(p, rect(FW_LIST_X + 6, FW_BODY_Y + FW_HEADER_H + 2, FW_LIST_W - 18, FW_ROW_H - 4), 7, FOCUS);
+		canvas_ui_folder_art(p->s, p->x + FW_LIST_X + 16, p->y + FW_BODY_Y + FW_HEADER_H + 7, 26);
+	}
+	files_text_draw(p->s, &view->name_box, p->x + r.x, p->y + r.y, r.width, r.height, &style, 1, NULL, preedit);
+}
+
+static void status_draw(struct paint *p, struct files_ui *view)
+{
+	const struct file_browser *b = &view->browser;
+	size_t selected = file_browser_selected_count(b), clip = file_browser_clipboard_count(b);
+	char left[96], right[96];
+
+	if (b->search[0])
+		snprintf(left, sizeof(left), "匹配 %zu 项", b->total_count);
+	else
+		snprintf(left, sizeof(left), "%zu 个项目", b->total_count);
+	if (selected)
+		snprintf(left + strlen(left), sizeof(left) - strlen(left), "   已选 %zu 项", selected);
+	text(p, FW_PLACE_X + 4, FW_STATUS_Y, 270, 15, MUTE, left);
+	if (view->message[0])
+		text(p, 300, FW_STATUS_Y, 540, 15, view->message_error ? WARN : INK, view->message);
+	else if (view->wallpaper)
+		text(p, 300, FW_STATUS_Y, 540, 15, MUTE, "选中图片后按 Enter，或点「设为壁纸」。");
+	right[0] = '\0';
+	if (clip)
+		snprintf(right, sizeof(right), "剪贴板：%s %zu 项",
+			 file_browser_clipboard_op(b) == FILE_CLIPBOARD_CUT ? "剪切" : "复制", clip);
+	else if (b->total_count > FW_ROWS)
+		snprintf(right, sizeof(right), "%zu / %zu", view->scroll + 1, b->total_count);
+	if (right[0])
+		text_right(p, FW_WIDTH - 16, FW_STATUS_Y, 15, MUTE, right);
+}
+
+static void menu_draw(struct paint *p, struct files_ui *view)
+{
+	struct files_rect menu = menu_rect(view);
+
+	fill(p, rect(menu.x + 4, menu.y + 5, menu.width, menu.height), 10, SHADOW);
+	fill(p, menu, 10, MENU);
+	for (size_t i = 0; i < view->item_count; ++i) {
+		const struct files_item *item = &view->items[i];
+		struct files_rect row = menu_row_rect(view, (int)i);
+		uint32_t ink = item->enabled ? INK : DIM, paper = MENU;
+
+		if (item->separator)
+			fill(p, rect(row.x + 8, row.y - FW_MENU_GAP / 2 - 1, row.width - 16, 1), 0, RULE);
+		if ((int)i == view->menu_item && item->enabled) {
+			fill(p, row, 6, FOCUS);
+			ink = ACCENT;
+			paper = FOCUS;
+		}
+		if (item->checked)
+			glyph(p, GLYPH_CHECK, row.x + 12, row.y + (row.height - 20) / 2, 20, ACCENT, paper);
+		text(p, row.x + 40, row.y + (row.height - 16) / 2, row.width - (item->hint[0] ? 132 : 52), 16, ink, item->label);
+		if (item->hint[0])
+			text_right(p, row.x + row.width - 10, row.y + (row.height - 14) / 2, 14, MUTE, item->hint);
+	}
+}
+
+static void dialog_draw(struct paint *p, struct files_ui *view)
+{
+	struct files_rect r = rect((FW_WIDTH - FW_DIALOG_W) / 2, (FW_HEIGHT - FW_DIALOG_H) / 2, FW_DIALOG_W, FW_DIALOG_H);
+	const char *title = "";
+	char body[NAME_MAX + 96];
+	const char *name = view->dialog_name;
+
+	switch (view->dialog) {
+	case FILES_DIALOG_PASTE:
+		title = "替换同名项目";
+		if (view->dialog_count == 1)
+			snprintf(body, sizeof(body), "「%s」在这里已经存在。", name);
+		else
+			snprintf(body, sizeof(body), "要粘贴的项目里有 %zu 个在这里已经存在，例如「%s」。", view->dialog_count, name);
+		break;
+	case FILES_DIALOG_RENAME:
+		title = "名称已被使用";
+		snprintf(body, sizeof(body), "这里已经有「%s」。要覆盖它，还是换一个名字？", name);
+		break;
+	case FILES_DIALOG_RESTORE:
+		title = "原来的位置已被占用";
+		snprintf(body, sizeof(body), "「%s」原来的位置上现在有一个同名的项目。", name);
+		break;
+	case FILES_DIALOG_DELETE:
+		title = "彻底删除";
+		if (view->dialog_count == 1)
+			snprintf(body, sizeof(body), "将彻底删除「%s」，之后无法恢复。", name);
+		else
+			snprintf(body, sizeof(body), "将彻底删除 %zu 个项目，之后无法恢复。", view->dialog_count);
+		break;
+	case FILES_DIALOG_EMPTY:
+		title = "清空回收站";
+		snprintf(body, sizeof(body), "回收站里的 %zu 个项目将被彻底删除，之后无法恢复。", view->dialog_count);
+		break;
+	default:
+		body[0] = '\0';
+		break;
+	}
+	fill(p, rect(r.x + 5, r.y + 6, r.width, r.height), 14, SHADOW);
+	fill(p, r, 14, ACCENT);
+	fill(p, rect(r.x + 2, r.y + 2, r.width - 4, r.height - 4), 12, BLANK);
+	text(p, r.x + 24, r.y + 20, r.width - 48, 20, INK, title);
+	lines(p, r.x + 24, r.y + 62, r.width - 48, 17, 2, MUTE, body);
+	for (int item = 0; item < dialog_count(view); ++item) {
+		struct files_rect b = dialog_button_rect(view, item);
+		int current = item == view->dialog_item;
+		int danger = item == 0 && view->dialog != FILES_DIALOG_PASTE && view->dialog != FILES_DIALOG_RESTORE;
+
+		fill(p, b, 8, current ? (danger ? WARN : ACCENT) : HOVER);
+		text(p, b.x, b.y + (b.height - 16) / 2, b.width, 16, current ? BLANK : INK, dialog_label(view, item));
+	}
+}
+
+void files_ui_draw(struct files_ui *view, struct surface *s, int left, int top, const char *preedit)
+{
+	struct paint paint = { s, left, top };
+
+	toolbar_draw(&paint, view, preedit);
+	path_draw(&paint, view);
+	sidebar_draw(&paint, view);
+	list_draw(&paint, view);
+	if (view->focus == FILES_FOCUS_NAME)
+		name_draw(&paint, view, preedit);
+	status_draw(&paint, view);
+	if (view->menu != FILES_MENU_NONE)
+		menu_draw(&paint, view);
+	if (view->dialog != FILES_DIALOG_NONE)
+		dialog_draw(&paint, view);
+}
+
+void files_ui_title(const struct files_ui *view, char *out, size_t cap)
+{
+	const struct file_browser *b = &view->browser;
+	char root[NAME_MAX + 1];
+
+	if (view->wallpaper) {
+		snprintf(out, cap, "选择壁纸图片");
+		return;
+	}
+	if (b->depth > 1) {
+		snprintf(out, cap, "文件管理器 · %s", b->folder[b->depth - 1]);
+		return;
+	}
+	root_label(view, root, sizeof(root));
+	snprintf(out, cap, "文件管理器 · %s", root);
+}
+
+int files_ui_text_at(const struct files_ui *view, int left, int top, int x, int y)
+{
+	if (view->focus == FILES_FOCUS_DIALOG || view->focus == FILES_FOCUS_MENU)
+		return 0;
+	if (view->focus == FILES_FOCUS_NAME)
+		return inside(name_rect(view), x - left, y - top);
+	return inside(search_rect(), x - left, y - top);
+}
+
+int files_ui_focus_field(struct files_ui *view, int left, int top, struct canvas_text_field *field)
+{
+	struct files_rect r;
+	struct files_text *box;
+
+	if (view->focus == FILES_FOCUS_NAME) {
+		r = name_rect(view);
+		box = &view->name_box;
+	} else if (view->focus == FILES_FOCUS_SEARCH) {
+		r = search_rect();
+		r.x += 32;
+		r.width -= 36;
+		box = &view->search_box;
+	} else {
+		return 0;
+	}
+	*field = (struct canvas_text_field){ left + r.x, top + r.y, r.width, r.height, box->buf, box->cap,
+					     &box->length, &box->cursor, &box->anchor };
+	return 1;
+}
+
+/* -------------------------------------------------------------------------
+ * Pointer
+ * ------------------------------------------------------------------------- */
+
+static int row_at(const struct files_ui *view, int x, int y)
+{
+	struct files_rect list = list_rect();
+	int row, index;
+
+	if (!inside(list, x, y) || y < list.y + FW_HEADER_H)
+		return -1;
+	row = (y - list.y - FW_HEADER_H) / FW_ROW_H;
+	if (row >= FW_ROWS)
+		return -1;
+	index = (int)view->scroll + row;
+	return index < (int)view->browser.total_count ? index : -1;
+}
+
+static enum files_ui_result tool_run(struct files_ui *view, const struct files_ui_host host, int tool)
+{
+	struct file_browser *b = &view->browser;
+	const struct file_entry *entry;
+	int index = focused(view);
+
+	if (!tool_enabled(view, tool))
+		return FILES_UI_HANDLED;
+	switch (tool) {
+	case TOOL_BACK: moved(view, file_browser_back(b), "后退失败"); break;
+	case TOOL_FORWARD: moved(view, file_browser_forward(b), "前进失败"); break;
+	case TOOL_UP: up(view); break;
+	case TOOL_NEW: new_folder(view); break;
+	case TOOL_COPY: copy_out(view, 0); break;
+	case TOOL_CUT: copy_out(view, 1); break;
+	case TOOL_PASTE: paste(view); break;
+	case TOOL_DELETE:
+		if (b->in_trash)
+			ask_delete(view);
+		else
+			trash(view);
+		break;
+	case TOOL_USE:
+		entry = index >= 0 ? file_browser_entry(b, (size_t)index) : NULL;
+		return entry && !S_ISDIR(entry->info.st_mode) ? choose(view, host, entry) : FILES_UI_HANDLED;
+	case TOOL_SORT:
+		menu_open(view, FILES_MENU_SORT, -1, tools[TOOL_SORT].x, FW_TOOLBAR_Y + FW_TOOLBAR_H + 4);
+		break;
+	case TOOL_REFRESH: refresh(view); break;
+	case TOOL_HIDDEN: hidden(view); break;
+	default: break;
+	}
+	return FILES_UI_HANDLED;
+}
+
+enum files_ui_result files_ui_click(struct files_ui *view, const struct files_ui_host host, int x, int y,
+				    int ctrl, int shift)
+{
+	struct file_browser *b = &view->browser;
+	int at_x = x - host.left, at_y = y - host.top, row, tool;
+	int64_t now = now_ms();
+
+	/* A pointer press that the list's row path does not finish (a menu, a
+	 * dialog, a tool, a place, a crumb, the header, the boxes) breaks a
+	 * pending double click: click, right click, click again must not open. */
+	if (view->focus == FILES_FOCUS_DIALOG) {
+		view->last_row = -1;
+		return dialog_click(view, host, at_x, at_y);
+	}
+	if (view->menu != FILES_MENU_NONE) {
+		view->last_row = -1;
+		/* A click outside closes the menu and is spent on that. */
+		for (int i = 0; i < (int)view->item_count; ++i)
+			if (inside(menu_row_rect(view, i), at_x, at_y))
+				return menu_run(view, host, i);
+		menu_close(view);
+		return FILES_UI_HANDLED;
+	}
+	if (view->focus == FILES_FOCUS_NAME) {
+		view->last_row = -1;
+		if (!inside(name_rect(view), at_x, at_y))
+			name_confirm(view, 1);
+		return FILES_UI_HANDLED;
+	}
+	if (inside(search_rect(), at_x, at_y)) {
+		view->last_row = -1;
+		view->focus = FILES_FOCUS_SEARCH;
+		view->search_box.cursor = view->search_box.anchor = view->search_box.length;
+		return FILES_UI_HANDLED;
+	}
+	for (tool = 0; tool < TOOL_COUNT; ++tool)
+		if (tool != TOOL_SEARCH && tool_shown(view, tool) && inside(tool_rect(tool), at_x, at_y)) {
+			view->last_row = -1;
+			return tool_run(view, host, tool);
+		}
+	for (int place = 0; place < FILE_PLACE_COUNT; ++place)
+		if (inside(place_rect(place), at_x, at_y)) {
+			view->last_row = -1;
+			goto_place(view, (enum file_place)place);
+			return FILES_UI_HANDLED;
+		}
+	for (size_t i = 0; i < view->crumb_count; ++i)
+		if (inside(view->crumbs[i], at_x, at_y)) {
+			view->last_row = -1;
+			crumb(view, view->crumb_level[i]);
+			return FILES_UI_HANDLED;
+		}
+	if (at_y >= FW_BODY_Y && at_y < FW_BODY_Y + FW_HEADER_H && at_x >= FW_LIST_X && at_x < FW_LIST_X + FW_LIST_W) {
+		view->last_row = -1;
+		sort(view, at_x < FW_LIST_X + 520 ? FILE_SORT_NAME : at_x < FW_LIST_X + 578 ? FILE_SORT_SIZE : FILE_SORT_MTIME);
+		return FILES_UI_HANDLED;
+	}
+	if (inside(list_rect(), at_x, at_y)) {
+		row = row_at(view, at_x, at_y);
+		if (row < 0) {
+			file_browser_select_clear(b);
+			view->last_row = -1;
+		} else if (row == view->last_row && now - view->last_click < FW_CLICK_MS && !ctrl && !shift) {
+			/* The second click of a double click opens the entry. */
+			view->last_row = -1;
+			return enter(view, host, row);
+		} else {
+			select_row(view, row, ctrl, shift);
+			/* A click with a modifier is not the first click of a double click. */
+			view->last_row = ctrl || shift ? -1 : row;
+			view->last_click = now;
+		}
+	} else {
+		view->last_row = -1;
+	}
+	/* Any other click, on the window or on the canvas behind it, leaves the
+	 * search box; its text keeps filtering. */
+	view->focus = FILES_FOCUS_LIST;
+	return FILES_UI_HANDLED;
+}
+
+enum files_ui_result files_ui_context(struct files_ui *view, const struct files_ui_host host, int x, int y)
+{
+	struct file_browser *b = &view->browser;
+	int at_x = x - host.left, at_y = y - host.top, row;
+
+	/* Another button between two left ones breaks a pending double click. */
+	view->last_row = -1;
+	/* Only the window itself has a context menu; the canvas around it keeps its own. */
+	if (at_x < 0 || at_y < 0 || at_x >= FW_WIDTH || at_y >= FW_HEIGHT)
+		return FILES_UI_IGNORED;
+	if (view->focus == FILES_FOCUS_DIALOG || view->focus == FILES_FOCUS_NAME)
+		return FILES_UI_HANDLED;
+	if (inside(place_rect(FILE_PLACE_TRASH), at_x, at_y)) {
+		menu_open(view, FILES_MENU_CONTEXT, -2, at_x, at_y);
+		return FILES_UI_HANDLED;
+	}
+	row = row_at(view, at_x, at_y);
+	if (row >= 0 && !file_browser_is_selected(b, (size_t)row))
+		(void)file_browser_select_single(b, (size_t)row);
+	if (row < 0 && inside(list_rect(), at_x, at_y))
+		file_browser_select_clear(b);
+	if (row >= 0 || inside(list_rect(), at_x, at_y))
+		view->focus = FILES_FOCUS_LIST;
+	menu_open(view, FILES_MENU_CONTEXT, row, at_x, at_y);
+	return FILES_UI_HANDLED;
+}
+
+int files_ui_wheel(struct files_ui *view, const struct files_ui_host host, int x, int y, int wheel)
+{
+	size_t total = view->browser.total_count, limit = total > FW_ROWS ? total - FW_ROWS : 0, scroll = view->scroll;
+	int64_t moved_to = (int64_t)view->scroll - wheel * 3;
+
+	if (!wheel || !inside(list_rect(), x - host.left, y - host.top))
+		return 0;
+	/* The rows moved under the pointer: the next click is a first click. */
+	view->last_row = -1;
+	if (moved_to < 0)
+		moved_to = 0;
+	if (moved_to > (int64_t)limit)
+		moved_to = (int64_t)limit;
+	view->scroll = (size_t)moved_to;
+	return view->scroll != scroll;
+}
+
+int files_ui_drag(struct files_ui *view, const struct files_ui_host host, int from_x, int from_y, int x, int y)
+{
+	struct file_browser *b = &view->browser;
+	struct files_rect list = list_rect();
+	int at_x = x - host.left, at_y = y - host.top;
+	int from = row_at(view, from_x - host.left, from_y - host.top);
+	int row = row_at(view, at_x, at_y);
+
+	if (from < 0 || view->focus == FILES_FOCUS_NAME || view->focus == FILES_FOCUS_DIALOG || view->menu != FILES_MENU_NONE)
+		return 0;
+	/* Above or below the list, still across its width, the range ends at the
+	 * first or the last row shown. */
+	if (row < 0 && at_x >= list.x && at_x < list.x + list.width) {
+		if (at_y < list.y + FW_HEADER_H)
+			row = (int)view->scroll;
+		else if (at_y >= list.y + list.height)
+			row = (int)view->scroll + FW_ROWS - 1;
+	}
+	if (row < 0 || row >= (int)b->total_count || row == view->drag_row)
+		return 0;
+	view->drag_row = row;
+	view->focus = FILES_FOCUS_LIST;
+	(void)file_browser_select_range(b, (size_t)from, (size_t)row);
+	return 1;
+}
+
+void files_ui_drag_clear(struct files_ui *view)
+{
+	view->drag_row = -1;
+}
+
+/* -------------------------------------------------------------------------
+ * Keys
+ * ------------------------------------------------------------------------- */
+
+static enum files_ui_result cursor(struct files_ui *view, const struct files_ui_host host, int code, int modifiers)
+{
+	struct file_browser *b = &view->browser;
+	/* The cursor keys without modifiers, and the letter each ends with when
+	 * the terminal adds a modifier: ESC [ 1;2D is Shift+Left. */
+	static const char *const bare[] = { "\x1b[A", "\x1b[B", "\x1b[D", "\x1b[C", "\x1b[H", "\x1b[F", "\x1b[3~" };
+	static const char final[] = { 'A', 'B', 'D', 'C', 'H', 'F', 0 };
+	int shift = modifiers & FILES_MOD_SHIFT, step = modifiers & FILES_MOD_CTRL ? FW_ROWS : 1;
+	int index = focused(view), total = (int)b->total_count;
+	struct files_text *box = view->focus == FILES_FOCUS_NAME ? &view->name_box : &view->search_box;
+	char sequence[8];
+	size_t length;
+
+	/* A text box has the cursor keys: with Shift they select. */
+	if (view->focus == FILES_FOCUS_NAME || view->focus == FILES_FOCUS_SEARCH) {
+		length = modifiers && final[code] ?
+			(size_t)snprintf(sequence, sizeof(sequence), "\x1b[1;%d%c", 1 + modifiers, final[code]) :
+			strlen(bare[code]);
+		if (!modifiers)
+			memcpy(sequence, bare[code], length + 1);
+		if (files_text_sequence(box, (const unsigned char *)sequence, length)) {
+			if (box == &view->name_box) {
+				view->name_error = 0;
+				if (view->message_error)
+					view->message[0] = '\0';
+			}
+			return FILES_UI_HANDLED;
+		}
+		/* Up and Down leave the search box for the list. */
+		if (box == &view->name_box || (code != FILES_KEY_UP && code != FILES_KEY_DOWN))
+			return FILES_UI_HANDLED;
+		view->focus = FILES_FOCUS_LIST;
+	}
+	if (view->focus == FILES_FOCUS_DIALOG) {
+		int count = dialog_count(view);
+
+		if (!shift && (code == FILES_KEY_LEFT || code == FILES_KEY_RIGHT) && count)
+			view->dialog_item = (view->dialog_item + count + (code == FILES_KEY_LEFT ? -1 : 1)) % count;
+		return FILES_UI_HANDLED;
+	}
+	if (view->focus == FILES_FOCUS_MENU) {
+		if (code == FILES_KEY_UP || code == FILES_KEY_DOWN)
+			menu_move(view, code == FILES_KEY_DOWN ? 1 : -1);
+		return FILES_UI_HANDLED;
+	}
+	if (code == FILES_KEY_LEFT) {
+		up(view);
+		return FILES_UI_HANDLED;
+	}
+	if (code == FILES_KEY_RIGHT)
+		return total ? enter(view, host, index) : FILES_UI_HANDLED;
+	if (!total)
+		return FILES_UI_HANDLED;
+	switch (code) {
+	case FILES_KEY_UP: move(view, -step, shift); break;
+	case FILES_KEY_DOWN: move(view, step, shift); break;
+	case FILES_KEY_HOME: pick(view, 0, shift); break;
+	case FILES_KEY_END: pick(view, total - 1, shift); break;
+	case FILES_KEY_DELETE:
+		if (shift || b->in_trash)
+			ask_delete(view);
+		else
+			trash(view);
+		break;
+	default: break;
+	}
+	return FILES_UI_HANDLED;
+}
+
+enum files_ui_result files_ui_arrow(struct files_ui *view, const struct files_ui_host host, enum files_ui_arrow arrow,
+				    int shift, int ctrl)
+{
+	static const int codes[4] = { FILES_KEY_UP, FILES_KEY_DOWN, FILES_KEY_LEFT, FILES_KEY_RIGHT };
+
+	if ((unsigned)arrow < 4)
+		return cursor(view, host, codes[arrow], (shift ? FILES_MOD_SHIFT : 0) | (ctrl ? FILES_MOD_CTRL : 0));
+	return FILES_UI_HANDLED;
+}
+
+enum files_ui_result files_ui_sequence(struct files_ui *view, const struct files_ui_host host, const unsigned char *seq,
+				       size_t len)
+{
+	int code, modifiers;
+	/* F2 as the console (ESC [ [ B), xterm (ESC O Q) and a terminal with
+	 * functional keys (ESC [ 11~) send it; Ctrl+Enter as ESC [ 13;5u. */
+	int f2 = (len == 3 && !memcmp(seq, "\x1bOQ", 3)) || (len == 4 && !memcmp(seq, "\x1b[[B", 4)) ||
+		 (len == 5 && !memcmp(seq, "\x1b[11~", 5));
+	int confirm = len >= 7 && !memcmp(seq, "\x1b[13;", 5) && seq[len - 1] == 'u';
+
+	if (f2 || confirm) {
+		if (view->focus == FILES_FOCUS_NAME) {
+			if (confirm)
+				name_confirm(view, 0);
+		} else if (view->focus == FILES_FOCUS_SEARCH) {
+			if (confirm)
+				view->focus = FILES_FOCUS_LIST;
+		} else if (view->focus == FILES_FOCUS_LIST && view->menu == FILES_MENU_NONE) {
+			if (f2 && !view->wallpaper)
+				rename_start(view);
+			else if (confirm)
+				return enter(view, host, focused(view));
+		}
+		return FILES_UI_HANDLED;
+	}
+	if (!files_cursor_key(seq, len, &code, &modifiers))
+		return FILES_UI_IGNORED;
+	return cursor(view, host, code, modifiers);
+}
+
+enum files_ui_result files_ui_key(struct files_ui *view, const struct files_ui_host host, unsigned char key)
+{
+	struct file_browser *b = &view->browser;
+	int total = (int)b->total_count, index = focused(view);
+
+	switch (view->focus) {
+	case FILES_FOCUS_NAME:
+		name_input(view, &key, 1);
+		return FILES_UI_HANDLED;
+	case FILES_FOCUS_DIALOG:
+		if (key == 27)
+			(void)dialog_run(view, host, dialog_count(view) - 1);
+		else if (key == '\r' || key == '\n')
+			(void)dialog_run(view, host, view->dialog_item);
+		else if (key == '\t')
+			(void)cursor(view, host, FILES_KEY_RIGHT, 0);
+		return FILES_UI_HANDLED;
+	case FILES_FOCUS_MENU:
+		if (key == 27)
+			menu_close(view);
+		else if (key == '\r' || key == '\n')
+			return menu_run(view, host, view->menu_item);
+		return FILES_UI_HANDLED;
+	case FILES_FOCUS_SEARCH:
+		if (key == 27) {
+			if (view->search_box.length) {
+				files_text_set(&view->search_box, "");
+				(void)file_browser_set_search(b, "");
+				files_ui_settle(view);
+			} else {
+				view->focus = FILES_FOCUS_LIST;
+			}
+		} else if (key == '\r' || key == '\n') {
+			view->focus = FILES_FOCUS_LIST;
+		} else {
+			(void)files_text_byte(&view->search_box, key);
+			if (file_browser_set_search(b, view->search) != 0)
+				files_ui_engine_error(view, "搜索失败", NULL);
+			files_ui_settle(view);
+		}
+		return FILES_UI_HANDLED;
+	default:
+		break;
+	}
+	switch (key) {
+	case 27: return FILES_UI_IGNORED;
+	case '\r': case '\n': return total ? enter(view, host, index) : FILES_UI_HANDLED;
+	case 8: case 127: up(view); return FILES_UI_HANDLED;
+	case ' ':
+		if (index >= 0)
+			(void)file_browser_select_toggle(b, (size_t)index);
+		return FILES_UI_HANDLED;
+	case 1: file_browser_select_all(b); return FILES_UI_HANDLED;
+	case 3: copy_out(view, 0); return FILES_UI_HANDLED;
+	case 24: copy_out(view, 1); return FILES_UI_HANDLED;
+	case 22: paste(view); return FILES_UI_HANDLED;
+	case 6:
+		/* Ctrl+F: the keys go to the search box; typing replaces its text. */
+		view->focus = FILES_FOCUS_SEARCH;
+		files_text_select_all(&view->search_box);
+		return FILES_UI_HANDLED;
+	case 14:
+		if (!view->wallpaper)
+			new_folder(view);
+		return FILES_UI_HANDLED;
+	case 18: case 'r': refresh(view); return FILES_UI_HANDLED;
+	case 'j': move(view, 1, 0); return FILES_UI_HANDLED;
+	case 'k': move(view, -1, 0); return FILES_UI_HANDLED;
+	case 'u': up(view); return FILES_UI_HANDLED;
+	case 'p': move(view, -FW_ROWS, 0); return FILES_UI_HANDLED;
+	case ']': move(view, FW_ROWS, 0); return FILES_UI_HANDLED;
+	default: break;
+	}
+	if (key >= '1' && key <= '9') {
+		select_row(view, (int)view->scroll + key - '1', 0, 0);
+		return FILES_UI_HANDLED;
+	}
+	return FILES_UI_IGNORED;
+}
+
+/* -------------------------------------------------------------------------
+ * Life
+ * ------------------------------------------------------------------------- */
+
+struct files_ui *files_ui_open(const char *root, int wallpaper)
+{
+	struct files_ui *view = calloc(1, sizeof(*view));
+	struct file_place_info pictures;
+
+	if (!view)
+		return NULL;
+	if (file_browser_open(&view->browser, root) != 0) {
+		files_ui_close(view);
+		return NULL;
+	}
+	snprintf(view->root, sizeof(view->root), "%s", view->browser.root_path);
+	view->rooted = root != NULL;
+	files_text_init(&view->search_box, view->search, sizeof(view->search));
+	files_text_init(&view->name_box, view->name, sizeof(view->name));
+	view->menu_target = -1;
+	view->menu_item = -1;
+	view->drag_row = -1;
+	view->last_row = -1;
+	view->last_click = -(FW_CLICK_MS + 1);
+	if (wallpaper) {
+		view->wallpaper = 1;
+		(void)file_browser_set_suffixes(&view->browser, ".jpg,.jpeg,.png,.bmp,.webp");
+		/* The pictures of the user come first; without that folder, where the window starts. */
+		if (file_browser_place_info(&view->browser, FILE_PLACE_PICTURES, &pictures) == 0 && pictures.available)
+			(void)file_browser_goto_place(&view->browser, FILE_PLACE_PICTURES);
+		(void)file_browser_refresh(&view->browser);
+	}
+	return view;
+}
+
+void files_ui_close(struct files_ui *view)
+{
+	if (!view)
+		return;
+	file_browser_close(&view->browser);
+	free(view);
+}

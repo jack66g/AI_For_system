@@ -103,6 +103,7 @@ struct stage {
 
 static void model_cancel(struct stage *v);
 static void update_pointer(struct stage *v);
+static const struct aik_input_field *canvas_field(struct stage *v);
 static int preview_pointer(struct stage *v, enum dsk_control *action);
 static enum dsk_control seat_update(struct stage *v, enum seat_event event, const struct seat_mouse_report *report);
 
@@ -476,6 +477,7 @@ static int redraw(struct stage *v, const char *announcement)
 
 	/* The dock's 中/英 pill reads the desktop's 中/英 switch. */
 	v->canvases.ime = ime->state == IME_READY ? (ime->chinese ? 1 : 0) : -1;
+	v->canvases.ime_retry = ime->state == IME_UNAVAILABLE && ime->relaunch;
 	if (v->canvases.mode == CANVAS_HIDDEN) {
 		v->workspace.voice_present = voice_available(v);
 		v->workspace.voice_status = voice_label(v);
@@ -484,9 +486,21 @@ static int redraw(struct stage *v, const char *announcement)
 		const struct desktop_readings readings = {
 			v->workspace.ram, v->workspace.disk, v->workspace.network_ready, v->workspace.audio_ready,
 		};
+		/* The pinyin the input method composes in a text box of the Files window
+		 * is drawn before its caret: the canvas reads it through the pointer it
+		 * is given here. Its candidates go under the box once it is drawn, as
+		 * they do under a box of Settings, and stay inside the Files window,
+		 * above its status line. A composition the composer keeps under the
+		 * canvas is not shown here, as nothing else of it is. */
+		const struct aik_input_field *field = canvas_field(v);
+		int x, y, width, height, inside = canvas_ui_files_bounds(&v->canvases, &x, &y, &width, &height);
 
+		canvas_ui_set_preedit(&v->canvases, field ? aik_ime_preedit(field->buf) : NULL);
 		canvas_ui_draw(&v->canvases, s, &readings, count, tab != NOTICE_CLOSED,
 			       v->workspace.settings != SETTINGS_CLOSED);
+		if (field)
+			aik_ime_candidates(s, field, inside ? x + 20 : 20, inside ? x + width - 20 : FRAME_WIDTH - 20,
+					   inside ? y + height - 50 : DESKTOP_DOCK_Y - 10);
 	}
 	if (tab != NOTICE_CLOSED)
 		notice_draw(&v->notice, &v->workspace, &v->canvases, s);
@@ -940,19 +954,45 @@ static void cancel_composition(struct stage *v)
 	}
 }
 
+/* The text box of the Files window that has the keys, as the input method sees
+ * it, or NULL. The canvas tells where the box is and what it holds
+ * (canvas_ui_focus_field()); the input method writes into it through the same
+ * struct, and the canvas hears of that through canvas_ui_text_changed(). It
+ * has the keys only while the notice drawer and Settings are closed: under
+ * Settings they are Settings'. */
+static const struct aik_input_field *canvas_field(struct stage *v)
+{
+	struct canvas_text_field box;
+
+	if (text_view(v) || v->notice.tab != NOTICE_CLOSED || !canvas_ui_focus_field(&v->canvases, &box))
+		return NULL;
+	v->field = (struct aik_input_field){
+		.x = box.x, .y = box.y, .width = box.width, .height = box.height,
+		.buf = box.buf, .cap = box.cap,
+		.length = box.length, .cursor = box.cursor, .anchor = box.anchor,
+		.changed = canvas_ui_text_changed, .context = &v->canvases,
+	};
+	return &v->field;
+}
+
 /* The text box that holds the keyboard focus, as the input method sees it, or
- * NULL when none does. The composer also holds it while Settings or the notice
- * drawer is shown over the AI workspace, and its composition with it. */
+ * NULL when none does: a box of the Files window when it has them, else what
+ * the workspace answers. The composer also holds it while a canvas, Settings or
+ * the notice drawer is shown over the AI workspace, and its composition with
+ * it. */
 static const struct aik_input_field *focus_field(struct stage *v)
 {
+	const struct aik_input_field *field = canvas_field(v);
+
+	if (field)
+		return field;
 	v->field = (struct aik_input_field){0};
 	return workspace_focus_field(&v->workspace, &v->field) ? &v->field : NULL;
 }
 
 /* The box the keys are typed into in the view on screen, or NULL. A canvas and
- * an X11 window take their own keys. A text box of canvas_ui.c joins the input
- * method by being answered here with its struct aik_input_field while it has
- * them (see workspace.h); the shell then draws its candidates with
+ * an X11 window take their own keys, except for a text box of the Files window
+ * while it has them: the shell draws its candidates with
  * workspace_ime_candidates() after canvas_ui_draw(), as it does for Settings.
  * Under Settings the keys are Settings', so the composer, which keeps its
  * focus underneath, does not get them. */
@@ -960,8 +1000,10 @@ static const struct aik_input_field *key_field(struct stage *v)
 {
 	const struct aik_input_field *field;
 
-	if (v->notice.tab != NOTICE_CLOSED || !text_view(v))
+	if (v->notice.tab != NOTICE_CLOSED)
 		return NULL;
+	if (!text_view(v))
+		return canvas_field(v);
 	field = focus_field(v);
 	if (field && v->workspace.settings != SETTINGS_CLOSED && field->buf == v->workspace.chat.draft)
 		return NULL;
@@ -1686,6 +1728,26 @@ static unsigned edge_function_key(const unsigned char *key, size_t len)
 	return 0;
 }
 
+/* While a text box of the canvas composes (canvas_field() says it has the keys
+ * and the composition on show is its own), the edit keys wait until the
+ * candidates are gone, as they always did in the composer, and Enter in every
+ * form the console reports it commits the highlighted candidate. Returns 1
+ * when the sequence was settled here, 0 when the canvas may have it. */
+static int canvas_box_composing_sequence(struct stage *v, const unsigned char *key, size_t len)
+{
+	const struct aik_input_field *field = canvas_field(v);
+	enum workspace_edit_key edit;
+
+	if (!field || !aik_ime_composing(field->buf))
+		return 0;
+	edit = aik_input_parse_sequence(key, len);
+	if (edit == WORK_KEY_NONE)
+		return 0;
+	if (edit == WORK_KEY_ENTER || edit == WORK_KEY_SHIFT_ENTER || edit == WORK_KEY_CTRL_ENTER)
+		workspace_ime()->pick = '\r'; /* the shell hands this key to the input method */
+	return 1;
+}
+
 static enum dsk_control desktop_sequence(struct stage *v)
 {
 	const unsigned char *key = v->sequence;
@@ -1725,6 +1787,15 @@ static enum dsk_control desktop_sequence(struct stage *v)
 			return action;
 	}
 	if (v->notice.tab != NOTICE_CLOSED || v->workspace.settings != SETTINGS_CLOSED)
+		return DSK_CONTROL_NONE;
+	/* A text box of the Files window that is composing keeps its edit keys
+	 * waiting until the candidates are gone, as the composer does; Enter, in
+	 * every form the console reports it, commits the highlighted candidate.
+	 * Otherwise the window takes the cursor keys with their modifiers, Home,
+	 * End, Delete, F2 and Ctrl+Enter itself. */
+	if (!text_view(v) && canvas_box_composing_sequence(v, key, len))
+		return DSK_CONTROL_NONE;
+	if (v->canvases.mode != CANVAS_HIDDEN && canvas_ui_sequence(&v->canvases, key, len))
 		return DSK_CONTROL_NONE;
 	if (len == 5 && !memcmp(key, "\x1b[24~", 5) && v->canvases.mode == CANVAS_X11)
 		return canvas_control_result(canvas_ui_key(&v->canvases, 'm'));
@@ -2283,7 +2354,7 @@ static int preview_pointer(struct stage *v, enum dsk_control *action)
 	struct seat_mouse_report report = {0};
 	struct fb_seat *p = &v->soft;
 	enum seat_event event = SEAT_POINTER;
-	unsigned button, x, y, width = (unsigned)v->surface.width, height = (unsigned)v->surface.height;
+	unsigned button, held, x, y, width = (unsigned)v->surface.width, height = (unsigned)v->surface.height;
 	int release, wheel, down, moved, threshold;
 
 	*action = DSK_CONTROL_NONE;
@@ -2297,6 +2368,10 @@ static int preview_pointer(struct stage *v, enum dsk_control *action)
 	    !(at = report_number(at, end, &x)) || *at++ != ';' ||
 	    !(at = report_number(at, end, &y)) || at != end || !width || !height)
 		return 1;
+	/* The button number names the button in its low two bits; bit 2 is Shift,
+	 * bit 3 Meta and bit 4 Ctrl held with it, bit 5 motion and bit 6 the
+	 * wheel. */
+	held = button & 3;
 	/* Pixels count from 1; a point past an edge stays on the edge, as a pointer does. */
 	x = x > 1 ? x - 1 : 0;
 	y = y > 1 ? y - 1 : 0;
@@ -2308,14 +2383,16 @@ static int preview_pointer(struct stage *v, enum dsk_control *action)
 
 	/* What fb_seat_mouse() concludes at the end of an event batch. */
 	wheel = (button & 64) != 0;
-	down = !release && !wheel && !(button & 32) && (button == 0 || button == 2);
+	down = !release && !wheel && !(button & 32) && (held == 0 || held == 2);
 	if (wheel) {
 		report.wheel = button & 1 ? -1 : 1;
 	} else if (down) {
-		report.down = button == 0 ? SEAT_LEFT : SEAT_RIGHT;
-		if (button == 0) {
+		report.down = held == 0 ? SEAT_LEFT : SEAT_RIGHT;
+		if (held == 0) {
 			p->pressed = 1;
 			p->dragged = p->drag_cancelled = 0;
+			p->click_ctrl = (button & 16) != 0;
+			p->click_shift = (button & 4) != 0;
 		}
 		p->down_x = p->x;
 		p->down_y = p->y;
@@ -2323,13 +2400,13 @@ static int preview_pointer(struct stage *v, enum dsk_control *action)
 	threshold = v->surface.width / 160 + 1;
 	if (p->pressed && (abs(p->x - p->down_x) >= threshold || abs(p->y - p->down_y) >= threshold))
 		p->dragged = 1;
-	if (release && !wheel && (button == 0 || button == 2)) {
-		report.up = button == 0 ? SEAT_LEFT : SEAT_RIGHT;
+	if (release && !wheel && (held == 0 || held == 2)) {
+		report.up = held == 0 ? SEAT_LEFT : SEAT_RIGHT;
 		p->hit_x = p->x;
 		p->hit_y = p->y;
 		p->from_x = p->down_x;
 		p->from_y = p->down_y;
-		if (button == 0) {
+		if (held == 0) {
 			p->pressed = 0;
 			event = p->drag_cancelled ? SEAT_POINTER : p->dragged ? SEAT_DRAG : SEAT_CLICK;
 		} else {
@@ -2464,7 +2541,18 @@ static enum dsk_control seat_update(struct stage *v, enum seat_event event, cons
 			}
 		}
 		if (v->canvases.mode != CANVAS_HIDDEN) {
-			enum canvas_control action = canvas_ui_click(&v->canvases, x, y);
+			const struct aik_input_field *field = canvas_field(v);
+			enum canvas_control action;
+
+			/* A click on a candidate under a text box of the Files window picks
+			 * it, as a click on the composer's strip does; the strip lies over
+			 * the window, so it is answered first. */
+			if (field && aik_ime_candidate_click(field, x, y))
+				return repaint(v, DSK_CONTROL_NONE);
+			/* With the modifiers the keyboard held, where they are known: the
+			 * preview reads them off the terminal's report; the seat does not
+			 * tell them yet, so there a click comes without any. */
+			action = canvas_ui_click_modifiers(&v->canvases, x, y, p->click_ctrl, p->click_shift);
 
 			/* The dock's 中/英 pill switches through the composer's own action. */
 			if (action == CANVAS_TOGGLE_IME)

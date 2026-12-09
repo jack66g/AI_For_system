@@ -13,11 +13,56 @@ void wallpaper_clear(struct wallpaper_canvas *cache)
 	*cache = (struct wallpaper_canvas){0};
 }
 
-static void wallpaper_read(struct wallpaper_canvas *cache, enum canvas_wallpaper choice)
+/* Three sample rows of the user's picture, kept so the canvas can tell "the
+ * same picture again" by content instead of by the pointer alone: the
+ * address of a freed picture is often handed out again for the next one. */
+#define WALLPAPER_PROBE_PIXELS 16
+
+static void wallpaper_probe_rows(int height, int rows[3])
+{
+	rows[0] = 0;
+	rows[1] = height / 2 < 0 ? 0 : height / 2 >= height ? height - 1 : height / 2;
+	rows[2] = height - 1 < 0 ? 0 : height - 1;
+}
+
+static void wallpaper_note_local(struct wallpaper_canvas *cache, const struct wallpaper_picture *local)
+{
+	int rows[3];
+	size_t span = (size_t)local->width < WALLPAPER_PROBE_PIXELS ?
+		      3 * (size_t)local->width : sizeof(cache->local_probe) / 3;
+
+	wallpaper_probe_rows(local->height, rows);
+	cache->local_width = local->width;
+	cache->local_height = local->height;
+	for (int i = 0; i < 3; ++i)
+		memcpy(cache->local_probe + (size_t)i * (sizeof(cache->local_probe) / 3),
+		       local->rgb + 3 * ((size_t)rows[i] * (size_t)local->width), span);
+}
+
+/* Reads what is shown for `choice`: the picture of the user's own while one
+ * is set, else the built-in wallpaper. A picture that cannot be read leaves
+ * no pixels, and the plain colour is shown instead. */
+static void wallpaper_read(struct wallpaper_canvas *cache, enum canvas_wallpaper choice,
+			   const struct wallpaper_picture *local)
 {
 	wallpaper_clear(cache);
 	cache->current = choice;
 	cache->attempted = 1;
+	if (local) {
+		cache->local = local->rgb;
+		if (local->rgb && local->width > 0 && local->height > 0) {
+			size_t size = 3 * (size_t)local->width * (size_t)local->height;
+
+			wallpaper_note_local(cache, local);
+			cache->rgb = malloc(size);
+			if (cache->rgb) {
+				memcpy(cache->rgb, local->rgb, size);
+				cache->width = local->width;
+				cache->height = local->height;
+			}
+		}
+		return;
+	}
 	if (choice == CANVAS_PLAIN)
 		return;
 
@@ -41,13 +86,45 @@ static void wallpaper_read(struct wallpaper_canvas *cache, enum canvas_wallpaper
 	png_image_free(&png);
 }
 
-int wallpaper_draw(struct wallpaper_canvas *cache, enum canvas_wallpaper choice, struct surface *surface)
+/* Whether the picture offered is the one already on show: its size and its
+ * three sample rows are compared against what was read, since a pointer
+ * alone cannot be trusted — a freed picture's address is often handed out
+ * again for the next one. A picture without pixels matches only the "no
+ * picture" state, whose sample rows are zeroed. */
+static int wallpaper_is_current(const struct wallpaper_canvas *cache,
+				const struct wallpaper_picture *local)
 {
-	if (!cache->attempted || cache->current != choice)
-		wallpaper_read(cache, choice);
-	if (!cache->rgb)
-		return -1;
+	int width = local && local->rgb && local->width > 0 ? local->width : 0;
+	int height = local && local->rgb && local->height > 0 ? local->height : 0;
+	int rows[3];
+	size_t span;
 
+	if (cache->local_width != width || cache->local_height != height)
+		return 0;
+	if (!width)
+		return 1;	/* both sides hold no picture */
+	span = (size_t)width < WALLPAPER_PROBE_PIXELS ?
+	       3 * (size_t)width : sizeof(cache->local_probe) / 3;
+	wallpaper_probe_rows(height, rows);
+	for (int i = 0; i < 3; ++i)
+		if (memcmp(cache->local_probe + (size_t)i * (sizeof(cache->local_probe) / 3),
+			   local->rgb + 3 * ((size_t)rows[i] * (size_t)width), span) != 0)
+			return 0;
+	return 1;
+}
+
+static int wallpaper_ready(struct wallpaper_canvas *cache, enum canvas_wallpaper choice,
+			   const struct wallpaper_picture *local)
+{
+	if (!cache->attempted || cache->current != choice || !wallpaper_is_current(cache, local))
+		wallpaper_read(cache, choice, local);
+	return cache->rgb ? 0 : -1;
+}
+
+/* The wallpaper over the whole surface, filling it: the picture is scaled to
+ * cover the surface and what lies beyond is cut off, half on each side. */
+static int wallpaper_cover(struct wallpaper_canvas *cache, struct surface *surface)
+{
 	int width = cache->width, height = cache->height;
 
 	if ((int64_t)width * surface->height > (int64_t)height * surface->width)
@@ -71,12 +148,26 @@ int wallpaper_draw(struct wallpaper_canvas *cache, enum canvas_wallpaper choice,
 	return 0;
 }
 
-int wallpaper_draw_fit_rect(struct wallpaper_canvas *cache, enum canvas_wallpaper choice,
-			    struct surface *surface, int rx, int ry, int rw, int rh)
+int wallpaper_draw_source(struct wallpaper_canvas *cache, enum canvas_wallpaper choice,
+			  const struct wallpaper_picture *local, struct surface *surface)
 {
-	if (!cache->attempted || cache->current != choice)
-		wallpaper_read(cache, choice);
-	if (!cache->rgb || rw <= 0 || rh <= 0)
+	if (wallpaper_ready(cache, choice, local))
+		return -1;
+	return wallpaper_cover(cache, surface);
+}
+
+int wallpaper_draw(struct wallpaper_canvas *cache, enum canvas_wallpaper choice, struct surface *surface)
+{
+	return wallpaper_draw_source(cache, choice, NULL, surface);
+}
+
+int wallpaper_draw_fit_source(struct wallpaper_canvas *cache, enum canvas_wallpaper choice,
+			      const struct wallpaper_picture *local, struct surface *surface,
+			      int rx, int ry, int rw, int rh)
+{
+	if (wallpaper_ready(cache, choice, local))
+		return -1;
+	if (rw <= 0 || rh <= 0)
 		return -1;
 	if (rx < 0) {
 		rw += rx;
@@ -119,4 +210,10 @@ int wallpaper_draw_fit_rect(struct wallpaper_canvas *cache, enum canvas_wallpape
 			memcpy(dst, src + (size_t)(column >> 16) * 3, 3);
 	}
 	return 0;
+}
+
+int wallpaper_draw_fit_rect(struct wallpaper_canvas *cache, enum canvas_wallpaper choice, struct surface *surface,
+			    int rx, int ry, int rw, int rh)
+{
+	return wallpaper_draw_fit_source(cache, choice, NULL, surface, rx, ry, rw, rh);
 }

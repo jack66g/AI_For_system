@@ -122,6 +122,33 @@ static int utf8_ci_contains(const char *haystack, const char *needle)
 	return 0;
 }
 
+/* Whether an entry passes the suffix filter: a directory always does, any
+ * other entry only when its name ends with one of the configured suffixes. */
+static int name_suffix_matches(const struct file_browser *b, const struct file_entry *entry)
+{
+	const char *suffix = b->name_suffixes;
+	size_t len;
+
+	if (!suffix[0] || S_ISDIR(entry->info.st_mode))
+		return 1;
+	len = strlen(entry->name);
+	while (*suffix) {
+		size_t n = strlen(suffix);
+		size_t i = 0;
+
+		if (len >= n) {
+			const char *tail = entry->name + len - n;
+
+			while (i < n && ascii_tolower((unsigned char)tail[i]) == (unsigned char)suffix[i])
+				++i;
+			if (i == n)
+				return 1;
+		}
+		suffix += n + 1;
+	}
+	return 0;
+}
+
 static int utf8_ci_strcmp(const char *a, const char *b)
 {
 	const unsigned char *pa = (const unsigned char *)a;
@@ -661,6 +688,26 @@ int file_browser_trash_dir(const struct file_browser *b, char files_dir[PATH_MAX
 	return resolve_trash_paths(b, NULL, files_dir, info_dir);
 }
 
+size_t file_browser_trash_count(const struct file_browser *b)
+{
+	char files[PATH_MAX];
+	DIR *dir;
+	struct dirent *entry;
+	size_t count = 0;
+
+	if (resolve_trash_paths(b, NULL, files, NULL) != 0)
+		return 0;
+	dir = opendir(files);
+	if (!dir)
+		return 0;
+	while ((entry = readdir(dir)) != NULL) {
+		if (strcmp(entry->d_name, ".") != 0 && strcmp(entry->d_name, "..") != 0)
+			++count;
+	}
+	closedir(dir);
+	return count;
+}
+
 int file_browser_place_info(const struct file_browser *b, enum file_place place,
 			    struct file_place_info *out)
 {
@@ -1004,7 +1051,8 @@ static int rebuild_view(struct file_browser *b, const char *focus_name,
 	if (b->all_count > 0 && ensure_entries_cap(&b->entries, &b->entries_cap, b->all_count) != 0)
 		return -1;
 	for (size_t i = 0; i < b->all_count; ++i) {
-		if (!utf8_ci_contains(b->all_entries[i].name, b->search))
+		if (!utf8_ci_contains(b->all_entries[i].name, b->search) ||
+		    !name_suffix_matches(b, &b->all_entries[i]))
 			continue;
 		b->entries[matched] = b->all_entries[i];
 		if (b->entries[matched].selected)
@@ -1243,6 +1291,7 @@ void file_browser_close(struct file_browser *b)
 	b->history_pos = 0;
 	free_string_list(&b->clipboard, &b->clipboard_count, &b->clipboard_cap);
 	b->clipboard_op = FILE_CLIPBOARD_NONE;
+	memset(b->name_suffixes, 0, sizeof(b->name_suffixes));
 	b->offset = b->count = b->selected = 0;
 	b->more = b->details = 0;
 	b->selected_count = 0;
@@ -1926,6 +1975,60 @@ const struct file_entry *file_browser_entry(const struct file_browser *b, size_t
 	return &b->entries[index];
 }
 
+int file_browser_set_suffixes(struct file_browser *b, const char *suffixes)
+{
+	char packed[FILE_SUFFIX_MAX];
+	size_t used = 0;
+	const char *at = suffixes;
+
+	if (!b)
+		return -1;
+	memset(packed, 0, sizeof(packed));
+	/* Suffixes are kept in lower case without spaces, each one starting with
+	 * a dot, as NUL-separated words after a double NUL. */
+	while (at && *at) {
+		const char *comma = strchr(at, ',');
+		size_t len = comma ? (size_t)(comma - at) : strlen(at);
+		char token[NAME_MAX + 2];
+		size_t token_len = 0;
+
+		while (len && at[0] == ' ') {
+			++at;
+			--len;
+		}
+		while (len && at[len - 1] == ' ')
+			--len;
+		if (!len || len > NAME_MAX) {
+			set_error(b, "名称后缀无效", suffixes, EINVAL);
+			return -1;
+		}
+		if (at[0] != '.')
+			token[token_len++] = '.';
+		for (size_t i = 0; i < len; ++i)
+			token[token_len++] = (char)ascii_tolower((unsigned char)at[i]);
+		token[token_len] = '\0';
+		if (used + token_len + 2 > sizeof(packed)) {
+			set_error(b, "名称后缀无效", suffixes, E2BIG);
+			return -1;
+		}
+		memcpy(packed + used, token, token_len + 1);
+		used += token_len + 1;
+		at = comma ? comma + 1 : "";
+	}
+	memcpy(b->name_suffixes, packed, sizeof(packed));
+	if (b->depth) {
+		char anchor_name[NAME_MAX + 1];
+		int tracked = 0;
+
+		sync_selection_to_all(b);
+		remember_anchor(b, anchor_name, &tracked);
+		(void)rebuild_view(b, NULL, 0, 0);
+		restore_anchor(b, anchor_name, tracked);
+	}
+	clear_error(b);
+	return 0;
+}
+
 /* -------------------------------------------------------------------------
  * Multi-selection
  * ------------------------------------------------------------------------- */
@@ -1940,6 +2043,17 @@ static void focus_index(struct file_browser *b, size_t index)
 		sync_rows_only(b);
 	b->selected = index - b->offset;
 	b->details = 0;
+}
+
+int file_browser_focus(struct file_browser *b, size_t index)
+{
+	if (!b || !b->depth || index >= b->total_count) {
+		set_error(b, "定位条目失败", b ? b->current_path : "", EINVAL);
+		return -1;
+	}
+	focus_index(b, index);
+	clear_error(b);
+	return 0;
 }
 
 int file_browser_select_single(struct file_browser *b, size_t index)
@@ -2261,6 +2375,40 @@ static int write_all(int fd, const void *buf, size_t len)
 	return 0;
 }
 
+/* -------------------------------------------------------------------------
+ * Test-only fault injection (see file_browser.h)
+ * ------------------------------------------------------------------------- */
+
+static int file_test_fault_nth[4];
+static int file_test_fault_seen[4];
+
+void file_browser_test_arm_fault(int kind, int nth)
+{
+	if (kind < FILE_TEST_FAULT_REMOVE_NTH || kind > FILE_TEST_FAULT_PLACE) {
+		errno = EINVAL;
+		return;
+	}
+	file_test_fault_seen[kind - 1] = 0;
+	file_test_fault_nth[kind - 1] = nth > 0 ? nth : 0;
+}
+
+/* Fires an armed fault of this kind once: the step it sits at fails with EIO
+ * without being performed, as if the syscall had said so. The counting fault
+ * waits for its n-th step, the others fire the first time they are reached. */
+static int file_test_take_fault(int kind)
+{
+	int slot = kind - 1;
+
+	if (!file_test_fault_nth[slot])
+		return 0;
+	if (file_test_fault_nth[slot] > ++file_test_fault_seen[slot])
+		return 0;
+	file_test_fault_nth[slot] = 0;
+	file_test_fault_seen[slot] = 0;
+	errno = EIO;
+	return 1;
+}
+
 static int remove_tree_depth(const char *path, int depth,
 			     char fail_path[PATH_MAX], int *fail_errno)
 {
@@ -2281,7 +2429,7 @@ static int remove_tree_depth(const char *path, int depth,
 		return -1;
 	}
 	if (!S_ISDIR(st.st_mode)) {
-		if (unlink(path) != 0) {
+		if (file_test_take_fault(FILE_TEST_FAULT_REMOVE_NTH) || unlink(path) != 0) {
 			if (fail_path)
 				copy_str(fail_path, PATH_MAX, path);
 			if (fail_errno)
@@ -2342,7 +2490,7 @@ static int remove_tree_depth(const char *path, int depth,
 			*fail_errno = errno;
 		return -1;
 	}
-	if (rmdir(path) != 0) {
+	if (file_test_take_fault(FILE_TEST_FAULT_REMOVE_NTH) || rmdir(path) != 0) {
 		if (fail_path)
 			copy_str(fail_path, PATH_MAX, path);
 		if (fail_errno)
@@ -2571,6 +2719,93 @@ static int make_temp_dir(const char *dst_dir, char out_path[PATH_MAX],
 	return -1;
 }
 
+#if defined(__linux__)
+#include <sys/syscall.h>
+#endif
+
+#if defined(__linux__) && defined(SYS_renameat2)
+#ifndef RENAME_EXCHANGE
+#define RENAME_EXCHANGE (1 << 1)
+#endif
+/* glibc only declares the raw syscall with _GNU_SOURCE, which this file does
+ * not ask for; the declaration matches the one in <unistd.h>. */
+extern long syscall(long, ...);
+#endif
+
+/* Swaps the two entries in one atomic step (Linux 3.15 and later, and the
+ * filesystem underneath). -1 with errno set on any refusal, which the caller
+ * answers with the rename-based fallback. */
+static int rename_exchange(const char *a, const char *b)
+{
+#if defined(__linux__) && defined(SYS_renameat2)
+	return (int)syscall(SYS_renameat2, AT_FDCWD, a, AT_FDCWD, b, (unsigned int)RENAME_EXCHANGE);
+#else
+	(void)a;
+	(void)b;
+	errno = ENOSYS;
+	return -1;
+#endif
+}
+
+/* Puts the entry that already waits at "staged" (fully written, inside the
+ * directory of "final_dst") in place of the entry at "final_dst", with the
+ * old content never taken down before the new content sits at its name: an
+ * atomic exchange when the kernel has one, otherwise the old entry is
+ * renamed aside and the staged one moved onto its name. On 0 the old entry
+ * waits for its removal at "old_now_at" (the staged path after an exchange,
+ * a temporary name after the fallback). With -1 nothing was lost: the entry
+ * at "final_dst" is the old one again, whole, and the staged entry is where
+ * it was. */
+static int replace_entry(const char *staged, const char *final_dst,
+			 char old_now_at[PATH_MAX],
+			 char fail_path[PATH_MAX], int *fail_errno)
+{
+	char dst_parent[PATH_MAX], dst_base[NAME_MAX + 1], aside[PATH_MAX];
+	int err;
+
+	if (!file_test_take_fault(FILE_TEST_FAULT_EXCHANGE) &&
+	    rename_exchange(staged, final_dst) == 0) {
+		copy_str(old_now_at, PATH_MAX, staged);
+		return 0;
+	}
+	if (split_parent_base(final_dst, dst_parent, dst_base) != 0 ||
+	    make_temp_dir(dst_parent, aside, fail_path, fail_errno) != 0) {
+		/* Report the entry that could not be replaced, not the temporary name. */
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, final_dst);
+		return -1;
+	}
+	if (file_test_take_fault(FILE_TEST_FAULT_SWAP_OLD) || rename(final_dst, aside) != 0) {
+		err = errno;
+
+		(void)rmdir(aside);
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, final_dst);
+		if (fail_errno)
+			*fail_errno = err;
+		return -1;
+	}
+	if (file_test_take_fault(FILE_TEST_FAULT_PLACE) || rename(staged, final_dst) != 0) {
+		err = errno;
+
+		if (rename(aside, final_dst) != 0) {
+			/* The old entry could not go back; it is whole at the
+			 * temporary name, which is what gets reported. */
+			if (fail_path)
+				copy_str(fail_path, PATH_MAX, aside);
+		} else {
+			(void)rmdir(aside);
+			if (fail_path)
+				copy_str(fail_path, PATH_MAX, final_dst);
+		}
+		if (fail_errno)
+			*fail_errno = err;
+		return -1;
+	}
+	copy_str(old_now_at, PATH_MAX, aside);
+	return 0;
+}
+
 static int copy_fd_contents(int src_fd, int dst_fd, const char *src_path, const char *dst_path,
 			    char fail_path[PATH_MAX], int *fail_errno)
 {
@@ -2685,11 +2920,19 @@ static int copy_regular_file(const char *src, const struct stat *src_st,
 		struct stat dst_st;
 
 		if (lstat(dst, &dst_st) == 0 && S_ISDIR(dst_st.st_mode)) {
+			char old_now_at[PATH_MAX];
+
+			/* The directory in the way steps aside and is removed
+			 * only once the finished file sits at its name, so a
+			 * failure cannot leave the old tree half-taken-down at
+			 * the visible name with nothing in its place. */
 			if (check_tree_removable(dst, 0, fail_path, fail_errno) != 0 ||
-			    remove_tree_depth(dst, 0, fail_path, fail_errno) != 0) {
+			    replace_entry(tmp_path, dst, old_now_at, fail_path, fail_errno) != 0 ||
+			    remove_tree_depth(old_now_at, 0, fail_path, fail_errno) != 0) {
 				unlink(tmp_path);
 				return -1;
 			}
+			return 0;
 		}
 		if (rename(tmp_path, dst) != 0) {
 			int err = errno;
@@ -2722,6 +2965,50 @@ static int copy_symlink(const char *src, const char *dst, int overwrite_existing
 	if (overwrite_existing) {
 		struct stat dst_st;
 
+		if (lstat(dst, &dst_st) == 0 && S_ISDIR(dst_st.st_mode)) {
+			/* A directory in the way steps aside and is removed
+			 * only once the new link sits at its name. */
+			char dst_parent[PATH_MAX], dst_base[NAME_MAX + 1], aside[PATH_MAX];
+			int err;
+
+			if (check_tree_removable(dst, 0, fail_path, fail_errno) != 0)
+				return -1;
+			if (split_parent_base(dst, dst_parent, dst_base) != 0 ||
+			    make_temp_dir(dst_parent, aside, fail_path, fail_errno) != 0) {
+				if (fail_path)
+					copy_str(fail_path, PATH_MAX, dst);
+				return -1;
+			}
+			if (file_test_take_fault(FILE_TEST_FAULT_SWAP_OLD) ||
+			    rename(dst, aside) != 0) {
+				err = errno;
+
+				(void)rmdir(aside);
+				if (fail_path)
+					copy_str(fail_path, PATH_MAX, dst);
+				if (fail_errno)
+					*fail_errno = err;
+				return -1;
+			}
+			if (file_test_take_fault(FILE_TEST_FAULT_PLACE) || symlink(target, dst) != 0) {
+				err = errno;
+
+				if (rename(aside, dst) != 0) {
+					if (fail_path)
+						copy_str(fail_path, PATH_MAX, aside);
+				} else {
+					(void)rmdir(aside);
+					if (fail_path)
+						copy_str(fail_path, PATH_MAX, dst);
+				}
+				if (fail_errno)
+					*fail_errno = err;
+				return -1;
+			}
+			if (remove_tree_depth(aside, 0, fail_path, fail_errno) != 0)
+				return -1;
+			return 0;
+		}
 		if (lstat(dst, &dst_st) == 0) {
 			if (check_tree_removable(dst, 0, fail_path, fail_errno) != 0 ||
 			    remove_tree_depth(dst, 0, fail_path, fail_errno) != 0)
@@ -2944,7 +3231,7 @@ static int move_entry_internal(const char *canon_src, const char *canon_dst_dir,
 
 	if (src_st.st_dev == dst_dir_st.st_dev) {
 		/* The rename needs write access to the source's directory. Refuse
-		 * before an existing target is removed: a move that cannot succeed
+		 * before an existing target is touched: a move that cannot succeed
 		 * must not destroy it, and the source is the path to report. */
 		if (source_can_be_renamed(canon_src, fail_path, fail_errno) != 0)
 			return -1;
@@ -2952,8 +3239,27 @@ static int move_entry_internal(const char *canon_src, const char *canon_dst_dir,
 			struct stat dst_st;
 
 			if (lstat(final_dst, &dst_st) == 0 &&
-			    (S_ISDIR(dst_st.st_mode) || S_ISDIR(src_st.st_mode) ||
-			     (src_st.st_dev == dst_st.st_dev && src_st.st_ino == dst_st.st_ino))) {
+			    (S_ISDIR(dst_st.st_mode) || S_ISDIR(src_st.st_mode))) {
+				char old_now_at[PATH_MAX];
+
+				/* A directory replaces a directory (or a file
+				 * replaces one, or the other way about) without
+				 * the old content being taken down first: the
+				 * source is put in place whole, and the old
+				 * tree is removed only afterwards, so a
+				 * removal that fails halfway cannot take both
+				 * contents away at once. */
+				if (check_tree_removable(final_dst, 0, fail_path, fail_errno) != 0)
+					return -1;
+				if (replace_entry(canon_src, final_dst, old_now_at,
+						  fail_path, fail_errno) != 0)
+					return -1;
+				if (remove_tree_depth(old_now_at, 0, fail_path, fail_errno) != 0)
+					return -1;
+				return 0;
+			}
+			if (lstat(final_dst, &dst_st) == 0 &&
+			    src_st.st_dev == dst_st.st_dev && src_st.st_ino == dst_st.st_ino) {
 				if (check_tree_removable(final_dst, 0, fail_path, fail_errno) != 0 ||
 				    remove_tree_depth(final_dst, 0, fail_path, fail_errno) != 0)
 					return -1;
@@ -2975,7 +3281,7 @@ static int move_entry_internal(const char *canon_src, const char *canon_dst_dir,
 	if (check_tree_removable(canon_src, 0, fail_path, fail_errno) != 0)
 		return -1;
 	if (dst_exists && S_ISDIR(src_st.st_mode)) {
-		char tmp_dir[PATH_MAX];
+		char tmp_dir[PATH_MAX], old_dir[PATH_MAX];
 
 		if (check_tree_removable(final_dst, 0, fail_path, fail_errno) != 0)
 			return -1;
@@ -2991,12 +3297,11 @@ static int move_entry_internal(const char *canon_src, const char *canon_dst_dir,
 			(void)remove_tree_depth(tmp_dir, 0, NULL, NULL);
 			return -1;
 		}
-		if (remove_tree_depth(final_dst, 0, fail_path, fail_errno) != 0) {
-			(void)chmod(tmp_dir, 0700);
-			(void)remove_tree_depth(tmp_dir, 0, NULL, NULL);
-			return -1;
-		}
-		if (rename(tmp_dir, final_dst) != 0) {
+		/* The copy is complete; the old tree steps aside under a
+		 * temporary name and is removed only once the copy sits at its
+		 * name, so a failure anywhere here leaves the old tree whole
+		 * and never takes the finished copy away. */
+		if (make_temp_dir(canon_dst_dir, old_dir, fail_path, fail_errno) != 0) {
 			int err = errno;
 
 			(void)chmod(tmp_dir, 0700);
@@ -3007,6 +3312,41 @@ static int move_entry_internal(const char *canon_src, const char *canon_dst_dir,
 				*fail_errno = err;
 			return -1;
 		}
+		if (file_test_take_fault(FILE_TEST_FAULT_SWAP_OLD) ||
+		    rename(final_dst, old_dir) != 0) {
+			int err = errno;
+
+			(void)rmdir(old_dir);
+			(void)chmod(tmp_dir, 0700);
+			(void)remove_tree_depth(tmp_dir, 0, NULL, NULL);
+			if (fail_path)
+				copy_str(fail_path, PATH_MAX, final_dst);
+			if (fail_errno)
+				*fail_errno = err;
+			return -1;
+		}
+		if (file_test_take_fault(FILE_TEST_FAULT_PLACE) ||
+		    rename(tmp_dir, final_dst) != 0) {
+			int err = errno;
+
+			if (rename(old_dir, final_dst) != 0) {
+				/* The old tree could not go back; it is whole at
+				 * the temporary name, which is what gets reported. */
+				if (fail_path)
+					copy_str(fail_path, PATH_MAX, old_dir);
+			} else {
+				(void)rmdir(old_dir);
+				if (fail_path)
+					copy_str(fail_path, PATH_MAX, final_dst);
+			}
+			(void)chmod(tmp_dir, 0700);
+			(void)remove_tree_depth(tmp_dir, 0, NULL, NULL);
+			if (fail_errno)
+				*fail_errno = err;
+			return -1;
+		}
+		if (remove_tree_depth(old_dir, 0, fail_path, fail_errno) != 0)
+			return -1;
 	} else {
 		if (copy_tree_depth(canon_src, final_dst, dst_exists, FILE_CONFLICT_OVERWRITE,
 				    0, fail_path, fail_errno) != 0) {
@@ -3134,18 +3474,42 @@ int file_browser_rename(struct file_browser *b, const char *old_name, const char
 		finalize_single_success(b, out, dst, 1);
 		return 0;
 	}
-	if (exists && lstat(dst, &dst_st) == 0) {
-		if (S_ISDIR(dst_st.st_mode) || S_ISDIR(src_st.st_mode) ||
-		    (src_st.st_dev == dst_st.st_dev && src_st.st_ino == dst_st.st_ino)) {
-			char fail_path[PATH_MAX] = "";
-			int fail_errno = 0;
+	if (exists && lstat(dst, &dst_st) == 0 &&
+	    (S_ISDIR(dst_st.st_mode) || S_ISDIR(src_st.st_mode))) {
+		/* A directory in the way (or a directory being renamed onto a
+		 * file) steps aside only once the source sits at its name, so
+		 * a failure cannot leave the old tree half-taken-down at the
+		 * visible name. */
+		char fail_path[PATH_MAX] = "";
+		char old_now_at[PATH_MAX];
+		int fail_errno = 0;
 
-			if (source_can_be_renamed(src, fail_path, &fail_errno) != 0 ||
-			    check_tree_removable(dst, 0, fail_path, &fail_errno) != 0 ||
-			    remove_tree_depth(dst, 0, fail_path, &fail_errno) != 0) {
-				record_result_error(b, out, "覆盖目标失败", fail_path, fail_errno);
-				return -1;
-			}
+		if (source_can_be_renamed(src, fail_path, &fail_errno) != 0 ||
+		    check_tree_removable(dst, 0, fail_path, &fail_errno) != 0) {
+			record_result_error(b, out, "覆盖目标失败", fail_path, fail_errno);
+			return -1;
+		}
+		if (replace_entry(src, dst, old_now_at, fail_path, &fail_errno) != 0 ||
+		    remove_tree_depth(old_now_at, 0, fail_path, &fail_errno) != 0) {
+			record_result_error(b, out, "覆盖目标失败", fail_path, fail_errno);
+			return -1;
+		}
+		final_name[0] = '\0';
+		(void)split_parent_base(dst, dummy_parent, final_name);
+		(void)reload_dir_ex(b, final_name[0] ? final_name : new_name, 0, 0, 0);
+		finalize_single_success(b, out, dst, 0);
+		return 0;
+	}
+	if (exists && lstat(dst, &dst_st) == 0 &&
+	    src_st.st_dev == dst_st.st_dev && src_st.st_ino == dst_st.st_ino) {
+		char fail_path[PATH_MAX] = "";
+		int fail_errno = 0;
+
+		if (source_can_be_renamed(src, fail_path, &fail_errno) != 0 ||
+		    check_tree_removable(dst, 0, fail_path, &fail_errno) != 0 ||
+		    remove_tree_depth(dst, 0, fail_path, &fail_errno) != 0) {
+			record_result_error(b, out, "覆盖目标失败", fail_path, fail_errno);
+			return -1;
 		}
 	}
 	if (rename(src, dst) != 0) {
@@ -3219,6 +3583,12 @@ int file_browser_copy_path(struct file_browser *b, const char *src_path, const c
 	}
 	if (copy_tree_depth(canon_src, final_dst, exists, conflict, 0,
 			    fail_path, &fail_errno) != 0) {
+		/* A target this run created is taken back down again: half a
+		 * copy must not survive the failed copy. A target that already
+		 * existed keeps what it had (plus, in a merged directory, the
+		 * entries copied before the failure). */
+		if (!exists)
+			(void)remove_tree_depth(final_dst, 0, NULL, NULL);
 		record_result_error(b, out, "复制失败", fail_path, fail_errno);
 		return -1;
 	}
@@ -3475,6 +3845,48 @@ int file_browser_clipboard_paste(struct file_browser *b, enum file_conflict_poli
 	return agg.failed == 0 ? 0 : -1;
 }
 
+int file_browser_name_exists(const struct file_browser *b, const char *name)
+{
+	char path[PATH_MAX];
+	struct stat st;
+
+	if (!b || !b->depth || !name || !name[0])
+		return -1;
+	if (join_path(path, sizeof(path), b->current_path, name) != 0)
+		return -1;
+	if (lstat(path, &st) != 0)
+		return errno == ENOENT ? 0 : -1;
+	return 1;
+}
+
+size_t file_browser_paste_conflicts(const struct file_browser *b, char first[NAME_MAX + 1])
+{
+	size_t count = 0;
+
+	if (first)
+		first[0] = '\0';
+	if (!b || !b->depth || !b->clipboard_count || b->clipboard_op == FILE_CLIPBOARD_NONE)
+		return 0;
+	for (size_t i = 0; i < b->clipboard_count; ++i) {
+		char parent[PATH_MAX], base[NAME_MAX + 1], target[PATH_MAX];
+		struct stat source_st, target_st;
+		int cut = b->clipboard_op == FILE_CLIPBOARD_CUT;
+
+		/* A cut entry pasted where it already lies is a no-op, not a conflict. */
+		if (split_parent_base(b->clipboard[i], parent, base) != 0 ||
+		    join_path(target, sizeof(target), b->current_path, base) != 0 ||
+		    lstat(target, &target_st) != 0)
+			continue;
+		if (cut && lstat(b->clipboard[i], &source_st) == 0 &&
+		    source_st.st_dev == target_st.st_dev && source_st.st_ino == target_st.st_ino)
+			continue;
+		if (first && !first[0])
+			copy_str(first, NAME_MAX + 1, base);
+		++count;
+	}
+	return count;
+}
+
 /* -------------------------------------------------------------------------
  * freedesktop.org Trash 1.0 (URL encode/decode, .trashinfo, trash, restore, delete)
  * ------------------------------------------------------------------------- */
@@ -3567,8 +3979,34 @@ static int url_decode_path(const char *encoded, char out[PATH_MAX])
 	return 0;
 }
 
-static int trash_info_parse(const char *info_path, const char *trash_parent,
-			    const char *trash_name, struct file_trash_info *out)
+/* A .trashinfo "Path=" is honoured only when it is absolute and made of
+ * plain, non-empty segments without any "..": the record is data read from
+ * the disk, and a restore must never be able to walk out of (or into) the
+ * trash through a hand-edited or hostile record. 0 when the path is usable
+ * as it stands, -1 when the record counts as broken. */
+static int trash_path_is_plain_absolute(const char *path)
+{
+	const char *at;
+
+	if (!path || path[0] != '/' || path[1] == '\0')
+		return -1;
+	at = path + 1;
+	for (;;) {
+		const char *slash = strchr(at, '/');
+		size_t span = slash ? (size_t)(slash - at) : strlen(at);
+
+		if (span == 0 || (span == 2 && at[0] == '.' && at[1] == '.'))
+			return -1;	/* an empty segment, or a ".." that climbs */
+		if (!slash)
+			return 0;
+		if (!slash[1])
+			return -1;	/* the path ends in a slash: a segment is empty */
+		at = slash + 1;
+	}
+}
+
+static int trash_info_parse(const char *info_path, const char *trash_name,
+			    struct file_trash_info *out)
 {
 	FILE *fp;
 	char line[PATH_MAX * 3 + 64];
@@ -3595,24 +4033,18 @@ static int trash_info_parse(const char *info_path, const char *trash_parent,
 		if (!in_section)
 			continue;
 		if (strncmp(line, "Path=", 5) == 0 && !got_path) {
-			if (url_decode_path(line + 5, decoded) != 0) {
+			/* This engine writes absolute paths of plain text, and
+			 * so does the specification; anything else counts as a
+			 * broken record and is refused before anything is
+			 * written. */
+			if (url_decode_path(line + 5, decoded) != 0 ||
+			    trash_path_is_plain_absolute(decoded) != 0 ||
+			    !canvas_text_valid(decoded, sizeof(decoded))) {
 				fclose(fp);
 				errno = EINVAL;
 				return -1;
 			}
-			if (decoded[0] == '/') {
-				copy_str(out->original_path, sizeof(out->original_path), decoded);
-			} else if (trash_parent && trash_parent[0]) {
-				if (join_path(out->original_path, sizeof(out->original_path),
-					      trash_parent, decoded) != 0) {
-					fclose(fp);
-					return -1;
-				}
-			} else {
-				fclose(fp);
-				errno = EINVAL;
-				return -1;
-			}
+			copy_str(out->original_path, sizeof(out->original_path), decoded);
 			got_path = 1;
 		} else if (strncmp(line, "DeletionDate=", 13) == 0 && !out->deletion_date[0]) {
 			copy_str(out->deletion_date, sizeof(out->deletion_date), line + 13);
@@ -3630,7 +4062,6 @@ int file_browser_trash_info(const struct file_browser *b, const char *trash_name
 			    struct file_trash_info *out)
 {
 	char base[PATH_MAX], info_dir[PATH_MAX], info_file[PATH_MAX];
-	char trash_parent[PATH_MAX], dummy[NAME_MAX + 1];
 	char info_name[NAME_MAX + 1];
 	size_t tlen;
 
@@ -3651,9 +4082,7 @@ int file_browser_trash_info(const struct file_browser *b, const char *trash_name
 	memcpy(info_name + tlen, ".trashinfo", FILE_TRASHINFO_SUFFIX_LEN + 1);
 	if (join_path(info_file, sizeof(info_file), info_dir, info_name) != 0)
 		return -1;
-	trash_parent[0] = '\0';
-	(void)split_parent_base(base, trash_parent, dummy);
-	return trash_info_parse(info_file, trash_parent, trash_name, out);
+	return trash_info_parse(info_file, trash_name, out);
 }
 
 static int trash_move_one(struct file_browser *b, const char *raw_path,
@@ -3974,6 +4403,20 @@ static int trash_restore_one(struct file_browser *b, const char *trash_name,
 			*fail_errno = errno;
 		return -1;
 	}
+	/* The place a record names is only trusted once it lies outside the
+	 * trash itself (the trash base, and with it Trash/files and Trash/info)
+	 * — the same two-way guard the trash step has. The check runs twice,
+	 * on the raw path here, before anything is written, and on the
+	 * canonical path below, so that a symlink in the record's parent
+	 * cannot sneak the target into the trash once its directory was made. */
+	if (path_is_same_or_descendant(base, tinfo.original_path) ||
+	    path_is_same_or_descendant(tinfo.original_path, base)) {
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, tinfo.original_path);
+		if (fail_errno)
+			*fail_errno = EINVAL;
+		return -1;
+	}
 	if (mkdir_p(orig_parent, 0755, fail_path, fail_errno) != 0)
 		return -1;
 	if (!realpath(orig_parent, canon_orig_parent)) {
@@ -3982,6 +4425,25 @@ static int trash_restore_one(struct file_browser *b, const char *trash_name,
 		if (fail_errno)
 			*fail_errno = errno;
 		return -1;
+	}
+	{
+		char canon_dst[PATH_MAX];
+
+		if (join_path(canon_dst, sizeof(canon_dst), canon_orig_parent, orig_base) != 0) {
+			if (fail_path)
+				copy_str(fail_path, PATH_MAX, orig_base);
+			if (fail_errno)
+				*fail_errno = errno;
+			return -1;
+		}
+		if (path_is_same_or_descendant(base, canon_dst) ||
+		    path_is_same_or_descendant(canon_dst, base)) {
+			if (fail_path)
+				copy_str(fail_path, PATH_MAX, canon_dst);
+			if (fail_errno)
+				*fail_errno = EINVAL;
+			return -1;
+		}
 	}
 	if (move_entry_internal(trash_file, canon_orig_parent, orig_base, conflict,
 				final_dst, out_skipped, fail_path, fail_errno) != 0)
@@ -4069,6 +4531,37 @@ int file_browser_restore_selected(struct file_browser *b, enum file_conflict_pol
 	if (out)
 		*out = agg;
 	return agg.failed == 0 ? 0 : -1;
+}
+
+int file_browser_restore_conflict(const struct file_browser *b, const char *trash_name)
+{
+	struct file_trash_info info;
+	char parent[PATH_MAX], canon_parent[PATH_MAX], base[NAME_MAX + 1], path[PATH_MAX];
+	struct stat st;
+
+	/* The two ways this can fail are told apart by errno: EINVAL says the
+	 * entry's record is broken, any other errno says the record was
+	 * readable but its place could not be examined. The path examined is
+	 * the canonical one a restore would really write to, so what the
+	 * caller asks about is what would be replaced. */
+	if (!b || !trash_name || !trash_name[0]) {
+		errno = EINVAL;
+		return -1;
+	}
+	if (file_browser_trash_info(b, trash_name, &info) != 0)
+		return -1;
+	if (split_parent_base(info.original_path, parent, base) != 0)
+		return -1;
+	if (!realpath(parent, canon_parent)) {
+		if (errno == ENOENT)
+			return 0;	/* the original directory is gone: nothing to meet */
+		return -1;
+	}
+	if (join_path(path, sizeof(path), canon_parent, base) != 0)
+		return -1;
+	if (lstat(path, &st) != 0)
+		return errno == ENOENT ? 0 : -1;
+	return 1;
 }
 
 static void cleanup_matching_trashinfo(const struct file_browser *b, const char *canon_deleted)
@@ -4201,42 +4694,63 @@ int file_browser_delete_selected(struct file_browser *b, struct file_op_result *
 	return agg.failed == 0 ? 0 : -1;
 }
 
+/* Removing entries while the directory is being listed can miss some (a
+ * readdir stream is allowed to skip entries whose names have gone), so the
+ * directory is swept again and again until one sweep takes nothing. A sweep
+ * that met a failure ends the work, and sweeps that keep finding entries are
+ * given up after a bound and reported, so an unemptied directory is never
+ * announced as emptied. */
+#define FILE_EMPTY_SWEEPS 256
+
 static void empty_dir_contents(struct file_browser *b, const char *dir_path,
 			       int count_items, struct file_op_result *agg)
 {
-	DIR *dir = opendir(dir_path);
+	for (int sweep = 0; sweep < FILE_EMPTY_SWEEPS; ++sweep) {
+		DIR *dir = opendir(dir_path);
+		int removed = 0, failed = 0;
 
-	if (!dir) {
-		if (errno != ENOENT)
-			record_result_error(b, agg, "清空回收站失败", dir_path, errno);
-		return;
-	}
-	for (;;) {
-		struct dirent *de;
-		char child[PATH_MAX], fail_path[PATH_MAX] = "";
-		int fail_errno = 0;
-
-		errno = 0;
-		de = readdir(dir);
-		if (!de) {
-			if (errno)
+		if (!dir) {
+			if (errno != ENOENT)
 				record_result_error(b, agg, "清空回收站失败", dir_path, errno);
-			break;
+			return;
 		}
-		if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, ".."))
-			continue;
-		if (join_path(child, sizeof(child), dir_path, de->d_name) != 0) {
-			record_result_error(b, agg, "清空回收站失败", dir_path, errno);
-			continue;
+		for (;;) {
+			struct dirent *de;
+			char child[PATH_MAX], fail_path[PATH_MAX] = "";
+			int fail_errno = 0;
+
+			errno = 0;
+			de = readdir(dir);
+			if (!de) {
+				if (errno) {
+					failed = 1;
+					record_result_error(b, agg, "清空回收站失败", dir_path, errno);
+				}
+				break;
+			}
+			if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, ".."))
+				continue;
+			if (join_path(child, sizeof(child), dir_path, de->d_name) != 0) {
+				failed = 1;
+				record_result_error(b, agg, "清空回收站失败", dir_path, errno);
+				continue;
+			}
+			if (remove_tree_depth(child, 0, fail_path, &fail_errno) == 0) {
+				removed = 1;
+				if (count_items)
+					++agg->succeeded;
+			} else {
+				failed = 1;
+				record_result_error(b, agg, "清空回收站失败", fail_path, fail_errno);
+			}
 		}
-		if (remove_tree_depth(child, 0, fail_path, &fail_errno) == 0) {
-			if (count_items)
-				++agg->succeeded;
-		} else {
-			record_result_error(b, agg, "清空回收站失败", fail_path, fail_errno);
-		}
+		closedir(dir);
+		if (failed || !removed)
+			return;
 	}
-	closedir(dir);
+	/* Still finding entries after FILE_EMPTY_SWEEPS sweeps: say so rather
+	 * than claim an emptying that did not happen. */
+	record_result_error(b, agg, "清空回收站失败", dir_path, EIO);
 }
 
 int file_browser_empty_trash(struct file_browser *b, struct file_op_result *out)

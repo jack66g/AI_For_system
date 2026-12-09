@@ -2,6 +2,8 @@
 #define _POSIX_C_SOURCE 200809L
 #include "canvas_ui.h"
 #include "file_browser.h"
+#include "files_ui.h"
+#include "wallpaper_pick.h"
 #include "x11_wire.h"
 #include "sqlite3.h"
 
@@ -13,7 +15,7 @@
 #include <time.h>
 
 enum {
-	WIDTH = DESKTOP_WIDTH, HEIGHT = DESKTOP_HEIGHT, APP_MOUSE = 256, APP_PIN_MOUSE = APP_MOUSE + APP_PAGE, CANVAS_PIN_MOUSE = 320, OVERVIEW_PICK = 400, DOCK_SOUND = 450, FILE_PATH_MOUSE = 512, APPS_COLUMNS = 4,
+	WIDTH = DESKTOP_WIDTH, HEIGHT = DESKTOP_HEIGHT, APP_MOUSE = 256, APP_PIN_MOUSE = APP_MOUSE + APP_PAGE, CANVAS_PIN_MOUSE = 320, OVERVIEW_PICK = 400, DOCK_SOUND = 450, APPS_COLUMNS = 4,
 	THUMB_WIDTH = 320, THUMB_HEIGHT = 192,
 	FILE_WINDOW_WIDTH = 1100, FILE_WINDOW_HEIGHT = 714, FILE_TITLE_HEIGHT = 54,
 	FILE_MINIMIZE_X = 825,
@@ -37,9 +39,10 @@ enum {
 
 struct canvas_file_window {
 	struct canvas_file_window *next;
-	struct file_browser browser;
+	struct files_ui *view;	/* the window below its title bar */
 	int64_t canvas_id;
 	enum canvas_mode back;
+	int picking;		/* the window picks a picture for the wallpaper */
 	int x, y, moving, drag_x, drag_y, minimized;
 	struct canvas_window_binding layout_binding;
 };
@@ -70,8 +73,63 @@ static void close_file_window(struct canvas_file_window **slot)
 	struct canvas_file_window *window = *slot;
 
 	*slot = window->next;
-	file_browser_close(&window->browser);
+	files_ui_close(window->view);
 	free(window);
+}
+
+/* The Files window on show: the picker of a wallpaper picture, or the window
+ * of the canvas on show. NULL when there is none. */
+static struct canvas_file_window *files_shown(struct canvas_ui *ui)
+{
+	if (ui->mode != CANVAS_FILES)
+		return NULL;
+	return ui->picker ? ui->picker : *file_window_slot(ui);
+}
+
+/* The same, putting the canvas back in order when the Files mode has no
+ * window to show (it was closed while the canvas was elsewhere). */
+static struct canvas_file_window *files_window(struct canvas_ui *ui)
+{
+	struct canvas_file_window *window = files_shown(ui);
+
+	if (!window && ui->mode == CANVAS_FILES)
+		ui->mode = CANVAS_DESKTOP;
+	return window;
+}
+
+static struct files_ui_host files_host(struct canvas_ui *ui, const struct canvas_file_window *window)
+{
+	return (struct files_ui_host){ ui, window->x, window->y };
+}
+
+/* What became of an interaction with a Files window: its message for the log
+ * and, when the picker has its picture, its closing. */
+static enum canvas_control files_after(struct canvas_ui *ui, struct canvas_file_window *window, enum files_ui_result result)
+{
+	if (window->view->entered) {
+		window->view->entered = 0;
+		puts("File manager entered a folder.");
+	}
+	if (result != FILES_UI_CLOSE || !window->picking)
+		return CANVAS_STAY;
+	close_file_window(&ui->picker);
+	ui->mode = CANVAS_APPEARANCE;
+	return CANVAS_STAY;
+}
+
+/* Esc and the close button end the window: the picker goes back to the
+ * appearance panel it came from, a Files window closes. */
+static void files_dismiss(struct canvas_ui *ui, struct canvas_file_window *window)
+{
+	if (window->picking) {
+		close_file_window(&ui->picker);
+		ui->mode = CANVAS_APPEARANCE;
+		puts("Wallpaper picker closed.");
+		return;
+	}
+	ui->mode = window->back;
+	close_file_window(file_window_slot(ui));
+	puts("File manager closed.");
 }
 
 static void panel(struct surface *s, int x, int y, int w, int h, int r, uint32_t color)
@@ -102,6 +160,17 @@ static void button(struct canvas_ui *ui, struct surface *s, int x, int y, int w,
 {
 	panel(s, x, y, w, 46, 7, primary ? FOCUS : DOCK);
 	writing(s, x + 12, y + 13, w - 24, 18, 1, primary ? INK : WHITE, text);
+	if (key)
+		hot(ui, x, y, w, 46, key);
+}
+
+/* A button that has nothing to do right now: it still answers, with a notice,
+ * but its label is dimmed. */
+static void dim_button(struct canvas_ui *ui, struct surface *s, int x, int y, int w,
+		       const char *text, int key)
+{
+	panel(s, x, y, w, 46, 7, DOCK);
+	writing(s, x + 12, y + 13, w - 24, 18, 1, 0x8a9fa9, text);
 	if (key)
 		hot(ui, x, y, w, 46, key);
 }
@@ -223,7 +292,8 @@ static const struct app_icon *x11_dock_art(struct canvas_ui *ui, size_t slot, co
 /* Pinned entries first, then the windows of this canvas in launch order. */
 static int dock_tasks(struct canvas_ui *ui, struct dock_task tasks[DOCK_TASKS])
 {
-	struct canvas_file_window *files = *file_window_slot(ui);
+	/* The picker of a wallpaper picture is a Files window to the task area as well. */
+	struct canvas_file_window *files = ui->picker ? ui->picker : *file_window_slot(ui);
 	int count = 0;
 
 	if (ui->files_pinned || files)
@@ -326,7 +396,8 @@ static void dock_arrow(struct canvas_ui *ui, struct surface *s, int x, int key, 
 /* The input method indicator: keyboard glyph and the script in use now. The
  * shell keeps ui->ime in step with the composer's 中/英 switch, so the pill
  * says what the workspace button says. Without a pinyin service every field
- * takes English directly; the pill then says so dimmed. */
+ * takes English directly; the pill then says so dimmed, and, while the shell
+ * can still start the engine again (ui->ime_retry), offers that relaunch. */
 static void dock_ime(struct canvas_ui *ui, struct surface *s)
 {
 	int x = DESKTOP_DOCK_IME_X, y = DESKTOP_DOCK_Y, live = uses_dock(ui->mode);
@@ -347,7 +418,8 @@ static void dock_ime(struct canvas_ui *ui, struct surface *s)
 	if (live)
 		hot(ui, x, y + 4, DESKTOP_DOCK_IME_W, 44, 'i');
 	if (hovered)
-		dock_tip(s, x, y, absent ? "英文直接输入 · 拼音输入法不可用" :
+		dock_tip(s, x, y, absent ? (ui->ime_retry ? "英文直接输入 · 拼音不可用 · 点击或 Ctrl+空格重新启动" :
+					   "英文直接输入 · 拼音输入法不可用") :
 			 chinese ? "中文 · 拼音 · 点击或 Ctrl+空格切到英文" :
 			 "英文直接输入 · 点击或 Ctrl+空格切到拼音");
 }
@@ -429,9 +501,18 @@ int canvas_ui_wheel(struct canvas_ui *ui, int x, int y, int wheel)
 {
 	int before = ui->dock_scroll;
 
-	if (wheel && uses_dock(ui->mode) && x >= DOCK_TASK_LEFT && x < DOCK_TASK_LEFT + DOCK_TASK_WIDTH &&
+	if (!wheel)
+		return 0;
+	if (uses_dock(ui->mode) && x >= DOCK_TASK_LEFT && x < DOCK_TASK_LEFT + DOCK_TASK_WIDTH &&
 	    y >= canvas_ui_dock_y(ui) && y < HEIGHT)
 		dock_scroll_by(ui, -wheel * DOCK_STEP);
+	else if (ui->mode == CANVAS_FILES) {
+		/* Over the list of the Files window the wheel scrolls the list. */
+		struct canvas_file_window *window = files_shown(ui);
+
+		if (window)
+			return files_ui_wheel(window->view, files_host(ui, window), x, y, wheel);
+	}
 	return ui->dock_scroll != before;
 }
 
@@ -614,6 +695,7 @@ int canvas_ui_open(struct canvas_ui *ui, const char *directory)
 	ui->dock_scroll = 0;
 	ui->dock_menu = 0;
 	memset(ui->dock_art_tried, 0, sizeof(ui->dock_art_tried));
+	snprintf(ui->state_dir, sizeof(ui->state_dir), "%s", directory ? directory : "");
 	ui->store = canvas_open(directory);
 	if (ui->store)
 		files_pinned_load(ui, directory);
@@ -641,6 +723,8 @@ void canvas_ui_close(struct canvas_ui *ui)
 {
 	while (ui->file_windows)
 		close_file_window(&ui->file_windows);
+	if (ui->picker)
+		close_file_window(&ui->picker);
 	clear_app_icons(ui);
 	clear_pins(ui);
 	for (size_t i = 0; i < CANVAS_X11_LIMIT; ++i)
@@ -650,6 +734,8 @@ void canvas_ui_close(struct canvas_ui *ui)
 		free(ui->overview_art[i]);
 		ui->overview_art[i] = NULL;
 	}
+	wallpaper_picture_clear(&ui->local_picture);
+	wallpaper_picture_clear(&ui->thumbnail);
 	app_catalog_close(&ui->apps);
 	if (ui->dock)
 		sqlite3_close(ui->dock);
@@ -747,6 +833,9 @@ void canvas_ui_hide(struct canvas_ui *ui)
 {
 	if (ui->mode == CANVAS_FILES || ui->mode == CANVAS_APPS)
 		clear_app_icons(ui);
+	/* The picker belongs to the appearance panel of the canvas on show. */
+	if (ui->picker)
+		close_file_window(&ui->picker);
 	ui->dock_menu = 0;
 	ui->mode = CANVAS_HIDDEN;
 	wallpaper_clear(&ui->wallpaper);
@@ -757,6 +846,8 @@ static void adopt_canvas(struct canvas_ui *ui, const struct canvas_summary *row,
 	if (ui->mode == CANVAS_FILES)
 		clear_app_icons(ui);
 	ui->current = *row;
+	/* Each canvas keeps the wallpaper of its own. */
+	wallpaper_pick_load(ui);
 	ui->layout = *layout;
 	ui->app_notice[0] = 0;
 	ui->dock_menu = 0;
@@ -1007,7 +1098,7 @@ static void commit_preview(struct canvas_ui *ui)
 
 static void apply_appearance(struct canvas_ui *ui)
 {
-	char current[CANVAS_LAYOUT_BYTES + 1], styled[CANVAS_LAYOUT_BYTES + 1];
+	char current[CANVAS_LAYOUT_BYTES + 1], styled[CANVAS_LAYOUT_BYTES + 1], reason[160];
 	struct canvas_diff diff = canvas_layout_diff(&ui->layout, &ui->draft);
 
 	if (!diff.wallpaper && !diff.style && !diff.dock)
@@ -1021,17 +1112,24 @@ static void apply_appearance(struct canvas_ui *ui)
 	}
 	ui->result = canvas_apply(ui->store, ui->current.id, ui->current.revision, styled);
 	if (ui->result == CANVAS_OK) {
+		/* Another built-in wallpaper applied for good ends the picture of the
+		 * user's own that stood in for the old one. */
+		int own = diff.wallpaper && ui->local_picture.rgb;
+		int kept = own && wallpaper_pick_restore(ui, reason, sizeof(reason)) != 0;
+
 		use_canvas(ui, ui->current.id, 0);
-		strcpy(ui->app_notice, "外观已保存，可从版本历史恢复。");
+		strcpy(ui->app_notice, kept ? "壁纸已保存。本地壁纸这次不再显示，但没能从画布状态里去掉。" :
+			own ? "壁纸已保存，本地壁纸已去掉。" : "外观已保存，可从版本历史恢复。");
 		puts(diff.style || diff.dock ? "Canvas appearance applied." : "Canvas wallpaper applied.");
 	}
 }
 
-static void thumbnail_art(struct canvas_ui *ui, struct surface *s, enum canvas_wallpaper choice,
-			  int x, int y, int width, int height)
+/* The built-in wallpaper as a small picture, decoded once. NULL for the plain
+ * colour and when the picture cannot be read. */
+static const unsigned char *thumbnail_pixels(struct canvas_ui *ui, enum canvas_wallpaper choice)
 {
 	if (choice == CANVAS_PLAIN)
-		return;
+		return NULL;
 	if (!ui->overview_art[choice]) {
 		struct wallpaper_canvas decoded = {0};
 		struct surface thumbnail = {
@@ -1045,7 +1143,13 @@ static void thumbnail_art(struct canvas_ui *ui, struct surface *s, enum canvas_w
 			free(thumbnail.rgb);
 		wallpaper_clear(&decoded);
 	}
-	const unsigned char *pixels = ui->overview_art[choice];
+	return ui->overview_art[choice];
+}
+
+static void thumbnail_art(struct canvas_ui *ui, struct surface *s, enum canvas_wallpaper choice,
+			  int x, int y, int width, int height)
+{
+	const unsigned char *pixels = thumbnail_pixels(ui, choice);
 
 	if (!pixels)
 		return;
@@ -1059,6 +1163,54 @@ static void thumbnail_art(struct canvas_ui *ui, struct surface *s, enum canvas_w
 
 		for (int col = 0; col < span; ++col)
 			memcpy(dst + 3 * col, src + 3 * (col * THUMB_WIDTH / span), 3);
+	}
+}
+
+/* The wallpaper the canvas shows, as a small rounded picture in the appearance
+ * panel: the picture of the user's own when one is set, else the built-in
+ * wallpaper. It fills the rectangle the way the wallpaper fills the desktop. */
+static void wallpaper_thumb(struct canvas_ui *ui, struct surface *s, int x, int y, int width, int height)
+{
+	const unsigned char *pixels = ui->thumbnail.rgb;
+	static const unsigned char paper[3] = { 0x20, 0x29, 0x2e };
+	int source_w = ui->thumbnail.width, source_h = ui->thumbnail.height;
+	int left = x * s->width / WIDTH, top = y * s->height / HEIGHT;
+	int span = (x + width) * s->width / WIDTH - left, rows = (y + height) * s->height / HEIGHT - top;
+	int radius = 8 * s->width / WIDTH, crop_x, crop_y, crop_w, crop_h;
+
+	if (!pixels) {
+		pixels = thumbnail_pixels(ui, ui->layout.wallpaper);
+		source_w = THUMB_WIDTH;
+		source_h = THUMB_HEIGHT;
+	}
+	if (!pixels) {
+		panel(s, x, y, width, height, 8, 0x173239);
+		return;
+	}
+	/* The middle of the picture that has the proportions of the rectangle. */
+	if ((int64_t)source_w * rows > (int64_t)source_h * span) {
+		crop_w = (int)((int64_t)source_h * span / rows);
+		crop_h = source_h;
+	} else {
+		crop_w = source_w;
+		crop_h = (int)((int64_t)source_w * rows / span);
+	}
+	crop_x = (source_w - crop_w) / 2;
+	crop_y = (source_h - crop_h) / 2;
+	for (int row = 0; row < rows; ++row) {
+		unsigned char *dst = s->rgb + 3 * ((size_t)(top + row) * s->width + left);
+		const unsigned char *line =
+			pixels + 3 * (size_t)(crop_y + (2 * row + 1) * crop_h / (2 * rows)) * source_w;
+
+		for (int col = 0; col < span; ++col, dst += 3) {
+			/* Outside the rounded corners the panel shows through. */
+			int dx = col < radius ? radius - col : col >= span - radius ? col - (span - radius - 1) : 0;
+			int dy = row < radius ? radius - row : row >= rows - radius ? row - (rows - radius - 1) : 0;
+			const unsigned char *src = dx * dx + dy * dy > radius * radius ? paper :
+				line + 3 * (size_t)(crop_x + (2 * col + 1) * crop_w / (2 * span));
+
+			memcpy(dst, src, 3);
+		}
 	}
 }
 
@@ -1421,7 +1573,7 @@ static void draw_window_plans(struct canvas_ui *ui, struct surface *s, const str
 
 static void draw_cards(struct canvas_ui *ui, struct surface *s, const char *ram, const char *disk)
 {
-	char clock[64], heading[165], review_line[190];
+	char clock[64], heading[165], review_line[240];
 	const struct canvas_layout *layout = visible_layout(ui);
 	const char *subtitle = NULL;
 
@@ -1447,9 +1599,14 @@ static void draw_cards(struct canvas_ui *ui, struct surface *s, const char *ram,
 			 ui->preview_kind == CANVAS_RESTORE ? "恢复后会追加一条版本" : "确认后才保存");
 		subtitle = review_line;
 	} else if (ui->mode == CANVAS_APPEARANCE) {
+		char current[88], preview[88];
+
 		snprintf(heading, sizeof(heading), "%s   ·   外观", ui->current.title);
-		snprintf(review_line, sizeof(review_line), "当前  %s   ·   预览  %s",
-			 canvas_wallpaper_title(ui->layout.wallpaper), canvas_wallpaper_title(layout->wallpaper));
+		/* A picture of the user's own stands in for the built-in wallpaper it
+		 * was chosen over; a built-in on preview is named as itself. */
+		wallpaper_pick_title(ui, ui->layout.wallpaper, current, sizeof(current));
+		wallpaper_pick_title(ui, layout->wallpaper, preview, sizeof(preview));
+		snprintf(review_line, sizeof(review_line), "当前  %s   ·   预览  %s", current, preview);
 		subtitle = review_line;
 	} else {
 		heading[0] = 0;
@@ -1533,14 +1690,31 @@ static void draw_cards(struct canvas_ui *ui, struct surface *s, const char *ram,
 		static const char *const dock_labels[] = { "6 底栏 · 底部", "6 底栏 · 顶部", "6 底栏 · 隐藏" };
 		static const char *const notice_labels[] = { "7 通知 · 右侧", "7 通知 · 左侧", "7 通知 · 隐藏" };
 		struct canvas_diff diff = canvas_layout_diff(&ui->layout, layout);
+		/* While a picture of the user's own is on show, none of the built-in
+		 * wallpapers is the one in use, unless another is on preview. */
+		int own = ui->local_picture.rgb && layout->wallpaper == ui->layout.wallpaper;
 
 		panel(s, 54, 683, 1332, 122, 14, DARK);
 		for (int i = 0; i < CANVAS_WALLPAPERS; ++i) {
 			char choice[70];
 
 			snprintf(choice, sizeof(choice), "%d %s", i + 1, canvas_wallpaper_title((enum canvas_wallpaper)i));
-			button(ui, s, 70 + i * 216, 694, 200, choice, '1' + i, layout->wallpaper == (enum canvas_wallpaper)i);
+			button(ui, s, 70 + i * 216, 694, 200, choice, '1' + i,
+			       !own && layout->wallpaper == (enum canvas_wallpaper)i);
 		}
+		/* In the place of a fourth choice: the wallpaper on show as a small
+		 * picture, and the file it came from. */
+		if (own)
+			panel(s, 712, 688, 212, 58, 12, FOCUS);
+		wallpaper_thumb(ui, s, 718, 694, 74, 46);
+		writing(s, 802, 699, 116, 13, 1, own ? MUTE : SUBTLE, "当前壁纸");
+		writing(s, 802, 717, 116, 15, 1, own ? INK : WHITE,
+			ui->local_picture.rgb ? ui->local_name : canvas_wallpaper_title(ui->layout.wallpaper));
+		button(ui, s, 940, 694, 194, "8 选择本地图片…", '8', 0);
+		if (ui->local_picture.rgb)
+			button(ui, s, 1150, 694, 198, "9 恢复内置壁纸", '9', 0);
+		else
+			dim_button(ui, s, 1150, 694, 198, "9 恢复内置壁纸", '9');
 		button(ui, s, 70, 748, 200, layout->theme == CANVAS_LIGHT ? "4 主题 · 浅色" : "4 主题 · 石墨", '4', 0);
 		button(ui, s, 286, 748, 200, layout->cursor == CANVAS_CURSOR_AMBER ? "5 指针 · 琥珀" : "5 指针 · 经典", '5', 0);
 		button(ui, s, 502, 748, 200, dock_labels[layout->dock], '6', 0);
@@ -1572,133 +1746,36 @@ static void draw_cards(struct canvas_ui *ui, struct surface *s, const char *ram,
 	}
 }
 
-static void file_chip(struct canvas_ui *ui, struct surface *s, int x, int y, int width,
-		      const char *text, int key)
+void canvas_ui_folder_art(struct surface *s, int x, int y, int size)
 {
-	panel(s, x, y, width, 36, 6, key ? 0xe8eee9 : FOCUS);
-	writing(s, x + 12, y + 8, width - 24, 17, 1, INK, text);
-	if (key)
-		hot(ui, x, y, width, 36, key);
+	file_art(s, x, y, size);
 }
 
-static void file_path(struct canvas_ui *ui, struct surface *s, const struct file_browser *b, int left, int top)
+/* The Files window: its title bar, and below it the view of files_ui.c. The
+ * title bar keeps its two buttons as hit targets; everything below is found
+ * by the view itself. */
+static void draw_file_window(struct canvas_ui *ui, struct surface *s, struct canvas_file_window *window)
 {
-	size_t first = b->depth > 4 ? b->depth - 3 : 1;
-	int x = left + 222;
-
-	file_chip(ui, s, left + 87, top + 66, 118, ui->files_root ? "工作目录" : "个人目录",
-		  b->depth > 1 ? FILE_PATH_MOUSE : 0);
-	if (first > 1) {
-		writing(s, x, top + 74, 31, 18, 1, MUTE, "…");
-		x += 34;
-	}
-	for (size_t level = first; level < b->depth; ++level) {
-		writing(s, x - 13, top + 73, 13, 18, 1, MUTE, "›");
-		file_chip(ui, s, x + 3, top + 66, 211, b->folder[level],
-			  level + 1 < b->depth ? FILE_PATH_MOUSE + (int)level : 0);
-		x += 228;
-	}
-}
-
-static void file_size(char *out, size_t size, uintmax_t bytes)
-{
-	static const char *const units[] = { "B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB" };
-	double value = (double)bytes;
-	size_t unit = 0;
-
-	while (value >= 1024 && unit + 1 < sizeof(units) / sizeof(units[0])) {
-		value /= 1024;
-		++unit;
-	}
-	if (unit)
-		snprintf(out, size, "%.1f %s", value, units[unit]);
-	else
-		snprintf(out, size, "%ju B", bytes);
-}
-
-static void draw_file_window(struct canvas_ui *ui, struct surface *s)
-{
-	const struct canvas_file_window *window = *file_window_slot(ui);
-	const struct file_browser *b = &window->browser;
+	char title[NAME_MAX + 48];
 	int left = window->moving ? window->drag_x : window->x;
 	int top = window->moving ? window->drag_y : window->y;
-	char line[128];
 
+	files_ui_title(window->view, title, sizeof(title));
 	panel(s, left + 8, top + 8, FILE_WINDOW_WIDTH, FILE_WINDOW_HEIGHT, 15, 0x122d31);
 	panel(s, left, top, FILE_WINDOW_WIDTH, FILE_WINDOW_HEIGHT, 15, PANEL);
 	panel(s, left + 1, top + 1, FILE_WINDOW_WIDTH - 2, FILE_TITLE_HEIGHT, 13, DARK);
 	file_art(s, left + 22, top + 14, 27);
-	writing(s, left + 63, top + 13, 745, 24, 1, WHITE, "文件管理器");
-	panel(s, left + FILE_MINIMIZE_X, top + 10, 120, 35, 6, DOCK);
-	writing(s, left + FILE_MINIMIZE_X + 12, top + 17, 96, 17, 1, WHITE, "最小化  -");
-	hot(ui, left + FILE_MINIMIZE_X, top + 10, 120, 35, '-');
+	writing(s, left + 63, top + 13, 745, 24, 1, WHITE, title);
+	/* The picker has nothing to minimize to: it returns or is cancelled. */
+	if (!window->picking) {
+		panel(s, left + FILE_MINIMIZE_X, top + 10, 120, 35, 6, DOCK);
+		writing(s, left + FILE_MINIMIZE_X + 12, top + 17, 96, 17, 1, WHITE, "最小化  -");
+		hot(ui, left + FILE_MINIMIZE_X, top + 10, 120, 35, '-');
+	}
 	panel(s, left + 963, top + 10, 114, 35, 6, DOCK);
-	writing(s, left + 975, top + 17, 95, 17, 1, WHITE, "关闭 Esc");
+	writing(s, left + 975, top + 17, 95, 17, 1, WHITE, window->picking ? "取消 Esc" : "关闭 Esc");
 	hot(ui, left + 963, top + 10, 114, 35, 27);
-	if (b->depth > 1)
-		file_chip(ui, s, left + 24, top + 66, 55, "↑", 'u');
-	file_path(ui, s, b, left, top);
-	file_chip(ui, s, left + 971, top + 66, 106, "刷新 R", 'r');
-	panel(s, left + 25, top + 114, 1050, 1, 0, FOCUS);
-	if (b->count) {
-		writing(s, left + 39, top + 128, 670, 16, 1, MUTE, "名称");
-		writing(s, left + 774, top + 128, 135, 16, 1, MUTE, "类型");
-		writing(s, left + 925, top + 128, 146, 16, 1, MUTE, "大小");
-	}
-	for (size_t i = 0; i < b->count; ++i) {
-		const struct file_entry *row = &b->rows[i];
-		int folder = S_ISDIR(row->info.st_mode);
-		int y = top + 157 + (int)i * 47;
-
-		if (i == b->selected) {
-			panel(s, left + 24, y, 1053, 42, 6, FOCUS);
-			panel(s, left + 26, y + 8, 3, 26, 1, 0x356b5b);
-		} else {
-			panel(s, left + 35, y + 42, 1032, 1, 0, 0xe5eae4);
-		}
-		if (folder)
-			file_art(s, left + 40, y + 7, 27);
-		else {
-			panel(s, left + 46, y + 8, 16, 23, 2, 0x90aaa0);
-			panel(s, left + 49, y + 15, 10, 2, 1, WHITE);
-			panel(s, left + 49, y + 21, 10, 2, 1, WHITE);
-		}
-		writing(s, left + 85, y + 9, 650, 19, 1, INK, row->name);
-		writing(s, left + 774, y + 11, 137, 17, 1, MUTE, folder ? "文件夹" : "文件");
-		if (!folder) {
-			file_size(line, sizeof(line), (uintmax_t)row->info.st_size);
-			writing(s, left + 925, y + 11, 147, 17, 1, MUTE, line);
-		}
-		hot(ui, left + 24, y, 1053, 42, '1' + (int)i);
-	}
-	if (!b->count) {
-		file_art(s, left + 517, top + 232, 56);
-		centered_caption(s, left + 277, top + 312, 540, 24, 1, INK, PANEL,
-				 b->offset ? "这一页已变化" : "这个文件夹没有可显示的项目");
-		centered_caption(s, left + 249, top + 354, 596, 17, 1, MUTE, PANEL,
-				 b->offset ? "可刷新目录或回上一页" : "隐藏项和符号链接已略过");
-	}
-	panel(s, left + 24, top + 540, 1053, 1, 0, FOCUS);
-	if (b->error) {
-		writing(s, left + 37, top + 562, 988, 18, 1, 0x924525, "目录或条目已变化，按 R 刷新。");
-	} else if (b->details && b->selected < b->count) {
-		const struct file_entry *row = &b->rows[b->selected];
-		char when[48];
-
-		writing(s, left + 37, top + 551, 1016, 18, 2, INK, row->name);
-		format_time(when, sizeof(when), row->info.st_mtime, "%Y-%m-%d %H:%M");
-		snprintf(line, sizeof(line), "%ju 字节   ·   修改于 %s", (uintmax_t)row->info.st_size, when);
-		writing(s, left + 37, top + 609, 1016, 17, 1, MUTE, line);
-	} else if (b->count) {
-		writing(s, left + 37, top + 565, 1016, 17, 1, MUTE,
-			"↑ ↓ 选择   Enter 进入文件夹或查看文件信息");
-	}
-	snprintf(line, sizeof(line), "第 %zu 页   ·   本页 %zu 项", b->offset / FILE_PAGE + 1, b->count);
-	writing(s, left + 37, top + 659, 556, 17, 1, MUTE, line);
-	if (b->offset)
-		file_chip(ui, s, left + 789, top + 649, 132, "上一页 P", 'p');
-	if (b->more)
-		file_chip(ui, s, left + 936, top + 649, 141, "下一页 ]", ']');
+	files_ui_draw(window->view, s, left, top, ui->preedit);
 }
 
 static void app_icon_draw(struct surface *s, int x, int y, const struct app_icon *icon)
@@ -2261,6 +2338,16 @@ void canvas_ui_draw(struct canvas_ui *ui, struct surface *s, const struct deskto
 			     ui->mode == CANVAS_MANAGE;
 
 	enum canvas_wallpaper choice = layout->wallpaper;
+	/* A picture of the user's own stands in for the built-in wallpaper while
+	 * the layout on show keeps the wallpaper of the canvas. Under the
+	 * appearance panel and in a preview another built-in one is shown. */
+	const struct wallpaper_picture *own =
+		layout->wallpaper == ui->layout.wallpaper && ui->local_picture.rgb ? &ui->local_picture : NULL;
+	/* The picker belongs to the appearance panel: a canvas that turned
+	 * elsewhere while it was open has closed it. */
+	if (ui->picker && ui->mode != CANVAS_FILES)
+		close_file_window(&ui->picker);
+	struct canvas_file_window *files = files_window(ui);
 
 	if (!show_wallpaper)
 		wallpaper_clear(&ui->wallpaper);
@@ -2269,9 +2356,9 @@ void canvas_ui_draw(struct canvas_ui *ui, struct surface *s, const struct deskto
 		if (notices_open) {
 			int wp_w = (DESKTOP_WIDTH - DESKTOP_NOTICE_WIDTH) * s->width / DESKTOP_WIDTH;
 			int wp_h = DESKTOP_DOCK_Y * s->height / DESKTOP_HEIGHT;
-			wp_failed = wallpaper_draw_fit_rect(&ui->wallpaper, choice, s, 0, 0, wp_w, wp_h);
+			wp_failed = wallpaper_draw_fit_source(&ui->wallpaper, choice, own, s, 0, 0, wp_w, wp_h);
 		} else {
-			wp_failed = wallpaper_draw(&ui->wallpaper, choice, s);
+			wp_failed = wallpaper_draw_source(&ui->wallpaper, choice, own, s);
 		}
 	}
 	if (wp_failed)
@@ -2310,7 +2397,7 @@ void canvas_ui_draw(struct canvas_ui *ui, struct surface *s, const struct deskto
 		break;
 	case CANVAS_FILES:
 		draw_cards(ui, s, readings->ram, readings->disk);
-		draw_file_window(ui, s);
+		draw_file_window(ui, s, files);
 		break;
 	default: draw_cards(ui, s, readings->ram, readings->disk); break;
 	}
@@ -2389,8 +2476,12 @@ static void open_files(struct canvas_ui *ui)
 	int reopening = window != NULL;
 
 	if (!reopening) {
+		/* The view brings the engine of files_ui.c up on the canvas's directory. */
 		window = calloc(1, sizeof(*window));
-		if (!window || file_browser_open(&window->browser, ui->files_root)) {
+		if (window)
+			window->view = files_ui_open(ui->files_root, 0);
+		if (!window || !window->view) {
+			files_ui_close(window ? window->view : NULL);
 			free(window);
 			ui->result = CANVAS_OK;
 			strcpy(ui->app_notice, "打不开当前目录。请检查目录是否可读。");
@@ -2408,6 +2499,50 @@ static void open_files(struct canvas_ui *ui)
 	ui->app_notice[0] = 0;
 	ui->result = CANVAS_OK;
 	puts(reopening ? "File manager restored." : "File manager opened.");
+}
+
+/* The Files window as the picker of a wallpaper picture: it opens on the
+ * pictures of the user, shows images only, and goes back to the appearance
+ * panel once it has a picture or is cancelled. */
+static void open_picker(struct canvas_ui *ui)
+{
+	struct canvas_file_window *window = calloc(1, sizeof(*window));
+
+	if (window)
+		window->view = files_ui_open(NULL, 1);
+	if (!window || !window->view) {
+		files_ui_close(window ? window->view : NULL);
+		free(window);
+		strcpy(ui->app_notice, "打不开图片文件夹。请检查主目录是否可读。");
+		puts("Wallpaper picker could not open.");
+		return;
+	}
+	window->picking = 1;
+	window->canvas_id = ui->current.id;
+	window->x = (WIDTH - FILE_WINDOW_WIDTH) / 2 - 5;
+	window->y = 97;
+	ui->picker = window;
+	ui->mode = CANVAS_FILES;
+	ui->app_notice[0] = 0;
+	puts("Wallpaper picker opened.");
+}
+
+/* The canvas goes back to its built-in wallpaper, for good. */
+static void restore_wallpaper(struct canvas_ui *ui)
+{
+	char reason[120];
+
+	if (!ui->local_picture.rgb) {
+		strcpy(ui->app_notice, "这张画布现在用的就是内置壁纸。");
+		return;
+	}
+	if (wallpaper_pick_restore(ui, reason, sizeof(reason)) != 0) {
+		snprintf(ui->app_notice, sizeof(ui->app_notice), "%s", reason);
+		puts("Local wallpaper dropped for this run only.");
+	} else {
+		strcpy(ui->app_notice, "已恢复内置壁纸。");
+		puts("Local wallpaper removed.");
+	}
 }
 
 static void pick_app_page(struct canvas_ui *ui, size_t offset)
@@ -2798,9 +2933,13 @@ static enum canvas_control app_input(struct canvas_ui *ui, unsigned char key)
 void canvas_ui_arrow(struct canvas_ui *ui, enum canvas_arrow arrow)
 {
 	if (ui->mode == CANVAS_FILES) {
-		if (arrow == CANVAS_UP || arrow == CANVAS_DOWN || arrow == CANVAS_LEFT)
-			file_browser_key(&(*file_window_slot(ui))->browser,
-					 arrow == CANVAS_UP ? 'k' : arrow == CANVAS_DOWN ? 'j' : 'u');
+		/* The console's cursor keys reach the window; Up and Down are its
+		 * list, Left goes up a level and Right opens the entry. */
+		static const enum files_ui_arrow arrows[4] = { FILES_ARROW_UP, FILES_ARROW_DOWN, FILES_ARROW_LEFT, FILES_ARROW_RIGHT };
+		struct canvas_file_window *window = files_window(ui);
+
+		if (window)
+			(void)files_after(ui, window, files_ui_arrow(window->view, files_host(ui, window), arrows[arrow], 0, 0));
 		return;
 	}
 	if (ui->mode == CANVAS_SWITCHER) {
@@ -2929,10 +3068,13 @@ int canvas_ui_drag_clear(struct canvas_ui *ui)
 		ui->x11[ui->x11_active].dragging = 0;
 	}
 	if (ui->mode == CANVAS_FILES) {
-		struct canvas_file_window *window = *file_window_slot(ui);
+		struct canvas_file_window *window = files_window(ui);
 
-		visible |= window->moving;
-		window->moving = 0;
+		if (window) {
+			visible |= window->moving;
+			window->moving = 0;
+			files_ui_drag_clear(window->view);
+		}
 	}
 	return visible;
 }
@@ -2969,17 +3111,24 @@ int canvas_ui_drag_hint(struct canvas_ui *ui, int from_x, int from_y, int x, int
 		return 1;
 	}
 	if (ui->mode == CANVAS_FILES) {
-		struct canvas_file_window *window = *file_window_slot(ui);
+		struct canvas_file_window *window = files_window(ui);
 		int left, top;
 
-		if (!file_window_position(window, from_x, from_y, x, y, &left, &top))
-			return canvas_ui_drag_clear(ui);
-		if (window->moving && left == window->drag_x && top == window->drag_y)
+		if (!window)
 			return 0;
-		window->moving = 1;
-		window->drag_x = left;
-		window->drag_y = top;
-		return 1;
+		if (file_window_position(window, from_x, from_y, x, y, &left, &top)) {
+			if (window->moving && left == window->drag_x && top == window->drag_y)
+				return 0;
+			window->moving = 1;
+			window->drag_x = left;
+			window->drag_y = top;
+			return 1;
+		}
+		if (window->moving)
+			return canvas_ui_drag_clear(ui);
+		/* Held elsewhere in the window, the button draws a selection from the
+		 * row it went down on to the row it is over. */
+		return files_ui_drag(window->view, files_host(ui, window), from_x, from_y, x, y);
 	}
 	if (ui->mode != CANVAS_DESKTOP)
 		return canvas_ui_drag_clear(ui);
@@ -3071,12 +3220,17 @@ enum desktop_pointer canvas_ui_pointer(struct canvas_ui *ui, int x, int y, int p
 		}
 	}
 	if (ui->mode == CANVAS_FILES) {
-		struct canvas_file_window *window = *file_window_slot(ui);
+		struct canvas_file_window *window = files_shown(ui);
 
-		if (window && (window->moving ||
+		if (!window)
+			return DESKTOP_POINTER_ARROW;
+		if (window->moving ||
 		    (x >= window->x && x < window->x + FILE_MINIMIZE_X &&
-		     y >= window->y && y < window->y + FILE_TITLE_HEIGHT)))
+		     y >= window->y && y < window->y + FILE_TITLE_HEIGHT))
 			return pressed ? DESKTOP_POINTER_GRABBING : DESKTOP_POINTER_GRAB;
+		/* Over the search box and the name box the pointer is the I-beam. */
+		if (files_ui_text_at(window->view, window->x, window->y, x, y))
+			return DESKTOP_POINTER_TEXT;
 	}
 	return DESKTOP_POINTER_ARROW;
 }
@@ -3097,6 +3251,15 @@ void canvas_ui_context(struct canvas_ui *ui, int x, int y)
 			ui->app_notice[0] = 0;
 			return;
 		}
+	}
+	if (ui->mode == CANVAS_FILES) {
+		/* Inside the window the right button opens the menu of the place it is
+		 * over; the canvas behind the window has none. */
+		struct canvas_file_window *window = files_window(ui);
+
+		if (window)
+			(void)files_after(ui, window, files_ui_context(window->view, files_host(ui, window), x, y));
+		return;
 	}
 	if (ui->mode == CANVAS_SWITCHER) {
 		size_t index = overview_at(ui, x, y);
@@ -3140,14 +3303,17 @@ void canvas_ui_drop(struct canvas_ui *ui, int from_x, int from_y, int x, int y)
 		return;
 	}
 	if (ui->mode == CANVAS_FILES) {
-		struct canvas_file_window *window = *file_window_slot(ui);
+		struct canvas_file_window *window = files_window(ui);
 		int left, top;
 
+		if (!window)
+			return;
 		if (file_window_position(window, from_x, from_y, x, y, &left, &top)) {
 			window->x = left;
 			window->y = top;
 			puts("File manager window moved.");
 		}
+		files_ui_drag_clear(window->view);
 		return;
 	}
 	if (ui->mode != CANVAS_DESKTOP)
@@ -3200,6 +3366,48 @@ enum canvas_control canvas_ui_key(struct canvas_ui *ui, unsigned char key)
 		}
 		return CANVAS_STAY;
 	}
+	if (ui->mode == CANVAS_FILES) {
+		struct canvas_file_window *window = files_window(ui);
+		unsigned char lower = key >= 'A' && key <= 'Z' ? (unsigned char)(key + 'a' - 'A') : key;
+		enum files_ui_result result;
+		int picker;
+
+		if (!window)
+			return CANVAS_STAY;
+		picker = window->picking;
+		/* The window has the key first: a text box, a menu or a dialog on
+		 * show takes every key as it was typed. */
+		result = files_ui_key(window->view, files_host(ui, window),
+				      window->view->focus == FILES_FOCUS_NAME || window->view->focus == FILES_FOCUS_SEARCH ?
+				      key : lower);
+		(void)files_after(ui, window, result);
+		if (result != FILES_UI_IGNORED)
+			return CANVAS_STAY;
+		if (picker && !ui->picker)
+			return CANVAS_STAY;
+		if (key == 27) {
+			files_dismiss(ui, picker ? ui->picker : window);
+			return CANVAS_STAY;
+		}
+		if (key == 'n')
+			return CANVAS_OPEN_NOTICES;
+		if (key == 's')
+			return CANVAS_OPEN_SETTINGS;
+		if (key == 'f')
+			return CANVAS_STAY;
+		if ((key == '-' && !picker) || key == 'a' || key == 'd' || key == 'q' || key == 'm' || key == 'e') {
+			/* The canvas keeps its own letters: the window stays open on it. */
+			ui->mode = CANVAS_DESKTOP;
+			clear_app_icons(ui);
+			if (key == '-') {
+				window->minimized = 1;
+				puts("File manager minimized.");
+				return CANVAS_STAY;
+			}
+		} else {
+			return CANVAS_STAY;
+		}
+	}
 	if (ui->mode == CANVAS_RENAME) {
 		rename_input(ui, key);
 		return CANVAS_STAY;
@@ -3210,39 +3418,8 @@ enum canvas_control canvas_ui_key(struct canvas_ui *ui, unsigned char key)
 		timer_input(ui, key);
 		return CANVAS_STAY;
 	}
-	if (ui->mode == CANVAS_FILES) {
-		struct canvas_file_window **slot = file_window_slot(ui);
-		struct canvas_file_window *window = *slot;
-
-		if (key == 27) {
-			ui->mode = window->back;
-			close_file_window(slot);
-			puts("File manager closed.");
-			return CANVAS_STAY;
-		}
-		if (key == 'n')
-			return CANVAS_OPEN_NOTICES;
-		if (key == 's')
-			return CANVAS_OPEN_SETTINGS;
-		if (key == 'f')
-			return CANVAS_STAY;
-		if (key == '-' || key == 'a' || key == 'd' || key == 'q' || key == 'm' || key == 'e') {
-			ui->mode = CANVAS_DESKTOP;
-			clear_app_icons(ui);
-			if (key == '-') {
-				window->minimized = 1;
-				puts("File manager minimized.");
-				return CANVAS_STAY;
-			}
-		} else {
-			size_t depth = window->browser.depth;
-
-			file_browser_key(&window->browser, key);
-			if (window->browser.depth > depth)
-				puts("File manager entered a folder.");
-			return CANVAS_STAY;
-		}
-	}
+	if (ui->mode == CANVAS_FILES)
+		return CANVAS_STAY;
 	if (key == 'q')
 		return CANVAS_EXIT;
 	if (key == 27 && ui->mode == CANVAS_SWITCHER) {
@@ -3419,6 +3596,10 @@ enum canvas_control canvas_ui_key(struct canvas_ui *ui, unsigned char key)
 			ui->draft.dock = (ui->draft.dock + 1) % 3;
 		else if (key == '7')
 			ui->draft.notice = (ui->draft.notice + 1) % 3;
+		else if (key == '8')
+			open_picker(ui);
+		else if (key == '9')
+			restore_wallpaper(ui);
 		else if ((key == '\r' || key == '\n') && ui->result != CANVAS_STALE)
 			apply_appearance(ui);
 		break;
@@ -3453,8 +3634,10 @@ enum canvas_control canvas_ui_key(struct canvas_ui *ui, unsigned char key)
 	return CANVAS_STAY;
 }
 
-enum canvas_control canvas_ui_click(struct canvas_ui *ui, int x, int y)
+enum canvas_control canvas_ui_click_modifiers(struct canvas_ui *ui, int x, int y, int ctrl, int shift)
 {
+	struct canvas_file_window *files = files_shown(ui);
+
 	if (ui->dock_menu) {
 		ui->dock_menu = 0;
 		for (size_t i = ui->hit_count; i > 0; --i) {
@@ -3497,11 +3680,12 @@ enum canvas_control canvas_ui_click(struct canvas_ui *ui, int x, int y)
 					x11_restore(ui, dock);
 				return CANVAS_STAY;
 			}
-			if (ui->mode == CANVAS_FILES && hit->key >= FILE_PATH_MOUSE) {
-				file_browser_level(&(*file_window_slot(ui))->browser,
-						   (size_t)(hit->key - FILE_PATH_MOUSE));
-				return CANVAS_STAY;
-			}
+			/* The two buttons of the title bar are the canvas's own: they act
+			 * as the Esc and the - keys, so a name box or a dialog on show
+			 * ends first. Below the bar the window finds the place of the
+			 * click itself. */
+			if (files && (hit->key == 27 || hit->key == '-'))
+				return canvas_ui_key(ui, (unsigned char)hit->key);
 			if (ui->mode == CANVAS_APPS && hit->key >= APP_MOUSE) {
 				if (hit->key >= APP_PIN_MOUSE)
 					begin_pin(ui, (size_t)(hit->key - APP_PIN_MOUSE));
@@ -3523,5 +3707,71 @@ enum canvas_control canvas_ui_click(struct canvas_ui *ui, int x, int y)
 			return canvas_ui_key(ui, (unsigned char)hit->key);
 		}
 	}
+	if (files) {
+		/* Below its title bar the Files window is one surface without hit
+		 * targets of the canvas: it looks the place up itself. */
+		(void)files_after(ui, files, files_ui_click(files->view, files_host(ui, files), x, y, ctrl, shift));
+	}
 	return CANVAS_STAY;
+}
+
+enum canvas_control canvas_ui_click(struct canvas_ui *ui, int x, int y)
+{
+	return canvas_ui_click_modifiers(ui, x, y, 0, 0);
+}
+
+int canvas_ui_sequence(struct canvas_ui *ui, const unsigned char *seq, size_t len)
+{
+	struct canvas_file_window *window = files_window(ui);
+
+	/* Only the Files window knows escape sequences today; the others are left
+	 * to the shell. */
+	if (!window || !len)
+		return 0;
+	return files_ui_sequence(window->view, files_host(ui, window), seq, len) != FILES_UI_IGNORED;
+}
+
+int canvas_ui_focus_field(struct canvas_ui *ui, struct canvas_text_field *field)
+{
+	struct canvas_file_window *window = files_shown(ui);
+
+	if (!window)
+		return 0;
+	return files_ui_focus_field(window->view, window->x, window->y, field);
+}
+
+int canvas_ui_files_bounds(struct canvas_ui *ui, int *x, int *y, int *width, int *height)
+{
+	struct canvas_file_window *window = files_shown(ui);
+
+	if (!window || window->minimized)
+		return 0;
+	*x = window->x;
+	*y = window->y;
+	*width = FILE_WINDOW_WIDTH;
+	*height = FILE_WINDOW_HEIGHT;
+	return 1;
+}
+
+void canvas_ui_text_changed(void *context, int overflow)
+{
+	struct canvas_ui *ui = context;
+	struct canvas_file_window *window = files_shown(ui);
+	struct files_ui *view;
+
+	/* The box knows its text; what the input method left is shown as it is. */
+	(void)overflow;
+	if (!window)
+		return;
+	view = window->view;
+	/* A word the input method puts into the search box filters the listing
+	 * as the typed keys do. */
+	if (view->focus == FILES_FOCUS_SEARCH && file_browser_set_search(&view->browser, view->search) != 0)
+		files_ui_engine_error(view, "搜索失败", NULL);
+	files_ui_settle(view);
+}
+
+void canvas_ui_set_preedit(struct canvas_ui *ui, const char *text)
+{
+	ui->preedit = text;
 }

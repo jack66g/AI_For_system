@@ -19,6 +19,7 @@ enum {
 	FILE_SEARCH_MAX = 256,
 	FILE_ERROR_MAX = 512,
 	FILE_HISTORY_MAX = 64,
+	FILE_SUFFIX_MAX = 256,
 };
 
 enum file_place {
@@ -116,6 +117,8 @@ struct file_browser {
 	int last_errno;
 	char last_error_path[PATH_MAX];
 	char last_error[FILE_ERROR_MAX];
+
+	char name_suffixes[FILE_SUFFIX_MAX];	/* NUL-separated ".jpg"-style suffixes; an empty first byte lets every name pass */
 };
 
 /* Core lifecycle and legacy keyboard/breadcrumb API */
@@ -149,6 +152,9 @@ void file_browser_set_sort(struct file_browser *, enum file_sort_field field,
 int file_browser_set_show_hidden(struct file_browser *, int show_hidden);
 size_t file_browser_total(const struct file_browser *);
 const struct file_entry *file_browser_entry(const struct file_browser *, size_t index);
+/* Keep every directory and only the files whose name ends with one of the
+ * comma-separated suffixes (".jpg,.png"); NULL or "" lifts the filter. */
+int file_browser_set_suffixes(struct file_browser *, const char *suffixes);
 
 /* Multi-selection (single, toggle, range, invert, all, clear) */
 int file_browser_select_single(struct file_browser *, size_t index);
@@ -161,6 +167,8 @@ void file_browser_select_clear(struct file_browser *);
 int file_browser_is_selected(const struct file_browser *, size_t index);
 size_t file_browser_selected_count(const struct file_browser *);
 size_t file_browser_get_selected(const struct file_browser *, size_t *indices, size_t capacity);
+/* Move the keyboard focus to an entry without touching the selection. */
+int file_browser_focus(struct file_browser *, size_t index);
 
 /* Real file operations with conflict policies */
 int file_browser_mkdir(struct file_browser *, const char *name,
@@ -184,6 +192,8 @@ enum file_clipboard_op file_browser_clipboard_op(const struct file_browser *);
 /* freedesktop.org Trash 1.0 (trash, inspect, restore, permanent delete, empty) */
 int file_browser_trash_dir(const struct file_browser *, char files_dir[PATH_MAX],
 			   char info_dir[PATH_MAX]);
+/* Entries in the trash, 0 when there is none. */
+size_t file_browser_trash_count(const struct file_browser *);
 int file_browser_trash_info(const struct file_browser *, const char *trash_name,
 			    struct file_trash_info *out);
 int file_browser_trash_path(struct file_browser *, const char *path,
@@ -202,9 +212,37 @@ int file_browser_delete_entry(struct file_browser *, const char *name,
 int file_browser_delete_selected(struct file_browser *, struct file_op_result *out);
 int file_browser_empty_trash(struct file_browser *, struct file_op_result *out);
 
+/* Queries the Files window asks before an operation: whether a name is taken
+ * in the open directory (1 or 0, -1 when it cannot tell); how many clipboard
+ * entries would meet an existing name where they are pasted, and the first of
+ * those names; whether the place a trashed entry came from is taken again
+ * (1 taken, 0 free, -1 when it cannot be told - and the two ways to fail are
+ * told apart by errno: EINVAL says the entry's record is broken, any other
+ * errno says the record was readable but its place could not be examined).
+ * The path asked about is the canonical one a restore would really write to. */
+int file_browser_name_exists(const struct file_browser *, const char *name);
+size_t file_browser_paste_conflicts(const struct file_browser *, char first[NAME_MAX + 1]);
+int file_browser_restore_conflict(const struct file_browser *, const char *trash_name);
+
 /* Detailed error reporting */
 int file_browser_last_errno(const struct file_browser *);
 const char *file_browser_last_error(const struct file_browser *);
 const char *file_browser_last_error_path(const struct file_browser *);
+
+/* Test-only fault injection. A failure in the middle of the destructive
+ * paths (a tree removal that dies halfway, a rename that is refused) cannot
+ * be arranged on a healthy filesystem, so the unit tests arm one of these
+ * faults to make the matching step fail once with EIO, as if the syscall had
+ * said so. Production never arms any of them, and an unarmed fault costs a
+ * single array read. */
+enum {
+	FILE_TEST_FAULT_REMOVE_NTH = 1,	/* the n-th unlink/rmdir of a tree removal */
+	FILE_TEST_FAULT_EXCHANGE,	/* the atomic exchange of the two entries */
+	FILE_TEST_FAULT_SWAP_OLD,	/* the rename that moves the old entry aside */
+	FILE_TEST_FAULT_PLACE,		/* the rename that puts the new entry in place */
+};
+/* Arm (nth > 0) or disarm (nth == 0) one kind of fault; REMOVE_NTH counts
+ * the removal operations since that fault was armed. */
+void file_browser_test_arm_fault(int kind, int nth);
 
 #endif

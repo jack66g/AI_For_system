@@ -13,7 +13,7 @@ endif
 
 BINARY := $(BUILD_DIR)/aik-desktop-graphics
 CLIENT := ../../ai-runtime/observation/watch.c ../../ai-runtime/observation/wire.c ../../shared/storage/store_json.c
-CANVAS := canvas_layout.c canvas_store.c canvas_ui.c file_browser.c app_catalog.c wallpaper.c ../../../user/ai-runtime/occ/occ_tools/sha256.c
+CANVAS := canvas_layout.c canvas_store.c canvas_ui.c file_browser.c files_ui.c files_ui_text.c app_catalog.c wallpaper.c wallpaper_pick.c wallpaper_pick_jpeg.c ../../../user/ai-runtime/occ/occ_tools/sha256.c
 ARTWORK := wallpaper_assets.S wallpapers/fjord.png wallpapers/basalt.png edge-companion.png
 # Original dock icons from assets/refresh-2026-12, embedded in the binary. The
 # assembly is generated so that every icon keeps its symbol pair even when its
@@ -22,7 +22,7 @@ ICON_ROOT := assets/refresh-2026-12
 APP_ICONS := files settings terminal ai-workspace workspaces pictures
 STATUS_ICONS := launcher keyboard network volume notifications send microphone
 ICON_ASSEMBLY := $(BUILD_DIR)/dock_assets.S
-CANVAS_HEADERS := canvas_layout.h canvas_store.h canvas_ui.h file_browser.h app_catalog.h wallpaper.h ../../../user/ai-runtime/occ/occ_tools/sha256.h ../../../user/ai-runtime/occ/occ_utf8.h
+CANVAS_HEADERS := canvas_layout.h canvas_store.h canvas_ui.h file_browser.h files_ui.h files_ui_text.h app_catalog.h wallpaper.h wallpaper_pick.h wallpaper_pick_jpeg.h ../../../user/ai-runtime/occ/occ_tools/sha256.h ../../../user/ai-runtime/occ/occ_utf8.h
 SQLITE := ../../shared/storage/libsqlite3.a
 HEADERS := ../../ai-runtime/observation/observer.h ../../ai-runtime/observation/wire.h ../../../user/shared/include/store/store_json.h
 
@@ -140,6 +140,21 @@ test-ime-fields: $(BINARY)
 	AIK_IME_DATA="$(RIME_DATA)" python3 ../../../tests/desktop/native/test_ime_fields.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
 		"$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)" "$(OCC)" "$(IME)"
 
+# The same over the two text boxes of the Files window, which make a folder and
+# rename a file with the word the input method gives them. Its tree is the one
+# files_ui_sandbox.sh makes, on a temporary filesystem as for the frame test of
+# test-files-ui.
+.PHONY: test-files-ime
+test-files-ime: $(BINARY)
+	$(MAKE) -C ../../../user/input-method/aikime all
+	$(MAKE) -C ../../ai-runtime/observation BUILD_DIR="$(abspath $(BUILD_DIR))" all \
+		"$(abspath $(BUILD_DIR))/test_occ_database"
+	@set -eu; log="$(abspath $(BUILD_DIR))/files-ime.log"; \
+		if AIK_IME_DATA="$(RIME_DATA)" sh ../../../tests/desktop/native/files_ui_sandbox.sh tmpfs "$(FILES_UI_SANDBOX)" \
+			python3 ../../../tests/desktop/native/test_files_ime.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
+			"$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)" "$(OCC)" "$(IME)" > "$$log" 2>&1; then rc=0; else rc=$$?; fi; \
+		cat "$$log"; exit "$$rc"
+
 # The pinyin engine lost in mid-session comes back in the same session: every
 # entry of the 中/英 switch asks the desktop for it again, letters go straight in
 # while it starts, the launches are bounded, ten losses cost no descriptor, and
@@ -220,3 +235,60 @@ test-apps: $(BINARY)
 		"$(abspath $(BUILD_DIR))/test_occ_database"
 	python3 ../../../tests/desktop/native/test_apps.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
 		"$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)"
+
+WALLPAPER_PICK_TEST := $(BUILD_DIR)/test_wallpaper_pick
+
+$(WALLPAPER_PICK_TEST): ../../../tests/desktop/native/test_wallpaper_pick.c wallpaper_pick.c wallpaper_pick_jpeg.c canvas_layout.c $(CANVAS_HEADERS) ../../shared/storage/store_json.c $(HEADERS) $(SQLITE)
+	mkdir -p "$(BUILD_DIR)"
+	$(CC) $(CPPFLAGS) $(DISPLAY_CFLAGS) $(CFLAGS) $(LDFLAGS) ../../../tests/desktop/native/test_wallpaper_pick.c \
+		wallpaper_pick.c wallpaper_pick_jpeg.c canvas_layout.c ../../shared/storage/store_json.c $(SQLITE) \
+		$(DISPLAY_LIBS) $(LDLIBS) -lpthread -ldl -lm -o "$@"
+
+# The decoders of the wallpaper pictures (PNG, BMP, JPEG, WebP) and the canvas
+# state that keeps a picture, inside a disposable root.
+.PHONY: test-wallpaper-pick
+test-wallpaper-pick: $(WALLPAPER_PICK_TEST)
+	@set -eu; root=$$(mktemp -d); trap 'rm -rf "$$root"' EXIT; "$(WALLPAPER_PICK_TEST)" "$$root"
+
+FILES_UI_TEST := $(BUILD_DIR)/test_files_ui
+# Where the tests of the Files window make the trees they change, never under
+# a shared temporary one: the frameless test in a plain directory of its own
+# (it checks what its next input could change, and the permissions of the
+# files count as the user's), the pty test on a temporary filesystem of its
+# own (it has no path guard, only what it sees of the frame).
+FILES_UI_SANDBOX := $(abspath $(BUILD_DIR))/files-ui-sandbox
+
+$(FILES_UI_TEST): ../../../tests/desktop/native/test_files_ui.c files_ui.c files_ui_text.c file_browser.c wallpaper_pick.c wallpaper_pick_jpeg.c canvas_layout.c $(CANVAS_HEADERS) ../../shared/storage/store_json.c $(HEADERS) $(SQLITE)
+	mkdir -p "$(BUILD_DIR)"
+	$(CC) $(CPPFLAGS) $(DISPLAY_CFLAGS) $(CFLAGS) $(LDFLAGS) ../../../tests/desktop/native/test_files_ui.c \
+		files_ui.c files_ui_text.c file_browser.c wallpaper_pick.c wallpaper_pick_jpeg.c canvas_layout.c \
+		../../shared/storage/store_json.c $(SQLITE) $(DISPLAY_LIBS) $(LDLIBS) -lpthread -ldl -lm -o "$@"
+
+# The Files window of the graphical canvas. Without a frame first: its text
+# boxes (the search box and the name box) key by key, then the window on a real
+# directory tree of its own, driven with keys, escape sequences, clicks with
+# their modifiers, the wheel and a drag. Then through the pty of the frame
+# preview: keys and terminal mouse reports as the console hands them over, and
+# a local picture chosen as the wallpaper. Both stop before they change
+# anything outside their tree, which is kept when they fail. The gate wants
+# every check of the frameless test to have run: a skipped check is a
+# permission check that did not, and the target fails on it.
+.PHONY: test-files-ui
+test-files-ui: $(BINARY) $(WALLPAPER_PICK_TEST) $(FILES_UI_TEST)
+	$(MAKE) -C ../../ai-runtime/observation BUILD_DIR="$(abspath $(BUILD_DIR))" all \
+		"$(abspath $(BUILD_DIR))/test_occ_database"
+	@set -eu; root=$$(mktemp -d); trap 'rm -rf "$$root"' EXIT; "$(WALLPAPER_PICK_TEST)" "$$root"
+	@set -eu; log="$(abspath $(BUILD_DIR))/files-ui-frameless.log"; \
+		if sh ../../../tests/desktop/native/files_ui_sandbox.sh dir "$(FILES_UI_SANDBOX)" "$(FILES_UI_TEST)" > "$$log" 2>&1; then rc=0; else rc=$$?; fi; \
+		cat "$$log"; \
+		if [ "$$rc" -ne 0 ]; then echo "test-files-ui: the frameless test failed (rc=$$rc)"; exit "$$rc"; fi; \
+		skipped=$$(sed -n 's/^test_files_ui: [0-9]* checks, [0-9]* passed, [0-9]* failed, \([0-9]*\) skipped$$/\1/p' "$$log" | tail -n 1); \
+		if [ "$${skipped:-x}" != 0 ]; then \
+			echo "test-files-ui: the frameless test skipped $${skipped:-?} of its checks (the gate allows none)"; \
+			exit 1; \
+		fi
+	@set -eu; log="$(abspath $(BUILD_DIR))/files-ui-frame.log"; \
+		if sh ../../../tests/desktop/native/files_ui_sandbox.sh tmpfs "$(FILES_UI_SANDBOX)" \
+			python3 ../../../tests/desktop/native/test_files_ui.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
+			"$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)" > "$$log" 2>&1; then rc=0; else rc=$$?; fi; \
+		cat "$$log"; exit "$$rc"
