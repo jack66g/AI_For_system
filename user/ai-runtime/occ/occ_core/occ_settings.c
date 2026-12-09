@@ -27,6 +27,9 @@
 static int g_inited;
 static int g_ac = 1;		/* 缺省全 on */
 static int g_mem = 1;
+static char g_perm[16] = OCC_SETTINGS_PERM_AUTO;	/* LD-01 档位；
+			 * 缺省 auto（新装默认）；坏文件路径显式落
+			 * readonly（最窄，见 occ_settings.h 头注） */
 static char g_load_err[256];
 static char g_path[SET_PATH_MAX];
 static char g_dir[SET_PATH_MAX];
@@ -133,6 +136,26 @@ static int s_ensure_dir(char *err, size_t errlen)
 	return -1;
 }
 
+/* permission_mode 值 token：剥可选成对引号后须为三档之一。0=合法 */
+static int s_mode_token(const char *v, char *tok, size_t cap)
+{
+	size_t n = strlen(v);
+
+	if (n >= 2 && v[0] == '"' && v[n - 1] == '"') {
+		v += 1;
+		n -= 2;
+	}
+	if (n == 0 || n >= cap)
+		return -1;
+	memcpy(tok, v, n);
+	tok[n] = '\0';
+	if (strcmp(tok, OCC_SETTINGS_PERM_READONLY) &&
+	    strcmp(tok, OCC_SETTINGS_PERM_AUTO) &&
+	    strcmp(tok, OCC_SETTINGS_PERM_FULL))
+		return -1;
+	return 0;
+}
+
 /* 追加一行审计（best-effort；值未变路径不调用） */
 static void s_audit(const char *name, int old, int on, const char *source,
 		    int ok)
@@ -155,6 +178,49 @@ static void s_audit(const char *name, int old, int on, const char *source,
 		     (long long)time(NULL), (long)getuid(),
 		     name ? name : "(none)", old ? "on" : "off",
 		     on ? "on" : "off", source ? source : "(none)",
+		     ok ? "ok" : "write-failed");
+	if (n > 0) {
+		size_t off = 0;
+		size_t len = (size_t)n < sizeof(line) ? (size_t)n :
+			     sizeof(line) - 1;
+
+		while (off < len) {
+			ssize_t w = write(fd, line + off, len - off);
+
+			if (w < 0) {
+				if (errno == EINTR)
+					continue;
+				break;
+			}
+			if (w == 0)
+				break;
+			off += (size_t)w;
+		}
+	}
+	close(fd);
+}
+
+/* 同 s_audit，但 old/new 打字符串（permission_mode 行：档位串） */
+static void s_audit_str(const char *name, const char *old, const char *new,
+			const char *source, int ok)
+{
+	char apath[SET_PATH_MAX + 32];
+	char line[512];
+	int fd, n;
+
+	if (!g_dir[0])
+		return;
+	snprintf(apath, sizeof(apath), "%s/settings.audit", g_dir);
+	fd = open(apath, O_WRONLY | O_APPEND | O_CREAT, 0600);
+	if (fd < 0)
+		return;
+	(void)fchmod(fd, 0600);
+	n = snprintf(line, sizeof(line),
+		     "ts=%lld uid=%ld event=settings name=%s old=%s new=%s"
+		     " source=%s result=%s\n",
+		     (long long)time(NULL), (long)getuid(),
+		     name ? name : "(none)", old ? old : "(none)",
+		     new ? new : "(none)", source ? source : "(none)",
 		     ok ? "ok" : "write-failed");
 	if (n > 0) {
 		size_t off = 0;
@@ -256,7 +322,7 @@ int occ_settings_init(char *err, size_t errlen)
 	FILE *f;
 	char line[512];
 	int ac = 1, mem = 1;
-	int lineno = 0, bad = 0;
+	int lineno = 0, bad = 0, perm_seen = 0;
 	char badmsg[128] = "";
 
 	if (err && errlen)
@@ -264,6 +330,7 @@ int occ_settings_init(char *err, size_t errlen)
 	g_inited = 0;
 	g_ac = 1;
 	g_mem = 1;
+	snprintf(g_perm, sizeof(g_perm), "%s", OCC_SETTINGS_PERM_AUTO);
 	g_load_err[0] = '\0';
 	g_path[0] = '\0';
 	g_dir[0] = '\0';
@@ -275,15 +342,21 @@ int occ_settings_init(char *err, size_t errlen)
 				 "%s", err && err[0] ? err :
 				 "无法定位用户设置路径");
 		g_path[0] = '\0';
+		/* LD-01：路径/读面失败=坏文件族 → 最窄档（不得放宽） */
+		snprintf(g_perm, sizeof(g_perm), "%s",
+			 OCC_SETTINGS_PERM_READONLY);
 		return -1;
 	}
-	if (s_ensure_dir(err, errlen) != 0)
+	if (s_ensure_dir(err, errlen) != 0) {
+		snprintf(g_perm, sizeof(g_perm), "%s",
+			 OCC_SETTINGS_PERM_READONLY);
 		return -1;
+	}
 
 	f = fopen(g_path, "r");
 	if (!f) {
 		if (errno == ENOENT) {
-			g_inited = 1;	/* 缺失=缺省全 on，非错误 */
+			g_inited = 1;	/* 缺失=缺省全 on + auto，非错误 */
 			return 0;
 		}
 		snprintf(g_load_err, sizeof(g_load_err),
@@ -291,6 +364,8 @@ int occ_settings_init(char *err, size_t errlen)
 			 strerror(errno));
 		s_err(err, errlen, g_load_err);
 		g_inited = 1;		/* 后续 set 仍可修复文件 */
+		snprintf(g_perm, sizeof(g_perm), "%s",
+			 OCC_SETTINGS_PERM_READONLY);
 		return -1;
 	}
 	while (fgets(line, sizeof(line), f)) {
@@ -341,6 +416,20 @@ int occ_settings_init(char *err, size_t errlen)
 				break;
 			}
 			mem = v;
+		} else if (!strcmp(key, OCC_SETTINGS_PERMISSION_MODE)) {
+			char tok[16];
+
+			/* LD-01：值非法=整个文件按坏文件族处理（布尔项回
+			 * 缺省、档位回 readonly 最窄）——与 s_bool 失败同款 */
+			if (s_mode_token(val, tok, sizeof(tok)) != 0) {
+				snprintf(badmsg, sizeof(badmsg),
+					 "设置文件语法错误（第 %d 行 permission_mode 值）",
+					 lineno);
+				bad = 1;
+				break;
+			}
+			snprintf(g_perm, sizeof(g_perm), "%s", tok);
+			perm_seen = 1;
 		}
 		/* 未知键：忽略（前向兼容） */
 	}
@@ -354,6 +443,9 @@ int occ_settings_init(char *err, size_t errlen)
 	if (bad) {
 		g_ac = 1;
 		g_mem = 1;
+		/* LD-01：坏文件族 → 最窄档（用户选了 readonly 不得被放宽） */
+		snprintf(g_perm, sizeof(g_perm), "%s",
+			 OCC_SETTINGS_PERM_READONLY);
 		snprintf(g_load_err, sizeof(g_load_err), "%s——已按缺省全开",
 			 badmsg);
 		s_err(err, errlen, g_load_err);
@@ -362,6 +454,9 @@ int occ_settings_init(char *err, size_t errlen)
 	}
 	g_ac = ac;
 	g_mem = mem;
+	if (!perm_seen)	/* 旧版文件/新装：键缺失=auto（新装默认） */
+		snprintf(g_perm, sizeof(g_perm), "%s",
+			 OCC_SETTINGS_PERM_AUTO);
 	g_inited = 1;
 	return 0;
 }
@@ -374,6 +469,16 @@ int occ_settings_autocompact(void)
 int occ_settings_memory_write(void)
 {
 	return g_inited ? g_mem : 1;
+}
+
+int occ_settings_permission_mode(char *out, size_t cap)
+{
+	if (!out || cap == 0)
+		return 0;
+	/* g_perm 恒为三档之一（init 各路径显式维护）；未 init 时保持
+	 * 静态缺省 auto=新装默认 */
+	snprintf(out, cap, "%s", g_perm);
+	return 0;
 }
 
 int occ_settings_load_error(char *buf, size_t cap)
@@ -403,6 +508,25 @@ void occ_settings_fmt_local_ts(long long ms, char *buf, size_t cap)
 	if (localtime_r(&t, &tm) == NULL ||
 	    strftime(buf, cap, "%Y-%m-%d %H:%M:%S", &tm) == 0)
 		snprintf(buf, cap, "未知时间");
+}
+
+/* 三键整文件渲染（两个 setter 共用——布尔项与档位互不丢键） */
+static int s_render(char *content, size_t cap, int ac, int mem,
+		    const char *perm)
+{
+	int len;
+
+	len = snprintf(content, cap,
+		       "# OCC 用户设置（/autocompact /memory /permission 写入）\n"
+		       "autocompact = %s\n"
+		       "memory_write = %s\n"
+		       "permission_mode = \"%s\"\n",
+		       ac ? "true" : "false",
+		       mem ? "true" : "false",
+		       perm ? perm : OCC_SETTINGS_PERM_AUTO);
+	if (len < 0 || (size_t)len >= cap)
+		return -1;
+	return len;
 }
 
 int occ_settings_set(const char *name, int on, const char *source,
@@ -437,15 +561,11 @@ int occ_settings_set(const char *name, int on, const char *source,
 	if (on == old)
 		return 1;
 
-	len = snprintf(content, sizeof(content),
-		       "# OCC 用户设置（/autocompact /memory 写入）\n"
-		       "autocompact = %s\n"
-		       "memory_write = %s\n",
-		       (!strcmp(name, OCC_SETTINGS_AUTOCOMPACT) ? on : g_ac) ?
-		       "true" : "false",
-		       (!strcmp(name, OCC_SETTINGS_MEMORY_WRITE) ? on : g_mem) ?
-		       "true" : "false");
-	if (len < 0 || (size_t)len >= sizeof(content)) {
+	len = s_render(content, sizeof(content),
+		       !strcmp(name, OCC_SETTINGS_AUTOCOMPACT) ? on : g_ac,
+		       !strcmp(name, OCC_SETTINGS_MEMORY_WRITE) ? on : g_mem,
+		       g_perm);
+	if (len < 0) {
 		s_err(err, errlen, "内部错误：设置内容过长");
 		return -1;
 	}
@@ -459,6 +579,49 @@ int occ_settings_set(const char *name, int on, const char *source,
 	else
 		g_mem = on;
 	s_audit(name, old, on, source, 1);
+	return 0;
+}
+
+int occ_settings_set_permission_mode(const char *mode, const char *source,
+				     char *err, size_t errlen)
+{
+	char content[256];
+	char tok[16], old[16];
+	int len, rc;
+
+	if (err && errlen)
+		err[0] = '\0';
+	if (!mode || s_mode_token(mode, tok, sizeof(tok)) != 0) {
+		s_err(err, errlen,
+		      "非法档位（readonly|auto|full）");
+		return -1;
+	}
+	if (!g_inited) {
+		char e2[256];
+
+		(void)occ_settings_init(e2, sizeof(e2));
+	}
+	if (!g_inited || !g_path[0]) {
+		s_err(err, errlen, "设置存储不可用（路径未就绪）");
+		return -1;
+	}
+	snprintf(old, sizeof(old), "%s", g_perm);
+	if (!strcmp(old, tok))
+		return 1;	/* LD-01（E）：同档=空操作，不写盘不审计 */
+
+	len = s_render(content, sizeof(content), g_ac, g_mem, mode);
+	if (len < 0) {
+		s_err(err, errlen, "内部错误：设置内容过长");
+		return -1;
+	}
+	rc = s_atomic_write(content, (size_t)len, err, errlen);
+	if (rc != 0) {
+		s_audit_str(OCC_SETTINGS_PERMISSION_MODE, old, mode, source,
+			    0);
+		return -1;
+	}
+	snprintf(g_perm, sizeof(g_perm), "%s", mode);
+	s_audit_str(OCC_SETTINGS_PERMISSION_MODE, old, mode, source, 1);
 	return 0;
 }
 
@@ -569,6 +732,7 @@ void occ_settings_test_reset(void)
 	g_inited = 0;
 	g_ac = 1;
 	g_mem = 1;
+	snprintf(g_perm, sizeof(g_perm), "%s", OCC_SETTINGS_PERM_AUTO);
 	g_load_err[0] = '\0';
 	g_path[0] = '\0';
 	g_dir[0] = '\0';

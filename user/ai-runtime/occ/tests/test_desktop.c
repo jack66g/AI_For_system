@@ -35,6 +35,7 @@
 #include "occ_tools/occ_tools.h"
 #include "occ_tools/read_tools.h"
 #include "policy/ai_user_policy.h"
+#include "desktop/occ_chat.h"	/* LD-01：M/S/N 帧常量 */
 
 #include <sqlite3.h>
 
@@ -322,6 +323,11 @@ static int make_pending(const char *path)
 #include <time.h>
 
 static int g_confirm_stub_calls;
+
+/* LD-01：子进程环境开关（PERMS 握手 / OCC_USER_TIER 覆盖）。
+ * 缺省=都不设（既有用例与旧桌面协议逐字节相同的兼容面，拍板 F）。 */
+static int g_child_perms;
+static const char *g_child_tier;
 
 static int gate_confirm_yes(void *ud, const char *title, const char *detail)
 {
@@ -623,6 +629,44 @@ static int send_frame(int fd, char opcode, const char *payload, size_t len)
 	       fd_write_all(fd, payload, len) ? -1 : 0;
 }
 
+/* R1-D4：跑一个非会话子命令（真 occ 二进制：occ theme default），
+ * stderr 落 errpath、stdout 丢弃；返回退出码（-1=fork/exec 失败）。
+ * 子进程清掉桌面/档位通道变量，HOME 等继承测试进程（tmp 树）。 */
+static int run_occ_subcmd(const char *errpath)
+{
+	char exe[512];
+	pid_t pid;
+	int st = -1;
+
+	if (occ_binary_path(exe, sizeof(exe)))
+		return -1;
+	pid = fork();
+	if (pid < 0)
+		return -1;
+	if (pid == 0) {
+		int ef = open(errpath, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+		int nf = open("/dev/null", O_WRONLY);
+
+		if (nf >= 0) {
+			dup2(nf, STDOUT_FILENO);
+			close(nf);
+		}
+		if (ef >= 0) {
+			dup2(ef, STDERR_FILENO);
+			close(ef);
+		}
+		unsetenv("OCC_USER_TIER");
+		unsetenv("OCC_DESKTOP_CONFIRM");
+		unsetenv("OCC_DESKTOP_PERMS");
+		unsetenv("OCC_DESKTOP_SES_ALLOW");
+		execl(exe, exe, "theme", "default", (char *)NULL);
+		_exit(127);
+	}
+	if (waitpid(pid, &st, 0) < 0)
+		return -1;
+	return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+}
+
 static int turn_start(struct turn_child *t, const char *db, const char *sid,
 		      const char *ident, const char *prompt, int confirm,
 		      const char *ses_allow, const char *timeout_ms,
@@ -669,6 +713,14 @@ static int turn_start(struct turn_child *t, const char *db, const char *sid,
 			setenv("AIKERNEL_POLICY", policy, 1);
 		else
 			unsetenv("AIKERNEL_POLICY");
+		if (g_child_perms)
+			setenv("OCC_DESKTOP_PERMS", "1", 1);
+		else
+			unsetenv("OCC_DESKTOP_PERMS");
+		if (g_child_tier)
+			setenv("OCC_USER_TIER", g_child_tier, 1);
+		else
+			unsetenv("OCC_USER_TIER");
 		execl(exe, exe, "--desktop-chat", db, sid, ident,
 		      (char *)NULL);
 		_exit(127);
@@ -677,8 +729,13 @@ static int turn_start(struct turn_child *t, const char *db, const char *sid,
 	close(from_child[1]);
 	t->in_fd = to_child[1];
 	t->out_fd = from_child[0];
-	if (confirm)
+	if (confirm) {
+		/* LD-01：prompt==NULL=PERMS 握手面——P 由用例在 M/S/N
+		 * 之后手动发（OCC 先发 M、再收 setup 帧）。 */
+		if (!prompt)
+			return 0;
 		return send_frame(t->in_fd, 'P', prompt, strlen(prompt));
+	}
 	if (fd_write_all(t->in_fd, prompt, strlen(prompt)))
 		return -1;
 	close(t->in_fd);		/* plain：读到 EOF */
@@ -868,6 +925,44 @@ static int audit_file_count(const char *needle)
 	return count;
 }
 
+/* LD-01：任意文件行计数（settings.audit / settings.toml 断言用） */
+static int file_line_count(const char *path, const char *needle)
+{
+	FILE *f = fopen(path, "rb");
+	char line[2048];
+	int count = 0;
+
+	if (!f)
+		return 0;
+	while (fgets(line, sizeof(line), f))
+		if (strstr(line, needle))
+			count++;
+	fclose(f);
+	return count;
+}
+
+/* LD-01：M 帧字段提取（payload 按 TAB 分段；idx 从 0 起）。0=命中 */
+static int mfield(const char *payload, int idx, char *out, size_t cap)
+{
+	char buf[AIK_CHAT_CHUNK_BYTES + 1];
+	char *f[4];
+	int n = 0;
+	char *p;
+
+	snprintf(buf, sizeof(buf), "%s", payload);
+	f[n++] = buf;
+	for (p = buf; *p && n < 4; p++) {
+		if (*p == '\t') {
+			*p = '\0';
+			f[n++] = p + 1;
+		}
+	}
+	if (idx >= n)
+		return -1;
+	snprintf(out, cap, "%s", f[idx]);
+	return 0;
+}
+
 
 int main(int argc, char **argv)
 {
@@ -882,6 +977,12 @@ int main(int argc, char **argv)
 	occ_loop_result res;
 	occ_w2_gate gate;
 	int rc;
+
+	/* LD-01：auto/full 档的 turn 在无 C/A 往返时收口更快——mock 线程
+	 * 对已退出子进程的 HTTP 写会触发进程级 SIGPIPE。写面本就检查
+	 * 返回值（fd_write_all/send_frame→-1），忽略信号让竞态退化为
+	 * 可见的断言失败而不是测试进程暴毙。 */
+	signal(SIGPIPE, SIG_IGN);
 
 	if (argc == 3 && !strcmp(argv[1], "--make-pending"))
 		return make_pending(argv[2]);
@@ -935,6 +1036,7 @@ int main(int argc, char **argv)
 		snprintf(args, sizeof(args), "{\"path\":\"%s\"}", datafile);
 		sse_tool_then_text("read", args, "DESKTOP-READ-DONE");
 		memset(&gate, 0, sizeof(gate));
+		gate.user_tier = OCC_USER_TIER_AUTO;	/* LD-01：既有面=自动审批档（新装默认） */
 		gate.tier = OCC_W2_TIER_RESTRICTED;
 		audit_reset();
 		opts_base(&opts, &gate, "读文件");
@@ -963,6 +1065,7 @@ int main(int argc, char **argv)
 		snprintf(args, sizeof(args), "{\"path\":\"%s\"}", datafile);
 		sse_tool_then_text("read", args, "SHOULD-NOT-APPEAR");
 		memset(&gate, 0, sizeof(gate));
+		gate.user_tier = OCC_USER_TIER_AUTO;	/* LD-01：既有面=自动审批档（新装默认） */
 		gate.tier = OCC_W2_TIER_RESTRICTED;
 		audit_reset();
 		opts_base(&opts, &gate, "纯文本");
@@ -997,6 +1100,7 @@ int main(int argc, char **argv)
 		   "desk3-status-interrupted");
 		sse_text("SHOULD-NOT-REACH-THIS-TURN");
 		memset(&gate, 0, sizeof(gate));
+		gate.user_tier = OCC_USER_TIER_AUTO;	/* LD-01：既有面=自动审批档（新装默认） */
 		gate.tier = OCC_W2_TIER_RESTRICTED;
 		audit_reset();
 		opts_base(&opts, &gate, "继续");
@@ -1039,6 +1143,7 @@ int main(int argc, char **argv)
 		unlink(target);
 		sse_tool_then_text("write", args, "WRITE-ATTEMPTED");
 		memset(&gate, 0, sizeof(gate));
+		gate.user_tier = OCC_USER_TIER_AUTO;	/* LD-01：既有面=自动审批档（新装默认） */
 		gate.tier = OCC_W2_TIER_RESTRICTED;
 		audit_reset();
 		opts_base(&opts, &gate, "写文件");
@@ -1070,6 +1175,7 @@ int main(int argc, char **argv)
 		unlink(target);
 		sse_tool_then_text("write", args, "WRITE-ATTEMPTED");
 		memset(&gate, 0, sizeof(gate));
+		gate.user_tier = OCC_USER_TIER_AUTO;	/* LD-01：既有面=自动审批档（新装默认） */
 		gate.tier = OCC_W2_TIER_PRIVILEGED;
 		audit_reset();
 		opts_base(&opts, &gate, "写文件");
@@ -1103,6 +1209,7 @@ int main(int argc, char **argv)
 			 target);
 		sse_tool_then_text("write", args, "WRITE-ATTEMPTED");
 		memset(&gate, 0, sizeof(gate));
+		gate.user_tier = OCC_USER_TIER_AUTO;	/* LD-01：既有面=自动审批档（新装默认） */
 		gate.tier = OCC_W2_TIER_RESTRICTED;
 		audit_reset();
 		opts_base(&opts, &gate, "写文件");
@@ -1155,6 +1262,7 @@ int main(int argc, char **argv)
 			 target);
 		sse_tool_then_text("write", args, "WRITE-DONE");
 		memset(&gate, 0, sizeof(gate));
+		gate.user_tier = OCC_USER_TIER_AUTO;	/* LD-01：既有面=自动审批档（新装默认） */
 		gate.tier = OCC_W2_TIER_RESTRICTED;
 		audit_reset();
 		opts_base(&opts, &gate, "写文件");
@@ -1270,6 +1378,7 @@ int main(int argc, char **argv)
 		unlink(target);
 		sse_tool_then_text("write", args, "W1-YES-DONE");
 		memset(&gate, 0, sizeof(gate));
+		gate.user_tier = OCC_USER_TIER_AUTO;	/* LD-01：既有面=自动审批档（新装默认） */
 		gate.tier = OCC_W2_TIER_RESTRICTED;
 		gate.confirm = gate_confirm_yes;
 		gate.confirm_source = "desktop";
@@ -1387,6 +1496,7 @@ int main(int argc, char **argv)
 		unlink(target);
 		sse_tool_then_text("write", args, "W1-OFF-DONE");
 		memset(&gate, 0, sizeof(gate));
+		gate.user_tier = OCC_USER_TIER_AUTO;	/* LD-01：既有面=自动审批档（新装默认） */
 		gate.tier = OCC_W2_TIER_RESTRICTED;
 		gate.confirm = gate_confirm_yes;
 		g_confirm_stub_calls = 0;
@@ -1653,6 +1763,450 @@ int main(int argc, char **argv)
 				} else {
 					OK(0, "desk10-plain-start");
 				}
+			}
+			/* ---- LD-01：权限/模式帧（M/S/N）+ 用户三档 ----
+			 * policy 变量=restricted——正好覆盖上限夹住；full/
+			 * auto 的 W2 面用 policy-privileged（[default]
+			 * privileged）另起。W2 探针=mock 写 /var/tmp（出域
+			 * →W2）；W1 探针=mock 写 tmpdir（域内）。 */
+			{
+				struct turn_child t;
+				char tbuf[8192];
+				char mbuf[256], f0[32], f1[32], f2[32];
+				char setpath[600], setaudit[600];
+				char privpolicy[320];
+				size_t flen = 0, tlen = 0;
+				char op;
+				int got_c2 = 0, rc2 = 0;
+
+				snprintf(setpath, sizeof(setpath),
+					 "%s/.occ/settings.toml", tmpdir);
+				snprintf(setaudit, sizeof(setaudit),
+					 "%s/.occ/settings.audit", tmpdir);
+				snprintf(privpolicy, sizeof(privpolicy),
+					 "%s/policy-privileged.conf", tmpdir);
+				write_file(privpolicy,
+					   "[default]\nmode = privileged\n");
+
+				/* 1) PERMS 握手（restricted 策略）：M 先行
+				 * auto/0/restricted → S full → M(full)+落盘
+				 * +settings.audit → S 同档=空操作（E）→ S
+				 * 非法=忽略 → N 1 → M(plan=1) → P → write
+				 * 被 plan 门拒（confirm=plan 恰一行）。 */
+				g_child_perms = 1;
+				g_child_tier = NULL;
+				snprintf(g_mock.path, sizeof(g_mock.path),
+					 "%s/perm-plan.txt", tmpdir);
+				unlink(g_mock.path);
+				unlink(g_audit_file);
+				unlink(setpath);
+				OK(turn_start(&t, g_dbp, sid, ident, NULL, 1,
+					      NULL, NULL, policy) == 0,
+				   "perm1-start");
+				OK(turn_read_frame(&t, 20000, &op, mbuf,
+						   sizeof(mbuf) - 1,
+						   &flen) == 0 && op == 'M',
+				   "perm1-m-first");
+				mbuf[flen] = 0;
+				OK(mfield(mbuf, 0, f0, sizeof(f0)) == 0 &&
+				   !strcmp(f0, "auto") &&
+				   mfield(mbuf, 1, f1, sizeof(f1)) == 0 &&
+				   !strcmp(f1, "0") &&
+				   mfield(mbuf, 2, f2, sizeof(f2)) == 0 &&
+				   !strcmp(f2, "restricted"),
+				   "perm1-m-initial-fields");
+				OK(send_frame(t.in_fd, 'S', "full", 4) == 0,
+				   "perm1-send-s");
+				OK(turn_read_frame(&t, 20000, &op, mbuf,
+						   sizeof(mbuf) - 1,
+						   &flen) == 0 && op == 'M',
+				   "perm1-m-after-s");
+				mbuf[flen] = 0;
+				OK(mfield(mbuf, 0, f0, sizeof(f0)) == 0 &&
+				   !strcmp(f0, "full"), "perm1-m-tier-full");
+				OK(access(setpath, F_OK) == 0 &&
+				   file_line_count(setpath,
+						   "permission_mode = \"full\"") == 1,
+				   "perm1-settings-persisted");
+				OK(file_line_count(setaudit,
+						   "name=permission_mode old=auto new=full source=desktop result=ok") == 1,
+				   "perm1-settings-audit");
+				OK(send_frame(t.in_fd, 'S', "full", 4) == 0,
+				   "perm1-send-s-again");
+				OK(turn_read_frame(&t, 20000, &op, mbuf,
+						   sizeof(mbuf) - 1,
+						   &flen) == 0 && op == 'M',
+				   "perm1-m-after-s-again");
+				OK(file_line_count(setaudit,
+						   "name=permission_mode") == 1,
+				   "perm1-s-same-tier-noop-no-audit");
+				OK(send_frame(t.in_fd, 'S', "hack", 4) == 0,
+				   "perm1-send-s-bad");
+				OK(turn_read_frame(&t, 20000, &op, mbuf,
+						   sizeof(mbuf) - 1,
+						   &flen) == 0 && op == 'M',
+				   "perm1-m-after-s-bad");
+				mbuf[flen] = 0;
+				OK(mfield(mbuf, 0, f0, sizeof(f0)) == 0 &&
+				   !strcmp(f0, "full"),
+				   "perm1-s-bad-ignored");
+				/* R1-D3：负载含内嵌 NUL=非法值——不得把
+				 * 截断前缀（"readonly"/"1"）当合法值生效；
+				 * 与非法 token 同款：忽略并回 M。 */
+				OK(send_frame(t.in_fd, 'S', "readonly\0junk",
+					      13) == 0,
+				   "perm1-send-s-nul");
+				OK(turn_read_frame(&t, 20000, &op, mbuf,
+						   sizeof(mbuf) - 1,
+						   &flen) == 0 && op == 'M',
+				   "perm1-m-after-s-nul");
+				mbuf[flen] = 0;
+				OK(mfield(mbuf, 0, f0, sizeof(f0)) == 0 &&
+				   !strcmp(f0, "full"),
+				   "perm1-s-nul-ignored");
+				OK(file_line_count(setaudit,
+						   "name=permission_mode") == 1,
+				   "perm1-s-nul-no-persist-no-audit");
+				OK(send_frame(t.in_fd, 'N', "1\0junk", 6) == 0,
+				   "perm1-send-n-nul");
+				OK(turn_read_frame(&t, 20000, &op, mbuf,
+						   sizeof(mbuf) - 1,
+						   &flen) == 0 && op == 'M',
+				   "perm1-m-after-n-nul");
+				mbuf[flen] = 0;
+				OK(mfield(mbuf, 1, f1, sizeof(f1)) == 0 &&
+				   !strcmp(f1, "0"),
+				   "perm1-n-nul-ignored");
+				OK(send_frame(t.in_fd, 'N', "1", 1) == 0,
+				   "perm1-send-n");
+				OK(turn_read_frame(&t, 20000, &op, mbuf,
+						   sizeof(mbuf) - 1,
+						   &flen) == 0 && op == 'M',
+				   "perm1-m-after-n");
+				mbuf[flen] = 0;
+				OK(mfield(mbuf, 1, f1, sizeof(f1)) == 0 &&
+				   !strcmp(f1, "1"), "perm1-m-plan-after-n");
+				OK(send_frame(t.in_fd, 'P', "write perm plan",
+					      strlen("write perm plan")) == 0,
+				   "perm1-send-p");
+				turn_drain(&t, 30000, tbuf, sizeof(tbuf),
+					   &tlen);
+				OK(turn_finish(&t, &child_rc) == 0 &&
+				   child_rc == 0, "perm1-turn-done");
+				OK(access(g_mock.path, F_OK) != 0,
+				   "perm1-plan-no-file");
+				OK(audit_file_count("confirm=plan") == 1,
+				   "perm1-plan-audit");
+
+				/* 2) full + privileged：W2 探针不出 C 帧，
+				 *    审计 ALLOW confirm=full；恢复提示审计
+				 *    一行 tool=permission-mode RESTORE。 */
+				g_child_tier = NULL;
+				snprintf(g_mock.path, sizeof(g_mock.path),
+					 "/var/tmp/occ_dt_w2_full_%d.txt",
+					 (int)getpid());
+				unlink(g_mock.path);
+				unlink(g_audit_file);
+				OK(turn_start(&t, g_dbp, sid, ident,
+					      "write full w2", 1, NULL, NULL,
+					      privpolicy) == 0, "perm2-start");
+				OK(turn_read_frame(&t, 20000, &op, mbuf,
+						   sizeof(mbuf) - 1,
+						   &flen) == 0 && op == 'M',
+				   "perm2-m-first");
+				mbuf[flen] = 0;
+				OK(mfield(mbuf, 0, f0, sizeof(f0)) == 0 &&
+				   !strcmp(f0, "full") &&
+				   mfield(mbuf, 2, f2, sizeof(f2)) == 0 &&
+				   !strcmp(f2, "privileged"),
+				   "perm2-m-full-privileged");
+				OK(audit_file_count("tool=permission-mode") == 1 &&
+				   audit_file_count("result=RESTORE") == 1,
+				   "perm2-restore-audit");
+				turn_read_until(&t, 20000, tbuf, sizeof(tbuf),
+						&tlen, cframe, sizeof(cframe),
+						&got_c2);
+				turn_drain(&t, 30000, tbuf, sizeof(tbuf),
+					   &tlen);
+				OK(turn_finish(&t, &child_rc) == 0 &&
+				   child_rc == 0, "perm2-turn-done");
+				OK(got_c2 == 0, "perm2-full-w2-no-c");
+				OK(access(g_mock.path, F_OK) == 0,
+				   "perm2-full-w2-file");
+				OK(audit_file_count("result=ALLOW") == 1 &&
+				   audit_file_count("confirm=full") == 1,
+				   "perm2-full-w2-audit");
+				unlink(g_mock.path);
+
+				/* 3) full 被 policy 上限夹住（restricted）：
+				 *    M 仍报 full/ceiling=restricted（原样
+				 *    记住），W2 照拒 tier-deny。 */
+				snprintf(g_mock.path, sizeof(g_mock.path),
+					 "/var/tmp/occ_dt_w2_clamp_%d.txt",
+					 (int)getpid());
+				unlink(g_mock.path);
+				unlink(g_audit_file);
+				OK(turn_start(&t, g_dbp, sid, ident,
+					      "write clamp w2", 1, NULL, NULL,
+					      policy) == 0, "perm3-start");
+				OK(turn_read_frame(&t, 20000, &op, mbuf,
+						   sizeof(mbuf) - 1,
+						   &flen) == 0 && op == 'M',
+				   "perm3-m-first");
+				mbuf[flen] = 0;
+				OK(mfield(mbuf, 0, f0, sizeof(f0)) == 0 &&
+				   !strcmp(f0, "full") &&
+				   mfield(mbuf, 2, f2, sizeof(f2)) == 0 &&
+				   !strcmp(f2, "restricted"),
+				   "perm3-m-clamped-fields");
+				OK(audit_file_count("result=RESTORE-clamped") == 1,
+				   "perm3-restore-clamped-audit");
+				turn_read_until(&t, 20000, tbuf, sizeof(tbuf),
+						&tlen, cframe, sizeof(cframe),
+						&got_c2);
+				turn_drain(&t, 30000, tbuf, sizeof(tbuf),
+					   &tlen);
+				OK(turn_finish(&t, &child_rc) == 0 &&
+				   child_rc == 0, "perm3-turn-done");
+				OK(got_c2 == 0, "perm3-clamped-no-c");
+				OK(access(g_mock.path, F_OK) != 0,
+				   "perm3-clamped-no-file");
+				OK(audit_file_count("confirm=tier-deny") == 1,
+				   "perm3-clamped-audit");
+				unlink(g_mock.path);
+
+				/* 4) auto 档（删 settings 回新装默认）：
+				 *    W2 出 C 帧、key 字段=write-outzone（C②
+				 *    的归一键）、s 应答放行；下一 spawn 带
+				 *    SES_ALLOW 预载同键 → 免问 ALLOW/session。 */
+				unlink(setpath);
+				g_child_tier = NULL;
+				snprintf(g_mock.path, sizeof(g_mock.path),
+					 "/var/tmp/occ_dt_w2_auto_%d.txt",
+					 (int)getpid());
+				unlink(g_mock.path);
+				unlink(g_audit_file);
+				OK(turn_start(&t, g_dbp, sid, ident,
+					      "write auto w2", 1, NULL, NULL,
+					      privpolicy) == 0, "perm4-start");
+				OK(turn_read_frame(&t, 20000, &op, mbuf,
+						   sizeof(mbuf) - 1,
+						   &flen) == 0 && op == 'M',
+				   "perm4-m-first");
+				mbuf[flen] = 0;
+				OK(mfield(mbuf, 0, f0, sizeof(f0)) == 0 &&
+				   !strcmp(f0, "auto"), "perm4-m-tier-auto");
+				turn_read_until(&t, 20000, tbuf, sizeof(tbuf),
+						&tlen, cframe, sizeof(cframe),
+						&got_c2);
+				OK(got_c2 == 1, "perm4-auto-w2-c-frame");
+				OK(strstr(cframe, "write-outzone") != NULL,
+				   "perm4-c-key-is-reason-key");
+				OK(send_frame(t.in_fd, 'A', "1 s", 3) == 0,
+				   "perm4-send-s-answer");
+				turn_drain(&t, 30000, tbuf, sizeof(tbuf),
+					   &tlen);
+				OK(turn_finish(&t, &child_rc) == 0 &&
+				   child_rc == 0, "perm4-s-turn-done");
+				OK(access(g_mock.path, F_OK) == 0,
+				   "perm4-s-file");
+				OK(audit_file_count("result=CONFIRM=yes") == 1 &&
+				   audit_file_count("confirm=desktop") == 1,
+				   "perm4-s-audit");
+				unlink(g_audit_file);
+				unlink(g_mock.path);
+				OK(turn_start(&t, g_dbp, sid, ident,
+					      "write auto w2 again", 1,
+					      "write-outzone", NULL,
+					      privpolicy) == 0,
+				   "perm4-preload-start");
+				turn_read_until(&t, 20000, tbuf, sizeof(tbuf),
+						&tlen, cframe, sizeof(cframe),
+						&got_c2);
+				turn_drain(&t, 30000, tbuf, sizeof(tbuf),
+					   &tlen);
+				OK(turn_finish(&t, &child_rc) == 0 &&
+				   child_rc == 0,
+				   "perm4-preload-turn-done");
+				OK(got_c2 == 0, "perm4-preload-no-c");
+				OK(access(g_mock.path, F_OK) == 0,
+				   "perm4-preload-file");
+				OK(audit_file_count("result=ALLOW") == 1 &&
+				   audit_file_count("confirm=session") == 1,
+				   "perm4-preload-audit");
+				unlink(g_mock.path);
+
+				/* 5) 只读档（S 切换）：W1 写直接拒、不出 C
+				 *    帧，审计 DENY confirm=tier-readonly。 */
+				g_child_tier = NULL;
+				snprintf(g_mock.path, sizeof(g_mock.path),
+					 "%s/perm-ro.txt", tmpdir);
+				unlink(g_mock.path);
+				unlink(g_audit_file);
+				OK(turn_start(&t, g_dbp, sid, ident, NULL, 1,
+					      NULL, NULL, policy) == 0,
+				   "perm5-start");
+				OK(turn_read_frame(&t, 20000, &op, mbuf,
+						   sizeof(mbuf) - 1,
+						   &flen) == 0 && op == 'M',
+				   "perm5-m-first");
+				OK(send_frame(t.in_fd, 'S', "readonly", 8) == 0,
+				   "perm5-send-s");
+				OK(turn_read_frame(&t, 20000, &op, mbuf,
+						   sizeof(mbuf) - 1,
+						   &flen) == 0 && op == 'M',
+				   "perm5-m-after-s");
+				mbuf[flen] = 0;
+				OK(mfield(mbuf, 0, f0, sizeof(f0)) == 0 &&
+				   !strcmp(f0, "readonly"),
+				   "perm5-m-tier-readonly");
+				OK(send_frame(t.in_fd, 'P', "write ro",
+					      strlen("write ro")) == 0,
+				   "perm5-send-p");
+				turn_read_until(&t, 20000, tbuf, sizeof(tbuf),
+						&tlen, cframe, sizeof(cframe),
+						&got_c2);
+				turn_drain(&t, 30000, tbuf, sizeof(tbuf),
+					   &tlen);
+				OK(turn_finish(&t, &child_rc) == 0 &&
+				   child_rc == 0, "perm5-turn-done");
+				OK(got_c2 == 0, "perm5-ro-no-c");
+				OK(access(g_mock.path, F_OK) != 0,
+				   "perm5-ro-no-file");
+				OK(audit_file_count("result=DENY") == 1 &&
+				   audit_file_count("confirm=tier-readonly") == 1,
+				   "perm5-ro-audit");
+
+				/* 6) OCC_USER_TIER env 覆盖（无 PERMS）：
+				 *    readonly → 拒；非法值 → 忽略（W1 照旧
+				 *    出 C 帧=auto 缺省）。先清 5) 落盘的
+				 *    readonly，回到缺省 auto 基线。 */
+				unlink(setpath);
+				g_child_perms = 0;
+				g_child_tier = "readonly";
+				snprintf(g_mock.path, sizeof(g_mock.path),
+					 "%s/perm-env-ro.txt", tmpdir);
+				unlink(g_mock.path);
+				unlink(g_audit_file);
+				rc = confirm_turn(g_dbp, sid, ident,
+						  "write env ro", NULL,
+						  ANSWER_SILENT, NULL, NULL,
+						  policy, textbuf,
+						  sizeof(textbuf), cframe,
+						  sizeof(cframe), &got_c,
+						  &child_rc, &elapsed);
+				OK(rc == 0 && got_c == 0 && child_rc == 0,
+				   "perm6-env-ro-denied");
+				OK(access(g_mock.path, F_OK) != 0,
+				   "perm6-env-ro-no-file");
+				OK(audit_file_count("confirm=tier-readonly") == 1,
+				   "perm6-env-ro-audit");
+				g_child_tier = "hack";
+				snprintf(g_mock.path, sizeof(g_mock.path),
+					 "%s/perm-env-bad.txt", tmpdir);
+				unlink(g_mock.path);
+				unlink(g_audit_file);
+				rc = confirm_turn(g_dbp, sid, ident,
+						  "write env bad", "1 y",
+						  ANSWER_SEND, NULL, NULL,
+						  policy, textbuf,
+						  sizeof(textbuf), cframe,
+						  sizeof(cframe), &got_c,
+						  &child_rc, &elapsed);
+				OK(rc == 0 && got_c == 1 && child_rc == 0,
+				   "perm6-env-bad-ignored-asks");
+				OK(access(g_mock.path, F_OK) == 0,
+				   "perm6-env-bad-run");
+				g_child_tier = NULL;
+
+				/* 7) 兼容（拍板 F）：不设 PERMS 的 confirm
+				 *    一轮，帧流只含 T/C（无 M/S/N 字节）。 */
+				snprintf(g_mock.path, sizeof(g_mock.path),
+					 "%s/perm-compat.txt", tmpdir);
+				unlink(g_mock.path);
+				unlink(g_audit_file);
+				OK(turn_start(&t, g_dbp, sid, ident,
+					      "write compat", 1, NULL, NULL,
+					      policy) == 0, "perm7-start");
+				{
+					char ops[64];
+					size_t nops = 0;
+
+					ops[0] = '\0';
+					for (;;) {
+						char p2[2048];
+						size_t l2 = 0;
+
+						rc2 = turn_read_frame(&t, 20000,
+								      &op, p2,
+								      sizeof(p2) - 1,
+								      &l2);
+						if (rc2)
+							break;
+						if (nops + 1 < sizeof(ops))
+							ops[nops++] = op;
+						if (op == 'C')
+							break;	/* OCC 在等 A 帧 */
+					}
+					ops[nops] = '\0';
+					OK(strchr(ops, 'M') == NULL &&
+					   strchr(ops, 'S') == NULL &&
+					   strchr(ops, 'N') == NULL &&
+					   strchr(ops, 'C') != NULL,
+					   "perm7-legacy-frames-no-perms");
+				}
+				OK(send_frame(t.in_fd, 'A', "1 y", 3) == 0,
+				   "perm7-answer");
+				turn_drain(&t, 30000, tbuf, sizeof(tbuf),
+					   &tlen);
+				OK(turn_finish(&t, &child_rc) == 0 &&
+				   child_rc == 0, "perm7-turn-done");
+				OK(access(g_mock.path, F_OK) == 0,
+				   "perm7-run");
+
+				/* 8) R1-D4：非会话子命令不提示不记账——
+				 *    settings=full 时 `occ theme default`
+				 *    的 stderr 无「已恢复完全访问档」行、
+				 *    audit.log 无 permission-mode/RESTORE
+				 *    行（会话入口的对照面由 perm2/perm3
+				 *    钉住）。 */
+				{
+					char errpath[600];
+					char stderrbuf[4096];
+					FILE *ef;
+
+					write_file(setpath,
+						   "# OCC 用户设置\n"
+						   "autocompact = true\n"
+						   "memory_write = true\n"
+						   "permission_mode = \"full\"\n");
+					unlink(g_audit_file);
+					snprintf(errpath, sizeof(errpath),
+						 "%s/perm8-theme.err",
+						 tmpdir);
+					rc2 = run_occ_subcmd(errpath);
+					OK(rc2 == 0, "perm8-theme-rc");
+					stderrbuf[0] = '\0';
+					ef = fopen(errpath, "rb");
+					if (ef) {
+						size_t k = fread(stderrbuf,
+								 1, sizeof(stderrbuf) - 1,
+								 ef);
+
+						stderrbuf[k] = '\0';
+						fclose(ef);
+					}
+					OK(strstr(stderrbuf,
+						  "已恢复完全访问档") == NULL,
+					   "perm8-theme-no-restore-stderr");
+					OK(audit_file_count(
+						   "tool=permission-mode") == 0 &&
+					   audit_file_count(
+						   "result=RESTORE") == 0,
+					   "perm8-theme-no-restore-audit");
+					unlink(errpath);
+				}
+				g_child_perms = 0;
 			}
 			mock_stop();
 		}

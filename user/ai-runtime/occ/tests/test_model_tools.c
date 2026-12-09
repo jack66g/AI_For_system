@@ -615,6 +615,7 @@ static void gate_yes(occ_w2_gate *g)
 {
 	memset(g, 0, sizeof(*g));
 	g->tier = OCC_W2_TIER_PRIVILEGED;
+	g->user_tier = OCC_USER_TIER_AUTO;	/* LD-01：既有面=自动审批档 */
 	g->confirm = stub_confirm;
 	g_confirm_calls = 0;
 	g_confirm_answer = 1;
@@ -624,6 +625,7 @@ static void gate_no(occ_w2_gate *g)
 {
 	memset(g, 0, sizeof(*g));
 	g->tier = OCC_W2_TIER_PRIVILEGED;
+	g->user_tier = OCC_USER_TIER_AUTO;	/* LD-01：既有面=自动审批档 */
 	g->confirm = stub_confirm;
 	g_confirm_calls = 0;
 	g_confirm_answer = 0;
@@ -922,6 +924,7 @@ int main(void)
 	occ_tool_result_free(&r);
 
 	memset(&gate, 0, sizeof(gate));
+	gate.user_tier = OCC_USER_TIER_AUTO;	/* LD-01：既有面=自动审批档 */
 	gate.tier = OCC_W2_TIER_RESTRICTED;
 	gate.confirm = stub_confirm;
 	g_confirm_calls = 0;
@@ -938,6 +941,7 @@ int main(void)
 	occ_tool_result_free(&r);
 
 	memset(&gate, 0, sizeof(gate));
+	gate.user_tier = OCC_USER_TIER_AUTO;	/* LD-01：既有面=自动审批档 */
 	gate.tier = OCC_W2_TIER_PRIVILEGED;
 	g_confirm_calls = 0;
 	audit_reset();
@@ -950,33 +954,39 @@ int main(void)
 	   "headless deny: audit unattended");
 	occ_tool_result_free(&r);
 
-	/* ---- 面4：会话放行被拒 ---- */
+	/* ---- 面4：会话放行（LD-01 拍板 1：auto 档 model 两件也「同类问
+	 * 一次」——见 test_w2gate 的 tier_auto_model_* 面；B2 的「model 不
+	 * 入会话表」特例在 headless 面保持原断言（ses_allowable=0：auto
+	 * 档会把位置 1，但 headless 表恒空、生产无 s 应答者），add_if_allowed
+	 * 的拒绝路径直接单元钉住） ---- */
 	memset(&gate, 0, sizeof(gate));
+	gate.user_tier = OCC_USER_TIER_READONLY;	/* headless：档位分支不生效，保 B2 ses_allowable=0 */
 	gate.tier = OCC_W2_TIER_PRIVILEGED;
-	gate.confirm = stub_confirm;
 	g_confirm_calls = 0;
-	g_confirm_answer = 0;
 	gate.ses_allowable = 0;
 	snprintf(gate.last_key, sizeof(gate.last_key), "model-install");
 	CK(occ_w2_ses_allow_add_if_allowed(&gate) == -1 &&
 	   gate.ses_allow_n == 0,
-	   "ses: model-install refused by add_if_allowed");
+	   "ses: add_if_allowed refuses ses_allowable=0");
 	occ_w2_ses_allow_add(&gate);	/* 人工塞入，模拟最坏情形 */
 	CK(gate.ses_allow_n == 1, "ses: manual key injected");
 	run_tool(OCC_T_MODEL_INSTALL, "{\"name\":\"mock-model\"}", &gate, &r);
-	CK(r.rc != 0 && g_confirm_calls == 1 && gate.ses_allow_hits == 0,
-	   "ses: table hit ignored for model_install");
+	CK(r.rc != 0 && g_confirm_calls == 0 && gate.ses_allow_hits == 0,
+	   "ses: headless model table hit ignored");
 	CK(req_count() == 0 && hash_file(g_toml) == h0,
 	   "ses deny: zero HTTP/toml unchanged");
+	CK(audit_has(OCC_T_MODEL_INSTALL, "CONFIRM=unattended", "none"),
+	   "ses: headless deny audited unattended");
 	occ_tool_result_free(&r);
-	gate.ses_allowable = 1;
+	gate.ses_allowable = 1;		/* 上面的 headless exec 已按 B2 置 0 */
 	snprintf(gate.last_key, sizeof(gate.last_key), "write-outzone");
 	CK(occ_w2_ses_allow_add_if_allowed(&gate) == 0 &&
 	   gate.ses_allow_n == 2,
-	   "ses: normal tool still allowable");
+	   "ses: non-model key accepted by unit call");
 
 	/* ---- 面6a：benchmark 无模型/无槽位 → 人话失败 ---- */
 	memset(&gate, 0, sizeof(gate));
+	gate.user_tier = OCC_USER_TIER_AUTO;	/* LD-01：既有面=自动审批档 */
 	gate.tier = OCC_W2_TIER_RESTRICTED;
 	gate.confirm = stub_confirm;
 	g_confirm_calls = 0;
@@ -1133,6 +1143,7 @@ int main(void)
 
 	/* ---- 面6b：benchmark 公式/落盘/W1 ---- */
 	memset(&gate, 0, sizeof(gate));
+	gate.user_tier = OCC_USER_TIER_AUTO;	/* LD-01：既有面=自动审批档 */
 	gate.tier = OCC_W2_TIER_RESTRICTED;	/* W2 档但 benchmark W1 */
 	gate.confirm = stub_confirm;
 	g_confirm_calls = 0;

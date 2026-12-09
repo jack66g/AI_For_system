@@ -190,6 +190,17 @@ static int stub_yes_counted(void *ud, const char *title,
 	return 1;
 }
 
+/* D1（R1）：计数拒绝桩——断言「有问」（被调）且用户拒了 */
+static int stub_no_counted(void *ud, const char *title,
+			    const char *detail)
+{
+	(void)ud;
+	(void)title;
+	g_last_detail = detail;
+	g_confirm_calls++;
+	return 0;
+}
+
 /* 一次工具调用（write 探针=区外路径；bash 探针=W2 表命中命令） */
 static void run_tool(const char *tool, const char *args, occ_w2_gate *g,
 		     occ_tool_result *r)
@@ -221,6 +232,22 @@ static void run_tool_ext(const char *tool, const char *args, occ_w2_gate *g,
 	c.confirm_writes = confirm_writes;
 	memset(r, 0, sizeof(*r));
 	occ_tool_exec(&c, tool, "call_w2", args, r);
+}
+
+/* D1（R1）：/~ 控制台面（occ_console_bash=人手通道）一次执行。
+ * 断言只看门行为（问不问/审计行）；真正的执行面在本环境（非 root，
+ * 沙箱不可用）必然 sandbox-fail——与既有环境红同因，不在此断言。 */
+static void run_console(const char *cmd, occ_w2_gate *g,
+			occ_console_result *cr)
+{
+	occ_tool_ctx c;
+
+	memset(&c, 0, sizeof(c));
+	c.workdir = "/tmp";
+	c.w2 = g;
+	memset(cr, 0, sizeof(*cr));
+	cr->exit_code = -1;
+	occ_console_bash(&c, cmd, "/tmp", 0, cr);
 }
 
 /* 矩阵：want_pass=1 → 断言过闸（无 W2 拒文）；0 → 断言被 W2 拒 */
@@ -583,16 +610,19 @@ int main(void)
 	 * write 探针=/var/tmp（W2 区外写）；bash 探针=kill -0 1
 	 * （表命中 + 沙箱内无害——放行后真实执行，rc=0 为证）。 */
 	memset(&g, 0, sizeof(g));
+	g.user_tier = OCC_USER_TIER_AUTO;	/* LD-01：既有面=自动审批档（新装默认） */
 	g.tier = OCC_W2_TIER_RESTRICTED;
 	matrix_case("mx_write_tier_deny", "write",
 		    W_ARGS("/var/tmp/uxo_w2_probe_tier.txt"), &g, 0);
 
 	memset(&g, 0, sizeof(g));
+	g.user_tier = OCC_USER_TIER_AUTO;	/* LD-01：既有面=自动审批档（新装默认） */
 	g.tier = OCC_W2_TIER_PRIVILEGED;
 	matrix_case("mx_write_headless_deny", "write",
 		    W_ARGS("/var/tmp/uxo_w2_probe_hd.txt"), &g, 0);
 
 	memset(&g, 0, sizeof(g));
+	g.user_tier = OCC_USER_TIER_AUTO;	/* LD-01：既有面=自动审批档（新装默认） */
 	g.tier = OCC_W2_TIER_PRIVILEGED;
 	g.confirm = stub_no;
 	matrix_case("mx_write_confirm_refuse", "write",
@@ -601,6 +631,7 @@ int main(void)
 	   "mx_detail_carried");
 
 	memset(&g, 0, sizeof(g));
+	g.user_tier = OCC_USER_TIER_AUTO;	/* LD-01：既有面=自动审批档（新装默认） */
 	g.tier = OCC_W2_TIER_PRIVILEGED;
 	g.confirm = stub_yes;
 	matrix_case("mx_write_confirm_yes", "write",
@@ -610,6 +641,7 @@ int main(void)
 	 * →越界写（/var/tmp 域外、非 ~/.occ）真落盘（病②「双门」治愈：
 	 * 过闸不再被 write_guard 二次硬拒）；确认后清理。 */
 	memset(&g, 0, sizeof(g));
+	g.user_tier = OCC_USER_TIER_AUTO;	/* LD-01：既有面=自动审批档（新装默认） */
 	g.tier = OCC_W2_TIER_PRIVILEGED;
 	g.confirm = stub_yes;
 	{
@@ -638,6 +670,7 @@ int main(void)
 	}
 	/* P-45 红线复检：豁免只对越界域，不对 ~/.occ——特权档+确认照拒 */
 	memset(&g, 0, sizeof(g));
+	g.user_tier = OCC_USER_TIER_AUTO;	/* LD-01：既有面=自动审批档（新装默认） */
 	g.tier = OCC_W2_TIER_PRIVILEGED;
 	g.confirm = stub_yes;
 	{
@@ -665,6 +698,7 @@ int main(void)
 	/* O-17：rm ~/.occ 红线——分类 W2 + 特权档确认放行后 write_guard
 	 * 仍恒拒（与 write 同口径：~/.occ 不豁免） */
 	memset(&g, 0, sizeof(g));
+	g.user_tier = OCC_USER_TIER_AUTO;	/* LD-01：既有面=自动审批档（新装默认） */
 	g.tier = OCC_W2_TIER_PRIVILEGED;
 	g.confirm = stub_yes;
 	{
@@ -691,6 +725,7 @@ int main(void)
 	}
 
 	memset(&g, 0, sizeof(g));
+	g.user_tier = OCC_USER_TIER_AUTO;	/* LD-01：既有面=自动审批档（新装默认） */
 	g.tier = OCC_W2_TIER_RESTRICTED;
 	g.allow_w2 = 1;
 	matrix_case("mx_write_allow_w2", "write",
@@ -698,6 +733,7 @@ int main(void)
 
 	/* bash 真执行链：W2 表命中 → confirm 放行 → 沙箱真跑 rc=0 */
 	memset(&g, 0, sizeof(g));
+	g.user_tier = OCC_USER_TIER_AUTO;	/* LD-01：既有面=自动审批档（新装默认） */
 	g.tier = OCC_W2_TIER_RESTRICTED;
 	{
 		occ_tool_result r;
@@ -708,6 +744,7 @@ int main(void)
 		occ_tool_result_free(&r);
 	}
 	memset(&g, 0, sizeof(g));
+	g.user_tier = OCC_USER_TIER_AUTO;	/* LD-01：既有面=自动审批档（新装默认） */
 	g.tier = OCC_W2_TIER_PRIVILEGED;
 	g.confirm = stub_yes;
 	{
@@ -733,6 +770,7 @@ int main(void)
 		occ_tool_result r;
 
 		memset(&sg, 0, sizeof(sg));
+		sg.user_tier = OCC_USER_TIER_AUTO;	/* LD-01：既有面=自动审批档 */
 		sg.tier = OCC_W2_TIER_PRIVILEGED;
 		sg.confirm = stub_yes_counted;
 		g_confirm_calls = 0;
@@ -814,6 +852,7 @@ int main(void)
 
 		/* 1) 档位拒 → DENY / tier-deny */
 		memset(&ag, 0, sizeof(ag));
+		ag.user_tier = OCC_USER_TIER_AUTO;	/* LD-01：既有面=自动审批档 */
 		ag.tier = OCC_W2_TIER_RESTRICTED;
 		g_audit_n = 0;
 		run_tool("write", W_ARGS("/var/tmp/uxo_w2_aud_tier.txt"), &ag,
@@ -827,6 +866,7 @@ int main(void)
 
 		/* 2) headless（无确认面）拒 → CONFIRM=unattended / none */
 		memset(&ag, 0, sizeof(ag));
+		ag.user_tier = OCC_USER_TIER_AUTO;	/* LD-01：既有面=自动审批档 */
 		ag.tier = OCC_W2_TIER_PRIVILEGED;
 		g_audit_n = 0;
 		run_tool("write", W_ARGS("/var/tmp/uxo_w2_aud_hd.txt"), &ag, &r);
@@ -839,6 +879,7 @@ int main(void)
 
 		/* 3) 面板拒 → CONFIRM=no / tui-refused */
 		memset(&ag, 0, sizeof(ag));
+		ag.user_tier = OCC_USER_TIER_AUTO;	/* LD-01：既有面=自动审批档 */
 		ag.tier = OCC_W2_TIER_PRIVILEGED;
 		ag.confirm = stub_no;
 		g_audit_n = 0;
@@ -852,6 +893,7 @@ int main(void)
 
 		/* 4) 面板确认放行 → CONFIRM=yes / tui */
 		memset(&ag, 0, sizeof(ag));
+		ag.user_tier = OCC_USER_TIER_AUTO;	/* LD-01：既有面=自动审批档 */
 		ag.tier = OCC_W2_TIER_PRIVILEGED;
 		ag.confirm = stub_yes;
 		g_audit_n = 0;
@@ -866,6 +908,7 @@ int main(void)
 
 		/* 5) --allow-w2 → ALLOW / allow-w2 */
 		memset(&ag, 0, sizeof(ag));
+		ag.user_tier = OCC_USER_TIER_AUTO;	/* LD-01：既有面=自动审批档 */
 		ag.tier = OCC_W2_TIER_RESTRICTED;
 		ag.allow_w2 = 1;
 		g_audit_n = 0;
@@ -881,6 +924,7 @@ int main(void)
 		/* 6) 会话放行 → ALLOW / session（write 探针：非 root 也可跑
 		 *    ——只断言过闸、免问与审计行，不断言落盘） */
 		memset(&ag, 0, sizeof(ag));
+		ag.user_tier = OCC_USER_TIER_AUTO;	/* LD-01：既有面=自动审批档 */
 		ag.tier = OCC_W2_TIER_PRIVILEGED;
 		ag.confirm = stub_yes_counted;
 		snprintf(ag.last_key, sizeof(ag.last_key), "write-outzone");
@@ -901,6 +945,7 @@ int main(void)
 
 		/* 7) bash：命令全文入审计（executor 路径口径） */
 		memset(&ag, 0, sizeof(ag));
+		ag.user_tier = OCC_USER_TIER_AUTO;	/* LD-01：既有面=自动审批档 */
 		ag.tier = OCC_W2_TIER_PRIVILEGED;
 		ag.confirm = stub_no;
 		g_audit_n = 0;
@@ -912,6 +957,7 @@ int main(void)
 		/* 8) 净化+截断（ASCII）：换行/ESC/控制字符→空格；超长截断带
 		 *    「…」；总长 < policy 层 args 上限 255（本层先截） */
 		memset(&ag, 0, sizeof(ag));
+		ag.user_tier = OCC_USER_TIER_AUTO;	/* LD-01：既有面=自动审批档 */
 		ag.tier = OCC_W2_TIER_PRIVILEGED;
 		ag.confirm = stub_no;
 		for (i = 0; i < 2400; i++)
@@ -951,6 +997,7 @@ int main(void)
 			snprintf(big, sizeof(big),
 				 "{\"command\":\"kill -0 1 %s\"}", cjk);
 			memset(&ag, 0, sizeof(ag));
+		ag.user_tier = OCC_USER_TIER_AUTO;	/* LD-01：既有面=自动审批档 */
 			ag.tier = OCC_W2_TIER_PRIVILEGED;
 			ag.confirm = stub_no;
 			g_audit_n = 0;
@@ -976,6 +1023,7 @@ int main(void)
 		/* 10) 凭据类内容不入审计（白名单摘要）：write/edit 的正文
 		 *     （content/oldString/newString）与任何非白名单键一律不落。 */
 		memset(&ag, 0, sizeof(ag));
+		ag.user_tier = OCC_USER_TIER_AUTO;	/* LD-01：既有面=自动审批档 */
 		ag.tier = OCC_W2_TIER_PRIVILEGED;
 		ag.confirm = stub_no;
 		g_audit_n = 0;
@@ -1022,6 +1070,7 @@ int main(void)
 		/* 11) B5 后半：confirm_source="desktop"（W2 路径审计来源
 		 * 参数化；TUI 缺省 NULL→tui 的既有行已由上面覆盖） */
 		memset(&ag, 0, sizeof(ag));
+		ag.user_tier = OCC_USER_TIER_AUTO;	/* LD-01：既有面=自动审批档 */
 		ag.tier = OCC_W2_TIER_PRIVILEGED;
 		ag.confirm = stub_yes;
 		ag.confirm_source = "desktop";
@@ -1037,6 +1086,7 @@ int main(void)
 		unlink("/var/tmp/uxo_w2_aud_desk_yes.txt");
 
 		memset(&ag, 0, sizeof(ag));
+		ag.user_tier = OCC_USER_TIER_AUTO;	/* LD-01：既有面=自动审批档 */
 		ag.tier = OCC_W2_TIER_PRIVILEGED;
 		ag.confirm = stub_no;
 		ag.confirm_source = "desktop";
@@ -1052,6 +1102,7 @@ int main(void)
 
 		/* 显式 "tui" 与缺省 NULL 同值（TUI 逐字不变） */
 		memset(&ag, 0, sizeof(ag));
+		ag.user_tier = OCC_USER_TIER_AUTO;	/* LD-01：既有面=自动审批档 */
 		ag.tier = OCC_W2_TIER_PRIVILEGED;
 		ag.confirm = stub_yes;
 		ag.confirm_source = "tui";
@@ -1077,6 +1128,7 @@ int main(void)
 
 		/* y：W1 write（/tmp 域内）→ 确认放行 + CONFIRM=yes/desktop */
 		memset(&wg, 0, sizeof(wg));
+		wg.user_tier = OCC_USER_TIER_AUTO;	/* LD-01：既有面=自动审批档 */
 		wg.tier = OCC_W2_TIER_RESTRICTED;
 		wg.confirm = stub_yes_counted;
 		wg.confirm_source = "desktop";
@@ -1099,6 +1151,7 @@ int main(void)
 
 		/* n：拒绝 + ERROR: W1 + CONFIRM=no/desktop-refused */
 		memset(&wg, 0, sizeof(wg));
+		wg.user_tier = OCC_USER_TIER_AUTO;	/* LD-01：既有面=自动审批档 */
 		wg.tier = OCC_W2_TIER_RESTRICTED;
 		wg.confirm = stub_no;
 		wg.confirm_source = "desktop";
@@ -1116,6 +1169,7 @@ int main(void)
 
 		/* 无确认面 → unattended/none */
 		memset(&wg, 0, sizeof(wg));
+		wg.user_tier = OCC_USER_TIER_AUTO;	/* LD-01：既有面=自动审批档 */
 		wg.tier = OCC_W2_TIER_RESTRICTED;
 		wg.confirm_source = "desktop";
 		g_audit_n = 0;
@@ -1130,6 +1184,7 @@ int main(void)
 
 		/* 会话放行：首问后同键免问 ALLOW/session */
 		memset(&wg, 0, sizeof(wg));
+		wg.user_tier = OCC_USER_TIER_AUTO;	/* LD-01：既有面=自动审批档 */
 		wg.tier = OCC_W2_TIER_RESTRICTED;
 		wg.confirm = stub_yes_counted;
 		wg.confirm_source = "desktop";
@@ -1157,6 +1212,7 @@ int main(void)
 
 		/* 门关（confirm_writes=0）→ 不弹确认（旧行为零变化） */
 		memset(&wg, 0, sizeof(wg));
+		wg.user_tier = OCC_USER_TIER_AUTO;	/* LD-01：既有面=自动审批档 */
 		wg.tier = OCC_W2_TIER_RESTRICTED;
 		wg.confirm = stub_yes_counted;
 		g_confirm_calls = 0;
@@ -1170,6 +1226,7 @@ int main(void)
 
 		/* ---- B5.3 §4.3：task 进 W1 确认门（旧 classify 口径 R 漏确认） */
 		memset(&wg, 0, sizeof(wg));
+		wg.user_tier = OCC_USER_TIER_AUTO;	/* LD-01：既有面=自动审批档 */
 		wg.tier = OCC_W2_TIER_RESTRICTED;
 		wg.confirm = stub_yes_counted;
 		wg.confirm_source = "desktop";
@@ -1187,6 +1244,7 @@ int main(void)
 
 		/* n：拒绝 → 门内即停（不会走到 task 执行面） */
 		memset(&wg, 0, sizeof(wg));
+		wg.user_tier = OCC_USER_TIER_AUTO;	/* LD-01：既有面=自动审批档 */
 		wg.tier = OCC_W2_TIER_RESTRICTED;
 		wg.confirm = stub_no;
 		wg.confirm_source = "desktop";
@@ -1202,6 +1260,7 @@ int main(void)
 
 		/* 无确认面 → unattended/none */
 		memset(&wg, 0, sizeof(wg));
+		wg.user_tier = OCC_USER_TIER_AUTO;	/* LD-01：既有面=自动审批档 */
 		wg.tier = OCC_W2_TIER_RESTRICTED;
 		wg.confirm_source = "desktop";
 		g_audit_n = 0;
@@ -1212,6 +1271,365 @@ int main(void)
 		occ_tool_result_free(&r);
 		audit_case("w1_task_unatt_row", "task", "-",
 			   "CONFIRM=unattended", "none");
+	}
+
+	/* ---- LD-01：用户三档（readonly=0 / auto=1 / full=2） ----
+	 * 系统策略上限（tier 字段）与用户档正交；交互面=confirm 非空。 */
+	{
+		occ_w2_gate tg;
+		occ_tool_result r;
+
+		/* 1) 只读档：W1/W2/model 全拒不询问；R 照常。
+		 *    审计恰三行 DENY confirm=tier-readonly（与 plan/
+		 *    readonly-entry 可区分）。 */
+		memset(&tg, 0, sizeof(tg));
+		tg.tier = OCC_W2_TIER_PRIVILEGED;
+		tg.user_tier = OCC_USER_TIER_READONLY;
+		tg.confirm = stub_yes_counted;
+		g_confirm_calls = 0;
+		g_audit_n = 0;
+		run_tool("write", W_ARGS("/tmp/uxo_w2_ro_w1.txt"), &tg, &r);
+		CK(r.rc != 0 && r.text && strstr(r.text, "只读档") != NULL,
+		   "tier_ro_w1_denied");
+		occ_tool_result_free(&r);
+		run_tool("bash", B_ARGS("mkfs.ext4 /dev/sda1"), &tg, &r);
+		CK(r.rc != 0 && strstr(r.text, "只读档") != NULL,
+		   "tier_ro_w2_denied_no_ask");
+		occ_tool_result_free(&r);
+		run_tool("model_install", "{\"name\":\"m\"}", &tg, &r);
+		CK(r.rc != 0 && strstr(r.text, "只读档") != NULL,
+		   "tier_ro_model_denied");
+		occ_tool_result_free(&r);
+		run_tool("read", "{\"path\":\"/etc/hostname\"}", &tg, &r);
+		CK(r.rc == 0, "tier_ro_r_pass");
+		occ_tool_result_free(&r);
+		CK(g_confirm_calls == 0, "tier_ro_never_asks");
+		/* 3 行 DENY confirm=tier-readonly（write/bash/model）+ read
+		 * 放行自带的既有 R 审计行（result=OK confirm=read-tool） */
+		CK(g_audit_n == 4 &&
+		   strstr(g_audit[0], "result=DENY") != NULL &&
+		   strstr(g_audit[0], "confirm=tier-readonly") != NULL &&
+		   strstr(g_audit[1], "confirm=tier-readonly") != NULL &&
+		   strstr(g_audit[2], "confirm=tier-readonly") != NULL &&
+		   strstr(g_audit[3], "tool=read") != NULL &&
+		   strstr(g_audit[3], "result=OK") != NULL &&
+		   strstr(g_audit[3], "confirm=read-tool") != NULL,
+		   "tier_ro_audit_tier_readonly_rows");
+		unlink("/tmp/uxo_w2_ro_w1.txt");
+
+		/* 2) headless 不受档位影响（拍板 4）：readonly 档无 confirm
+		 *    → W1 照跑且无审计行、W2 照拒（unattended/none）。 */
+		memset(&tg, 0, sizeof(tg));
+		tg.tier = OCC_W2_TIER_PRIVILEGED;
+		tg.user_tier = OCC_USER_TIER_READONLY;
+		tg.confirm = NULL;
+		g_confirm_calls = 0;
+		g_audit_n = 0;
+		run_tool("write", W_ARGS("/tmp/uxo_w2_ro_hd.txt"), &tg, &r);
+		CK(r.rc == 0, "tier_ro_headless_w1_runs");
+		occ_tool_result_free(&r);
+		run_tool("write", W_ARGS("/var/tmp/uxo_w2_ro_hd_out.txt"), &tg,
+			 &r);
+		CK(r.rc != 0 && strstr(r.text, "ERROR: W2") != NULL,
+		   "tier_ro_headless_w2_denied");
+		occ_tool_result_free(&r);
+		CK(g_audit_n == 1 &&
+		   strstr(g_audit[0], "CONFIRM=unattended") != NULL,
+		   "tier_ro_headless_w1_no_audit_row");
+		unlink("/tmp/uxo_w2_ro_hd.txt");
+
+		/* 3) auto 档（新装默认）：W1 自动放行 + 审计 ALLOW/auto，
+		 *    不询问（B：W1 自动放行也有行）。 */
+		memset(&tg, 0, sizeof(tg));
+		tg.tier = OCC_W2_TIER_PRIVILEGED;
+		tg.user_tier = OCC_USER_TIER_AUTO;
+		tg.confirm = stub_yes_counted;
+		g_confirm_calls = 0;
+		g_audit_n = 0;
+		run_tool("write", W_ARGS("/tmp/uxo_w2_auto_w1.txt"), &tg, &r);
+		CK(r.rc == 0 && g_confirm_calls == 0, "tier_auto_w1_auto");
+		occ_tool_result_free(&r);
+		CK(g_audit_n == 1 &&
+		   strstr(g_audit[0], "result=ALLOW") != NULL &&
+		   strstr(g_audit[0], "confirm=auto") != NULL,
+		   "tier_auto_w1_audit_allow_auto");
+		unlink("/tmp/uxo_w2_auto_w1.txt");
+
+		/* 4) auto 档：W2 同类问一次——y 放行 CONFIRM=yes；模拟 s
+		 *    应答（occ.c 同入口 occ_w2_ses_allow_add_if_allowed）
+		 *    后同类免问 ALLOW/session；白名单空=fail-closed（没有
+		 *    任何 W2 不问就放行）。 */
+		memset(&tg, 0, sizeof(tg));
+		tg.tier = OCC_W2_TIER_PRIVILEGED;
+		tg.user_tier = OCC_USER_TIER_AUTO;
+		tg.confirm = stub_yes_counted;
+		g_confirm_calls = 0;
+		g_audit_n = 0;
+		run_tool("write", W_ARGS("/var/tmp/uxo_w2_auto_out1.txt"), &tg,
+			 &r);
+		CK(r.rc == 0 && g_confirm_calls == 1,
+		   "tier_auto_w2_asked_once");
+		occ_tool_result_free(&r);
+		CK(tg.ses_allowable == 1 &&
+		   occ_w2_ses_allow_add_if_allowed(&tg) == 0 &&
+		   tg.ses_allow_n == 1 &&
+		   strcmp(tg.ses_allow[0], "write-outzone") == 0,
+		   "tier_auto_s_key_accepted");
+		run_tool("write", W_ARGS("/var/tmp/uxo_w2_auto_out2.txt"), &tg,
+			 &r);
+		CK(r.rc == 0 && g_confirm_calls == 1,
+		   "tier_auto_same_class_no_ask");
+		occ_tool_result_free(&r);
+		CK(g_audit_n == 2 &&
+		   strstr(g_audit[0], "CONFIRM=yes") != NULL &&
+		   strstr(g_audit[1], "result=ALLOW") != NULL &&
+		   strstr(g_audit[1], "confirm=session") != NULL,
+		   "tier_auto_w2_audit_rows");
+		unlink("/var/tmp/uxo_w2_auto_out1.txt");
+		unlink("/var/tmp/uxo_w2_auto_out2.txt");
+
+		/* 5) auto 档 + 预载键（桌面 SES_ALLOW 回放）：命中即免问，
+		 *    审计 ALLOW confirm=session（拍板 C②）。 */
+		memset(&tg, 0, sizeof(tg));
+		tg.tier = OCC_W2_TIER_PRIVILEGED;
+		tg.user_tier = OCC_USER_TIER_AUTO;
+		tg.confirm = stub_yes_counted;
+		snprintf(tg.ses_allow[0], sizeof(tg.ses_allow[0]),
+			 "bash-hard");
+		tg.ses_allow_n = 1;
+		g_confirm_calls = 0;
+		g_audit_n = 0;
+		run_tool("bash", B_ARGS("kill -0 1"), &tg, &r);
+		CK(g_confirm_calls == 0 && tg.ses_allow_hits == 1,
+		   "tier_auto_preload_hit_no_ask");
+		occ_tool_result_free(&r);
+		CK(g_audit_n == 1 &&
+		   strstr(g_audit[0], "result=ALLOW") != NULL &&
+		   strstr(g_audit[0], "confirm=session") != NULL,
+		   "tier_auto_preload_hit_audit_session");
+
+		/* 6) auto 档：model_install 也问一次（拍板 1）——s 可入表 */
+		memset(&tg, 0, sizeof(tg));
+		tg.tier = OCC_W2_TIER_PRIVILEGED;
+		tg.user_tier = OCC_USER_TIER_AUTO;
+		tg.confirm = stub_yes_counted;
+		g_confirm_calls = 0;
+		g_audit_n = 0;
+		run_tool("model_install", "{\"name\":\"m\"}", &tg, &r);
+		CK(g_confirm_calls == 1 &&
+		   strcmp(tg.last_key, "model-install") == 0,
+		   "tier_auto_model_asked");
+		occ_tool_result_free(&r);
+		CK(tg.ses_allowable == 1 &&
+		   occ_w2_ses_allow_add_if_allowed(&tg) == 0,
+		   "tier_auto_model_s_accepted");
+
+		/* 7) full 档：W2/W1 全自动（不问），审计 ALLOW/full（B） */
+		memset(&tg, 0, sizeof(tg));
+		tg.tier = OCC_W2_TIER_PRIVILEGED;
+		tg.user_tier = OCC_USER_TIER_FULL;
+		tg.confirm = stub_yes_counted;
+		g_confirm_calls = 0;
+		g_audit_n = 0;
+		run_tool("write", W_ARGS("/var/tmp/uxo_w2_full_out.txt"), &tg,
+			 &r);
+		CK(r.rc == 0 && g_confirm_calls == 0,
+		   "tier_full_w2_no_ask");
+		occ_tool_result_free(&r);
+		run_tool("write", W_ARGS("/tmp/uxo_w2_full_in.txt"), &tg, &r);
+		CK(r.rc == 0 && g_confirm_calls == 0,
+		   "tier_full_w1_no_ask");
+		occ_tool_result_free(&r);
+		CK(g_audit_n == 2 &&
+		   strstr(g_audit[0], "result=ALLOW") != NULL &&
+		   strstr(g_audit[0], "confirm=full") != NULL &&
+		   strstr(g_audit[1], "confirm=full") != NULL,
+		   "tier_full_audit_allow_full_rows");
+		unlink("/var/tmp/uxo_w2_full_out.txt");
+		unlink("/tmp/uxo_w2_full_in.txt");
+
+		/* 8) policy 上限先于用户档（拍板 5）：full + tier=CONFIRMED
+		 *    → W2 照拒 tier-deny，confirm=full 不得越过上限。 */
+		memset(&tg, 0, sizeof(tg));
+		tg.tier = OCC_W2_TIER_CONFIRMED;
+		tg.user_tier = OCC_USER_TIER_FULL;
+		tg.confirm = stub_yes_counted;
+		g_confirm_calls = 0;
+		g_audit_n = 0;
+		run_tool("write", W_ARGS("/var/tmp/uxo_w2_clamp.txt"), &tg, &r);
+		CK(r.rc != 0 && strstr(r.text, "ERROR: W2") != NULL &&
+		   g_confirm_calls == 0, "tier_full_clamped_by_policy");
+		occ_tool_result_free(&r);
+		CK(g_audit_n == 1 &&
+		   strstr(g_audit[0], "result=DENY") != NULL &&
+		   strstr(g_audit[0], "confirm=tier-deny") != NULL,
+		   "tier_full_clamp_audit_tier_deny");
+
+		/* 9) D1（R1 发现 1）：/~ 控制台=人自己敲的命令，档位不
+		 *    参与裁决——三档下 W2 都先问（readonly 不硬拒、full
+		 *    不自动放行）；W1 直接执行、无审计、不询问；会话放行
+		 *    表三档都生效；策略上限照旧先拒。执行面（沙箱）在
+		 *    非 root 环境必然 fail，与既有环境红同因，此处不断言。 */
+		{
+			occ_console_result cr;
+
+			/* 9a) readonly + W2：先问（不硬拒），n → 面板拒
+			 *     行 confirm=tui-refused；无 tier-readonly 行
+			 *     （该行只在 AI 工具面存在）。 */
+			memset(&tg, 0, sizeof(tg));
+			tg.tier = OCC_W2_TIER_PRIVILEGED;
+			tg.user_tier = OCC_USER_TIER_READONLY;
+			tg.confirm = stub_no_counted;
+			g_confirm_calls = 0;
+			g_audit_n = 0;
+			run_console("kill -0 1", &tg, &cr);
+			CK(cr.denied == 1 && g_confirm_calls == 1,
+			   "d1_ro_console_w2_asked");
+			occ_console_result_free(&cr);
+			CK(g_audit_n == 1 &&
+			   strstr(g_audit[0], "CONFIRM=no") != NULL &&
+			   strstr(g_audit[0], "confirm=tui-refused") != NULL,
+			   "d1_ro_console_w2_audit_refused");
+			CK(strstr(g_audit[0], "tier-readonly") == NULL,
+			   "d1_ro_console_no_tier_readonly_row");
+			/* （readonly + W1 直接执行的断言在 9g 循环的 ro 迭代
+			 * 里，不另设重复用例。） */
+
+			/* 9c) auto + W2：问一次（白名单分支不参与），y →
+			 *     CONFIRM=yes；s 入表后同类免问 ALLOW/session。 */
+			memset(&tg, 0, sizeof(tg));
+			tg.tier = OCC_W2_TIER_PRIVILEGED;
+			tg.user_tier = OCC_USER_TIER_AUTO;
+			tg.confirm = stub_yes_counted;
+			g_confirm_calls = 0;
+			g_audit_n = 0;
+			run_console("kill -0 1", &tg, &cr);
+			CK(g_confirm_calls == 1, "d1_auto_console_w2_asked");
+			occ_console_result_free(&cr);
+			CK(g_audit_n == 1 &&
+			   strstr(g_audit[0], "CONFIRM=yes") != NULL &&
+			   strstr(g_audit[0], "confirm=tui") != NULL,
+			   "d1_auto_console_w2_audit_yes");
+			CK(tg.ses_allowable == 1 &&
+			   occ_w2_ses_allow_add_if_allowed(&tg) == 0 &&
+			   tg.ses_allow_n == 1 &&
+			   strcmp(tg.ses_allow[0], "bash-hard") == 0,
+			   "d1_auto_console_s_key");
+			run_console("kill -0 1", &tg, &cr);
+			CK(g_confirm_calls == 1,
+			   "d1_auto_console_same_no_ask");
+			occ_console_result_free(&cr);
+			CK(g_audit_n == 2 &&
+			   strstr(g_audit[1], "result=ALLOW") != NULL &&
+			   strstr(g_audit[1], "confirm=session") != NULL,
+			   "d1_auto_console_session_row");
+
+			/* 9d) full + W2：先问（不自动放行）——恰一行
+			 *     CONFIRM=yes，无 ALLOW confirm=full 行。 */
+			memset(&tg, 0, sizeof(tg));
+			tg.tier = OCC_W2_TIER_PRIVILEGED;
+			tg.user_tier = OCC_USER_TIER_FULL;
+			tg.confirm = stub_yes_counted;
+			g_confirm_calls = 0;
+			g_audit_n = 0;
+			run_console("kill -0 1", &tg, &cr);
+			CK(g_confirm_calls == 1, "d1_full_console_w2_asked");
+			occ_console_result_free(&cr);
+			CK(g_audit_n == 1 &&
+			   strstr(g_audit[0], "CONFIRM=yes") != NULL &&
+			   strstr(g_audit[0], "confirm=full") == NULL,
+			   "d1_full_console_no_auto_allow_row");
+
+			/* 9e) 策略上限先拒（full 也抬不动）：tier=RESTRICTED
+			 *     + 用户 full + W2 → 不问，DENY tier-deny。 */
+			memset(&tg, 0, sizeof(tg));
+			tg.tier = OCC_W2_TIER_RESTRICTED;
+			tg.user_tier = OCC_USER_TIER_FULL;
+			tg.confirm = stub_yes_counted;
+			g_confirm_calls = 0;
+			g_audit_n = 0;
+			run_console("kill -0 1", &tg, &cr);
+			CK(cr.denied == 1 && g_confirm_calls == 0,
+			   "d1_console_policy_clamp_no_ask");
+			occ_console_result_free(&cr);
+			CK(g_audit_n == 1 &&
+			   strstr(g_audit[0], "result=DENY") != NULL &&
+			   strstr(g_audit[0], "confirm=tier-deny") != NULL,
+			   "d1_console_policy_clamp_audit");
+
+			/* 9f) readonly 下会话放行表照旧生效（档位不拦人）。 */
+			memset(&tg, 0, sizeof(tg));
+			tg.tier = OCC_W2_TIER_PRIVILEGED;
+			tg.user_tier = OCC_USER_TIER_READONLY;
+			tg.confirm = stub_no_counted;
+			snprintf(tg.ses_allow[0], sizeof(tg.ses_allow[0]),
+				 "bash-hard");
+			tg.ses_allow_n = 1;
+			g_confirm_calls = 0;
+			g_audit_n = 0;
+			run_console("kill -0 1", &tg, &cr);
+			CK(g_confirm_calls == 0 && cr.denied == 0 &&
+			   tg.ses_allow_hits == 1,
+			   "d1_ro_console_session_hit");
+			occ_console_result_free(&cr);
+			CK(g_audit_n == 1 &&
+			   strstr(g_audit[0], "result=ALLOW") != NULL &&
+			   strstr(g_audit[0], "confirm=session") != NULL,
+			   "d1_ro_console_session_audit");
+
+			/* 9g) W1 三档一致：直接执行、不问、无审计行。 */
+			{
+				const int tiers[3] = { OCC_USER_TIER_READONLY,
+						       OCC_USER_TIER_AUTO,
+						       OCC_USER_TIER_FULL };
+				static const char *tn[3] = { "ro", "auto",
+							     "full" };
+				char tag[64];
+				int ti;
+
+				for (ti = 0; ti < 3; ti++) {
+					memset(&tg, 0, sizeof(tg));
+					tg.tier = OCC_W2_TIER_PRIVILEGED;
+					tg.user_tier = tiers[ti];
+					tg.confirm = stub_no_counted;
+					g_confirm_calls = 0;
+					g_audit_n = 0;
+					run_console("ls /tmp", &tg, &cr);
+					snprintf(tag, sizeof(tag),
+						 "d1_%s_console_w1_direct",
+						 tn[ti]);
+					CK(cr.denied == 0 &&
+					   g_confirm_calls == 0, tag);
+					occ_console_result_free(&cr);
+					snprintf(tag, sizeof(tag),
+						 "d1_%s_console_w1_no_audit",
+						 tn[ti]);
+					CK(g_audit_n == 0, tag);
+				}
+			}
+
+			/* 9h) full 档会话放行表命中：免问 ALLOW/session
+			 *     （档位不得改会话表语义——三档补齐：9c=auto、
+			 *     9f=readonly、本例=full）。 */
+			memset(&tg, 0, sizeof(tg));
+			tg.tier = OCC_W2_TIER_PRIVILEGED;
+			tg.user_tier = OCC_USER_TIER_FULL;
+			tg.confirm = stub_yes_counted;
+			snprintf(tg.ses_allow[0], sizeof(tg.ses_allow[0]),
+				 "bash-hard");
+			tg.ses_allow_n = 1;
+			g_confirm_calls = 0;
+			g_audit_n = 0;
+			run_console("kill -0 1", &tg, &cr);
+			CK(g_confirm_calls == 0 && cr.denied == 0 &&
+			   tg.ses_allow_hits == 1,
+			   "d1_full_console_session_hit");
+			occ_console_result_free(&cr);
+			CK(g_audit_n == 1 &&
+			   strstr(g_audit[0], "result=ALLOW") != NULL &&
+			   strstr(g_audit[0], "confirm=session") != NULL,
+			   "d1_full_console_session_audit");
+		}
 	}
 
 	if (fails) {

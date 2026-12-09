@@ -304,6 +304,23 @@ static int audit_row_has(const char *path, const char *const *needles)
 	return 0;
 }
 
+/* 含 needle 的审计行计数（行数差断言配套：LD-01 后 auto 档 W1 放行
+ * 自带一行 ALLOW confirm=auto，比总数还要比「plan 行没有新增」） */
+static int audit_count_rows(const char *path, const char *needle)
+{
+	FILE *f = fopen(path, "r");
+	char line[4096];
+	int n = 0;
+
+	if (!f)
+		return -1;
+	while (fgets(line, sizeof(line), f))
+		if (strstr(line, needle))
+			n++;
+	fclose(f);
+	return n;
+}
+
 static void audit_show(const char *path, const char *needle)
 {
 	FILE *f = fopen(path, "r");
@@ -489,7 +506,7 @@ static int run_case(int mode, const struct envcfg *e, int port)
 	char wd[600], dbp[640], auditp[640], ctl[900], probe[600];
 	struct pty pt;
 	pid_t pid;
-	int have = 0, mark, childrc, rc = 0, a0, a1;
+	int have = 0, mark, childrc, rc = 0, a0, a1, plan0, plan1;
 
 	(void)port;
 	g_scn = mode == 1 ? "P1" : mode == 2 ? "P2" : "P3";
@@ -501,6 +518,9 @@ static int run_case(int mode, const struct envcfg *e, int port)
 	a0 = audit_lines(auditp);
 	if (a0 < 0)
 		a0 = 0;
+	plan0 = audit_count_rows(auditp, "confirm=plan");
+	if (plan0 < 0)
+		plan0 = 0;
 
 	if (mode == 1)
 		snprintf(ctl, sizeof(ctl),
@@ -576,6 +596,7 @@ static int run_case(int mode, const struct envcfg *e, int port)
 			};
 
 			a1 = audit_lines(auditp);
+			plan1 = audit_count_rows(auditp, "confirm=plan");
 			OK(a1 - a0 == 1, "plan-audit-one-row");
 			OK(audit_row_has(auditp, n), "plan-audit-row");
 			audit_show(auditp, "confirm=plan");
@@ -609,7 +630,23 @@ static int run_case(int mode, const struct envcfg *e, int port)
 		OK(wait_turn(pt.master, out, OUT_CAP, &have, mark) == 0,
 		   "turn2-closed");
 		OK(file_content_is(probe, "plan-body"), "unplan-write-lands");
-		OK(audit_lines(auditp) == a1, "unplan-no-new-audit");
+		/* LD-01：auto 档交互面 W1 放行自带恰一行审计 ALLOW
+		 * confirm=auto——/unplan 后的同一次写入从「零新行」变为
+		 * 「恰这一行」；且 confirm=plan 行不得新增（plan 已退出，
+		 * 这次写入不得再被 plan 门碰）。 */
+		{
+			int a2 = audit_lines(auditp);
+			const char *const n[] = {
+				"tool=write", "args=path=out.txt",
+				"result=ALLOW", "confirm=auto", NULL
+			};
+
+			OK(a2 == a1 + 1, "unplan-audit-one-row");
+			OK(audit_row_has(auditp, n), "unplan-audit-allow-auto");
+			audit_show(auditp, "confirm=auto");
+			OK(audit_count_rows(auditp, "confirm=plan") == plan1,
+			   "unplan-no-new-plan-audit");
+		}
 
 		/* 幂等 /plan + 新会话（/new）复位 */
 		mark = have;
@@ -742,7 +779,23 @@ static int run_case(int mode, const struct envcfg *e, int port)
 		   "turn4-closed");
 		snprintf(probe, sizeof(probe), "%.560s/reset.txt", wd);
 		OK(file_content_is(probe, "fresh"), "fresh-process-no-plan");
-		OK(audit_lines(auditp) == a0, "fresh-process-no-plan-audit");
+		/* LD-01：新进程（无 plan）同一次 write 放行自带恰一行
+		 * ALLOW confirm=auto；confirm=plan 行数相对本用例起始
+		 * 不得新增（P1/P2 落下的 plan 拒行仍在文件里）。 */
+		{
+			const char *const n[] = {
+				"tool=write", "args=path=reset.txt",
+				"result=ALLOW", "confirm=auto", NULL
+			};
+
+			OK(audit_lines(auditp) == a0 + 1,
+			   "fresh-process-audit-one-row");
+			OK(audit_row_has(auditp, n),
+			   "fresh-process-audit-allow-auto");
+			audit_show(auditp, "confirm=auto");
+			OK(audit_count_rows(auditp, "confirm=plan") == plan0,
+			   "fresh-process-no-new-plan-audit");
+		}
 	}
 
 	if (send_text(pt.master, "/exit\r", 6) < 0)

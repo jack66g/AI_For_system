@@ -86,6 +86,12 @@ static occ_w2_gate g_w2;
 static int g_w2_base_tier = OCC_W2_TIER_RESTRICTED;
 static int g_w2_ready;
 
+/* LD-01：用户档位助手（定义在 policy_tier_init 侧；桌面握手/命令面
+ * 在本文件前部先用，此处前置声明） */
+static int occ_user_tier_parse(const char *s);
+static const char *occ_user_tier_token(int t);
+static const char *occ_policy_ceiling_token(void);
+
 #include "policy/ai_user_policy.h"	/* O-10（UX-O §3）：uid→档位 */
 #include "occ_zoomrc.h"
 #include "store/store_json.h"			/* E8：occ tasks --json 机读 */
@@ -365,6 +371,16 @@ static int desktop_confirm_enabled(void)
 	return env && env[0] && strcmp(env, "0") != 0;
 }
 
+/* LD-01：权限帧总闸。只有新桌面会设 OCC_DESKTOP_PERMS=1；旧桌面不设
+ * （且其 spawner 会把环境里泄漏的同名变量剥掉）——未设时零新帧，与
+ * B7-4a 的 D/G 门控同款 opt-in 语义。仅在 confirm 模式下有意义。 */
+static int desktop_perms_enabled(void)
+{
+	const char *env = getenv("OCC_DESKTOP_PERMS");
+
+	return env && env[0] && strcmp(env, "0") != 0;
+}
+
 static long long chat_now_ms(void)
 {
 	struct timespec ts;
@@ -616,6 +632,89 @@ static void desktop_ses_allow_preload(void)
 	}
 }
 
+/* ---- LD-01：权限/模式帧（M/S/N）——PERMS+confirm 双门控 ----
+ * 握手时序：occ 先发一条 M（能力证明+初始态）→ 读 setup 帧：
+ *   S=设档（校验+落盘+审计，同档=空操作不写盘不审计；非法值=忽略），
+ *   N=设本 turn 的 plan（不落盘——plan 是会话级工作态，桌面自持状态
+ *   每 spawn 重发或走 OCC_PLAN_MODE env），S/N 各回一条如实 M；
+ *   P=提示词捕获，setup 结束，此后协议与今天逐字节相同（T/R/C/A/D/G）。
+ * 未知 opcode=协议错（rc=2，与坏 P 帧同款）；S/N 值非法=宽容忽略并回
+ * 当前态 M（向前向兼容让路）。 */
+
+/* M 状态帧：tier \t plan \t ceiling（ceiling=policy 派生上限，供桌面
+ * UI 灰显）。写失败不中止——后续 T/R 帧写失败同样会断流。 */
+static void desktop_mode_frame(int plan_mode)
+{
+	char payload[AIK_CHAT_MODE_BYTES];
+	int n = snprintf(payload, sizeof(payload), "%s\t%d\t%s",
+			 occ_user_tier_token(g_w2.user_tier),
+			 plan_mode ? 1 : 0,
+			 occ_policy_ceiling_token());
+
+	if (n > 0 && (size_t)n < sizeof(payload))
+		(void)chat_frame(AIK_CHAT_MODE, payload, (size_t)n);
+}
+
+/* setup 帧消费：0=P 已捕获（prompt/plen/plan_mode 回填）；-1=协议错 */
+static int desktop_setup_frames(int *plan_mode, char *prompt,
+				size_t pcap, size_t *plen)
+{
+	for (;;) {
+		unsigned char header[3];
+		size_t size, cap = AIK_CHAT_CHUNK_BYTES;
+		char buf[AIK_CHAT_PROMPT_BYTES + 1];
+
+		if (chat_read_full(STDIN_FILENO, header, sizeof(header),
+				   LLONG_MAX))
+			return -1;		/* EOF/读错 */
+		size = ((size_t)header[1] << 8) | header[2];
+		if (size == 0 || size > AIK_CHAT_PROMPT_BYTES)
+			return -1;
+		if ((char)header[0] == AIK_CHAT_PROMPT)
+			cap = AIK_CHAT_PROMPT_BYTES;
+		if (size > cap)
+			return -1;		/* 超长（S/N 上限=chunk） */
+		if (chat_read_full(STDIN_FILENO, buf, size, LLONG_MAX))
+			return -1;
+		buf[size] = '\0';
+		switch ((char)header[0]) {
+		case AIK_CHAT_PROMPT:
+			if (size > pcap)
+				return -1;
+			memcpy(prompt, buf, size);
+			*plen = size;
+			return 0;
+		case AIK_CHAT_SET_TIER: {
+			/* R1-D3：负载含内嵌 NUL=非法值（与 P 帧口径对齐
+			 * ——否则 "full\0junk" 会在截断后被当作合法档位）。
+			 * 同非法 token：宽容忽略，回 M 如实报当前态。 */
+			int t = (memchr(buf, 0, size) != NULL) ? -1 :
+				occ_user_tier_parse(buf);
+			char err[128];
+
+			if (t >= 0) {
+				int rc = occ_settings_set_permission_mode(
+					buf, "desktop", err, sizeof(err));
+
+				if (rc >= 0)
+					g_w2.user_tier = t;	/* 本 turn 即生效 */
+			}
+			break;			/* 非法值=忽略，M 如实回 */
+		}
+		case AIK_CHAT_SET_PLAN:
+			/* 内嵌 NUL 同 S 帧口径：忽略（"1\0junk" 不得截断成
+			 * 合法的 "1"）。 */
+			if (!memchr(buf, 0, size) &&
+			    (!strcmp(buf, "0") || !strcmp(buf, "1")))
+				*plan_mode = buf[0] == '1';
+			break;
+		default:
+			return -1;		/* 未知 opcode=协议错 */
+		}
+		desktop_mode_frame(*plan_mode);
+	}
+}
+
 /* B7-4a：通用工具进度帧（D/G）。纯增量、双重显式开关（confirm 通道 +
  * OCC_DESKTOP_EVENTS=1）；写失败只停发事件本身，绝不改主帧的 *failed、
  * 会话内容或审计。 */
@@ -730,19 +829,33 @@ static int desktop_chat(const char *model_toml, const char *provider_toml,
 	    strspn(sid + 4, "0123456789abcdef") != 32 || !chat_database(path, identity))
 		return 2;
 	if (confirm_mode) {
-		/* B5 后半：确认模式先读恰一条 P 帧（opcode+2B BE len，
-		 * 1..4096B）；随后 loop 运行期间按需读 A 帧。 */
-		size_t frame_len = 0;
+		if (desktop_perms_enabled()) {
+			/* LD-01：PERMS 握手——M 先行（能力证明+初始态），
+			 * S/N setup（各回一条 M），P 收口。此后协议不变。 */
+			desktop_mode_frame(0);
+			if (desktop_setup_frames(&options.plan_mode, prompt,
+						 sizeof(prompt) - 1, &size)) {
+				fputs(L_("occ: --desktop-chat: 无效的 setup 帧\n"),
+				      stderr);
+				return 2;
+			}
+			prompt[size] = 0;
+		} else {
+			/* B5 后半：确认模式先读恰一条 P 帧（opcode+2B BE len，
+			 * 1..4096B）；随后 loop 运行期间按需读 A 帧。
+			 * 未设 OCC_DESKTOP_PERMS：本路径逐字节保持原状。 */
+			size_t frame_len = 0;
 
-		if (chat_read_frame(STDIN_FILENO, AIK_CHAT_PROMPT, prompt,
-				    AIK_CHAT_PROMPT_BYTES, &frame_len,
-				    LLONG_MAX)) {
-			fputs(L_("occ: --desktop-chat: 无效的 P 帧\n"),
-			      stderr);
-			return 2;
+			if (chat_read_frame(STDIN_FILENO, AIK_CHAT_PROMPT,
+					    prompt, AIK_CHAT_PROMPT_BYTES,
+					    &frame_len, LLONG_MAX)) {
+				fputs(L_("occ: --desktop-chat: 无效的 P 帧\n"),
+				      stderr);
+				return 2;
+			}
+			prompt[frame_len] = 0;
+			size = frame_len;
 		}
-		prompt[frame_len] = 0;
-		size = frame_len;
 		options.read_only = 0;
 		options.confirm_writes = 1;
 		g_w2.confirm = desktop_confirm_cb;
@@ -4368,6 +4481,82 @@ static void app_ctx_brief(struct tui_app *a, char *buf, size_t cap)
 		 fb ? "*" : "", pbuf);
 }
 
+/* LD-01：/permission（别名 /perm）——用户三档档位查看/切换。
+ * bare|status=查看（用户档 + policy 上限 + env 覆盖态）；readonly|auto|
+ * full=切换并落盘（同档无写无审计，落盘成功才改本进程生效档）。 */
+static int cmd_permission(struct tui_app *a, const char *arg)
+{
+	char err[256], nb[768], tok[24], lerr[256], lpart[320];
+	const char *p = arg ? arg : "";
+	const char *env = getenv("OCC_USER_TIER");
+	const char *q = p;
+	int t, rc;
+
+	while (*q == ' ' || *q == '\t')
+		q++;
+	{
+		size_t n = strlen(q);
+
+		while (n && (q[n - 1] == ' ' || q[n - 1] == '\t'))
+			n--;
+		if (n >= sizeof(tok))
+			n = sizeof(tok) - 1;
+		memcpy(tok, q, n);
+		tok[n] = '\0';
+	}
+	if (occ_settings_load_error(lerr, sizeof(lerr)) != 0)
+		snprintf(lpart, sizeof(lpart), L_(" · 设置读取异常：%s"), lerr);
+	else
+		lpart[0] = '\0';
+	if (!tok[0] || !strcmp(tok, "status")) {
+		char cur[16];
+
+		occ_settings_permission_mode(cur, sizeof(cur));
+		snprintf(nb, sizeof(nb),
+			 L_("permission: 用户档=%s（本进程生效=%s）· 系统策略上限=%s（policy.conf，用户档只能在其内起作用）· OCC_USER_TIER=%s%s"),
+			 cur, occ_user_tier_token(g_w2.user_tier),
+			 occ_policy_ceiling_token(),
+			 (env && env[0]) ? env : L_("未设"), lpart);
+		tui_view_notice(a->view, nb);
+		return 0;
+	}
+	t = occ_user_tier_parse(tok);
+	if (t < 0) {
+		tui_view_notice(a->view,
+				L_("用法：/permission [status|readonly|auto|full]（别名 /perm）"));
+		return 0;
+	}
+	rc = occ_settings_set_permission_mode(tok, "/permission", err,
+					      sizeof(err));
+	if (rc < 0) {
+		snprintf(nb, sizeof(nb),
+			 L_("permission: 设置保存失败：%s（旧值保留）"),
+			 err[0] ? err : L_("未知错误"));
+		tui_view_notice(a->view, nb);
+		return 0;
+	}
+	if (rc == 1) {
+		snprintf(nb, sizeof(nb),
+			 L_("permission: 已是 %s 档——无变更"), tok);
+		tui_view_notice(a->view, nb);
+		return 0;
+	}
+	g_w2.user_tier = t;		/* 落盘成功才改本进程生效档 */
+	if (t == OCC_USER_TIER_FULL)
+		snprintf(nb, sizeof(nb),
+			 L_("permission: 已切到完全访问档并记住（跨会话恢复；照旧进沙箱、不提权，每次放行留审计%s）"),
+			 g_w2_base_tier != OCC_W2_TIER_PRIVILEGED ?
+			 L_("；注意：被系统策略上限夹住，高危写仍拒") : "");
+	else if (t == OCC_USER_TIER_READONLY)
+		snprintf(nb, sizeof(nb), "%s",
+			 L_("permission: 已切到只读档并记住——仅放行只读工具，写入/运行一律拒绝（/permission auto 恢复）"));
+	else
+		snprintf(nb, sizeof(nb), "%s",
+			 L_("permission: 已切到自动审批档并记住——普通写入/运行自动放行，不可逆/高危操作同类每会话问一次"));
+	tui_view_notice(a->view, nb);
+	return 0;
+}
+
 static int cmd_autocompact(struct tui_app *a, const char *arg)
 {
 	char err[256], nb[768], ctxp[128], last[128];
@@ -4703,6 +4892,13 @@ static int tui_app_on_command_impl(void *ud, const char *line)
 		return cmd_autocompact(a, line + 12);
 	if (!strcmp(line, "/memory") || !strncmp(line, "/memory ", 8))
 		return cmd_memory(a, line + 7);
+	/* LD-01：用户三档档位查看/切换（落盘 permission_mode；本进程
+	 * 即时生效）。/permission 在前——"/permission" 以 "/perm" 为前缀，
+	 * 顺序反了会把整串当 /perm 的参数。 */
+	if (!strcmp(line, "/permission") || !strncmp(line, "/permission ", 12))
+		return cmd_permission(a, line[11] ? line + 12 : "");
+	if (!strcmp(line, "/perm") || !strncmp(line, "/perm ", 6))
+		return cmd_permission(a, line[5] ? line + 6 : "");
 	/* B2 §4.3：plan 只读调研（会话级；不落盘，进程重启与 /new 复位）。
 	 * 只约束 AI 工具与 /~ 执行面；人类斜杠命令（/status /help /models
 	 * 等）不受影响。幂等：重复 /plan 仍回显进入态。 */
@@ -6063,6 +6259,83 @@ static void policy_tier_init(void)
 	g_w2_ready = 1;
 }
 
+/* ---- LD-01：用户档位（permission_mode）解析与恢复提示 ----
+ * 优先级：OCC_USER_TIER env（合法值 readonly|auto|full；非法值忽略）
+ * > settings.toml > auto。回落规则（拍板 A）：文件缺失/缺键=auto
+ * （新装默认）；值非法/读失败/解析坏=readonly（最窄档——主动选了
+ * readonly 的用户文件损坏后不得被放宽）。occ_settings_permission_mode
+ * 返回的串恒为三档之一，此处只做容错兜底。 */
+static int occ_user_tier_parse(const char *s)
+{
+	if (!s || !s[0])
+		return -1;
+	if (!strcmp(s, OCC_SETTINGS_PERM_READONLY))
+		return OCC_USER_TIER_READONLY;
+	if (!strcmp(s, OCC_SETTINGS_PERM_AUTO))
+		return OCC_USER_TIER_AUTO;
+	if (!strcmp(s, OCC_SETTINGS_PERM_FULL))
+		return OCC_USER_TIER_FULL;
+	return -1;
+}
+
+static const char *occ_user_tier_token(int t)
+{
+	return t == OCC_USER_TIER_READONLY ? OCC_SETTINGS_PERM_READONLY :
+	       t == OCC_USER_TIER_AUTO ? OCC_SETTINGS_PERM_AUTO :
+	       OCC_SETTINGS_PERM_FULL;
+}
+
+/* 档位上限人话（M 帧 ceiling 字段同源）：policy 派生 base 档 */
+static const char *occ_policy_ceiling_token(void)
+{
+	return g_w2_base_tier == OCC_W2_TIER_PRIVILEGED ? "privileged" :
+	       g_w2_base_tier == OCC_W2_TIER_CONFIRMED ? "confirmed" :
+	       "restricted";
+}
+
+static void occ_user_tier_init(void)
+{
+	const char *env = getenv("OCC_USER_TIER");
+	char tok[16];
+	int t = occ_user_tier_parse(env);
+
+	if (t >= 0) {
+		g_w2.user_tier = t;	/* env 显式覆盖（测试/运维面） */
+	} else {
+		int sr = occ_settings_permission_mode(tok, sizeof(tok));
+
+		t = occ_user_tier_parse(tok);
+		g_w2.user_tier = (sr == 0 && t >= 0) ? t :
+				 OCC_USER_TIER_READONLY;
+	}
+}
+
+/* 「完全访问被记住」恢复提示（拍板 5：原样记住、能力被上限夹住）：
+ * stderr 一行 + 审计一行（RESTORE / RESTORE-clamped）。readonly/auto
+ * 是安全/默认档，恢复时不打扰。
+ * R1-D4：只在会话入口（TUI / --desktop-chat / -p）调用——occ theme、
+ * occ models 这类非会话子命令不提示、不记账（main 里所有子命令共享
+ * 的 occ_user_tier_init 只解析档位，不做任何可见副作用）。 */
+static void occ_user_tier_restore_notice(void)
+{
+	if (g_w2.user_tier != OCC_USER_TIER_FULL)
+		return;
+	{
+		int clamped = g_w2_base_tier != OCC_W2_TIER_PRIVILEGED;
+
+		fprintf(stderr,
+			L_("occ: 已恢复完全访问档（上次选择记住；照旧沙箱、不提权%s）\n"),
+			clamped ? L_("；注意：被系统策略上限夹住，高危写仍拒") :
+			"");
+		(void)ai_policy_audit_ex(getuid(),
+					 ai_policy_mode_for_uid(getuid()),
+					 "permission-mode", "mode=full",
+					 clamped ? "RESTORE-clamped" :
+					 "RESTORE",
+					 NULL, NULL, "settings");
+	}
+}
+
 /*
  * B5 §4.2：桌面首条消息建会话。以当前用户身份打开/创建 <db_abs>
  * （occ_db_open 的 create 路径），新建主会话并输出
@@ -6204,11 +6477,17 @@ int main(int argc, char **argv)
 	}
 	/* B5 §4.3：桌面入口也必须有档位（此前 g_w2.tier 恒 0=反授权） */
 	policy_tier_init();
+	/* LD-01：用户档位解析（env > settings；缺=auto 坏=readonly）+
+	 * full 记住恢复的提示/审计。必须在 desktop_chat/TUI/headless
+	 * 所有入口之前（与 occ_settings_init 同点）。 */
+	occ_user_tier_init();
 	if (argc == 3 && !strcmp(argv[1], "--desktop-session-new"))
 		return desktop_session_new(argv[2]);
 	if (argc >= 2 && !strcmp(argv[1], "--desktop-chat")) {
 		if (argc != 5)
 			return 2;
+		/* R1-D4：恢复提示只在会话入口（桌面会话） */
+		occ_user_tier_restore_notice();
 		return desktop_chat(model_toml, provider_toml, argv[2], argv[3], argv[4]);
 	}
 	db_path = env_or("OCC_DB", NULL);
@@ -6230,6 +6509,8 @@ int main(int argc, char **argv)
 			fputs(L_("occ: 警告：编排运行时初始化失败——task 工具本次不可用\n"), stderr);
 	}
 	if (want_tui) {
+		/* R1-D4：恢复提示只在会话入口（TUI） */
+		occ_user_tier_restore_notice();
 		rc = run_interactive(db, model_toml, provider_toml);
 		goto out;
 	}
@@ -6477,6 +6758,9 @@ int main(int argc, char **argv)
 			goto out;
 		}
 		g_w2.allow_w2 = allow_w2;	/* O-9：--allow-w2（W2 门） */
+		/* R1-D4：恢复提示只在会话入口（headless 单 turn）——
+		 * provider 就绪、真的开跑才提示/记账 */
+		occ_user_tier_restore_notice();
 		rc = run_turn(db, &p, session_id, prompt, 0);
 		if (g_w2.denied > 0)
 			fprintf(stderr, L_("occ: %d 次 W2 高危工具调用被拒（-p 默认拒绝；--allow-w2 显式开门）\n"),

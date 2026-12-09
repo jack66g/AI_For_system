@@ -311,6 +311,133 @@ int main(void)
 	occ_settings_fmt_local_ts(-1700000000000LL, buf, sizeof(buf));
 	OK(strcmp(buf, "未知时间") == 0, "fmt-negative-unknown");
 
+	/* ---- 11. LD-01：permission_mode（缺=auto 坏=readonly；同档
+	 * 空操作不写盘不审计；三键整文件重写互不丢键） ---- */
+	{
+		char perm[16];
+
+		/* 11a. 文件缺失 → auto（新装默认），不算 load_error */
+		occ_settings_test_reset();
+		unlink(g_path);
+		OK(occ_settings_init(err, sizeof(err)) == 0, "perm-missing-init");
+		OK(occ_settings_permission_mode(perm, sizeof(perm)) == 0 &&
+		   strcmp(perm, "auto") == 0, "perm-missing-auto");
+		OK(occ_settings_load_error(buf, sizeof(buf)) == 0,
+		   "perm-missing-no-error");
+
+		/* 11b. 旧版文件（只有两键）→ 缺键=auto */
+		occ_settings_test_reset();
+		write_text(g_path, "autocompact = false\nmemory_write = false\n");
+		OK(occ_settings_init(err, sizeof(err)) == 0, "perm-oldfile-init");
+		OK(occ_settings_permission_mode(perm, sizeof(perm)) == 0 &&
+		   strcmp(perm, "auto") == 0, "perm-oldfile-auto");
+		OK(occ_settings_autocompact() == 0 &&
+		   occ_settings_memory_write() == 0, "perm-oldfile-bools");
+
+		/* 11c. 合法值三档：带引号/裸串都收 */
+		occ_settings_test_reset();
+		write_text(g_path, "permission_mode = \"full\"\n");
+		OK(occ_settings_init(err, sizeof(err)) == 0, "perm-full-init");
+		OK(occ_settings_permission_mode(perm, sizeof(perm)) == 0 &&
+		   strcmp(perm, "full") == 0, "perm-full-quoted");
+		occ_settings_test_reset();
+		write_text(g_path, "permission_mode = readonly\n");
+		OK(occ_settings_init(err, sizeof(err)) == 0, "perm-ro-init");
+		OK(occ_settings_permission_mode(perm, sizeof(perm)) == 0 &&
+		   strcmp(perm, "readonly") == 0, "perm-ro-bare");
+
+		/* 11d. 值非法 → readonly（最窄）+ load_error（不得放宽） */
+		occ_settings_test_reset();
+		write_text(g_path, "permission_mode = \"askk\"\n");
+		OK(occ_settings_init(err, sizeof(err)) == -1,
+		   "perm-bad-value-rc");
+		OK(occ_settings_permission_mode(perm, sizeof(perm)) == 0 &&
+		   strcmp(perm, "readonly") == 0, "perm-bad-value-readonly");
+		OK(occ_settings_load_error(buf, sizeof(buf)) != 0 &&
+		   strstr(buf, "permission_mode") != NULL,
+		   "perm-bad-value-load-error");
+
+		/* 11e. 语法坏（缺 '='）→ readonly */
+		occ_settings_test_reset();
+		write_text(g_path, "permission_mode is broken here\n");
+		OK(occ_settings_init(err, sizeof(err)) == -1,
+		   "perm-bad-syntax-rc");
+		OK(occ_settings_permission_mode(perm, sizeof(perm)) == 0 &&
+		   strcmp(perm, "readonly") == 0, "perm-bad-syntax-readonly");
+
+		/* 11f. 文件不可读（000）→ readonly */
+		occ_settings_test_reset();
+		write_text(g_path, "permission_mode = \"auto\"\n");
+		OK(chmod(g_path, 0000) == 0, "perm-unreadable-fixture");
+		OK(occ_settings_init(err, sizeof(err)) == -1,
+		   "perm-unreadable-rc");
+		OK(occ_settings_permission_mode(perm, sizeof(perm)) == 0 &&
+		   strcmp(perm, "readonly") == 0, "perm-unreadable-readonly");
+		OK(chmod(g_path, 0600) == 0, "perm-unreadable-restore");
+
+		/* 11g. setter 往返：full 落盘 0600 + 审计行（档位串 old/new）；
+		 * 重启（reinit）保持；同档=1 无写无审计（E） */
+		occ_settings_test_reset();
+		unlink(g_path);
+		OK(occ_settings_init(err, sizeof(err)) == 0, "perm-set-init");
+		OK(occ_settings_set_permission_mode("full", "tui", err,
+						    sizeof(err)) == 0,
+		   "perm-set-full");
+		OK(mode_of(g_path) == 0600, "perm-set-0600");
+		OK(file_has(g_path, "permission_mode = \"full\"") &&
+		   file_has(g_path, "autocompact = true") &&
+		   file_has(g_path, "memory_write = true"),
+		   "perm-set-content");
+		OK(file_has(g_audit, "name=permission_mode old=auto new=full "
+			    "source=tui result=ok"), "perm-set-audit");
+		{
+			int n0 = audit_lines(g_audit);
+
+			OK(occ_settings_set_permission_mode("full", "desktop",
+							    err,
+							    sizeof(err)) == 1,
+			   "perm-set-same-rc1");
+			OK(audit_lines(g_audit) == n0,
+			   "perm-set-same-no-audit");
+			OK(file_read(g_path, before, sizeof(before)) > 0,
+			   "perm-set-same-read");
+		}
+		occ_settings_test_reset();
+		OK(occ_settings_init(err, sizeof(err)) == 0,
+		   "perm-restart-init");
+		OK(occ_settings_permission_mode(perm, sizeof(perm)) == 0 &&
+		   strcmp(perm, "full") == 0, "perm-restart-keeps-full");
+
+		/* 11h. 非法 setter 入参 → -1（旧值/旧文件不动） */
+		OK(occ_settings_set_permission_mode("root", "tui", err,
+						    sizeof(err)) == -1,
+		   "perm-set-invalid-rc");
+		OK(occ_settings_set_permission_mode(NULL, "tui", err,
+						    sizeof(err)) == -1,
+		   "perm-set-null-rc");
+		OK(file_read(g_path, after, sizeof(after)) > 0 &&
+		   strcmp(before, after) == 0, "perm-set-invalid-noop");
+
+		/* 11i. 布尔 setter 整文件重写不丢档位键 */
+		OK(occ_settings_set("autocompact", 0, "/autocompact", err,
+				    sizeof(err)) == 0, "perm-bool-set");
+		OK(file_has(g_path, "permission_mode = \"full\"") &&
+		   file_has(g_path, "autocompact = false"),
+		   "perm-bool-keeps-tier");
+
+		/* 11j. OCC_SETTINGS_PATH 覆盖面同样新键可用 */
+		occ_settings_test_reset();
+		setenv("OCC_SETTINGS_PATH", p3, 1);
+		OK(occ_settings_init(err, sizeof(err)) == 0, "perm-ovr-init");
+		OK(occ_settings_set_permission_mode("readonly", "/permission",
+						    err, sizeof(err)) == 0,
+		   "perm-ovr-set");
+		OK(file_has(p3, "permission_mode = \"readonly\""),
+		   "perm-ovr-content");
+		unsetenv("OCC_SETTINGS_PATH");
+		occ_settings_test_reset();
+	}
+
 	printf("test_settings: %d ok, %d fail\n", n_ok, n_fail);
 	return n_fail ? 1 : 0;
 }

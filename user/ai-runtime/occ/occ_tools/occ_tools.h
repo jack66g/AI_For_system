@@ -176,6 +176,20 @@ struct occ_tool_ctx;			/* 前向（本块早于 ctx typedef） */
 #define OCC_W2_TIER_CONFIRMED  1	/* sudo 组：W1 only */
 #define OCC_W2_TIER_RESTRICTED 2	/* 其他用户：W1 only（安全兜底档） */
 
+/* ---- LD-01：用户权限三档（settings.toml permission_mode） ----
+ * 与上面的系统策略档（tier 字段）正交：tier 是 policy 派生的上限，
+ * user_tier 是用户偏好；用户档只能在上限之内起作用（policy 非
+ * privileged 时 W2 仍全拒，full 也抬不动——红线）。
+ * readonly 有意取 0：memset 清零的 gate（嵌入/旧测试面）落最窄档
+ * fail-closed；生产 gate 由 occ.c 启动时显式解析（env > settings）。
+ * headless（confirm 回调为空）不受用户档位影响：三档分支均要求
+ * 交互面存在，-p 默认拒 W2 / W1 自动放行的现行为零变化。 */
+#define OCC_USER_TIER_READONLY 0	/* 只读：非 R 一律拒（不询问） */
+#define OCC_USER_TIER_AUTO     1	/* 自动审批（新装默认）：W2 同类
+					 * 问一次（会话内 s 后免问） */
+#define OCC_USER_TIER_FULL     2	/* 完全访问：W2 全自动放行（沙箱/
+					 * 审计/上限照旧；记住跨会话） */
+
 /* 审计参数摘要上限（W2/W1 裁决与桌面 C 帧 digest 共用；与 policy 层
  * args 上限 255 留余量） */
 #define W2_AUDIT_MAX 240
@@ -183,6 +197,16 @@ struct occ_tool_ctx;			/* 前向（本块早于 ctx typedef） */
 typedef struct occ_w2_gate {
 	volatile int tier;	/* 档位（O-10：main 按 policy 初始化；
 				 * /su 成功→PRIVILEGED、/su 0→回落） */
+	volatile int user_tier;	/* LD-01：用户档位（OCC_USER_TIER_*）；
+				 * volatile 与相邻 tier 同口径（R1-D5）：
+				 * TUI 主线程（/permission、桌面 S 帧）写、
+				 * worker 线程每次 occ_tool_exec 重读。
+				 * 只读档拒非 R（occ_tool_exec）、auto 档
+				 * W2 同类问一次、full 档 W2 全自动——
+				 * 均只在交互面（confirm 非空）生效；
+				 * 上限判定仍只看 tier（policy//su）。
+				 * D1（R1）：/~ 人手通道不受本档约束
+				 * （见 tools.c w2_gate_decide human 参数） */
 	int allow_w2;		/* headless --allow-w2：显式开门免确认 */
 	int denied;		/* 已拒绝计数（-p 收尾 stderr 指引用） */
 	/* 交互确认回调（TUI）：1=放行 0=拒绝/超时；NULL=headless（默认拒） */

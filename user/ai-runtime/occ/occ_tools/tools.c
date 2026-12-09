@@ -5037,12 +5037,38 @@ static void task_audit_return(const occ_tool_ctx *ctx, occ_args *a, int rc)
 	task_audit_row("task-return", digest, rc ? "DENY" : "ALLOW");
 }
 
-/* 三态裁决：allow_w2 > tier 闸 > confirm 交互 > headless 拒。
+/* LD-01：auto 档 W2 自动放行白名单（按 w2_reason_key 归一键）。
+ * 初始为空=fail-closed：auto 档下一切 W2 一律「同类问一次」，未列明的
+ * 危险形态（含未来新增）默认落在问一侧，不会因漏枚举而自动放行（拍板 2）。
+ * 后续若要放行某类，把键加进本表即可（如 "model-install"）。 */
+static const char *const w2_auto_keys[] = { NULL };
+
+static int w2_auto_key(const char *key)
+{
+	size_t i;
+
+	if (!key || !key[0])
+		return 0;
+	for (i = 0; w2_auto_keys[i]; i++)
+		if (!strcmp(w2_auto_keys[i], key))
+			return 1;
+	return 0;
+}
+
+/* 三态裁决：allow_w2 > tier 闸 > 用户档位（full 全自动 / auto 白名单）
+ * > 会话放行表 > confirm 交互 > headless 拒。
  * 返回 1=放行（o 不动）；0=拒绝（o 填人话错误，denied++）。
- * P-60/D3：每个出口落一行审计（w2_audit——写失败不改裁决）。 */
+ * P-60/D3：每个出口落一行审计（w2_audit——写失败不改裁决）。
+ * LD-01：full/auto 两分支只在交互面（confirm 非空）生效——headless -p
+ * 行为零变化（拍板 4）；policy 上限（tier 闸）先于用户档位——非
+ * privileged 档 W2 仍全拒，full 也抬不动（拍板 5）。
+ * D1（复查 R1）：human=1（/~ 控制台——人自己敲的命令）时用户档位两
+ * 分支跳过：档位只约束 AI 的工具调用，人的命令回到 LD-01 之前的行为
+ * （策略上限 > 面板 > 会话表）；参数传递而非 gate 结构体置位——门在
+ * worker 线程间共享（g_w2），置位会与并发的 AI 工具调用竞态。 */
 static int w2_gate_decide(const occ_tool_ctx *c, const char *name,
 			  const char *why, const char *args_json,
-			  occ_obuf *o)
+			  occ_obuf *o, int human)
 {
 	struct occ_w2_gate *g = c->w2;
 	/* B5 后半：确认面来源参数化（NULL/空→"tui"=TUI/旧行为逐字不变；
@@ -5060,6 +5086,20 @@ static int w2_gate_decide(const occ_tool_ctx *c, const char *name,
 		w2_audit(name, args_json, "DENY", "tier-deny");
 		occ_ob_printf(o, L_("ERROR: W2 拒绝（%s：%s）——当前档位不允许高危写；/su 提权后重试（policy 见 /etc/aikernel/policy.conf）"), name, why ? why : "?");
 		return 0;
+	}
+	/* LD-01：完全访问档——W2 全自动放行，审计 confirm=full
+	 * （不是 root、照旧进沙箱、每次放行都留审计）。
+	 * D1：human（/~ 人手通道）不走本分支——W2 照旧弹面板。 */
+	if (!human && g->confirm && g->user_tier == OCC_USER_TIER_FULL) {
+		w2_audit(name, args_json, "ALLOW", "full");
+		return 1;
+	}
+	/* LD-01：自动审批档白名单（初始空——见 w2_auto_keys）。
+	 * D1：human 通道同上跳过。 */
+	if (!human && g->confirm && g->user_tier == OCC_USER_TIER_AUTO &&
+	    w2_auto_key(g->last_key)) {
+		w2_audit(name, args_json, "ALLOW", "auto");
+		return 1;
 	}
 	/* O-18：会话放行表命中（本会话同理由键已 s 放行过）→ 直接放行
 	 * 不再问（计数；allow_w2/tier 闸语义零变化；headless 表恒空）。
@@ -5249,8 +5289,11 @@ int occ_console_bash(const occ_tool_ctx *ctx, const char *command,
 		 * workdir（人类命令可能含 token/password）。分配失败传 "{}"
 		 * 也不回落原文。 */
 		red = console_redacted_args_json(command, workdir);
+		/* D1：human=1——/~ 是人自己敲的命令，档位不参与裁决
+		 * （readonly 不硬拒、full 不自动放行；策略上限/面板/
+		 * 会话表照旧——LD-01 之前的行为）。 */
 		if (!w2_gate_decide(&c, OCC_T_BASH, why,
-				    red ? red : "{}", &o)) {
+				    red ? red : "{}", &o, 1)) {
 			out->denied = 1;
 			snprintf(out->msg, sizeof(out->msg), "%.300s",
 				 o.buf[0] ? o.buf : L_("W2 拒绝"));
@@ -5674,6 +5717,24 @@ int occ_tool_exec(const occ_tool_ctx *ctx, const char *name,
 			goto w2_done;
 		}
 	}
+	/* LD-01：用户只读档（permission_mode=readonly）——非 R 一律拒、
+	 * 不询问。判定复用 occ_tool_effective_risk 单一真源（与 plan/
+	 * read_only 门同源，不另立口径）。仅交互面生效（headless -p
+	 * 不受档位影响，拍板 4）；plan 门在前——plan 开时拒绝行审计
+	 * confirm=plan，只读档自己的拒绝行 confirm=tier-readonly（与
+	 * plan / readonly-entry 可区分；两者叠加都只放 R，行为不矛盾）。 */
+	if (c.w2 && c.w2->confirm &&
+	    c.w2->user_tier == OCC_USER_TIER_READONLY) {
+		const char *risk = occ_tool_effective_risk(&c, name,
+							   args_json);
+
+		if (strcmp(risk, "R") != 0) {
+			w2_audit(name, args_json, "DENY", "tier-readonly");
+			occ_ob_printf(&o, L_("ERROR: DENIED: 只读档（permission_mode=readonly）：仅放行只读工具，不执行写入/运行（tool=%s risk=%s）"), name, risk);
+			rc = -1;
+			goto w2_done;
+		}
+	}
 	/* B5 后半（桌面 confirm 模式）：W1 写面人工确认门。门序
 	 * plan→read_only→W1→W2；仅 confirm_writes=1 生效（TUI/-p/plain
 	 * 桌面入口零行为变化）。会话放行表命中→免问（ALLOW/session）；
@@ -5746,6 +5807,22 @@ int occ_tool_exec(const occ_tool_ctx *ctx, const char *name,
 			}
 		}
 	}
+	/* LD-01（B）：auto/full 档（交互面）W1 自动放行留一行审计——
+	 * result=ALLOW confirm=auto|full，与 W2 自动放行同口径（用户要能
+	 * 在审计里查到 AI 改过什么）。桌面 confirm_writes 的 W1 确认/
+	 * 会话放行行不受影响（其块内已出审计，!c.confirm_writes 防重复）；
+	 * headless confirm==NULL 不写——-p 行为零变化（拍板 4）。R/W2 不进
+	 * 本行（R 无需审计、W2 由 w2_gate_decide 出行）。 */
+	if (!c.confirm_writes && c.w2 && c.w2->confirm &&
+	    (c.w2->user_tier == OCC_USER_TIER_AUTO ||
+	     c.w2->user_tier == OCC_USER_TIER_FULL)) {
+		const char *risk = occ_tool_effective_risk(&c, name, args_json);
+
+		if (risk && strcmp(risk, "W1") == 0)
+			w2_audit(name, args_json, "ALLOW",
+				 c.w2->user_tier == OCC_USER_TIER_AUTO ?
+				 "auto" : "full");
+	}
 	/* O-9/O-4（UX-O §2）：W2 确认门（ctx->w2==NULL=嵌入/测试面
 	 * 零行为变化；命中→allow_w2/tier/confirm 三态裁决） */
 	if (c.w2 && strcmp(occ_w2_classify(&c, name, args_json,
@@ -5753,10 +5830,15 @@ int occ_tool_exec(const occ_tool_ctx *ctx, const char *name,
 		/* O-18：归一理由键暂存 gate（decide 查会话放行表与 TUI s
 		 * 应答侧入表共用）。B2 路 B：model_install/model_remove
 		 * 每次显式确认——ses_allowable=0（decide 跳过放行表、TUI
-		 * s 应答经 occ_w2_ses_allow_add_if_allowed 被拒）。 */
+		 * s 应答经 occ_w2_ses_allow_add_if_allowed 被拒）。
+		 * LD-01：auto 档「W2 同类问一次」覆盖 model 两件（拍板：
+		 * auto 档 install/remove 也问一次、s 可入表）；readonly 档
+		 * 不可达、full 档不查表——该位只在 headless（表恒空）维持
+		 * B2 原值，行为零变化。 */
 		w2_reason_key(c.w2->last_key, sizeof(c.w2->last_key),
 			      name, wd);
 		c.w2->ses_allowable =
+			c.w2->user_tier == OCC_USER_TIER_AUTO ? 1 :
 			!(strcmp(name, OCC_T_MODEL_INSTALL) == 0 ||
 			  strcmp(name, OCC_T_MODEL_REMOVE) == 0);
 		/* B5 后半：确认面展示字段（桌面 confirm 模式的 C 帧取用；
@@ -5765,7 +5847,7 @@ int occ_tool_exec(const occ_tool_ctx *ctx, const char *name,
 		snprintf(c.w2->last_risk, sizeof(c.w2->last_risk), "W2");
 		w2_audit_digest(name, args_json, c.w2->last_digest,
 				sizeof(c.w2->last_digest));
-		if (!w2_gate_decide(&c, name, wd, args_json, &o)) {
+		if (!w2_gate_decide(&c, name, wd, args_json, &o, 0)) {
 			rc = -1;
 			goto w2_done;
 		}
