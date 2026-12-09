@@ -230,7 +230,7 @@ def run(root):
             key(b"a")
             key(b"b")
             key("加一张定时提醒卡片，其余内容照旧。".encode())
-            key(b"\r", "Chat turn saved.", "Recent messages (4)")
+            key(b"\n", "Chat turn saved.", "Recent messages (4)")
             assert '"operation":"timer.add"' in model.calls[5]["messages"][-1]["content"]
             key(b"g", "Canvas draft target requested.")
             key(b"2", "Canvas draft review opened.")
