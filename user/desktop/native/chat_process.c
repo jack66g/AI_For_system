@@ -571,14 +571,16 @@ static int catalog_named(const char *provider, const char *id, const char *model
 
 /* exact: the entry whose id or canonical id is `model`. Otherwise the first
  * entry that is not deprecated and whose id, canonical id or name contains
- * `model`: the order occ itself resolves a model in. */
-static const aik_json *catalog_find(const aik_json *providers, const char *model, int exact)
+ * `model`: the order occ itself resolves a model in. `provider` (may be
+ * NULL) receives the provider key of the entry. */
+static const aik_json *catalog_find(const aik_json *providers, const char *model, int exact,
+				    const char **provider)
 {
 	for (size_t i = 0; i < aik_json_count(providers); ++i) {
-		const char *provider = aik_json_key_at(providers, i);
+		const char *key = aik_json_key_at(providers, i);
 		const aik_json *group = aik_json_get(aik_json_val_at(providers, i), "models");
 
-		if (!provider)
+		if (!key)
 			continue;
 		for (size_t j = 0; j < aik_json_count(group); ++j) {
 			const aik_json *entry = aik_json_val_at(group, j);
@@ -591,12 +593,17 @@ static const aik_json *catalog_find(const aik_json *providers, const char *model
 			if (!id)
 				continue;
 			if (exact) {
-				if (!strcmp(id, model) || (alias ? !strcmp(alias, model) : catalog_alias(provider, id, model)))
+				if (!strcmp(id, model) || (alias ? !strcmp(alias, model) : catalog_alias(key, id, model))) {
+					if (provider)
+						*provider = key;
 					return entry;
+				}
 			} else if (!(status && !strcmp(status, "deprecated")) &&
 				   (catalog_contains(id, model) || catalog_contains(alias, model) ||
-				    (alias ? 0 : catalog_named(provider, id, model)) ||
+				    (alias ? 0 : catalog_named(key, id, model)) ||
 				    catalog_contains(name && *name ? name : id, model))) {
+				if (provider)
+					*provider = key;
 				return entry;
 			}
 		}
@@ -625,15 +632,37 @@ static char *catalog_text(const char *path, size_t *size)
 	return text;
 }
 
+/* The snapshot paths to try, in the order occ tries them: OCC_CATALOG, the
+ * working directory, the directory of the occ binary, the system copy.
+ * `working` (workingsize bytes) backs the second candidate. */
+static size_t catalog_paths(const char *candidate[4], char *working, size_t workingsize)
+{
+	static const char snapshot[] = "models.dev.snapshot.json";
+	static const char installed[] = "/usr/local/share/aikernel/models.dev.snapshot.json";
+	size_t count = 0;
+	const char *override = getenv("OCC_CATALOG");
+
+	if (override && *override)
+		candidate[count++] = override;
+	if (getcwd(working, workingsize - sizeof(snapshot))) {
+		size_t length = strlen(working);
+
+		working[length++] = '/';
+		memcpy(working + length, snapshot, sizeof(snapshot));
+		candidate[count++] = working;
+	}
+	if (chat_source.catalog[0])
+		candidate[count++] = chat_source.catalog;
+	candidate[count++] = installed;
+	return count;
+}
+
 /* Context window of `model`, or 0 when the catalog does not record it. The
  * snapshot is tried where occ tries it, in its order: OCC_CATALOG, else the
  * working directory, the directory of the occ binary, the system copy. */
 static long long catalog_limit(const char *model)
 {
-	static const char snapshot[] = "models.dev.snapshot.json";
-	static const char installed[] = "/usr/local/share/aikernel/models.dev.snapshot.json";
 	static const char plain[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-";
-	const char *override = getenv("OCC_CATALOG");
 	const char *candidate[4];
 	char working[CHAT_PATH_MAX], error[96];
 	const aik_json *entry;
@@ -646,18 +675,7 @@ static long long catalog_limit(const char *model)
 	 * not parsed for that answer. */
 	int plain_model = !strchr(model, '/') && strspn(model, plain) == strlen(model);
 
-	if (override && *override)
-		candidate[count++] = override;
-	if (getcwd(working, sizeof(working) - sizeof(snapshot))) {
-		size_t length = strlen(working);
-
-		working[length++] = '/';
-		memcpy(working + length, snapshot, sizeof(snapshot));
-		candidate[count++] = working;
-	}
-	if (chat_source.catalog[0])
-		candidate[count++] = chat_source.catalog;
-	candidate[count++] = installed;
+	count = catalog_paths(candidate, working, sizeof(working));
 	for (size_t i = 0; i < count && !limit; ++i) {
 		text = catalog_text(candidate[i], &size);
 		if (!text)
@@ -670,9 +688,9 @@ static long long catalog_limit(const char *model)
 		free(text);
 		if (!root)
 			continue;
-		entry = catalog_find(aik_json_get(root, "providers"), model, 1);
+		entry = catalog_find(aik_json_get(root, "providers"), model, 1, NULL);
 		if (!entry)
-			entry = catalog_find(aik_json_get(root, "providers"), model, 0);
+			entry = catalog_find(aik_json_get(root, "providers"), model, 0, NULL);
 		if (entry)
 			limit = aik_json_int(aik_json_get(entry, "context_limit"));
 		aik_json_free(root);
@@ -723,4 +741,486 @@ void chat_process_context(struct chat_context *out, const char *sid, const char 
 	chat_ledger.read_ms = now;
 	chat_ledger.valid = 1;
 	*out = chat_ledger.usage;
+}
+
+/* ---- The capability record of a model, as a small JSON object ----
+ *
+ * The same answer the text UI's occ_catalog_query_json() gives for the same
+ * snapshot entry, built from the raw entry with the rules written up in
+ * occ_llm/occ_catalog.h: keys in a fixed order, a fact the snapshot does not
+ * give is left out (canonical_id falls back to provider/id, name to the id,
+ * type to "decision"), limit values only when > 0, input kinds in a fixed
+ * order, reasoning with supported first. Byte-identity with the text UI is
+ * pinned by tests/desktop/native/test_chat_catalog.c. */
+
+/* The kinds the snapshot folds the input MIME types to; a value folding to
+ * none of them is ignored. */
+static const char *const model_input_kinds[] = { "text", "image", "audio", "video", "pdf" };
+
+static int model_input_bit(const char *value)
+{
+	if (!value)
+		return 0;
+	if (!strcmp(value, "text"))
+		return 1;
+	if (!strcmp(value, "pdf") || !strcmp(value, "application/pdf"))
+		return 16;
+	if (!strncmp(value, "image", 5) && (value[5] == '/' || !value[5]))
+		return 2;
+	if (!strncmp(value, "audio", 5) && (value[5] == '/' || !value[5]))
+		return 4;
+	if (!strncmp(value, "video", 5) && (value[5] == '/' || !value[5]))
+		return 8;
+	return 0;
+}
+
+static int json_put_text(aik_json *object, const char *key, const char *text)
+{
+	aik_json *copy;
+
+	if (!text)
+		return 0;
+	copy = aik_json_new_str(text);
+	if (!copy)
+		return -1;
+	if (aik_json_obj_put(object, key, copy) < 0) {
+		aik_json_free(copy);
+		return -1;
+	}
+	return 0;
+}
+
+static int json_put_value(aik_json *object, const char *key, const aik_json *value)
+{
+	aik_json *copy = NULL;
+
+	if (aik_json_typeof(value) == AIK_JSON_STR)
+		copy = aik_json_new_str(aik_json_str(value));
+	else if (aik_json_typeof(value) == AIK_JSON_INT)
+		copy = aik_json_new_int(aik_json_int(value));
+	else if (aik_json_typeof(value) == AIK_JSON_NUM)
+		copy = aik_json_new_num(aik_json_num(value));
+	else if (aik_json_typeof(value) == AIK_JSON_BOOL)
+		copy = aik_json_new_bool(aik_json_bool(value));
+	if (!copy)
+		return -1;
+	if (aik_json_obj_put(object, key, copy) < 0) {
+		aik_json_free(copy);
+		return -1;
+	}
+	return 0;
+}
+
+static int json_put_integer(aik_json *object, const char *key, long long value)
+{
+	aik_json *copy = aik_json_new_int(value);
+
+	if (!copy)
+		return -1;
+	if (aik_json_obj_put(object, key, copy) < 0) {
+		aik_json_free(copy);
+		return -1;
+	}
+	return 0;
+}
+
+static int json_put_number(aik_json *object, const char *key, double value)
+{
+	aik_json *copy = aik_json_new_num(value);
+
+	if (!copy)
+		return -1;
+	if (aik_json_obj_put(object, key, copy) < 0) {
+		aik_json_free(copy);
+		return -1;
+	}
+	return 0;
+}
+
+static int json_put_boolean(aik_json *object, const char *key, int value)
+{
+	aik_json *copy = aik_json_new_bool(value);
+
+	if (!copy)
+		return -1;
+	if (aik_json_obj_put(object, key, copy) < 0) {
+		aik_json_free(copy);
+		return -1;
+	}
+	return 0;
+}
+
+static int json_push_text(aik_json *array, const char *text)
+{
+	aik_json *copy = aik_json_new_str(text);
+
+	if (!copy)
+		return -1;
+	if (aik_json_arr_push(array, copy) < 0) {
+		aik_json_free(copy);
+		return -1;
+	}
+	return 0;
+}
+
+/* attach only; the caller frees `child` when this fails */
+static int json_put_child(aik_json *object, const char *key, aik_json *child)
+{
+	return aik_json_obj_put(object, key, child) < 0 ? -1 : 0;
+}
+
+static int json_number(const aik_json *value)
+{
+	return value && (aik_json_typeof(value) == AIK_JSON_INT ||
+			 aik_json_typeof(value) == AIK_JSON_NUM);
+}
+
+static int json_text(const aik_json *value)
+{
+	return value && aik_json_typeof(value) == AIK_JSON_STR &&
+	       aik_json_strlen(value) > 0;
+}
+
+/* The reasoning object: supported always (the fact the format /1 bool
+ * carried), default/effort/toggle/budget only as the snapshot gives them. */
+static aik_json *model_reasoning_json(const aik_json *entry)
+{
+	const aik_json *reasoning = aik_json_get(entry, "reasoning");
+	aik_json *object = aik_json_new_obj();
+	int supported = 0;
+
+	if (!object)
+		return NULL;
+	if (reasoning && aik_json_typeof(reasoning) == AIK_JSON_BOOL)
+		supported = aik_json_bool(reasoning);
+	else if (reasoning && aik_json_typeof(reasoning) == AIK_JSON_OBJ)
+		supported = aik_json_bool(aik_json_get(reasoning, "supported"));
+	if (json_put_boolean(object, "supported", supported))
+		goto fail;
+	if (reasoning && aik_json_typeof(reasoning) == AIK_JSON_OBJ) {
+		const aik_json *value = aik_json_get(reasoning, "default");
+
+		if (value && aik_json_typeof(value) == AIK_JSON_OBJ &&
+		    json_text(aik_json_get(value, "type"))) {
+			const aik_json *val = aik_json_get(value, "value");
+			int plain = json_text(val) ||
+				    (val && (aik_json_typeof(val) == AIK_JSON_BOOL ||
+					     json_number(val)));
+
+			if (plain) {
+				aik_json *child = aik_json_new_obj();
+
+				if (!child ||
+				    json_put_text(child, "type",
+						  aik_json_str(aik_json_get(value, "type"))) ||
+				    json_put_value(child, "value", val) ||
+				    json_put_child(object, "default", child)) {
+					aik_json_free(child);
+					goto fail;
+				}
+			}
+		}
+		value = aik_json_get(reasoning, "effort");
+		if (value && aik_json_typeof(value) == AIK_JSON_ARR) {
+			aik_json *list = aik_json_new_arr();
+			size_t n = aik_json_count(value), pushed = 0;
+			int bad = 0;
+
+			if (!list)
+				goto fail;
+			for (size_t i = 0; i < n && !bad; ++i) {
+				const aik_json *item = aik_json_at(value, i);
+
+				if (json_text(item)) {
+					bad = json_push_text(list, aik_json_str(item));
+					if (!bad)
+						++pushed;
+				}
+			}
+			if (!bad && pushed)
+				bad = json_put_child(object, "effort", list);
+			if (bad || !pushed)
+				aik_json_free(list);
+			if (bad)
+				goto fail;
+		}
+		value = aik_json_get(reasoning, "toggle");
+		if (value && aik_json_typeof(value) == AIK_JSON_BOOL &&
+		    json_put_boolean(object, "toggle", aik_json_bool(value)))
+			goto fail;
+		value = aik_json_get(reasoning, "budget");
+		if (value && aik_json_typeof(value) == AIK_JSON_OBJ) {
+			aik_json *child = aik_json_new_obj();
+			const aik_json *bound;
+			int bad = 0;
+
+			if (!child)
+				goto fail;
+			bound = aik_json_get(value, "min");
+			if (json_number(bound))
+				bad = json_put_integer(child, "min", aik_json_int(bound));
+			bound = aik_json_get(value, "max");
+			if (!bad && json_number(bound))
+				bad = json_put_integer(child, "max", aik_json_int(bound));
+			if (!bad)
+				bad = json_put_child(object, "budget", child);
+			if (bad) {
+				aik_json_free(child);
+				goto fail;
+			}
+		}
+	}
+	return object;
+fail:
+	aik_json_free(object);
+	return NULL;
+}
+
+static char *model_json(const aik_json *entry, const char *provider)
+{
+	static const char *const styles[] = { "chat-completions", "messages", "responses" };
+	aik_json *object, *child = NULL;
+	const aik_json *value;
+	char *dump = NULL, fallback[CHAT_MODEL_MAX + 64];
+	size_t dlen = 0;
+	long long context = 0, output = 0, input = 0;
+	int bits = 0;
+
+	object = aik_json_new_obj();
+	if (!object || !provider)
+		goto fail;
+	value = aik_json_get(entry, "id");
+	if (!json_text(value))
+		goto fail;
+	if (json_put_text(object, "provider", provider) ||
+	    json_put_text(object, "id", aik_json_str(value)))
+		goto fail;
+	value = aik_json_get(entry, "canonical_id");
+	if (json_text(value)) {
+		if (json_put_text(object, "canonical_id", aik_json_str(value)))
+			goto fail;
+	} else if (snprintf(fallback, sizeof(fallback), "%s/%s", provider,
+			    aik_json_str(aik_json_get(entry, "id"))) > 0 &&
+		   json_put_text(object, "canonical_id", fallback))
+		goto fail;
+	value = aik_json_get(entry, "name");
+	if (json_put_text(object, "name", json_text(value) ?
+					  aik_json_str(value) :
+					  aik_json_str(aik_json_get(entry, "id"))))
+		goto fail;
+	value = aik_json_get(entry, "type");
+	if (json_put_text(object, "type", json_text(value) ?
+					  aik_json_str(value) : "decision"))
+		goto fail;
+	value = aik_json_get(entry, "status");
+	if (json_text(value) &&
+	    json_put_text(object, "status", aik_json_str(value)))
+		goto fail;
+	value = aik_json_get(entry, "release_date");
+	if (json_text(value) &&
+	    json_put_text(object, "release_date", aik_json_str(value)))
+		goto fail;
+	value = aik_json_get(entry, "context_limit");
+	if (json_number(value) && aik_json_int(value) > 0)
+		context = aik_json_int(value);
+	value = aik_json_get(entry, "max_output");
+	if (json_number(value) && aik_json_int(value) > 0)
+		output = aik_json_int(value);
+	value = aik_json_get(entry, "limit");
+	if (value && aik_json_typeof(value) == AIK_JSON_OBJ) {
+		const aik_json *bound = aik_json_get(value, "context");
+
+		if (!context && json_number(bound) && aik_json_int(bound) > 0)
+			context = aik_json_int(bound);
+		bound = aik_json_get(value, "output");
+		if (!output && json_number(bound) && aik_json_int(bound) > 0)
+			output = aik_json_int(bound);
+		bound = aik_json_get(value, "input");
+		if (json_number(bound) && aik_json_int(bound) > 0)
+			input = aik_json_int(bound);
+	}
+	if (context > 0 || output > 0 || input > 0) {
+		child = aik_json_new_obj();
+		if (!child)
+			goto fail;
+		if ((context > 0 && json_put_integer(child, "context", context)) ||
+		    (output > 0 && json_put_integer(child, "output", output)) ||
+		    (input > 0 && json_put_integer(child, "input", input)) ||
+		    json_put_child(object, "limit", child)) {
+			aik_json_free(child);
+			goto fail;
+		}
+	}
+	value = aik_json_get(entry, "input");
+	if (value && aik_json_typeof(value) == AIK_JSON_ARR)
+		for (size_t i = 0; i < aik_json_count(value); ++i) {
+			const aik_json *item = aik_json_at(value, i);
+
+			if (item && aik_json_typeof(item) == AIK_JSON_STR)
+				bits |= model_input_bit(aik_json_str(item));
+		}
+	if (bits) {
+		child = aik_json_new_arr();
+		if (!child)
+			goto fail;
+		for (size_t k = 0; k < sizeof(model_input_kinds) / sizeof(model_input_kinds[0]); ++k)
+			if ((bits & model_input_bit(model_input_kinds[k])) &&
+			    json_push_text(child, model_input_kinds[k])) {
+				aik_json_free(child);
+				goto fail;
+			}
+		if (json_put_child(object, "input", child)) {
+			aik_json_free(child);
+			goto fail;
+		}
+	}
+	value = aik_json_get(entry, "tools");
+	if (json_put_boolean(object, "tools",
+			     value && aik_json_typeof(value) == AIK_JSON_BOOL &&
+			     aik_json_bool(value)))
+		goto fail;
+	child = model_reasoning_json(entry);
+	if (!child || json_put_child(object, "reasoning", child)) {
+		aik_json_free(child);
+		goto fail;
+	}
+	value = aik_json_get(entry, "api");
+	if (value && aik_json_typeof(value) == AIK_JSON_OBJ) {
+		child = aik_json_new_obj();
+		if (!child)
+			goto fail;
+		for (size_t s = 0; s < sizeof(styles) / sizeof(styles[0]); ++s) {
+			const aik_json *url = aik_json_get(value, styles[s]);
+
+			if (json_text(url) &&
+			    json_put_text(child, styles[s], aik_json_str(url))) {
+				aik_json_free(child);
+				goto fail;
+			}
+		}
+		if (!aik_json_count(child))
+			aik_json_free(child);
+		else if (json_put_child(object, "api", child)) {
+			aik_json_free(child);
+			goto fail;
+		}
+	}
+	value = aik_json_get(entry, "recommended_api");
+	if (json_text(value) &&
+	    json_put_text(object, "recommended_api", aik_json_str(value)))
+		goto fail;
+	value = aik_json_get(entry, "compat");
+	if (value && aik_json_typeof(value) == AIK_JSON_OBJ) {
+		child = aik_json_new_obj();
+		if (!child)
+			goto fail;
+		for (size_t s = 0; s < sizeof(styles) / sizeof(styles[0]); ++s) {
+			const aik_json *notes = aik_json_get(value, styles[s]);
+			aik_json *sub;
+
+			if (!(notes && aik_json_typeof(notes) == AIK_JSON_OBJ))
+				continue;
+			sub = aik_json_new_obj();
+			if (!sub) {
+				aik_json_free(child);
+				goto fail;
+			}
+			for (size_t i = 0; i < aik_json_count(notes); ++i) {
+				const char *key = aik_json_key_at(notes, i);
+				const aik_json *item = aik_json_val_at(notes, i);
+				int bad = 0;
+
+				if (!key || !item)
+					continue;
+				switch (aik_json_typeof(item)) {
+				case AIK_JSON_STR:
+					bad = aik_json_strlen(item) == 0 ||
+					      json_put_text(sub, key, aik_json_str(item));
+					break;
+				case AIK_JSON_BOOL:
+					bad = json_put_boolean(sub, key, aik_json_bool(item));
+					break;
+				case AIK_JSON_INT:
+					bad = json_put_integer(sub, key, aik_json_int(item));
+					break;
+				case AIK_JSON_NUM:
+					bad = json_put_number(sub, key, aik_json_num(item));
+					break;
+				default:
+					break;
+				}
+				if (bad) {
+					aik_json_free(sub);
+					aik_json_free(child);
+					goto fail;
+				}
+			}
+			if (!aik_json_count(sub))
+				aik_json_free(sub);
+			else if (json_put_child(child, styles[s], sub)) {
+				aik_json_free(sub);
+				aik_json_free(child);
+				goto fail;
+			}
+		}
+		if (!aik_json_count(child))
+			aik_json_free(child);
+		else if (json_put_child(object, "compat", child)) {
+			aik_json_free(child);
+			goto fail;
+		}
+	}
+	if (aik_json_dump(object, &dump, &dlen) != 0 || !dump) {
+		aik_json_free(object);
+		return NULL;
+	}
+	aik_json_free(object);
+	return dump;
+fail:
+	aik_json_free(object);
+	return NULL;
+}
+
+int chat_process_model_json(const char *model, char *out, size_t cap)
+{
+	const char *candidate[4];
+	char working[CHAT_PATH_MAX], error[96], *text;
+	size_t size = 0, count;
+	int answer = 0;
+
+	if (!model || !model[0] || !out || cap == 0)
+		return -1;
+	count = catalog_paths(candidate, working, sizeof(working));
+	for (size_t i = 0; i < count && !answer; ++i) {
+		aik_json *root;
+		const char *provider = NULL;
+		const aik_json *entry;
+
+		text = catalog_text(candidate[i], &size);
+		if (!text)
+			continue;
+		root = aik_json_parse(text, size, error, sizeof(error));
+		free(text);
+		if (!root)
+			continue;
+		entry = catalog_find(aik_json_get(root, "providers"), model, 1, &provider);
+		if (!entry)
+			entry = catalog_find(aik_json_get(root, "providers"), model, 0, &provider);
+		if (entry) {
+			char *dump = model_json(entry, provider);
+
+			if (dump) {
+				size_t dlen = strlen(dump);
+
+				if (dlen + 1 <= cap) {
+					memcpy(out, dump, dlen + 1);
+					answer = 1;
+				} else
+					answer = -1;
+				free(dump);
+			}
+		}
+		aik_json_free(root);
+	}
+	return answer;
 }

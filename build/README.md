@@ -68,6 +68,7 @@ python3 packaging/factory/factory_manifest.py --check-installed --root <出厂�
 | `build_repro_compare.py` | 两个构建树逐件对拍，区分逐字节相同、仅非装载节不同、装载内容不同 | `python3 build/build_repro_compare.py --a <检出A> --b <检出B> --extra user/input-method/aikime/aik-ime --criterion alloc` | 无 |
 | `third_party_lock.py` | 第三方锁定清单的校验、重生成与自检 | 见 §2.1 | 仅 `--write-lock` 指定文件 |
 | `desktop_component_pkg.py` | 生成确定性的 W-7 桌面组件包（原生或 X11） | `python3 build/desktop_component_pkg.py <包.tar.gz> --build-dir <构建目录>`；X11 加 `--x11` | 仅输出包 |
+| `gen_catalog_snapshot.py` | 把下载的 models.dev 目录裁成 OCC 模型快照（`occ-catalog-snapshot/2`） | `python3 -I build/gen_catalog_snapshot.py <api.json> --fetched-utc <UTC>`；核漂移加 `--check`，改脚本先跑 `--selftest` | 仅 `--output` 指定的快照（默认仓内 `user/ai-runtime/occ/models.dev.snapshot.json`，经临时件原子替换） |
 | `sbom_check.sh` | 供给链三件：overlay↔树、退役清单 SKIP、双构建确定性 | `bash build/sbom_check.sh <仓根>` | 构建 `aik-compat`/`aik-gcm` 的忽略产物 |
 | `p55_factory_stage.sh` | 手工重放 P-55 factory 面装配（aik-ime、运行库、rime 数据、fbtermrc） | `REPO=<检出> bash build/p55_factory_stage.sh` | 写 `factory/` 下被跟踪资产 |
 
@@ -84,6 +85,13 @@ python3 packaging/factory/factory_manifest.py --check-installed --root <出厂�
   `factory/usr/local/libexec/aikernel/desktop-component` 的组件规格；默认
   `--occ user/ai-runtime/occ/occ`、`--ime user/input-method/aikime/aik-ime`。
   双版 ISO 的调用顺序见 `BUILD.md`“现役双版本 ISO”。
+- `gen_catalog_snapshot.py` 只解析下载的目录文件（输入是数据，不执行）；脚本
+  放 `build/`，跑的时候不要在下载文件所在目录里跑，用 `python3 -I` 并把路径
+  当参数传。同一输入与参数得到逐字节相同的输出（厂商/模型按 id 排序、键序
+  固定、取时时间用 `--fetched-utc` 传入）；`--check` 是零写入的漂移门。换新
+  快照后：重生成 → 核对 `_meta.original_sha256` → 同步顶层 `MANIFEST.sha256`
+  里快照那一行。快照格式 `/1`/`/2` 与各键的来源见
+  `user/ai-runtime/occ/occ_llm/occ_catalog.h` 头注。
 - `sbom_check.sh` 的 ② 在 `SOURCE-MANIFEST.json` 缺失时打印退役声明并 SKIP；
   `VERSION`、`RELEASE-NOTES` 与顶层 `MANIFEST.sha256` 是权威口径。③ 会真实构建
   `aik-compat`、`aik-gcm`，产物是被忽略的构建件。

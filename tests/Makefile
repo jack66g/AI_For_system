@@ -17,6 +17,40 @@ console:
 	$(MAKE) -C "$(ROOT)/user/console/tui" -j1 test
 	$(MAKE) -C "$(ROOT)/user/console/session" -j1 test
 
+# BE-1: the model catalog queries of the text UI and the desktop, pinned
+# byte-for-byte against each other on the committed snapshot. Needs a
+# BUILD_DIR outside the tree, like the desktop entry point does.
+SQLITE_LIB := $(ROOT)/user/shared/storage/libsqlite3.a
+
+$(SQLITE_LIB):
+	$(MAKE) -C "$(ROOT)/user/shared/storage" -j1 libsqlite3.a
+
+CHAT_CATALOG_TEST := $(BUILD_DIR)/test_chat_catalog
+
+$(CHAT_CATALOG_TEST): $(ROOT)/tests/desktop/native/test_chat_catalog.c \
+		$(ROOT)/user/desktop/native/chat_process.c $(ROOT)/user/desktop/native/chat_process.h \
+		$(ROOT)/user/ai-runtime/observation/wire.c $(ROOT)/user/ai-runtime/observation/wire.h \
+		$(ROOT)/user/shared/storage/store_json.c $(ROOT)/user/ai-runtime/occ/occ_llm/catalog.c \
+		$(ROOT)/user/ai-runtime/occ/occ_llm/occ_catalog.h $(SQLITE_LIB)
+	mkdir -p "$(BUILD_DIR)"
+	$(CC) -Wall -Wextra -Werror -std=c11 -O2 -g \
+		-I"$(ROOT)/user/desktop/native" -I"$(ROOT)/user/ai-runtime/observation" \
+		-I"$(ROOT)/user/shared/include" -I"$(ROOT)/third_party/sqlite3" \
+		-I"$(ROOT)/user/ai-runtime/occ" -o "$@" \
+		$(ROOT)/tests/desktop/native/test_chat_catalog.c \
+		$(ROOT)/user/desktop/native/chat_process.c \
+		$(ROOT)/user/ai-runtime/observation/wire.c \
+		$(ROOT)/user/shared/storage/store_json.c \
+		$(ROOT)/user/ai-runtime/occ/occ_llm/catalog.c \
+		"$(SQLITE_LIB)" -lm -lpthread -ldl
+
+.PHONY: catalog
+catalog: $(CHAT_CATALOG_TEST)
+	$(MAKE) -C "$(ROOT)/user/ai-runtime/occ" -j1 tests/test_catalog
+	OCC_SNAPSHOT="$(ROOT)/user/ai-runtime/occ/models.dev.snapshot.json" \
+		"$(ROOT)/user/ai-runtime/occ/tests/test_catalog"
+	"$(CHAT_CATALOG_TEST)" "$(ROOT)/user/ai-runtime/occ/models.dev.snapshot.json"
+
 desktop:
 	$(MAKE) -C "$(ROOT)/user/ai-runtime/observation" BUILD_DIR="$(BUILD_DIR)" -j1 test
 	$(MAKE) -C "$(ROOT)/user/desktop/native" BUILD_DIR="$(BUILD_DIR)" -j1 test test-chat test-ime test-component test-model-setup test-canvas test-canvas-draft test-apps test-file-ops test-wire test-ime-fields test-ime-recovery

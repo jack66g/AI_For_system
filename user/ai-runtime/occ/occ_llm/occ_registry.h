@@ -51,8 +51,9 @@ typedef struct occ_reg_model {
 	 * OCC-DEBT 非 chat 标注（三态）：1=对话（目录 type=="chat"）；
 	 * 0=非对话（目录 type!="chat"，或 id 命中高置信非对话特征）；
 	 * -1=无据可判（toml/ollama 且 id 无特征——不过滤不标注，宁缺勿错）。
-	 * 注：models.dev 快照无 modality 字段（裁剪器只留 type）——目录
-	 * 条目用 type 位；vision 不算非对话（多模态对话模型常见）。
+	 * 注：快照 /2 带 input（text/image/audio/video/pdf；occ_catalog_caps）
+	 * ——registry 仍不消费（vision/audio 常见于对话模型，多模态≠非对话，
+	 * 目录条目用 type 位）；/1 无该键。
 	 */
 	int is_chat;
 	/* toml 槽位回链（source==TOML 且配置了槽位时；occ_provider_resolve） */

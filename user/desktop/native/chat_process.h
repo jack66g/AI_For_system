@@ -59,6 +59,20 @@ struct chat_context {
  * returned. A read that fails keeps the previous answer for the same session. */
 void chat_process_context(struct chat_context *out, const char *sid, const char *model);
 
+enum { CHAT_MODEL_JSON_MAX = 4096 };
+
+/* The capability record of `model` out of the models.dev snapshot, as a small
+ * JSON object: provider, id, canonical_id, name, type, status, release_date,
+ * limit, input, tools, reasoning, api, recommended_api, compat — the same
+ * bytes occ_catalog_query_json() answers the text UI with for the same entry
+ * (the rules are written up in occ_llm/occ_catalog.h; byte-identity is pinned
+ * by tests/desktop/native/test_chat_catalog.c). The snapshot is tried where
+ * occ tries it: OCC_CATALOG, the working directory, the directory of the occ
+ * binary, the system copy. Returns 1 = written to out[cap] (NUL terminated),
+ * 0 = those snapshots do not know the model (or none is readable), -1 = bad
+ * arguments or out too small. Read-only; nothing is sent anywhere. */
+int chat_process_model_json(const char *model, char *out, size_t cap);
+
 int chat_process_start(struct chat_process *p, const char *occ, const char *db,
 		       const char *sid, const char *source, const char *prompt, int interactive);
 int chat_process_answer(struct chat_process *, unsigned id, int allow);
