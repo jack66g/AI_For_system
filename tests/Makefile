@@ -21,9 +21,12 @@ console:
 # byte-for-byte against each other on the committed snapshot. Needs a
 # BUILD_DIR outside the tree, like the desktop entry point does.
 SQLITE_LIB := $(ROOT)/user/shared/storage/libsqlite3.a
+# The OCC suite the gate runs needs the storage library too, and the OCC
+# Makefile does not build its sibling directory: both are built here first.
+STORE_LIB := $(ROOT)/user/shared/storage/libaikstore.a
 
-$(SQLITE_LIB):
-	$(MAKE) -C "$(ROOT)/user/shared/storage" -j1 libsqlite3.a
+$(SQLITE_LIB) $(STORE_LIB):
+	$(MAKE) -C "$(ROOT)/user/shared/storage" -j1 libsqlite3.a libaikstore.a
 
 CHAT_CATALOG_TEST := $(BUILD_DIR)/test_chat_catalog
 
@@ -45,7 +48,7 @@ $(CHAT_CATALOG_TEST): $(ROOT)/tests/desktop/native/test_chat_catalog.c \
 		"$(SQLITE_LIB)" -lm -lpthread -ldl
 
 .PHONY: catalog
-catalog: $(CHAT_CATALOG_TEST)
+catalog: $(CHAT_CATALOG_TEST) $(STORE_LIB)
 	$(MAKE) -C "$(ROOT)/user/ai-runtime/occ" -j1 tests/test_catalog
 	OCC_SNAPSHOT="$(ROOT)/user/ai-runtime/occ/models.dev.snapshot.json" \
 		"$(ROOT)/user/ai-runtime/occ/tests/test_catalog"
