@@ -1594,6 +1594,86 @@ const char *workspace_canvas_reply(const struct workspace *w)
 	       !strncmp(row->body, CANVAS_DRAFT_FENCE, sizeof(CANVAS_DRAFT_FENCE) - 1) ? row->body : NULL;
 }
 
+/* ---------------- The input method over the text boxes ---------------- */
+
+/* The desktop's one input method (struct aik_ime, workspace.h). It belongs to
+ * no text box: the shell feeds it the keys of whichever box has the focus, and
+ * every box that is not a secret composes through it. There is one for the
+ * whole desktop, as there is one 中/英 switch, so a text box drawn outside
+ * this file asks about its own text and needs nothing else. */
+static struct aik_ime desktop_ime;
+
+struct aik_ime *workspace_ime(void)
+{
+	return &desktop_ime;
+}
+
+/* The text boxes of the workspace and of Settings that take text. */
+enum input_box { BOX_NONE, BOX_CHAT, BOX_SEARCH, BOX_KB_TEST, BOX_MODEL };
+
+/* The box of Settings that has the keyboard focus, if any. */
+static enum input_box settings_box(const struct workspace *w)
+{
+	if (!w || w->settings == SETTINGS_CLOSED)
+		return BOX_NONE;
+	if (w->settings == SETTINGS_MODEL && w->model.phase == MODEL_EDIT)
+		return BOX_MODEL;
+	if (!workspace_model_grabs(w) && w->settings_search_focused)
+		return BOX_SEARCH;
+	return w->settings == SETTINGS_KEYBOARD && w->kb_test_focused ? BOX_KB_TEST : BOX_NONE;
+}
+
+/* The box that holds the keyboard focus. A box of Settings comes first; the
+ * composer comes when none does, for it keeps its focus while Settings or the
+ * notice drawer is shown over the AI workspace. */
+static enum input_box focus_box(const struct workspace *w)
+{
+	enum input_box box = settings_box(w);
+
+	if (box == BOX_NONE && w && w->chat.editing && workspace_can_compose(w))
+		return BOX_CHAT;
+	return box;
+}
+
+/* The box the keys go to in the window in front: the composer's while the AI
+ * workspace is shown, that of Settings while Settings is open. Under Settings
+ * the composer keeps its composition, out of sight and out of the keys. */
+static enum input_box front_box(const struct workspace *w)
+{
+	return w && w->settings == SETTINGS_CLOSED ? focus_box(w) : settings_box(w);
+}
+
+/* 1 while the composition on show was started in the box whose text is `buf`.
+ * A composition belongs to the box it was typed into and to no other. */
+static int composing_into(const char *buf)
+{
+	return buf && desktop_ime.owner == buf && ime_reply_is_composing(&desktop_ime.reply);
+}
+
+/* The text of the box of the custom connection form that has the focus. */
+static char *model_field_text(struct model_settings *m)
+{
+	char *const boxes[] = { m->form.url, m->form.model, m->form.key };
+
+	return boxes[m->field < 3 ? m->field : 0];
+}
+
+/* 1 while a composition is on show in the box the keys of the window in front
+ * go to. */
+static int front_composing(struct workspace *w)
+{
+	const char *text = NULL;
+
+	switch (front_box(w)) {
+	case BOX_CHAT: text = w->chat.draft; break;
+	case BOX_SEARCH: text = w->settings_search; break;
+	case BOX_KB_TEST: text = w->kb_test; break;
+	case BOX_MODEL: text = model_field_text(&w->model); break;
+	default: break;
+	}
+	return composing_into(text);
+}
+
 /* ---------------- Composer and context usage ---------------- */
 
 static enum dsk_control apply(struct workspace *w, enum workspace_action action, size_t index);
@@ -1630,7 +1710,7 @@ static void composer_measure(struct workspace *w, struct surface *s, int left, i
 		.text = chat->sending ? "" : chat->draft,
 		.length = chat->sending ? 0 : chat->length,
 		.cursor = chat->cursor, .anchor = chat->anchor,
-		.preedit = (workspace_can_compose(w) && chat->editing) ? ime_reply_preedit(&chat->composition) : NULL,
+		.preedit = workspace_can_compose(w) && chat->editing ? aik_ime_preedit(chat->draft) : NULL,
 	};
 	rows = input_rows(s, &view, NULL);
 	memset(l, 0, sizeof(*l));
@@ -1652,7 +1732,7 @@ static int composer_filled(const struct composer *chat)
 
 static int composer_can_send(const struct workspace *w)
 {
-	return workspace_can_compose(w) && !w->chat.composition.composing &&
+	return workspace_can_compose(w) && !composing_into(w->chat.draft) &&
 	       !w->chat.full && composer_filled(&w->chat);
 }
 
@@ -1730,9 +1810,9 @@ static enum dsk_control composer_enter(struct workspace *w, int chord)
 	struct composer *chat = &w->chat;
 
 	chat->pending = 0;
-	if (chat->composition.composing) {
-		if (chat->pinyin && chat->ime == IME_READY)
-			chat->ime_pick = '\r'; /* the shell hands this key to the IME */
+	if (composing_into(chat->draft)) {
+		if (desktop_ime.chinese && desktop_ime.state == IME_READY)
+			desktop_ime.pick = '\r'; /* the shell hands this key to the IME */
 		return DSK_CONTROL_NONE;
 	}
 	if (chord || w->send_on_enter)
@@ -1983,26 +2063,56 @@ static void context_card(struct workspace *w, struct surface *s, const struct co
 	paint_label(s, x + 16, y + 244, CONTEXT_CARD_W - 32, 13, 1, MUTED, "点击圆环或卡片收起");
 }
 
-/* IME candidates, in a strip of the composer's width right above the text box. */
-static void candidates(struct workspace *w, struct surface *s, int x, int y, int width)
+/* The candidate strip: the pinyin typed so far, the page and up to five
+ * candidates, the selected one highlighted. Where it went is kept for a click
+ * on a candidate (candidate_at()). */
+static void candidate_strip(struct surface *s, int x, int y, int width)
 {
-	const struct aik_ime_reply *ime = &w->chat.composition;
+	const struct aik_ime_reply *reply = &desktop_ime.reply;
 	char text[180];
 	int pitch = (width - 23) / AIK_IME_CANDIDATES;
 
 	paint_box(s, x, y, width, COMPOSER_STRIP_H, 7, HEADER);
-	paint_label(s, x + 13, y + 5, width - 372, 17, 1, LIGHT, ime->preedit);
-	snprintf(text, sizeof(text), "第 %u 页  ·  - / = 翻页  ·  空格或数字选字", ime->page + 1);
+	paint_label(s, x + 13, y + 5, width - 372, 17, 1, LIGHT, reply->preedit);
+	snprintf(text, sizeof(text), "第 %u 页  ·  - / = 翻页  ·  空格或数字选字", reply->page + 1);
 	paint_label(s, x + width - 355, y + 6, 340, 15, 1, LIGHT, text);
-	for (size_t i = 0; i < ime->count; ++i) {
+	for (size_t i = 0; i < reply->count; ++i) {
 		int cx = x + 12 + (int)i * pitch, cell = pitch - 9;
 
-		snprintf(text, sizeof(text), "%zu  %s", i + 1, ime->candidate[i]);
-		if (i == ime->selected)
+		snprintf(text, sizeof(text), "%zu  %s", i + 1, reply->candidate[i]);
+		if (i == reply->selected)
 			paint_box(s, cx, y + 29, cell, 28, 5, FOCUS);
-		paint_label(s, cx + 8, y + 33, cell - 16, 17, 1, i == ime->selected ? TEAL : LIGHT, text);
-		target(w, cx, y + 29, cell, 28, WORK_CANDIDATE, i);
+		paint_label(s, cx + 8, y + 33, cell - 16, 17, 1, i == reply->selected ? TEAL : LIGHT, text);
 	}
+	desktop_ime.strip_x = x;
+	desktop_ime.strip_y = y;
+	desktop_ime.strip_w = width;
+}
+
+void workspace_ime_candidates(struct workspace *w, struct surface *s, const struct aik_input_field *field)
+{
+	int settings = w->settings != SETTINGS_CLOSED;
+	int left = settings ? SETTINGS_X + 20 : 20, right = settings ? SETTINGS_X + SETTINGS_W - 20 : FRAME_WIDTH - 20;
+	int bottom = settings ? SETTINGS_Y + SETTINGS_H - 10 : DESKTOP_DOCK_Y - 10;
+	int x = field->x, y = field->y + field->height + 4;
+	/* As wide as the box where it has room for five candidates, else as wide
+	 * as the composer's strip (a narrow box such as the search box). */
+	int width = field->width * 4 >= COMPOSER_CANDIDATES_W * 3 ? field->width : COMPOSER_CANDIDATES_W;
+
+	desktop_ime.strip_w = 0; /* nothing is on show until this draws it */
+	if (!aik_ime_composing(field->buf))
+		return;
+	/* Inside the window of the box: under it, or over it where the window ends. */
+	if (x + width > right)
+		x = right - width;
+	if (x < left) {
+		x = left;
+		if (x + width > right)
+			width = right - x;
+	}
+	if (y + COMPOSER_STRIP_H > bottom)
+		y = field->y - 4 - COMPOSER_STRIP_H;
+	candidate_strip(s, x, y, width);
 }
 
 /* The chat composer: a text box across the conversation column that grows
@@ -2027,7 +2137,7 @@ static void composer(struct workspace *w, struct surface *s, const struct compos
 		.length = chat->sending ? 0 : chat->length,
 		.cursor = chat->cursor, .anchor = chat->anchor,
 		.placeholder = placeholder,
-		.preedit = (enabled && chat->editing) ? ime_reply_preedit(&chat->composition) : NULL,
+		.preedit = enabled && chat->editing ? aik_ime_preedit(chat->draft) : NULL,
 	};
 
 	if (!chat->enabled)
@@ -2036,10 +2146,10 @@ static void composer(struct workspace *w, struct surface *s, const struct compos
 	aik_input_draw(s, &view, &w->chat_layout);
 	if (enabled)
 		text_target(w, l->left, l->box_y, width, l->box_h, WORK_EDIT, 0);
-	composing = enabled && chat->editing && ime_reply_is_composing(&chat->composition);
+	composing = enabled && chat->editing && composing_into(chat->draft);
 	if (composing) {
-		candidates(w, s, l->left, l->box_y - COMPOSER_STRIP,
-			   width > COMPOSER_CANDIDATES_W ? COMPOSER_CANDIDATES_W : width);
+		candidate_strip(s, l->left, l->box_y - COMPOSER_STRIP,
+			       width > COMPOSER_CANDIDATES_W ? COMPOSER_CANDIDATES_W : width);
 	} else if (notice) {
 		paint_box(s, l->left + 12, l->box_y - COMPOSER_NOTICE_Y, width - 24, 22, 6, SOFT);
 		paint_label(s, l->left + 16, l->box_y - (COMPOSER_NOTICE_Y - 2), width - 32, 16, 1, MUTED, notice);
@@ -2047,7 +2157,7 @@ static void composer(struct workspace *w, struct surface *s, const struct compos
 		/* The keys of the field, the way the single-line composer listed them. */
 		char hint[160];
 
-		if (chat->ime == IME_READY)
+		if (desktop_ime.state == IME_READY)
 			snprintf(hint, sizeof(hint), "%s · Ctrl+空格切中英 · Shift+方向键/Ctrl+A 选区 · Ctrl+U 清空", keys);
 		else
 			snprintf(hint, sizeof(hint), "%s · Esc 结束编辑 · Shift+方向键/Ctrl+A 选区 · Ctrl+U 清空", keys);
@@ -2070,11 +2180,13 @@ static void composer(struct workspace *w, struct surface *s, const struct compos
 		       w->connected && !w->history_unavailable && !chat->sending ? 0 : -1);
 		x += 430;
 	}
-	if (chat->ime != IME_ABSENT) {
-		const char *name = chat->ime == IME_STARTING ? "输入法加载中" :
-			chat->ime == IME_UNAVAILABLE ? "拼音不可用" : chat->pinyin ? "中 · 拼音" : "英 · 切换拼音";
+	if (desktop_ime.state != IME_ABSENT) {
+		const char *name = desktop_ime.state == IME_STARTING ? "输入法加载中" :
+			desktop_ime.state == IME_UNAVAILABLE ? "拼音不可用" :
+			desktop_ime.chinese ? "中 · 拼音" : "英 · 切换拼音";
 
-		button(w, s, x, COMPOSER_BAR_Y, 147, name, WORK_IME, chat->ime == IME_READY && enabled ? chat->pinyin : -1);
+		button(w, s, x, COMPOSER_BAR_Y, 147, name, WORK_IME,
+		       desktop_ime.state == IME_READY && enabled ? desktop_ime.chinese : -1);
 		x += 159;
 	}
 	if (w->voice_present) {
@@ -2420,6 +2532,7 @@ static void model_editor(struct workspace *w, struct surface *s)
 			.text = text, .length = tlen,
 			.cursor = m->cursor[i], .anchor = m->anchor[i],
 			.placeholder = ph,
+			.preedit = aik_ime_preedit(buffers[i]),
 		};
 
 		aik_input_draw(s, &view, &w->model_layouts[i]);
@@ -2644,10 +2757,10 @@ static void settings_appearance(struct workspace *w, struct surface *s)
 static void settings_keyboard(struct workspace *w, struct surface *s)
 {
 	const int x = SETTINGS_CONTENT_X, width = SETTINGS_CONTENT_W;
-	const char *ime_state = w->chat.ime == IME_READY ?
-		(w->chat.pinyin ? "已就绪 · 当前为中文拼音" : "已就绪 · 当前为英文直接输入") :
-		w->chat.ime == IME_STARTING ? "拼音输入法正在后台加载…" :
-		w->chat.ime == IME_UNAVAILABLE ? "拼音输入法不可用（已回退英文直接输入）" :
+	const char *ime_state = desktop_ime.state == IME_READY ?
+		(desktop_ime.chinese ? "已就绪 · 当前为中文拼音" : "已就绪 · 当前为英文直接输入") :
+		desktop_ime.state == IME_STARTING ? "拼音输入法正在后台加载…" :
+		desktop_ime.state == IME_UNAVAILABLE ? "拼音输入法不可用（已回退英文直接输入）" :
 		"未挂载拼音输入法进程";
 
 	aik_input_clamp(w->kb_test, sizeof(w->kb_test), &w->kb_test_len,
@@ -2657,9 +2770,9 @@ static void settings_keyboard(struct workspace *w, struct surface *s)
 	paint_label(s, x + 16, 224, 240, 17, 1, INK, "中文输入法 (Rime)");
 	paint_label(s, x + 16, 254, width - 230, 15, 1, MUTED, ime_state);
 	button_sized(w, s, x + width - 196, 232, 180, 44, 15,
-		     w->chat.pinyin ? "当前：中 · 拼音" : "切换为中文拼音",
+		     desktop_ime.chinese ? "当前：中 · 拼音" : "切换为中文拼音",
 		     WORK_SETTINGS_IME_TOGGLE, 0,
-		     w->chat.ime == IME_READY ? w->chat.pinyin : -1);
+		     desktop_ime.state == IME_READY ? desktop_ime.chinese : -1);
 
 	paint_label(s, x, 318, width, 17, 1, INK, "输入交互测试区（悬停 I 形指针 · 点击/拖选/Shift+方向键/Ctrl+A）");
 	struct aik_input_view test_view = {
@@ -2669,6 +2782,7 @@ static void settings_keyboard(struct workspace *w, struct surface *s)
 		.text = w->kb_test, .length = w->kb_test_len,
 		.cursor = w->kb_test_cursor, .anchor = w->kb_test_anchor,
 		.placeholder = "点击此处输入，支持方向键/Home/End 移动光标与鼠标拖选/Ctrl+A 选区高亮…",
+		.preedit = aik_ime_preedit(w->kb_test),
 	};
 
 	aik_input_draw(s, &test_view, &w->kb_test_layout);
@@ -2991,6 +3105,7 @@ static void settings_sidebar(struct workspace *w, struct surface *s, int editing
 		.text = w->settings_search, .length = w->settings_search_len,
 		.cursor = w->settings_search_cursor, .anchor = w->settings_search_anchor,
 		.placeholder = "搜索设置项…",
+		.preedit = aik_ime_preedit(w->settings_search),
 	};
 
 	aik_input_draw(s, &search, &w->search_layout);
@@ -3054,6 +3169,17 @@ static void clear_input_drawn(struct workspace *w)
 		w->model_layouts[i].drawn = 0;
 	w->search_layout.drawn = 0;
 	w->kb_test_layout.drawn = 0;
+	desktop_ime.strip_w = 0;
+}
+
+/* The candidates of a composition in a box of Settings, drawn after the page:
+ * the strip lies over it. */
+static void settings_candidates(struct workspace *w, struct surface *s)
+{
+	struct aik_input_field field;
+
+	if (settings_box(w) != BOX_NONE && workspace_focus_field(w, &field))
+		workspace_ime_candidates(w, s, &field);
 }
 
 void workspace_settings_draw(struct workspace *w, struct surface *s)
@@ -3085,23 +3211,24 @@ void workspace_settings_draw(struct workspace *w, struct surface *s)
 
 	if (editing) {
 		model_editor(w, s);
-		return;
+	} else {
+		switch (w->settings) {
+		case SETTINGS_APPEARANCE: settings_appearance(w, s); break;
+		case SETTINGS_KEYBOARD: settings_keyboard(w, s); break;
+		case SETTINGS_STATUS: settings_status(w, s); break;
+		case SETTINGS_SOUND: settings_sound(w, s); break;
+		case SETTINGS_NETWORK: settings_network(w, s); break;
+		case SETTINGS_ACCOUNT: settings_account(w, s); break;
+		case SETTINGS_MODEL: settings_model_view(w, s); break;
+		case SETTINGS_DEFAULT_MODEL: settings_default_model(w, s); break;
+		case SETTINGS_EDGE: settings_edge(w, s); break;
+		case SETTINGS_MEMORY: settings_memory(w, s); break;
+		case SETTINGS_CHAT: settings_chat(w, s); break;
+		case SETTINGS_CLOSED:
+		default: break;
+		}
 	}
-	switch (w->settings) {
-	case SETTINGS_APPEARANCE: settings_appearance(w, s); break;
-	case SETTINGS_KEYBOARD: settings_keyboard(w, s); break;
-	case SETTINGS_STATUS: settings_status(w, s); break;
-	case SETTINGS_SOUND: settings_sound(w, s); break;
-	case SETTINGS_NETWORK: settings_network(w, s); break;
-	case SETTINGS_ACCOUNT: settings_account(w, s); break;
-	case SETTINGS_MODEL: settings_model_view(w, s); break;
-	case SETTINGS_DEFAULT_MODEL: settings_default_model(w, s); break;
-	case SETTINGS_EDGE: settings_edge(w, s); break;
-	case SETTINGS_MEMORY: settings_memory(w, s); break;
-	case SETTINGS_CHAT: settings_chat(w, s); break;
-	case SETTINGS_CLOSED:
-	default: break;
-	}
+	settings_candidates(w, s);
 }
 
 /* ---------------- Professional workspace layout ---------------- */
@@ -3613,9 +3740,14 @@ static enum dsk_control apply(struct workspace *w, enum workspace_action action,
 	if (w->context_open && action != WORK_CONTEXT && action != WORK_EDIT && action != WORK_SEND &&
 	    action != WORK_STOP && action != WORK_SETTINGS && action != WORK_STATUS && action != WORK_NOTICES)
 		w->context_open = 0;
-	if (w->settings != SETTINGS_CLOSED && action != WORK_SETTINGS_SEARCH)
+	/* A click on a candidate goes on in the box that is composing, so it keeps
+	 * the focus; any other control of Settings takes it from the boxes, the
+	 * keyboard page's own 中/英 button included, as before. */
+	int keeps_focus = action == WORK_CANDIDATE;
+
+	if (w->settings != SETTINGS_CLOSED && action != WORK_SETTINGS_SEARCH && !keeps_focus)
 		w->settings_search_focused = 0;
-	if (w->settings != SETTINGS_CLOSED && action != WORK_SETTINGS_KB_TEST)
+	if (w->settings != SETTINGS_CLOSED && action != WORK_SETTINGS_KB_TEST && !keeps_focus)
 		w->kb_test_focused = 0;
 
 	switch (action) {
@@ -3631,19 +3763,12 @@ static enum dsk_control apply(struct workspace *w, enum workspace_action action,
 		}
 		break;
 	case WORK_IME:
-		if (w->chat.ime == IME_READY && workspace_can_compose(w)) {
-			w->chat.pinyin = !w->chat.pinyin;
-			return apply(w, WORK_EDIT, 0);
-		}
-		break;
 	case WORK_SETTINGS_IME_TOGGLE:
-		if (w->chat.ime == IME_READY)
-			w->chat.pinyin = !w->chat.pinyin;
+		workspace_ime_toggle(w);
 		break;
 	case WORK_CANDIDATE:
-		if (w->chat.editing && w->chat.composition.composing &&
-		    index < w->chat.composition.count)
-			w->chat.ime_pick = (int)index + AIK_IME_PICK_FIRST;
+		if (front_composing(w) && index < desktop_ime.reply.count)
+			desktop_ime.pick = (int)index + AIK_IME_PICK_FIRST;
 		break;
 	case WORK_CANVAS_DESIGN:
 		if (w->canvases && workspace_can_compose(w)) {
@@ -3881,7 +4006,8 @@ int workspace_drag_select(struct workspace *w, int from_x, int from_y, int x, in
 			const size_t caps[] = { sizeof(w->model.form.url), sizeof(w->model.form.model), sizeof(w->model.form.key) };
 
 			for (size_t i = 0; i < 3; ++i) {
-				if (!point_in_layout(&w->model_layouts[i], from_x, from_y))
+				if (!point_in_layout(&w->model_layouts[i], from_x, from_y) ||
+				    composing_into(fields[i]))
 					continue;
 				size_t len = 0;
 
@@ -3893,7 +4019,8 @@ int workspace_drag_select(struct workspace *w, int from_x, int from_y, int x, in
 			}
 			return 0;
 		}
-		if (!workspace_model_grabs(w) && point_in_layout(&w->search_layout, from_x, from_y)) {
+		if (!workspace_model_grabs(w) && !composing_into(w->settings_search) &&
+		    point_in_layout(&w->search_layout, from_x, from_y)) {
 			aik_input_clamp(w->settings_search, sizeof(w->settings_search),
 					&w->settings_search_len, &w->settings_search_cursor, &w->settings_search_anchor);
 			w->settings_search_focused = 1;
@@ -3904,7 +4031,8 @@ int workspace_drag_select(struct workspace *w, int from_x, int from_y, int x, in
 									 w->settings_search_len, x, y);
 			return 1;
 		}
-		if (w->settings == SETTINGS_KEYBOARD && point_in_layout(&w->kb_test_layout, from_x, from_y)) {
+		if (w->settings == SETTINGS_KEYBOARD && !composing_into(w->kb_test) &&
+		    point_in_layout(&w->kb_test_layout, from_x, from_y)) {
 			aik_input_clamp(w->kb_test, sizeof(w->kb_test),
 					&w->kb_test_len, &w->kb_test_cursor, &w->kb_test_anchor);
 			w->kb_test_focused = 1;
@@ -3917,7 +4045,7 @@ int workspace_drag_select(struct workspace *w, int from_x, int from_y, int x, in
 		}
 		return 0;
 	}
-	if (workspace_can_compose(w) && !w->chat.composition.composing &&
+	if (workspace_can_compose(w) && !composing_into(w->chat.draft) &&
 	    point_in_layout(&w->chat_layout, from_x, from_y)) {
 		aik_input_clamp(w->chat.draft, sizeof(w->chat.draft),
 				&w->chat.length, &w->chat.cursor, &w->chat.anchor);
@@ -3931,21 +4059,43 @@ int workspace_drag_select(struct workspace *w, int from_x, int from_y, int x, in
 	return 0;
 }
 
+/* The candidate a point lies on, or `count` when on none. The strip lies over
+ * the page, so a click on it is answered before the targets it covers. */
+static size_t candidate_at(int x, int y)
+{
+	int first, pitch, at;
+	size_t index, count = desktop_ime.reply.count;
+
+	if (!desktop_ime.strip_w)
+		return count;
+	first = desktop_ime.strip_x + 12;
+	pitch = (desktop_ime.strip_w - 23) / AIK_IME_CANDIDATES;
+	if (pitch <= 9 || y < desktop_ime.strip_y + 29 || y >= desktop_ime.strip_y + 57 || x < first)
+		return count;
+	index = (size_t)(x - first) / (size_t)pitch;
+	at = x - first - (int)index * pitch;
+	return index < count && at < pitch - 9 ? index : count;
+}
+
 enum dsk_control workspace_click(struct workspace *w, int x, int y)
 {
+	size_t candidate = candidate_at(x, y);
+
 	/* The context card lies over other controls; a click on it only folds it away. */
 	if (w->context_open && x >= w->context_rect[0] && x < w->context_rect[0] + w->context_rect[2] &&
 	    y >= w->context_rect[1] && y < w->context_rect[1] + w->context_rect[3]) {
 		w->context_open = 0;
 		return DSK_CONTROL_NONE;
 	}
+	if (candidate < desktop_ime.reply.count)
+		return apply(w, WORK_CANDIDATE, candidate);
 	for (size_t i = 0; i < w->target_count; ++i) {
 		const struct workspace_target *hit = &w->targets[i];
 
 		if (x >= hit->x && x < hit->x + hit->width && y >= hit->y && y < hit->y + hit->height) {
 			enum dsk_control rc = apply(w, hit->action, hit->index);
 
-			if (hit->action == WORK_EDIT && w->chat.editing && !w->chat.composition.composing) {
+			if (hit->action == WORK_EDIT && w->chat.editing && !composing_into(w->chat.draft)) {
 				size_t off = aik_input_hit_offset(&w->chat_layout, w->chat.draft,
 								  w->chat.length, x, y);
 				w->chat.cursor = w->chat.anchor = off;
@@ -3958,15 +4108,19 @@ enum dsk_control workspace_click(struct workspace *w, int x, int y)
 						&w->model.cursor[hit->index], &w->model.anchor[hit->index]);
 				size_t off = aik_input_hit_offset(&w->model_layouts[hit->index],
 								  fields[hit->index], len, x, y);
-				w->model.cursor[hit->index] = w->model.anchor[hit->index] = off;
+				/* The caret of a box waits while its candidates are up. */
+				if (!composing_into(fields[hit->index]))
+					w->model.cursor[hit->index] = w->model.anchor[hit->index] = off;
 			} else if (hit->action == WORK_SETTINGS_SEARCH && w->settings_search_focused) {
 				size_t off = aik_input_hit_offset(&w->search_layout, w->settings_search,
 								  w->settings_search_len, x, y);
-				w->settings_search_cursor = w->settings_search_anchor = off;
+				if (!composing_into(w->settings_search))
+					w->settings_search_cursor = w->settings_search_anchor = off;
 			} else if (hit->action == WORK_SETTINGS_KB_TEST && w->kb_test_focused) {
 				size_t off = aik_input_hit_offset(&w->kb_test_layout, w->kb_test,
 								  w->kb_test_len, x, y);
-				w->kb_test_cursor = w->kb_test_anchor = off;
+				if (!composing_into(w->kb_test))
+					w->kb_test_cursor = w->kb_test_anchor = off;
 			}
 			return rc;
 		}
@@ -4055,41 +4209,92 @@ static void append_input(struct composer *chat, unsigned char value)
 	}
 }
 
-void workspace_commit(struct composer *chat, const char *text)
+/* The composer takes text the desktop committed for it: a candidate the input
+ * method chose, or a dictation. */
+static void composer_committed(void *context, int overflow)
 {
-	const char *start = text;
-	size_t size, left, sel_a, sel_b, sel_len;
-	mbstate_t state = {0};
+	struct composer *chat = context;
 
-	if (!chat || !text)
-		return;
-	aik_input_clamp(chat->draft, sizeof(chat->draft), &chat->length, &chat->cursor, &chat->anchor);
-	size = strlen(text);
-	left = size;
-	sel_a = chat->anchor < chat->cursor ? chat->anchor : chat->cursor;
-	sel_b = chat->anchor < chat->cursor ? chat->cursor : chat->anchor;
-	sel_len = sel_b - sel_a;
-	if (size > AIK_CHAT_PROMPT_BYTES - (chat->length - sel_len)) {
+	if (overflow) {
 		strcpy(chat->notice, "候选文字超过草稿上限。草稿已保留。");
 		return;
 	}
+	chat->notice[0] = 0;
+	chat->pending = 0;
+	chat->full = 0;
+}
+
+/* A half-typed UTF-8 sequence of the box is dropped with the text that went in. */
+static void search_committed(void *context, int overflow)
+{
+	(void)overflow;
+	((struct workspace *)context)->settings_search_pending = 0;
+}
+
+static void kb_test_committed(void *context, int overflow)
+{
+	(void)overflow;
+	((struct workspace *)context)->kb_test_pending = 0;
+}
+
+/* Text of the input method went into the box of the custom connection form
+ * that has the focus; the form shows that it is in order again. */
+static void model_committed(void *context, int overflow)
+{
+	struct workspace *w = context;
+	struct model_settings *m = &w->model;
+	unsigned bit = 1u << (m->field < 3 ? m->field : 0);
+
+	if (overflow)
+		m->overflow |= bit;
+	else
+		m->overflow &= ~bit;
+	m->error = 0;
+}
+
+static void composer_field(struct workspace *w, struct aik_input_field *field)
+{
+	*field = (struct aik_input_field){
+		.x = w->chat_layout.box_x, .y = w->chat_layout.box_y,
+		.width = w->chat_layout.box_w, .height = w->chat_layout.box_h,
+		.flags = AIK_INPUT_FLAG_MULTILINE,
+		.buf = w->chat.draft, .cap = sizeof(w->chat.draft),
+		.length = &w->chat.length, .cursor = &w->chat.cursor, .anchor = &w->chat.anchor,
+		.changed = composer_committed, .context = &w->chat,
+	};
+}
+
+int aik_input_commit(const struct aik_input_field *field, const char *text)
+{
+	const char *start = text;
+	size_t size, left, len = 0, end;
+	size_t *length = field->length ? field->length : &len;
+	/* A box without a caret of its own takes the text at its end. */
+	size_t *cursor = field->cursor ? field->cursor : &end;
+	size_t *anchor = field->anchor ? field->anchor : &end;
+	mbstate_t state = {0};
+	int overflow = 0, inserted;
+
+	if (!text)
+		return 0;
+	size = strlen(text);
+	left = size;
+	aik_input_clamp(field->buf, field->cap, length, field->cursor, field->anchor);
+	end = *length;
 	while (left) {
 		wchar_t point;
 		size_t n = mbrtowc(&point, text, left, &state);
 
 		if (!n || n > left || !valid_input_codepoint(point))
-			return;
+			return 0;
 		text += n;
 		left -= n;
 	}
-	int overflow = 0;
-
-	if (aik_input_insert(chat->draft, sizeof(chat->draft), &chat->length,
-			     &chat->cursor, &chat->anchor, start, size, 0, &overflow)) {
-		chat->notice[0] = 0;
-		chat->pending = 0;
-		chat->full = 0;
-	}
+	inserted = aik_input_insert(field->buf, field->cap, length, cursor, anchor,
+				    start, size, 0, &overflow);
+	if (field->changed)
+		field->changed(field->context, overflow);
+	return inserted;
 }
 
 int workspace_dictation(struct workspace *w, const char *text)
@@ -4098,6 +4303,7 @@ int workspace_dictation(struct workspace *w, const char *text)
 	size_t before, size = strlen(text);
 	int space;
 	char input[AIK_CHAT_PROMPT_BYTES + 1];
+	struct aik_input_field field;
 
 	aik_input_clamp(chat->draft, sizeof(chat->draft), &chat->length, &chat->cursor, &chat->anchor);
 	before = chat->length;
@@ -4108,7 +4314,8 @@ int workspace_dictation(struct workspace *w, const char *text)
 		input[0] = ' ';
 	memcpy(input + space, text, size + 1);
 	chat->cursor = chat->anchor = chat->length;
-	workspace_commit(chat, input);
+	composer_field(w, &field);
+	(void)aik_input_commit(&field, input);
 	if (chat->length == before)
 		return 0;
 	w->panel = WORKSPACE_MAIN;
@@ -4124,18 +4331,100 @@ int workspace_model_grabs(const struct workspace *w)
 
 int workspace_has_text_focus(const struct workspace *w)
 {
+	return w && front_box(w) != BOX_NONE;
+}
+
+int aik_ime_active(const struct aik_input_field *field)
+{
+	/* A secret never composes. Its bytes are an API key: the input method is
+	 * another process that keeps what is typed into it (the pinyin it learns
+	 * in its own user directory), and its strip would show the preedit in
+	 * clear text next to a box that exists to mask them. The key is also
+	 * always plain ASCII, which pinyin has nothing to compose. So the box
+	 * keeps every key as it was typed, masked as before, in either language. */
+	return field && desktop_ime.state == IME_READY && desktop_ime.chinese &&
+	       !(field->flags & AIK_INPUT_FLAG_MASKED);
+}
+
+int aik_ime_composing(const char *buf)
+{
+	return composing_into(buf);
+}
+
+const char *aik_ime_preedit(const char *buf)
+{
+	const char *preedit = composing_into(buf) ? ime_reply_preedit(&desktop_ime.reply) : "";
+
+	return preedit[0] ? preedit : NULL;
+}
+
+int workspace_focus_field(struct workspace *w, struct aik_input_field *field)
+{
+	const struct aik_input_layout *layout;
+	enum input_box box;
+
+	*field = (struct aik_input_field){0};
 	if (!w)
 		return 0;
-	if (w->settings != SETTINGS_CLOSED) {
-		if (w->settings == SETTINGS_MODEL && w->model.phase == MODEL_EDIT)
-			return 1;
-		if (!workspace_model_grabs(w) && w->settings_search_focused)
-			return 1;
-		if (w->settings == SETTINGS_KEYBOARD && w->kb_test_focused)
-			return 1;
+	struct model_settings *m = &w->model;
+	char *const boxes[] = { m->form.url, m->form.model, m->form.key };
+	const size_t caps[] = { sizeof(m->form.url), sizeof(m->form.model), sizeof(m->form.key) };
+	size_t i = m->field < 3 ? m->field : 0;
+
+	box = focus_box(w);
+	switch (box) {
+	case BOX_CHAT:
+		composer_field(w, field);
+		layout = &w->chat_layout;
+		break;
+	case BOX_SEARCH:
+		*field = (struct aik_input_field){
+			.buf = w->settings_search, .cap = sizeof(w->settings_search),
+			.length = &w->settings_search_len, .cursor = &w->settings_search_cursor,
+			.anchor = &w->settings_search_anchor,
+			.changed = search_committed, .context = w,
+		};
+		layout = &w->search_layout;
+		break;
+	case BOX_KB_TEST:
+		*field = (struct aik_input_field){
+			.buf = w->kb_test, .cap = sizeof(w->kb_test),
+			.length = &w->kb_test_len, .cursor = &w->kb_test_cursor, .anchor = &w->kb_test_anchor,
+			.changed = kb_test_committed, .context = w,
+		};
+		layout = &w->kb_test_layout;
+		break;
+	case BOX_MODEL:
+		*field = (struct aik_input_field){
+			.buf = boxes[i], .cap = caps[i],
+			.cursor = &m->cursor[i], .anchor = &m->anchor[i],
+			.flags = AIK_INPUT_FLAG_ASCII_NO_SPACE |
+				 (i == 2 ? AIK_INPUT_FLAG_MASKED : AIK_INPUT_FLAG_NONE),
+			.changed = model_committed, .context = w,
+		};
+		layout = &w->model_layouts[i];
+		break;
+	default:
 		return 0;
 	}
-	return w->chat.editing && workspace_can_compose(w);
+	if (layout->drawn) {
+		field->x = layout->box_x;
+		field->y = layout->box_y;
+		field->width = layout->box_w;
+		field->height = layout->box_h;
+	}
+	return 1;
+}
+
+void workspace_ime_toggle(struct workspace *w)
+{
+	if (desktop_ime.state != IME_READY)
+		return;
+	desktop_ime.chinese = !desktop_ime.chinese;
+	/* The switch sits on the composer: turned over the AI workspace, it gives
+	 * the composer the keys, as it always did. */
+	if (w->settings == SETTINGS_CLOSED && workspace_can_compose(w))
+		(void)apply(w, WORK_EDIT, 0);
 }
 
 static enum dsk_control model_input(struct workspace *w, unsigned char value)
@@ -4364,7 +4653,7 @@ enum dsk_control workspace_edit_key(struct workspace *w, enum workspace_edit_key
 		}
 		return DSK_CONTROL_NONE;
 	}
-	int composing = w->chat.composition.composing;
+	int composing = composing_into(w->chat.draft);
 
 	if (w->chat.editing && workspace_can_compose(w) && !composing &&
 	    (key == WORK_KEY_CTRL_ENTER || (key == WORK_KEY_ENTER && w->send_on_enter)))
@@ -4396,8 +4685,15 @@ int workspace_sequence(struct workspace *w, const unsigned char *seq, size_t len
 		return 0;
 	if (w->settings == SETTINGS_CLOSED && !workspace_has_text_focus(w))
 		return 0;
-	if (w->settings == SETTINGS_CLOSED && w->chat.composition.composing)
-		return 0;
+	/* Candidates up in the box that has the keys: the edit keys wait until they
+	 * are gone, as they always did in the composer. Enter is the one that does
+	 * not wait, in every form the terminal reports it: like the Enter byte it
+	 * commits the highlighted candidate. */
+	if (front_composing(w)) {
+		if (key == WORK_KEY_ENTER || key == WORK_KEY_SHIFT_ENTER || key == WORK_KEY_CTRL_ENTER)
+			desktop_ime.pick = '\r'; /* the shell hands this key to the IME */
+		return 1;
+	}
 	enum dsk_control rc = workspace_edit_key(w, key);
 
 	if (action)

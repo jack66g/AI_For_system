@@ -170,6 +170,57 @@ struct aik_input_view {
 	const char *preedit; /* IME composition drawn inline just before the caret */
 };
 
+/* What the input method needs to know about one text box, and so how a box
+ * joins it. The composer, the search box and the test field of Settings and
+ * the two text boxes of the custom connection form are joined this way, and a
+ * canvas text field joins the same way later:
+ *
+ *   1. Describe the box. buf and cap are its NUL-terminated text; length,
+ *      cursor and anchor point at its caret state, as the box hands them to
+ *      aik_input_draw(). A box that only appends and keeps no caret leaves the
+ *      three NULL: committed text then goes to its end. flags are the
+ *      AIK_INPUT_FLAG_* the box draws with; a secret (AIK_INPUT_FLAG_MASKED)
+ *      never composes, see aik_ime_active(). x, y, width and height are the
+ *      box of the last frame, where the candidate strip goes.
+ *   2. Give it the keys. While the box has the keyboard focus the shell's
+ *      key_field() answers with its struct; once the box loses the focus, with
+ *      another box or nothing. For the boxes of the workspace and of Settings
+ *      that is workspace_focus_field(). The shell drops a composition by
+ *      itself when its box is no longer the answer, so nothing has to be told
+ *      that the focus moved.
+ *   3. Draw what is composed. The keys go to the input method first whenever
+ *      aik_ime_active() says so, the text it commits arrives through
+ *      aik_input_commit(), and the box draws the pinyin typed so far itself:
+ *      aik_ime_preedit() with its buf, as the .preedit of its aik_input_view
+ *      or wherever a box of its own puts it. The candidates are drawn by the
+ *      shell (workspace_ime_candidates()) for a box outside workspace.c;
+ *      Settings draws its own. */
+struct aik_input_field {
+	int x, y, width, height; /* the box in the last frame, logical pixels */
+	unsigned flags;          /* AIK_INPUT_FLAG_* of the box */
+	char *buf;               /* NUL-terminated text, cap bytes including the NUL */
+	size_t cap;
+	size_t *length;          /* text length in bytes, or NULL */
+	size_t *cursor, *anchor; /* caret and selection, or NULL for a box that appends */
+	/* Text of the input method went in, or did not fit (overflow). */
+	void (*changed)(void *context, int overflow);
+	void *context;
+};
+
+/* The desktop's one input method. 中/英 is a state of the desktop, not of one
+ * text box: the workspace button, the dock's pill and the keyboard page of
+ * Settings all show `chinese`, and every box that is not a secret composes
+ * through the same engine. A composition belongs to the box it was started in
+ * (`owner`, its text buffer) and goes on only while that box keeps the focus. */
+struct aik_ime {
+	enum workspace_ime state;
+	int chinese;    /* 1: the keys of a text box compose pinyin; 0: they go in as typed */
+	int pick;       /* a key the shell still owes the engine (a clicked candidate) */
+	char *owner;    /* buf of the box the composition in `reply` belongs to, NULL when none */
+	int strip_x, strip_y, strip_w; /* the candidate strip of the last frame; strip_w is 0 without one */
+	struct aik_ime_reply reply;    /* what the engine last answered: preedit, candidates, page */
+};
+
 struct composer {
 	char draft[AIK_CHAT_PROMPT_BYTES + 1];
 	char live[CHAT_LIVE_BYTES + 1];
@@ -178,9 +229,6 @@ struct composer {
 	size_t cursor, anchor;
 	unsigned char utf8[4];
 	int enabled, source, editing, sending, full, canvas_design;
-	enum workspace_ime ime;
-	int pinyin, ime_pick;
-	struct aik_ime_reply composition;
 };
 
 enum model_phase { MODEL_VIEW, MODEL_LOADING, MODEL_EDIT, MODEL_TESTING, MODEL_TESTED, MODEL_APPLYING };
@@ -341,8 +389,40 @@ enum dsk_control workspace_edit_key(struct workspace *w, enum workspace_edit_key
 int workspace_sequence(struct workspace *w, const unsigned char *seq, size_t len,
 		       enum dsk_control *action);
 int workspace_can_compose(const struct workspace *w);
-void workspace_commit(struct composer *chat, const char *text);
 int workspace_dictation(struct workspace *w, const char *text);
+
+/* ---- The input method over every text box (see struct aik_input_field) ---- */
+
+/* The desktop's one input method. The shell owns it: it starts the engine and
+ * feeds it the keys of the box that has the focus. */
+struct aik_ime *workspace_ime(void);
+/* The box of the workspace or of Settings that holds the keyboard focus,
+ * described for the input method: 1 and `field` filled in when there is one.
+ * A box of Settings comes first; the composer comes when none does, for it
+ * keeps its focus while Settings or the notice drawer is shown over the AI
+ * workspace. */
+int workspace_focus_field(struct workspace *w, struct aik_input_field *field);
+/* Turn the one 中/英 switch. Nothing happens without a ready input method. */
+void workspace_ime_toggle(struct workspace *w);
+/* 1 when the keys of `field` go to the input method now: Chinese, the engine
+ * ready, and the box not a secret. */
+int aik_ime_active(const struct aik_input_field *field);
+/* 1 while the composition on show was started in the box whose text is `buf`. */
+int aik_ime_composing(const char *buf);
+/* The pinyin typed so far in the box whose text is `buf`, to draw inline
+ * before its caret; NULL when nothing is composed there. A box asks with its
+ * own buffer and needs nothing else. */
+const char *aik_ime_preedit(const char *buf);
+/* Text the input method committed goes into the box at its caret, replacing
+ * its selection, as the composer always took a candidate. Returns 1 when it
+ * went in; 0, with changed(..., 1) when it did not fit. */
+int aik_input_commit(const struct aik_input_field *field, const char *text);
+/* The candidates of the composition in the box `field` describes, in the strip
+ * the composer uses: under the box, as wide as the box or as the composer's
+ * strip, kept inside the Settings window while it is open and above the dock
+ * otherwise, and over the box when the window ends right under it. The
+ * composer and Settings draw theirs where they are. */
+void workspace_ime_candidates(struct workspace *w, struct surface *s, const struct aik_input_field *field);
 int workspace_model_grabs(const struct workspace *w);
 enum dsk_control workspace_input(struct workspace *w, unsigned char value);
 enum dsk_control workspace_key(struct workspace *w, int command);

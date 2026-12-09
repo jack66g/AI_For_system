@@ -62,6 +62,9 @@ struct stage {
 	char source[DSK_TASK_DB_ID_CAPACITY];
 	struct chat_process child;
 	struct ime_process ime;
+	/* The text box that holds the keyboard focus, as the input method sees it;
+	 * focus_field() fills it in anew on every call. */
+	struct aik_input_field field;
 	struct model_process model;
 	struct voice_config voice_config;
 	const char *speaker;
@@ -446,6 +449,7 @@ static void edge_draw(struct stage *v)
 static int redraw(struct stage *v, const char *announcement)
 {
 	struct surface *s = &v->surface;
+	const struct aik_ime *ime = workspace_ime();
 
 	if (v->seat && !v->seat->graphics) {
 		if (!v->workspace.history_ready && !v->workspace.history_stale &&
@@ -463,8 +467,8 @@ static int redraw(struct stage *v, const char *announcement)
 		memset(v->workspace.unread, 0, sizeof(v->workspace.unread));
 	int64_t count = v->canvases.reminders_total + task_unread(&v->workspace);
 
-	/* The dock's 中/英 pill reads what the composer's switch last set. */
-	v->canvases.ime = v->workspace.chat.ime == IME_READY ? (v->workspace.chat.pinyin ? 1 : 0) : -1;
+	/* The dock's 中/英 pill reads the desktop's 中/英 switch. */
+	v->canvases.ime = ime->state == IME_READY ? (ime->chinese ? 1 : 0) : -1;
 	if (v->canvases.mode == CANVAS_HIDDEN) {
 		v->workspace.voice_present = voice_available(v);
 		v->workspace.voice_status = voice_label(v);
@@ -781,38 +785,78 @@ static int update(void *context, enum dsk_view_update kind, const aik_json *data
 	return redraw(view, "Graphical frame ready.");
 }
 
+/* The pinyin service is gone: every box takes its keys as typed from now on. */
 static void ime_lost(struct stage *v)
 {
-	struct composer *chat = &v->workspace.chat;
+	struct aik_ime *ime = workspace_ime();
 
 	v->observer->control_fds[v->ime_source] = -1;
 	ime_process_close(&v->ime);
-	chat->ime = IME_UNAVAILABLE;
-	chat->pinyin = chat->ime_pick = 0;
-	chat->composition = (struct aik_ime_reply){0};
-	strcpy(chat->notice, "拼音不可用。已切回直接输入，草稿保留。");
+	ime->state = IME_UNAVAILABLE;
+	ime->chinese = ime->pick = 0;
+	ime->owner = NULL;
+	ime->strip_w = 0;
+	ime->reply = (struct aik_ime_reply){0};
+	strcpy(v->workspace.chat.notice, "拼音不可用。已切回直接输入，草稿保留。");
 	puts("Pinyin input unavailable.");
 }
 
-static int ime_key(struct stage *v, unsigned key)
+/* One key for the input method, typed into `field`: what it commits goes into
+ * that box. Returns 1 when the box must not see the key, because the input
+ * method took it or because it is gone (ime_lost() then put the desktop back
+ * to direct input on the way). */
+static int ime_key(struct stage *v, unsigned key, const struct aik_input_field *field)
 {
-	struct composer *chat = &v->workspace.chat;
+	struct aik_ime *ime = workspace_ime();
 	struct aik_ime_reply reply;
 
 	if (ime_process_key(&v->ime, key, &reply)) {
 		ime_lost(v);
 		return 1;
 	}
-	if (reply.commit[0])
-		workspace_commit(chat, reply.commit);
-	chat->composition = reply;
+	ime->reply = reply;
+	ime->owner = field && ime_reply_is_composing(&reply) ? field->buf : NULL;
+	if (reply.commit[0] && field)
+		(void)aik_input_commit(field, reply.commit);
 	return reply.consumed || reply.commit[0];
 }
 
+/* Drop the composition on show. Its letters are not typed anywhere: the user
+ * turned to another box or another control before choosing a word. */
 static void cancel_composition(struct stage *v)
 {
-	if (v->workspace.chat.composition.composing)
-		ime_key(v, AIK_IME_RESET);
+	if (ime_reply_is_composing(&workspace_ime()->reply)) {
+		workspace_ime()->pick = 0;
+		ime_key(v, AIK_IME_RESET, NULL);
+	}
+}
+
+/* The text box that holds the keyboard focus, as the input method sees it, or
+ * NULL when none does. The composer also holds it while Settings or the notice
+ * drawer is shown over the AI workspace, and its composition with it. */
+static const struct aik_input_field *focus_field(struct stage *v)
+{
+	v->field = (struct aik_input_field){0};
+	return workspace_focus_field(&v->workspace, &v->field) ? &v->field : NULL;
+}
+
+/* The box the keys are typed into in the view on screen, or NULL. A canvas and
+ * an X11 window take their own keys. A text box of canvas_ui.c joins the input
+ * method by being answered here with its struct aik_input_field while it has
+ * them (see workspace.h); the shell then draws its candidates with
+ * workspace_ime_candidates() after canvas_ui_draw(), as it does for Settings.
+ * Under Settings the keys are Settings', so the composer, which keeps its
+ * focus underneath, does not get them. */
+static const struct aik_input_field *key_field(struct stage *v)
+{
+	const struct aik_input_field *field;
+
+	if (v->notice.tab != NOTICE_CLOSED || !text_view(v))
+		return NULL;
+	field = focus_field(v);
+	if (field && v->workspace.settings != SETTINGS_CLOSED && field->buf == v->workspace.chat.draft)
+		return NULL;
+	return field;
 }
 
 static void voice_start(struct stage *v)
@@ -824,7 +868,7 @@ static void voice_start(struct stage *v)
 	if (!v->voice_error) {
 		v->voice_from_edge = v->canvases.mode != CANVAS_HIDDEN;
 		v->voice_auto_send = v->workspace.voice_turn && !v->workspace.chat.length &&
-			!v->workspace.chat.canvas_design && !v->workspace.chat.composition.composing;
+			!v->workspace.chat.canvas_design && !ime_reply_is_composing(&workspace_ime()->reply);
 		strcpy(v->voice_sid, v->workspace.sid);
 		v->observer->control_fds[v->voice_source] = v->voice.ready_fd;
 		puts("Voice capture started.");
@@ -844,7 +888,7 @@ static enum dsk_control voice_update(struct stage *v)
 		struct workspace *w = &v->workspace;
 
 		int send = v->voice_auto_send && w->voice_turn && !w->chat.length &&
-			!w->chat.canvas_design && !w->chat.composition.composing;
+			!w->chat.canvas_design && !ime_reply_is_composing(&workspace_ime()->reply);
 
 		cancel_composition(v);
 		if (voice_available(v) && !strcmp(v->voice_sid, w->sid) && database_matches(v->database, v->source) &&
@@ -1143,13 +1187,21 @@ static enum dsk_control repaint(struct stage *v, enum dsk_control command)
 	     v->voice_from_edge != (v->canvases.mode != CANVAS_HIDDEN) ||
 	     (v->voice_from_edge && v->edge != EDGE_PANEL)))
 		voice_cancel(v);
-	if (!chat->editing || !chat->pinyin)
-		cancel_composition(v);
-	if (chat->ime_pick) {
-		int key = chat->ime_pick;
+	/* A composition belongs to the box it was started in and goes on only while
+	 * that box keeps the focus and the switch still says Chinese. Whatever
+	 * moved the focus on, a click, Tab, Esc, a window that closed, is settled
+	 * by now: the composition is dropped here, before the frame shows, and its
+	 * letters are dropped with it rather than typed raw into any box. */
+	const struct aik_input_field *field = focus_field(v);
+	struct aik_ime *ime = workspace_ime();
 
-		chat->ime_pick = 0;
-		ime_key(v, (unsigned)key);
+	if (ime->owner && (!ime->chinese || !field || field->buf != ime->owner))
+		cancel_composition(v);
+	if (ime->pick) {
+		int key = ime->pick;
+
+		ime->pick = 0;
+		ime_key(v, (unsigned)key, field);
 	}
 	if (command == DSK_CONTROL_SEND) {
 		static const char canvas_prompt[] =
@@ -1398,18 +1450,24 @@ static void answer_confirmation(struct stage *v, int allow)
 	v->confirmation_press = 0;
 }
 
-/* The desktop has one 中/英 switch, the composer's WORK_IME action: the
- * workspace button, the Ctrl+Space key and the dock's pill all run it, so
- * they cannot disagree. */
+/* The desktop has one 中/英 switch, workspace_ime_toggle(): the workspace
+ * button, the Ctrl+Space key, the dock's pill and the button of the Settings
+ * keyboard page all run it, so they cannot disagree. A composition on show is
+ * dropped with the turn. */
 static void ime_toggle(struct stage *v)
 {
-	(void)workspace_input(&v->workspace, 0);
+	cancel_composition(v);
+	workspace_ime_toggle(&v->workspace);
 }
 
 static enum dsk_control input_key(struct stage *v, unsigned char key, int *stop)
 {
-	struct composer *chat = &v->workspace.chat;
-
+	/* Ctrl+Space turns the 中/英 switch wherever the keys would go next: no
+	 * view, no dialog and no text box of the desktop takes this byte. */
+	if (!key) {
+		ime_toggle(v);
+		return DSK_CONTROL_NONE;
+	}
 	if (key == 27 && v->voice.phase != VOICE_IDLE) {
 		voice_cancel(v);
 		*stop = 1;
@@ -1428,6 +1486,24 @@ static enum dsk_control input_key(struct stage *v, unsigned char key, int *stop)
 	}
 	if (v->notice.tab != NOTICE_CLOSED)
 		return notice_key(v, key);
+	/* Chinese: the keys of the text box that has them go to the input method
+	 * first (ime_key()); what it does not take go on as they were typed. The
+	 * keys the boxes clear themselves with, and the bytes of a UTF-8 sequence,
+	 * drop a composition instead and go on. */
+	const struct aik_input_field *field = key_field(v);
+
+	if (aik_ime_active(field)) {
+		int consumed = 0;
+
+		if (key == 21 || key >= 128)
+			cancel_composition(v);
+		else
+			consumed = ime_key(v, key, field);
+		if (workspace_ime()->state == IME_UNAVAILABLE || consumed) {
+			*stop = workspace_ime()->state == IME_UNAVAILABLE;
+			return DSK_CONTROL_NONE;
+		}
+	}
 	if (v->workspace.settings != SETTINGS_CLOSED)
 		return workspace_settings_input(&v->workspace, key);
 	if (v->canvases.mode == CANVAS_X11) {
@@ -1446,30 +1522,12 @@ static enum dsk_control input_key(struct stage *v, unsigned char key, int *stop)
 		int time_visible = v->canvases.mode == CANVAS_TIMER_PANEL && v->canvases.timer_proposed;
 		enum dsk_control action;
 
-		if (!key) {
-			/* Ctrl+Space switches 中/英 over a canvas as well. No canvas and
-			 * no X11 window ever took this key. */
-			ime_toggle(v);
-			return DSK_CONTROL_NONE;
-		}
 		action = canvas_control_result(canvas_ui_key(&v->canvases, key));
 
 		/* Draw confirmation before accepting another key from the same input. */
 		*stop = (!review_visible && v->canvases.mode == CANVAS_DRAFT_REVIEW && !v->canvases.show_base) ||
 			(!time_visible && v->canvases.mode == CANVAS_TIMER_PANEL && v->canvases.timer_proposed);
 		return action;
-	}
-	if (chat->editing && chat->pinyin && chat->ime == IME_READY) {
-		int consumed = 0;
-
-		if (!key || key == 21 || key >= 128)
-			cancel_composition(v);
-		else
-			consumed = ime_key(v, key);
-		if (chat->ime == IME_UNAVAILABLE || consumed) {
-			*stop = chat->ime == IME_UNAVAILABLE;
-			return DSK_CONTROL_NONE;
-		}
 	}
 	return workspace_input(&v->workspace, key);
 }
@@ -1774,18 +1832,18 @@ static void start_ime(struct stage *v)
 		ime_lost(v);
 		return;
 	}
-	v->workspace.chat.ime = IME_STARTING;
+	workspace_ime()->state = IME_STARTING;
 	observer->control_fds[v->ime_source] = v->ime.fd;
 }
 
 static enum dsk_control ime_update(struct stage *v)
 {
-	struct composer *chat = &v->workspace.chat;
+	struct aik_ime *ime = workspace_ime();
 	struct aik_ime_reply ready;
 
-	if (chat->ime == IME_STARTING && !ime_process_receive(&v->ime, &ready) &&
+	if (ime->state == IME_STARTING && !ime_process_receive(&v->ime, &ready) &&
 	    !ready.composing && !ready.count && !ready.consumed && !ready.commit[0]) {
-		chat->ime = IME_READY;
+		ime->state = IME_READY;
 		puts("Pinyin input ready.");
 	} else {
 		ime_lost(v);
@@ -1812,7 +1870,7 @@ static enum dsk_control sample_timer(struct stage *v)
 	for (size_t i = 0; i < CANVAS_X11_LIMIT; ++i)
 		if (v->x11[i].release_pending)
 			x11_process_release(&v->x11[i]);
-	if (v->workspace.chat.ime == IME_STARTING) {
+	if (workspace_ime()->state == IME_STARTING) {
 		struct timespec now;
 
 		if (!clock_gettime(CLOCK_MONOTONIC, &now) && now.tv_sec - v->ime_started.tv_sec >= 60)
