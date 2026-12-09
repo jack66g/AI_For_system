@@ -167,7 +167,7 @@ def run(work):
         os.write(master, b"i\0nihao\r")
         mark = read_until(preview, output, "Graphical frame ready.", mark)
         assert len(history(database, sid)) == 2
-        os.write(master, b"\r")
+        os.write(master, b"\n")
         mark = read_until(preview, output, "Chat turn saved.", mark)
         mark = read_until(preview, output, "Recent messages (4)", mark)
         read_until(preview, output, "Graphical frame ready.", mark)

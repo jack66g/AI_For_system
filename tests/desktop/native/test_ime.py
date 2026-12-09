@@ -115,7 +115,7 @@ def run(directory):
         assert evidence["04-committed-draft.png"] != evidence["03-composition.png"]
         assert not model.calls and len(history(database, sid)) == 2
         press(b"\0 AI")
-        os.write(master, b"\r")
+        os.write(master, b"\n")
         mark = read_until(preview, output, "Chat turn saved.", mark)
         mark = read_until(preview, output, "Recent messages (4)", mark)
         mark = read_until(preview, output, "Graphical frame ready.", mark)
@@ -134,7 +134,7 @@ def run(directory):
         mark = read_until(preview, output, "Graphical frame ready.", mark)
         evidence["06-direct-fallback.png"] = read_frame(screen)
         assert len(model.calls) == 1
-        os.write(master, b" fallback\r")
+        os.write(master, b" fallback\n")
         mark = read_until(preview, output, "Chat turn saved.", mark)
         mark = read_until(preview, output, "Recent messages (4)", mark)
         mark = read_until(preview, output, "Graphical frame ready.", mark)

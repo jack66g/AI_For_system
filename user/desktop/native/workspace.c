@@ -10,6 +10,7 @@
 #include <ifaddrs.h>
 #include <inttypes.h>
 #include <limits.h>
+#include <math.h>
 #include <net/if.h>
 #include <pwd.h>
 #include <stdio.h>
@@ -18,6 +19,7 @@
 #include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/statvfs.h>
+#include <termios.h>
 #include <time.h>
 #include <unistd.h>
 #include <wchar.h>
@@ -41,6 +43,21 @@ enum {
 	SETTINGS_HEADER_H = 56, SETTINGS_SIDEBAR_W = 268,
 	SETTINGS_CONTENT_X = SETTINGS_X + SETTINGS_SIDEBAR_W + 32,
 	SETTINGS_CONTENT_W = SETTINGS_W - SETTINGS_SIDEBAR_W - 64,
+};
+/* Composer. The text box is as wide as the conversation column and grows
+ * upwards from COMPOSER_BOTTOM while its content needs the rows, then scrolls
+ * inside COMPOSER_MAX_ROWS. The action bar underneath holds the secondary
+ * buttons on the left and, right-aligned, dictation, the context ring and the
+ * send/stop button. */
+enum {
+	COMPOSER_FONT = 20, COMPOSER_LINE = 27, COMPOSER_PAD = 13,
+	COMPOSER_MIN_ROWS = 2, COMPOSER_MAX_ROWS = 8,
+	COMPOSER_BOTTOM = 767, COMPOSER_BAR_Y = 773, COMPOSER_BAR_H = 44,
+	COMPOSER_SEND_W = 114, COMPOSER_VOICE_W = 121, COMPOSER_CANDIDATES_W = 838,
+	/* The strip over the text box: 65 for the IME candidates, 4 clear. While a
+	 * turn runs the strip only holds the notice, so the panel may come closer. */
+	COMPOSER_STRIP = 69, COMPOSER_STRIP_H = 65, COMPOSER_NOTICE_Y = 27, COMPOSER_PANEL_GAP = 34,
+	CONTEXT_RING = 42, CONTEXT_CARD_W = 400, CONTEXT_CARD_H = 260,
 };
 
 /* Layout uses a fixed aspect ratio. Rasterize at the device's fitted size. */
@@ -247,6 +264,91 @@ static int measure_rune_advance(struct surface *s, wchar_t rune)
 	return (int)(s->face->glyph->advance.x >> 6);
 }
 
+/* Rows the text of `v` fills when wrapped the way aik_input_draw() wraps it,
+ * and the row holding the caret. An IME preedit is laid out before the caret.
+ * The composer asks for the row count to size its box; the draw asks for the
+ * caret row to keep it in view. */
+static int input_rows(struct surface *s, const struct aik_input_view *v, int *caret_row)
+{
+	int px_font = (v->font_size * s->width + FRAME_WIDTH / 2) / FRAME_WIDTH;
+	int tw = v->width - 24, px_w, line = 0, pen = 0, caret = 0, caret_done = 0;
+	const char *text = v->text ? v->text : "";
+	const char *nul = memchr(text, 0, v->length);
+	const char *preedit = (v->state == AIK_INPUT_FOCUSED && v->preedit && v->preedit[0]) ? v->preedit : NULL;
+	size_t len = nul ? (size_t)(nul - text) : v->length;
+	size_t preedit_len = preedit ? strlen(preedit) : 0;
+	size_t cursor = utf8_snap_back(text, len, v->cursor), pos = 0;
+	mbstate_t st = {0};
+
+	if (tw < 8)
+		tw = 8;
+	px_w = tw * s->width / FRAME_WIDTH;
+	if (px_font < 1)
+		px_font = 1;
+	if (px_w < 1)
+		px_w = 1;
+	if (FT_Set_Pixel_Sizes(s->face, 0, (FT_UInt)px_font))
+		return 1;
+	while (pos <= len) {
+		if (!caret_done && pos == cursor) {
+			if (preedit) {
+				mbstate_t pst = {0};
+				size_t ppos = 0;
+
+				while (ppos < preedit_len) {
+					int adv = measure_rune_advance(s, input_visible_rune(
+						input_read_rune(preedit, preedit_len, &ppos, &pst)));
+
+					if (pen > 0 && pen + adv > px_w) {
+						++line;
+						pen = 0;
+					}
+					pen += adv;
+				}
+			}
+			caret = line;
+			caret_done = 1;
+		}
+		if (pos >= len)
+			break;
+		wchar_t rune = input_read_rune(text, len, &pos, &st);
+
+		if (rune == L'\n') {
+			++line;
+			pen = 0;
+			continue;
+		}
+		int adv = measure_rune_advance(s, input_visible_rune(rune));
+
+		if (pen > 0 && pen + adv > px_w) {
+			++line;
+			pen = 0;
+		}
+		pen += adv;
+	}
+	if (!caret_done)
+		caret = line;
+	if (caret_row)
+		*caret_row = caret;
+	return line + 1;
+}
+
+/* Width of a one-line text at a logical font size, in device pixels. */
+static int text_extent(struct surface *s, int size, const char *text)
+{
+	int px_font = (size * s->width + FRAME_WIDTH / 2) / FRAME_WIDTH, pen = 0;
+	size_t pos = 0, len = strlen(text);
+	mbstate_t state = {0};
+
+	if (px_font < 1)
+		px_font = 1;
+	if (FT_Set_Pixel_Sizes(s->face, 0, (FT_UInt)px_font))
+		return 0;
+	while (pos < len)
+		pen += measure_rune_advance(s, input_visible_rune(input_read_rune(text, len, &pos, &state)));
+	return pen;
+}
+
 void aik_input_clamp(const char *text, size_t cap, size_t *length, size_t *cursor, size_t *anchor)
 {
 	size_t actual = 0;
@@ -368,6 +470,22 @@ int aik_input_backspace(char *buf, size_t cap, size_t *length, size_t *cursor, s
 	return 1;
 }
 
+/* The ends of the line the caret is on. A multi-line buffer starts and ends
+ * its lines at '\n'; in a single-line field both are the ends of the text. */
+static size_t line_start(const char *text, size_t offset)
+{
+	while (offset && text[offset - 1] != '\n')
+		--offset;
+	return offset;
+}
+
+static size_t line_end(const char *text, size_t length, size_t offset)
+{
+	while (offset < length && text[offset] != '\n')
+		++offset;
+	return offset;
+}
+
 int aik_input_edit_key(char *buf, size_t cap, size_t *length, size_t *cursor, size_t *anchor,
 		       enum workspace_edit_key key, int secure)
 {
@@ -392,10 +510,10 @@ int aik_input_edit_key(char *buf, size_t cap, size_t *length, size_t *cursor, si
 			cur = anc = utf8_next(buf, len, cur);
 		break;
 	case WORK_KEY_HOME:
-		cur = anc = 0;
+		cur = anc = line_start(buf, cur);
 		break;
 	case WORK_KEY_END:
-		cur = anc = len;
+		cur = anc = line_end(buf, len, cur);
 		break;
 	case WORK_KEY_SHIFT_LEFT:
 		cur = utf8_prev(buf, cur);
@@ -404,10 +522,10 @@ int aik_input_edit_key(char *buf, size_t cap, size_t *length, size_t *cursor, si
 		cur = utf8_next(buf, len, cur);
 		break;
 	case WORK_KEY_SHIFT_HOME:
-		cur = 0;
+		cur = line_start(buf, cur);
 		break;
 	case WORK_KEY_SHIFT_END:
-		cur = len;
+		cur = line_end(buf, len, cur);
 		break;
 	case WORK_KEY_SELECT_ALL:
 		anc = 0;
@@ -433,6 +551,34 @@ int aik_input_edit_key(char *buf, size_t cap, size_t *length, size_t *cursor, si
 	*cursor = cur;
 	*anchor = anc;
 	return 1;
+}
+
+/* Value of the modifier digits of a key sequence; 0 when they are not a
+ * small decimal number. */
+static int sequence_modifier(const unsigned char *digits, size_t count)
+{
+	int value = 0;
+
+	if (!count || count > 2)
+		return 0;
+	for (size_t i = 0; i < count; ++i) {
+		if (digits[i] < '0' || digits[i] > '9')
+			return 0;
+		value = value * 10 + digits[i] - '0';
+	}
+	return value;
+}
+
+/* Enter reported with a modifier: the parameter is 1 plus one bit each for
+ * Shift (1), Alt (2) and Ctrl (4). */
+static enum workspace_edit_key enter_key(int modifier)
+{
+	switch (modifier) {
+	case 1: return WORK_KEY_ENTER;
+	case 2: return WORK_KEY_SHIFT_ENTER;
+	case 5: return WORK_KEY_CTRL_ENTER;
+	default: return WORK_KEY_NONE;
+	}
 }
 
 enum workspace_edit_key aik_input_parse_sequence(const unsigned char *seq, size_t len)
@@ -483,6 +629,16 @@ enum workspace_edit_key aik_input_parse_sequence(const unsigned char *seq, size_
 		if (seq[2] == '4' || seq[2] == '8')
 			return WORK_KEY_SHIFT_END;
 	}
+	/* Enter with a modifier, as terminals that tell the chords apart report
+	 * it: CSI u (ESC [ 13 ; modifier u, the modifier left out for a plain
+	 * Enter) and xterm's modifyOtherKeys (ESC [ 27 ; modifier ; 13 ~). */
+	if (len == 5 && !memcmp(seq, "\x1b[13u", 5))
+		return WORK_KEY_ENTER;
+	if (len > 6 && seq[len - 1] == 'u' && !memcmp(seq, "\x1b[13;", 5))
+		return enter_key(sequence_modifier(seq + 5, len - 6));
+	if (len > 9 && seq[len - 1] == '~' && !memcmp(seq, "\x1b[27;", 5) &&
+	    !memcmp(seq + len - 4, ";13~", 4))
+		return enter_key(sequence_modifier(seq + 5, len - 9));
 	return WORK_KEY_NONE;
 }
 
@@ -823,50 +979,7 @@ void aik_input_draw(struct surface *s, const struct aik_input_view *v, struct ai
 		}
 	} else {
 		/* Multi-line pass 1: wrap text + inline preedit and locate caret line. */
-		mbstate_t st = {0};
-		size_t pos = 0;
-		int cur_line = 0, pen = 0, caret_line = 0, caret_done = 0;
-
-		while (pos <= len) {
-			if (!caret_done && pos == cursor) {
-				if (preedit) {
-					mbstate_t pst = {0};
-					size_t ppos = 0;
-
-					while (ppos < preedit_len) {
-						wchar_t pr = input_visible_rune(
-							input_read_rune(preedit, preedit_len, &ppos, &pst));
-						int adv = measure_rune_advance(s, pr);
-
-						if (pen > 0 && pen + adv > px_w) {
-							++cur_line;
-							pen = 0;
-						}
-						pen += adv;
-					}
-				}
-				caret_line = cur_line;
-				caret_done = 1;
-			}
-			if (pos >= len)
-				break;
-			wchar_t rune = input_read_rune(text, len, &pos, &st);
-
-			if (rune == L'\n') {
-				++cur_line;
-				pen = 0;
-				continue;
-			}
-			wchar_t disp = masked ? mask_rune : input_visible_rune(rune);
-			int adv = measure_rune_advance(s, disp);
-
-			if (pen > 0 && pen + adv > px_w) {
-				++cur_line;
-				pen = 0;
-			}
-			pen += adv;
-		}
-		int total_lines = cur_line + 1;
+		int caret_line = 0, total_lines = input_rows(s, v, &caret_line);
 		int first_line = 0;
 
 		if (total_lines > lines && caret_line >= lines)
@@ -874,11 +987,10 @@ void aik_input_draw(struct surface *s, const struct aik_input_view *v, struct ai
 		scroll_px = 0;
 
 		/* Multi-line pass 2: render visible lines [first_line, first_line + lines). */
-		st = (mbstate_t){0};
-		pos = 0;
-		cur_line = 0;
-		pen = 0;
-		caret_done = 0;
+		mbstate_t st = {0};
+		size_t pos = 0;
+		int cur_line = 0, pen = 0, caret_done = 0;
+
 		while (pos <= len) {
 			if (!caret_done && pos == cursor) {
 				if (preedit) {
@@ -1205,6 +1317,17 @@ static int audio_ready(void)
 	return ready;
 }
 
+/* Bring the context usage of the open session up to date. Without a verified
+ * chat source there is nothing to read; with one, chat_process_context()
+ * decides from its cache whether the backend ledger is read again. */
+static void context_sync(struct workspace *w)
+{
+	if (!w->chat.source || !w->sid[0])
+		w->usage = (struct chat_context){0};
+	else
+		chat_process_context(&w->usage, w->sid, w->model.enabled ? w->model.current.model : "");
+}
+
 void workspace_sample(struct workspace *w)
 {
 	const double kib_per_gib = 1024.0 * 1024;
@@ -1247,6 +1370,8 @@ void workspace_sample(struct workspace *w)
 	if (!localtime_r(&now, &local) ||
 	    !strftime(w->sampled_at, sizeof(w->sampled_at), "%H:%M:%S", &local))
 		strcpy(w->sampled_at, "未知");
+	/* The two-second tick also follows a compaction another front end ran. */
+	context_sync(w);
 }
 
 /* ---------------- Hit targets & common controls ---------------- */
@@ -1469,59 +1594,434 @@ const char *workspace_canvas_reply(const struct workspace *w)
 	       !strncmp(row->body, CANVAS_DRAFT_FENCE, sizeof(CANVAS_DRAFT_FENCE) - 1) ? row->body : NULL;
 }
 
-static void candidates(struct workspace *w, struct surface *s)
+/* ---------------- Composer and context usage ---------------- */
+
+static enum dsk_control apply(struct workspace *w, enum workspace_action action, size_t index);
+
+/* The dictation button of the frame on screen (see workspace.h). Every frame
+ * starts without one; the composer sets it when it draws the button. */
+static struct workspace_rect voice_rect;
+
+const struct workspace_rect *workspace_voice_rect(void)
 {
-	const struct aik_ime_reply *ime = &w->chat.composition;
-	char text[180];
+	return &voice_rect;
+}
 
-	paint_box(s, 50, 637, 838, 65, 7, HEADER);
-	paint_label(s, 63, 642, 478, 17, 1, LIGHT, ime->preedit);
-	snprintf(text, sizeof(text), "第 %u 页  ·  - / = 翻页  ·  空格或数字选字", ime->page + 1);
-	paint_label(s, 545, 643, 328, 15, 1, LIGHT, text);
-	for (size_t i = 0; i < ime->count; ++i) {
-		int x = 62 + (int)i * 163;
+/* Where the composer's parts go in the frame. Pure measurement: the text box
+ * is as tall as the rows of the draft, from two to eight, and the bar under
+ * it keeps the same order at every width of the conversation column. */
+struct composer_layout {
+	int left, right, rows, box_y, box_h, send_x, ring_x, voice_x;
+};
 
-		snprintf(text, sizeof(text), "%zu  %s", i + 1, ime->candidate[i]);
-		if (i == ime->selected)
-			paint_box(s, x, 666, 154, 28, 5, FOCUS);
-		paint_label(s, x + 8, 670, 138, 17, 1, i == ime->selected ? TEAL : LIGHT, text);
-		target(w, x, 666, 154, 28, WORK_CANDIDATE, i);
+static void composer_measure(struct workspace *w, struct surface *s, int left, int right,
+			     struct composer_layout *l)
+{
+	struct composer *chat = &w->chat;
+	struct aik_input_view view;
+	int rows;
+
+	aik_input_clamp(chat->draft, sizeof(chat->draft), &chat->length, &chat->cursor, &chat->anchor);
+	view = (struct aik_input_view){
+		.x = left, .y = 0, .width = right - left, .height = 0,
+		.font_size = COMPOSER_FONT, .lines = COMPOSER_MAX_ROWS, .radius = 10,
+		.state = chat->editing ? AIK_INPUT_FOCUSED : AIK_INPUT_EDITABLE,
+		.flags = AIK_INPUT_FLAG_MULTILINE,
+		.text = chat->sending ? "" : chat->draft,
+		.length = chat->sending ? 0 : chat->length,
+		.cursor = chat->cursor, .anchor = chat->anchor,
+		.preedit = (workspace_can_compose(w) && chat->editing) ? ime_reply_preedit(&chat->composition) : NULL,
+	};
+	rows = input_rows(s, &view, NULL);
+	memset(l, 0, sizeof(*l));
+	l->left = left;
+	l->right = right;
+	l->rows = rows < COMPOSER_MIN_ROWS ? COMPOSER_MIN_ROWS : rows > COMPOSER_MAX_ROWS ? COMPOSER_MAX_ROWS : rows;
+	l->box_h = COMPOSER_LINE * l->rows + COMPOSER_PAD;
+	l->box_y = COMPOSER_BOTTOM + 1 - l->box_h;
+	l->send_x = right - COMPOSER_SEND_W;
+	l->ring_x = l->send_x - 10 - CONTEXT_RING;
+	l->voice_x = l->ring_x - 10 - COMPOSER_VOICE_W;
+}
+
+/* A draft can go out once it holds something other than white space. */
+static int composer_filled(const struct composer *chat)
+{
+	return chat->length != strspn(chat->draft, " \t\r\n");
+}
+
+static int composer_can_send(const struct workspace *w)
+{
+	return workspace_can_compose(w) && !w->chat.composition.composing &&
+	       !w->chat.full && composer_filled(&w->chat);
+}
+
+/* Drop the white space at the end of the draft, so a line break typed just
+ * before sending does not travel with the prompt. */
+static void composer_trim(struct composer *chat)
+{
+	while (chat->length && strchr(" \t\r\n", chat->draft[chat->length - 1]))
+		chat->draft[--chat->length] = 0;
+	if (chat->cursor > chat->length)
+		chat->cursor = chat->length;
+	if (chat->anchor > chat->length)
+		chat->anchor = chat->length;
+	chat->full = 0;
+}
+
+/* A line break at the caret, within the draft's 4 KiB cap. */
+static void composer_newline(struct composer *chat)
+{
+	int overflow = 0;
+
+	if (aik_input_insert(chat->draft, sizeof(chat->draft), &chat->length, &chat->cursor,
+			     &chat->anchor, "\n", 1, 0, &overflow)) {
+		chat->notice[0] = 0;
+		chat->full = 0;
+	} else if (overflow) {
+		chat->full = 1;
 	}
 }
 
-static void composer(struct workspace *w, struct surface *s)
+/* True when the terminal hands Enter over as a newline byte (ICRNL), which
+ * also folds Ctrl+Enter into it. LF is then Enter itself; where CR and LF stay
+ * apart, LF is the send chord. */
+static int enter_translated(void)
+{
+	struct termios input;
+
+	return !isatty(STDIN_FILENO) || tcgetattr(STDIN_FILENO, &input) || (input.c_iflag & ICRNL) != 0;
+}
+
+/* Enter and Ctrl+Enter are one key on a terminal that folds CR into NL
+ * (ICRNL, a terminal's default): the Enter key sends CR, Ctrl+Enter sends LF.
+ * While Ctrl+Enter is the send key, the fold is turned off, as occ's own
+ * console turns it off, so the two keys stay apart; while Enter is the send
+ * key, or there is no composer, the terminal is left as it was found. Every
+ * other control of the desktop takes CR and LF alike. */
+static void composer_terminal(struct workspace *w)
+{
+	static int settled = -1, folded;
+	struct termios input;
+	int want = w->send_on_enter || !w->chat.enabled;
+
+	if (settled == want)
+		return;
+	if (!tcgetattr(STDIN_FILENO, &input)) {
+		if (settled < 0)
+			folded = (input.c_iflag & ICRNL) != 0;
+		if (((input.c_iflag & ICRNL) != 0) != (want ? folded : 0)) {
+			if (want)
+				input.c_iflag |= ICRNL;
+			else
+				input.c_iflag &= ~ICRNL;
+			(void)tcsetattr(STDIN_FILENO, TCSANOW, &input);
+		}
+	}
+	settled = want;
+}
+
+/* Enter in the composer. `chord` is the send chord: Ctrl+Enter, or the LF a
+ * terminal that keeps CR and LF apart delivers for it. While an IME has
+ * candidates up, Enter belongs to the IME whichever chord it is: it commits
+ * the highlighted candidate instead of breaking the line or sending. */
+static enum dsk_control composer_enter(struct workspace *w, int chord)
 {
 	struct composer *chat = &w->chat;
-	int enabled = workspace_can_compose(w), width = FRAME_WIDTH - 2 * (LEFT + INSET);
-	enum aik_input_state state = composer_input_state(w);
-	const char *placeholder = chat->sending ? "本轮输入已提交" :
-		chat->composition.composing ? "选字后，按 Enter 发送" :
-		enabled ? (chat->canvas_design ? "描述你想要的画布，Enter 发送" : "输入消息，Enter 发送") :
-		state == AIK_INPUT_READONLY ? "当前会话为只读观察模式" : "等待同一会话库的连接";
-	const char *notice = chat->notice;
 
-	aik_input_clamp(chat->draft, sizeof(chat->draft), &chat->length, &chat->cursor, &chat->anchor);
-	if (chat->sending) {
-		paint_box(s, 50, 477, width, 192, 8, FOCUS);
-		paint_label(s, 65, 488, 790, 19, 1, TEAL, "你  ·  本轮输入");
-		paint_label(s, 65, 516, width - 41, 17, 1, INK, chat->draft);
-		paint_label(s, 65, 546, 790, 19, 1, TEAL, "AI  ·  正在回复");
-		paint_label(s, 65, 577, width - 41, 19, 3, INK, chat->live[0] ? chat->live : "等待回复…");
-	} else if (chat->full) {
-		notice = "草稿已达 4 KiB，请删减后发送。";
-	} else if (chat->editing && !notice[0]) {
-		notice = chat->ime == IME_READY ?
-			"Enter 发送 · Ctrl+空格切中英 · Shift+方向键/Ctrl+A 选区 · Ctrl+U 清空" :
-			"Enter 发送 · Esc 结束编辑 · Shift+方向键/Ctrl+A 选区 · Ctrl+U 清空";
+	chat->pending = 0;
+	if (chat->composition.composing) {
+		if (chat->pinyin && chat->ime == IME_READY)
+			chat->ime_pick = '\r'; /* the shell hands this key to the IME */
+		return DSK_CONTROL_NONE;
 	}
-	if (enabled && chat->editing && ime_reply_is_composing(&chat->composition))
-		candidates(w, s);
-	else
-		paint_label(s, 51, 675, 860, 16, 1, MUTED, notice);
+	if (chord || w->send_on_enter)
+		return apply(w, WORK_SEND, 0);
+	composer_newline(chat);
+	return DSK_CONTROL_NONE;
+}
 
+/* 18420 → "18,420" */
+static void tokens_count(long long value, char *out, size_t cap)
+{
+	char digits[24];
+	int length = snprintf(digits, sizeof(digits), "%lld", value > 0 ? value : 0);
+	size_t used = 0;
+
+	if (!cap)
+		return;
+	for (int i = 0; i < length; ++i) {
+		if (i && (length - i) % 3 == 0 && used + 1 < cap)
+			out[used++] = ',';
+		if (used + 1 >= cap)
+			break;
+		out[used++] = digits[i];
+	}
+	out[used] = 0;
+}
+
+/* The short form occ prints a watermark in: 18000 → "18k", 18420 → "18.4k". */
+static void tokens_short(long long value, char *out, size_t cap)
+{
+	if (value >= 1000000)
+		snprintf(out, cap, "%.1fM", (double)value / 1000000.0);
+	else if (value >= 1000 && value % 1000)
+		snprintf(out, cap, "%.1fk", (double)value / 1000.0);
+	else if (value >= 1000)
+		snprintf(out, cap, "%lldk", value / 1000);
+	else
+		snprintf(out, cap, "%lld", value > 0 ? value : 0);
+}
+
+/* Share of the window in percent, rounded the way occ rounds it (halfway
+ * cases go up); -1 without a known window. */
+static int usage_percent(long long used, long long limit)
+{
+	if (limit <= 0 || used <= 0)
+		return used > 0 ? -1 : 0;
+	return (int)((used * 100 + limit / 2) / limit);
+}
+
+/* The headline of the context card, in the three forms the ring tells apart:
+ *   "18,420 / 64,000 · 29%"  values the backend measured,
+ *   "约 18k / 64k · 28%"     values the backend marks as estimated,
+ *   "18,420 / 上限未知"      a model whose window is not on record. */
+static void context_headline(const struct chat_context *usage, char *out, size_t cap)
+{
+	char used[24], limit[24];
+	int exact = usage->quality == CHAT_CONTEXT_EXACT;
+
+	if (exact) {
+		tokens_count(usage->used, used, sizeof(used));
+		tokens_count(usage->limit, limit, sizeof(limit));
+	} else {
+		tokens_short(usage->used, used, sizeof(used));
+		tokens_short(usage->limit, limit, sizeof(limit));
+	}
+	if (usage->quality == CHAT_CONTEXT_NONE)
+		snprintf(out, cap, "%s", usage->limit > 0 ? "暂无后端计量" : "暂无后端计量 · 上限未知");
+	else if (usage->limit <= 0)
+		snprintf(out, cap, "%s%s / 上限未知", exact ? "" : "约 ", used);
+	else
+		snprintf(out, cap, "%s%s / %s · %d%%", exact ? "" : "约 ", used, limit,
+			 usage_percent(usage->used, usage->limit));
+}
+
+/* Where the model's window comes from, or why there is none on record. The
+ * reason leads, so that a long model name cut short never hides it. */
+static void context_source(const struct workspace *w, char *out, size_t cap)
+{
+	const char *model = w->model.current.model;
+
+	if (!model[0])
+		snprintf(out, cap, "%s", "上限未知：未获知当前模型");
+	else if (w->usage.limit > 0)
+		snprintf(out, cap, "上限取自 models.dev 目录 · %.40s", model);
+	else
+		snprintf(out, cap, "上限未知 · %.40s 未收录于 models.dev", model);
+}
+
+/* Ring colour of a watermark at occ's own steps: 70 % amber, 90 % red. */
+static uint32_t context_tone(const struct chat_context *usage)
+{
+	int percent = usage_percent(usage->used, usage->limit);
+
+	if (usage->quality == CHAT_CONTEXT_NONE || percent < 0)
+		return 0xb9c4c0;
+	if (percent >= 90)
+		return 0xb5432a;
+	if (percent >= 70)
+		return 0xc07a16;
+	return TEAL;
+}
+
+static uint32_t tone_mix(uint32_t from, uint32_t to, double share)
+{
+	uint32_t mixed = 0;
+
+	for (int shift = 16; shift >= 0; shift -= 8) {
+		int start = (int)((from >> shift) & 255), end = (int)((to >> shift) & 255);
+
+		mixed |= (uint32_t)(start + (end - start) * share + 0.5) << shift;
+	}
+	return mixed;
+}
+
+/* The context ring: the used share of the window as a clockwise arc from the
+ * top, coloured by the watermark, with the share written inside. Without a
+ * measured usage or a known window it is a plain neutral circle and says so.
+ * Clicking it folds the detail card out and in. */
+static void context_ring(struct workspace *w, struct surface *s, const struct composer_layout *l)
+{
+	static const double circle = 6.283185307179586;
+	const struct chat_context *usage = &w->usage;
+	int known = usage->quality != CHAT_CONTEXT_NONE && usage->limit > 0;
+	int percent = usage_percent(usage->used, usage->limit);
+	int top = (COMPOSER_BAR_Y + 1) * s->height / FRAME_HEIGHT;
+	int bottom = (COMPOSER_BAR_Y + 1 + CONTEXT_RING) * s->height / FRAME_HEIGHT;
+	int left = l->ring_x * s->width / FRAME_WIDTH;
+	int right = (l->ring_x + CONTEXT_RING) * s->width / FRAME_WIDTH;
+	double center_x = (left + right) / 2.0, center_y = (top + bottom) / 2.0;
+	double stroke = 4.0 * s->width / FRAME_WIDTH, progress = known ? (double)usage->used / (double)usage->limit : 1.0;
+	double radius = (right - left) / 2.0 - stroke / 2.0;
+	uint32_t tone = context_tone(usage), track = known ? 0xdbe3e0 : tone;
+	char text[16];
+	int size, width;
+
+	if (left < 0)
+		left = 0;
+	if (right > s->width)
+		right = s->width;
+	if (top < 0)
+		top = 0;
+	if (bottom > s->height)
+		bottom = s->height;
+	if (stroke < 1.5)
+		stroke = 1.5;
+	for (int py = top; py < bottom; ++py)
+		for (int px = left; px < right; ++px) {
+			double dx = px + 0.5 - center_x, dy = py + 0.5 - center_y;
+			double distance = sqrt(dx * dx + dy * dy);
+			double cover = stroke / 2.0 + 0.5 - fabs(distance - radius), share = 0;
+			unsigned char *out = s->rgb + 3 * ((size_t)py * s->width + px);
+			uint32_t rgb = track;
+
+			if (cover <= 0)
+				continue;
+			if (known) {
+				double angle = atan2(dx, -dy);
+
+				if (angle < 0)
+					angle += circle;
+				/* The end of the arc fades over one pixel of travel. */
+				share = (progress - angle / circle) * circle * radius + 0.5;
+				rgb = tone_mix(track, tone, share < 0 ? 0 : share > 1 ? 1 : share);
+			}
+			if (cover > 1)
+				cover = 1;
+			for (int channel = 0; channel < 3; ++channel)
+				out[channel] = (unsigned char)((((rgb >> (16 - 8 * channel)) & 255) * cover +
+								out[channel] * (1 - cover)) + 0.5);
+		}
+	if (known)
+		snprintf(text, sizeof(text), "%d%%", percent);
+	else
+		snprintf(text, sizeof(text), "%s", usage->limit > 0 ? "暂无" : "未知");
+	size = 12 * s->width / FRAME_WIDTH;
+	if (size < 7)
+		size = 7;
+	width = text_extent(s, 12, text);
+	label(s, (int)(center_x - width / 2.0), (int)(center_y - 0.58 * size), width + size + 2, size, 1,
+	      known ? INK : MUTED, text);
+	target(w, l->ring_x - 4, COMPOSER_BAR_Y, CONTEXT_RING + 8, COMPOSER_BAR_H, WORK_CONTEXT, 0);
+}
+
+/* The ring's detail card: what is used of what, and where each number comes
+ * from. A part the backend does not account on its own says so rather than
+ * show a made-up share. */
+static void context_card(struct workspace *w, struct surface *s, const struct composer_layout *l)
+{
+	static const char *const names[] = { "消息", "系统提示", "工具", "附件" };
+	const struct chat_context *usage = &w->usage;
+	int known = usage->quality != CHAT_CONTEXT_NONE, exact = usage->quality == CHAT_CONTEXT_EXACT;
+	const char *pill = !known ? "暂无数据" : usage->limit > 0 ? (exact ? "精确值" : "估算值") : "上限未知";
+	uint32_t pill_bg = known && usage->limit > 0 ? (exact ? FOCUS : 0xf6ead6) : INPUT_RO_TAG_BG;
+	uint32_t pill_ink = known && usage->limit > 0 ? (exact ? TEAL : AMBER) : INPUT_RO_TAG_INK;
+	char headline[112], value[48], short_form[24], line[160];
+	int x = l->right - CONTEXT_CARD_W, y = l->box_y - 8 - CONTEXT_CARD_H, pill_width;
+
+	if (x < l->left)
+		x = l->left;
+	w->context_rect[0] = x;
+	w->context_rect[1] = y;
+	w->context_rect[2] = CONTEXT_CARD_W;
+	w->context_rect[3] = CONTEXT_CARD_H;
+	paint_box(s, x + 3, y + 4, CONTEXT_CARD_W, CONTEXT_CARD_H, 15, 0xc9d3cf);
+	paint_box(s, x, y, CONTEXT_CARD_W, CONTEXT_CARD_H, 14, INPUT_BORDER);
+	paint_box(s, x + 1, y + 1, CONTEXT_CARD_W - 2, CONTEXT_CARD_H - 2, 13, PANEL);
+	paint_label(s, x + 16, y + 13, 240, 17, 1, INK, "上下文用量");
+	pill_width = text_extent(s, 14, pill) * FRAME_WIDTH / s->width + 20;
+	paint_box(s, x + CONTEXT_CARD_W - 16 - pill_width, y + 11, pill_width, 24, 6, pill_bg);
+	paint_label(s, x + CONTEXT_CARD_W - 6 - pill_width, y + 16, pill_width - 6, 14, 1, pill_ink, pill);
+	context_headline(usage, headline, sizeof(headline));
+	paint_label(s, x + 16, y + 42, CONTEXT_CARD_W - 32, 21, 1, INK, headline);
+	if (!known) {
+		snprintf(line, sizeof(line), "%s", "后端尚未记录带用量的回复");
+	} else if (usage->baseline) {
+		snprintf(line, sizeof(line), "%s", "上下文压缩后的估算基线（系统提示与摘要）");
+	} else {
+		char input[24], output[24], cache[24];
+
+		tokens_count(usage->input, input, sizeof(input));
+		tokens_count(usage->output, output, sizeof(output));
+		tokens_count(usage->cache, cache, sizeof(cache));
+		snprintf(line, sizeof(line), "输入 %s · 输出 %s · 缓存 %s", input, output, cache);
+	}
+	paint_label(s, x + 16, y + 74, CONTEXT_CARD_W - 32, 14, 1, MUTED, line);
+	paint_box(s, x + 16, y + 100, CONTEXT_CARD_W - 32, 1, 0, LINE);
+	for (size_t i = 0; i < 4; ++i) {
+		int row = y + 112 + (int)i * 26;
+		const char *note = i == 1 || i == 2 ? "后端未单列，已计入消息" : i == 3 ? "桌面入口只发送文字" :
+			!known ? "后端尚未记录用量" : usage->baseline ? "后端账本 · 压缩后的基线" :
+			exact ? "后端账本 · 最近一条回复" : "后端账本 · 含估算成分";
+
+		if (!i && known && exact) {
+			tokens_count(usage->used, value, sizeof(value));
+		} else if (!i && known) {
+			tokens_short(usage->used, short_form, sizeof(short_form));
+			snprintf(value, sizeof(value), "约 %s", short_form);
+		} else {
+			snprintf(value, sizeof(value), "%s", i == 3 ? "0" : "—");
+		}
+		paint_label(s, x + 16, row, 76, 15, 1, MUTED, names[i]);
+		paint_label(s, x + 96, row - 1, 96, 16, 1, INK, value);
+		paint_label(s, x + 200, row + 1, CONTEXT_CARD_W - 216, 13, 1, MUTED, note);
+	}
+	paint_box(s, x + 16, y + 218, CONTEXT_CARD_W - 32, 1, 0, LINE);
+	context_source(w, line, sizeof(line));
+	paint_label(s, x + 16, y + 226, CONTEXT_CARD_W - 32, 13, 1, MUTED, line);
+	paint_label(s, x + 16, y + 244, CONTEXT_CARD_W - 32, 13, 1, MUTED, "点击圆环或卡片收起");
+}
+
+/* IME candidates, in a strip of the composer's width right above the text box. */
+static void candidates(struct workspace *w, struct surface *s, int x, int y, int width)
+{
+	const struct aik_ime_reply *ime = &w->chat.composition;
+	char text[180];
+	int pitch = (width - 23) / AIK_IME_CANDIDATES;
+
+	paint_box(s, x, y, width, COMPOSER_STRIP_H, 7, HEADER);
+	paint_label(s, x + 13, y + 5, width - 372, 17, 1, LIGHT, ime->preedit);
+	snprintf(text, sizeof(text), "第 %u 页  ·  - / = 翻页  ·  空格或数字选字", ime->page + 1);
+	paint_label(s, x + width - 355, y + 6, 340, 15, 1, LIGHT, text);
+	for (size_t i = 0; i < ime->count; ++i) {
+		int cx = x + 12 + (int)i * pitch, cell = pitch - 9;
+
+		snprintf(text, sizeof(text), "%zu  %s", i + 1, ime->candidate[i]);
+		if (i == ime->selected)
+			paint_box(s, cx, y + 29, cell, 28, 5, FOCUS);
+		paint_label(s, cx + 8, y + 33, cell - 16, 17, 1, i == ime->selected ? TEAL : LIGHT, text);
+		target(w, cx, y + 29, cell, 28, WORK_CANDIDATE, i);
+	}
+}
+
+/* The chat composer: a text box across the conversation column that grows
+ * with its content, the strip for the notice or the IME candidates above it,
+ * and the action bar underneath with the send/stop button at the right end. */
+static void composer(struct workspace *w, struct surface *s, const struct composer_layout *l)
+{
+	struct composer *chat = &w->chat;
+	int enabled = workspace_can_compose(w), width = l->right - l->left, x = l->left, room, composing;
+	enum aik_input_state state = composer_input_state(w);
+	const char *placeholder = chat->sending ? "本轮已发送" :
+		enabled ? (chat->canvas_design ? "描述你想要的画布" :
+			   w->send_on_enter ? "输入消息，Enter 发送" : "输入消息，Enter 换行，Ctrl+Enter 发送") :
+		state == AIK_INPUT_READONLY ? "当前会话为只读观察模式" : "等待会话接入";
+	const char *notice = chat->full ? "草稿已达 4 KiB，请删减后发送。" : chat->notice[0] ? chat->notice : NULL;
+	const char *keys = w->send_on_enter ? "Enter 发送" : "Enter 换行 · Ctrl+Enter 发送";
 	struct aik_input_view view = {
-		.x = 50, .y = 707, .width = width - 164, .height = 66,
-		.font_size = 19, .lines = 2, .radius = 8,
+		.x = l->left, .y = l->box_y, .width = width, .height = l->box_h,
+		.font_size = COMPOSER_FONT, .lines = l->rows, .radius = 10,
 		.state = state, .flags = AIK_INPUT_FLAG_MULTILINE,
 		.text = chat->sending ? "" : chat->draft,
 		.length = chat->sending ? 0 : chat->length,
@@ -1530,36 +2030,89 @@ static void composer(struct workspace *w, struct surface *s)
 		.preedit = (enabled && chat->editing) ? ime_reply_preedit(&chat->composition) : NULL,
 	};
 
+	if (!chat->enabled)
+		return;
+	context_sync(w);
 	aik_input_draw(s, &view, &w->chat_layout);
 	if (enabled)
-		text_target(w, 50, 707, width - 164, 66, WORK_EDIT, 0);
-	button(w, s, 50 + width - 144, 715, 141, chat->sending ? "停止 X" : "发送",
-	       chat->sending ? WORK_STOP : WORK_SEND,
-	       chat->sending || (enabled && chat->length && !chat->full &&
-				 !chat->composition.composing &&
-				 strspn(chat->draft, " ") != chat->length) ? 1 : -1);
-	if (w->canvases)
-		button(w, s, 50 + width - 220, 790, 216, chat->canvas_design ? "设计画布 · 已启用" : "设计画布  B",
+		text_target(w, l->left, l->box_y, width, l->box_h, WORK_EDIT, 0);
+	composing = enabled && chat->editing && ime_reply_is_composing(&chat->composition);
+	if (composing) {
+		candidates(w, s, l->left, l->box_y - COMPOSER_STRIP,
+			   width > COMPOSER_CANDIDATES_W ? COMPOSER_CANDIDATES_W : width);
+	} else if (notice) {
+		paint_box(s, l->left + 12, l->box_y - COMPOSER_NOTICE_Y, width - 24, 22, 6, SOFT);
+		paint_label(s, l->left + 16, l->box_y - (COMPOSER_NOTICE_Y - 2), width - 32, 16, 1, MUTED, notice);
+	} else if (enabled && chat->editing && !w->context_open) {
+		/* The keys of the field, the way the single-line composer listed them. */
+		char hint[160];
+
+		if (chat->ime == IME_READY)
+			snprintf(hint, sizeof(hint), "%s · Ctrl+空格切中英 · Shift+方向键/Ctrl+A 选区 · Ctrl+U 清空", keys);
+		else
+			snprintf(hint, sizeof(hint), "%s · Esc 结束编辑 · Shift+方向键/Ctrl+A 选区 · Ctrl+U 清空", keys);
+		paint_label(s, l->left + 1, l->box_y - (COMPOSER_NOTICE_Y - 2) - 1, width - 2, 16, 1, MUTED, hint);
+	}
+	/* Over the strip line, inside the panel's bottom edge; the candidates
+	 * cover it while they are up and a running turn needs the room. */
+	if (w->excerpt && !chat->sending)
+		paint_label(s, l->left + 1, l->box_y - 54, 265, 15, 1, MUTED, "较长消息显示摘要");
+
+	if (w->canvases) {
+		button(w, s, x, COMPOSER_BAR_Y, 180, chat->canvas_design ? "设计画布 · 已开启" : "设计画布",
 		       WORK_CANVAS_DESIGN, enabled ? chat->canvas_design : -1);
+		x += 192;
+	} else {
+		button(w, s, x, COMPOSER_BAR_Y, 140, "回到任务 C", WORK_HISTORY, 0);
+		button(w, s, x + 154, COMPOSER_BAR_Y, 142, "更早记录 P", WORK_OLDER,
+		       w->more && w->connected && !chat->sending ? 0 : -1);
+		button(w, s, x + 308, COMPOSER_BAR_Y, 110, "刷新 R", WORK_REFRESH,
+		       w->connected && !w->history_unavailable && !chat->sending ? 0 : -1);
+		x += 430;
+	}
 	if (chat->ime != IME_ABSENT) {
 		const char *name = chat->ime == IME_STARTING ? "输入法加载中" :
-			chat->ime == IME_UNAVAILABLE ? "拼音不可用" :
-			chat->pinyin ? "中 · 拼音" : "英 · 切换拼音";
+			chat->ime == IME_UNAVAILABLE ? "拼音不可用" : chat->pinyin ? "中 · 拼音" : "英 · 切换拼音";
 
-		button(w, s, 50 + width - 408, 790, 176, name, WORK_IME,
-		       chat->ime == IME_READY && enabled ? chat->pinyin : -1);
+		button(w, s, x, COMPOSER_BAR_Y, 147, name, WORK_IME, chat->ime == IME_READY && enabled ? chat->pinyin : -1);
+		x += 159;
 	}
+	if (w->voice_present) {
+		voice_rect = (struct workspace_rect){ l->voice_x, COMPOSER_BAR_Y, COMPOSER_VOICE_W, COMPOSER_BAR_H };
+		paint_box(s, l->voice_x, COMPOSER_BAR_Y, COMPOSER_VOICE_W, COMPOSER_BAR_H, 10, 0xdce8ed);
+		paint_label(s, l->voice_x + 11, COMPOSER_BAR_Y + 13, COMPOSER_VOICE_W - 18, 17, 1, 0x243942,
+			    w->voice_status ? w->voice_status : "按住听写");
+	}
+	context_ring(w, s, l);
+	room = (w->voice_present ? l->voice_x : l->ring_x) - 32 - x;
+	if (enabled && room >= 250)
+		paint_label(s, x + 16, COMPOSER_BAR_Y + 14, room, 15, 1, INPUT_PLACEHOLDER, keys);
+	button(w, s, l->send_x, COMPOSER_BAR_Y, COMPOSER_SEND_W, chat->sending ? "停止" : "发送",
+	       chat->sending ? WORK_STOP : WORK_SEND, chat->sending || composer_can_send(w) ? 1 : -1);
+	if (w->context_open)
+		context_card(w, s, l);
 }
 
 static void history(struct workspace *w, struct surface *s)
 {
 	char count[72];
-	int width = FRAME_WIDTH - 2 * LEFT;
+	struct composer_layout layout;
+	int width = FRAME_WIDTH - 2 * LEFT, right = LEFT + width - INSET, bottom, fit;
 	const char *draft = workspace_canvas_reply(w);
 	size_t begin = w->chat.sending && w->message_count > 2 ? w->message_count - 2 : 0;
 	int stride = w->chat.enabled ? 96 : 122;
 
-	paint_box(s, LEFT, TOP, width, CONTENT_H, 12, PANEL);
+	/* The composer's box grows upwards and keeps the strip for the notice and
+	 * the IME candidates above it; the list keeps the newest rows that stay
+	 * above that, or above the block a running turn is streamed in. */
+	composer_measure(w, s, LEFT + INSET, right, &layout);
+	bottom = w->chat.enabled ? layout.box_y - (w->chat.sending ? 238 : COMPOSER_STRIP) : TOP + CONTENT_H;
+	fit = (bottom - 223) / stride;
+	if (fit < 1)
+		fit = 1;
+	if (w->message_count - begin > (size_t)fit)
+		begin = w->message_count - (size_t)fit;
+	paint_box(s, LEFT, TOP, width, bottom - TOP, 12, PANEL);
 	paint_label(s, LEFT + INSET, 169, 249, 23, 1, INK, "会话记录");
 	if (draft)
 		button(w, s, 427, 159, 232, "预览最新草稿  G", WORK_CANVAS_REVIEW, 1);
@@ -1573,7 +2126,7 @@ static void history(struct workspace *w, struct surface *s)
 		paint_label(s, LEFT + INSET, 238, 777, 18, 1, MUTED, "历史已经变化，按 R 刷新。");
 	else if (!w->history_ready || !w->message_count)
 		paint_label(s, LEFT + INSET, 238, 777, 18, 1, MUTED,
-		      w->history_ready ? "此会话暂无可见消息。" : "正在读取会话历史。");
+			      w->history_ready ? "此会话暂无可见消息。" : "正在读取会话历史。");
 
 	for (size_t i = begin; i < w->message_count; ++i) {
 		const struct message_row *row = &w->messages[i];
@@ -1584,14 +2137,26 @@ static void history(struct workspace *w, struct surface *s)
 		paint_label(s, LEFT + INSET + 62, y + 13, width - 125, 21, w->chat.enabled ? 2 : 3, INK,
 			    row->body == draft ? "AI 生成了画布布局草稿" : row->body[0] ? row->body : "无正文");
 	}
-	if (w->chat.enabled)
-		composer(w, s);
-	button(w, s, LEFT + INSET, 790, 140, "回到任务 C", WORK_HISTORY, 0);
-	button(w, s, 204, 790, 142, "更早记录 P", WORK_OLDER, w->more && w->connected && !w->chat.sending ? 0 : -1);
-	button(w, s, 358, 790, 110, "刷新 R", WORK_REFRESH,
-	       w->connected && !w->history_unavailable && !w->chat.sending ? 0 : -1);
+	if (w->chat.enabled) {
+		/* A running turn shows the text that was sent and the reply so far. */
+		if (w->chat.sending) {
+			int top = layout.box_y - 230, inset = LEFT + INSET;
+
+			paint_box(s, inset, top, width - 2 * INSET, 192, 8, FOCUS);
+			paint_label(s, inset + 15, top + 11, 790, 19, 1, TEAL, "你  ·  本轮输入");
+			paint_label(s, inset + 15, top + 39, width - 2 * INSET - 30, 17, 1, INK, w->chat.draft);
+			paint_label(s, inset + 15, top + 69, 790, 19, 1, TEAL, "AI  ·  正在回复");
+			paint_label(s, inset + 15, top + 100, width - 2 * INSET - 30, 19, 3, INK,
+				    w->chat.live[0] ? w->chat.live : "等待回复…");
+		}
+		composer(w, s, &layout);
+		return;
+	}
+	button(w, s, LEFT + INSET, COMPOSER_BAR_Y, 140, "回到任务 C", WORK_HISTORY, 0);
+	button(w, s, 204, COMPOSER_BAR_Y, 142, "更早记录 P", WORK_OLDER, w->more && w->connected ? 0 : -1);
+	button(w, s, 358, COMPOSER_BAR_Y, 110, "刷新 R", WORK_REFRESH, w->connected && !w->history_unavailable ? 0 : -1);
 	if (w->excerpt)
-		paint_label(s, 701, w->chat.enabled && w->canvases ? 870 : 800, 175, 16, 1, MUTED, "长消息显示预览");
+		paint_label(s, 701, 800, 175, 16, 1, MUTED, "长消息显示预览");
 }
 
 static void sessions(struct workspace *w, struct surface *s)
@@ -1716,6 +2281,8 @@ static const struct settings_category SETTINGS_CATEGORIES[] = {
 	  "ai 侧边助手 悬浮 固定 静默 快捷键 edge assistant" },
 	{ SETTINGS_MEMORY, 1, "AI 记忆", "席位长期记忆授权状态与隐私隔离边界",
 	  "ai 记忆 长期记忆 隐私 授权 memory" },
+	{ SETTINGS_CHAT, 1, "对话输入", "发送按键（Enter / Ctrl+Enter）与上下文用量圆环",
+	  "ai 对话 输入 发送 按键 回车 enter 换行 多行 上下文 用量 圆环 send chat composer context" },
 };
 
 static int contains_icase(const char *haystack, const char *needle)
@@ -2376,6 +2943,35 @@ static void settings_memory(struct workspace *w, struct surface *s)
 		    "待本席位长期记忆授权通道就绪后，可在此统一管理记忆检索、清理与权限策略。");
 }
 
+/* AI · 对话输入: which key sends, and what the context ring is showing. */
+static void settings_chat(struct workspace *w, struct surface *s)
+{
+	const int x = SETTINGS_CONTENT_X, width = SETTINGS_CONTENT_W;
+	char headline[112], source[160];
+
+	context_sync(w);
+	paint_box(s, x, 212, width, 150, 10, SOFT);
+	paint_label(s, x + 18, 226, 300, 18, 1, INK, "发送按键  F");
+	paint_label(s, x + 18, 254, width - 36, 15, 2, MUTED,
+		    "输入框支持多行。中文输入法选字时，Enter 先把候选词上屏，两个选项都保留这一规则。"
+		    "Ctrl+Enter 在终端里与 Ctrl+J 是同一个键；其余界面里 Enter 与 Ctrl+Enter 仍然等效。");
+	button_sized(w, s, x + 18, 298, 330, 44, 16, "Ctrl+Enter 发送 · Enter 换行", WORK_SETTINGS_SEND_KEY, 0,
+		     w->send_on_enter ? 0 : 1);
+	button_sized(w, s, x + 362, 298, 180, 44, 16, "Enter 发送", WORK_SETTINGS_SEND_KEY, 1, w->send_on_enter);
+
+	paint_box(s, x, 382, width, 230, 10, SOFT);
+	paint_label(s, x + 18, 396, 300, 18, 1, INK, "上下文用量圆环");
+	paint_label(s, x + 18, 424, width - 36, 15, 2, MUTED,
+		    "输入框右侧的圆环显示当前会话占模型上下文窗口的比例：低于 70% 为青色，70% 起为琥珀色，90% 起为红色。"
+		    "用量取自后端会话账本：估算值标「约」，模型上限没有记录时显示「上限未知」。");
+	context_headline(&w->usage, headline, sizeof(headline));
+	paint_label(s, x + 18, 472, 160, 15, 1, MUTED, "当前会话");
+	paint_label(s, x + 184, 470, width - 202, 17, 1, INK, headline);
+	context_source(w, source, sizeof(source));
+	paint_label(s, x + 18, 500, width - 36, 14, 1, MUTED, source);
+	paint_label(s, x + 18, 530, width - 36, 14, 1, MUTED, "点击圆环展开分项：消息、系统提示、工具与附件。");
+}
+
 static void settings_sidebar(struct workspace *w, struct surface *s, int editing)
 {
 	const int sx = SETTINGS_X + 16, sw = SETTINGS_SIDEBAR_W - 32;
@@ -2502,6 +3098,7 @@ void workspace_settings_draw(struct workspace *w, struct surface *s)
 	case SETTINGS_DEFAULT_MODEL: settings_default_model(w, s); break;
 	case SETTINGS_EDGE: settings_edge(w, s); break;
 	case SETTINGS_MEMORY: settings_memory(w, s); break;
+	case SETTINGS_CHAT: settings_chat(w, s); break;
 	case SETTINGS_CLOSED:
 	default: break;
 	}
@@ -2557,15 +3154,22 @@ static void professional_navigation(struct workspace *w, struct surface *s)
 	}
 }
 
-static void professional_history(struct workspace *w, struct surface *s, int left, int right)
+static void professional_history(struct workspace *w, struct surface *s, int left, int right, int bottom)
 {
 	const struct composer *chat = &w->chat;
 	const char *draft = workspace_canvas_reply(w);
-	int width = right - left;
+	int width = right - left, room;
 	size_t count = w->message_count;
 	size_t first = chat->sending && count > 2 ? count - 2 : 0;
 
-	paint_box(s, left, 94, width, 602, 15, PANEL);
+	/* Message rows are 100 apart from y=179, and a running turn adds a block
+	 * underneath, with the tool note below that when there is room. The composer
+	 * grows with the draft, so drop the oldest rows that no longer fit above
+	 * it, clear of the strip over the text box. */
+	room = bottom - (chat->sending ? 0 : COMPOSER_STRIP + 8 - COMPOSER_PANEL_GAP) - 8 - 179;
+	while (count - first > 1 && room < (int)(count - first) * 100 + (chat->sending ? 180 : 0))
+		++first;
+	paint_box(s, left, 94, width, bottom - 94, 15, PANEL);
 	paint_label(s, left + 26, 116, width - 64, 18, 1, MUTED, w->earlier ? "更早的消息" : "会话");
 	button(w, s, right - 160, 104, 134, "更早消息", WORK_OLDER,
 	       w->connected && w->more && !chat->sending ? 0 : -1);
@@ -2594,61 +3198,10 @@ static void professional_history(struct workspace *w, struct surface *s, int lef
 		paint_label(s, left + 99, y + 67, width - 132, 21, 4, INK,
 			    chat->live[0] ? chat->live : "正在回复…");
 	}
-	if (chat->sending && w->tool && w->tool->id) {
+	if (chat->sending && w->tool && w->tool->id && bottom >= 662) {
 		paint_label(s, left + 26, 596, width - 52, 18, 1, TEAL, w->tool->title);
 		paint_label(s, left + 26, 625, width - 52, 16, 2, MUTED, w->tool->note);
-	} else if (w->excerpt) {
-		paint_label(s, left + 26, 661, 265, 15, 1, MUTED, "较长消息显示摘要");
 	}
-}
-
-static void professional_composer(struct workspace *w, struct surface *s, int left)
-{
-	struct composer *chat = &w->chat;
-	int enabled = workspace_can_compose(w);
-	int right = w->voice_present ? WORK_VOICE_X - 12 : 1099;
-	enum aik_input_state state = composer_input_state(w);
-	const char *placeholder = chat->sending ? "本轮已发送" :
-		enabled ? (chat->canvas_design ? "描述你想要的画布" : "输入你的消息") :
-		state == AIK_INPUT_READONLY ? "当前会话为只读观察模式" : "等待会话接入";
-
-	if (!chat->enabled)
-		return;
-	aik_input_clamp(chat->draft, sizeof(chat->draft), &chat->length, &chat->cursor, &chat->anchor);
-	if (enabled && chat->editing && ime_reply_is_composing(&chat->composition))
-		candidates(w, s);
-	else if (chat->notice[0])
-		paint_label(s, left + 16, 677, right - left - 10, 16, 1, MUTED, chat->notice);
-
-	struct aik_input_view view = {
-		.x = left, .y = 706, .width = right - left, .height = 61,
-		.font_size = 20, .lines = 2, .radius = 10,
-		.state = state, .flags = AIK_INPUT_FLAG_MULTILINE,
-		.text = chat->sending ? "" : chat->draft,
-		.length = chat->sending ? 0 : chat->length,
-		.cursor = chat->cursor, .anchor = chat->anchor,
-		.placeholder = placeholder,
-		.preedit = (enabled && chat->editing) ? ime_reply_preedit(&chat->composition) : NULL,
-	};
-
-	aik_input_draw(s, &view, &w->chat_layout);
-	if (enabled)
-		text_target(w, left, 706, right - left, 61, WORK_EDIT, 0);
-	if (w->voice_present) {
-		paint_box(s, WORK_VOICE_X, WORK_VOICE_Y, WORK_VOICE_W, WORK_VOICE_H, 10, 0xdce8ed);
-		paint_label(s, WORK_VOICE_X + 11, WORK_VOICE_Y + 17, WORK_VOICE_W - 18, 17, 1, 0x243942,
-			    w->voice_status ? w->voice_status : "按住听写");
-	}
-	button(w, s, 1113, 710, 114, chat->sending ? "停止" : "发送",
-	       chat->sending ? WORK_STOP : WORK_SEND,
-	       chat->sending || (enabled && chat->length && !chat->composition.composing &&
-				 !chat->full && strspn(chat->draft, " ") != chat->length) ? 1 : -1);
-	if (w->canvases)
-		button(w, s, left, 773, 180, chat->canvas_design ? "设计画布 · 已开启" : "设计画布",
-		       WORK_CANVAS_DESIGN, enabled ? chat->canvas_design : -1);
-	if (chat->ime != IME_ABSENT)
-		button(w, s, left + 192, 773, 147, chat->pinyin ? "中 · 拼音" : "英 · 切换输入",
-		       WORK_IME, enabled && chat->ime == IME_READY ? chat->pinyin : -1);
 }
 
 static void draft_detail(struct workspace *w, struct surface *s)
@@ -2781,6 +3334,7 @@ static void professional(struct workspace *w, struct surface *s, int64_t count, 
 {
 	int left = w->navigation_hidden ? 46 : 303;
 	int right = w->detail_open ? 1077 : 1415;
+	struct composer_layout layout;
 
 	paint_box(s, 0, 0, FRAME_WIDTH, FRAME_HEIGHT, 0, 0xedf1f3);
 	button(w, s, 31, 19, 115, w->navigation_hidden ? "展开导航" : "收起导航", WORK_NAV_TOGGLE, 0);
@@ -2789,8 +3343,13 @@ static void professional(struct workspace *w, struct surface *s, int64_t count, 
 		paint_label(s, 171, 65, 712, 16, 1, WARN, w->wanted_sid[0] ? "正在切换会话" :
 			    w->connected ? "目标会话不可用，仍在原会话" : "观察连接暂不可用");
 	professional_navigation(w, s);
-	professional_history(w, s, left, right);
-	professional_composer(w, s, left);
+	/* The composer spans the conversation column and gives it its bottom edge:
+	 * both follow the navigation and the detail column. */
+	composer_measure(w, s, left, right, &layout);
+	/* The panel ends just above the composer's strip; what is listed inside it
+	 * stays clear of the strip, or of less while a turn runs (see there). */
+	professional_history(w, s, left, right, w->chat.enabled ? layout.box_y - COMPOSER_PANEL_GAP : 696);
+	composer(w, s, &layout);
 	if (w->detail_open)
 		professional_detail(w, s);
 	professional_footer(w, s, count, notices_open);
@@ -2806,7 +3365,9 @@ void workspace_draw(struct workspace *w, struct surface *s, int64_t notice_count
 	if (selected < w->task_count)
 		w->task_start = selected / TASK_PAGE * TASK_PAGE;
 	w->target_count = 0;
+	voice_rect = (struct workspace_rect){0};
 	clear_input_drawn(w);
+	composer_terminal(w);
 	if (w->canvases) {
 		professional(w, s, notice_count, notices_open);
 		return;
@@ -3043,10 +3604,15 @@ static enum dsk_control apply(struct workspace *w, enum workspace_action action,
 {
 	if (w->settings == SETTINGS_CLOSED && action != WORK_EDIT && action != WORK_SEND &&
 	    action != WORK_IME && action != WORK_CANDIDATE && action != WORK_NOTICES &&
-	    action != WORK_SETTINGS && action != WORK_STATUS &&
+	    action != WORK_SETTINGS && action != WORK_STATUS && action != WORK_CONTEXT &&
 	    (!w->canvases || (action != WORK_TASK && action != WORK_DETAIL_CLOSE &&
 			      action != WORK_NAV_TOGGLE && action != WORK_TASKS && action != WORK_DRAFT_DETAIL)))
 		w->chat.editing = 0;
+	/* The context card is transient: any other control folds it away. The
+	 * overlays that keep it do not redraw the workspace underneath them. */
+	if (w->context_open && action != WORK_CONTEXT && action != WORK_EDIT && action != WORK_SEND &&
+	    action != WORK_STOP && action != WORK_SETTINGS && action != WORK_STATUS && action != WORK_NOTICES)
+		w->context_open = 0;
 	if (w->settings != SETTINGS_CLOSED && action != WORK_SETTINGS_SEARCH)
 		w->settings_search_focused = 0;
 	if (w->settings != SETTINGS_CLOSED && action != WORK_SETTINGS_KB_TEST)
@@ -3090,10 +3656,18 @@ static enum dsk_control apply(struct workspace *w, enum workspace_action action,
 			return DSK_CONTROL_CANVAS_REVIEW;
 		break;
 	case WORK_SEND:
-		if (workspace_can_compose(w) && !w->chat.composition.composing &&
-		    !w->chat.full && w->chat.length &&
-		    strspn(w->chat.draft, " ") != w->chat.length)
-			return DSK_CONTROL_SEND;
+		if (composer_can_send(w)) {
+			composer_trim(&w->chat);
+			if (composer_filled(&w->chat))
+				return DSK_CONTROL_SEND;
+		}
+		break;
+	case WORK_CONTEXT:
+		w->context_open = !w->context_open;
+		break;
+	case WORK_SETTINGS_SEND_KEY:
+		w->send_on_enter = index == 2 ? !w->send_on_enter : index == 1;
+		composer_terminal(w);
 		break;
 	case WORK_STOP:
 		if (w->chat.sending)
@@ -3108,7 +3682,7 @@ static enum dsk_control apply(struct workspace *w, enum workspace_action action,
 	case WORK_SETTINGS_EDGE:
 		return select_settings(w, SETTINGS_EDGE);
 	case WORK_SETTINGS_PAGE:
-		if (index >= (size_t)SETTINGS_APPEARANCE && index <= (size_t)SETTINGS_MEMORY)
+		if (index >= (size_t)SETTINGS_APPEARANCE && index <= (size_t)SETTINGS_CHAT)
 			return select_settings(w, (enum settings_page)index);
 		break;
 	case WORK_SETTINGS_SEARCH:
@@ -3359,6 +3933,12 @@ int workspace_drag_select(struct workspace *w, int from_x, int from_y, int x, in
 
 enum dsk_control workspace_click(struct workspace *w, int x, int y)
 {
+	/* The context card lies over other controls; a click on it only folds it away. */
+	if (w->context_open && x >= w->context_rect[0] && x < w->context_rect[0] + w->context_rect[2] &&
+	    y >= w->context_rect[1] && y < w->context_rect[1] + w->context_rect[3]) {
+		w->context_open = 0;
+		return DSK_CONTROL_NONE;
+	}
 	for (size_t i = 0; i < w->target_count; ++i) {
 		const struct workspace_target *hit = &w->targets[i];
 
@@ -3784,7 +4364,18 @@ enum dsk_control workspace_edit_key(struct workspace *w, enum workspace_edit_key
 		}
 		return DSK_CONTROL_NONE;
 	}
-	if (w->chat.editing && workspace_can_compose(w) && !w->chat.composition.composing) {
+	int composing = w->chat.composition.composing;
+
+	if (w->chat.editing && workspace_can_compose(w) && !composing &&
+	    (key == WORK_KEY_CTRL_ENTER || (key == WORK_KEY_ENTER && w->send_on_enter)))
+		return apply(w, WORK_SEND, 0);
+	if (w->chat.editing && workspace_can_compose(w) && !composing &&
+	    (key == WORK_KEY_ENTER || key == WORK_KEY_SHIFT_ENTER)) {
+		w->chat.pending = 0;
+		composer_newline(&w->chat);
+		return DSK_CONTROL_NONE;
+	}
+	if (w->chat.editing && workspace_can_compose(w) && !composing) {
 		w->chat.pending = 0;
 		if (aik_input_edit_key(w->chat.draft, sizeof(w->chat.draft),
 				       &w->chat.length, &w->chat.cursor, &w->chat.anchor,
@@ -3848,6 +4439,10 @@ enum dsk_control workspace_settings_input(struct workspace *w, int key)
 	case 'v': return apply(w, WORK_VOICE_TURN, 0);
 	case 'y': return apply(w, WORK_VOICE_SPEAK, 0);
 	case 'k': return apply(w, WORK_EDGE_KEY, 0);
+	case 'f':
+		if (w->settings == SETTINGS_CHAT)
+			return apply(w, WORK_SETTINGS_SEND_KEY, 2);
+		return DSK_CONTROL_NONE;
 	case '\t': return cycle_settings_category(w, 1);
 	case 'e': return apply(w, WORK_MODEL_EDIT, 0);
 	default: return DSK_CONTROL_NONE;
@@ -3861,6 +4456,10 @@ enum dsk_control workspace_input(struct workspace *w, unsigned char value)
 	if (w->settings != SETTINGS_CLOSED)
 		return workspace_settings_input(w, value);
 	if (value == 27) {
+		if (w->context_open) {
+			w->context_open = 0;
+			return DSK_CONTROL_NONE;
+		}
 		chat->editing = 0;
 		chat->pending = 0;
 		aik_input_clamp(chat->draft, sizeof(chat->draft), &chat->length, &chat->cursor, &chat->anchor);
@@ -3878,8 +4477,10 @@ enum dsk_control workspace_input(struct workspace *w, unsigned char value)
 	switch (value) {
 	case '\r':
 	case '\n':
-		chat->pending = 0;
-		return apply(w, WORK_SEND, 0);
+		/* Enter reaches the composer as CR, or as LF where the terminal
+		 * folds CR into NL (ICRNL). An LF that is not that fold is the
+		 * send chord; see composer_enter(). */
+		return composer_enter(w, value == '\n' && !enter_translated());
 	case 1: /* Ctrl+A */
 		chat->pending = 0;
 		aik_input_edit_key(chat->draft, sizeof(chat->draft), &chat->length,

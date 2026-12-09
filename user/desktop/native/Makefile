@@ -142,6 +142,20 @@ $(FILE_BROWSER_TEST): ../../../tests/desktop/native/test_file_browser.c file_bro
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) ../../../tests/desktop/native/test_file_browser.c file_browser.c canvas_layout.c \
 		../../shared/storage/store_json.c $(LDLIBS) -lm -o "$@"
 
+FILE_OPS_TEST := $(BUILD_DIR)/test_file_ops
+
+$(FILE_OPS_TEST): ../../../tests/desktop/native/test_file_ops.c file_browser.c canvas_layout.c $(CANVAS_HEADERS) ../../shared/storage/store_json.c $(HEADERS)
+	mkdir -p "$(BUILD_DIR)"
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) ../../../tests/desktop/native/test_file_ops.c file_browser.c canvas_layout.c \
+		../../shared/storage/store_json.c $(LDLIBS) -lm -o "$@"
+
+# Real-filesystem exercise of the "Files" engine (places, navigation, search,
+# selection, copy/move, clipboard, trash) inside a disposable root.
+.PHONY: test-file-ops
+test-file-ops: $(FILE_OPS_TEST)
+	@set -eu; root=$$(mktemp -d); trap 'chmod -R u+rwX "$$root" 2>/dev/null || true; rm -rf "$$root"' EXIT; \
+		"$(FILE_OPS_TEST)" "$$root"
+
 $(CANVAS_TEST): ../../../tests/desktop/native/test_canvas_store.c canvas_layout.c canvas_store.c $(CANVAS_HEADERS) ../../../user/ai-runtime/occ/occ_tools/sha256.c ../../shared/storage/store_json.c $(HEADERS) $(SQLITE)
 	mkdir -p "$(BUILD_DIR)"
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) ../../../tests/desktop/native/test_canvas_store.c canvas_layout.c canvas_store.c \

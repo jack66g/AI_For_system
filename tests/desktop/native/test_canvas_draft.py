@@ -185,7 +185,7 @@ def run(root):
             key(b"a")
             key(b"b")
             key("试试其他组件".encode())
-            key(b"\r", "Chat turn saved.", "Recent messages (4)")
+            key(b"\n", "Chat turn saved.", "Recent messages (4)")
             key(b"g", "Canvas draft rejected.")
             assert heads() == [(1,), (4,)]
             key(b"b")
@@ -204,7 +204,7 @@ def run(root):
             key(b"a")
             key(b"b")
             key("移动文件图标，保留壁纸。".encode())
-            key(b"\r", "Chat turn saved.", "Recent messages (4)")
+            key(b"\n", "Chat turn saved.", "Recent messages (4)")
             reference = model.calls[3]["messages"][-1]["content"]
             assert '"wallpaper":"basalt"' in reference and "fjord, basalt or plain" in reference
             key(b"g", "Canvas draft target requested.")
@@ -214,7 +214,7 @@ def run(root):
             key(b"a")
             key(b"b")
             key("把这张画布换成素色壁纸。".encode())
-            key(b"\r", "Chat turn saved.", "Recent messages (4)")
+            key(b"\n", "Chat turn saved.", "Recent messages (4)")
             key(b"g", "Canvas draft target requested.")
             key(b"2", "Canvas draft review opened.")
             assert heads() == [(1,), (6,)]
@@ -251,7 +251,7 @@ def run(root):
             key(b"b")
             natural = "把这张换成赤岩壁纸，底栏放上面、通知移左，用浅色和琥珀指针，左放文件窗口，提醒换成时间。"
             key(natural.encode())
-            key(b"\r", "Chat turn saved.", "Recent messages (4)")
+            key(b"\n", "Chat turn saved.", "Recent messages (4)")
             request = model.calls[6]["messages"][-1]["content"]
             assert natural in request and "id=2, base revision=8" in request
             key(b"g", "Canvas draft target requested.", proof="10-bound-target")
@@ -278,7 +278,7 @@ def run(root):
             key(b"a")
             key(b"b")
             key("换成浅色和琥珀指针。".encode())
-            key(b"\r", "Chat turn saved.", "Recent messages (4)")
+            key(b"\n", "Chat turn saved.", "Recent messages (4)")
             key(b"g", "Canvas draft target requested.")
             key(b"2", "Canvas draft review opened.")
             with seat("update-wallpaper", 4) as other:
@@ -303,7 +303,7 @@ def run(root):
             key(b"a")
             key(b"b")
             key("按当前画布版本换成浅色和琥珀指针。".encode())
-            key(b"\r", "Chat turn saved.", "Recent messages (4)")
+            key(b"\n", "Chat turn saved.", "Recent messages (4)")
             assert "id=2, base revision=10" in model.calls[8]["messages"][-1]["content"]
             key(b"g", "Canvas draft target requested.")
             key(b"2", "Canvas draft review opened.")

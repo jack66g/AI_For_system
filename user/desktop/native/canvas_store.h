@@ -39,6 +39,20 @@ struct canvas_timer {
 	int64_t generation, deadline;
 };
 
+/* Personal component library (「我的组件」). A record keeps a stable ID and
+ * a version across canvases and restarts. The definition is a bounded
+ * declarative JSON object; the default size counts cells of the component
+ * grid. */
+enum { CANVAS_COMPONENT_BYTES = 4096 };
+
+struct canvas_component {
+	int64_t id, version;
+	int w_cells, h_cells;
+	int64_t created_ms, updated_ms;
+	char name[CANVAS_NAME];
+	char definition[CANVAS_COMPONENT_BYTES + 1];
+};
+
 enum canvas_result canvas_timer_get(struct canvas_store *, int64_t id, struct canvas_timer *);
 enum canvas_result canvas_timer_set(struct canvas_store *, int64_t id, int64_t revision,
 				   int64_t generation, int64_t deadline);
@@ -79,4 +93,17 @@ enum canvas_result canvas_history(struct canvas_store *, int64_t id, int64_t off
 enum canvas_result canvas_apply(struct canvas_store *, int64_t id, int64_t expected, const char *layout);
 enum canvas_result canvas_restore(struct canvas_store *, int64_t id, int64_t expected, int64_t revision);
 enum canvas_result canvas_reset(struct canvas_store *, int64_t id, int64_t expected);
+
+/* Personal component library. id 0 saves a new record as version 1. An
+ * existing id must carry the version that was read (CANVAS_STALE otherwise);
+ * a changed name, size or definition advances it. Identical content is
+ * CANVAS_UNCHANGED and leaves the record alone. *saved receives the stored
+ * record and may be NULL.
+ * The list fills rows in creation order and reports *count only on CANVAS_OK. */
+enum canvas_result canvas_store_save_component(struct canvas_store *, const struct canvas_component *,
+					       struct canvas_component *saved);
+enum canvas_result canvas_store_find_component(struct canvas_store *, int64_t id, struct canvas_component *);
+enum canvas_result canvas_store_list_components(struct canvas_store *, int64_t offset,
+						struct canvas_component *, size_t limit, size_t *count);
+enum canvas_result canvas_store_delete_component(struct canvas_store *, int64_t id);
 #endif

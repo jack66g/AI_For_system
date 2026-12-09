@@ -842,3 +842,137 @@ enum canvas_edit_result canvas_layout_edit_shortcut(const char *body, const char
 	aik_json_free(root);
 	return failed ? CANVAS_EDIT_BAD : CANVAS_EDIT_OK;
 }
+
+/* Component grid helpers. Cells are counted row-major from the top-left
+ * corner; a rectangle outside the grid occupies nothing. */
+
+static int span_valid(int start, int count, int limit)
+{
+	return start >= 0 && count >= 1 && count <= limit && start <= limit - count;
+}
+
+int canvas_grid_valid(const struct canvas_grid_rect *rect)
+{
+	return rect && span_valid(rect->col, rect->w_cells, CANVAS_GRID_COLS) &&
+	       span_valid(rect->row, rect->h_cells, CANVAS_GRID_ROWS);
+}
+
+/* Divides a pixel extent into cells, rounding to the nearest one and a half
+ * cell away from zero, as the shortcut drag does. */
+static int cells(int pixels)
+{
+	int64_t scaled = (int64_t)pixels + (pixels >= 0 ? CANVAS_GRID_CELL / 2 : -(CANVAS_GRID_CELL / 2));
+
+	return (int)(scaled / CANVAS_GRID_CELL);
+}
+
+struct canvas_grid_rect canvas_grid_snap(int x, int y, int width, int height)
+{
+	struct canvas_grid_rect rect = { cells(x), cells(y), cells(width), cells(height) };
+
+	if (rect.w_cells < 1)
+		rect.w_cells = 1;
+	if (rect.h_cells < 1)
+		rect.h_cells = 1;
+	return rect;
+}
+
+/* Narrows one axis to 0..limit. The ends are exact in 64 bits, so no
+ * coordinate can overflow into a different answer. */
+static int span_clip(int *start, int *count, int limit)
+{
+	int64_t first = *start, last = (int64_t)*start + *count;
+
+	if (last < 1 || first >= limit)
+		return 0;
+	if (first < 0)
+		first = 0;
+	if (last > limit)
+		last = limit;
+	if (first >= last)
+		return 0;
+	*start = (int)first;
+	*count = (int)(last - first);
+	return 1;
+}
+
+int canvas_grid_clip(struct canvas_grid_rect *rect)
+{
+	struct canvas_grid_rect clipped;
+
+	if (!rect)
+		return 0;
+	clipped = *rect;
+	if (!span_clip(&clipped.col, &clipped.w_cells, CANVAS_GRID_COLS) ||
+	    !span_clip(&clipped.row, &clipped.h_cells, CANVAS_GRID_ROWS)) {
+		*rect = (struct canvas_grid_rect){0};
+		return 0;
+	}
+	*rect = clipped;
+	return 1;
+}
+
+int canvas_grid_overlaps(const struct canvas_grid_rect *a, const struct canvas_grid_rect *b)
+{
+	return canvas_grid_valid(a) && canvas_grid_valid(b) &&
+	       a->col < b->col + b->w_cells && b->col < a->col + a->w_cells &&
+	       a->row < b->row + b->h_cells && b->row < a->row + a->h_cells;
+}
+
+static void occupy(unsigned char taken[CANVAS_GRID_SLOTS], const struct canvas_grid_rect *rect)
+{
+	for (int row = rect->row; row < rect->row + rect->h_cells; ++row)
+		for (int col = rect->col; col < rect->col + rect->w_cells; ++col)
+			taken[row * CANVAS_GRID_COLS + col] = 1;
+}
+
+static int unoccupied(const unsigned char taken[CANVAS_GRID_SLOTS], const struct canvas_grid_rect *rect)
+{
+	for (int row = rect->row; row < rect->row + rect->h_cells; ++row)
+		for (int col = rect->col; col < rect->col + rect->w_cells; ++col)
+			if (taken[row * CANVAS_GRID_COLS + col])
+				return 0;
+	return 1;
+}
+
+/* taken receives one flag per cell; placed rectangles occupy the part of
+ * them that lies inside the grid. */
+static void take_cells(unsigned char taken[CANVAS_GRID_SLOTS], const struct canvas_grid_rect *occupied, size_t count)
+{
+	memset(taken, 0, CANVAS_GRID_SLOTS);
+	for (size_t i = 0; i < count; ++i) {
+		struct canvas_grid_rect rect = occupied[i];
+
+		if (canvas_grid_clip(&rect))
+			occupy(taken, &rect);
+	}
+}
+
+int canvas_grid_collides(const struct canvas_grid_rect *occupied, size_t count, const struct canvas_grid_rect *rect)
+{
+	unsigned char taken[CANVAS_GRID_SLOTS];
+
+	if (!canvas_grid_valid(rect) || (count && !occupied))
+		return 0;
+	take_cells(taken, occupied, count);
+	return !unoccupied(taken, rect);
+}
+
+int canvas_grid_find_slot(const struct canvas_grid_rect *occupied, size_t count, int w_cells, int h_cells,
+			  struct canvas_grid_rect *out)
+{
+	unsigned char taken[CANVAS_GRID_SLOTS];
+	struct canvas_grid_rect slot = { .w_cells = w_cells, .h_cells = h_cells };
+
+	if (!out || !span_valid(0, w_cells, CANVAS_GRID_COLS) || !span_valid(0, h_cells, CANVAS_GRID_ROWS) ||
+	    (count && !occupied))
+		return 0;
+	take_cells(taken, occupied, count);
+	for (slot.row = 0; slot.row + h_cells <= CANVAS_GRID_ROWS; ++slot.row)
+		for (slot.col = 0; slot.col + w_cells <= CANVAS_GRID_COLS; ++slot.col)
+			if (unoccupied(taken, &slot)) {
+				*out = slot;
+				return 1;
+			}
+	return 0;
+}

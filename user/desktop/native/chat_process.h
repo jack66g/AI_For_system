@@ -36,6 +36,29 @@ struct chat_process {
 	char live[CHAT_LIVE_BYTES + 1];
 };
 
+/* ---- Context usage, as the backend accounts it ---- */
+enum chat_context_quality { CHAT_CONTEXT_NONE, CHAT_CONTEXT_ESTIMATE, CHAT_CONTEXT_EXACT };
+
+/* Token ledger of one session's conversation window and the context window of
+ * the model. Every number comes from the backend: `used` from the session
+ * database (the ledger `occ` reads for /status), `limit` from the models.dev
+ * snapshot `occ` resolves the model against. Nothing is guessed. A value the
+ * backend cannot account for is 0: `quality` CHAT_CONTEXT_NONE for the usage,
+ * `limit` 0 for an unknown window. */
+struct chat_context {
+	enum chat_context_quality quality; /* where `used` comes from */
+	int baseline;                      /* 1: a compaction left `used` as its estimated baseline */
+	long long used;                    /* tokens of the conversation window; 0 when unaccounted */
+	long long limit;                   /* context window of the model; 0 = unknown */
+	long long input, output, cache;    /* usage of the latest metered reply (cache = read + write) */
+};
+
+/* Usage of session `sid` when `model` ("" when it is not known here) answers.
+ * The ledger is read again when a turn has ended, when `sid` or `model`
+ * changed, or two seconds after the last read; otherwise the cached answer is
+ * returned. A read that fails keeps the previous answer for the same session. */
+void chat_process_context(struct chat_context *out, const char *sid, const char *model);
+
 int chat_process_start(struct chat_process *p, const char *occ, const char *db,
 		       const char *sid, const char *source, const char *prompt, int interactive);
 int chat_process_answer(struct chat_process *, unsigned id, int allow);

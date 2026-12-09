@@ -1061,6 +1061,32 @@ static void sync_selection_to_all(struct file_browser *b)
 	}
 }
 
+/* The anchor is an index into the sorted list. Before the list is rebuilt it
+ * is remembered by name, and looked up again afterwards, so that it stays on
+ * its entry when entries move or disappear. */
+static void remember_anchor(const struct file_browser *b, char name[NAME_MAX + 1], int *tracked)
+{
+	*tracked = 0;
+	if (b->has_anchor && b->select_anchor < b->total_count) {
+		copy_str(name, NAME_MAX + 1, b->entries[b->select_anchor].name);
+		*tracked = 1;
+	}
+}
+
+static void restore_anchor(struct file_browser *b, const char *name, int tracked)
+{
+	if (!tracked)
+		return;
+	for (size_t i = 0; i < b->total_count; ++i) {
+		if (!strcmp(b->entries[i].name, name)) {
+			b->select_anchor = i;
+			b->has_anchor = 1;
+			return;
+		}
+	}
+	b->has_anchor = 0;
+}
+
 static int reload_dir_ex(struct file_browser *b, const char *focus_name,
 			 size_t target_offset, int use_target_offset, int preserve_selection)
 {
@@ -1068,6 +1094,11 @@ static int reload_dir_ex(struct file_browser *b, const char *focus_name,
 	size_t fresh_count = 0, fresh_cap = 0;
 	char **saved_sel = NULL;
 	size_t saved_sel_count = 0;
+	char anchor_name[NAME_MAX + 1];
+	int tracked = 0;
+	int ret;
+
+	anchor_name[0] = '\0';
 
 	if (!b || !b->depth) {
 		errno = EINVAL;
@@ -1115,7 +1146,11 @@ static int reload_dir_ex(struct file_browser *b, const char *focus_name,
 	b->all_cap = fresh_cap;
 	if (!preserve_selection)
 		b->has_anchor = 0;
-	return rebuild_view(b, focus_name, target_offset, use_target_offset);
+	else
+		remember_anchor(b, anchor_name, &tracked);
+	ret = rebuild_view(b, focus_name, target_offset, use_target_offset);
+	restore_anchor(b, anchor_name, tracked);
+	return ret;
 }
 
 /* -------------------------------------------------------------------------
@@ -1811,6 +1846,9 @@ const char *file_browser_path(const struct file_browser *b)
 int file_browser_set_search(struct file_browser *b, const char *query)
 {
 	size_t len;
+	char anchor_name[NAME_MAX + 1];
+	int tracked = 0;
+	int ret;
 
 	if (!b)
 		return -1;
@@ -1823,7 +1861,10 @@ int file_browser_set_search(struct file_browser *b, const char *query)
 	}
 	memcpy(b->search, query, len + 1);
 	if (b->depth) {
-		if (rebuild_view(b, NULL, 0, 0) != 0) {
+		remember_anchor(b, anchor_name, &tracked);
+		ret = rebuild_view(b, NULL, 0, 0);
+		restore_anchor(b, anchor_name, tracked);
+		if (ret != 0) {
 			set_error(b, "应用搜索过滤失败", b->current_path, errno);
 			return -1;
 		}
@@ -1842,7 +1883,9 @@ void file_browser_set_sort(struct file_browser *b, enum file_sort_field field,
 			   int descending, int dirs_first)
 {
 	char focus[NAME_MAX + 1] = "";
+	char anchor_name[NAME_MAX + 1];
 	int f = (int)field;
+	int tracked = 0;
 
 	if (!b)
 		return;
@@ -1855,7 +1898,9 @@ void file_browser_set_sort(struct file_browser *b, enum file_sort_field field,
 	b->dirs_first = dirs_first ? 1 : 0;
 	if (b->depth) {
 		sync_selection_to_all(b);
+		remember_anchor(b, anchor_name, &tracked);
 		(void)rebuild_view(b, focus[0] ? focus : NULL, 0, 0);
+		restore_anchor(b, anchor_name, tracked);
 	}
 }
 
@@ -2307,6 +2352,155 @@ static int remove_tree_depth(const char *path, int depth,
 	return 0;
 }
 
+/* unlink(2) and rename(2) need write and search permission on the parent
+ * directory; inside a directory carrying the sticky bit the caller must also
+ * own the entry. Returns 0 when "path" can be removed from its parent,
+ * otherwise -1 with the errno the removal would fail with. */
+static int check_parent_allows_removal(const char *path, int *out_errno)
+{
+	char parent[PATH_MAX], base[NAME_MAX + 1];
+	struct stat parent_st, st;
+
+	if (split_parent_base(path, parent, base) != 0) {
+		*out_errno = EINVAL;
+		return -1;
+	}
+	if (lstat(path, &st) != 0 || lstat(parent, &parent_st) != 0) {
+		*out_errno = errno ? errno : EIO;
+		return -1;
+	}
+	if (!S_ISDIR(parent_st.st_mode)) {
+		*out_errno = ENOTDIR;
+		return -1;
+	}
+	if (access(parent, W_OK | X_OK) != 0) {
+		*out_errno = errno ? errno : EACCES;
+		return -1;
+	}
+	if ((parent_st.st_mode & S_ISVTX) && st.st_uid != geteuid()) {
+		*out_errno = EPERM;
+		return -1;
+	}
+	return 0;
+}
+
+static int source_can_be_renamed(const char *path, char fail_path[PATH_MAX], int *fail_errno)
+{
+	int err = 0;
+
+	if (check_parent_allows_removal(path, &err) == 0)
+		return 0;
+	if (fail_path)
+		copy_str(fail_path, PATH_MAX, path);
+	if (fail_errno)
+		*fail_errno = err;
+	return -1;
+}
+
+/* Verifies that a tree can be removed completely before destructive work
+ * begins (replacing an existing target directory, or copying a source tree
+ * for a cross-filesystem move that must end by removing the source). Every
+ * directory in the tree must be listable, and every non-empty directory must
+ * allow unlinking its entries. */
+static int check_tree_removable(const char *path, int depth,
+				char fail_path[PATH_MAX], int *fail_errno)
+{
+	struct stat st;
+	DIR *dir;
+	int rc = 0;
+	int checked_writable = 0;
+	char child[PATH_MAX];
+
+	if (depth > FILE_MAX_TREE_DEPTH) {
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, path);
+		if (fail_errno)
+			*fail_errno = ELOOP;
+		return -1;
+	}
+	if (source_can_be_renamed(path, fail_path, fail_errno) != 0)
+		return -1;
+	if (lstat(path, &st) != 0) {
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, path);
+		if (fail_errno)
+			*fail_errno = errno ? errno : EIO;
+		return -1;
+	}
+	if (!S_ISDIR(st.st_mode))
+		return 0;
+	if (access(path, R_OK | X_OK) != 0) {
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, path);
+		if (fail_errno)
+			*fail_errno = errno ? errno : EACCES;
+		return -1;
+	}
+	dir = opendir(path);
+	if (!dir) {
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, path);
+		if (fail_errno)
+			*fail_errno = errno ? errno : EACCES;
+		return -1;
+	}
+	for (;;) {
+		struct dirent *de;
+		struct stat child_st;
+
+		errno = 0;
+		de = readdir(dir);
+		if (!de) {
+			if (errno) {
+				if (fail_path)
+					copy_str(fail_path, PATH_MAX, path);
+				if (fail_errno)
+					*fail_errno = errno;
+				rc = -1;
+			}
+			break;
+		}
+		if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, ".."))
+			continue;
+		if (!checked_writable) {
+			if (access(path, W_OK | X_OK) != 0) {
+				if (fail_path)
+					copy_str(fail_path, PATH_MAX, path);
+				if (fail_errno)
+					*fail_errno = errno ? errno : EACCES;
+				rc = -1;
+				break;
+			}
+			checked_writable = 1;
+		}
+		child[0] = '\0';
+		if (join_path(child, sizeof(child), path, de->d_name) != 0 ||
+		    fstatat(dirfd(dir), de->d_name, &child_st, AT_SYMLINK_NOFOLLOW) != 0) {
+			if (fail_path)
+				copy_str(fail_path, PATH_MAX, child[0] ? child : path);
+			if (fail_errno)
+				*fail_errno = errno ? errno : EIO;
+			rc = -1;
+			break;
+		}
+		if (S_ISDIR(child_st.st_mode)) {
+			if (check_tree_removable(child, depth + 1, fail_path, fail_errno) != 0) {
+				rc = -1;
+				break;
+			}
+		} else if ((st.st_mode & S_ISVTX) && child_st.st_uid != geteuid()) {
+			if (fail_path)
+				copy_str(fail_path, PATH_MAX, child);
+			if (fail_errno)
+				*fail_errno = EPERM;
+			rc = -1;
+			break;
+		}
+	}
+	closedir(dir);
+	return rc;
+}
+
 static int make_temp_file(const char *dst_dir, char out_path[PATH_MAX], int *out_fd,
 			  char fail_path[PATH_MAX], int *fail_errno)
 {
@@ -2445,6 +2639,9 @@ static int copy_regular_file(const char *src, const struct stat *src_st,
 			return -1;
 		}
 		if (make_temp_file(dst_parent, tmp_path, &dst_fd, fail_path, fail_errno) != 0) {
+			/* Report the file that could not be written, not the temporary name. */
+			if (fail_path)
+				copy_str(fail_path, PATH_MAX, dst);
 			close(src_fd);
 			return -1;
 		}
@@ -2488,7 +2685,8 @@ static int copy_regular_file(const char *src, const struct stat *src_st,
 		struct stat dst_st;
 
 		if (lstat(dst, &dst_st) == 0 && S_ISDIR(dst_st.st_mode)) {
-			if (remove_tree_depth(dst, 0, fail_path, fail_errno) != 0) {
+			if (check_tree_removable(dst, 0, fail_path, fail_errno) != 0 ||
+			    remove_tree_depth(dst, 0, fail_path, fail_errno) != 0) {
 				unlink(tmp_path);
 				return -1;
 			}
@@ -2525,7 +2723,8 @@ static int copy_symlink(const char *src, const char *dst, int overwrite_existing
 		struct stat dst_st;
 
 		if (lstat(dst, &dst_st) == 0) {
-			if (remove_tree_depth(dst, 0, fail_path, fail_errno) != 0)
+			if (check_tree_removable(dst, 0, fail_path, fail_errno) != 0 ||
+			    remove_tree_depth(dst, 0, fail_path, fail_errno) != 0)
 				return -1;
 		}
 	}
@@ -2571,32 +2770,10 @@ static int copy_tree_depth(const char *src, const char *dst, int dst_exists,
 		return -1;
 	}
 
-	if (dst_exists) {
-		struct stat dst_st;
-
-		if (lstat(dst, &dst_st) == 0 && !S_ISDIR(dst_st.st_mode)) {
-			if (unlink(dst) != 0) {
-				if (fail_path)
-					copy_str(fail_path, PATH_MAX, dst);
-				if (fail_errno)
-					*fail_errno = errno;
-				return -1;
-			}
-			dst_exists = 0;
-		}
-	}
-	if (!dst_exists) {
-		if (mkdir(dst, (src_st.st_mode & 0777) | 0700) != 0) {
-			if (fail_path)
-				copy_str(fail_path, PATH_MAX, dst);
-			if (fail_errno)
-				*fail_errno = errno;
-			return -1;
-		}
-	}
-
 	DIR *dir = opendir(src);
 
+	/* The source is opened before anything is created: a directory that
+	 * cannot be read must not leave an empty copy behind. */
 	if (!dir) {
 		if (fail_path)
 			copy_str(fail_path, PATH_MAX, src);
@@ -2604,6 +2781,36 @@ static int copy_tree_depth(const char *src, const char *dst, int dst_exists,
 			*fail_errno = errno;
 		return -1;
 	}
+	if (dst_exists) {
+		struct stat dst_st;
+
+		if (lstat(dst, &dst_st) == 0 && !S_ISDIR(dst_st.st_mode)) {
+			if (unlink(dst) != 0) {
+				int err = errno;
+
+				closedir(dir);
+				if (fail_path)
+					copy_str(fail_path, PATH_MAX, dst);
+				if (fail_errno)
+					*fail_errno = err;
+				return -1;
+			}
+			dst_exists = 0;
+		}
+	}
+	if (!dst_exists) {
+		if (mkdir(dst, (src_st.st_mode & 0777) | 0700) != 0) {
+			int err = errno;
+
+			closedir(dir);
+			if (fail_path)
+				copy_str(fail_path, PATH_MAX, dst);
+			if (fail_errno)
+				*fail_errno = err;
+			return -1;
+		}
+	}
+
 	for (;;) {
 		struct dirent *de;
 		char child_src[PATH_MAX], child_dst[PATH_MAX];
@@ -2736,13 +2943,19 @@ static int move_entry_internal(const char *canon_src, const char *canon_dst_dir,
 		return 0;
 
 	if (src_st.st_dev == dst_dir_st.st_dev) {
+		/* The rename needs write access to the source's directory. Refuse
+		 * before an existing target is removed: a move that cannot succeed
+		 * must not destroy it, and the source is the path to report. */
+		if (source_can_be_renamed(canon_src, fail_path, fail_errno) != 0)
+			return -1;
 		if (dst_exists) {
 			struct stat dst_st;
 
 			if (lstat(final_dst, &dst_st) == 0 &&
 			    (S_ISDIR(dst_st.st_mode) || S_ISDIR(src_st.st_mode) ||
 			     (src_st.st_dev == dst_st.st_dev && src_st.st_ino == dst_st.st_ino))) {
-				if (remove_tree_depth(final_dst, 0, fail_path, fail_errno) != 0)
+				if (check_tree_removable(final_dst, 0, fail_path, fail_errno) != 0 ||
+				    remove_tree_depth(final_dst, 0, fail_path, fail_errno) != 0)
 					return -1;
 			}
 		}
@@ -2757,12 +2970,21 @@ static int move_entry_internal(const char *canon_src, const char *canon_dst_dir,
 		}
 	}
 
-	/* Cross-filesystem fallback: copy cleanly, then remove source */
+	/* Cross-filesystem fallback: make sure the source can be removed, then
+	 * copy cleanly, then remove source. */
+	if (check_tree_removable(canon_src, 0, fail_path, fail_errno) != 0)
+		return -1;
 	if (dst_exists && S_ISDIR(src_st.st_mode)) {
 		char tmp_dir[PATH_MAX];
 
-		if (make_temp_dir(canon_dst_dir, tmp_dir, fail_path, fail_errno) != 0)
+		if (check_tree_removable(final_dst, 0, fail_path, fail_errno) != 0)
 			return -1;
+		if (make_temp_dir(canon_dst_dir, tmp_dir, fail_path, fail_errno) != 0) {
+			/* Report the entry that could not be replaced, not the temporary name. */
+			if (fail_path)
+				copy_str(fail_path, PATH_MAX, final_dst);
+			return -1;
+		}
 		if (copy_tree_depth(canon_src, tmp_dir, 1, FILE_CONFLICT_OVERWRITE,
 				    0, fail_path, fail_errno) != 0) {
 			(void)chmod(tmp_dir, 0700);
@@ -2918,7 +3140,9 @@ int file_browser_rename(struct file_browser *b, const char *old_name, const char
 			char fail_path[PATH_MAX] = "";
 			int fail_errno = 0;
 
-			if (remove_tree_depth(dst, 0, fail_path, &fail_errno) != 0) {
+			if (source_can_be_renamed(src, fail_path, &fail_errno) != 0 ||
+			    check_tree_removable(dst, 0, fail_path, &fail_errno) != 0 ||
+			    remove_tree_depth(dst, 0, fail_path, &fail_errno) != 0) {
 				record_result_error(b, out, "覆盖目标失败", fail_path, fail_errno);
 				return -1;
 			}
@@ -3192,6 +3416,8 @@ int file_browser_clipboard_paste(struct file_browser *b, enum file_conflict_poli
 	struct file_op_result agg;
 	enum file_clipboard_op op;
 	char last_dst[PATH_MAX] = "";
+	size_t kept_count = 0;
+	int track_kept;
 
 	init_result(out);
 	memset(&agg, 0, sizeof(agg));
@@ -3200,14 +3426,18 @@ int file_browser_clipboard_paste(struct file_browser *b, enum file_conflict_poli
 		return -1;
 	}
 	op = b->clipboard_op;
+	/* A cut entry leaves the clipboard once it has been moved; entries that
+	 * were skipped or failed stay for another paste. */
+	track_kept = op == FILE_CLIPBOARD_CUT;
 	for (size_t i = 0; i < b->clipboard_count; ++i) {
 		struct file_op_result one;
+		char *entry = b->clipboard[i];
 		int rc;
 
 		if (op == FILE_CLIPBOARD_COPY)
-			rc = file_browser_copy_path(b, b->clipboard[i], b->current_path, conflict, &one);
+			rc = file_browser_copy_path(b, entry, b->current_path, conflict, &one);
 		else
-			rc = file_browser_move_path(b, b->clipboard[i], b->current_path, conflict, &one);
+			rc = file_browser_move_path(b, entry, b->current_path, conflict, &one);
 		if (rc == 0) {
 			agg.succeeded += one.succeeded;
 			agg.skipped += one.skipped;
@@ -3221,9 +3451,16 @@ int file_browser_clipboard_paste(struct file_browser *b, enum file_conflict_poli
 			}
 			++agg.failed;
 		}
+		if (track_kept && rc == 0 && one.skipped == 0)
+			free(entry);
+		else
+			b->clipboard[kept_count++] = entry;
 	}
-	if (op == FILE_CLIPBOARD_CUT && agg.failed == 0 && agg.skipped == 0)
-		file_browser_clipboard_clear(b);
+	if (track_kept) {
+		b->clipboard_count = kept_count;
+		if (kept_count == 0)
+			file_browser_clipboard_clear(b);
+	}
 	(void)file_browser_refresh(b);
 	if (agg.failed == 0) {
 		agg.ok = 1;
@@ -3705,13 +3942,6 @@ static int trash_restore_one(struct file_browser *b, const char *trash_name,
 			*fail_errno = errno ? errno : ENOENT;
 		return -1;
 	}
-	if (file_browser_trash_info(b, trash_name, &tinfo) != 0) {
-		if (fail_path)
-			copy_str(fail_path, PATH_MAX, trash_name);
-		if (fail_errno)
-			*fail_errno = errno ? errno : ENOENT;
-		return -1;
-	}
 	memcpy(info_name, trash_name, tlen);
 	memcpy(info_name + tlen, ".trashinfo", FILE_TRASHINFO_SUFFIX_LEN + 1);
 	if (join_path(trash_file, sizeof(trash_file), files_dir, trash_name) != 0 ||
@@ -3720,6 +3950,14 @@ static int trash_restore_one(struct file_browser *b, const char *trash_name,
 			copy_str(fail_path, PATH_MAX, trash_name);
 		if (fail_errno)
 			*fail_errno = errno;
+		return -1;
+	}
+	if (file_browser_trash_info(b, trash_name, &tinfo) != 0) {
+		/* Named by its place in the trash, not by the bare name. */
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, trash_file);
+		if (fail_errno)
+			*fail_errno = errno ? errno : ENOENT;
 		return -1;
 	}
 	if (lstat(trash_file, &st) != 0) {

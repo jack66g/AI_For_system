@@ -232,7 +232,7 @@ def verify_graphical(directory, env, model):
         assert len(history(database, sid)) == 2
         press(b"s")
         press(b"\x1b[18~", "AI workspace opened.")
-        os.write(master, b"iTest next real OCC turn.\r")
+        os.write(master, b"iTest next real OCC turn.\n")
         mark = read_until(spawn, output, "Chat turn saved.", mark)
         mark = read_until(spawn, output, "Recent messages (4)", mark)
         read_until(spawn, output, "Graphical frame ready.", mark)

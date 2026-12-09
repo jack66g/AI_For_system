@@ -59,6 +59,7 @@ enum settings_page {
 	SETTINGS_DEFAULT_MODEL, /* AI · 默认模型 */
 	SETTINGS_EDGE,          /* AI · 侧边助手 */
 	SETTINGS_MEMORY,        /* AI · AI 记忆 */
+	SETTINGS_CHAT,          /* AI · 对话输入 */
 };
 
 enum workspace_feedback { WORK_FEEDBACK_NONE, WORK_SWITCH_FAILED, WORK_TASK_MISSING };
@@ -74,6 +75,7 @@ enum workspace_action {
 	WORK_SETTINGS_PAGE, WORK_SETTINGS_SEARCH, WORK_SETTINGS_KB_TEST, WORK_SETTINGS_IME_TOGGLE,
 	WORK_EDGE_TASK, WORK_EDGE_RECENT, WORK_EDGE_PIN, WORK_EDGE_SESSION, WORK_EDGE_QUIET, WORK_EDGE_KEY,
 	WORK_NAV_TOGGLE, WORK_TASKS, WORK_DETAIL_CLOSE, WORK_DRAFT_DETAIL, WORK_VOICE_TURN, WORK_VOICE_SPEAK,
+	WORK_CONTEXT, WORK_SETTINGS_SEND_KEY,
 };
 
 struct workspace_target {
@@ -100,9 +102,14 @@ enum aik_input_flags {
 	AIK_INPUT_FLAG_NONE = 0,
 	AIK_INPUT_FLAG_MASKED = 1 << 0,        /* draw one bullet per code point (secrets) */
 	AIK_INPUT_FLAG_ASCII_NO_SPACE = 1 << 1, /* accept printable ASCII only */
-	AIK_INPUT_FLAG_MULTILINE = 1 << 2,      /* wrap inside a lines > 1 box */
+	AIK_INPUT_FLAG_MULTILINE = 1 << 2,      /* wrap inside a lines > 1 box; '\n' starts a row */
 	AIK_INPUT_FLAG_BADGE = 1 << 3,          /* read-only/disabled pill at the right edge */
 };
+
+/* How the composer answers Enter. The default inserts a line break and leaves
+ * sending to Ctrl+Enter (the LF key, which is Ctrl+J as well); AI · 对话输入
+ * switches Enter back to sending. While a Chinese IME has candidates up, Enter
+ * always commits the candidate first. */
 
 enum workspace_edit_key {
 	WORK_KEY_NONE = 0,
@@ -119,6 +126,11 @@ enum workspace_edit_key {
 	WORK_KEY_SHIFT_END,
 	WORK_KEY_SELECT_ALL,
 	WORK_KEY_BACKTAB,
+	/* Enter as a terminal that tells the chords apart reports it; see
+	 * aik_input_parse_sequence(). */
+	WORK_KEY_ENTER,
+	WORK_KEY_SHIFT_ENTER,
+	WORK_KEY_CTRL_ENTER,
 };
 
 enum { AIK_INPUT_GLYPH_CACHE = 384 };
@@ -199,6 +211,10 @@ struct chat_tool_event;
 struct workspace {
 	char sid[65], title[160], status[24], selection[65];
 	struct composer chat;
+	struct chat_context usage; /* backend context usage behind the composer's ring */
+	int send_on_enter;         /* Enter sends instead of inserting a line break */
+	int context_open;          /* the context ring's detail card is expanded */
+	int context_rect[4];       /* x, y, width, height of that card in the last frame */
 	struct model_settings model;
 	struct message_row messages[PAGE_SIZE];
 	struct task_row tasks[TASK_WINDOW];
@@ -245,8 +261,18 @@ struct workspace {
 	size_t target_count;
 };
 
-enum { WORK_VOICE_X = 978, WORK_VOICE_Y = 709, WORK_VOICE_W = 121, WORK_VOICE_H = 57,
-       WORK_HIDE_X = 124, WORK_HIDE_Y = DESKTOP_DOCK_Y + 4, WORK_HIDE_W = 112, WORK_HIDE_H = 44 };
+enum { WORK_HIDE_X = 124, WORK_HIDE_Y = DESKTOP_DOCK_Y + 4, WORK_HIDE_W = 112, WORK_HIDE_H = 44 };
+
+/* Hold-to-dictate button. The composer is laid out when it is drawn, because
+ * it follows the navigation and detail columns, so the shell reads the
+ * rectangle of the frame on screen through WORK_VOICE_X/Y/W/H. The rectangle
+ * is empty while no dictation button is on screen. */
+struct workspace_rect { int x, y, width, height; };
+const struct workspace_rect *workspace_voice_rect(void);
+#define WORK_VOICE_X (workspace_voice_rect()->x)
+#define WORK_VOICE_Y (workspace_voice_rect()->y)
+#define WORK_VOICE_W (workspace_voice_rect()->width)
+#define WORK_VOICE_H (workspace_voice_rect()->height)
 void workspace_confirm_draw(struct surface *, const struct chat_confirmation *, int focus);
 int workspace_confirm_action(int x, int y);
 void workspace_draw(struct workspace *w, struct surface *s, int64_t notice_count, int notices_open);

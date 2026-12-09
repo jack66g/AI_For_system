@@ -4,6 +4,7 @@
 #include "canvas_store.h"
 #include "occ_tools/sha256.h"
 #include "sqlite3.h"
+#include "store/store_json.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -44,6 +45,23 @@ static const char timer_schema[] =
 static const char order_schema[] =
 	"CREATE TABLE IF NOT EXISTS canvas_rank(canvas_id INTEGER PRIMARY KEY REFERENCES canvas(id),"
 	" position INTEGER NOT NULL CHECK(position>0));";
+
+/* Personal component library. AUTOINCREMENT keeps an ID from returning
+ * after its record was deleted. */
+static const char component_schema[] =
+	"CREATE TABLE IF NOT EXISTS component(id INTEGER PRIMARY KEY AUTOINCREMENT,"
+	"name TEXT NOT NULL CHECK(length(CAST(name AS BLOB)) BETWEEN 1 AND 96),"
+	"version INTEGER NOT NULL CHECK(version BETWEEN 1 AND 2147483647),"
+	"w_cells INTEGER NOT NULL CHECK(w_cells BETWEEN 1 AND 24),"
+	"h_cells INTEGER NOT NULL CHECK(h_cells BETWEEN 1 AND 14),"
+	"definition TEXT NOT NULL CHECK(length(CAST(definition AS BLOB)) BETWEEN 1 AND 4096),"
+	"created_ms INTEGER NOT NULL,updated_ms INTEGER NOT NULL);";
+
+/* The CHECK limits repeat the limits that the code enforces. */
+_Static_assert(CANVAS_GRID_COLS == 24 && CANVAS_GRID_ROWS == 14 && CANVAS_NAME == 97 &&
+	       CANVAS_COMPONENT_BYTES == 4096, "component_schema repeats the grid and text limits");
+
+#define CANVAS_COMPONENT_COLUMNS "id,name,version,w_cells,h_cells,definition,created_ms,updated_ms"
 
 /* Stored positions only exist for canvases the user rearranged. Older
  * databases and new canvases naturally read in their original ID order. */
@@ -274,13 +292,14 @@ static int initialize(struct canvas_store *s, int empty_file)
 	app = number(s, "PRAGMA application_id");
 	version = number(s, "PRAGMA user_version");
 	if (app == CANVAS_APP_ID && version == 1) {
-		enum canvas_result result = execute(s, timer_schema) || execute(s, order_schema) || initialize_edge_settings(s) ? CANVAS_IO : CANVAS_OK;
+		enum canvas_result result = execute(s, timer_schema) || execute(s, order_schema) ||
+			execute(s, component_schema) || initialize_edge_settings(s) ? CANVAS_IO : CANVAS_OK;
 
 		return finish(s, result) != CANVAS_OK;
 	}
 	if (app || version || !empty_file || number(s, "SELECT count(*) FROM sqlite_schema") ||
-	    execute(s, schema) || execute(s, timer_schema) || execute(s, order_schema) || initialize_edge_settings(s) ||
-	    put_layout(s, canvas_template_body(CANVAS_FACTORY), hash) ||
+	    execute(s, schema) || execute(s, timer_schema) || execute(s, order_schema) || execute(s, component_schema) ||
+	    initialize_edge_settings(s) || put_layout(s, canvas_template_body(CANVAS_FACTORY), hash) ||
 	    create_canvas(s, hash, 0, 0, &id))
 		return finish(s, CANVAS_IO) != CANVAS_OK;
 	if (finish(s, CANVAS_OK) != CANVAS_OK)
@@ -878,4 +897,176 @@ enum canvas_result canvas_reminder_open(struct canvas_store *s, const struct can
 	if (result == CANVAS_OK && settings_set(s, row->id))
 		result = CANVAS_IO;
 	return finish(s, result);
+}
+
+/* Checks that definition is one JSON object and writes its compact form. The
+ * compact form has to parse again: a stored definition that the reader
+ * rejects would make the whole library unreadable. */
+static int definition_compact(const char *definition, char out[CANVAS_COMPONENT_BYTES + 1])
+{
+	aik_json *root, *again;
+	char *compact = NULL;
+	size_t size = 0;
+	int failed = -1;
+
+	if (!definition || strlen(definition) > CANVAS_COMPONENT_BYTES)
+		return -1;
+	root = aik_json_parse_strict_object(definition, strlen(definition), NULL, 0);
+	if (root && aik_json_count(root) && !aik_json_dump(root, &compact, &size) &&
+	    size <= CANVAS_COMPONENT_BYTES) {
+		again = aik_json_parse_strict_object(compact, size, NULL, 0);
+		if (again) {
+			memcpy(out, compact, size + 1);
+			failed = 0;
+		}
+		aik_json_free(again);
+	}
+	free(compact);
+	aik_json_free(root);
+	return failed;
+}
+
+static int component_read(sqlite3_stmt *q, struct canvas_component *row)
+{
+	const char *name = (const char *)sqlite3_column_text(q, 1);
+	const char *stored = (const char *)sqlite3_column_text(q, 5);
+	char definition[CANVAS_COMPONENT_BYTES + 1];
+
+	if (!canvas_text_valid(name, sizeof(row->name)) ||
+	    (size_t)sqlite3_column_bytes(q, 1) != strlen(name) ||
+	    !stored || (size_t)sqlite3_column_bytes(q, 5) != strlen(stored) ||
+	    definition_compact(stored, definition))
+		return -1;
+	row->id = sqlite3_column_int64(q, 0);
+	strcpy(row->name, name);
+	row->version = sqlite3_column_int64(q, 2);
+	row->w_cells = sqlite3_column_int(q, 3);
+	row->h_cells = sqlite3_column_int(q, 4);
+	strcpy(row->definition, definition);
+	row->created_ms = sqlite3_column_int64(q, 6);
+	row->updated_ms = sqlite3_column_int64(q, 7);
+	return 0;
+}
+
+static enum canvas_result component_fetch(struct canvas_store *s, int64_t id, struct canvas_component *out)
+{
+	sqlite3_stmt *q = statement(s, "SELECT " CANVAS_COMPONENT_COLUMNS " FROM component WHERE id=?");
+	enum canvas_result result = CANVAS_IO;
+
+	if (!q)
+		return result;
+	sqlite3_bind_int64(q, 1, id);
+	int rc = sqlite3_step(q);
+
+	if (rc == SQLITE_DONE)
+		result = CANVAS_MISSING;
+	else if (rc == SQLITE_ROW && !component_read(q, out))
+		result = CANVAS_OK;
+	sqlite3_finalize(q);
+	return result;
+}
+
+enum canvas_result canvas_store_save_component(struct canvas_store *s, const struct canvas_component *component,
+					       struct canvas_component *saved)
+{
+	struct canvas_component current;
+	char definition[CANVAS_COMPONENT_BYTES + 1];
+	enum canvas_result result = CANVAS_IO;
+	sqlite3_stmt *q;
+	int64_t id, now = wall_ms();
+
+	if (!component || component->id < 0 ||
+	    !canvas_text_valid(component->name, sizeof(component->name)) ||
+	    component->w_cells < 1 || component->w_cells > CANVAS_GRID_COLS ||
+	    component->h_cells < 1 || component->h_cells > CANVAS_GRID_ROWS ||
+	    definition_compact(component->definition, definition))
+		return CANVAS_INVALID;
+	if (execute(s, "BEGIN IMMEDIATE"))
+		return result;
+	id = component->id;
+	if (id) {
+		result = component_fetch(s, id, &current);
+		if (result != CANVAS_OK)
+			return finish(s, result);
+		if (current.version != component->version)
+			return finish(s, CANVAS_STALE);
+		if (!strcmp(current.name, component->name) && current.w_cells == component->w_cells &&
+		    current.h_cells == component->h_cells && !strcmp(current.definition, definition)) {
+			if (saved)
+				*saved = current;
+			return finish(s, CANVAS_UNCHANGED);
+		}
+		if (current.version >= 2147483647)
+			return finish(s, CANVAS_INVALID);
+		q = statement(s, "UPDATE component SET name=?1,version=version+1,w_cells=?2,h_cells=?3,definition=?4,"
+				"updated_ms=?5 WHERE id=?6");
+	} else {
+		q = statement(s, "INSERT INTO component(name,version,w_cells,h_cells,definition,created_ms,updated_ms)"
+				" VALUES(?1,1,?2,?3,?4,?5,?5)");
+	}
+	if (!q)
+		return finish(s, CANVAS_IO);
+	sqlite3_bind_text(q, 1, component->name, -1, SQLITE_STATIC);
+	sqlite3_bind_int(q, 2, component->w_cells);
+	sqlite3_bind_int(q, 3, component->h_cells);
+	sqlite3_bind_text(q, 4, definition, -1, SQLITE_STATIC);
+	sqlite3_bind_int64(q, 5, now);
+	if (component->id)
+		sqlite3_bind_int64(q, 6, component->id);
+	if (done(q))
+		return finish(s, CANVAS_IO);
+	if (!component->id)
+		id = sqlite3_last_insert_rowid(s->db);
+	result = saved ? component_fetch(s, id, saved) : CANVAS_OK;
+	return finish(s, result);
+}
+
+/* Reads one record. */
+enum canvas_result canvas_store_find_component(struct canvas_store *s, int64_t id, struct canvas_component *out)
+{
+	return (id < 1 || !out) ? CANVAS_INVALID : component_fetch(s, id, out);
+}
+
+enum canvas_result canvas_store_list_components(struct canvas_store *s, int64_t offset,
+						struct canvas_component *rows, size_t limit, size_t *count)
+{
+	sqlite3_stmt *q;
+	int rc;
+
+	*count = 0;
+	if (!rows || offset < 0 || limit > INT64_MAX)
+		return CANVAS_INVALID;
+	q = statement(s, "SELECT " CANVAS_COMPONENT_COLUMNS " FROM component ORDER BY id LIMIT ? OFFSET ?");
+	if (!q)
+		return CANVAS_IO;
+	sqlite3_bind_int64(q, 1, (int64_t)limit);
+	sqlite3_bind_int64(q, 2, offset);
+	while ((rc = sqlite3_step(q)) == SQLITE_ROW) {
+		if (component_read(q, &rows[*count])) {
+			rc = SQLITE_ERROR;
+			break;
+		}
+		++*count;
+	}
+	sqlite3_finalize(q);
+	if (rc != SQLITE_DONE) {
+		*count = 0;
+		return CANVAS_IO;
+	}
+	return CANVAS_OK;
+}
+
+enum canvas_result canvas_store_delete_component(struct canvas_store *s, int64_t id)
+{
+	sqlite3_stmt *q;
+
+	if (id < 1)
+		return CANVAS_INVALID;
+	q = statement(s, "DELETE FROM component WHERE id=?");
+	if (!q)
+		return CANVAS_IO;
+	sqlite3_bind_int64(q, 1, id);
+	if (done(q))
+		return CANVAS_IO;
+	return sqlite3_changes(s->db) == 1 ? CANVAS_OK : CANVAS_MISSING;
 }

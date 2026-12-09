@@ -138,7 +138,7 @@ def run(directory):
         deadline = read_until(preview, output, "Graphical frame ready.", mark)
         assert read_frame(screen) != before
         assert len(history(database, sid)) == 2 and not model.calls
-        os.write(master, b"\r")
+        os.write(master, b"\n")
         mark = read_until(preview, output, "Chat turn submitted.", deadline)
         mark = read_until(preview, output, "Chat reply streaming.", mark)
         assert len(model.calls) == 1
@@ -161,7 +161,7 @@ def run(directory):
         mark = read_until(preview, output, "Graphical frame ready.", mark)
         evidence["02-saved.png"] = read_frame(screen)
 
-        os.write(master, b"i" + "--继续问刚才的暗号".encode() + b"\r")
+        os.write(master, b"i" + "--继续问刚才的暗号".encode() + b"\n")
         mark = read_until(preview, output, "Chat turn saved.", mark)
         mark = read_until(preview, output, "Recent messages (4)", mark)
         mark = read_until(preview, output, "Graphical frame ready.", mark)
@@ -193,7 +193,7 @@ def run(directory):
         mark = read_until(preview, output, "Older messages (2)", mark)
         read_until(preview, output, "Graphical frame ready.", mark)
         evidence["04-older-history.png"] = read_frame(screen)
-        os.write(master, b"i" + "停止生成用例".encode() + b"\r")
+        os.write(master, b"i" + "停止生成用例".encode() + b"\n")
         mark = read_until(preview, output, "Chat turn submitted.", mark)
         mark = read_until(preview, output, "Chat reply streaming.", mark)
         os.write(master, b"x")
@@ -289,7 +289,7 @@ def run_confirmation(directory):
         for allow in (False, True):
             destination = home / ("allowed.txt" if allow else "declined.txt")
             control.write_text(json.dumps({"mode": "write", "path": str(destination), "content": "DESKTOP-CONFIRM"}))
-            os.write(master, b"i" + "写一个临时验收文件。".encode() + b"\r")
+            os.write(master, b"i" + "写一个临时验收文件。".encode() + b"\n")
             mark = read_until(preview, output, "Chat confirmation ready.", mark)
             assert not destination.exists()
             if allow:
