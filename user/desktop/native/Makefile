@@ -140,6 +140,18 @@ test-ime-fields: $(BINARY)
 	AIK_IME_DATA="$(RIME_DATA)" python3 ../../../tests/desktop/native/test_ime_fields.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
 		"$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)" "$(OCC)" "$(IME)"
 
+# The pinyin engine lost in mid-session comes back in the same session: every
+# entry of the 中/英 switch asks the desktop for it again, letters go straight in
+# while it starts, the launches are bounded, ten losses cost no descriptor, and
+# without --ime the switch does nothing.
+.PHONY: test-ime-recovery
+test-ime-recovery: $(BINARY)
+	$(MAKE) -C ../../../user/input-method/aikime all
+	$(MAKE) -C ../../ai-runtime/observation BUILD_DIR="$(abspath $(BUILD_DIR))" all \
+		"$(abspath $(BUILD_DIR))/test_occ_database"
+	AIK_IME_DATA="$(RIME_DATA)" python3 ../../../tests/desktop/native/test_ime_recovery.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
+		"$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)" "$(OCC)" "$(IME)"
+
 # Run the W-7 preview transaction and installed workspace in an isolated root.
 .PHONY: test-component
 test-component: $(BINARY)

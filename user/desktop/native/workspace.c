@@ -2122,6 +2122,9 @@ static void composer(struct workspace *w, struct surface *s, const struct compos
 {
 	struct composer *chat = &w->chat;
 	int enabled = workspace_can_compose(w), width = l->right - l->left, x = l->left, room, composing;
+	/* The engine is gone and the shell may still launch it again: the switch
+	 * asks for that from here as from anywhere else. */
+	int retry = desktop_ime.state == IME_UNAVAILABLE && desktop_ime.relaunch;
 	enum aik_input_state state = composer_input_state(w);
 	const char *placeholder = chat->sending ? "本轮已发送" :
 		enabled ? (chat->canvas_design ? "描述你想要的画布" :
@@ -2159,6 +2162,8 @@ static void composer(struct workspace *w, struct surface *s, const struct compos
 
 		if (desktop_ime.state == IME_READY)
 			snprintf(hint, sizeof(hint), "%s · Ctrl+空格切中英 · Shift+方向键/Ctrl+A 选区 · Ctrl+U 清空", keys);
+		else if (retry)
+			snprintf(hint, sizeof(hint), "%s · Ctrl+空格重试拼音 · Shift+方向键/Ctrl+A 选区 · Ctrl+U 清空", keys);
 		else
 			snprintf(hint, sizeof(hint), "%s · Esc 结束编辑 · Shift+方向键/Ctrl+A 选区 · Ctrl+U 清空", keys);
 		paint_label(s, l->left + 1, l->box_y - (COMPOSER_NOTICE_Y - 2) - 1, width - 2, 16, 1, MUTED, hint);
@@ -2182,11 +2187,12 @@ static void composer(struct workspace *w, struct surface *s, const struct compos
 	}
 	if (desktop_ime.state != IME_ABSENT) {
 		const char *name = desktop_ime.state == IME_STARTING ? "输入法加载中" :
-			desktop_ime.state == IME_UNAVAILABLE ? "拼音不可用" :
+			desktop_ime.state == IME_UNAVAILABLE ? (retry ? "英 · 重试拼音" : "拼音不可用") :
 			desktop_ime.chinese ? "中 · 拼音" : "英 · 切换拼音";
 
 		button(w, s, x, COMPOSER_BAR_Y, 147, name, WORK_IME,
-		       desktop_ime.state == IME_READY && enabled ? desktop_ime.chinese : -1);
+		       desktop_ime.state == IME_READY ? (enabled ? desktop_ime.chinese : -1) :
+		       retry && enabled ? 0 : -1);
 		x += 159;
 	}
 	if (w->voice_present) {
@@ -2757,11 +2763,20 @@ static void settings_appearance(struct workspace *w, struct surface *s)
 static void settings_keyboard(struct workspace *w, struct surface *s)
 {
 	const int x = SETTINGS_CONTENT_X, width = SETTINGS_CONTENT_W;
+	/* With the engine gone the page says whether the shell may still launch it
+	 * again; its button asks for that as the other entries of the switch do. */
+	int retry = desktop_ime.state == IME_UNAVAILABLE && desktop_ime.relaunch;
 	const char *ime_state = desktop_ime.state == IME_READY ?
 		(desktop_ime.chinese ? "已就绪 · 当前为中文拼音" : "已就绪 · 当前为英文直接输入") :
 		desktop_ime.state == IME_STARTING ? "拼音输入法正在后台加载…" :
-		desktop_ime.state == IME_UNAVAILABLE ? "拼音输入法不可用（已回退英文直接输入）" :
+		retry ? "拼音输入法不可用（已回退英文直接输入），可重新启动" :
+		desktop_ime.state == IME_UNAVAILABLE ? "拼音输入法多次启动失败，本次登录内不再重试，请退出重新登录" :
 		"未挂载拼音输入法进程";
+	const char *ime_button = desktop_ime.state == IME_READY ?
+		(desktop_ime.chinese ? "当前：中 · 拼音" : "切换为中文拼音") :
+		desktop_ime.state == IME_STARTING ? "拼音启动中…" :
+		desktop_ime.state == IME_UNAVAILABLE ? (retry ? "重新启动拼音" : "拼音不可用") :
+		desktop_ime.chinese ? "当前：中 · 拼音" : "切换为中文拼音";
 
 	aik_input_clamp(w->kb_test, sizeof(w->kb_test), &w->kb_test_len,
 			&w->kb_test_cursor, &w->kb_test_anchor);
@@ -2769,10 +2784,9 @@ static void settings_keyboard(struct workspace *w, struct surface *s)
 	paint_box(s, x, 212, width, 86, 10, SOFT);
 	paint_label(s, x + 16, 224, 240, 17, 1, INK, "中文输入法 (Rime)");
 	paint_label(s, x + 16, 254, width - 230, 15, 1, MUTED, ime_state);
-	button_sized(w, s, x + width - 196, 232, 180, 44, 15,
-		     desktop_ime.chinese ? "当前：中 · 拼音" : "切换为中文拼音",
+	button_sized(w, s, x + width - 196, 232, 180, 44, 15, ime_button,
 		     WORK_SETTINGS_IME_TOGGLE, 0,
-		     desktop_ime.state == IME_READY ? desktop_ime.chinese : -1);
+		     desktop_ime.state == IME_READY ? desktop_ime.chinese : retry ? 0 : -1);
 
 	paint_label(s, x, 318, width, 17, 1, INK, "输入交互测试区（悬停 I 形指针 · 点击/拖选/Shift+方向键/Ctrl+A）");
 	struct aik_input_view test_view = {
@@ -4418,9 +4432,15 @@ int workspace_focus_field(struct workspace *w, struct aik_input_field *field)
 
 void workspace_ime_toggle(struct workspace *w)
 {
-	if (desktop_ime.state != IME_READY)
-		return;
-	desktop_ime.chinese = !desktop_ime.chinese;
+	if (desktop_ime.state == IME_READY)
+		desktop_ime.chinese = !desktop_ime.chinese;
+	else if (desktop_ime.state == IME_UNAVAILABLE)
+		/* The switch towards Chinese with the engine gone: the shell launches
+		 * the engine again, or has the composer say that it has run out of
+		 * launches. */
+		desktop_ime.restart = 1;
+	else
+		return; /* no input method, or its engine is starting */
 	/* The switch sits on the composer: turned over the AI workspace, it gives
 	 * the composer the keys, as it always did. */
 	if (w->settings == SETTINGS_CLOSED && workspace_can_compose(w))

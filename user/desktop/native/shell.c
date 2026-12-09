@@ -72,7 +72,14 @@ struct stage {
 	size_t voice_source;
 	int voice_from_edge, voice_error, voice_auto_send, voice_round;
 	char voice_sid[DSK_WORKSPACE_SID];
-	struct timespec ime_started;
+	/* The pinyin engine (see ime_launch()): when its last launch began, on
+	 * the monotonic clock in ms, which is also what spaces the launches; how
+	 * many launches in a row came to nothing; whether the switch is waiting
+	 * for that pause to end; and which message of the composer is the
+	 * engine's own. */
+	int64_t ime_started_ms;
+	int ime_failures, ime_retry;
+	const char *ime_notice;
 	struct termios terminal;
 	sigset_t original_mask;
 	int terminal_saved, input_signal;
@@ -785,20 +792,122 @@ static int update(void *context, enum dsk_view_update kind, const aik_json *data
 	return redraw(view, "Graphical frame ready.");
 }
 
-/* The pinyin service is gone: every box takes its keys as typed from now on. */
-static void ime_lost(struct stage *v)
+/* Bringing the pinyin engine back within one session, without a crash loop.
+ * Once the engine went away the switch asks for it again (ime_retry()). No
+ * launch begins within IME_LAUNCH_GAP_MS of the last one, and at most
+ * IME_LAUNCH_LIMIT launches in a row may come to nothing; an engine that came
+ * up starts the count at zero again. Past the limit the desktop stays without
+ * pinyin until the user signs in again. A starting engine has
+ * IME_START_TIMEOUT_MS to say that it is ready. */
+enum {
+	IME_LAUNCH_LIMIT = 3, IME_LAUNCH_GAP_MS = 2000, IME_START_TIMEOUT_MS = 60000,
+};
+
+/* What the composer says of the engine, in the strip over the text box. */
+#define IME_NOTICE_LOST "拼音不可用。已切回直接输入，草稿保留。再按 Ctrl+空格可重新启动。"
+#define IME_NOTICE_FAILED "拼音启动失败。已切回直接输入，草稿保留。可再按 Ctrl+空格重试。"
+
+static void ime_lost(struct stage *v, int failed);
+
+static const char *ime_giveup_notice(void)
+{
+	static char text[sizeof(((struct composer *)0)->notice)];
+
+	if (!text[0])
+		snprintf(text, sizeof(text), "拼音连续 %d 次启动失败，本次登录内不再重试。请退出重新登录后再使用中文输入。",
+			 IME_LAUNCH_LIMIT);
+	return text;
+}
+
+/* The composer says it in the strip over the text box (chat.notice). The shell
+ * keeps which message is the engine's own, so that the next launch takes that
+ * one back and leaves every other message of the composer alone. */
+static void ime_notice(struct stage *v, const char *text)
+{
+	v->ime_notice = text;
+	snprintf(v->workspace.chat.notice, sizeof(v->workspace.chat.notice), "%s", text);
+}
+
+/* Launch the pinyin engine: when the desktop starts, and again whenever it
+ * went away and the switch asked for it. The observer slot of the engine was
+ * taken once (start_ime()), and every launch uses it again, so that none
+ * costs a descriptor slot. Returns 0 while the engine is starting. */
+static int ime_launch(struct stage *v)
+{
+	v->ime_started_ms = dsk_wire_monotonic_ms();
+	if (ime_process_start(&v->ime, v->ime_binary)) {
+		ime_lost(v, 1);
+		return -1;
+	}
+	workspace_ime()->state = IME_STARTING;
+	/* What the engine had the composer say when it went away is no news now. */
+	if (v->ime_notice && !strcmp(v->workspace.chat.notice, v->ime_notice))
+		v->workspace.chat.notice[0] = 0;
+	v->ime_notice = NULL;
+	v->observer->control_fds[v->ime_source] = v->ime.fd;
+	return 0;
+}
+
+/* The pinyin engine is gone: every box takes its keys as typed from now on,
+ * and the text a box has on screen stays as it is. `failed` says that a launch
+ * did not come up, rather than that a working engine went away: only that
+ * counts towards IME_LAUNCH_LIMIT. */
+static void ime_lost(struct stage *v, int failed)
 {
 	struct aik_ime *ime = workspace_ime();
+	const char *notice = IME_NOTICE_LOST;
 
 	v->observer->control_fds[v->ime_source] = -1;
 	ime_process_close(&v->ime);
+	ime->relaunch = 1;
+	if (failed) {
+		v->ime_failures++;
+		ime->relaunch = v->ime_failures < IME_LAUNCH_LIMIT;
+		notice = ime->relaunch ? IME_NOTICE_FAILED : ime_giveup_notice();
+	}
 	ime->state = IME_UNAVAILABLE;
 	ime->chinese = ime->pick = 0;
 	ime->owner = NULL;
 	ime->strip_w = 0;
 	ime->reply = (struct aik_ime_reply){0};
-	strcpy(v->workspace.chat.notice, "拼音不可用。已切回直接输入，草稿保留。");
+	ime_notice(v, notice);
 	puts("Pinyin input unavailable.");
+	if (failed && !ime->relaunch)
+		printf("Pinyin input gave up after %d failed launches: sign out and in again.\n",
+		       IME_LAUNCH_LIMIT);
+}
+
+/* The switch was turned to Chinese with the engine gone (ime_toggle()): the
+ * engine is launched again, at once if the last launch is long enough ago,
+ * and else once it is, when the sample timer or the next frame asks here
+ * again (v->ime_retry). With no launches left the composer hears why, and
+ * nothing is launched. */
+static void ime_retry(struct stage *v)
+{
+	struct aik_ime *ime = workspace_ime();
+	int64_t now;
+
+	if (ime->state != IME_UNAVAILABLE) {
+		ime->restart = 0; /* the engine is starting or back: nothing is left to ask for */
+		return;
+	}
+	if (ime->restart) {
+		ime->restart = 0;
+		v->ime_retry = ime->relaunch;
+		if (!ime->relaunch) {
+			ime_notice(v, ime_giveup_notice());
+			puts("Pinyin input stays off for this login: sign out and in again.");
+			return;
+		}
+	}
+	now = dsk_wire_monotonic_ms();
+	if (!v->ime_retry || now < 0 || v->ime_started_ms < 0 ||
+	    now - v->ime_started_ms < IME_LAUNCH_GAP_MS)
+		return;
+	v->ime_retry = 0;
+	ime->chinese = 1; /* what the switch asked for, from the moment the engine is up */
+	puts("Pinyin input restarting.");
+	(void)ime_launch(v);
 }
 
 /* One key for the input method, typed into `field`: what it commits goes into
@@ -811,7 +920,7 @@ static int ime_key(struct stage *v, unsigned key, const struct aik_input_field *
 	struct aik_ime_reply reply;
 
 	if (ime_process_key(&v->ime, key, &reply)) {
-		ime_lost(v);
+		ime_lost(v, 0);
 		return 1;
 	}
 	ime->reply = reply;
@@ -1109,6 +1218,10 @@ static enum dsk_control repaint(struct stage *v, enum dsk_control command)
 {
 	struct composer *chat = &v->workspace.chat;
 
+	/* The switch asked for the engine that went away (ime_toggle()): launch it
+	 * again before the frame shows what became of that. */
+	if (workspace_ime()->restart || v->ime_retry)
+		ime_retry(v);
 	if (v->x11_grab.buttons &&
 	    (!canvas_ui_x11_visible(&v->canvases, v->x11_grab.slot) ||
 	     v->canvases.x11_active != v->x11_grab.slot))
@@ -1453,7 +1566,8 @@ static void answer_confirmation(struct stage *v, int allow)
 /* The desktop has one 中/英 switch, workspace_ime_toggle(): the workspace
  * button, the Ctrl+Space key, the dock's pill and the button of the Settings
  * keyboard page all run it, so they cannot disagree. A composition on show is
- * dropped with the turn. */
+ * dropped with the turn. With the engine gone the switch asks for it instead
+ * (struct aik_ime.restart), which repaint() answers. */
 static void ime_toggle(struct stage *v)
 {
 	cancel_composition(v);
@@ -1825,28 +1939,28 @@ static void start_ime(struct stage *v)
 {
 	struct dsk_observer *observer = v->observer;
 
+	/* One slot for every launch of the engine, this one and each later one. */
 	v->ime_source = observer->control_count++;
 	observer->control_fds[v->ime_source] = -1;
-	if (clock_gettime(CLOCK_MONOTONIC, &v->ime_started) ||
-	    ime_process_start(&v->ime, v->ime_binary)) {
-		ime_lost(v);
-		return;
-	}
-	workspace_ime()->state = IME_STARTING;
-	observer->control_fds[v->ime_source] = v->ime.fd;
+	(void)ime_launch(v);
 }
 
 static enum dsk_control ime_update(struct stage *v)
 {
 	struct aik_ime *ime = workspace_ime();
 	struct aik_ime_reply ready;
+	int starting = ime->state == IME_STARTING;
 
-	if (ime->state == IME_STARTING && !ime_process_receive(&v->ime, &ready) &&
+	/* A starting engine says first that it is ready, with an empty reply.
+	 * Anything else the slot has to say means the engine is gone: a launch
+	 * that did not come up, or a working engine that went away. */
+	if (starting && !ime_process_receive(&v->ime, &ready) &&
 	    !ready.composing && !ready.count && !ready.consumed && !ready.commit[0]) {
 		ime->state = IME_READY;
+		v->ime_failures = 0; /* the engine came up: the launches count from zero again */
 		puts("Pinyin input ready.");
-	} else {
-		ime_lost(v);
+	} else if (starting || ime->state == IME_READY) {
+		ime_lost(v, starting);
 	}
 	return redraw(v, "Graphical frame ready.") ? DSK_CONTROL_ERROR : DSK_CONTROL_NONE;
 }
@@ -1870,12 +1984,18 @@ static enum dsk_control sample_timer(struct stage *v)
 	for (size_t i = 0; i < CANVAS_X11_LIMIT; ++i)
 		if (v->x11[i].release_pending)
 			x11_process_release(&v->x11[i]);
+	/* An engine that is not ready in time is a launch that came to nothing,
+	 * the first launch and every later one alike. */
 	if (workspace_ime()->state == IME_STARTING) {
-		struct timespec now;
+		int64_t now = dsk_wire_monotonic_ms();
 
-		if (!clock_gettime(CLOCK_MONOTONIC, &now) && now.tv_sec - v->ime_started.tv_sec >= 60)
-			ime_lost(v);
+		if (now >= 0 && v->ime_started_ms >= 0 && now - v->ime_started_ms >= IME_START_TIMEOUT_MS)
+			ime_lost(v, 1);
 	}
+	/* The switch asked for the engine sooner than the pause between two
+	 * launches allowed (ime_retry()): by now that may be over. */
+	if (v->ime_retry)
+		ime_retry(v);
 	if (v->child.pid > 0 && v->child.fd < 0) {
 		enum dsk_control action = chat_update(v);
 

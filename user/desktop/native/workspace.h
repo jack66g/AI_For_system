@@ -214,8 +214,13 @@ struct aik_input_field {
  * (`owner`, its text buffer) and goes on only while that box keeps the focus. */
 struct aik_ime {
 	enum workspace_ime state;
-	int chinese;    /* 1: the keys of a text box compose pinyin; 0: they go in as typed */
+	int chinese;    /* 1: the keys of a text box compose pinyin once the engine is ready; 0: they go in as typed */
 	int pick;       /* a key the shell still owes the engine (a clicked candidate) */
+	/* With the engine gone (IME_UNAVAILABLE): `relaunch` is 1 while the shell
+	 * may still launch the engine again, and the switch asks for it by setting
+	 * `restart`, which the shell answers with a launch or with the message that
+	 * it has run out of them. */
+	int relaunch, restart;
 	char *owner;    /* buf of the box the composition in `reply` belongs to, NULL when none */
 	int strip_x, strip_y, strip_w; /* the candidate strip of the last frame; strip_w is 0 without one */
 	struct aik_ime_reply reply;    /* what the engine last answered: preedit, candidates, page */
@@ -402,7 +407,11 @@ struct aik_ime *workspace_ime(void);
  * keeps its focus while Settings or the notice drawer is shown over the AI
  * workspace. */
 int workspace_focus_field(struct workspace *w, struct aik_input_field *field);
-/* Turn the one 中/英 switch. Nothing happens without a ready input method. */
+/* Turn the one 中/英 switch. Nothing happens without an input method
+ * (IME_ABSENT) or while its engine is starting. With the engine gone
+ * (IME_UNAVAILABLE) the switch asks for Chinese and for the engine again: it
+ * sets `restart`, and the shell launches the engine while it still may, or
+ * has the composer say why it does not. */
 void workspace_ime_toggle(struct workspace *w);
 /* 1 when the keys of `field` go to the input method now: Chinese, the engine
  * ready, and the box not a secret. */
