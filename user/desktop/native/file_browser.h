@@ -41,6 +41,12 @@ enum file_conflict_policy {
 	FILE_CONFLICT_OVERWRITE = 0,
 	FILE_CONFLICT_SKIP,
 	FILE_CONFLICT_AUTORENAME,
+	/* A move: a folder meeting a same-name folder merges, entry by entry,
+	 * instead of replacing it whole. A same-name file met on the way stops
+	 * the run with file_op_result.needs_decision set, so the window can
+	 * ask and repeat the move with the answer (file_browser_clipboard_paste_merge
+	 * keeps merging folders, the answer decides the files). */
+	FILE_CONFLICT_MERGE,
 };
 
 enum file_clipboard_op {
@@ -76,6 +82,24 @@ struct file_op_result {
 	size_t failed;
 	char path[PATH_MAX];
 	char message[FILE_ERROR_MAX];
+	/* A move with FILE_CONFLICT_MERGE stopped in front of a same-name file
+	 * whose fate nobody has decided: the run failed without a loss, `path`
+	 * names the entry it stopped at, `succeeded` and `skipped` count what
+	 * was already moved out of the way, and `remaining` the entries still
+	 * waiting in the source folder. The window asks, then repeats the move
+	 * with the answer. `message` says in one line what the question is
+	 * about (which name is taken where, and whether what waits there is a
+	 * folder), and `ask_dst_is_dir` tells it plainly: 1 when the entry
+	 * sitting at the destination is a folder, so the window asks without
+	 * the 替换 answer — a file never replaces a folder. `ask_failed`
+	 * counts the entries that failed outright before the run stopped, and
+	 * `ask_fail_path` names the first of them, so the window can say what
+	 * did not move even while it asks about the next. */
+	int needs_decision;
+	int ask_dst_is_dir;
+	size_t remaining;
+	size_t ask_failed;
+	char ask_fail_path[PATH_MAX];
 };
 
 struct file_browser {
@@ -186,6 +210,12 @@ int file_browser_clipboard_cut(struct file_browser *);
 void file_browser_clipboard_clear(struct file_browser *);
 int file_browser_clipboard_paste(struct file_browser *, enum file_conflict_policy conflict,
 				 struct file_op_result *out);
+/* The continuation of a paste whose folders merge (the answer to the
+ * 合并/替换/取消 question): same-name folders merge entry by entry whatever
+ * `file_conflict` is, and `file_conflict` decides the same-name files met on
+ * the way, or asks for the first one when it is FILE_CONFLICT_MERGE again. */
+int file_browser_clipboard_paste_merge(struct file_browser *, enum file_conflict_policy file_conflict,
+				       struct file_op_result *out);
 size_t file_browser_clipboard_count(const struct file_browser *);
 enum file_clipboard_op file_browser_clipboard_op(const struct file_browser *);
 
@@ -221,28 +251,32 @@ int file_browser_empty_trash(struct file_browser *, struct file_op_result *out);
  * errno says the record was readable but its place could not be examined).
  * The path asked about is the canonical one a restore would really write to. */
 int file_browser_name_exists(const struct file_browser *, const char *name);
+/* Whether the name in the open directory is taken by a folder (1), by
+ * something else or by nothing (0), and -1 when it cannot be told. */
+int file_browser_name_is_dir(const struct file_browser *, const char *name);
 size_t file_browser_paste_conflicts(const struct file_browser *, char first[NAME_MAX + 1]);
+/* How many clipboard entries would move onto a same-name folder (0 when none
+ * would — a copy already merges, and a file never asks). This is the count of
+ * folder pairs alone: an entry meeting a plain file or another kind of entry
+ * is the file question the merge asks on its way, and is not counted here.
+ * The first such folder's name is copied out. */
+size_t file_browser_paste_folder_conflict(const struct file_browser *, char first[NAME_MAX + 1]);
+/* How many clipboard entries would meet a same-name FOLDER with a plain file
+ * of their own — the pairs a file can never win, and the ones the window asks
+ * about without a 替换 answer. When this is every conflict of the paste, the
+ * question says so; a mix keeps the plain question and the engine's rule
+ * guards the pairs. The first such entry's name is copied out. */
+size_t file_browser_paste_file_on_folder_conflicts(const struct file_browser *,
+						   char first[NAME_MAX + 1]);
 int file_browser_restore_conflict(const struct file_browser *, const char *trash_name);
+/* Whether restoring `trash_name` would put a plain file where a folder sits
+ * now (1 — the pair a file can never win, and the question asks without
+ * 替换), 0 when it would not, and -1 when it cannot be told. */
+int file_browser_restore_file_on_folder(const struct file_browser *, const char *trash_name);
 
 /* Detailed error reporting */
 int file_browser_last_errno(const struct file_browser *);
 const char *file_browser_last_error(const struct file_browser *);
 const char *file_browser_last_error_path(const struct file_browser *);
-
-/* Test-only fault injection. A failure in the middle of the destructive
- * paths (a tree removal that dies halfway, a rename that is refused) cannot
- * be arranged on a healthy filesystem, so the unit tests arm one of these
- * faults to make the matching step fail once with EIO, as if the syscall had
- * said so. Production never arms any of them, and an unarmed fault costs a
- * single array read. */
-enum {
-	FILE_TEST_FAULT_REMOVE_NTH = 1,	/* the n-th unlink/rmdir of a tree removal */
-	FILE_TEST_FAULT_EXCHANGE,	/* the atomic exchange of the two entries */
-	FILE_TEST_FAULT_SWAP_OLD,	/* the rename that moves the old entry aside */
-	FILE_TEST_FAULT_PLACE,		/* the rename that puts the new entry in place */
-};
-/* Arm (nth > 0) or disarm (nth == 0) one kind of fault; REMOVE_NTH counts
- * the removal operations since that fault was armed. */
-void file_browser_test_arm_fault(int kind, int nth);
 
 #endif

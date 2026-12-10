@@ -45,29 +45,44 @@ static int checks, failed, skipped;
 	}							\
 } while (0)
 
-/* Drawing is not looked at here: the two drawing calls of the surface the
- * window makes, and the folder picture the canvas draws, are empty functions. */
+/* Drawing is not looked at here by default: the two drawing calls of the
+ * surface the window makes, and the folder picture the canvas draws, do
+ * nothing. While the capture is armed they keep what was drawn, so a test
+ * can look at a dialog's words and colours through draw_window(). */
+static int draw_capture;
+static struct { int x, y, rgb; } draw_boxes[4096];
+static size_t draw_box_count;
+static struct { int x, y; uint32_t rgb; char text[512]; } draw_labels[1024];
+static size_t draw_label_count;
+
 void box(struct surface *s, int x, int y, int width, int height, int radius, uint32_t rgb)
 {
 	(void)s;
-	(void)x;
-	(void)y;
 	(void)width;
 	(void)height;
 	(void)radius;
-	(void)rgb;
+	if (draw_capture && draw_box_count < sizeof(draw_boxes) / sizeof(draw_boxes[0])) {
+		draw_boxes[draw_box_count].x = x;
+		draw_boxes[draw_box_count].y = y;
+		draw_boxes[draw_box_count].rgb = (int)rgb;
+		++draw_box_count;
+	}
 }
 
 void label(struct surface *s, int x, int y, int width, int size, int lines, uint32_t rgb, const char *text)
 {
 	(void)s;
-	(void)x;
-	(void)y;
 	(void)width;
 	(void)size;
 	(void)lines;
-	(void)rgb;
-	(void)text;
+	if (draw_capture && draw_label_count < sizeof(draw_labels) / sizeof(draw_labels[0])) {
+		draw_labels[draw_label_count].x = x;
+		draw_labels[draw_label_count].y = y;
+		draw_labels[draw_label_count].rgb = rgb;
+		snprintf(draw_labels[draw_label_count].text, sizeof(draw_labels[draw_label_count].text),
+			 "%s", text ? text : "");
+		++draw_label_count;
+	}
 }
 
 void canvas_ui_folder_art(struct surface *s, int x, int y, int size)
@@ -673,17 +688,93 @@ static void menu_click(enum files_action action)
 	click(view->menu_x + 124, view->menu_y + y + 17, 0, 0);
 }
 
-/* A button of the dialog on show: 0 is the first (覆盖, or the destructive one),
+/* A button of the dialog on show: 0 is the first (替换, or the destructive one),
  * and the last is 取消. */
 static void dialog_choose(int item)
 {
-	int count = view->dialog == FILES_DIALOG_DELETE || view->dialog == FILES_DIALOG_EMPTY ? 2 : 4;
+	int count = view->dialog == FILES_DIALOG_DELETE || view->dialog == FILES_DIALOG_EMPTY ? 2 :
+	       view->dialog == FILES_DIALOG_MERGE ? 3 :
+	       view->dialog_no_replace &&
+	       (view->dialog == FILES_DIALOG_MERGE_ASK || view->dialog == FILES_DIALOG_PASTE ||
+		view->dialog == FILES_DIALOG_RENAME || view->dialog == FILES_DIALOG_RESTORE) ? 3 : 4;
 	int width = count * 124 + (count - 1) * 8;
 
 	CHECK(view->dialog != FILES_DIALOG_NONE, "a dialog is on show");
 	if (view->dialog == FILES_DIALOG_NONE || item >= count)
 		return;
 	click((1100 - width) / 2 + item * 132 + 62, 413 + 22, 0, 0);
+}
+
+/* -------------------------------------------------------------------------
+ * What a dialog drew: the window drawn once on a plain surface, with the
+ * capture armed, and the buttons, their colours and the body read back.
+ * ------------------------------------------------------------------------- */
+
+/* Draws the window once, one of the window's pixels per desktop pixel, and
+ * keeps what it drew. */
+static void draw_window(void)
+{
+	static struct surface plain;
+
+	plain.width = 1440;	/* DESKTOP_WIDTH */
+	plain.height = 900;	/* DESKTOP_HEIGHT */
+	draw_box_count = draw_label_count = 0;
+	draw_capture = 1;
+	files_ui_draw(view, &plain, 0, 0, "");
+	draw_capture = 0;
+}
+
+/* How many buttons the dialog on show has (the same arithmetic the window
+ * uses, for picking its buttons and their span out of what was drawn). */
+static int dialog_button_count(void)
+{
+	return view->dialog == FILES_DIALOG_DELETE || view->dialog == FILES_DIALOG_EMPTY ? 2 :
+	       view->dialog == FILES_DIALOG_MERGE ? 3 :
+	       view->dialog_no_replace &&
+	       (view->dialog == FILES_DIALOG_MERGE_ASK || view->dialog == FILES_DIALOG_PASTE ||
+		view->dialog == FILES_DIALOG_RENAME || view->dialog == FILES_DIALOG_RESTORE) ? 3 : 4;
+}
+
+/* The labels of the dialog's buttons: the exact height they sit at, inside
+ * the span the dialog's buttons occupy (the list draws its own labels
+ * elsewhere, under the very same pixels). */
+static int dialog_button_labels(char out[][128], int cap)
+{
+	int count = dialog_button_count();
+	int width = count * 124 + (count - 1) * 8;
+	int x0 = (1100 - width) / 2, n = 0;
+
+	for (size_t i = 0; i < draw_label_count; ++i)
+		if (draw_labels[i].y >= 425 && draw_labels[i].y <= 429 &&
+		    draw_labels[i].x >= x0 && draw_labels[i].x < x0 + width && n < cap) {
+			snprintf(out[n], 128, "%s", draw_labels[i].text);
+			++n;
+		}
+	return n;
+}
+
+/* How many of the dialog's buttons carry the danger colour (WARN). */
+static int dialog_warn_buttons(void)
+{
+	int count = dialog_button_count();
+	int width = count * 124 + (count - 1) * 8;
+	int x0 = (1100 - width) / 2, n = 0;
+
+	for (size_t i = 0; i < draw_box_count; ++i)
+		if (draw_boxes[i].y == 413 && draw_boxes[i].x >= x0 && draw_boxes[i].x < x0 + width &&
+		    draw_boxes[i].rgb == (int)0x924525)
+			++n;
+	return n;
+}
+
+/* The body of the dialog on show (the wide lines under its title). */
+static const char *dialog_body(void)
+{
+	for (size_t i = 0; i < draw_label_count; ++i)
+		if (draw_labels[i].x >= 290 && draw_labels[i].x <= 300 &&
+		    draw_labels[i].y >= 290 && draw_labels[i].y <= 320)
+			return draw_labels[i].text;
+	return "";
 }
 
 /* Opens `name` in the folder on show with Enter. */
@@ -699,7 +790,8 @@ static void test_window(void)
 	static const int errnos[] = { EACCES, EPERM, ENOENT, ENAMETOOLONG, EEXIST, ENOTDIR, EISDIR, ENOTEMPTY, EBUSY,
 				      EROFS, ENOSPC, EDQUOT, EXDEV, ELOOP, ESTALE, EINVAL, ENOMEM, EIO, ENOTSUP, ETXTBSY,
 				      EMFILE, ENFILE, EAGAIN, 999999 };
-	char title[128], wanted[PATH_MAX + 32], path[PATH_MAX], kept[PATH_MAX], locked[PATH_MAX], documents[PATH_MAX];
+	char title[128], wanted[PATH_MAX + 32], path[PATH_MAX], kept[PATH_MAX], locked[PATH_MAX], documents[PATH_MAX],
+	     twin[PATH_MAX], forged[PATH_MAX], info_text[PATH_MAX + 128];
 	const char *base;
 	struct canvas_text_field field;
 
@@ -1042,6 +1134,456 @@ static void test_window(void)
 	CHECK_STR(view->message, "已移动 1 项。", "the status line says it was moved");
 	key(127);
 
+	/* A move onto a same-name folder asks 合并 / 替换 / 取消, and starts on
+	 * 合并. 取消 moves nothing; 替换 swaps the twin out whole; 合并 pours the
+	 * source in, keeps what the twin alone had, and asks the old question
+	 * about a same-name file, the answer carrying the rest of the paste. */
+	under(path, project, "并源");
+	make_dir(path);
+	under(kept, path, "共.txt");
+	make_file(kept, "源共");
+	under(kept, path, "独.txt");
+	make_file(kept, "源独");
+	under(twin, project, "二零二六/并源");
+	make_dir(twin);
+	under(kept, twin, "共.txt");
+	make_file(kept, "处共");
+	under(kept, twin, "留.txt");
+	make_file(kept, "处留");
+	key(18);
+	click_entry("并源", 0, 0, 0);
+	key(24);
+	click_entry("二零二六", 0, 0, 1);
+	key(22);
+	CHECK_I(view->dialog, FILES_DIALOG_MERGE, "a move onto a same-name folder asks");
+	CHECK_STR(view->dialog_name, "并源", "naming the folder");
+	CHECK_I(view->dialog_item, 0, "starting on 合并");
+	key(27);
+	CHECK_I(view->dialog, FILES_DIALOG_NONE, "取消 closes the question");
+	under(kept, twin, "共.txt");
+	CHECK_STR(content(kept), "处共", "and the twin stands as it was");
+	under(kept, project, "并源/共.txt");
+	CHECK_STR(content(kept), "源共", "with the source untouched");
+	key(22);
+	dialog_choose(1);
+	CHECK_I(view->dialog, FILES_DIALOG_NONE, "替换 asks nothing more");
+	under(kept, project, "并源");
+	CHECK(!exists(kept), "the source went");
+	under(kept, twin, "共.txt");
+	CHECK_STR(content(kept), "源共", "替换 put the source's file at the name");
+	under(kept, twin, "留.txt");
+	CHECK(!exists(kept), "and took what the twin alone had away");
+	/* Now the merge: the twin is built again beside a fresh source. */
+	under(kept, twin, "共.txt");
+	make_file(kept, "处共");
+	under(kept, twin, "留.txt");
+	make_file(kept, "处留");
+	key(127);
+	under(path, project, "并源");
+	make_dir(path);
+	under(kept, path, "共.txt");
+	make_file(kept, "源共2");
+	key(18);
+	click_entry("并源", 0, 0, 0);
+	key(24);
+	click_entry("二零二六", 0, 0, 1);
+	key(22);
+	dialog_choose(0);
+	CHECK_I(view->dialog, FILES_DIALOG_MERGE_ASK, "合并 asks the old question at the same-name file");
+	CHECK_STR(view->dialog_name, "共.txt", "naming the file");
+	dialog_choose(1);
+	CHECK_I(view->dialog, FILES_DIALOG_NONE, "and 跳过 answers it");
+	under(kept, twin, "共.txt");
+	CHECK_STR(content(kept), "处共", "跳过 left the twin's file alone");
+	under(kept, twin, "独.txt");
+	CHECK_STR(content(kept), "源独", "with what arrived from the source beside it");
+	under(kept, twin, "留.txt");
+	CHECK_STR(content(kept), "处留", "and what the twin alone had stays");
+	under(kept, project, "并源/共.txt");
+	CHECK_STR(content(kept), "源共2", "the skipped file stayed in the source");
+	CHECK_STR(view->message, "没有移动任何项目：同名的项目都跳过了。", "the status line says so");
+	/* The answer carries the rest of the paste: the entry waits, and the
+	 * next paste asks again, this time answered 自动重命名. */
+	key(22);
+	CHECK_I(view->dialog, FILES_DIALOG_MERGE, "the waiting entry asks the folder question again");
+	dialog_choose(0);
+	CHECK_I(view->dialog, FILES_DIALOG_MERGE_ASK, "and the file question again");
+	CHECK_STR(view->dialog_name, "共.txt", "naming the file once more");
+	dialog_choose(2);
+	CHECK_I(view->dialog, FILES_DIALOG_NONE, "自动重命名 answers it");
+	under(kept, twin, "共 (2).txt");
+	CHECK_STR(content(kept), "源共2", "the colliding file arrives under a new name");
+	under(kept, project, "并源");
+	CHECK(!exists(kept), "the source emptied and went");
+	CHECK_STR(view->message, "已移动 1 项。", "the status line says so");
+	CHECK_I(file_browser_clipboard_count(&view->browser), 0, "and the clipboard is empty");
+	key(127);
+
+	/* The merge question counts the folder pairs alone: beside a folder
+	 * twin the clipboard also holds a folder whose twin is a file, and
+	 * the question still says one folder. 合并 keeps going where the
+	 * file twin stops it; its 替换 is the danger-coloured answer, 合并
+	 * never is, and 替换 is the word everywhere a dialog takes something
+	 * away. */
+	under(path, project, "混源");
+	make_dir(path);
+	under(kept, path, "内.txt");
+	make_file(kept, "混内");
+	under(path, project, "混档");
+	make_dir(path);
+	under(kept, path, "档.txt");
+	make_file(kept, "档源");
+	under(twin, project, "二零二六/混源");
+	make_dir(twin);
+	under(kept, twin, "处.txt");
+	make_file(kept, "混处");
+	under(twin, project, "二零二六/混档");
+	make_file(twin, "混档处");
+	key(18);
+	click_entry("混源", 1, 0, 0);
+	click_entry("混档", 1, 0, 0);
+	key(24);
+	click_entry("二零二六", 0, 0, 1);
+	key(22);
+	CHECK_I(view->dialog, FILES_DIALOG_MERGE, "a folder twin and a file twin ask the merge question");
+	CHECK_STR(view->dialog_name, "混源", "naming the first folder twin");
+	CHECK_I(view->dialog_count, 1, "the question counts the folder alone, not the file twin");
+	draw_window();
+	{
+		char buttons[4][128];
+
+		CHECK_STR(dialog_body(), "「混源」在这里已经有一个同名的文件夹。", "the body speaks of one folder");
+		CHECK_I(dialog_button_labels(buttons, 4), 3, "the merge question has three answers");
+		CHECK_STR(buttons[0], "合并", "the first keeps what the destination had");
+		CHECK_STR(buttons[1], "替换", "the taking-away answer is called 替换");
+		CHECK_STR(buttons[2], "取消", "with 取消 last");
+	}
+	CHECK_I(view->dialog_item, 0, "starting on 合并");
+	draw_window();
+	CHECK_I(dialog_warn_buttons(), 0, "and 合并 is not the danger colour");
+	arrow(FILES_ARROW_RIGHT, 0, 0);
+	CHECK_I(view->dialog_item, 1, "Right moves to 替换");
+	draw_window();
+	CHECK_I(dialog_warn_buttons(), 1, "替换 alone carries the danger colour");
+	arrow(FILES_ARROW_RIGHT, 0, 0);
+	draw_window();
+	CHECK_I(dialog_warn_buttons(), 0, "取消 does not");
+	arrow(FILES_ARROW_LEFT, 0, 0);
+	arrow(FILES_ARROW_LEFT, 0, 0);
+	dialog_choose(0);
+	/* 混源 merges without a question (its names differ); the file twin of
+	 * 混档 stops the paste, and the file question opens in the merge's
+	 * own words. */
+	CHECK_I(view->dialog, FILES_DIALOG_MERGE_ASK, "the folder whose twin is a file asks the file question");
+	CHECK_STR(view->dialog_name, "混档", "naming it");
+	CHECK_I(view->dialog_no_replace, 0, "the name at the destination belongs to a file");
+	draw_window();
+	{
+		char buttons[4][128];
+
+		CHECK_STR(dialog_body(),
+			  "「混档」在这里是一个文件，替换会用这个文件夹把它换掉。这个答案也用于这次移动里其余的同名文件。取消：剩下的不再移动，已移入的保留。",
+			  "the body says what is taken and what 取消 spares");
+		CHECK_I(dialog_button_labels(buttons, 4), 4, "a file at the destination keeps the four answers");
+		CHECK_STR(buttons[0], "替换", "starting from 替换");
+		CHECK_STR(buttons[3], "取消", "with 取消 last");
+	}
+	CHECK_I(view->dialog_item, 2, "still starting on the safe 自动重命名");
+	draw_window();
+	CHECK_I(dialog_warn_buttons(), 0, "the file question colours no answer as danger");
+	dialog_choose(0);
+	CHECK_I(view->dialog, FILES_DIALOG_NONE, "替换 answers it without asking again");
+	CHECK(is_dir(twin), "替换 put the folder where the file was");
+	under(kept, twin, "档.txt");
+	CHECK_STR(content(kept), "档源", "with its content inside");
+	under(kept, project, "二零二六/混源/处.txt");
+	CHECK_STR(content(kept), "混处", "and what 混源 merged stays beside it");
+	under(kept, project, "混源");
+	CHECK(!exists(kept), "the sources went");
+	CHECK_I(file_browser_clipboard_count(&view->browser), 0, "with the clipboard empty");
+	key(127);
+
+	/* A source file over a folder at the destination: the question says
+	 * the name there is a folder's, offers no 替换, starts on 跳过, and
+	 * every answer leaves the pair alone, with the why on the status
+	 * line. */
+	under(path, project, "带夹");
+	make_dir(path);
+	under(kept, path, "冲.txt");
+	make_file(kept, "源冲");
+	under(twin, project, "二零二六/带夹");
+	make_dir(twin);
+	under(kept, twin, "冲.txt");
+	make_dir(kept);
+	under(wanted, twin, "冲.txt/里面.txt");
+	make_file(wanted, "里头");
+	key(18);
+	click_entry("带夹", 0, 0, 0);
+	key(24);
+	click_entry("二零二六", 0, 0, 1);
+	key(22);
+	dialog_choose(0);
+	CHECK_I(view->dialog, FILES_DIALOG_MERGE_ASK, "a source file over a folder asks in the merge");
+	CHECK_STR(view->dialog_name, "冲.txt", "naming the file");
+	CHECK_I(view->dialog_no_replace, 1, "and says the name at the destination is a folder's");
+	draw_window();
+	{
+		char buttons[4][128];
+
+		CHECK_STR(dialog_body(),
+			  "「冲.txt」在目标文件夹「带夹」里是一个文件夹，不能替换。这个答案也用于这次移动里其余的同名文件。取消：剩下的不再移动，已移入的保留。",
+			  "the body says why there is no 替换");
+		CHECK_I(dialog_button_labels(buttons, 4), 3, "no 替换 for a name a folder holds");
+		CHECK_STR(buttons[0], "跳过", "跳过 first");
+		CHECK_STR(buttons[1], "自动重命名", "自动重命名 next");
+		CHECK_STR(buttons[2], "取消", "取消 last");
+	}
+	CHECK_I(view->dialog_item, 0, "starting on 跳过, the answer that keeps everything");
+	dialog_choose(0);
+	CHECK_I(view->dialog, FILES_DIALOG_NONE, "the answer closes the question");
+	CHECK_STR(view->message, "「冲.txt」在目标文件夹「带夹」里是一个文件夹，没有替换。",
+		  "the status line says the why");
+	under(kept, twin, "冲.txt/里面.txt");
+	CHECK_STR(content(kept), "里头", "the destination's folder keeps its content");
+	under(kept, project, "带夹/冲.txt");
+	CHECK_STR(content(kept), "源冲", "with the source's file staying in the source");
+	CHECK_I(file_browser_clipboard_count(&view->browser), 1, "the folder waits on the clipboard");
+	/* This pair can never finish: no answer moves the file, so the window
+	 * leaves the folder with the user, who would take it away another
+	 * way. The test takes it off the tree directly. */
+	file_browser_clipboard_clear(&view->browser);
+	under(kept, project, "带夹/冲.txt");
+	CHECK(remove(kept) == 0, "the kept file lets itself be taken away");
+	under(kept, project, "带夹");
+	CHECK(rmdir(kept) == 0, "and the emptied folder with it");
+	key(127);
+
+	/* What the first pass of a merge moved counts in the answer's story:
+	 * a.txt is ahead of the asked file in the listing's order (the walk
+	 * takes a layer's names in that order), so the ask comes after it
+	 * moved, and 跳过 answers with both numbers in one line. */
+	under(path, project, "顺源");
+	make_dir(path);
+	under(kept, path, "a.txt");
+	make_file(kept, "顺甲");
+	under(kept, path, "同.txt");
+	make_file(kept, "顺同");
+	under(twin, project, "二零二六/顺源");
+	make_dir(twin);
+	under(kept, twin, "同.txt");
+	make_file(kept, "处顺");
+	key(18);
+	click_entry("顺源", 0, 0, 0);
+	key(24);
+	click_entry("二零二六", 0, 0, 1);
+	key(22);
+	dialog_choose(0);
+	CHECK_I(view->dialog, FILES_DIALOG_MERGE_ASK, "the merge asks about 同.txt");
+	CHECK_STR(view->dialog_name, "同.txt", "naming it");
+	dialog_choose(1);
+	CHECK_STR(view->message, "已移动 1 项，同名的项目跳过了 1 项。",
+		  "what the first pass moved counts in the answer's story");
+	under(kept, twin, "同.txt");
+	CHECK_STR(content(kept), "处顺", "跳过 left the twin's file alone");
+	under(kept, project, "顺源/同.txt");
+	CHECK_STR(content(kept), "顺同", "with the source's file staying in the source");
+	file_browser_clipboard_clear(&view->browser);
+	under(kept, project, "顺源/同.txt");
+	CHECK(remove(kept) == 0, "the kept file lets itself be taken away");
+	under(kept, project, "顺源");
+	CHECK(rmdir(kept) == 0, "and the emptied source folder");
+	under(kept, twin, "a.txt");
+	CHECK(remove(kept) == 0, "what arrived lets itself be taken away");
+	key(18);
+	key(127);
+
+	/* A plain paste whose only conflict is a file over a folder: the
+	 * question has no 替换, says what holds the name, starts on 跳过, and
+	 * the answer leaves everything with the why on the status line. */
+	under(path, project, "挡.txt");
+	make_file(path, "挡源");
+	under(twin, project, "二零二六/挡.txt");
+	make_dir(twin);
+	under(kept, twin, "占.txt");
+	make_file(kept, "占处");
+	key(18);
+	click_entry("挡.txt", 0, 0, 0);
+	key(24);
+	click_entry("二零二六", 0, 0, 1);
+	key(22);
+	CHECK_I(view->dialog, FILES_DIALOG_PASTE, "a file onto a folder asks the paste question");
+	CHECK_STR(view->dialog_name, "挡.txt", "naming the file");
+	CHECK_I(view->dialog_no_replace, 1, "nothing at the destination would be replaced");
+	draw_window();
+	{
+		char buttons[4][128];
+
+		CHECK_STR(dialog_body(), "「挡.txt」在这里是一个文件夹，不会替换。",
+			  "the body says a folder holds the name");
+		CHECK_I(dialog_button_labels(buttons, 4), 3, "no 替换 for the pair a file cannot win");
+		CHECK_STR(buttons[0], "跳过", "跳过 first");
+		CHECK_STR(buttons[1], "自动重命名", "自动重命名 next");
+		CHECK_STR(buttons[2], "取消", "取消 last");
+	}
+	CHECK_I(view->dialog_item, 0, "starting on 跳过");
+	dialog_choose(0);
+	CHECK_I(view->dialog, FILES_DIALOG_NONE, "the answer closes the question");
+	CHECK_STR(view->message, "「挡.txt」在这里是一个文件夹，没有替换。", "the status line says the why");
+	under(kept, twin, "占.txt");
+	CHECK_STR(content(kept), "占处", "the folder keeps its content");
+	under(kept, project, "挡.txt");
+	CHECK_STR(content(kept), "挡源", "with the file staying where it was");
+	CHECK_I(file_browser_clipboard_count(&view->browser), 1, "the skipped cut stays on the clipboard");
+	file_browser_clipboard_clear(&view->browser);
+	under(kept, project, "挡.txt");
+	CHECK(remove(kept) == 0, "the file lets itself be taken away");
+	key(18);
+	key(127);
+
+	/* A mix — one file over a folder, one over a file — keeps the four
+	 * answers, and the engine refuses the pair the file cannot win while
+	 * 替换 does its plain work on the other. */
+	under(path, project, "混挡.txt");
+	make_file(path, "混源");
+	under(path, project, "混同.txt");
+	make_file(path, "混同源");
+	under(twin, project, "二零二六/混挡.txt");
+	make_dir(twin);
+	under(twin, project, "二零二六/混同.txt");
+	make_file(twin, "混同处");
+	key(18);
+	click_entry("混挡.txt", 1, 0, 0);
+	click_entry("混同.txt", 1, 0, 0);
+	key(24);
+	click_entry("二零二六", 0, 0, 1);
+	key(22);
+	CHECK_I(view->dialog, FILES_DIALOG_PASTE, "a mixed set asks the plain paste question");
+	CHECK_I(view->dialog_no_replace, 0, "with a file-vs-file pair among them, 替换 is offered");
+	draw_window();
+	{
+		char buttons[4][128];
+
+		CHECK_I(dialog_button_labels(buttons, 4), 4, "four answers on show");
+		CHECK_STR(buttons[0], "替换", "替换 first");
+		CHECK_STR(buttons[3], "取消", "取消 last");
+	}
+	CHECK_I(view->dialog_item, 2, "starting on the safe 自动重命名");
+	dialog_choose(0);
+	CHECK_I(view->dialog, FILES_DIALOG_NONE, "替换 answers without asking again");
+	CHECK_STR(view->message, "已移动 1 项：「混挡.txt」在这里是一个文件夹，没有替换。",
+		  "the plain pair moved, the folder pair says why");
+	under(path, project, "二零二六/混挡.txt");
+	CHECK(is_dir(path), "the folder is still a folder");
+	under(kept, project, "二零二六/混同.txt");
+	CHECK_STR(content(kept), "混同源", "with the plain pair replaced as 替换 said");
+	under(kept, project, "混挡.txt");
+	CHECK_STR(content(kept), "混源", "the refused file stayed where it was");
+	CHECK_I(file_browser_clipboard_count(&view->browser), 1, "the refused cut stays on the clipboard");
+	file_browser_clipboard_clear(&view->browser);
+	under(kept, project, "混挡.txt");
+	CHECK(remove(kept) == 0, "the refused file lets itself be taken away");
+	under(kept, project, "二零二六/混同.txt");
+	CHECK(remove(kept) == 0, "and the replaced file");
+	key(18);
+	key(127);
+
+	/* A rename of a file onto a folder's name asks without 替换; 跳过
+	 * keeps everything and says why, 自动重命名 finds the file a name
+	 * beside the folder. */
+	under(path, project, "重名文件夹");
+	make_dir(path);
+	under(path, project, "旧名.txt");
+	make_file(path, "旧文");
+	key(18);
+	click_entry("旧名.txt", 0, 0, 0);
+	sequence("\x1bOQ");
+	key(1);
+	type("重名文件夹");
+	key('\r');
+	CHECK_I(view->dialog, FILES_DIALOG_RENAME, "a rename onto a folder's name asks");
+	CHECK_STR(view->dialog_name, "重名文件夹", "naming it");
+	CHECK_I(view->dialog_no_replace, 1, "nothing would be replaced");
+	draw_window();
+	{
+		char buttons[4][128];
+
+		CHECK_STR(dialog_body(), "「重名文件夹」在这里是一个文件夹，文件不会替换它。",
+			  "the body says a folder holds the name");
+		CHECK_I(dialog_button_labels(buttons, 4), 3, "no 替换 for the pair a file cannot win");
+		CHECK_STR(buttons[0], "跳过", "跳过 first");
+		CHECK_STR(buttons[2], "取消", "取消 last");
+	}
+	CHECK_I(view->dialog_item, 0, "starting on 跳过");
+	dialog_choose(0);
+	CHECK_STR(view->message, "「重名文件夹」在这里是一个文件夹，没有替换。", "the status line says the why");
+	under(kept, project, "旧名.txt");
+	CHECK_STR(content(kept), "旧文", "and the file keeps its name");
+	sequence("\x1bOQ");
+	key(1);
+	type("重名文件夹");
+	key('\r');
+	CHECK_I(view->dialog, FILES_DIALOG_RENAME, "the question asks again");
+	dialog_choose(1);
+	CHECK_I(view->dialog, FILES_DIALOG_NONE, "自动重命名 answers it");
+	under(kept, project, "重名文件夹 (2)");
+	CHECK(exists(kept) && !is_dir(kept), "the file arrives beside the folder under a name of its own");
+	/* The keyboard leaves the renamed row under the focus: the test moves
+	 * the focus to an entry that stays, before taking its leftovers away
+	 * directly (the next input's guard looks at the focused row). The
+	 * window stays in the project folder for the next section. */
+	click_entry("二零二六", 0, 0, 0);
+	under(kept, project, "重名文件夹 (2)");
+	CHECK(remove(kept) == 0, "the test takes the arrived file back");
+	under(kept, project, "重名文件夹");
+	CHECK(rmdir(kept) == 0, "and the folder with it");
+	key(18);
+
+	/* A restore that would put a plain file where a folder sits now asks
+	 * without 替换; 跳过 keeps the folder and says why, and the entry
+	 * waits in the trash for another try. */
+	under(path, project, "还源.txt");
+	make_file(path, "还原内容");
+	key(18);
+	click_entry("还源.txt", 0, 0, 0);
+	sequence("\x1b[3~");
+	CHECK_STR(view->message, "已把「还源.txt」移到回收站。", "the file goes into the trash");
+	under(path, project, "还源.txt");
+	make_dir(path);
+	click_place(4);
+	context_on("还源.txt");
+	menu_click(ACT_RESTORE);
+	CHECK_I(view->dialog, FILES_DIALOG_RESTORE, "a restore onto a taken place asks");
+	CHECK_I(view->dialog_no_replace, 1, "the place is a folder's: no 替换");
+	draw_window();
+	{
+		char buttons[4][128];
+
+		under(wanted, project, "还源.txt");
+		snprintf(info_text, sizeof(info_text),
+			 "「还源.txt」原来的位置是 %s，那里现在是一个文件夹，不会替换。", wanted);
+		CHECK_STR(dialog_body(), info_text, "the body says a folder sits there");
+		CHECK_I(dialog_button_labels(buttons, 4), 3, "no 替换 for the pair a file cannot win");
+		CHECK_STR(buttons[0], "跳过", "跳过 first");
+		CHECK_STR(buttons[2], "取消", "取消 last");
+	}
+	CHECK_I(view->dialog_item, 0, "starting on 跳过");
+	dialog_choose(0);
+	CHECK_STR(view->message, "「还源.txt」在这里是一个文件夹，没有替换。", "the status line says the why");
+	CHECK_I(file_browser_trash_count(&view->browser), 2, "the entry waits in the trash for another try");
+	/* The test takes its entry out of the trash for good, and goes back
+	 * down to the folder of the tree the next section works in. */
+	context_on("还源.txt");
+	menu_click(ACT_DELETE);
+	CHECK_I(view->dialog, FILES_DIALOG_DELETE, "deleting for good asks");
+	dialog_choose(0);
+	CHECK_I(file_browser_trash_count(&view->browser), 1, "and the entry is gone");
+	click_place(0);
+	open_entry("项目");
+	/* The placeholder folder the section made goes, with the listing fresh
+	 * from the Enter (the focused row is not the one being taken away). */
+	under(kept, project, "还源.txt");
+	CHECK(rmdir(kept) == 0, "and the placeholder folder with it");
+
 	/* The trash: the toolbar, restore, restore onto a taken place, delete for
 	 * good, and emptying it from its row of the sidebar. */
 	under(path, trash_files, "资料库");
@@ -1086,6 +1628,9 @@ static void test_window(void)
 	menu_click(ACT_RESTORE);
 	CHECK_I(view->dialog, FILES_DIALOG_RESTORE, "restoring onto a taken place asks");
 	CHECK_STR(view->dialog_name, "资料库", "naming the folder");
+	CHECK_STR(view->dialog_path, kept, "naming the original place in full");
+	CHECK_I(view->dialog_mismatch, 0, "the record names the entry it sits with");
+	CHECK_I(view->dialog_item, 2, "and does not start on 替换");
 	key(27);
 	CHECK_I(view->dialog, FILES_DIALOG_NONE, "Esc keeps it in the trash");
 	CHECK_I(file_browser_trash_count(&view->browser), 2, "both entries are still there");
@@ -1095,6 +1640,38 @@ static void test_window(void)
 	CHECK_I(file_browser_trash_count(&view->browser), 1, "自动重命名 puts it back under another name");
 	CHECK_I(entries_in(project), 4, "beside the folder in the way, with the copy and the new folder");
 	CHECK_STR(view->message, "已把 1 项还原到原来的位置。", "the status line says so");
+	/* A record that points at another file than the entry it sits with (a
+	 * forged or hand-edited one) says so, names the file, and does not
+	 * start on 替换. The entry here is 3表格.csv, whose true place is held
+	 * by a placeholder; its record is pointed at a plain-named file. */
+	under(forged, project, "zzz-plain.txt");
+	make_file(forged, "plain");
+	under(path, trash_info, "3表格.csv.trashinfo");
+	snprintf(info_text, sizeof(info_text),
+		 "[Trash Info]\nPath=%s\nDeletionDate=2026-12-09T00:00:00\n", forged);
+	make_file(path, info_text);
+	context_on("3表格.csv");
+	menu_click(ACT_RESTORE);
+	CHECK_I(view->dialog, FILES_DIALOG_RESTORE, "the forged record asks, its place is taken");
+	CHECK_I(view->dialog_mismatch, 1, "and says the record points at another name");
+	CHECK_STR(view->dialog_path, forged, "naming the file the record points at");
+	CHECK_I(view->dialog_item, 2, "and does not start on 替换");
+	key(27);
+	CHECK_I(view->dialog, FILES_DIALOG_NONE, "Esc keeps the entry in the trash");
+	/* The true record asks as before, naming the entry's own place. The
+	 * place is taken by a placeholder, so the question comes back. */
+	snprintf(info_text, sizeof(info_text),
+		 "[Trash Info]\nPath=%s/3%%E8%%A1%%A8%%E6%%A0%%BC.csv\nDeletionDate=2026-12-09T00:00:00\n",
+		 project);
+	make_file(path, info_text);
+	under(kept, project, "3表格.csv");
+	make_file(kept, "占位");
+	context_on("3表格.csv");
+	menu_click(ACT_RESTORE);
+	CHECK_I(view->dialog, FILES_DIALOG_RESTORE, "the true record asks as before");
+	CHECK_I(view->dialog_mismatch, 0, "naming its own entry again");
+	CHECK_STR(view->dialog_path, kept, "and the entry's own place in full");
+	key(27);
 	/* Delete for good asks first. */
 	under(path, trash_files, "3表格.csv");
 	click_entry("3表格.csv", 0, 0, 0);

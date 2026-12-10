@@ -546,17 +546,34 @@ static int dialog_count(const struct files_ui *view)
 {
 	if (view->dialog == FILES_DIALOG_NONE)
 		return 0;
+	if (view->dialog == FILES_DIALOG_MERGE)
+		return 3;
+	/* A question whose every answer keeps the destination — the merge's
+	 * question about a name a folder holds, and the paste, rename and
+	 * restore questions about a file meeting a folder — has no 替换: a
+	 * file never replaces a folder. */
+	if (view->dialog == FILES_DIALOG_MERGE_ASK || view->dialog == FILES_DIALOG_PASTE ||
+	    view->dialog == FILES_DIALOG_RENAME || view->dialog == FILES_DIALOG_RESTORE)
+		return view->dialog_no_replace ? 3 : 4;
 	return view->dialog == FILES_DIALOG_DELETE || view->dialog == FILES_DIALOG_EMPTY ? 2 : 4;
 }
 
 static const char *dialog_label(const struct files_ui *view, int item)
 {
-	static const char *const conflict[] = { "覆盖", "跳过", "自动重命名", "取消" };
+	static const char *const conflict[] = { "替换", "跳过", "自动重命名", "取消" };
+	static const char *const merge[] = { "合并", "替换", "取消" };
+	static const char *const keep[] = { "跳过", "自动重命名", "取消" };
 
 	if (view->dialog == FILES_DIALOG_DELETE)
 		return item ? "取消" : "彻底删除";
 	if (view->dialog == FILES_DIALOG_EMPTY)
 		return item ? "取消" : "清空回收站";
+	if (view->dialog == FILES_DIALOG_MERGE)
+		return item >= 0 && item < 3 ? merge[item] : "";
+	if (view->dialog_no_replace &&
+	    (view->dialog == FILES_DIALOG_MERGE_ASK || view->dialog == FILES_DIALOG_PASTE ||
+	     view->dialog == FILES_DIALOG_RENAME || view->dialog == FILES_DIALOG_RESTORE))
+		return item >= 0 && item < 3 ? keep[item] : "";
 	return item >= 0 && item < 4 ? conflict[item] : "";
 }
 
@@ -578,10 +595,19 @@ static void dialog_open(struct files_ui *view, enum files_ui_dialog dialog, cons
 	view->dialog = dialog;
 	snprintf(view->dialog_name, sizeof(view->dialog_name), "%s", name ? name : "");
 	view->dialog_count = count;
-	/* A question that destroys starts on 取消; one about a name starts on 自动重命名. */
+	view->dialog_path[0] = '\0';
+	view->dialog_reason[0] = '\0';
+	view->dialog_mismatch = 0;
+	/* A question that destroys starts on 取消; one about a name starts on
+	 * 自动重命名; the merge starts on 合并, and a question whose answers
+	 * all keep the destination starts on 跳过, the answer that goes on. */
 	view->dialog_item = dialog_count(view) - 1;
 	if (dialog_count(view) == 4)
 		view->dialog_item = 2;
+	if (dialog == FILES_DIALOG_MERGE)
+		view->dialog_item = 0;
+	if (view->dialog_no_replace && dialog_count(view) == 3)
+		view->dialog_item = 0;
 	view->focus = FILES_FOCUS_DIALOG;
 }
 
@@ -734,6 +760,10 @@ static void paste(struct files_ui *view)
 	char first[NAME_MAX + 1];
 	size_t conflicts;
 
+	/* A new paste counts its own work; what an earlier one moved before
+	   it stopped to ask is over. */
+	view->paste_done_moved = 0;
+	view->paste_done_skipped = 0;
 	if (!file_browser_clipboard_count(b)) {
 		say(view, 1, "剪贴板是空的：先复制或剪切一些项目。");
 		return;
@@ -744,24 +774,103 @@ static void paste(struct files_ui *view)
 	}
 	conflicts = file_browser_paste_conflicts(b, first);
 	if (conflicts) {
+		char folder[NAME_MAX + 1];
+		char file_on_folder[NAME_MAX + 1];
+		size_t folders;
+
+		/* A move onto a same-name folder asks what a copy never does:
+		 * pour it in, swap it out whole, or leave everything be. The
+		 * question counts the folder pairs alone — an entry meeting a
+		 * plain file is the file question the merge asks on its way. */
+		folders = file_browser_paste_folder_conflict(b, folder);
+		if (b->clipboard_op == FILE_CLIPBOARD_CUT && folders > 0) {
+			view->paste_merge = 1;
+			dialog_open(view, FILES_DIALOG_MERGE, folder, folders);
+			return;
+		}
+		/* When every conflict of the paste is a plain file meeting a
+		 * folder — the pairs a file can never win — the question has
+		 * no 替换 to offer. A mix keeps the plain question, and the
+		 * engine's rule guards the pairs. */
+		view->dialog_no_replace =
+			file_browser_paste_file_on_folder_conflicts(b, file_on_folder) == conflicts;
+		view->paste_merge = 0;
 		dialog_open(view, FILES_DIALOG_PASTE, first, conflicts);
 		return;
 	}
+	view->dialog_no_replace = 0;
+	view->paste_merge = 0;
 	paste_apply(view, FILE_CONFLICT_OVERWRITE);
 }
 
 static void paste_apply(struct files_ui *view, enum file_conflict_policy policy)
 {
+	struct file_browser *b = &view->browser;
 	struct file_op_result result;
-	int cut = file_browser_clipboard_op(&view->browser) == FILE_CLIPBOARD_CUT;
+	size_t moved, skipped;
+	int cut = file_browser_clipboard_op(b) == FILE_CLIPBOARD_CUT;
+	int merge = view->paste_merge;
+	int rc;
 
-	if (file_browser_clipboard_paste(&view->browser, policy, &result) != 0)
-		files_ui_engine_error(view, "粘贴失败", &result);
-	else if (!result.succeeded)
-		say(view, 0, "%s：同名的项目都跳过了。", cut ? "没有移动任何项目" : "没有粘贴任何项目");
+	if (merge)
+		rc = file_browser_clipboard_paste_merge(b, policy, &result);
 	else
-		say(view, 0, cut ? "已移动 %zu 项%s。" : "已粘贴 %zu 项%s。", result.succeeded,
-		    result.skipped ? "，同名的项目跳过了" : "");
+		rc = file_browser_clipboard_paste(b, policy, &result);
+	if (result.needs_decision) {
+		/* The merge met a same-name entry nobody has decided about:
+		 * the question says which name is taken where, and the answer
+		 * carries the rest of this paste. The engine stops the paste
+		 * without a loss and returns 0 for it, so only the flag tells
+		 * it. When the name at the destination belongs to a folder,
+		 * there is no 替换: a file never replaces a folder. A hard
+		 * failure that came before the question is said now, and the
+		 * status line keeps saying it while the question stands. */
+		char name[NAME_MAX + 1];
+
+		if (result.ask_failed > 0)
+			say(view, 1, "有 %zu 项没有移动，第一条失败在「%s」：%s。",
+			    result.ask_failed, base_name(result.ask_fail_path),
+			    files_ui_errno_text(result.err_no));
+		view->paste_merge = 1;
+		view->dialog_no_replace = result.ask_dst_is_dir ? 1 : 0;
+		view->paste_done_moved += result.succeeded;
+		view->paste_done_skipped += result.skipped;
+		copy_short(name, sizeof(name), base_name(result.path));
+		dialog_open(view, FILES_DIALOG_MERGE_ASK, name, 1);
+		snprintf(view->dialog_reason, sizeof(view->dialog_reason), "%s", result.message);
+		return;
+	}
+	view->paste_merge = 0;
+	/* The paste is over: what it moved and skipped across all its stops
+	   makes one story, the user's. */
+	moved = result.succeeded + view->paste_done_moved;
+	skipped = result.skipped + view->paste_done_skipped;
+	view->paste_done_moved = 0;
+	view->paste_done_skipped = 0;
+	if (rc != 0) {
+		if (merge && (moved || result.remaining))
+			say(view, 1, "合并没有完成：已移入 %zu 项，还有 %zu 项留在原处；失败在「%s」：%s。",
+			    moved, result.remaining, base_name(result.path),
+			    files_ui_errno_text(result.err_no));
+		else
+			files_ui_engine_error(view, "粘贴失败", &result);
+	} else if (result.message[0] && moved) {
+		/* A word of the engine's own — a spared pair, or a merge that
+		   had nothing to carry — says more than the plain counting. */
+		say(view, 0, "%s %zu 项：%s", cut ? "已移动" : "已粘贴", moved, result.message);
+	} else if (!moved) {
+		if (result.message[0])
+			say(view, 0, "%s", result.message);
+		else
+			say(view, 0, "%s：同名的项目都跳过了。", cut ? "没有移动任何项目" : "没有粘贴任何项目");
+	} else {
+		char note[64];
+
+		note[0] = '\0';
+		if (skipped)
+			snprintf(note, sizeof(note), "，同名的项目跳过了 %zu 项", skipped);
+		say(view, 0, "%s %zu 项%s。", cut ? "已移动" : "已粘贴", moved, note);
+	}
 	files_ui_settle(view);
 }
 
@@ -836,8 +945,24 @@ static void restore(struct files_ui *view)
 	/* The first entry whose old place is taken again names the question. */
 	for (at = 0; at < count; ++at) {
 		name = target_name(view, at);
-		if (name && file_browser_restore_conflict(b, name) == 1) {
-			dialog_open(view, FILES_DIALOG_RESTORE, name, 0);
+	if (name && file_browser_restore_conflict(b, name) == 1) {
+		struct file_trash_info info;
+		const char *slash;
+
+		/* A restore that would put a plain file where a folder sits
+		 * now asks without 替换: the pair a file can never win. */
+		view->dialog_no_replace =
+			file_browser_restore_file_on_folder(b, name) == 1 ? 1 : 0;
+		dialog_open(view, FILES_DIALOG_RESTORE, name, 0);
+			/* The record's own way home, shown so the window names what a
+			 * replace would take, and whether the record still points at
+			 * the entry it sits with (only a forged or hand-edited one does
+			 * not). Filled after the dialog opened, which clears the fields. */
+			if (file_browser_trash_info(b, name, &info) == 0) {
+				snprintf(view->dialog_path, sizeof(view->dialog_path), "%s", info.original_path);
+				slash = strrchr(info.original_path, '/');
+				view->dialog_mismatch = !slash || strcmp(slash + 1, name) != 0;
+			}
 			return;
 		}
 	}
@@ -850,6 +975,8 @@ static void restore_apply(struct files_ui *view, enum file_conflict_policy polic
 
 	if (file_browser_restore_selected(&view->browser, policy, &result) != 0)
 		files_ui_engine_error(view, "从回收站还原失败", &result);
+	else if (!result.succeeded && result.message[0])
+		say(view, 0, "%s", result.message);
 	else if (!result.succeeded)
 		say(view, 0, "没有还原任何项目：原位置被占用的都跳过了。");
 	else
@@ -1051,6 +1178,11 @@ static void name_confirm(struct files_ui *view, int leaving)
 		return;
 	}
 	if (file_browser_name_exists(b, name) == 1) {
+		/* A file renamed onto a folder asks without 替换: the pair a
+		 * file can never win. */
+		view->dialog_no_replace =
+			file_browser_name_is_dir(b, name) == 1 &&
+			file_browser_name_is_dir(b, view->name_old) == 0;
 		dialog_open(view, FILES_DIALOG_RENAME, name, 1);
 		return;
 	}
@@ -1065,6 +1197,8 @@ static void rename_apply(struct files_ui *view, enum file_conflict_policy policy
 	strcpy(old, view->name_old);
 	if (file_browser_rename(&view->browser, view->name_old, view->name_box.buf, policy, &result) != 0)
 		files_ui_engine_error(view, "重命名失败", &result);
+	else if (result.skipped && result.message[0])
+		say(view, 0, "%s", result.message);
 	else if (result.skipped)
 		say(view, 0, "名字没有改：这里已经有「%s」。", view->name_box.buf);
 	else
@@ -1287,20 +1421,67 @@ static enum files_ui_result dialog_run(struct files_ui *view, const struct files
 	if (item < 0 || item >= count)
 		return FILES_UI_HANDLED;
 	view->dialog = FILES_DIALOG_NONE;
+	view->dialog_no_replace = 0;
 	/* 取消: back to the name box when a rename asked, else to the list. */
 	if (item == count - 1) {
+		view->paste_merge = 0;
 		view->focus = view->name_old[0] ? FILES_FOCUS_NAME : FILES_FOCUS_LIST;
 		return FILES_UI_HANDLED;
 	}
 	switch (dialog) {
-	case FILES_DIALOG_PASTE: paste_apply(view, (enum file_conflict_policy)item); break;
-	case FILES_DIALOG_RENAME: rename_apply(view, (enum file_conflict_policy)item); break;
-	case FILES_DIALOG_RESTORE: restore_apply(view, (enum file_conflict_policy)item); break;
+	case FILES_DIALOG_PASTE:
+		/* The plain answers of any paste, minus 替换 when every
+		 * conflict of the paste is a file meeting a folder — the
+		 * engine refuses that pair whatever the answer. */
+		if (count == 4)
+			paste_apply(view, (enum file_conflict_policy)item);
+		else
+			paste_apply(view, item == 1 ? FILE_CONFLICT_AUTORENAME : FILE_CONFLICT_SKIP);
+		break;
+	case FILES_DIALOG_MERGE:
+		/* 合并 pours the folder into its same-name twin, entry by
+		 * entry, and asks the old question when a file meets one;
+		 * 替换 swaps the old folder out whole, as a move always did. */
+		if (item == 0) {
+			view->paste_merge = 1;
+			paste_apply(view, FILE_CONFLICT_MERGE);
+		} else if (item == 1) {
+			view->paste_merge = 0;
+			paste_apply(view, FILE_CONFLICT_OVERWRITE);
+		}
+		break;
+	case FILES_DIALOG_MERGE_ASK:
+		/* The file question in the middle of a merging paste: the
+		 * plain answers of any paste, minus 替换 when the name at the
+		 * destination belongs to a folder — the pair cannot destroy
+		 * it, whatever the answer. (The dialog is already closed
+		 * here, so the button count is the one taken at the top.) */
+		if (count == 4)
+			paste_apply(view, (enum file_conflict_policy)item);
+		else
+			paste_apply(view, item == 1 ? FILE_CONFLICT_AUTORENAME : FILE_CONFLICT_SKIP);
+		break;
+	case FILES_DIALOG_RENAME:
+		/* A file renamed onto a folder has no 替换 answer either. */
+		if (count == 4)
+			rename_apply(view, (enum file_conflict_policy)item);
+		else
+			rename_apply(view, item == 1 ? FILE_CONFLICT_AUTORENAME : FILE_CONFLICT_SKIP);
+		break;
+	case FILES_DIALOG_RESTORE:
+		/* Nor has a restore that would put a file where a folder sits. */
+		if (count == 4)
+			restore_apply(view, (enum file_conflict_policy)item);
+		else
+			restore_apply(view, item == 1 ? FILE_CONFLICT_AUTORENAME : FILE_CONFLICT_SKIP);
+		break;
 	case FILES_DIALOG_DELETE: delete_forever(view); break;
 	case FILES_DIALOG_EMPTY: empty_trash(view); break;
 	default: break;
 	}
-	if (view->focus == FILES_FOCUS_DIALOG)
+	/* A dialog on show keeps the keyboard: a merging paste that asked
+	 * about a same-name file opened the next question on its way out. */
+	if (view->focus == FILES_FOCUS_DIALOG && view->dialog == FILES_DIALOG_NONE)
 		view->focus = FILES_FOCUS_LIST;
 	return FILES_UI_HANDLED;
 }
@@ -1649,24 +1830,67 @@ static void dialog_draw(struct paint *p, struct files_ui *view)
 {
 	struct files_rect r = rect((FW_WIDTH - FW_DIALOG_W) / 2, (FW_HEIGHT - FW_DIALOG_H) / 2, FW_DIALOG_W, FW_DIALOG_H);
 	const char *title = "";
-	char body[NAME_MAX + 96];
+	char body[PATH_MAX + NAME_MAX + 192];
 	const char *name = view->dialog_name;
 
 	switch (view->dialog) {
 	case FILES_DIALOG_PASTE:
 		title = "替换同名项目";
-		if (view->dialog_count == 1)
+		if (view->dialog_no_replace) {
+			/* Every conflict of this paste is a file meeting a
+			 * folder: none of the answers replaces anything. */
+			title = "这里是一个文件夹";
+			if (view->dialog_count == 1)
+				snprintf(body, sizeof(body), "「%s」在这里是一个文件夹，不会替换。", name);
+			else
+				snprintf(body, sizeof(body), "要粘贴的项目里有 %zu 个在这里是文件夹，不会替换。",
+					 view->dialog_count);
+		} else if (view->dialog_count == 1)
 			snprintf(body, sizeof(body), "「%s」在这里已经存在。", name);
 		else
 			snprintf(body, sizeof(body), "要粘贴的项目里有 %zu 个在这里已经存在，例如「%s」。", view->dialog_count, name);
 		break;
+	case FILES_DIALOG_MERGE:
+		title = "移动到同名文件夹";
+		if (view->dialog_count == 1)
+			snprintf(body, sizeof(body), "「%s」在这里已经有一个同名的文件夹。", name);
+		else
+			snprintf(body, sizeof(body), "要移动的项目里有 %zu 个同名的文件夹，例如「%s」。", view->dialog_count, name);
+		break;
+	case FILES_DIALOG_MERGE_ASK:
+		/* The file question of a merging paste: which name is taken
+		 * where (the engine says it), that the answer decides this
+		 * file and every same-name file still to come in this move,
+		 * and what 取消 of the question spares. When the name belongs
+		 * to a folder, the body also says why there is no 替换. */
+		title = "移动到同名文件夹";
+		if (view->dialog_reason[0])
+			snprintf(body, sizeof(body),
+				 "%s这个答案也用于这次移动里其余的同名文件。取消：剩下的不再移动，已移入的保留。",
+				 view->dialog_reason);
+		else
+			snprintf(body, sizeof(body),
+				 "「%s」在这里已存在。这个答案也用于这次移动里其余的同名文件。取消：剩下的不再移动，已移入的保留。",
+				 name);
+		break;
 	case FILES_DIALOG_RENAME:
 		title = "名称已被使用";
-		snprintf(body, sizeof(body), "这里已经有「%s」。要覆盖它，还是换一个名字？", name);
+		if (view->dialog_no_replace)
+			snprintf(body, sizeof(body), "「%s」在这里是一个文件夹，文件不会替换它。", name);
+		else
+			snprintf(body, sizeof(body), "这里已经有「%s」。要替换它，还是换一个名字？", name);
 		break;
 	case FILES_DIALOG_RESTORE:
 		title = "原来的位置已被占用";
-		snprintf(body, sizeof(body), "「%s」原来的位置上现在有一个同名的项目。", name);
+		if (view->dialog_mismatch)
+			snprintf(body, sizeof(body), "这个条目的记录指向另一个名字的文件：%s。",
+				 view->dialog_path[0] ? view->dialog_path : name);
+		else if (view->dialog_no_replace)
+			snprintf(body, sizeof(body), "「%s」原来的位置是 %s，那里现在是一个文件夹，不会替换。",
+				 name, view->dialog_path);
+		else
+			snprintf(body, sizeof(body), "「%s」原来的位置是 %s，那里现在有一个同名的项目。",
+				 name, view->dialog_path);
 		break;
 	case FILES_DIALOG_DELETE:
 		title = "彻底删除";
@@ -1691,7 +1915,17 @@ static void dialog_draw(struct paint *p, struct files_ui *view)
 	for (int item = 0; item < dialog_count(view); ++item) {
 		struct files_rect b = dialog_button_rect(view, item);
 		int current = item == view->dialog_item;
-		int danger = item == 0 && view->dialog != FILES_DIALOG_PASTE && view->dialog != FILES_DIALOG_RESTORE;
+		/* The answer that takes something away for good is the danger:
+		 * the first of 删除 and 清空回收站 and of the rename question,
+		 * and the merge's 替换 (its second button — 合并, the first,
+		 * keeps what the destination had). A question whose answers
+		 * all keep the destination has none. */
+		int danger = (item == 0 && !view->dialog_no_replace &&
+			      view->dialog != FILES_DIALOG_PASTE &&
+			      view->dialog != FILES_DIALOG_RESTORE &&
+			      view->dialog != FILES_DIALOG_MERGE &&
+			      view->dialog != FILES_DIALOG_MERGE_ASK) ||
+			     (item == 1 && view->dialog == FILES_DIALOG_MERGE);
 
 		fill(p, b, 8, current ? (danger ? WARN : ACCENT) : HOVER);
 		text(p, b.x, b.y + (b.height - 16) / 2, b.width, 16, current ? BLANK : INK, dialog_label(view, item));

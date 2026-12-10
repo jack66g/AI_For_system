@@ -8,6 +8,7 @@
 #include "model_process.h"
 #include "notice_drawer.h"
 #include "observer.h"
+#include "tty_raw.h"
 #include "workspace.h"
 #include "voice_process.h"
 #include "x11_process.h"
@@ -1987,10 +1988,7 @@ static int prepare_input(struct stage *v, struct dsk_observer *observer)
 		if (tcgetattr(STDIN_FILENO, &v->terminal))
 			return -1;
 		input = v->terminal;
-		input.c_lflag &= ~(ICANON | ECHO | IEXTEN);
-		input.c_iflag &= ~(IXON | IXOFF);
-		input.c_cc[VMIN] = 1;
-		input.c_cc[VTIME] = 0;
+		dsk_terminal_raw(v->seat != NULL, &input);
 		if (tcsetattr(STDIN_FILENO, TCSANOW, &input))
 			return -1;
 		v->terminal_saved = 1;

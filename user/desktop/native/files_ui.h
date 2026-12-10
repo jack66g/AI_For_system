@@ -10,8 +10,8 @@
  * on show. */
 enum files_ui_focus { FILES_FOCUS_LIST, FILES_FOCUS_SEARCH, FILES_FOCUS_NAME, FILES_FOCUS_MENU, FILES_FOCUS_DIALOG };
 
-enum files_ui_dialog { FILES_DIALOG_NONE, FILES_DIALOG_PASTE, FILES_DIALOG_RESTORE, FILES_DIALOG_RENAME,
-		       FILES_DIALOG_DELETE, FILES_DIALOG_EMPTY };
+enum files_ui_dialog { FILES_DIALOG_NONE, FILES_DIALOG_PASTE, FILES_DIALOG_MERGE, FILES_DIALOG_MERGE_ASK,
+		       FILES_DIALOG_RESTORE, FILES_DIALOG_RENAME, FILES_DIALOG_DELETE, FILES_DIALOG_EMPTY };
 enum files_ui_menu { FILES_MENU_NONE, FILES_MENU_CONTEXT, FILES_MENU_SORT };
 enum files_ui_arrow { FILES_ARROW_UP, FILES_ARROW_DOWN, FILES_ARROW_LEFT, FILES_ARROW_RIGHT };
 /* What an interaction did: nothing, something to paint, or something to paint
@@ -59,6 +59,13 @@ struct files_ui {
 	char dialog_name[NAME_MAX + 1];
 	size_t dialog_count;
 	int dialog_item;
+	char dialog_path[PATH_MAX];	/* the full way of what the dialog replaces: a restore's original place */
+	char dialog_reason[FILE_ERROR_MAX];	/* what a merge's file question is about, in the engine's words */
+	int dialog_mismatch;		/* the trash record names another file than the entry it sits with */
+	int dialog_no_replace;		/* every answer of the dialog keeps the destination: no 替换 button */
+	int paste_merge;		/* the paste on the way merges same-name folders (the 合并 answer) */
+	size_t paste_done_moved;	/* what the paste moved before it stopped to ask */
+	size_t paste_done_skipped;	/* and what it skipped on the way there */
 	int drag_row;			/* the row a range is being dragged to, -1 none */
 	int last_row;			/* the row of the last click, for the next click to open it */
 	int64_t last_click;		/* when the last click happened, milliseconds */

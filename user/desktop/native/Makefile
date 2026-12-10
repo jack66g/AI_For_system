@@ -29,10 +29,10 @@ HEADERS := ../../ai-runtime/observation/observer.h ../../ai-runtime/observation/
 .PHONY: all
 all: $(BINARY)
 
-$(BINARY): shell.c chat_process.c chat_process.h ime_process.c ime_process.h model_process.c model_process.h voice_process.c voice_process.h x11_process.c x11_process.h x11_wire.h ../../../user/shared/include/desktop/occ_setup.h ../../../user/shared/include/desktop/ime_protocol.h ../../../user/shared/include/desktop/component_lease.h ../../../user/shared/include/desktop/occ_chat.h workspace.c workspace.h notice_drawer.c notice_drawer.h surface.c surface.h fb_seat.c fb_seat.h $(CLIENT) $(HEADERS) $(CANVAS) $(CANVAS_HEADERS) $(ARTWORK) $(ICON_ASSEMBLY) $(SQLITE)
+$(BINARY): shell.c chat_process.c chat_process.h ime_process.c ime_process.h model_process.c model_process.h voice_process.c voice_process.h x11_process.c x11_process.h x11_wire.h ../../../user/shared/include/desktop/occ_setup.h ../../../user/shared/include/desktop/ime_protocol.h ../../../user/shared/include/desktop/component_lease.h ../../../user/shared/include/desktop/occ_chat.h workspace.c workspace.h notice_drawer.c notice_drawer.h surface.c surface.h fb_seat.c fb_seat.h tty_raw.c tty_raw.h $(CLIENT) $(HEADERS) $(CANVAS) $(CANVAS_HEADERS) $(ARTWORK) $(ICON_ASSEMBLY) $(SQLITE)
 	mkdir -p "$(BUILD_DIR)"
 	$(CC) $(CPPFLAGS) $(DISPLAY_CFLAGS) $(CFLAGS) -DAIK_DESKTOP_GRAPHICS \
-		$(LDFLAGS) shell.c chat_process.c ime_process.c model_process.c voice_process.c x11_process.c workspace.c notice_drawer.c surface.c fb_seat.c $(CANVAS) wallpaper_assets.S $(ICON_ASSEMBLY) $(CLIENT) $(SQLITE) $(DISPLAY_LIBS) $(LDLIBS) -lpthread -ldl -lm -o "$@"
+		$(LDFLAGS) shell.c chat_process.c ime_process.c model_process.c voice_process.c x11_process.c workspace.c notice_drawer.c surface.c fb_seat.c tty_raw.c $(CANVAS) wallpaper_assets.S $(ICON_ASSEMBLY) $(CLIENT) $(SQLITE) $(DISPLAY_LIBS) $(LDLIBS) -lpthread -ldl -lm -o "$@"
 
 $(ICON_ASSEMBLY): Makefile $(wildcard $(ICON_ROOT)/apps/*.png) $(wildcard $(ICON_ROOT)/status/*.png)
 	@mkdir -p "$(BUILD_DIR)"
@@ -191,14 +191,14 @@ FILE_BROWSER_TEST := $(BUILD_DIR)/test_file_browser
 
 $(FILE_BROWSER_TEST): ../../../tests/desktop/native/test_file_browser.c file_browser.c canvas_layout.c $(CANVAS_HEADERS) ../../shared/storage/store_json.c $(HEADERS)
 	mkdir -p "$(BUILD_DIR)"
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) ../../../tests/desktop/native/test_file_browser.c file_browser.c canvas_layout.c \
+	$(CC) $(CPPFLAGS) -DAIK_FILE_BROWSER_TEST $(CFLAGS) $(LDFLAGS) ../../../tests/desktop/native/test_file_browser.c file_browser.c canvas_layout.c \
 		../../shared/storage/store_json.c $(LDLIBS) -lm -o "$@"
 
 FILE_OPS_TEST := $(BUILD_DIR)/test_file_ops
 
 $(FILE_OPS_TEST): ../../../tests/desktop/native/test_file_ops.c file_browser.c canvas_layout.c $(CANVAS_HEADERS) ../../shared/storage/store_json.c $(HEADERS)
 	mkdir -p "$(BUILD_DIR)"
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) ../../../tests/desktop/native/test_file_ops.c file_browser.c canvas_layout.c \
+	$(CC) $(CPPFLAGS) -DAIK_FILE_BROWSER_TEST $(CFLAGS) $(LDFLAGS) ../../../tests/desktop/native/test_file_ops.c file_browser.c canvas_layout.c \
 		../../shared/storage/store_json.c $(LDLIBS) -lm -o "$@"
 
 # Real-filesystem exercise of the "Files" engine (places, navigation, search,
@@ -250,6 +250,35 @@ $(WALLPAPER_PICK_TEST): ../../../tests/desktop/native/test_wallpaper_pick.c wall
 test-wallpaper-pick: $(WALLPAPER_PICK_TEST)
 	@set -eu; root=$$(mktemp -d); trap 'rm -rf "$$root"' EXIT; "$(WALLPAPER_PICK_TEST)" "$$root"
 
+# The wallpaper canvas keeps the picture of the user's own by its content, not
+# by its address: changed under the same pointer, and a pointer handed out
+# again, must both show on the next draw.
+WALLPAPER_CACHE_TEST := $(BUILD_DIR)/test_wallpaper_cache
+
+$(WALLPAPER_CACHE_TEST): ../../../tests/desktop/native/test_wallpaper_cache.c wallpaper.c $(CANVAS_HEADERS) ../../shared/storage/store_json.c $(HEADERS)
+	mkdir -p "$(BUILD_DIR)"
+	$(CC) $(CPPFLAGS) $(DISPLAY_CFLAGS) $(CFLAGS) $(LDFLAGS) ../../../tests/desktop/native/test_wallpaper_cache.c \
+		wallpaper.c ../../shared/storage/store_json.c $(DISPLAY_LIBS) $(LDLIBS) -lm -o "$@"
+
+.PHONY: test-wallpaper-cache
+test-wallpaper-cache: $(WALLPAPER_CACHE_TEST)
+	@set -eu; root=$$(mktemp -d); trap 'rm -rf "$$root"' EXIT; "$(WALLPAPER_CACHE_TEST)" "$$root"
+
+# The terminal settings of the session: on the console seat nothing that
+# hands a byte to the foreground process group as a signal (ISIG, BRKINT)
+# stays on, the exit puts the login card's settings back, and the preview
+# keeps the terminal's ISIG. Run on a pty, never on a real tty.
+TTY_TEST := $(BUILD_DIR)/test_prepare_input
+
+$(TTY_TEST): ../../../tests/desktop/native/test_prepare_input.c tty_raw.c tty_raw.h
+	mkdir -p "$(BUILD_DIR)"
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) ../../../tests/desktop/native/test_prepare_input.c \
+		tty_raw.c -lutil -o "$@"
+
+.PHONY: test-prepare-input
+test-prepare-input: $(TTY_TEST)
+	"$(TTY_TEST)"
+
 FILES_UI_TEST := $(BUILD_DIR)/test_files_ui
 # Where the tests of the Files window make the trees they change, never under
 # a shared temporary one: the frameless test in a plain directory of its own
@@ -260,7 +289,7 @@ FILES_UI_SANDBOX := $(abspath $(BUILD_DIR))/files-ui-sandbox
 
 $(FILES_UI_TEST): ../../../tests/desktop/native/test_files_ui.c files_ui.c files_ui_text.c file_browser.c wallpaper_pick.c wallpaper_pick_jpeg.c canvas_layout.c $(CANVAS_HEADERS) ../../shared/storage/store_json.c $(HEADERS) $(SQLITE)
 	mkdir -p "$(BUILD_DIR)"
-	$(CC) $(CPPFLAGS) $(DISPLAY_CFLAGS) $(CFLAGS) $(LDFLAGS) ../../../tests/desktop/native/test_files_ui.c \
+	$(CC) $(CPPFLAGS) -DAIK_FILE_BROWSER_TEST $(DISPLAY_CFLAGS) $(CFLAGS) $(LDFLAGS) ../../../tests/desktop/native/test_files_ui.c \
 		files_ui.c files_ui_text.c file_browser.c wallpaper_pick.c wallpaper_pick_jpeg.c canvas_layout.c \
 		../../shared/storage/store_json.c $(SQLITE) $(DISPLAY_LIBS) $(LDLIBS) -lpthread -ldl -lm -o "$@"
 
