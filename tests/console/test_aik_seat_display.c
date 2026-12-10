@@ -16,7 +16,18 @@
  *      全部原样回滚，函数返回「未安装」；
  *   S  自愈：旧值已是自己的键位 / 自己的字符串 → 写回下标 0 的值 / 空串；
  *   P  槽不空：顺延到下一个空闲槽；全不空时该项跳过，其余照常；
- *   X  真实访问层 + combo_setup：装/卸照常；失败时返回 0、stderr 恰好一行。
+ *   X  真实访问层 + combo_setup：装/卸照常；失败时返回 0、stderr 恰好一行；
+ *   V  接管切换；
+ *   M  修饰键快照（kb_io 注入）：Ctrl/Shift/Alt 各位、组合、全无、空表；
+ *      第 N 次 ioctl 失败 → 该键盘摘除、其余照常；借来的 fd 不被 close；
+ *   C  节点算不算键盘（keyboard_candidate）：纯键盘、combo 接收器、无 Ctrl 位；
+ *   H  握手判定（seat_caps_request）：4 字节新包、老形状 1/16 字节包、坏版本、
+ *      wants=0、长度差一点、超长截断；
+ *   B  盖章判定（batch_needs_mods）：左/右键按下、滚轮、纯移动、SYN_DROPPED；
+ *   W  盖章发送（send_batch，socketpair 上按包边界收）：未握手只有批次、已握手
+ *      先章后批次（位、serial 递增）、纯移动不章、滚轮有章、0 位也章、对端关闭
+ *      置 dropped（章失败/批次失败两例）、假键盘第 N 次失败出列（owned 真 fd 被
+ *      close、借来的管道还在），且不影响其余键盘的位。
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -910,6 +921,557 @@ static void test_switching(void)
 	served = NULL;
 }
 
+/* == M: 修饰键快照。EVIOCGKEY 的假访问层：ctx 是登记表，fd 找到自己的那份
+ * 按键状态；登记表没有的 fd 一律当作全松开。fail_at 按调用次序失败，模拟
+ * 键盘拔掉。fd 用 300 起的大数：owned 的键盘失败时产品会 close 它，真 close
+ * 打到没用的号码上无害，绝不能碰测试进程自己的 0/1/2。 */
+#define FAKE_KB_MAX 8
+#define FAKE_KB_BASE 300
+
+struct fake_kb {
+	int fail_at, calls;
+	unsigned char pressed[KEY_MAX + 1];
+};
+
+static struct fake_kb fake_kb_slots[FAKE_KB_MAX];
+static struct { int fd; struct fake_kb *state; } fake_kb_binds[FAKE_KB_MAX];
+
+static void fake_kb_reset(void)
+{
+	memset(fake_kb_slots, 0, sizeof(fake_kb_slots));
+	memset(fake_kb_binds, 0, sizeof(fake_kb_binds));
+	for (size_t i = 0; i < FAKE_KB_MAX; ++i)
+		fake_kb_slots[i].fail_at = -1;
+}
+
+static struct fake_kb *fake_kb_make(int fd)
+{
+	struct fake_kb *k = NULL;
+
+	for (size_t i = 0; i < FAKE_KB_MAX; ++i) {
+		if (!fake_kb_binds[i].state) {
+			k = &fake_kb_slots[i];
+			fake_kb_binds[i].fd = fd;
+			fake_kb_binds[i].state = k;
+			break;
+		}
+	}
+	return k;
+}
+
+static int fake_kb_get_key_state(void *ctx, int fd, unsigned char *bits, size_t size)
+{
+	struct fake_kb *k = NULL;
+
+	(void)ctx;
+	memset(bits, 0, size);
+	for (size_t i = 0; i < FAKE_KB_MAX && fake_kb_binds[i].state; ++i) {
+		if (fake_kb_binds[i].fd == fd) {
+			k = fake_kb_binds[i].state;
+			break;
+		}
+	}
+	if (!k)
+		return 0;
+	if (k->fail_at >= 0 && k->calls++ == k->fail_at)
+		return -1;
+	for (unsigned code = 0; code <= KEY_MAX && code / 8 < size; ++code)
+		if (k->pressed[code])
+			bits[code / 8] |= (unsigned char)(1u << (code % 8));
+	return 0;
+}
+
+static const struct kb_io fake_kb_io = { .get_key_state = fake_kb_get_key_state };
+
+static void press(struct fake_kb *k, unsigned code)
+{
+	k->pressed[code] = 1;
+}
+
+static void test_mods_snapshot(void)
+{
+	struct keyboard_device keys[FAKE_KB_MAX];
+	struct fake_kb *a, *b;
+	size_t count;
+	unsigned mods;
+	int pipefd[2];
+	char ch;
+
+	printf("== M: 修饰键快照 ==\n");
+	OK(AIK_MOD_SHIFT == 1 && AIK_MOD_ALT == 2 && AIK_MOD_CTRL == 4,
+	   "M1 位编码是 xterm 风格：Shift=1 Alt=2 Ctrl=4");
+	OK((KEY_MAX + 7) / 8 == 96, "M2 EVIOCGKEY 位图按 KEY_MAX 是 96 字节");
+
+	fake_kb_reset();
+	a = fake_kb_make(FAKE_KB_BASE);
+	press(a, KEY_LEFTCTRL);
+	keys[0] = (struct keyboard_device){ .fd = FAKE_KB_BASE, .owned = 1 };
+	count = 1;
+	mods = seat_modifiers_snapshot(keys, &count, &fake_kb_io, NULL);
+	OK(mods == AIK_MOD_CTRL && count == 1, "M3 左 Ctrl → Ctrl 位");
+
+	fake_kb_reset();
+	a = fake_kb_make(FAKE_KB_BASE);
+	press(a, KEY_RIGHTCTRL);
+	keys[0] = (struct keyboard_device){ .fd = FAKE_KB_BASE, .owned = 1 };
+	count = 1;
+	OK(seat_modifiers_snapshot(keys, &count, &fake_kb_io, NULL) == AIK_MOD_CTRL,
+	   "M4 右 Ctrl → Ctrl 位");
+
+	fake_kb_reset();
+	a = fake_kb_make(FAKE_KB_BASE);
+	press(a, KEY_LEFTSHIFT);
+	keys[0] = (struct keyboard_device){ .fd = FAKE_KB_BASE, .owned = 1 };
+	count = 1;
+	OK(seat_modifiers_snapshot(keys, &count, &fake_kb_io, NULL) == AIK_MOD_SHIFT,
+	   "M5 左 Shift → Shift 位");
+
+	fake_kb_reset();
+	a = fake_kb_make(FAKE_KB_BASE);
+	press(a, KEY_RIGHTSHIFT);
+	keys[0] = (struct keyboard_device){ .fd = FAKE_KB_BASE, .owned = 1 };
+	count = 1;
+	OK(seat_modifiers_snapshot(keys, &count, &fake_kb_io, NULL) == AIK_MOD_SHIFT,
+	   "M6 右 Shift → Shift 位");
+
+	fake_kb_reset();
+	a = fake_kb_make(FAKE_KB_BASE);
+	press(a, KEY_LEFTALT);
+	keys[0] = (struct keyboard_device){ .fd = FAKE_KB_BASE, .owned = 1 };
+	count = 1;
+	OK(seat_modifiers_snapshot(keys, &count, &fake_kb_io, NULL) == AIK_MOD_ALT,
+	   "M7 左 Alt → Alt 位");
+
+	fake_kb_reset();
+	a = fake_kb_make(FAKE_KB_BASE);
+	press(a, KEY_RIGHTALT);
+	keys[0] = (struct keyboard_device){ .fd = FAKE_KB_BASE, .owned = 1 };
+	count = 1;
+	OK(seat_modifiers_snapshot(keys, &count, &fake_kb_io, NULL) == AIK_MOD_ALT,
+	   "M8 右 Alt → Alt 位");
+
+	fake_kb_reset();
+	a = fake_kb_make(FAKE_KB_BASE);
+	b = fake_kb_make(FAKE_KB_BASE + 1);
+	press(a, KEY_LEFTCTRL);
+	press(a, KEY_LEFTSHIFT);
+	press(b, KEY_RIGHTALT);
+	keys[0] = (struct keyboard_device){ .fd = FAKE_KB_BASE, .owned = 1 };
+	keys[1] = (struct keyboard_device){ .fd = FAKE_KB_BASE + 1, .owned = 1 };
+	count = 2;
+	mods = seat_modifiers_snapshot(keys, &count, &fake_kb_io, NULL);
+	OK(mods == (AIK_MOD_CTRL | AIK_MOD_SHIFT | AIK_MOD_ALT) && count == 2,
+	   "M9 两把键盘的位按位或：Ctrl+Shift+Alt 同拿");
+
+	fake_kb_reset();
+	a = fake_kb_make(FAKE_KB_BASE);
+	press(a, KEY_SPACE);	/* 普通键不进章 */
+	keys[0] = (struct keyboard_device){ .fd = FAKE_KB_BASE, .owned = 1 };
+	count = 1;
+	OK(seat_modifiers_snapshot(keys, &count, &fake_kb_io, NULL) == 0,
+	   "M10 按着别的键（空格）→ 0");
+
+	fake_kb_reset();
+	count = 0;
+	OK(seat_modifiers_snapshot(keys, &count, &fake_kb_io, NULL) == 0 && count == 0,
+	   "M11 一把键盘都没有 → 0");
+
+	/* 第 1 把在快照时拔掉：它出列，第 2 把照常供位 */
+	fake_kb_reset();
+	a = fake_kb_make(FAKE_KB_BASE);
+	b = fake_kb_make(FAKE_KB_BASE + 1);
+	a->fail_at = 0;
+	press(b, KEY_RIGHTCTRL);
+	keys[0] = (struct keyboard_device){ .fd = FAKE_KB_BASE, .owned = 1 };
+	keys[1] = (struct keyboard_device){ .fd = FAKE_KB_BASE + 1, .owned = 1 };
+	count = 2;
+	mods = seat_modifiers_snapshot(keys, &count, &fake_kb_io, NULL);
+	OK(mods == AIK_MOD_CTRL && count == 1 && keys[0].fd == FAKE_KB_BASE + 1,
+	   "M12 第 1 把拔掉：出列，第 2 把照常，数组收紧");
+	mods = seat_modifiers_snapshot(keys, &count, &fake_kb_io, NULL);
+	OK(mods == AIK_MOD_CTRL && count == 1, "M13 剩下的那把下次快照照常");
+
+	/* 两把都拔掉：全出列，0 位，不崩 */
+	fake_kb_reset();
+	a = fake_kb_make(FAKE_KB_BASE);
+	b = fake_kb_make(FAKE_KB_BASE + 1);
+	a->fail_at = b->fail_at = 0;
+	press(a, KEY_LEFTCTRL);
+	press(b, KEY_LEFTSHIFT);
+	keys[0] = (struct keyboard_device){ .fd = FAKE_KB_BASE, .owned = 1 };
+	keys[1] = (struct keyboard_device){ .fd = FAKE_KB_BASE + 1, .owned = 1 };
+	count = 2;
+	OK(seat_modifiers_snapshot(keys, &count, &fake_kb_io, NULL) == 0 && count == 0,
+	   "M14 全拔掉：0 位，空表");
+
+	/* 借来的 fd（owned=0，指针列表也在用）失败时绝不能被 close：拿一根管道
+	 * 当假 fd，失败后它还得能读写。 */
+	fake_kb_reset();
+	a = fake_kb_make(FAKE_KB_BASE);
+	a->fail_at = 0;
+	keys[0] = (struct keyboard_device){ .fd = FAKE_KB_BASE, .owned = 1 };
+	count = 1;
+	seat_modifiers_snapshot(keys, &count, &fake_kb_io, NULL);
+	OK(count == 0, "M15 owned 的拔掉后出列");
+	OK(pipe(pipefd) == 0, "M15b 管道就绪");
+	fake_kb_reset();
+	a = fake_kb_make(pipefd[0]);
+	a->fail_at = 0;
+	keys[0] = (struct keyboard_device){ .fd = pipefd[0], .owned = 0 };
+	count = 1;
+	seat_modifiers_snapshot(keys, &count, &fake_kb_io, NULL);
+	OK(count == 0 && write(pipefd[1], "x", 1) == 1 && read(pipefd[0], &ch, 1) == 1,
+	   "M16 借来的 fd 拔掉后只出列、不被 close");
+	close(pipefd[0]);
+	close(pipefd[1]);
+}
+
+/* == C: 节点算不算键盘。 */
+static void set_ev_bit(unsigned long *array, unsigned bit)
+{
+	array[bit / WORD_BITS] |= 1UL << (bit % WORD_BITS);
+}
+
+static void test_keyboard_candidate(void)
+{
+	unsigned long ev[EV_MAX / WORD_BITS + 1] = {0};
+	unsigned long key_bits[KEY_MAX / WORD_BITS + 1] = {0};
+
+	printf("== C: 键盘判定 ==\n");
+	OK(!keyboard_candidate(ev, key_bits), "C1 什么位都没有 → 不是");
+	set_ev_bit(ev, EV_KEY);
+	set_ev_bit(key_bits, KEY_LEFTCTRL);
+	OK(keyboard_candidate(ev, key_bits), "C2 EV_KEY + 左 Ctrl → 纯键盘");
+	memset(key_bits, 0, sizeof(key_bits));
+	set_ev_bit(key_bits, KEY_RIGHTCTRL);
+	OK(keyboard_candidate(ev, key_bits), "C3 只带右 Ctrl → 也是");
+	memset(key_bits, 0, sizeof(key_bits));
+	set_ev_bit(key_bits, BTN_LEFT);
+	OK(!keyboard_candidate(ev, key_bits), "C4 只有 BTN_LEFT（无 Ctrl 位）→ 不是");
+	set_ev_bit(key_bits, KEY_LEFTCTRL);
+	OK(keyboard_candidate(ev, key_bits), "C5 BTN_LEFT + Ctrl（combo 接收器）→ 是");
+	set_ev_bit(key_bits, KEY_LEFTSHIFT);
+	OK(keyboard_candidate(ev, key_bits), "C6 加上 Shift 不影响判定");
+	memset(key_bits, 0, sizeof(key_bits));
+	set_ev_bit(key_bits, KEY_LEFTSHIFT);
+	OK(!keyboard_candidate(ev, key_bits), "C7 只有 Shift 没有 Ctrl → 不是");
+	memset(ev, 0, sizeof(ev));
+	set_ev_bit(key_bits, KEY_LEFTCTRL);
+	set_ev_bit(ev, EV_REL);
+	OK(!keyboard_candidate(ev, key_bits), "C8 有 Ctrl 位但没有 EV_KEY → 不是");
+}
+
+/* == H: 握手判定。 */
+static void test_seat_caps(void)
+{
+	struct aik_display_seat_caps caps = { .cmd = AIK_DISPLAY_SEAT_CAPS,
+					      .version = 1, .wants = 1, .pad = 0 };
+	struct aik_display_present_rect rect = { .cmd = AIK_DISPLAY_PRESENT_RECT };
+	unsigned char bytes[16] = {0};
+
+	printf("== H: 握手判定 ==\n");
+	OK(sizeof(caps) == 4 && offsetof(struct aik_display_seat_caps, cmd) == 0 &&
+	   offsetof(struct aik_display_seat_caps, version) == 1 &&
+	   offsetof(struct aik_display_seat_caps, wants) == 2 &&
+	   offsetof(struct aik_display_seat_caps, pad) == 3,
+	   "H1 握手包恰好 4 字节，字段各就各位");
+	OK(seat_caps_request(&caps, (ssize_t)sizeof(caps)) == 1, "H2 规规矩矩的 4 字节 → 要章");
+	memcpy(bytes, &caps, sizeof(caps));
+	OK(seat_caps_request(bytes, 4) == 1, "H3 原始字节 {3,1,1,0} → 要章");
+	OK(bytes[0] == AIK_DISPLAY_SEAT_CAPS && bytes[1] == 1 && bytes[2] == 1 && bytes[3] == 0,
+	   "H4 字节内容：cmd=3 version=1 wants=1 pad=0");
+	OK(seat_caps_request(bytes, 3) == 0 && seat_caps_request(bytes, 5) == 0,
+	   "H5 长度差一点 → 不要");
+	{
+		unsigned char present = AIK_DISPLAY_PRESENT;
+
+		OK(seat_caps_request(&present, 1) == 0, "H6 老形状：1 字节 PRESENT → 不要");
+	}
+	OK(seat_caps_request(&rect, (ssize_t)sizeof(rect)) == 0, "H7 老形状：16 字节 RECT → 不要");
+	rect.cmd = AIK_DISPLAY_PRESENT;
+	OK(seat_caps_request(&rect, (ssize_t)sizeof(rect)) == 0,
+	   "H8 老形状：16 字节整屏刷新 → 不要");
+	caps.cmd = 9;
+	OK(seat_caps_request(&caps, 4) == 0, "H9 cmd 不是 SEAT_CAPS → 不要");
+	caps.cmd = AIK_DISPLAY_SEAT_CAPS;
+	caps.version = 0;
+	OK(seat_caps_request(&caps, 4) == 0, "H10 version=0 → 不要");
+	caps.version = 1;
+	caps.wants = 0;
+	OK(seat_caps_request(&caps, 4) == 0, "H11 wants=0 → 不要");
+	caps.wants = 0x80;
+	OK(seat_caps_request(&caps, 4) == 0, "H12 wants 只有未知位 → 不要");
+	caps.wants = 3;
+	OK(seat_caps_request(&caps, 4) == 1, "H13 wants 带上未知位但有 bit0 → 要");
+	/* recv 带 MSG_TRUNC：超长的包读回来是接收长度，永远到不了 4 */
+	memcpy(bytes, &caps, sizeof(caps));
+	OK(seat_caps_request(bytes, 16) == 0, "H14 超长包按接收长度读回（截断）→ 不要");
+
+	/* 盖章包的形状：12 字节，在两种 input_event 宽度下都不满足整除 */
+	OK(sizeof(struct aik_display_pointer_modifiers) == 12 &&
+	   offsetof(struct aik_display_pointer_modifiers, magic) == 0 &&
+	   offsetof(struct aik_display_pointer_modifiers, modifiers) == 4 &&
+	   offsetof(struct aik_display_pointer_modifiers, serial) == 8,
+	   "H15 盖章包 12 字节：magic/modifiers/serial 各 4 字节");
+	OK(12 % 24 != 0 && 12 % 16 != 0,
+	   "H16 12 字节在 sizeof(input_event)=24（64 位）与 =16（32 位）下都不整除");
+	OK(AIK_MODS_MAGIC == 0x4d4b4941u, "H17 magic 是 'A','I','K','M'");
+}
+
+/* == B: 盖章判定。 */
+static void test_batch_needs_mods(void)
+{
+	struct input_event out[8];
+	size_t used;
+
+	printf("== B: 盖章判定 ==\n");
+	memset(out, 0, sizeof(out));
+	out[0] = (struct input_event){ .type = EV_REL, .code = REL_X, .value = 5 };
+	out[1] = (struct input_event){ .type = EV_SYN, .code = SYN_REPORT };
+	used = 2;
+	OK(!batch_needs_mods(out, used), "B1 纯移动 → 不章");
+	OK(!batch_needs_mods(out, 0), "B2 空批 → 不章");
+	out[0] = (struct input_event){ .type = EV_KEY, .code = BTN_LEFT, .value = 1 };
+	out[1] = (struct input_event){ .type = EV_SYN, .code = SYN_REPORT };
+	used = 2;
+	OK(batch_needs_mods(out, used), "B3 左键按下 → 章");
+	out[0].value = 0;
+	OK(!batch_needs_mods(out, used), "B4 左键抬起 → 不章");
+	out[0] = (struct input_event){ .type = EV_KEY, .code = BTN_RIGHT, .value = 1 };
+	out[1] = (struct input_event){ .type = EV_SYN, .code = SYN_REPORT };
+	OK(batch_needs_mods(out, used), "B5 右键按下 → 章");
+	out[0] = (struct input_event){ .type = EV_REL, .code = REL_WHEEL, .value = 1 };
+	out[1] = (struct input_event){ .type = EV_SYN, .code = SYN_REPORT };
+	OK(batch_needs_mods(out, used), "B6 滚轮 → 章");
+	out[0] = (struct input_event){ .type = EV_REL, .code = REL_WHEEL, .value = -1 };
+	OK(batch_needs_mods(out, used), "B7 反向滚轮 → 章");
+	/* 丢弃恢复的那一批：SYN_DROPPED 打头，后面跟着按下 */
+	out[0] = (struct input_event){ .type = EV_SYN, .code = SYN_DROPPED };
+	out[1] = (struct input_event){ .type = EV_REL, .code = REL_X, .value = 3 };
+	out[2] = (struct input_event){ .type = EV_KEY, .code = BTN_LEFT, .value = 1 };
+	out[3] = (struct input_event){ .type = EV_SYN, .code = SYN_REPORT };
+	used = 4;
+	OK(batch_needs_mods(out, used), "B8 SYN_DROPPED 打头 + 按下 → 章");
+	out[2] = (struct input_event){ .type = EV_REL, .code = REL_Y, .value = 2 };
+	OK(!batch_needs_mods(out, used), "B9 SYN_DROPPED 打头 + 纯移动 → 不章");
+	out[0] = (struct input_event){ .type = EV_ABS, .code = ABS_X, .value = 100 };
+	out[1] = (struct input_event){ .type = EV_SYN, .code = SYN_REPORT };
+	used = 2;
+	OK(!batch_needs_mods(out, used), "B10 绝对坐标移动 → 不章");
+}
+
+/* == W: 盖章发送。relay() 里那一段「章先、批次后、发送失败置 dropped」收进
+ * send_batch()，这里拿真的 socketpair 逐包验收：SOCK_SEQPACKET 保包边界，对端
+ * 用 MSG_DONTWAIT|MSG_TRUNC 的 recv 一包一包收，收到多少就是多少字节。假键盘
+ * 沿用 M 节的登记表；owned 的键盘拿真 fd（/dev/null），关掉后 F_GETFD 一试便
+ * 知；借来的拿管道读端，失败之后管道还得能读写。 */
+static int w_proxy, w_desk;
+
+static void wire_open(void)
+{
+	int pair[2];
+
+	OK(socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC | SOCK_NONBLOCK, 0, pair) == 0,
+	   "W0 socketpair 就绪");
+	w_proxy = pair[0];
+	w_desk = pair[1];
+}
+
+static void wire_close(void)
+{
+	close(w_proxy);
+	close(w_desk);
+	w_proxy = w_desk = -1;
+}
+
+static ssize_t wire_read(void *buf, size_t size)
+{
+	return recv(w_desk, buf, size, MSG_DONTWAIT | MSG_TRUNC);
+}
+
+static void wire_expect_empty(const char *what)
+{
+	char junk[64];
+
+	OK(wire_read(junk, sizeof(junk)) < 0, what);
+}
+
+/* 按产品 relay() 的样子发一批：返回 send_batch 的新 dropped 值。 */
+static int wire_send(struct keyboard_device *keys, size_t *count, unsigned *serial,
+		     const struct input_event *ev, size_t used, int stamp_mods)
+{
+	return send_batch(w_proxy, ev, used, stamp_mods, keys, count, serial, &fake_kb_io, NULL);
+}
+
+static void test_send_batch(void)
+{
+	struct keyboard_device keys[FAKE_KB_MAX];
+	struct fake_kb *a;
+	struct input_event ev_press[2], ev_move[2], ev_wheel[2];
+	struct aik_display_pointer_modifiers stamp;
+	unsigned char buf[128];
+	unsigned serial;
+	size_t count;
+	ssize_t n;
+	int pipefd[2], devnull, dropped;
+
+	printf("== W: 盖章发送 ==\n");
+	ev_press[0] = (struct input_event){ .type = EV_KEY, .code = BTN_LEFT, .value = 1 };
+	ev_press[1] = (struct input_event){ .type = EV_SYN, .code = SYN_REPORT };
+	ev_move[0] = (struct input_event){ .type = EV_REL, .code = REL_X, .value = 7 };
+	ev_move[1] = (struct input_event){ .type = EV_SYN, .code = SYN_REPORT };
+	ev_wheel[0] = (struct input_event){ .type = EV_REL, .code = REL_WHEEL, .value = 1 };
+	ev_wheel[1] = (struct input_event){ .type = EV_SYN, .code = SYN_REPORT };
+
+	/* (a) 未握手：对端第一个包就是批次字节，前面没有任何包 */
+	wire_open();
+	serial = 0;
+	count = 0;
+	dropped = wire_send(keys, &count, &serial, ev_press, 2, 0);
+	OK(dropped == 0 && serial == 0, "W1 未握手：发送成功，dropped=0，serial 未动");
+	n = wire_read(buf, sizeof(buf));
+	OK(n == (ssize_t)sizeof(ev_press) && !memcmp(buf, ev_press, sizeof(ev_press)),
+	   "W2 对端第一个包就是批次字节，前面没有任何包");
+	wire_expect_empty("W3 批次之后没有别的包");
+	wire_close();
+
+	/* (b) 已握手 + 按下：先章（位来自假键盘、serial 递增）后批次 */
+	wire_open();
+	fake_kb_reset();
+	a = fake_kb_make(FAKE_KB_BASE);
+	press(a, KEY_LEFTCTRL);
+	keys[0] = (struct keyboard_device){ .fd = FAKE_KB_BASE, .owned = 1 };
+	count = 1;
+	serial = 0;
+	dropped = wire_send(keys, &count, &serial, ev_press, 2, 1);
+	OK(dropped == 0, "W4 已握手按下批次：发送成功");
+	n = wire_read(buf, sizeof(buf));
+	OK(n == (ssize_t)sizeof(stamp), "W5 先到的是 12 字节的章");
+	memcpy(&stamp, buf, sizeof(stamp));
+	OK(stamp.magic == AIK_MODS_MAGIC && stamp.modifiers == AIK_MOD_CTRL &&
+	   stamp.serial == 1, "W6 章：magic 正确、modifiers=Ctrl（假键盘给的位）、serial=1");
+	n = wire_read(buf, sizeof(buf));
+	OK(n == (ssize_t)sizeof(ev_press) && !memcmp(buf, ev_press, sizeof(ev_press)),
+	   "W7 章后面就是这一批");
+	wire_expect_empty("W8 批次之后没有别的包");
+	/* 修饰键换成 Ctrl+Shift+Alt 的组合，serial 走到 2 */
+	press(a, KEY_LEFTSHIFT);
+	press(a, KEY_LEFTALT);
+	dropped = wire_send(keys, &count, &serial, ev_press, 2, 1);
+	n = wire_read(buf, sizeof(buf));
+	OK(n == (ssize_t)sizeof(stamp), "W9a 第二个章到齐");
+	memcpy(&stamp, buf, sizeof(stamp));
+	OK(dropped == 0 &&
+	   stamp.modifiers == (AIK_MOD_CTRL | AIK_MOD_SHIFT | AIK_MOD_ALT) &&
+	   stamp.serial == 2, "W9 下一批：位换成 Ctrl+Shift+Alt，serial 递增到 2");
+	wire_read(buf, sizeof(buf));
+	wire_expect_empty("W10 第二批消耗干净");
+	wire_close();
+
+	/* (c) 已握手：纯移动不章；滚轮有章 */
+	wire_open();
+	serial = 0;
+	count = 0;
+	dropped = wire_send(keys, &count, &serial, ev_move, 2, 1);
+	n = wire_read(buf, sizeof(buf));
+	OK(dropped == 0 && n == (ssize_t)sizeof(ev_move) &&
+	   !memcmp(buf, ev_move, sizeof(ev_move)),
+	   "W11 纯移动批次：没有章，第一个包就是批次");
+	wire_expect_empty("W12 纯移动批次后面没有别的包");
+	fake_kb_reset();
+	dropped = wire_send(keys, &count, &serial, ev_wheel, 2, 1);
+	n = wire_read(buf, sizeof(buf));
+	memcpy(&stamp, buf, sizeof(stamp));
+	OK(dropped == 0 && n == (ssize_t)sizeof(stamp) && stamp.magic == AIK_MODS_MAGIC &&
+	   stamp.modifiers == 0, "W13 滚轮批次：有章（没有键盘 → 位为 0）");
+	n = wire_read(buf, sizeof(buf));
+	OK(n == (ssize_t)sizeof(ev_wheel) && !memcmp(buf, ev_wheel, sizeof(ev_wheel)),
+	   "W14 章后面是滚轮批次");
+	wire_close();
+
+	/* (d) 已握手 + 按下但修饰键为 0：章照发，modifiers=0 */
+	wire_open();
+	fake_kb_reset();
+	a = fake_kb_make(FAKE_KB_BASE);
+	press(a, KEY_SPACE);	/* 按着不进章的键 */
+	keys[0] = (struct keyboard_device){ .fd = FAKE_KB_BASE, .owned = 1 };
+	count = 1;
+	serial = 0;
+	dropped = wire_send(keys, &count, &serial, ev_press, 2, 1);
+	n = wire_read(buf, sizeof(buf));
+	memcpy(&stamp, buf, sizeof(stamp));
+	OK(dropped == 0 && n == (ssize_t)sizeof(stamp) && stamp.modifiers == 0 &&
+	   stamp.serial == 1, "W15 按下无修饰：章照发，modifiers=0");
+	n = wire_read(buf, sizeof(buf));
+	OK(n == (ssize_t)sizeof(ev_press), "W16 章后面是批次");
+	wire_close();
+
+	/* (e) 对端已关闭：send 失败 → dropped=1（章失败与批次失败各一例） */
+	wire_open();
+	fake_kb_reset();
+	a = fake_kb_make(FAKE_KB_BASE);
+	press(a, KEY_LEFTCTRL);
+	keys[0] = (struct keyboard_device){ .fd = FAKE_KB_BASE, .owned = 1 };
+	count = 1;
+	serial = 0;
+	close(w_desk);
+	w_desk = -1;
+	dropped = wire_send(keys, &count, &serial, ev_press, 2, 1);
+	OK(dropped == 1, "W17 对端关闭：章发不出去 → dropped=1");
+	dropped = wire_send(keys, &count, &serial, ev_press, 2, 0);
+	OK(dropped == 1, "W18 对端关闭：批次发不出去 → dropped=1");
+	wire_close();
+
+	/* (f) 假键盘第 1 次取状态失败：该键盘出列，其余照常。
+	 *     owned 的真 fd（/dev/null）应当被 close；借来的（管道读端）不 close。 */
+	wire_open();
+	devnull = open("/dev/null", O_RDONLY);
+	OK(devnull >= 0, "W19 /dev/null 就绪");
+	fake_kb_reset();
+	a = fake_kb_make(devnull);
+	a->fail_at = 0;
+	a = fake_kb_make(FAKE_KB_BASE);
+	press(a, KEY_LEFTCTRL);
+	keys[0] = (struct keyboard_device){ .fd = devnull, .owned = 1 };
+	keys[1] = (struct keyboard_device){ .fd = FAKE_KB_BASE, .owned = 1 };
+	count = 2;
+	serial = 0;
+	dropped = wire_send(keys, &count, &serial, ev_press, 2, 1);
+	n = wire_read(buf, sizeof(buf));
+	OK(n == (ssize_t)sizeof(stamp), "W20a 失败后的章到齐");
+	memcpy(&stamp, buf, sizeof(stamp));
+	OK(dropped == 0 && stamp.modifiers == AIK_MOD_CTRL && count == 1 &&
+	   keys[0].fd == FAKE_KB_BASE,
+	   "W20 owned 的第 1 把失败：出列，章只带第 2 把的位");
+	OK(fcntl(devnull, F_GETFD) < 0 && errno == EBADF,
+	   "W21 owned 的键盘出列时真 fd 被 close");
+	wire_close();
+
+	wire_open();
+	OK(pipe(pipefd) == 0, "W22 管道就绪");
+	fake_kb_reset();
+	a = fake_kb_make(pipefd[0]);
+	a->fail_at = 0;
+	a = fake_kb_make(FAKE_KB_BASE);
+	press(a, KEY_LEFTSHIFT);
+	keys[0] = (struct keyboard_device){ .fd = pipefd[0], .owned = 0 };
+	keys[1] = (struct keyboard_device){ .fd = FAKE_KB_BASE, .owned = 1 };
+	count = 2;
+	serial = 0;
+	dropped = wire_send(keys, &count, &serial, ev_press, 2, 1);
+	n = wire_read(buf, sizeof(buf));
+	OK(n == (ssize_t)sizeof(stamp), "W23a 失败后的章到齐");
+	memcpy(&stamp, buf, sizeof(stamp));
+	OK(dropped == 0 && stamp.modifiers == AIK_MOD_SHIFT && count == 1 &&
+	   keys[0].fd == FAKE_KB_BASE,
+	   "W23 借来的第 1 把失败：出列，章只带第 2 把的位");
+	OK(write(pipefd[1], "x", 1) == 1 && read(pipefd[0], buf, 1) == 1,
+	   "W24 借来的 fd 出列时不被 close，管道还在");
+	close(pipefd[0]);
+	close(pipefd[1]);
+	wire_close();
+}
+
 int main(void)
 {
 	setvbuf(stdout, NULL, _IONBF, 0);
@@ -922,6 +1484,11 @@ int main(void)
 	test_slots();
 	test_console_layer();
 	test_switching();
+	test_mods_snapshot();
+	test_keyboard_candidate();
+	test_seat_caps();
+	test_batch_needs_mods();
+	test_send_batch();
 	printf("==== test_aik_seat_display: %s (%d ok, %d fail) ====\n",
 	       n_fail ? "FAIL" : "PASS", n_ok, n_fail);
 	return n_fail ? 1 : 0;

@@ -225,6 +225,18 @@ static int open_broker(struct fb_seat *s)
 	s->abs_y_min = 0;
 	s->abs_y_max = AIK_DISPLAY_ABS_MAX;
 	s->brokered = 1;
+	/* Tell the proxy this desktop reads the modifier stamps. An old proxy drops
+	 * the packet with every other unknown one and never stamps; a direct seat
+	 * never gets here - its own devices do not carry the keyboard's bits, and
+	 * the clicks stay as they were. */
+	struct aik_display_seat_caps caps = {
+		.cmd = AIK_DISPLAY_SEAT_CAPS,
+		.version = 1,
+		.wants = 1,
+		.pad = 0,
+	};
+
+	(void)send(s->mouse_fd, &caps, sizeof(caps), MSG_DONTWAIT | MSG_NOSIGNAL);
 	return pixel_layout(s);
 }
 
@@ -814,8 +826,25 @@ enum seat_event fb_seat_mouse(struct fb_seat *s, struct seat_mouse_report *repor
 
 		if (n < 0 && (errno == EINTR || errno == EAGAIN))
 			return SEAT_IDLE;
-		if (n <= 0 || (size_t)n % sizeof(s->mouse_events[0]))
+		if (n <= 0)
 			return SEAT_ERROR;
+		/* The modifier stamp a handshaken proxy puts ahead of a batch that
+		 * presses or wheels. 12 bytes satisfy no event array check (24 or 16
+		 * per event), so it is told apart before that one. Only the three
+		 * known bits are kept, whatever a future proxy adds. A packet of any
+		 * other shape this desktop does not know is dropped without error:
+		 * the seat never dies on a length the stream was not made of. */
+		if ((size_t)n == sizeof(struct aik_display_pointer_modifiers)) {
+			const struct aik_display_pointer_modifiers *stamp =
+				(const struct aik_display_pointer_modifiers *)s->mouse_events;
+
+			if (stamp->magic == AIK_MODS_MAGIC)
+				s->kb_mods = stamp->modifiers &
+					(AIK_MOD_SHIFT | AIK_MOD_ALT | AIK_MOD_CTRL);
+			return SEAT_IDLE;
+		}
+		if ((size_t)n % sizeof(s->mouse_events[0]))
+			return SEAT_IDLE;
 		s->mouse_at = 0;
 		s->mouse_count = (size_t)n / sizeof(s->mouse_events[0]);
 	}
@@ -883,6 +912,12 @@ enum seat_event fb_seat_mouse(struct fb_seat *s, struct seat_mouse_report *repor
 				s->mouse_report.up |= SEAT_LEFT;
 			}
 			if (ev->value == 1 && !s->pressed) {
+				/* Latch what the keyboard held at the press, the same
+				 * moment the preview latches its report's bits; a
+				 * change while the drag runs leaves these alone. The
+				 * right button does not touch them. */
+				s->click_ctrl = (s->kb_mods & AIK_MOD_CTRL) != 0;
+				s->click_shift = (s->kb_mods & AIK_MOD_SHIFT) != 0;
 				s->mouse_report.down |= SEAT_LEFT;
 				s->down_x = s->x;
 				s->down_y = s->y;

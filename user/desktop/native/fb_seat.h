@@ -39,9 +39,13 @@ struct fb_seat {
 	int down_x, down_y, from_x, from_y, dragged, drag_cancelled;
 	int right_pressed, right_click;
 	/* Ctrl and Shift held with the last press of the left button, where they
-	 * are known: the preview reads them off the terminal's report. The seat's
-	 * devices do not tell them, so there they stay 0. */
+	 * are known: the preview reads them off the terminal's report, and in
+	 * broker mode the proxy stamps the keyboard's bits ahead of every batch
+	 * that presses a button or turns the wheel, so the press can latch them. */
 	int click_ctrl, click_shift;
+	/* The bits of the latest stamp from the proxy (broker mode only; 0 until
+	 * one arrives, unknown bits masked off when it does). */
+	unsigned kb_mods;
 	struct input_event mouse_events[32];
 	size_t mouse_at, mouse_count;
 	struct seat_mouse_report mouse_report;

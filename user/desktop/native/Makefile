@@ -83,13 +83,30 @@ FONT_FACE ?= 2
 
 VOICE_TEST := $(BUILD_DIR)/test_voice_process
 
+# The modifiers of a click on the seat: the root proxy stamps every batch
+# that presses a button or turns the wheel with the keys held at that moment,
+# after a handshake; the desktop latches them at the press. Over a socketpair
+# against the real reader: the stamps, the latch, unknown bits and shapes, and
+# a proxy that never stamps (the clicks stay as they were).
+BROKER_MODIFIERS_TEST := $(BUILD_DIR)/test_broker_modifiers
+
+$(BROKER_MODIFIERS_TEST): ../../../tests/desktop/native/test_broker_modifiers.c fb_seat.c fb_seat.h seat_display_protocol.h surface.h
+	mkdir -p "$(BUILD_DIR)"
+	$(CC) $(CPPFLAGS) $(DISPLAY_CFLAGS) $(CFLAGS) $(LDFLAGS) \
+		../../../tests/desktop/native/test_broker_modifiers.c $(LDLIBS) -lm -o "$@"
+
+.PHONY: test-broker-modifiers
+test-broker-modifiers: $(BROKER_MODIFIERS_TEST)
+	"$(abspath $(BROKER_MODIFIERS_TEST))"
+
 $(VOICE_TEST): ../../../tests/desktop/native/test_voice_process.c voice_process.c voice_process.h ../../ai-runtime/observation/wire.h ../../../user/shared/include/desktop/occ_chat.h ../../ai-runtime/observation/wire.c ../../shared/storage/store_json.c
 	mkdir -p "$(BUILD_DIR)"
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) ../../../tests/desktop/native/test_voice_process.c voice_process.c 		../../ai-runtime/observation/wire.c ../../shared/storage/store_json.c $(LDLIBS) -lm -o "$@"
 
 .PHONY: test
-test: $(BINARY) $(VOICE_TEST)
+test: $(BINARY) $(VOICE_TEST) $(BROKER_MODIFIERS_TEST)
 	"$(abspath $(VOICE_TEST))"
+	"$(abspath $(BROKER_MODIFIERS_TEST))"
 	$(MAKE) -C ../../ai-runtime/observation BUILD_DIR="$(abspath $(BUILD_DIR))" all \
 		"$(abspath $(BUILD_DIR))/test_occ_database"
 	python3 ../../../tests/desktop/native/test_preview.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \

@@ -30,12 +30,20 @@
 #define WORD_BITS (sizeof(unsigned long) * CHAR_BIT)
 #define BIT_IN(array, bit) ((array)[(bit) / WORD_BITS] & (1UL << ((bit) % WORD_BITS)))
 #define MAX_POINTERS 16
+#define MAX_KEYBOARDS 16
 
 struct pointer_device {
 	int fd;
 	int has_abs;
 	int32_t abs_x_min, abs_x_max;
 	int32_t abs_y_min, abs_y_max;
+};
+
+/* A keyboard is never polled: the proxy only asks it for its state bitmap, so
+ * this keeps just the fd. owned says the pointer list does not also hold the
+ * fd, so a device that goes away is closed exactly once. */
+struct keyboard_device {
+	int fd, owned;
 };
 
 static volatile sig_atomic_t stopping;
@@ -112,6 +120,58 @@ static size_t open_pointer(struct pointer_device *devices, size_t capacity)
 			}
 		}
 		devices[count++] = dev;
+	}
+	return count;
+}
+
+/* A node counts as a keyboard for this feature when it can report at least one
+ * Ctrl key: those are the only key bits a click stamp looks at. */
+static int keyboard_candidate(const unsigned long *ev_bits, const unsigned long *key_bits)
+{
+	return BIT_IN(ev_bits, EV_KEY) &&
+	       (BIT_IN(key_bits, KEY_LEFTCTRL) || BIT_IN(key_bits, KEY_RIGHTCTRL));
+}
+
+/* Keyboards join once, at startup: the same event nodes open_pointer scanned,
+ * the ones with a Ctrl key kept. A node already held as a pointer (a wireless
+ * combo receiver) lends the fd the pointer list has, so no node is opened
+ * twice. A keyboard that will not open or probe is not fatal - without one the
+ * clicks simply stay as they are. */
+static size_t open_keyboards(struct pointer_device *pointers, size_t pointer_count,
+			     struct keyboard_device *keys, size_t capacity)
+{
+	size_t count = 0;
+
+	for (unsigned index = 0; index < 256 && count < capacity; ++index) {
+		char path[40];
+		unsigned long ev_bits[EV_MAX / WORD_BITS + 1] = {0};
+		unsigned long key_bits[KEY_MAX / WORD_BITS + 1] = {0};
+		struct stat node, held;
+		struct keyboard_device dev = { .fd = -1, .owned = 1 };
+		int fd, lent = 0;
+
+		snprintf(path, sizeof(path), "/dev/input/event%u", index);
+		fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+		if (fd < 0)
+			continue;
+		if (ioctl(fd, EVIOCGBIT(0, sizeof(ev_bits)), ev_bits) < 0 ||
+		    ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(key_bits)), key_bits) < 0 ||
+		    !keyboard_candidate(ev_bits, key_bits) || fstat(fd, &node)) {
+			close(fd);
+			continue;
+		}
+		for (size_t p = 0; p < pointer_count && !lent; ++p) {
+			if (pointers[p].fd >= 0 && !fstat(pointers[p].fd, &held) &&
+			    held.st_rdev == node.st_rdev) {
+				close(fd);
+				dev.fd = pointers[p].fd;
+				dev.owned = 0;
+				lent = 1;
+			}
+		}
+		if (!lent)
+			dev.fd = fd;
+		keys[count++] = dev;
 	}
 	return count;
 }
@@ -513,13 +573,117 @@ static int take_switching(int tty)
 	return kbd_ioctl(tty, VT_SETMODE, &automatic);
 }
 
+/* Keyboard state access: in the product it is the EVIOCGKEY bitmap of an evdev
+ * node - a snapshot of which keys are held, not the event stream, and it does
+ * not consume the queue. The unit test passes a fake. Returns 0 or -1. */
+struct kb_io {
+	int (*get_key_state)(void *ctx, int fd, unsigned char *bits, size_t size);
+};
+
+static int kbd_get_key_state(void *ctx, int fd, unsigned char *bits, size_t size)
+{
+	(void)ctx;
+	return ioctl(fd, EVIOCGKEY(size), bits) < 0 ? -1 : 0;
+}
+
+static const struct kb_io keyboard_state = { .get_key_state = kbd_get_key_state };
+
+/* Which of the stamp's bits the keys held right now give, over every keyboard
+ * still alive. A keyboard whose ioctl fails has gone away: it leaves the
+ * rotation here, its fd closed only when the pointer list does not also hold
+ * it. Without any keyboard the stamp is 0, which reads as today. */
+static unsigned seat_modifiers_snapshot(struct keyboard_device *keys, size_t *count,
+					const struct kb_io *io, void *ctx)
+{
+	unsigned char bits[(KEY_MAX + 7) / 8];
+	unsigned mods = 0;
+	size_t live = 0;
+
+	for (size_t i = 0; i < *count; ++i) {
+		struct keyboard_device key = keys[i];
+
+		if (io->get_key_state(ctx, key.fd, bits, sizeof(bits))) {
+			if (key.owned)
+				close(key.fd);
+			continue;
+		}
+		if ((bits[KEY_LEFTCTRL / 8] & 1u << (KEY_LEFTCTRL % 8)) ||
+		    (bits[KEY_RIGHTCTRL / 8] & 1u << (KEY_RIGHTCTRL % 8)))
+			mods |= AIK_MOD_CTRL;
+		if ((bits[KEY_LEFTSHIFT / 8] & 1u << (KEY_LEFTSHIFT % 8)) ||
+		    (bits[KEY_RIGHTSHIFT / 8] & 1u << (KEY_RIGHTSHIFT % 8)))
+			mods |= AIK_MOD_SHIFT;
+		if ((bits[KEY_LEFTALT / 8] & 1u << (KEY_LEFTALT % 8)) ||
+		    (bits[KEY_RIGHTALT / 8] & 1u << (KEY_RIGHTALT % 8)))
+			mods |= AIK_MOD_ALT;
+		keys[live++] = key;
+	}
+	*count = live;
+	return mods;
+}
+
+/* The desktop's capability declaration: a fixed 4-byte packet, nothing else.
+ * The recv runs with MSG_TRUNC, so a longer packet a future desktop may send
+ * reads back at the receive size and only the exact shape of today passes.
+ * Returns 1 when the pointer reports are to carry a modifier stamp. */
+static int seat_caps_request(const void *msg, ssize_t n)
+{
+	const struct aik_display_seat_caps *caps = msg;
+
+	return n == (ssize_t)sizeof(*caps) && caps->cmd == AIK_DISPLAY_SEAT_CAPS &&
+	       caps->version >= 1 && (caps->wants & 1);
+}
+
+/* Only a batch that presses a button or turns the wheel carries a stamp: the
+ * desktop latches at the press, so pure motion has nothing to stamp. A press
+ * with no modifier held still gets one, or the Ctrl of the click before would
+ * stick to the plain click after it. */
+static int batch_needs_mods(const struct input_event *events, size_t used)
+{
+	for (size_t i = 0; i < used; ++i) {
+		const struct input_event *ev = &events[i];
+
+		if ((ev->type == EV_KEY && ev->value == 1 &&
+		     (ev->code == BTN_LEFT || ev->code == BTN_RIGHT)) ||
+		    (ev->type == EV_REL && ev->code == REL_WHEEL))
+			return 1;
+	}
+	return 0;
+}
+
+/* A batch goes out as the stamp first, when the desktop asked for one and the
+ * batch presses or wheels (a stamp with no bit goes out too, or the Ctrl of
+ * the click before would stick to the plain click after), then the events
+ * themselves. A stamp that did not go through means the desktop takes the
+ * press with the bits of an older stamp: the return marks the next batch for
+ * a SYN_DROPPED head, and the next press stamps again. Returns dropped's new
+ * value: a failed send keeps the drop cycle on, a successful one ends it. */
+static int send_batch(int fd, const struct input_event *output, size_t used, int stamp_mods,
+		      struct keyboard_device *keys, size_t *key_count, unsigned *serial,
+		      const struct kb_io *io, void *ctx)
+{
+	if (stamp_mods && batch_needs_mods(output, used)) {
+		struct aik_display_pointer_modifiers stamp = {
+			.magic = AIK_MODS_MAGIC,
+			.modifiers = seat_modifiers_snapshot(keys, key_count, io, ctx),
+			.serial = ++*serial,
+		};
+
+		if (send(fd, &stamp, sizeof(stamp), MSG_DONTWAIT | MSG_NOSIGNAL) < 0)
+			return 1;
+	}
+	return send(fd, output, used * sizeof(output[0]), MSG_DONTWAIT | MSG_NOSIGNAL) < 0;
+}
+
 static int relay(int fd, struct pointer_device *pointers, size_t pointer_count,
+		 struct keyboard_device *keys, size_t key_count,
 		 int tty, unsigned vt, pid_t child,
 		 const struct aik_display_layout *layout, unsigned char *screen,
 		 const unsigned char *pixels)
 {
 	struct pollfd events[1 + MAX_POINTERS];
-	int status = 0, foreground = 0, dropped = 0;
+	int status = 0, foreground = 0, dropped = 0, stamp_mods = 0;
+	unsigned mods_serial = 0;
 	size_t live_pointers = pointer_count;
 
 	events[0] = (struct pollfd){ .fd = fd, .events = POLLIN, .revents = 0 };
@@ -587,6 +751,13 @@ static int relay(int fd, struct pointer_device *pointers, size_t pointer_count,
 				if (n == 0) {
 					peer_closed = 1;
 					break;
+				}
+				/* The desktop declares itself right after it starts, while
+				 * the console may still be in text mode: the declaration is
+				 * read before the active test. */
+				if (seat_caps_request(&msg, n)) {
+					stamp_mods = 1;
+					continue;
 				}
 				if (!active)
 					continue;
@@ -682,8 +853,9 @@ static int relay(int fd, struct pointer_device *pointers, size_t pointer_count,
 				output[used++] = ev;
 			}
 			if (used)
-				dropped = send(fd, output, used * sizeof(output[0]),
-					       MSG_DONTWAIT | MSG_NOSIGNAL) < 0;
+				dropped = send_batch(fd, output, used, stamp_mods, keys,
+						     &key_count, &mods_serial, &keyboard_state,
+						     NULL);
 		}
 		if (!live_pointers)
 			break;
@@ -706,6 +878,7 @@ int main(int argc, char **argv)
 	struct sigaction action = { .sa_handler = stop };
 	struct vt_stat active;
 	struct pointer_device pointers[MAX_POINTERS];
+	struct keyboard_device keys[MAX_KEYBOARDS];
 	pid_t parent = getppid();
 	int control[2], mode;
 	unsigned vt;
@@ -727,6 +900,13 @@ int main(int argc, char **argv)
 		return 3;
 	int fb = open("/dev/fb0", O_RDWR | O_NOFOLLOW | O_CLOEXEC);
 	size_t pointer_count = open_pointer(pointers, MAX_POINTERS);
+	size_t key_count = open_keyboards(pointers, pointer_count, keys, MAX_KEYBOARDS);
+
+	/* No keyboard is not fatal: without one the stamp is 0 and the clicks carry
+	 * no modifiers, as before this existed. */
+	if (!key_count)
+		fprintf(stderr, "aik-seat-display: keyboard: no keyboard with a Ctrl key"
+			" found, clicks stay without modifiers\n");
 	int shared = memfd_create("aik-seat-pixels", MFD_CLOEXEC | MFD_ALLOW_SEALING);
 
 	if (!pointer_count || shared < 0 || framebuffer(fb, &layout) ||
@@ -753,7 +933,8 @@ int main(int argc, char **argv)
 	 * return path of relay() passes through the restore below. */
 	struct combo_keymap combos;
 	int combos_on = combo_setup(&combos, &tty);
-	int status = relay(control[0], pointers, pointer_count, tty, vt, child, &layout, screen, pixels);
+	int status = relay(control[0], pointers, pointer_count, keys, key_count,
+			   tty, vt, child, &layout, screen, pixels);
 
 	if (combos_on && combo_restore(&combos, 1))
 		fprintf(stderr, "aik-seat-display: keymap: combo keys not fully restored\n");
