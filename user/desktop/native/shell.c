@@ -2,6 +2,7 @@
 #define _DEFAULT_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #include "canvas_ui.h"
+#include "desktop_lang.h"	/* P0：桌面界面语言（L_/init/set） */
 #include "fb_seat.h"
 #include "desktop/component_lease.h"
 #include "ime_process.h"
@@ -2642,6 +2643,9 @@ static enum dsk_control control(void *context, size_t source)
 
 int main(int argc, char **argv)
 {
+	/* P0：语言档解析一次并 setenv OCC_LANG——先于一切 L_() 消费点
+	 * 与子进程（occ --desktop-chat 等）spawn。 */
+	desktop_lang_init();
 	struct stage view = {
 		.timer_fd = -1, .key_fd = -1, .input_signal = -1, .bridge_pid = -1,
 		.soft = { .active = 1 },

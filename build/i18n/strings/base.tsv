@@ -1,0 +1,901 @@
+# base.tsv — 桌面界面的英文表：审校版（2026-12-10），由设计稿
+# work/gui-refresh/design/i18n/strings-en.tsv 逐条审校后整体替换掉施工期
+# 的临时表。格式与增量纪律见 build/i18n/gen_desktop_lang.py 开头注释。
+# 另含显示点补充键（出厂卡片 label、画布默认标题、内置壁纸名——见
+# build/i18n/desktop_lang_display_keys.txt 与设计 open-questions Q9）。
+# 各包裹的增量表放同目录的 <包裹>.tsv，生成器合并 strings/*.tsv。
+zh	en
+   %s  ·  源版本 %	   %s  ·  from version %
+   ·   壁纸	   ·   wallpaper
+   ·   底栏	   ·   dock
+   ·   新增 %zu   移除 %zu   修改 %zu%s%s%s%s%s	   ·   %zu added   %zu removed   %zu changed%s%s%s%s%s
+   ·   样式	   ·   style
+   ·   窗口	   ·   windows
+   ·   网格	   ·   grid
+   已选 %zu 项	   %zu selected
+  ·  每 2 秒自动刷新	  ·  auto-refresh every 2 s
+  ·  草稿目标	  ·  draft target
+  · 近期	  · recent
+%d 条任务更新 · 打开通知	%d task updates · open notifications
+%s   ·   外观	%s   ·   appearance
+%s  ·  %zu 派发  %zu 待审%s	%s  ·  %zu dispatched  %zu to review%s
+%s · %zu 条	%s · %zu items
+%s · Ctrl+空格切中英 · Shift+方向键/Ctrl+A 选区 · Ctrl+U 清空	%s · Ctrl+Space toggles CN/EN · Shift+arrows/Ctrl+A select · Ctrl+U clears
+%s · Ctrl+空格重试拼音 · Shift+方向键/Ctrl+A 选区 · Ctrl+U 清空	%s · Ctrl+Space retries Pinyin · Shift+arrows/Ctrl+A select · Ctrl+U clears
+%s · Esc 结束编辑 · Shift+方向键/Ctrl+A 选区 · Ctrl+U 清空	%s · Esc ends editing · Shift+arrows/Ctrl+A select · Ctrl+U clears
+%s%s / 上限未知	%s%s / limit unknown
+%s：%s%s。	%s: %s%s.
+%s：同名的项目都跳过了。	%s: all items with matching names were skipped.
+%zu 个项目	%zu items
+%zu 项	%zu items
+%zu 项   ·   %zu / %zu 页	%zu items   ·   %zu / %zu pages
+1 分钟系统负载	1-min load average
+1 壁纸 · 保留	1 wallpaper · keep
+1 壁纸 · 跳过	1 wallpaper · skip
+2 底栏 · 保留	2 dock · keep
+2 底栏 · 跳过	2 dock · skip
+3 样式 · 保留	3 style · keep
+3 样式 · 跳过	3 style · skip
+4 主题 · 浅色	4 theme · light
+4 主题 · 石墨	4 theme · graphite
+4 组件 · 保留	4 widgets · keep
+4 组件 · 跳过	4 widgets · skip
+5 指针 · 琥珀	5 pointer · amber
+5 指针 · 经典	5 pointer · classic
+5 窗口 · 保留	5 windows · keep
+5 窗口 · 跳过	5 windows · skip
+6 底栏 · 底部	6 dock · bottom
+6 底栏 · 隐藏	6 dock · hidden
+6 底栏 · 顶部	6 dock · top
+7 通知 · 右侧	7 notifications · right
+7 通知 · 左侧	7 notifications · left
+7 通知 · 隐藏	7 notifications · hidden
+8 选择本地图片…	8 Pick a local image...
+9 恢复内置壁纸	9 Restore built-in wallpaper
+AI  ·  正在回复	AI  ·  replying
+AI 会话	AI sessions
+AI 工作台	AI workbench
+AI 模型连接安全边界	AI model connection security boundary
+AI 生成了画布布局草稿	The AI produced a canvas layout draft
+AI 生成了画布草稿	The AI produced a canvas draft
+AI 草稿	AI draft
+AI 记忆	AI memory
+AI 长期记忆状态	AI long-term memory status
+API 密钥	API key
+BMP 和 WebP。	and BMP, WebP.
+Backspace 上一级	Backspace up one level
+CPU 使用率	CPU usage
+Ctrl + A 全选  ·  Ctrl + U 清空	Ctrl + A selects all  ·  Ctrl + U clears
+Ctrl+Enter 发送 · Enter 换行	Ctrl+Enter sends · Enter adds a new line
+Ctrl+Enter 在终端里与 Ctrl+J 是同一个键；其余界面里 Enter 与 Ctrl+Enter 仍然等效。	In the terminal Ctrl+Enter is the same key as Ctrl+J; elsewhere Enter and Ctrl+Enter stay equivalent.
+Ctrl+F 搜索	Ctrl+F searches
+Ctrl+N 新建文件夹	Ctrl+N new folder
+Ctrl+P 切协议 · Ctrl+U 清空当前项	Ctrl+P switches protocol · Ctrl+U clears the field
+Delete 移到回收站	Delete moves to Trash
+Enter 发送	Enter sends
+Enter 或「设为壁纸」	Enter or \"Set as wallpaper\"
+Enter 打开	Enter opens
+Enter 换行 · Ctrl+Enter 发送	Enter adds a new line · Ctrl+Enter sends
+F%u · 更改 K	F%u · change K
+F2 重命名	F2 renames
+F9 · 切换通知	F9 · toggle notifications
+F9 通知抽屉  ·  F10 系统设置	F9 notifications  ·  F10 settings
+J / K 选择任务	J / K select a task
+OpenAI 兼容	OpenAI-compatible
+OpenAI 兼容 · Kimi / moonshot-v1	OpenAI-compatible · Kimi / moonshot-v1
+OpenAI 兼容 · deepseek-chat / reasoner	OpenAI-compatible · deepseek-chat / reasoner
+OpenAI 兼容 · gpt-4o / gpt-4.1-mini	OpenAI-compatible · gpt-4o / gpt-4.1-mini
+Tab 切换 · / 搜索 · Esc 关闭	Tab switches · / searches · Esc closes
+Tab 切换分类	Tab switches category
+Tab 切换分类 · 数字键打开来源	Tab switches category · number opens the source
+Tab 切换输入项 · Shift+方向键/Ctrl+A 选区 · 先测试连接，再保存并设默认	Tab moves between fields · Shift+arrows/Ctrl+A select · test the connection first, then save & set default
+Tab 选择 · 回车确认选择 · Esc 拒绝	Tab selects · Enter confirms · Esc declines
+X11 应用已退出。	The X11 app exited.
+X11 时钟 Ctrl+W	X11 clock Ctrl+W
+← / → / Home / End · Shift+方向键 · 鼠标拖选	← / → / Home / End · Shift+arrows · mouse drag-select
+「%s」	\"%s\"
+「%s」在这里已经存在。	\"%s\" already exists here.
+「%s」是文件：%s，修改于 %s。	\"%s\" is a file: %s, modified %s.
+「%s」现在不可用。	\"%s\" is unavailable now.
+「.」和「..」是系统保留的名字，请换一个。	\".\" and \"..\" are reserved names; pick another.
+一次性提醒	One-time reminder
+上一组	Earlier group
+上一页	Previous page
+上一页  P	Previous page  P
+上一页 Ctrl+P	Previous page Ctrl+P
+上下文压缩后的估算基线（系统提示与摘要）	Estimated baseline after compaction (system prompt and summary)
+上下文用量	Context usage
+上下文用量圆环	Context-usage ring
+上限取自 models.dev 目录 · %.40s	Limit from the models.dev catalog · %.40s
+上限未知	Limit unknown
+上限未知 · %.40s 未收录于 models.dev	Limit unknown · %.40s not in the models.dev catalog
+上限未知：未获知当前模型	Limit unknown: current model not reported
+下一组	Later group
+下一页	Next page
+下一页  ]	Next page  ]
+下一页 Ctrl+N	Next page Ctrl+N
+下载	Downloads
+不可用	Unavailable
+不支持打开符号链接或特殊文件	Symlinks and special files cannot be opened
+不支持的图片格式：可以用 JPG、PNG、BMP 或 WebP。	Unsupported image format: use JPG, PNG, BMP, or WebP.
+不支持这种操作	This operation is not supported
+不能将目录复制到其自身或子目录中	A folder cannot be copied into itself or its own subfolders
+不能跨设备移动	Cannot move across devices
+专业 AI	Pro AI
+专业 AI 桌面	Professional AI Desktop
+专注布局	Focus layout
+中	CN
+中 · 拼音	CN · Pinyin
+中文 · 拼音 · 点击或 Ctrl+空格切到英文	Chinese · Pinyin · Click or Ctrl+Space for English
+中文输入法 (Rime)	Chinese IME (Rime)
+中英切换	CN/EN toggle
+为当前画布命名	Name this canvas
+主会话验收通过	Accepted by the main session
+主目录	Home
+仅可在回收站根目录执行还原	Restore works only at the top of Trash
+仅这次允许	Allow once
+从出厂模板新建	From factory template
+从另一画布新建	From another canvas
+从回收站还原失败	Failed to restore from Trash
+从这版新建  N	New from this version  N
+任务	Tasks
+任务状态	Task status
+任务详情	Task details
+任意 OpenAI 兼容或 Anthropic 接口	Any OpenAI-compatible or Anthropic endpoint
+会话	Sessions
+会话 V	Sessions V
+会话库不可用。草稿已保留。	Session store unavailable. Draft kept.
+会话库已变化，请重新打开工作台。	The session store has changed; reopen the workbench.
+会话总览	Sessions
+会话有进行中或待处理的轮次。草稿已保留。	The session has a running or pending turn. Draft kept.
+会话记录	Session history
+会话连接暂不可用	Session connection unavailable
+估算值	Estimated
+位置	Places
+你	You
+你  ·  本轮输入	You  ·  this turn's input
+使用选中的图片。	Uses the selected image.
+侧边助手	Edge assistant
+保存失败。请检查用户配置目录空间与权限后重试。	Save failed. Check space and permissions of the user config directory, then retry.
+保存失败，请重试。	Save failed; try again.
+保存并设默认  Ctrl+S	Save & set default  Ctrl+S
+修改时间	Modified
+修改立即持久化至本机画布设置库，右侧实时预览同步更新。	Changes persist to the local canvas store at once; the live preview on the right updates in step.
+候选文字超过草稿上限。草稿已保留。	Candidate text exceeds the draft limit. Draft kept.
+停止	Stop
+全桌面统一共用输入控件：焦点高亮环、精确竖线光标、选区高亮以及只读/禁用明确区分。	One input style across the desktop: focus ring, precise caret, selection highlight, and clear read-only/disabled states.
+全选	Select all
+全选 / 清空	Select all / clear
+关联任务已离开近期窗口	Related task left the recent window
+关闭	Close
+关闭  Esc	Close  Esc
+关闭 Esc	Close Esc
+关闭已到提醒  C	Dismiss due reminder  C
+内存不足	Not enough memory
+内存不足，没能读入这张图片。	Not enough memory to load this image.
+内置应用	Built-in apps
+出厂布局	Factory layout
+出错	Error
+分辨率、缩放与本机实时资源状态	Resolution, scaling, and live local resources
+切换为中文拼音	Switch to Chinese Pinyin
+初始化回收站失败	Failed to initialize Trash
+删除	Delete
+刷新	Refresh
+刷新 Ctrl+R	Refresh Ctrl+R
+刷新 R	Refresh R
+刷新失败	Refresh failed
+刷新目录失败	Failed to refresh folder
+前往模型与连接  1	Go to Models & connections  1
+前移画布	Move canvas earlier
+前进失败	Forward failed
+剪切	Cut
+剪切失败	Cut failed
+剪贴板分配内存失败	Out of memory for the clipboard
+剪贴板操作失败	Clipboard operation failed
+剪贴板是空的：先复制或剪切一些项目。	The clipboard is empty: copy or cut some items first.
+剪贴板记录路径失败	Failed to record clipboard paths
+剪贴板：%s %zu 项	Clipboard: %s %zu items
+匹配 %zu 项	%zu matches
+升序排列	ascending order
+协议 · %s	Protocol · %s
+协议类型	Protocol
+历史已更新，按 R 刷新	History updated; press R to refresh
+历史已经变化，按 R 刷新。	History has changed; press R to refresh.
+历史服务暂不可用	History service unavailable
+原任务暂不在当前可见范围。	The source task is out of the current view.
+原来的位置已被占用	Original place is taken
+发送	Send
+发送按键  F	Send key  F
+发送按键（Enter / Ctrl+Enter）与上下文用量圆环	Send key (Enter / Ctrl+Enter) and the context-usage ring
+取消	Cancel
+取消  Esc	Cancel  Esc
+取消 Esc	Cancel Esc
+取消任务 P	Unpin task P
+取消会话 J	Unpin session J
+取消固定	Unpin
+取消已设提醒  C	Cancel set reminder  C
+只显示更新通知	Show update notifications only
+只能在回收站的顶层还原项目。	Items can be restored only at the top of Trash.
+只读	Read-only
+只读字段样式	Read-only field style
+只读观察席位	Read-only observe seat
+可先看整张画布，再选择要应用的改动。	View the whole canvas first, then choose the changes to apply.
+可对话	Interactive
+可对话授权席位	Interactive authorized seat
+可用 %.2f GiB	%.2f GiB free
+可选模型	Models offered
+名字不能为空。	The name cannot be empty.
+名字太长	The name is too long
+名字太长：最多 %d 个字节（一个汉字占 3 个字节）。	Name too long: at most %d bytes (one CJK character takes 3).
+名字没有改：这里已经有「%s」。	Name unchanged: \"%s\" already exists here.
+名字里不能有「/」。	The name cannot contain \"/\".
+名字里有这里不能用的字符。	The name contains characters not allowed here.
+名称	Name
+名称、布局或版本超出支持范围。	Name, layout, or version is out of the supported range.
+名称后缀无效	Invalid name suffix
+名称已被使用	Name already in use
+名称超过长度限制，请删减。	Name is too long; shorten it.
+后移画布	Move canvas later
+后端尚未记录带用量的回复	The backend has not logged a reply with usage yet
+后端尚未记录用量	The backend has not logged usage yet
+后端未单列，已计入消息	Not itemized by the backend; counted in messages
+后端账本 · 压缩后的基线	Backend ledger · baseline after compaction
+后端账本 · 含估算成分	Backend ledger · partly estimated
+后端账本 · 最近一条回复	Backend ledger · latest reply
+后退失败	Back failed
+听写失败 · 重试	Dictation failed · retry
+听写已加入草稿，可修改后发送。	Dictation added to the draft; edit it, then send.
+启动请求已交给当前图形会话。	The launch request went to the current graphics session.
+回到上一级失败	Failed to go up one level
+回到任务 C	Back to task C
+回到工作台 V	Back to workbench V
+回到画布  Esc	Back to canvas  Esc
+回复已保存到当前会话。	Reply saved to the current session.
+回收站	Trash
+回收站已清空。	Trash is now empty.
+回收站里不能粘贴；要把项目放回原处，请用「还原」。	Nothing can be pasted into Trash; to put items back, use Restore.
+回收站里的 %zu 个项目将被彻底删除，之后无法恢复。	All %zu items in Trash will be deleted forever; this cannot be undone.
+固定	Pin
+固定 · 	Pinned · 
+固定「文件」	Pin \"Files\"
+固定任务 P	Pin task P
+固定任务暂不可见	Pinned task not visible now
+固定会话	Pinned session
+固定会话 J	Pin session J
+固定会话 · %s	Pinned session · %s
+固定会话暂不可见	Pinned session not visible now
+固定会话近期对话	Recent messages of the pinned session
+固定入口   A	Pinned shortcuts   A
+固定到任务栏	Pin to dock
+固定到画布	Pin to canvas
+图片	Pictures
+在左侧选择任务。	Pick a task on the left.
+在文字终端运行 aik-voice-model download 准备本地模型后重新登录桌面。	Run aik-voice-model download in the text terminal to prepare the local model, then log in to the desktop again.
+在画布内打开	Opens inside the canvas
+在线 · 已检测到可用网络接口	Online · a usable network interface was detected
+基础版本 %	Base version %
+填写有效地址、模型和密钥后重试。远端接口需使用 HTTPS。	Fill in a valid URL, model, and key, then retry. Remote endpoints require HTTPS.
+壁纸  %s   ·   %s	Wallpaper  %s   ·   %s
+壁纸已保存。本地壁纸这次不再显示，但没能从画布状态里去掉。	Wallpaper saved. The local wallpaper is hidden for now but could not be removed from canvas state.
+壁纸已保存，本地壁纸已去掉。	Wallpaper saved; local wallpaper removed.
+声音	Sound
+复制	Copy
+复制、剪切、粘贴	Copy, cut, paste
+复制失败	Copy failed
+复制画布	Duplicate canvas
+复制目标不是目录	Copy target is not a folder
+复制目标目录不可用	Copy target folder unavailable
+外观	Appearance
+外观已保存，可从版本历史恢复。	Appearance saved; restorable from version history.
+大小	Size
+如 deepseek-chat / deepseek-reasoner	e.g. deepseek-chat / deepseek-reasoner
+如需切换壁纸与主题，可在超级画布桌面按 A 或右键画布打开「外观预览」即时保存。	To switch wallpaper or theme, press A on a canvas desktop or right-click it to open appearance preview and save instantly.
+子智能体已交回，等待主会话验收。	The subagent returned; awaiting main-session review.
+字符 %zu  ·  光标字节 %zu  ·  已选字节 %zu	Chars %zu  ·  caret byte %zu  ·  selected bytes %zu
+存储空间已满	Storage is full
+它不是文件夹	It is not a folder
+它已经不在原来的位置	It is no longer in its original place
+它是一个文件夹	It is a folder
+它正被使用	It is in use
+定位回收站失败	Failed to locate Trash
+定位条目失败	Failed to locate item
+定时提醒	Reminder
+定时提醒 · %	Reminders · %
+定时提醒 · 99+	Reminders · 99+
+定时提醒组件预览	Reminder widget preview
+实时预览	Live preview
+密钥已配置 · 默认模型就绪	Key configured · default model ready
+对照原版  V	Compare original  V
+对话回复中	Replying
+对话暂不可用	Conversation unavailable
+对话输入	Chat input
+将一次性提醒卡片放到当前画布。	Puts a one-time reminder card on the current canvas.
+将彻底删除 %zu 个项目，之后无法恢复。	%zu items will be deleted forever; this cannot be undone.
+将彻底删除「%s」，之后无法恢复。	\"%s\" will be deleted forever; this cannot be undone.
+尚未设置	Not set
+尚未设置提醒	No reminder set
+尚未配置默认模型	No default model yet
+展开导航	Expand navigation
+峡湾 (Fjord)	Fjord
+峡湾晨光	Fjord Dawn
+工作布局	Work layout
+工作目录	Working folder
+工具	Tools
+已中断	Interrupted
+已交回 · 等待主会话验收	Returned · awaiting main-session review
+已保存并设为默认，下一轮生效	Saved and set as default; takes effect next turn
+已停止本轮。已提交的输入保留在历史中。	Turn stopped. Submitted input stays in history.
+已关闭 U	Off U
+已到期	Due
+已剪切 %zu 项，粘贴时会把它们移动过去。	Cut %zu items; pasting moves them.
+已取消固定「文件」。文件窗口打开时它仍会出现在任务栏。	Unpinned Files. It still shows on the dock while its window is open.
+已取消重命名。	Rename canceled.
+已取消，没有新建文件夹。	Canceled; no folder was created.
+已复制 %zu 项。	Copied %zu items.
+已完成	Done
+已就绪 · 当前为中文拼音	Ready · Chinese Pinyin active
+已就绪 · 当前为英文直接输入	Ready · direct English input active
+已应用。按 H 查看历史，可恢复此前的版本。	Applied. Press H for history to restore an earlier version.
+已开启 U	On U
+已归档	Archived
+已彻底删除 %zu 项。	Deleted %zu items forever.
+已恢复内置壁纸。	Built-in wallpaper restored.
+已打开 %d 个 X11 应用。关闭一个后可继续。	%d X11 apps are already open. Close one to continue.
+已把 %zu 项移到回收站。	Moved %zu items to Trash.
+已把 %zu 项还原到原来的位置。	Restored %zu items to their original place.
+已把「%s」改名为「%s」。	Renamed \"%s\" to \"%s\".
+已把「%s」移到回收站。	Moved \"%s\" to Trash.
+已把「%s」设为壁纸，但没能写进画布状态，重启后会丢失。	Set \"%s\" as wallpaper, but canvas state could not be saved; it will be lost on restart.
+已把「%s」设为这张画布的壁纸。	Set \"%s\" as this canvas's wallpaper.
+已把「文件」固定到任务栏。	Pinned Files to the dock.
+已按%s%s。	Sorted by %s, %s.
+已提交验证（密钥已保护）	Verification submitted (key protected)
+已新建文件夹「%s」。	Created folder \"%s\".
+已显示 C	Shown C
+已显示 T	Shown T
+已检测到本机音频控制设备 (/dev/snd/controlC*)	Local audio control device detected (/dev/snd/controlC*)
+已检测到音频设备	Audio device detected
+已派发	Dispatched
+已派给子智能体	Handed to the subagent
+已移出快捷方式，可从版本历史恢复。	Shortcut removed; restorable from version history.
+已经有同名的项目	An item with the same name already exists
+已设提醒	Reminder set
+已转人工	Handed to human
+已选择模型 · 未配置密钥	Model chosen · no key configured
+已隐藏 C	Hidden C
+已隐藏 T	Hidden T
+席位长期记忆授权状态与隐私隔离边界	Seat long-term memory authorization and privacy boundary
+常用供应商预设	Provider presets
+常用供应商预设（含 DeepSeek）、自定义接口、测试与保存	Provider presets (incl. DeepSeek), custom endpoints, test and save
+常用系统与编辑快捷键	Common system and editing shortcuts
+应用	Apps
+应用  Enter	Apply  Enter
+应用 · M	Apps · M
+应用启动失败。	App failed to start.
+应用布局	Apply layout
+应用搜索过滤失败	Failed to apply the search filter
+应用暂不可用。重新安装或按 R 刷新。	App unavailable. Reinstall it or press R to refresh.
+应用登记已变化。请刷新目录后重试。	The app registry has changed. Refresh the folder and try again.
+应用登记已变化。返回应用列表刷新后再固定。	The app registry has changed. Refresh from the app list, then pin.
+应用草稿  Enter	Apply draft  Enter
+底栏位置	Dock position
+底部居中	Bottom center
+开启「语音对话」后松手自动发送；已有文字草稿时仍保留手动发送。	With voice conversation on, releasing sends automatically; with a text draft, manual sending is kept.
+当前	Current
+当前  %s   ·   预览  %s	Current  %s   ·   preview  %s
+当前主题、壁纸风格与桌面视觉	Theme, wallpaper style, and desktop visuals
+当前会话	Current session
+当前会话「%s」· 近期缓存 %zu 条消息	Current session \"%s\" · %zu recent messages cached
+当前会话与设备摘要	Current session and device summary
+当前会话为只读观察模式	This session is in read-only observe mode
+当前会话没有任务	No tasks in this session
+当前关联会话	Current session
+当前壁纸	Current wallpaper
+当前对话页	Current conversation
+当前布局	Current layout
+当前布局已与此版本一致。	The current layout already matches this version.
+当前席位未挂载语音录音/转写参数，语音交互开关处于未启用状态。	This seat has no voice recording/transcription parameters; the voice switches stay disabled.
+当前服务未启用历史分页。	History paging is not enabled on this service.
+当前未启用超级画布存储，侧边助手偏好为只读。	Canvas store is not enabled; edge assistant options are read-only.
+当前桌面视觉参数	Current desktop visual options
+当前用户配置目录或文件权限不允许写入（需本用户 0700/0600）。	The user config directory or file permissions do not allow writing (needs 0700/0600 for this user).
+当前画布不可用。请返回桌面列表重开。	The current canvas is unavailable. Return to the desktop list and reopen it.
+当前画布打开时显示到期提示。	Shows the due notice while the canvas is open.
+当前画布放不下提醒卡片。	The current canvas has no room for a reminder card.
+当前画布无法生成快捷方式预览。	Cannot build a shortcut preview on the current canvas.
+当前画布没有可放置快捷方式的空位。	The current canvas has no free slot for a shortcut.
+当前登录席位	Current seat
+当前登录席位、会话隔离与配置边界	Current seat, session isolation, and configuration boundary
+当前连接状态	Current connection
+当前配置入口不可用	The settings entry is unavailable
+当前默认模型（只读概览）	Current default model (read-only overview)
+当前：中 · 拼音	Current: CN · Pinyin
+彻底删除	Delete forever
+彻底删除失败	Failed to delete forever
+待同步	Pending sync
+待审阅	Awaiting review
+待本席位长期记忆授权通道就绪后，可在此统一管理记忆检索、清理与权限策略。	Once this seat's memory authorization is ready, retrieval, cleanup, and permissions are managed here.
+待派发	Pending dispatch
+待返工	Rework needed
+待配置	Not set up
+快捷位置不可用	Quick place unavailable
+快捷方式位置已保存，可从版本历史恢复。	Shortcut position saved; restorable from version history.
+快捷配置默认模型	Quick default-model setup
+恢复出厂布局	Restore factory layout
+恢复出厂预览  F	Restore factory preview  F
+恢复后会追加一条版本	Restoring appends one version
+恢复旧版本	Restore older version
+悬浮入口、固定任务/会话、静默模式与快捷键	Floating entry, pinned tasks/sessions, quiet mode, shortcuts
+所在的文件系统是只读的	Its file system is read-only
+打不开图片文件夹。请检查主目录是否可读。	Cannot open the Pictures folder. Check that the home directory is readable.
+打不开当前目录。请检查目录是否可读。	Cannot open this folder. Check that it is readable.
+打开	Open
+打开 AI 工作台	Open AI workbench
+打开主目录失败	Failed to open the home folder
+打开会话 C	Open session C
+打开位置失败	Failed to open place
+打开提醒设置  J	Open reminder settings  J
+打开整屏后，可选目标画布并对照当前布局。	In full screen you can pick the target canvas and compare layouts.
+打开整屏对照	Open full-screen compare
+打开文件夹失败	Failed to open folder
+打开条目失败	Failed to open item
+打开的文件太多	Too many open files
+打开目录失败	Failed to open folder
+打开自定义  E	Open custom  E
+打开通知	Open notifications
+找不到这个文件：它可能已经被移动或删除。	The file cannot be found; it may have been moved or deleted.
+拒绝	Decline
+拼音不可用	Pinyin unavailable
+拼音不可用。已切回直接输入，草稿保留。再按 Ctrl+空格可重新启动。	Pinyin unavailable. Switched back to direct input; draft kept. Press Ctrl+Space to restart.
+拼音启动中…	Starting Pinyin...
+拼音启动失败。已切回直接输入，草稿保留。可再按 Ctrl+空格重试。	Pinyin failed to start. Switched back to direct input; draft kept. Press Ctrl+Space to retry.
+拼音输入法不可用（已回退英文直接输入），可重新启动	Pinyin IME unavailable (fell back to direct English input); can be restarted
+拼音输入法多次启动失败，本次登录内不再重试，请退出重新登录	The Pinyin IME failed repeatedly; no more retries this login. Log out and back in
+拼音输入法正在后台加载…	The Pinyin IME is loading in the background...
+拼音连续 %d 次启动失败，本次登录内不再重试。请退出重新登录后再使用中文输入。	Pinyin failed to start %d times in a row; no more retries this login. Log out and back in to use Chinese input.
+按住听写	Hold to dictate
+按住对话	Hold to talk
+按修改时间排序	Sort by modified time
+按名称排序	Sort by name
+按大小排序	Sort by size
+按纵横比等比光栅化，文本输入区自动切换 I 形光标并保持像素清晰对齐。	Rasterized at the aspect ratio; text areas switch to an I-beam and stay pixel-aligned.
+排序	Sort
+推荐预设	Recommended presets
+掩码显示 · 不写日志 · 测试后自动清理明文	Masked · never logged · plaintext wiped after testing
+描述你想要的画布	Describe the canvas you want
+提醒已关闭。	Reminder turned off.
+提醒已到	Reminder due
+提醒已到  ·  打开 J	Reminder due  ·  open J
+提醒已更新，请查看最新列表	Reminders updated; check the latest list
+提醒已设置。	Reminder set.
+提醒或画布已有更新。请重新打开组件面板。	The reminder or canvas has changed. Reopen the widget panel.
+提醒未保存。请重新核对时间。	Reminder not saved. Check the time again.
+搜索关键词无效	Invalid search text
+搜索失败	Search failed
+搜索应用名称	Search apps
+搜索当前文件夹  Ctrl+F	Search this folder  Ctrl+F
+搜索设置项…	Search settings...
+操作没有完成	The operation did not finish
+操作范围  %s	Scope  %s
+支持 JPG、PNG、	Supports JPG, PNG,
+支持任意 OpenAI 兼容或 Anthropic Messages 端点（含本地 127.0.0.1 服务）	Works with any OpenAI-compatible or Anthropic Messages endpoint (incl. local 127.0.0.1 services)
+收起 AI	Collapse AI
+收起与恢复 AI 工作台	Collapse and restore the AI workbench
+收起与恢复快捷键	Collapse/restore shortcut
+收起导航	Collapse navigation
+数字键 1–8 打开会话	Number keys 1–8 open sessions
+数字键打开来源会话	Number keys open the source session
+文件 · F	Files · F
+文件夹不是空的	The folder is not empty
+文件夹排在前面	Folders first
+文件正被执行	The file is being executed
+文件管理器	Files
+文件管理器 · %s	Files · %s
+文件管理器打不开当前目录。	Files cannot open this folder.
+新建文件夹	New folder
+新建文件夹 (%d)	New folder (%d)
+新建文件夹失败	Failed to create folder
+新建画布	New canvas
+新建目录失败	Failed to create folder
+方向键选择   Enter 打开   Ctrl+G 固定	Arrows select   Enter opens   Ctrl+G pins
+无可用网络	No network available
+无正文	No body
+无法保存快捷方式改动。	Cannot save the shortcut change.
+无法保存画布顺序。	Cannot save the canvas order.
+无法启动 X11 兼容组件。	Cannot start the X11 compatibility component.
+无法启动对话进程。草稿已保留。	Cannot start the chat process. Draft kept.
+无法打开这个文件，请检查它是否还在。	Cannot open this file; check that it is still there.
+无法编辑选中的快捷方式。	Cannot edit the selected shortcut.
+无法读取当前布局。	Cannot read the current layout.
+无法读取或提交画布。已保存的版本保留。	Cannot read or submit the canvas. Saved versions are kept.
+无法读取提醒	Cannot read the reminder
+无法预览提醒卡片。	Cannot preview the reminder card.
+无法预览这次组件改动。	Cannot preview this widget change.
+时钟	Clock
+时间	Time
+时间不可用	Time unavailable
+时间未知	Time unknown
+显示	Display
+显示输出与缩放	Display output and scaling
+显示隐藏文件	Show hidden files
+暂不可用	Unavailable
+暂不可见	Not visible now
+暂无	None
+暂无任务更新	No task updates
+暂无其他会话	No other sessions
+暂无到期提醒	No reminders due
+暂无后端计量	No backend metering yet
+暂无后端计量 · 上限未知	No backend metering yet · limit unknown
+暂无数据	No data
+暂无活动的非回环网络接口	No active non-loopback network interface
+暂无活跃会话 ID	No active session ID
+暂无网络连接	No network connection
+暂无音频设备	No audio device
+暂时打不开来源画布	Cannot open the source canvas right now
+暂时无法读取定时提醒	Reminders cannot be read right now
+更换布局	Change layout
+更早	Earlier
+更早消息	Earlier messages
+更早的消息	Earlier messages
+更早记录 P	Earlier P
+替换同名项目	Replace matching items
+最小化  -	Minimize  -
+最近	Recent
+最近 8 个会话 · 数字键打开	8 most recent sessions · number opens
+最近对话	Recent messages
+最近画布  R	Recent canvas  R
+有 %zu 项没有完成。%s：%s%s。	%zu items did not finish. %s: %s%s.
+未命名任务	Unnamed task
+未命名会话	Unnamed session
+未打开图形窗口。请刷新应用列表后重试。	No graphics window opened. Refresh the app list and try again.
+未找到这张画布或所选版本。	Canvas or selected version not found.
+未挂载拼音输入法进程	No Pinyin IME process attached
+未指定协议	No protocol set
+未知	Unknown
+未知来源	Unknown origin
+未设置 HOME	HOME not set
+本会话暂无任务	No tasks in this session
+本地图片「%s」	Local image \"%s\"
+本地时间	Local time
+本地网络已连接	Local network connected
+本地网络接口在线	Local network interface online
+本地网络接口状态与远端安全边界	Local network interfaces and the remote security boundary
+本地网络连接	Local network
+本地语音听写与播报	Local voice dictation and speech
+本地转写中	Transcribing locally
+本席位暂未检测到可用音频设备	No audio device detected for this seat
+本席位的长期记忆授权读口待接入	This seat's long-term memory authorization port is pending
+本机图形应用	Local graphics apps
+本机资源	Local resources
+本机采样  %s%s	Local sample  %s%s
+本机音频硬件	Local audio hardware
+本机音频设备、语音听写与播报开关	Local audio devices, voice dictation, and speech switches
+本次有效，但没能写入画布状态。	Applied for now, but canvas state could not be saved.
+本轮已发送	Sent this turn
+本轮未完成，已请求刷新历史。	Turn unfinished; a history refresh was requested.
+条目已变化	Item has changed
+松开转写	Release to transcribe
+构建目录视图失败	Failed to build the folder view
+查看当前生效默认模型与快捷切换入口	The active default model and quick-switch entries
+查看画布草稿	View canvas draft
+查看草稿  V	View draft  V
+根分区	Root partition
+根分区余量	Root disk free
+桌面 %	Desktop %
+桌面 1   AI 操作台	Desktop 1   AI console
+桌面 D	Desktop D
+桌面入口只发送文字	The desktop sends text only
+模型 ID	Model ID
+模型与连接	Models & connections
+模型连接探测在独立同用户子进程执行，测试失败不会改写现有 ~/.aikernel/model.toml。	Model probes run in a separate same-user subprocess; a failed test never rewrites ~/.aikernel/model.toml.
+模型配置与审计日志均严格限制在当前 UID 私有目录（~/.aikernel，0700/0600）。	Model settings and audit logs stay inside the current UID's private directory (~/.aikernel, 0700/0600).
+正在停止回复…	Stopping the reply...
+正在停止录音	Stopping recording
+正在切换会话	Switching session
+正在原子保存用户配置并设为默认…	Saving user settings atomically and setting the default...
+正在同步任务	Syncing tasks
+正在向接口发送最短探测请求…	Sending the shortest probe request...
+正在启动 X11 应用…	Starting X11 app...
+正在回复…	Replying...
+正在录音	Recording
+正在打开会话…	Opening the session...
+正在播报	Speaking
+正在读取任务	Reading tasks
+正在读取会话历史。	Reading session history.
+正在读取模型状态…	Reading model status...
+此会话暂无可见消息。	No visible messages in this session.
+此会话还没有消息。	No messages in this session yet.
+此位置放不下快捷方式，已保留原位置。	The shortcut does not fit here; the original position is kept.
+此席位可以打开内置应用	This seat can open built-in apps
+此应用已固定在当前画布。	This app is already pinned to the current canvas.
+此画布有更新。先回桌面列表重开，再预览。	This canvas has been updated. Reopen it from the desktop list, then preview.
+永久删除失败	Failed to delete forever
+永久删除部分失败	Delete forever partially failed
+没有匹配的应用	No matching apps
+没有匹配的设置项	No matching settings
+没有可前进的历史目录	No folder to go forward to
+没有可操作的文件项	No items to operate on
+没有可永久删除的条目	No items to delete forever
+没有可移至回收站的条目	No items to move to Trash
+没有可返回的历史目录	No earlier folder to go back to
+没有可还原的回收站条目	No Trash items to restore
+没有找到匹配的项目。	No matching items.
+没有权限访问	Permission denied
+没有权限读取这个文件。	No permission to read this file.
+没有移动任何项目	no items were moved
+没有粘贴任何项目	no items were pasted
+没有还原任何项目：原位置被占用的都跳过了。	Nothing was restored: items whose original place is taken were skipped.
+没能把这一改动写进画布状态：重启后本地壁纸还会出现。	This change could not be saved to canvas state: the local wallpaper will reappear after restart.
+沿用文字控制台配置	Using the text console's settings
+浅色明净	Light clear
+测试连接  Ctrl+T	Test connection  Ctrl+T
+消息	Messages
+添加一个定时提醒。其他布局继续沿用。	Adds a reminder; the rest of the layout stays.
+添加提醒组件	Add reminder widget
+清空	Clear
+清空回收站	Empty Trash
+清空回收站失败	Failed to empty Trash
+清空回收站部分失败	Empty Trash partially failed
+清空搜索	Clear search
+源路径与目标路径为同一文件	Source and target are the same file
+点击供应商自动预填协议、官方地址与可选模型；填写掩码密钥并测试后即可保存并设为默认。	Clicking a provider pre-fills protocol, official URL, and model options; enter a masked key, test, then save & set default.
+点击圆环展开分项：消息、系统提示、工具与附件。	Click the ring to expand: messages, system prompt, tools, and attachments.
+点击圆环或卡片收起	Click the ring or card to collapse
+点击此处输入，支持方向键/Home/End 移动光标与鼠标拖选/Ctrl+A 选区高亮…	Click here to type; arrows/Home/End move the caret, drag or Ctrl+A selects...
+版本 %	Version %
+版本历史	Version history
+琥珀高亮（文本区自动 I 形指针）	Amber highlight (I-beam over text areas)
+用户主目录与私有配置根目录	User home and private config root
+用量取自后端会话账本：估算值标「约」，模型上限没有记录时显示「上限未知」。	Usage comes from the backend session ledger: estimates are marked \"approx.\"; \"limit unknown\" shows when the model limit is not recorded.
+由运行环境指定配置（只读）	Settings come from the runtime environment (read-only)
+画布 %	Canvas %
+画布壁纸	Canvas wallpaper
+画布已在这一端。	The canvas is already at this end.
+画布已更新。按 Esc 返回应用列表重新预览。	Canvas updated. Press Esc to return to the app list and preview again.
+画布已更新。按 Esc 重开组件面板。	Canvas updated. Press Esc to reopen the widget panel.
+画布已有其他改动，请在更新后的画布上重试。	The canvas has other changes; retry on the updated canvas.
+画布总览	Canvases
+画布总览 · D	Canvases · D
+画布改名	Rename canvas
+画布版本已经变化。请基于当前版生成一份新草稿。	The canvas version has changed. Ask for a new draft based on the current one.
+画布草稿	Canvas draft
+画布顺序已保存。	Canvas order saved.
+界面主题	UI theme
+目录层级超出上限	Folder depth exceeds the limit
+目录已变化	Folder has changed
+目录路径包含符号链接或非规范路径	Folder path contains symlinks or a non-canonical path
+目标不是目录	Target is not a folder
+目标会话不可用，仍在原会话	Target session unavailable; staying in the current one
+目标会话不可用，已保留原会话	Target session unavailable; kept the current one
+目标画布已更新。按 Esc 重新选择目标并预览。	Target canvas updated. Press Esc to pick the target and preview again.
+目标画布已有文件窗口，或来源窗口已关闭。	The target canvas already has a Files window, or the source window has closed.
+短期会话上下文	Short-term session context
+石墨深色	Graphite dark
+石墨（默认）	Graphite (default)
+确认  Enter	Confirm  Enter
+确认后创建这张画布的提醒。	Confirming creates this canvas's reminder.
+确认后才保存	Saved only after you confirm
+确认后替换这张画布的提醒。	Confirming replaces this canvas's reminder.
+确认固定  Enter	Confirm pin  Enter
+确认已失效，本轮已停止。	The confirmation expired; the turn was stopped.
+确认布局  Enter	Confirm layout  Enter
+确认提醒  Enter	Confirm reminder  Enter
+禁止删除根目录	The root folder cannot be deleted
+禁用	Disabled
+禁用字段样式	Disabled field style
+离线 · 暂无可用外部连接	Offline · no usable external connection
+私有数据目录独立隔离 · 永不提交至代码仓库	Private data directory, isolated · never committed to any repository
+移出卡片  U	Remove card  U
+移出快捷方式	Remove shortcut
+移出提醒组件	Remove reminder widget
+移到回收站	Move to Trash
+移到回收站失败	Failed to move to Trash
+移动光标 / 选区	Move caret / selection
+移动失败	Move failed
+移动目标不是目录	Move target is not a folder
+移动目标目录不可用	Move target folder unavailable
+移动窗口	Move window
+移至回收站失败	Failed to move to Trash
+移至回收站部分失败	Move to Trash partially failed
+空	Empty
+空格 增选 · Ctrl+A 全选	Space adds to selection · Ctrl+A selects all
+空闲	Idle
+窗口已移动。	Window moved.
+第 %u 页  ·  - / = 翻页  ·  空格或数字选字	Page %u  ·  - / = pages  ·  Space or digit picks
+等待任务快照	Waiting for the task snapshot
+等待会话接入	Waiting for the session to attach
+等待你的确认	Waiting for your confirmation
+等待回复…	Waiting for the reply...
+等待本机采样	Waiting for local sample
+粘贴	Paste
+粘贴失败	Paste failed
+粘贴部分失败	Paste partially failed
+精确值	Exact
+系统	System
+系统 RAM	System RAM
+系统不允许这样做	The system does not allow this
+系统内存	System memory
+系统提示	System prompt
+系统里没有能用的 WebP 解码库，这张图片打不开；请先把它另存为 PNG 或 JPG。	No WebP decoder is available, so this image cannot be opened; save it as PNG or JPG first.
+素色	Plain
+约 	approx. 
+约 %s	approx. %s
+组件	Widgets
+终端应用	Terminal apps
+经典高对比（文本区自动 I 形指针）	Classic high-contrast (I-beam over text areas)
+继续编辑  Esc	Keep editing  Esc
+网络	Network
+网络在线	Network online
+自动重命名	Auto-rename
+自动隐藏	Auto-hide
+自定义兼容接口	Custom compatible endpoint
+自定义兼容模式：可填写任意远端 HTTPS 或 127.0.0.1 本地接口	Custom compatible mode: any remote HTTPS or local 127.0.0.1 endpoint
+自定义接口	Custom endpoint
+自定义连接  E	Custom endpoint  E
+英	EN
+英 · 切换拼音	EN · switch to Pinyin
+英 · 重试拼音	EN · retry Pinyin
+英文直接输入 · 拼音不可用 · 点击或 Ctrl+空格重新启动	Direct English input · Pinyin unavailable · Click or Ctrl+Space to restart
+英文直接输入 · 拼音输入法不可用	Direct English input · Pinyin IME unavailable
+英文直接输入 · 点击或 Ctrl+空格切到拼音	Direct English input · Click or Ctrl+Space for Pinyin
+草稿包含新的应用快捷方式。请先在应用列表固定。	The draft adds new app shortcuts. Pin them from the app list first.
+草稿已达 4 KiB，请删减后发送。	Draft reached 4 KiB; trim it and send.
+草稿暂不可用。	Draft unavailable.
+草稿格式或卡片不符合预览要求。请让 AI 生成更短的布局。	The draft format or cards do not meet preview rules. Ask the AI for a shorter layout.
+要粘贴的项目里有 %zu 个在这里已经存在，例如「%s」。	%zu of the items to paste already exist here, e.g. \"%s\".
+覆盖同名文件失败	Failed to overwrite the file with the same name
+覆盖目标失败	Failed to overwrite the target
+观察连接在线	Observer link online
+观察连接已断开	Observer link lost
+观察连接暂不可用	Observer link unavailable
+解析主目录失败	Failed to resolve the home folder
+计算上级目录失败	Failed to compute the parent folder
+记忆隐私与隔离策略	Memory privacy and isolation policy
+设为壁纸	Set as wallpaper
+设备	Devices
+设置	Settings
+设置 · F10	Settings · F10
+设计画布	Canvas design
+设计画布 · 已开启	Canvas design · on
+设计说明过长，请删减后发送。	Design notes too long; trim and send again.
+语音听写与朗读播报仅在本地运行，不上传原始音频流。	Voice dictation and speech run locally only; raw audio never leaves the machine.
+语音对话已关 · V	Voice conversation off · V
+语音对话已开 · V	Voice conversation on · V
+语音播报已关 · Y	Speech off · Y
+语音播报已开 · Y	Speech on · Y
+语音需要录音和转写组件	Voice needs recording and transcription components
+语音需要本地转写模型	Voice needs a local transcription model
+请先完成当前回复，或清空草稿后再切换会话。	Finish the current reply or clear the draft before switching sessions.
+请把快捷方式放在画布上。	Drop the shortcut onto the canvas.
+请稍后再试	Try again later
+请输入有效的本地时间。	Enter a valid local time.
+读写时出错	An I/O error occurred
+读取失败	Read failed
+读取条目状态失败	Failed to read item status
+读取目录失败	Failed to read folder
+读取目录状态失败	Failed to read folder status
+读取路径状态失败	Failed to read path status
+读取这个文件时出错：它可能不是一个文件，或者磁盘有问题。	Error reading this file: it may not be a regular file, or the disk has a problem.
+账号	Account
+赤岩暮色	Red Rock Dusk
+超级画布	Super Canvas
+超过了磁盘配额	Disk quota exceeded
+跟踪固定任务	Follow the pinned task
+跟踪固定会话	Follow the pinned session
+跟随当前会话	Follow the current session
+路径不存在或不可访问	Path does not exist or is not accessible
+路径必须为绝对路径	Path must be absolute
+路径跳转失败	Failed to jump to path
+路径过长	Path too long
+跳过	Skip
+较长消息显示摘要	Long messages show a summary
+输入 %s · 输出 %s · 缓存 %s	In %s · Out %s · Cache %s
+输入 API 密钥（掩码显示）	Enter the API key (masked)
+输入交互测试区（悬停 I 形指针 · 点击/拖选/Shift+方向键/Ctrl+A）	Input playground (hover I-beam · click/drag-select/Shift+arrows/Ctrl+A)
+输入名称	Enter a name
+输入控件状态视觉规范	Input-field state styles
+输入文件夹的名称：Enter 确认，Esc 取消。	Enter the folder name: Enter confirms, Esc cancels.
+输入新的名称：Enter 确认，Esc 取消。	Enter the new name: Enter confirms, Esc cancels.
+输入本地时间（四位数字，24 小时制）	Enter local time (4 digits, 24-hour)
+输入框右侧的圆环显示当前会话占模型上下文窗口的比例：低于 70% 为青色，70% 起为琥珀色，90% 起为红色。	The ring at the right of the input box shows how much of the model's context window this session uses: teal under 70%, amber from 70%, red from 90%.
+输入框支持多行。中文输入法选字时，Enter 先把候选词上屏，两个选项都保留这一规则。	The input box is multiline. While the Chinese IME picks candidates, Enter commits them first; both options keep this rule.
+输入法、快捷键与文本编辑交互反馈	IME, shortcuts, and text-editing feedback
+输入法加载中	IME loading
+输入消息，Enter 发送	Type a message; Enter sends
+输入消息，Enter 换行，Ctrl+Enter 发送	Type a message; Enter adds a new line, Ctrl+Enter sends
+输入超过长度上限，请删减。	Input exceeds the length limit; trim it.
+运行中	Running
+近期 %zu 会话  %zu 派发  %zu 待审	%zu recent sessions  %zu dispatched  %zu to review
+近期 %zu 项 · %zu–%zu	%zu recent · %zu–%zu
+近期 %zu 项已派发  %zu 项待审阅	%zu dispatched recently  %zu awaiting review
+近期对话	Recent messages
+返回	Back
+返回  Esc	Back  Esc
+返回 Esc	Back Esc
+返回上级目录失败	Failed to go up one level
+返回文字控制台	Back to text console
+返回画布  Esc	Back to canvas  Esc
+还原	Restore
+还原部分失败	Restore partially failed
+这个位置	This place
+这个名字或操作无效	The name or operation is invalid
+这个应用需要已运行的本地图形会话。	This app needs a running local graphics session.
+这个应用需要桌面会话的 D-Bus 启动服务。	This app needs the desktop session's D-Bus launcher.
+这个文件夹是空的。	This folder is empty.
+这个文件夹里没有图片。	No images in this folder.
+这个文件超过 64 MB，不能用作壁纸；请把它缩小后再试。	This file exceeds 64 MB and cannot be a wallpaper; shrink it and try again.
+这份改动基于指定画布的已保存版本。	This change builds on a saved version of the given canvas.
+这份草稿绑定了另一张画布。请打开原目标。	This draft belongs to another canvas. Open its original target.
+这张 BMP 图片不完整，读不出来。	This BMP is incomplete and cannot be read.
+这张 BMP 图片是 %d 位的，不支持；请另存为 24 位 BMP 或 PNG。	This BMP is %d-bit, which is unsupported; save it as a 24-bit BMP or PNG.
+这张 BMP 图片用了压缩，不支持；请另存为 24 位 BMP 或 PNG。	This BMP uses compression, which is unsupported; save it as a 24-bit BMP or PNG.
+这张 BMP 图片的颜色排列不支持；请另存为 24 位 BMP 或 PNG。	This BMP's channel layout is unsupported; save it again as a 24-bit BMP or PNG.
+这张 BMP 图片读不出来：文件可能已经损坏，或者不是 BMP 图片。	This BMP cannot be read: the file may be corrupt, or it is not a BMP.
+这张 JPEG 图片不完整，读不出来：数据在中途就结束了。	This JPEG is incomplete and cannot be read: the data ends midway.
+这张 JPEG 图片是渐进式的，暂时不支持；请用看图软件另存为普通 JPEG 或 PNG。	This JPEG is progressive, which is unsupported; re-save it as a baseline JPEG or PNG in an image viewer.
+这张 JPEG 图片有四个颜色通道（CMYK），不支持；请另存为普通 JPEG 或 PNG。	This JPEG has four color channels (CMYK), which is unsupported; re-save it as a regular JPEG or PNG.
+这张 JPEG 图片用了不支持的编码方式（无损或算术编码）；请另存为普通 JPEG 或 PNG。	This JPEG uses unsupported coding (lossless or arithmetic); re-save it as a regular JPEG or PNG.
+这张 JPEG 图片读不出来：文件可能已经损坏，或者不是 JPEG 图片。	This JPEG cannot be read: the file may be corrupt, or it is not a JPEG.
+这张 PNG 图片读不出来：文件可能已经损坏。	This PNG cannot be read: the file may be corrupt.
+这张 PNG 图片读不出来：文件可能已经损坏，或者不是 PNG 图片。	This PNG cannot be read: the file may be corrupt, or it is not a PNG.
+这张 WebP 图片读不出来：文件可能已经损坏。	This WebP cannot be read: the file may be corrupt.
+这张 WebP 图片读不出来：文件可能已经损坏，或者不是 WebP 图片。	This WebP cannot be read: the file may be corrupt, or it is not a WebP.
+这张图片太大（超过 %lu 万像素），不能用作壁纸。	This image is too large (over %lu x 10,000 pixels) for a wallpaper.
+这张图片的路径太长。	This image's path is too long.
+这张画布已有提醒卡片。	This canvas already has a reminder card.
+这张画布放不下提醒卡片。	This canvas has no room for a reminder card.
+这张画布没有可移动的窗口。	This canvas has no window to move.
+这张画布现在用的就是内置壁纸。	This canvas already uses the built-in wallpaper.
+这是终端程序，请从文字终端打开。	This is a terminal program; open it from the text terminal.
+这组改动不能应用。请检查位置、组件和已固定应用。	These changes cannot be applied. Check positions, widgets, and pinned apps.
+这里已经有叫「%s」的项目，请换一个名字。	\"%s\" already exists here; pick another name.
+进入目录失败	Failed to enter folder
+远端模型供应商（如 https://api.deepseek.com）强制校验 HTTPS；本地调试仅放行 http://127.0.0.1。	Remote model providers (e.g. https://api.deepseek.com) require HTTPS; local debugging allows only http://127.0.0.1.
+远端需 HTTPS（如 https://api.deepseek.com）	Remote needs HTTPS (e.g. https://api.deepseek.com)
+连接已断开	Connection lost
+连接测试未通过。请核对地址、模型 ID 与 API 密钥。	Connection test failed. Check the URL, model ID, and API key.
+连接测试通过。点击「保存并设默认」写入 ~/.aikernel/model.toml 并设为默认模型。	Connection test passed. Click "Save & set default" to write ~/.aikernel/model.toml and make it the default model.
+退出 Q	Quit Q
+选中图片后按 Enter，或点「设为壁纸」。	Select an image, press Enter, or click \"Set as wallpaper\".
+选择以下入口跳转到「模型与连接」，填入密钥并测试通过后自动设为默认模型。	Pick an entry to jump to Models & connections; enter the key, and once the test passes it becomes the default automatically.
+选择壁纸图片	Choose wallpaper image
+选择画布以预览 AI 草稿	Pick a canvas to preview the AI draft
+选择目标画布。回车移动，Esc 取消	Pick the target canvas. Enter moves, Esc cancels
+通知	Notifications
+通知 / 设置	Notifications / Settings
+通知 · %	Notifications · %
+通知 · 99+	Notifications · 99+
+通知 · F9	Notifications · F9
+逻辑画布 %d × %d  ·  当前输出 %d × %d	Logical canvas %d × %d  ·  current output %d × %d
+配置 DeepSeek 对话	Set up DeepSeek chat
+配置 DeepSeek 推理	Set up DeepSeek reasoner
+配置写入 ~/.aikernel/model.toml（0600 权限），先通过探测再更新默认模型，密钥不落审计日志。	Settings are written to ~/.aikernel/model.toml (0600); the default model updates only after the probe passes; keys never reach audit logs.
+配置在测试后发生变化。请重新测试后再保存。	The settings changed after the test. Test again, then save.
+配置槽位	Config slot
+采样中	Sampling
+重命名	Rename
+重命名失败	Rename failed
+重新启动拼音	Restart Pinyin
+链接层级太深	Symlink chain too deep
+键盘	Keyboard
+长消息显示预览	Long messages show a preview
+附件	Attachments
+降序排列	descending order
+隐藏文件	Hidden files
+需要先在文字控制台配置模型。草稿已保留。	Configure a model in the text console first. Draft kept.
+需要图形会话	Needs a graphics session
+需要桌面启动服务	Needs the desktop launcher
+音频设备已检测到	Audio device detected
+顶部	Top
+项目已经变化，请刷新	The item has changed; refresh
+预览%s   %s	Preview %s   %s
+预览所选  Enter	Preview selected  Enter
+预览所选版本  Enter	Preview selected version  Enter
+预览旧版本 %	Preview of version %
+预览时间  Enter	Preview time  Enter
+预览暂不可用	Preview unavailable
+预览最新草稿  G	Preview latest draft  G
+预览添加  N	Preview add  N
+验收退回 · 等待返工	Sent back · rework needed
+默认模型	Default model
+鼠标指针	Mouse pointer

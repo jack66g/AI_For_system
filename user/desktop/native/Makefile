@@ -29,10 +29,10 @@ HEADERS := ../../ai-runtime/observation/observer.h ../../ai-runtime/observation/
 .PHONY: all
 all: $(BINARY)
 
-$(BINARY): shell.c chat_process.c chat_process.h ime_process.c ime_process.h model_process.c model_process.h voice_process.c voice_process.h x11_process.c x11_process.h x11_wire.h ../../../user/shared/include/desktop/occ_setup.h ../../../user/shared/include/desktop/ime_protocol.h ../../../user/shared/include/desktop/component_lease.h ../../../user/shared/include/desktop/occ_chat.h workspace.c workspace.h notice_drawer.c notice_drawer.h surface.c surface.h fb_seat.c fb_seat.h tty_raw.c tty_raw.h $(CLIENT) $(HEADERS) $(CANVAS) $(CANVAS_HEADERS) $(ARTWORK) $(ICON_ASSEMBLY) $(SQLITE)
+$(BINARY): desktop_lang.c desktop_lang.h desktop_lang_tab.h ../../../user/shared/lang/ui_lang.c ../../../user/shared/include/ui_lang.h shell.c chat_process.c chat_process.h ime_process.c ime_process.h model_process.c model_process.h voice_process.c voice_process.h x11_process.c x11_process.h x11_wire.h ../../../user/shared/include/desktop/occ_setup.h ../../../user/shared/include/desktop/ime_protocol.h ../../../user/shared/include/desktop/component_lease.h ../../../user/shared/include/desktop/occ_chat.h workspace.c workspace.h notice_drawer.c notice_drawer.h surface.c surface.h fb_seat.c fb_seat.h tty_raw.c tty_raw.h $(CLIENT) $(HEADERS) $(CANVAS) $(CANVAS_HEADERS) $(ARTWORK) $(ICON_ASSEMBLY) $(SQLITE)
 	mkdir -p "$(BUILD_DIR)"
 	$(CC) $(CPPFLAGS) $(DISPLAY_CFLAGS) $(CFLAGS) -DAIK_DESKTOP_GRAPHICS \
-		$(LDFLAGS) shell.c chat_process.c ime_process.c model_process.c voice_process.c x11_process.c workspace.c notice_drawer.c surface.c fb_seat.c tty_raw.c $(CANVAS) wallpaper_assets.S $(ICON_ASSEMBLY) $(CLIENT) $(SQLITE) $(DISPLAY_LIBS) $(LDLIBS) -lpthread -ldl -lm -o "$@"
+		$(LDFLAGS) desktop_lang.c ../../../user/shared/lang/ui_lang.c shell.c chat_process.c ime_process.c model_process.c voice_process.c x11_process.c workspace.c notice_drawer.c surface.c fb_seat.c tty_raw.c $(CANVAS) wallpaper_assets.S $(ICON_ASSEMBLY) $(CLIENT) $(SQLITE) $(DISPLAY_LIBS) $(LDLIBS) -lpthread -ldl -lm -o "$@"
 
 $(ICON_ASSEMBLY): Makefile $(wildcard $(ICON_ROOT)/apps/*.png) $(wildcard $(ICON_ROOT)/status/*.png)
 	@mkdir -p "$(BUILD_DIR)"
@@ -83,6 +83,21 @@ FONT_FACE ?= 2
 
 VOICE_TEST := $(BUILD_DIR)/test_voice_process
 
+# The language of the desktop: Chinese is the identity, English the generated
+# table (build/i18n), and one switch for the desktop and the text console,
+# kept in the user's file. The table in order (binary search needs it), every
+# key hit in English and returned as itself in Chinese, the printf specifiers
+# alike on both sides, the switch and its writing.
+DESKTOP_LANG_TEST := $(BUILD_DIR)/test_desktop_lang
+
+$(DESKTOP_LANG_TEST): ../../../tests/desktop/native/test_desktop_lang.c desktop_lang.c desktop_lang.h desktop_lang_tab.h ../../../user/shared/lang/ui_lang.c ../../../user/shared/include/ui_lang.h
+	mkdir -p "$(BUILD_DIR)"
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) ../../../tests/desktop/native/test_desktop_lang.c desktop_lang.c ../../../user/shared/lang/ui_lang.c $(LDLIBS) -o "$@"
+
+.PHONY: test-desktop-lang
+test-desktop-lang: $(DESKTOP_LANG_TEST)
+	"$(abspath $(DESKTOP_LANG_TEST))"
+
 # The modifiers of a click on the seat: the root proxy stamps every batch
 # that presses a button or turns the wheel with the keys held at that moment,
 # after a handshake; the desktop latches them at the press. Over a socketpair
@@ -104,7 +119,8 @@ $(VOICE_TEST): ../../../tests/desktop/native/test_voice_process.c voice_process.
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) ../../../tests/desktop/native/test_voice_process.c voice_process.c 		../../ai-runtime/observation/wire.c ../../shared/storage/store_json.c $(LDLIBS) -lm -o "$@"
 
 .PHONY: test
-test: $(BINARY) $(VOICE_TEST) $(BROKER_MODIFIERS_TEST)
+test: $(BINARY) $(VOICE_TEST) $(DESKTOP_LANG_TEST) $(BROKER_MODIFIERS_TEST)
+	"$(abspath $(DESKTOP_LANG_TEST))"
 	"$(abspath $(VOICE_TEST))"
 	"$(abspath $(BROKER_MODIFIERS_TEST))"
 	$(MAKE) -C ../../ai-runtime/observation BUILD_DIR="$(abspath $(BUILD_DIR))" all \

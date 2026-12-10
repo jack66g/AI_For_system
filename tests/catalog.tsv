@@ -3,7 +3,7 @@ ai-runtime	tests/ai-runtime/context	7	module
 ai-runtime	tests/ai-runtime/observation	4	module
 ai-runtime	user/ai-runtime/sandbox/tests	6	module
 ai-runtime/console	user/ai-runtime/occ/tests	50	module
-console	user/services/aikctl/tests	7	module
+console	user/services/aikctl/tests	8	module
 console	tests/console/tui	31	module
 console	tests/console/test_aik_greeter.py	1	standalone
 desktop	tests/desktop/web-demo	7	module

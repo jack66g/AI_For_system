@@ -1,0 +1,484 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""i18n_check_desktop.py - 桌面 i18n 机械检查（P0 B 部；构建期专用）.
+
+用法（仓库根或任意目录）:
+    python3 build/i18n/i18n_check_desktop.py              # 全套（C1 非 strict）
+    python3 build/i18n/i18n_check_desktop.py --strict     # C1 违规也算失败
+    python3 build/i18n/i18n_check_desktop.py --files workspace.c shell.c
+                                                          # C1 只扫这些文件
+    python3 build/i18n/i18n_check_desktop.py --update-baseline
+                                                          # 重生成 C5 基线
+
+检查项：
+  C1 包裹覆盖：扫 user/desktop/native/ 根下 *.[ch]（机制文件
+     desktop_lang.c/.h/desktop_lang_tab.h 除外——表本身就是中文）里含
+     CJK 的字符串字面量；凡既不在 L_(...) 内、也不是 desktop_lang_display
+     的直接字面量、又不在允许清单里的 → 报出（--strict 才失败）。
+     允许清单 = 文件 + 内容片段（不依赖行号）：
+       * canvas_layout.c 的出厂布局 JSON 模板 4 条；
+       * shell.c 的 AI 画布提示词（canvas_prompt，1 条拼接串）；
+       * workspace.c 的设置搜索关键词行 11 条（zh+en 混合索引）。
+  C2 表键 ⊆ 源码字面量 ∪ 显示点补充键（防丢键/键漂移，occ P-58）。
+  C3 源码 L_( 键 ⊆ 表键；desktop_lang_display("…") 的直接字面量同样
+     ⊆ 表键（防表漏译静默回落——显示点查不到，英文档也会显示中文）。
+  C4 desktop_lang_display_keys.txt 每行 ⊆ 表键。
+  C5 中文字面量多重集与基线相等（build/i18n/cjk_strings_baseline.txt；
+     基线由 --update-baseline 生成并入库。基线口径 = 表格键尚未包裹
+     的提交态；任何「改中文文案」的施工都会破坏 C5——这是中文逐字节
+     不变的机械门。合并其它波次后如文案确有增删，由验收人重跑
+     --update-baseline 并在提交说明里注明）。
+
+只依赖 python3 stdlib；出厂运行时全 C，本脚本只在构建期/施工期运行。
+"""
+
+import glob
+import io
+import os
+import re
+import sys
+from collections import Counter
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+# 自测接缝：AIK_I18N_REPO 指向另一个仓库根（只有 test_i18n_check_desktop.py
+# 用）。读写的一切路径都从仓库根派生，接缝才盖得住（基线是会被写的）。
+REPO = (os.environ.get('AIK_I18N_REPO') or
+        os.path.dirname(os.path.dirname(HERE)))
+NATIVE = os.path.join(REPO, 'user', 'desktop', 'native')
+I18N = os.path.join(REPO, 'build', 'i18n')
+TAB_PATH = os.path.join(NATIVE, 'desktop_lang_tab.h')
+DISPLAY_KEYS_PATH = os.path.join(I18N, 'desktop_lang_display_keys.txt')
+BASELINE_PATH = os.path.join(I18N, 'cjk_strings_baseline.txt')
+STRINGS_DIR = os.path.join(I18N, 'strings')
+
+# 机制文件本身不入 C1/C5 扫描（表即中文，扫描会把表键当字面量）
+EXCLUDED_FILES = {'desktop_lang.c', 'desktop_lang.h', 'desktop_lang_tab.h'}
+
+CJK = re.compile(r'[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef\u2018\u2019\u201c\u201d]')
+KEYWORDS = {'if', 'while', 'for', 'switch', 'return', 'else', 'do', 'sizeof'}
+
+# C1 允许清单：文件 -> 条目（不依赖行号）。
+#   普通条目是一个完整的字面量：与字面量原文逐字相等才放行。
+#   以 ~ 开头的条目是片段：字面量原文含它即放行；只用于拼接串里的那一段、
+#   或搜索索引行这类以固定词开头的数据行。每一条旁边写明理由。
+#   一条放行只对「未包裹」的字面量生效；放行数与片段命中数随检查结果打印。
+ALLOWLIST = {
+    'canvas_layout.c': [
+        r'~{\"id\":\"ram\"',
+        r'~{\"id\":\"disk\"',
+        r'~{\"id\":\"now\",\"type\":\"card\",\"rect\":[8,0,4,3]',
+        r'~{\"id\":\"now\",\"type\":\"card\",\"rect\":[0,0,5,3]',
+    ],
+    'shell.c': [
+        # AI 画布提示词（canvas_prompt；协议文本，不翻）。拼接串逐行分段，
+        # 唯一含 CJK 的段是示例 JSON 的 label（「时间」）——就放行该段。
+        '~\\"label\\":\\"时间\\"',
+    ],
+    'workspace.c': [
+        # 设置搜索关键词行（zh+en 混合索引，11 条；find_preset 消费）：
+        # 行以这几个词开头，后面还有别的词，所以是片段。
+        '~外观 主题 壁纸',
+        '~键盘 拼音 输入法',
+        '~显示 分辨率 缩放',
+        '~声音 音频 麦克风',
+        '~网络 接口 连接',
+        '~账号 用户 席位',
+        '~ai 模型 连接 供应商',
+        '~ai 默认模型 当前模型',
+        '~ai 侧边助手 悬浮',
+        '~ai 记忆 长期记忆',
+        '~ai 对话 输入 发送',
+    ],
+}
+
+
+def allowlisted(rel, toktext):
+    """'whole' when an entry is the whole literal, 'part' when a ~ entry is in
+    it, None when nothing allows it."""
+    for entry in ALLOWLIST.get(rel, []):
+        if entry[:1] == '~':
+            if len(entry) > 1 and entry[1:] in toktext:
+                return 'part'
+        elif entry == toktext:
+            return 'whole'
+    return None
+
+
+def detect_func(raw):
+    """Kernel-style: function definitions start at column 0."""
+    if not raw or raw[0] in ' \t#}':
+        return None
+    p = raw.find('(')
+    if p <= 0:
+        return None
+    head = raw[:p]
+    if ';' in head:
+        return None
+    e = p
+    while e > 0 and (raw[e - 1].isalnum() or raw[e - 1] == '_'):
+        e -= 1
+    if e == p:
+        return None
+    name = raw[e:p]
+    if name in KEYWORDS:
+        return None
+    prefix = raw[:e]
+    if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_ \t\*]*', prefix):
+        return None
+    return name
+
+
+# 字面量前紧挨着的调用 → 字面量的身份。L_( 是翻译调用点；
+# desktop_lang_display( 是存储值的显示点（键即字面量本身，查不到原样
+# 显示）。调用名之前不能再有标识符字符：POOL( / my_L_( 不算。
+WRAP_HEADS = (('L_(', 'L'), ('desktop_lang_display(', 'display'))
+
+
+def wrap_kind(head):
+    """开引号之前的代码（已去尾空白）-> 'L' / 'display' / None。"""
+    for mark, kind in WRAP_HEADS:
+        if head.endswith(mark):
+            before = head[:-len(mark)]
+            if not before or not (before[-1].isalnum() or before[-1] == '_'):
+                return kind
+    return None
+
+
+def scan_file(path):
+    """-> [(line, func, raw_token_text, kind)]；相邻拼接合并。
+
+    kind 见 WRAP_HEADS；None = 未包裹。"""
+    out = []
+    with io.open(path, 'r', encoding='utf-8', errors='replace') as f:
+        text = f.read()
+    lines = text.split('\n')
+    state = 'code'   # code | block_comment | string | char
+    func = '(file-scope)'
+    tok = []
+    tok_start = None
+    has_cjk = False
+    kind = None
+    recent = ''      # 开引号之前的一段代码（看字面量跟在哪个调用后）
+
+    def flush():
+        nonlocal tok, tok_start, has_cjk, kind
+        if tok_start is not None and has_cjk:
+            out.append((tok_start, func, ''.join(tok), kind))
+        tok = []
+        tok_start = None
+        has_cjk = False
+        kind = None
+
+    for idx, raw in enumerate(lines, 1):
+        if state != 'string':
+            m = detect_func(raw)
+            if m:
+                func = m
+        i = 0
+        n = len(raw)
+        while i < n:
+            c = raw[i]
+            if state == 'code':
+                recent = (recent + c)[-32:]
+                if c == '/' and i + 1 < n and raw[i + 1] == '*':
+                    state = 'block_comment'
+                    i += 2
+                    continue
+                if c == '/' and i + 1 < n and raw[i + 1] == '/':
+                    i = n
+                    continue
+                if c == '"':
+                    flush()
+                    tok_start = idx
+                    # recent 的最后一个字符就是刚读到的这个引号：判断时去掉
+                    kind = wrap_kind(recent[:-1].rstrip())
+                    recent = ''
+                    state = 'string'
+                    i += 1
+                    continue
+                if c == "'":
+                    state = 'char'
+                    i += 1
+                    continue
+                i += 1
+                continue
+            if state == 'block_comment':
+                if c == '*' and i + 1 < n and raw[i + 1] == '/':
+                    state = 'code'
+                    i += 2
+                    continue
+                i += 1
+                continue
+            if state == 'char':
+                if c == '\\':
+                    i += 2
+                    continue
+                if c == "'":
+                    state = 'code'
+                i += 1
+                continue
+            # state == 'string'
+            if c == '\\':
+                if i + 1 < n:
+                    tok.append(raw[i:i + 2])
+                    i += 2
+                    continue
+                # 反斜杠续行：字符串接下一行
+                i += 1
+                break
+            if c == '"':
+                # 检查相邻拼接（"a" "b"）
+                j = i + 1
+                while j < n and raw[j] in ' \t':
+                    j += 1
+                if j < n and raw[j] == '"':
+                    # 同一条字面量接着下一片：文本留在同一格里（键是整句，
+                    # 清空就只剩最后一片，查表会查错键）；是否含中文在收尾时判
+                    i = j + 1
+                    continue
+                if CJK.search(''.join(tok)):
+                    has_cjk = True
+                flush()
+                state = 'code'
+                i += 1
+                continue
+            tok.append(c)
+            i += 1
+    flush()
+    return out
+
+
+def scan_sources(files=None):
+    """扫 native 根 *.[ch]（除机制文件）-> [(rel, line, func, token, kind)]"""
+    rows = []
+    paths = sorted(glob.glob(os.path.join(NATIVE, '*.c')) +
+                   glob.glob(os.path.join(NATIVE, '*.h')))
+    for path in paths:
+        rel = os.path.basename(path)
+        if rel in EXCLUDED_FILES:
+            continue
+        if files and rel not in files:
+            continue
+        for line, func, toktext, kind in scan_file(path):
+            rows.append((rel, line, func, toktext, kind))
+    return rows
+
+
+def unescape_c(text):
+    """C 字面量原始文本（含反斜杠转义）-> 真实字符串。"""
+    out = []
+    i = 0
+    while i < len(text):
+        c = text[i]
+        if c == '\\' and i + 1 < len(text):
+            nxt = text[i + 1]
+            mapped = {'n': '\n', 't': '\t', 'r': '\r', '"': '"',
+                      '\\': '\\', "'": "'", '0': '\0'}.get(nxt)
+            out.append(mapped if mapped is not None else '\\' + nxt)
+            i += 2
+        else:
+            out.append(c)
+            i += 1
+    return ''.join(out)
+
+
+def parse_tab_keys():
+    """desktop_lang_tab.h -> {zh 真实键: en 真实值}。"""
+    text = io.open(TAB_PATH, 'r', encoding='utf-8').read()
+    body = text[text.index('L_TAB[] = {'):]
+    table = {}
+    i = 0
+    while True:
+        i = body.find('{ "', i)
+        if i < 0:
+            break
+        fields = []
+        j = i + 1
+        for _ in range(2):
+            while body[j] != '"':
+                j += 1
+            j += 1
+            buf = []
+            while True:
+                ch = body[j]
+                if ch == '\\' and j + 1 < len(body):
+                    buf.append(body[j:j + 2])
+                    j += 2
+                    continue
+                if ch == '"':
+                    break
+                buf.append(ch)
+                j += 1
+            fields.append(unescape_c(''.join(buf)))
+            j += 1
+        table[fields[0]] = fields[1]
+        i = j
+    return table
+
+
+def parse_display_keys():
+    keys = []
+    for raw in io.open(DISPLAY_KEYS_PATH, encoding='utf-8'):
+        line = raw.rstrip('\r\n')
+        if not line.strip() or line.lstrip().startswith('#'):
+            continue
+        keys.append(line.strip())
+    return keys
+
+
+def esc_store(text):
+    """基线存储转义（tab/newline/backslash -> 可见转义）。"""
+    return (text.replace('\\', '\\\\').replace('\t', '\\t')
+                .replace('\n', '\\n').replace('\r', '\\r'))
+
+
+def main():
+    argv = sys.argv[1:]
+    strict = '--strict' in argv
+    update = '--update-baseline' in argv
+    files = None
+    if '--files' in argv:
+        k = argv.index('--files')
+        files = set(argv[k + 1:])
+
+    rows = scan_sources(None)   # C2/C3/C5 恒全量
+    total = len(rows)
+    if files:
+        c1_rows = [r for r in rows if r[0] in files]
+    else:
+        c1_rows = rows
+
+    allow_hit = 0
+    part_hit = 0
+    violations = []
+    n_wrapped = sum(1 for r in c1_rows if r[4] == 'L')
+    n_display = sum(1 for r in c1_rows if r[4] == 'display')
+    unwrapped_c1 = [r for r in c1_rows if r[4] is None]
+    for rel, line, func, toktext, _w in unwrapped_c1:
+        how = allowlisted(rel, toktext)
+        if how:
+            allow_hit += 1
+            part_hit += how == 'part'
+            continue
+        violations.append((rel, line, func, toktext))
+
+    print('C1 扫描%s：含 CJK 的字符串字面量 %d 条（其中 L_() 已包裹 %d，'
+          '显示点 %d，未包裹 %d）'
+          % ('（--files %s）' % ','.join(sorted(files)) if files else '',
+             len(c1_rows), n_wrapped, n_display, len(unwrapped_c1)))
+    print('C1 允许清单命中 %d 条（整条相等 %d，片段 %d）；未包裹且未豁免 %d 条'
+          % (allow_hit, allow_hit - part_hit, part_hit, len(violations)))
+    for rel, line, _func, toktext in violations[:40]:
+        show = toktext if len(toktext) <= 48 else toktext[:45] + '...'
+        print('  C1-UNWRAPPED %s:%d  "%s"' % (rel, line, show))
+    if len(violations) > 40:
+        print('  ... 其余 %d 条略' % (len(violations) - 40))
+    c1_pass = not violations
+    if not c1_pass and strict:
+        print('C1: FAIL（--strict）')
+    elif not c1_pass:
+        print('C1: 报告模式（非 strict 不失败；包裹施工在 P1–P4 进行）')
+    else:
+        print('C1: OK（全部字面量已包裹或已豁免）')
+
+    table = parse_tab_keys()
+    display_keys = parse_display_keys()
+    print('表行数：%d；显示点补充键 %d 条' % (len(table), len(display_keys)))
+
+    # C2：表键 ⊆ 源码字面量 ∪ 显示点键
+    source_keys = set()
+    for rel, _line, _func, toktext, _w in rows:
+        source_keys.add(unescape_c(toktext))
+    c2_missing = sorted(k for k in table
+                        if k not in source_keys and k not in display_keys)
+    if c2_missing:
+        print('C2: FAIL — %d 个表键既不是源码字面量也不在显示点清单：'
+              % len(c2_missing))
+        for k in c2_missing[:20]:
+            print('  C2-ORPHAN "%s"' % k)
+    else:
+        print('C2: OK（表键 ⊆ 源码字面量 ∪ 显示点键）')
+
+    # C3：源码 L_( 键 ⊆ 表键；显示点的直接字面量同样 ⊆ 表键
+    l_keys = set()
+    d_keys = set()
+    for _rel, _line, _func, toktext, kind in rows:
+        if kind == 'L':
+            l_keys.add(unescape_c(toktext))
+        elif kind == 'display':
+            d_keys.add(unescape_c(toktext))
+    c3_missing = sorted(k for k in l_keys if k not in table)
+    d_missing = sorted(k for k in d_keys if k not in table)
+    if c3_missing:
+        print('C3: FAIL — %d 个 L_() 键不在表里：' % len(c3_missing))
+        for k in c3_missing[:20]:
+            print('  C3-MISSING "%s"' % k)
+    if d_missing:
+        print('C3: FAIL — %d 个显示点字面量不在表里（英文档会显示中文）：'
+              % len(d_missing))
+        for k in d_missing[:20]:
+            print('  C3-DISPLAY-MISSING "%s"' % k)
+    if not c3_missing and not d_missing:
+        print('C3: OK（L_() 键 %d 个、显示点字面量 %d 个全部在表）'
+              % (len(l_keys), len(d_keys)))
+
+    # C4：显示点键 ⊆ 表键
+    c4_missing = [k for k in display_keys if k not in table]
+    if c4_missing:
+        print('C4: FAIL — %d 个显示点键不在表里：' % len(c4_missing))
+        for k in c4_missing:
+            print('  C4-MISSING "%s"' % k)
+    else:
+        print('C4: OK（显示点键全部在表）')
+
+    # C5：中文字面量多重集 == 基线
+    counter = Counter(esc_store(toktext) for _rel, _l, _f, toktext, _w in rows)
+    if update:
+        with io.open(BASELINE_PATH, 'w', encoding='utf-8', newline='\n') as f:
+            f.write('# cjk_strings_baseline.txt — 桌面原生源码中文字面量\n')
+            f.write('# 多重集基线（i18n_check_desktop.py --update-baseline\n')
+            f.write('# 生成；格式: 条数<TAB>转义后的字面量。C5 校验当前源码\n')
+            f.write('# 与基线完全相等——中文逐字节不变的机械门。\n')
+            for text in sorted(counter):
+                f.write('%d\t%s\n' % (counter[text], text))
+        print('C5: 基线已重写（%d 种字面量，共 %d 条）'
+              % (len(counter), sum(counter.values())))
+        c5_pass = True
+    else:
+        base = Counter()
+        for raw in io.open(BASELINE_PATH, encoding='utf-8'):
+            line = raw.rstrip('\r\n')
+            if not line or line.startswith('#'):
+                continue
+            cnt, text = line.split('\t', 1)
+            base[text] += int(cnt)
+        only_base = base - counter
+        only_now = counter - base
+        c5_pass = not only_base and not only_now
+        if c5_pass:
+            print('C5: OK（多重集与基线相等：%d 种字面量，共 %d 条）'
+                  % (len(counter), sum(counter.values())))
+        else:
+            print('C5: FAIL — 基线有而源码无 %d 条，源码有而基线无 %d 条'
+                  % (sum(only_base.values()), sum(only_now.values())))
+            for text in list(only_base)[:10]:
+                print('  C5-BASELINE-ONLY "%s"' % text[:60])
+            for text in list(only_now)[:10]:
+                print('  C5-SOURCE-ONLY "%s"' % text[:60])
+
+    hard_pass = c2_pass_ok = (not c2_missing) and (not c3_missing) \
+        and (not d_missing) \
+        and (not c4_missing) and c5_pass
+    if not hard_pass:
+        print('i18n_check_desktop: FAIL')
+        return 1
+    if strict and not c1_pass:
+        print('i18n_check_desktop: FAIL（C1 未包裹条目在 --strict 下算失败）')
+        return 1
+    print('i18n_check_desktop: PASS（C1 %s：%d 条未包裹未豁免）'
+          % ('strict' if strict else '非 strict', len(violations)))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

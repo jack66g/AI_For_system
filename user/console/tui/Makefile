@@ -16,8 +16,9 @@ CC      ?= cc
 # sigaction 等）；与各 .c 顶部的 #define _DEFAULT_SOURCE 同值共存。
 CFLAGS  := -Wall -Wextra -Werror -std=c11 -O2 -g -MMD -MP -D_DEFAULT_SOURCE
 OCC_DIR := ../../../user/ai-runtime/occ
+SHARED_DIR := ../../../user/shared
 TEST_DIR := ../../../tests/console/tui
-INCLUDES := -I. -I$(OCC_DIR)
+INCLUDES := -I. -I$(OCC_DIR) -I$(SHARED_DIR)/include
 
 # c3：+theme（数据文件）+usage（token 公式）+keymap（键位表）+overlay
 #（全屏覆盖层）——全 libc。tui_data（aik_json）刻意不入本库（头注不变）。
@@ -25,7 +26,7 @@ INCLUDES := -I. -I$(OCC_DIR)
 LIB_SRCS := tui_utf8.c tui_core.c tui_input.c tui_input_trace.c tui_frame.c tui_chat.c \
 	    tui_inputbox.c tui_sidebar.c tui_view.c tui_theme.c \
 	    tui_usage.c tui_keymap.c tui_overlay.c tui_gate.c
-LIB_OBJS := $(LIB_SRCS:%.c=obj/%.o) obj/occ_lang.o
+LIB_OBJS := $(LIB_SRCS:%.c=obj/%.o) obj/occ_lang.o obj/ui_lang.o
 
 # P-41/P-44：test_sinkbuf（缓冲汇+整帧原子刷+wd 单元）/ test_wd
 # （pty 级 wd 禁用回归门——缓冲化字节总序全等）
@@ -66,6 +67,11 @@ test: $(TEST_BINS)
 	echo "occ_tui tests: ALL GREEN ($(TEST_BINS))"
 
 obj/occ_lang.o: $(OCC_DIR)/occ_core/occ_lang.c $(OCC_DIR)/occ_core/occ_lang.h $(OCC_DIR)/occ_core/occ_lang_tab.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(INCLUDES) -c -o $@ $<
+
+# P0：共享语言开关（occ_lang 的优先级链依赖；libc-only）
+obj/ui_lang.o: $(SHARED_DIR)/lang/ui_lang.c $(SHARED_DIR)/include/ui_lang.h
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(INCLUDES) -c -o $@ $<
 

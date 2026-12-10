@@ -1,0 +1,24 @@
+# desktop_lang_display_keys.txt — 显示点补充键清单（P0 B/C4；入库）
+#
+# 这些键不以 L_() 调用点字面量的形式出现在 user/desktop/native 源码里
+# （或虽是字面量但属「存储默认值」而非调用点文案），由显示点查表
+# （desktop_lang_display / L_(label)）消费。i18n_check_desktop.py 的
+# C4 校验：本清单每一行都必须在 desktop_lang_tab.h 的表里；
+# C2（表键 ⊆ 源码字面量）也把本清单算进允许侧。
+#
+# 维护：显示点新增键必须先登记到这里（或作为源码字面量进 TSV），
+# 再进 build/i18n/strings/*.tsv。
+#
+# —— 出厂卡片 label（canvas_layout.c 出厂布局 JSON 模板内嵌；Q9）——
+系统内存
+根分区余量
+本地时间
+# —— AI 画布提示词示例里的 label（shell.c canvas_prompt；Q9）——
+时间
+# —— 画布默认标题（canvas_store.c 存储默认值，sqlite 恒存 zh 字节）——
+超级画布
+画布 %
+# —— 内置壁纸名（canvas_layout.c，存储值查表）——
+峡湾晨光
+赤岩暮色
+素色

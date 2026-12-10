@@ -36,7 +36,15 @@ INCLUDES := -I. -I../../../user/shared/include -I$(TUI_DIR)
 
 OBJ_DIR  := obj
 REUSE_DIR := $(OBJ_DIR)/reuse
-LANG_OBJ := $(OBJ_DIR)/occ_core/occ_lang.o
+# P0：共享语言开关（桌面/文字端同一份设置；libc-only）。优先级链
+# 进 occ_lang.o 的 tui_lang_init_env，随 LANG_OBJ 一起进所有链接面。
+UI_LANG_OBJ := $(REUSE_DIR)/ui_lang.o
+
+$(UI_LANG_OBJ): ../../../user/shared/lang/ui_lang.c ../../../user/shared/include/ui_lang.h
+	@mkdir -p $(REUSE_DIR)
+	$(CC) $(CFLAGS) $(INCLUDES) -c -o $@ ../../../user/shared/lang/ui_lang.c
+
+LANG_OBJ := $(OBJ_DIR)/occ_core/occ_lang.o $(UI_LANG_OBJ)
 
 # cloud/http http_client（只读源码 → 本目录对象）
 CLOUD_HTTP_SRC := ../cloud/http/http_client.c

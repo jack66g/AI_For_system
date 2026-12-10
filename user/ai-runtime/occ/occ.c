@@ -76,6 +76,7 @@
 #include "tui_view.h"
 #include "tui_gate.h"
 #include "occ_core/occ_lang.h"
+#include "ui_lang.h"			/* P0：/lang 持久化写用户语言文件 */
 #include "occ_core/occ_settings.h"	/* B3：/autocompact /memory 持久化 */
 #include "policy/ai_user_policy.h"	/* O-10（UX-O §3）：uid→档位 */
 #include "occ_tools/occ_tools.h"	/* O-9（UX-O §2）：occ_w2_gate 面 */
@@ -4866,23 +4867,36 @@ static int tui_app_on_command_impl(void *ud, const char *line)
 		return cmd_sessions_overlay(a);
 	if (!strcmp(line, "/tasks"))		/* E8：任务面板（ORCH §7） */
 		return cmd_tasks_overlay(a);
-	/* O-20 A 部：语言档查询/切换（内存态——持久化走 OCC_LANG env）。
-	 * 切换即时生效：渲染层逐帧取 L_()，系统提示下一轮随活档。 */
+	/* O-20 A 部：语言档查询/切换。P0 起 /lang en|zh 除内存态立即生效
+	 * （渲染层逐帧取 L_()）外，还写用户语言文件
+	 * ~/.aikernel/lang.conf（普通用户可持久；原子写；失败如实提示，
+	 * 本会话档位不回滚——系统级默认走管理员 aikctl lang set）。 */
 	if (!strcmp(line, "/lang")) {
 		tui_view_notice(a->view, tui_lang_is_en() ?
 				L_("语言档=en（/lang zh 切回中文）") :
 				L_("语言档=zh（/lang en 切到英文）"));
 		return 0;
 	}
-	if (!strcmp(line, "/lang en")) {
-		tui_lang_set_en(1);
-		tui_view_notice(a->view, L_("已切英文档（本会话内存态；"
-					    "OCC_LANG=en 可持久）"));
-		return 0;
-	}
-	if (!strcmp(line, "/lang zh")) {
-		tui_lang_set_en(0);
-		tui_view_notice(a->view, L_("已切中文档"));
+	if (!strcmp(line, "/lang en") || !strcmp(line, "/lang zh")) {
+		int en = line[6] == 'e';
+		char err[512];
+		char msg[1024];
+		int rc;
+
+		tui_lang_set_en(en);
+		/* P0 R2：按 ui_lang 原因码组织提示（err 只带诊断细节，无整句）；
+		 * UI_LANG_ERR_VALUE 走不到（入参是字面量），一并落在未记住分支。 */
+		rc = ui_lang_set_user(en ? "en" : "zh", err, sizeof(err));
+		if (rc == UI_LANG_OK)
+			snprintf(msg, sizeof(msg), "%s", en ?
+				 L_("已切英文档（已写入 ~/.aikernel/lang.conf）") :
+				 L_("已切中文档（已写入 ~/.aikernel/lang.conf）"));
+		else
+			snprintf(msg, sizeof(msg), en ?
+				 L_("已切英文档（本次生效；没有记住：%s）") :
+				 L_("已切中文档（本次生效；没有记住：%s）"),
+				 err);
+		tui_view_notice(a->view, msg);
 		return 0;
 	}
 	/* B3（PL-3）：用户行为开关——/autocompact 自动换窗；

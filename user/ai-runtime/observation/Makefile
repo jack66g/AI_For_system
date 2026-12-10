@@ -13,9 +13,10 @@ fixture := $(BUILD_DIR)/test_occ_database
 json := ../../shared/storage/store_json.c
 json_header := ../../../user/shared/include/store/store_json.h
 wire := wire.c $(json)
-core := ../../../user/ai-runtime/occ/occ_core/session.c ../../../user/ai-runtime/occ/occ_core/task.c ../../../user/ai-runtime/occ/occ_core/occ_lang.c
+# P0：occ_lang 的优先级链依赖共享语言开关 ui_lang（libc-only）
+core := ../../../user/ai-runtime/occ/occ_core/session.c ../../../user/ai-runtime/occ/occ_core/task.c ../../../user/ai-runtime/occ/occ_core/occ_lang.c ../../../user/shared/lang/ui_lang.c
 core_headers := ../../../user/ai-runtime/occ/occ_core/occ_session.h ../../../user/ai-runtime/occ/occ_core/task.h \
-	../../../user/ai-runtime/occ/occ_core/occ_lang.h ../../../user/ai-runtime/occ/occ_core/occ_lang_tab.h ../../../user/ai-runtime/occ/occ_llm/occ_llm.h
+	../../../user/ai-runtime/occ/occ_core/occ_lang.h ../../../user/ai-runtime/occ/occ_core/occ_lang_tab.h ../../../user/ai-runtime/occ/occ_llm/occ_llm.h ../../../user/shared/include/ui_lang.h
 core_flags := -I../../../user/ai-runtime/occ -I../../../third_party/sqlite3
 sqlite := ../../shared/storage/libsqlite3.a
 

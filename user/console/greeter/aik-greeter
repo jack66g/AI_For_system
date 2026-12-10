@@ -56,8 +56,81 @@ FBIOGET_FSCREENINFO = 0x4602
 
 BOX_LINE = 42
 
+# On-card strings stay zh-keyed (the CJK bitmap subset below covers exactly
+# these glyphs); tr() maps them to English when the system language is en.
 LOGIN_TEXT = "AIKernel 登录"
 SETUP_TEXT = "首次使用：设置 admin 密码（≥6 位）"
+
+# P0 desktop multi-language: the login card shows the system default language
+# (UI_LANG_CONF overrides the path for tests; same file the desktop and the
+# text console read).  Before a login there is no per-user choice to follow,
+# so the user file tier does not apply here (documented P0 decision).
+LANG_SYSTEM_DEFAULT = "/etc/aikernel/lang.conf"
+
+LANG_EN = {
+    LOGIN_TEXT: "AIKernel Login",
+    SETUP_TEXT: "First run: set admin password",
+    "登录": "Login",
+    "初始化": "First run",
+    "用户名": "Username",
+    "密码": "Password",
+    "设置密码": "Set password",
+    "确认密码": "Confirm password",
+    "Tab 切换  Enter 登录  Esc 退出": "Tab move Enter login Esc quit",
+    "Tab 切换  Enter 提交  Esc 退出": "Tab move Enter submit Esc quit",
+    "请输入用户名": "Enter the username",
+    "请输入密码": "Enter the password",
+    "尝试过多，冷却 10 秒…": "Too many attempts; wait 10 s",
+    "正在登录…": "Signing in...",
+    "登录成功": "Signed in",
+    "登录失败": "Login failed",
+    "登录失败（第 %d 次）": "Login failed (attempt %d)",
+    "密码至少 6 位": "Needs at least 6 characters",
+    "两次不一致，请重新设置": "Passwords differ; retype them",
+    "正在创建…": "Creating...",
+    "创建成功": "Created",
+    "请登录": "Sign in",
+    "创建失败，请重试": "Could not create it; try again",
+}
+
+_lang_cache = []
+
+
+def system_lang():
+    """'en' only when the system lang.conf says so; anything else -> 'zh'.
+
+    Same one-line `lang = zh|en` format and tolerance rules as the C side
+    (ui_lang.c): blank lines, '#' comments, surrounding blanks, unknown
+    keys are skipped; a missing/unreadable file or no legal value -> zh.
+    """
+    path = os.environ.get("UI_LANG_CONF") or LANG_SYSTEM_DEFAULT
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as stream:
+            for raw in stream:
+                line = raw.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, _, value = line.partition("=")
+                if key.strip() == "lang":
+                    value = value.strip().lower()
+                    if value in ("zh", "en"):
+                        return value
+    except OSError:
+        pass
+    return "zh"
+
+
+def _lang():
+    if not _lang_cache:
+        _lang_cache.append(system_lang())
+    return _lang_cache[0]
+
+
+def tr(zh):
+    """Display text for the stored zh key: en table hit or zh fallback."""
+    if _lang() == "en":
+        return LANG_EN.get(zh, zh)
+    return zh
 
 
 def env_truthy(name):
@@ -526,15 +599,15 @@ def run_ui(fb, occ, mode, prefill, fallback):
                         focus = "password"
                         continue
                     if not user:
-                        status = "请输入用户名"
+                        status = tr("请输入用户名")
                         continue
                     if not password:
-                        status = "请输入密码"
+                        status = tr("请输入密码")
                         continue
                     if gate_fails(user) >= GATE_MAX_FAIL:
-                        status = "尝试过多，冷却 10 秒…"
+                        status = tr("尝试过多，冷却 10 秒…")
                     else:
-                        status = "正在登录…"
+                        status = tr("正在登录…")
                     draw_login(fb, user, password, focus, status)
                     try:
                         result = run_login(occ, marker_path(), prefill,
@@ -545,20 +618,20 @@ def run_ui(fb, occ, mode, prefill, fallback):
                     wipe(password)
                     password = bytearray()
                     if result.success:
-                        draw_login(fb, user, "", "password", "登录成功")
+                        draw_login(fb, user, "", "password", tr("登录成功"))
                         time.sleep(0.5)
                         return 0
                     if result.fails >= GATE_MAX_FAIL:
-                        status = "尝试过多，冷却 10 秒…"
+                        status = tr("尝试过多，冷却 10 秒…")
                     elif result.fails:
-                        status = "登录失败（第 %d 次）" % result.fails
+                        status = tr("登录失败（第 %d 次）") % result.fails
                     else:
-                        status = "登录失败"
+                        status = tr("登录失败")
                     focus = "password"
                     continue
                 if focus == "password":
                     if len(password) < 6:
-                        status = "密码至少 6 位"
+                        status = tr("密码至少 6 位")
                         wipe(password)
                         password = bytearray()
                         continue
@@ -566,14 +639,14 @@ def run_ui(fb, occ, mode, prefill, fallback):
                     focus = "confirm"
                     continue
                 if password != confirm:
-                    status = "两次不一致，请重新设置"
+                    status = tr("两次不一致，请重新设置")
                     wipe(password)
                     wipe(confirm)
                     password = bytearray()
                     confirm = bytearray()
                     focus = "password"
                     continue
-                status = "正在创建…"
+                status = tr("正在创建…")
                 draw_setup(fb, password, confirm, focus, status)
                 try:
                     result = run_setup(occ, marker_path(), password, confirm)
@@ -585,7 +658,7 @@ def run_ui(fb, occ, mode, prefill, fallback):
                 password = bytearray()
                 confirm = bytearray()
                 if result.success:
-                    draw_setup(fb, "", "", "password", "创建成功")
+                    draw_setup(fb, "", "", "password", tr("创建成功"))
                     time.sleep(0.5)
                     return 0
                 if gate_mode() == "login":
@@ -595,9 +668,9 @@ def run_ui(fb, occ, mode, prefill, fallback):
                     prefill = prefill_user()
                     user = prefill
                     focus = "password"
-                    status = "请登录"
+                    status = tr("请登录")
                 else:
-                    status = "创建失败，请重试"
+                    status = tr("创建失败，请重试")
                     focus = "password"
                 continue
             char = key
@@ -871,21 +944,21 @@ def draw_login(fb, user, password, focus, status):
     pad = 28 * scale
     inner_x = x + pad
     inner_width = width - 2 * pad
-    cursor = draw_title(fb, y + 12 * scale, "登录", scale, colors)
+    cursor = draw_title(fb, y + 12 * scale, tr("登录"), scale, colors)
     cursor += 8 * scale
-    draw_text(fb, inner_x, cursor, "用户名", scale, colors["text"])
+    draw_text(fb, inner_x, cursor, tr("用户名"), scale, colors["text"])
     cursor += 16 * scale + 2 * scale
     draw_field(fb, inner_x, cursor, inner_width, 20 * scale, scale,
                focus == "user", colors, text=user)
     cursor += 20 * scale + 6 * scale
-    draw_text(fb, inner_x, cursor, "密码", scale, colors["text"])
+    draw_text(fb, inner_x, cursor, tr("密码"), scale, colors["text"])
     cursor += 16 * scale + 2 * scale
     draw_field(fb, inner_x, cursor, inner_width, 20 * scale, scale,
                focus == "password", colors, password=True, count=len(password))
     cursor += 20 * scale + 8 * scale
     color = colors["error"] if status else colors["muted"]
     draw_text_center(fb, cursor, status, scale, color)
-    draw_hint(fb, y, height, cursor, "Tab 切换  Enter 登录  Esc 退出",
+    draw_hint(fb, y, height, cursor, tr("Tab 切换  Enter 登录  Esc 退出"),
               scale, colors)
 
 
@@ -895,27 +968,27 @@ def draw_setup(fb, password, confirm, focus, status):
     pad = 28 * scale
     inner_x = x + pad
     inner_width = width - 2 * pad
-    cursor = draw_title(fb, y + 10 * scale, "初始化", scale, colors)
-    hint = "首次使用：设置 admin 密码（≥6 位）"
+    cursor = draw_title(fb, y + 10 * scale, tr("初始化"), scale, colors)
+    hint = tr("首次使用：设置 admin 密码（≥6 位）")
     hint_scale = max(1, min(scale - 1, 2))
     while hint_scale > 1 and text_width(hint, hint_scale) > inner_width:
         hint_scale -= 1
     cursor += 6 * scale
     draw_text_center(fb, cursor, hint, hint_scale, colors["muted"])
     cursor += 16 * hint_scale + 8 * scale
-    draw_text(fb, inner_x, cursor, "设置密码", scale, colors["text"])
+    draw_text(fb, inner_x, cursor, tr("设置密码"), scale, colors["text"])
     cursor += 16 * scale + 2 * scale
     draw_field(fb, inner_x, cursor, inner_width, 20 * scale, scale,
                focus == "password", colors, password=True, count=len(password))
     cursor += 20 * scale + 6 * scale
-    draw_text(fb, inner_x, cursor, "确认密码", scale, colors["text"])
+    draw_text(fb, inner_x, cursor, tr("确认密码"), scale, colors["text"])
     cursor += 16 * scale + 2 * scale
     draw_field(fb, inner_x, cursor, inner_width, 20 * scale, scale,
                focus == "confirm", colors, password=True, count=len(confirm))
     cursor += 20 * scale + 4 * scale
     color = colors["error"] if status else colors["muted"]
     draw_text_center(fb, cursor, status, scale, color)
-    draw_hint(fb, y, height, cursor, "Tab 切换  Enter 提交  Esc 退出",
+    draw_hint(fb, y, height, cursor, tr("Tab 切换  Enter 提交  Esc 退出"),
               scale, colors)
 
 
@@ -940,7 +1013,7 @@ def main(argv=None):
         try:
             stream = sys.stdout.buffer
             stream.write(("+" + "-" * BOX_LINE + "+\n").encode("utf-8"))
-            text = LOGIN_TEXT if mode == "login" else SETUP_TEXT
+            text = tr(LOGIN_TEXT) if mode == "login" else tr(SETUP_TEXT)
             stream.write(text.encode("utf-8") + b"\n")
             stream.flush()
         except (AttributeError, OSError):

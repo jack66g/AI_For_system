@@ -203,6 +203,92 @@ def test_fonts():
     need(not missing, "every on-card character has a glyph: %r" % missing)
 
 
+def test_lang():
+    """P0 desktop multi-language: system lang.conf -> en card strings.
+
+    zh stays the byte-identical default; en values must be pure ASCII so
+    the embedded 8x16 font can draw them without new glyphs.
+    """
+    card_keys = [
+        greeter.LOGIN_TEXT, greeter.SETUP_TEXT, "登录", "初始化", "用户名",
+        "密码", "设置密码", "确认密码",
+        "Tab 切换  Enter 登录  Esc 退出", "Tab 切换  Enter 提交  Esc 退出",
+        "请输入用户名", "请输入密码", "尝试过多，冷却 10 秒…", "正在登录…",
+        "登录成功", "登录失败", "登录失败（第 %d 次）", "密码至少 6 位",
+        "两次不一致，请重新设置", "正在创建…", "创建成功", "请登录",
+        "创建失败，请重试",
+    ]
+    missing_keys = [k for k in card_keys if k not in greeter.LANG_EN]
+    need(not missing_keys, "every on-card zh key has an en row: %r"
+        % missing_keys)
+    non_ascii = {v for v in greeter.LANG_EN.values()
+                 if not all(32 <= ord(c) < 127 for c in v)}
+    need(not non_ascii, "every en value is ASCII (8x16 font covers it): %r"
+        % non_ascii)
+
+    with env(UI_LANG_CONF=None):
+        greeter._lang_cache.clear()  # P0r3: reset the process cache
+        need(greeter.system_lang() == "zh", "missing system file -> zh")
+        need(greeter.tr("登录") == "登录", "zh tier: tr is identity")
+        need(greeter.tr(greeter.LOGIN_TEXT) == greeter.LOGIN_TEXT,
+             "zh tier: banner identity")
+    with tempfile.TemporaryDirectory() as tmp:
+        greeter._lang_cache.clear()  # P0r3: reset the process cache
+        conf = Path(tmp) / "lang.conf"
+        with env(UI_LANG_CONF=str(conf)):
+            need(greeter.system_lang() == "zh", "missing file -> zh")
+
+            write(conf, "# comment\n\nlang = en\nunknown = x\n")
+            need(greeter.system_lang() == "en",
+                 "lang.conf en (comments/unknown keys tolerated)")
+            need(greeter.tr("登录") == "Login", "en tier: table hit")
+            need(greeter.tr(greeter.LOGIN_TEXT) == "AIKernel Login",
+                 "en tier: banner")
+            need(greeter.tr("登录失败（第 %d 次）") % 3 ==
+                 "Login failed (attempt 3)", "en tier: printf parity")
+            need(greeter.tr("不在表里的中文") == "不在表里的中文",
+                 "en tier: missing key falls back zh")
+
+            greeter._lang_cache.clear()  # P0r3
+            write(conf, "lang = fr\n")
+            need(greeter.system_lang() == "zh", "illegal value -> zh")
+
+            greeter._lang_cache.clear()  # P0r3
+            write(conf, "lang = EN\n")
+            need(greeter.system_lang() == "en", "case-insensitive en")
+
+            greeter._lang_cache.clear()  # P0r3
+            os.unlink(conf)
+            need(greeter.system_lang() == "zh", "file gone again -> zh")
+
+
+def test_en_widths():
+    """P0r3 finding 11: every English string fits the login card.
+
+    1024x768 is the worst case in scope: scale 3, card
+    min(xres - 16*scale, 900), pad 28*scale, so the inner width the
+    draw code can use is width - 2*28*scale = 732 px.  text_width
+    counts CJK as 16 px and everything else as 8 px per scale unit;
+    every LANG_EN value (with %d expanded) must stay inside it.  The
+    ASCII box banners must fit the 42-column fallback box."""
+    scale, width, _h, _x, _y = greeter.card_geometry(FakeFB(1024, 768))
+    inner = width - 2 * 28 * scale
+    for zh, en in sorted(greeter.LANG_EN.items()):
+        samples = [en]
+        if "%d" in en:
+            samples.append(en.replace("%d", "99"))
+        for text in samples:
+            w = greeter.text_width(text, scale)
+            need(w <= inner,
+                 "en %r fits the card inner width at 1024x768"
+                 " (%d <= %d px)" % (text, w, inner))
+    for zh in (greeter.LOGIN_TEXT, greeter.SETUP_TEXT):
+        en = greeter.LANG_EN[zh]
+        need(len(en) <= greeter.BOX_LINE,
+             "ASCII box banner %r fits the %d-column box"
+             % (en, greeter.BOX_LINE))
+
+
 class FakeFB(object):
     def __init__(self, xres, yres):
         self.xres = xres
@@ -337,6 +423,8 @@ def main():
         test_key_sequences()
         test_marker(base)
         test_fonts()
+        test_lang()
+        test_en_widths()
         test_draw()
         test_pty_login(base, occ)
         test_pty_login_changed_user(base, occ)

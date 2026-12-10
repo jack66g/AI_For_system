@@ -1,16 +1,24 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 /*
- * occ_lang.c - OCC 核心语档实现（O-20 A 部，LANG-IME-DESIGN §A）
+ * occ_lang.c - OCC 核心语档实现（O-20 A 部，LANG-IME-DESIGN §A；
+ *              P0 桌面多语言施工包 C 部改优先级）
  *
- * OCC_LANG=en|zh（缺省 zh，非法回 zh）+/lang 运行时切换（内存态——
- * 持久化走 env/出厂配置位）。en 双语表=occ_lang_tab.h（收编产物，
- * 由表生成器从收编 JSON 生成；zh=键本身恒等返回，不入表）。
+ * 生效优先级（与桌面端逐字一致，共享模块 ui_lang 实现）：
+ *   进程启动时的 OCC_LANG env（值合法才生效；只在进程启动时读一次
+ *   并记住——之后程序自己 setenv 的 OCC_LANG 不被读回来）>
+ *   用户文件 ~/.aikernel/lang.conf（UI_LANG_USER_CONF 可覆盖）>
+ *   系统文件 /etc/aikernel/lang.conf（UI_LANG_CONF 可覆盖）> zh。
+ *
+ * en 双语表=occ_lang_tab.h（收编产物；zh=键本身恒等返回，不入表）。
  */
+#define _POSIX_C_SOURCE 200809L
+
 #include <stdlib.h>
 #include <string.h>
 
 #include "occ_lang.h"
 #include "occ_lang_tab.h"
+#include "ui_lang.h"
 
 static occ_language legacy_language;
 
@@ -41,7 +49,15 @@ void tui_lang_set_en(int en)
 
 void tui_lang_init_env(void)
 {
-	legacy_language = occ_lang_parse(getenv("OCC_LANG"));
+	char v[8];
+
+	/* P0：优先级链进共享模块 ui_lang（快照只读一次；幂等）。
+	 * 单测需重放 env 时先调 ui_lang_test_reset()（见 test_lang.c）。 */
+	ui_lang_init();
+	if (ui_lang_resolve(v, sizeof(v)) == 0)
+		legacy_language = occ_lang_parse(v);
+	else
+		legacy_language = OCC_LANGUAGE_ZH;
 }
 
 const char *tui_lang_get(const char *zh)

@@ -107,6 +107,11 @@
                                  gate 哈希+passwd 同步改（交互两次一致或
                                  stdin 单行；≥6 位与首启向导同规；改密即
                                  清失败计数）；root
+  lang get                      P0 桌面多语言只读面：系统默认/调用者
+                                 用户文件/生效语言/OCC_LANG 状态
+  lang set zh|en                写系统文件 /etc/aikernel/lang.conf
+                                 （root；普通用户持久化走桌面设置
+                                 或文字端 /lang，写用户文件）
   policy get [--json]           P-2 Phase B（G-012）：policy.conf 整表结构
                                  化（[root]/[wheel]/[default]/[user:X] 段；
                                  未知键/未知段原样保留如实列出）+每人生效
@@ -5520,6 +5525,168 @@ def _line_hits_user(line, uid, name):
     return False
 
 
+# ---- P0 桌面多语言：lang get|set（桌面+文字端共用一个开关） ----
+# 文件格式与 C 侧 ui_lang.c 逐字一致：一行 `lang = zh|en`，容忍空行、
+# '#' 注释、行首尾空白、未知键；缺失/不可读/无合法值 = 该级缺位落到
+# 下一级。优先级：OCC_LANG env（值合法才生效）> 用户文件
+# ~/.aikernel/lang.conf > 系统文件 /etc/aikernel/lang.conf > zh。
+# 测试接缝与 C 侧同名：UI_LANG_CONF（系统文件）、UI_LANG_USER_CONF
+# （用户文件）环境变量覆盖路径；lang set 在 UI_LANG_CONF 被覆盖时跳过
+# root 门槛（写面交文件系统裁决）——生产路径恒 /etc，仍需 root。
+
+LANG_SYSTEM_DEFAULT_PATH = '/etc/aikernel/lang.conf'
+
+
+def _lang_system_path():
+    return os.environ.get('UI_LANG_CONF') or LANG_SYSTEM_DEFAULT_PATH
+
+
+def _lang_user_path():
+    ov = os.environ.get('UI_LANG_USER_CONF')
+    if ov:
+        return ov
+    home = os.environ.get('HOME') or ''
+    if not home:
+        return None
+    return os.path.join(home, '.aikernel', 'lang.conf')
+
+
+def _lang_normalize(value):
+    v = (value or '').strip().lower()
+    return v if v in ('zh', 'en') else None
+
+
+def _lang_read_file(path):
+    """文件给出的合法值（'zh'|'en'）；缺失/不可读/无合法值 -> None。"""
+    if not path:
+        return None
+    try:
+        with open(path, 'r', encoding='utf-8', errors='replace') as fh:
+            for raw in fh:
+                line = raw.strip()
+                if not line or line.startswith('#') or '=' not in line:
+                    continue
+                key, _, val = line.partition('=')
+                if key.strip() == 'lang':
+                    norm = _lang_normalize(val)
+                    if norm:
+                        return norm
+    except OSError:
+        return None
+    return None
+
+
+def _lang_atomic_write(path, lang):
+    """与 C 侧 ui_lang.c 同款：同目录临时文件（O_EXCL 0600）+ write +
+    fsync + fchmod 0644 + rename。失败清理临时文件、旧文件不动。
+    同名残留临时文件（文件名含本进程 pid，活进程 pid 唯一）一律
+    视为上次崩溃的残留：凡遇 EEXIST 直接删掉重试一次（与 C 侧
+    ui_lang.c 逐字同语义）。
+    C 侧返回原因码（UI_LANG_OK/ERR_*，err 只带诊断细节）；本 CLI 是
+    用户面，直接给出与其它子命令一致的中文话术（None=成功）。"""
+    directory = os.path.dirname(path) or '.'
+    tmp = '%s.tmp.%d' % (path, os.getpid())
+    content = ('# AIKernel 界面语言（桌面与文字端共用；zh|en）' + chr(10)
+               + 'lang = %s' % lang + chr(10))
+    try:
+        if not os.path.isdir(directory):
+            os.makedirs(directory, exist_ok=True)
+        try:
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                         0o600)
+        except FileExistsError:
+            # <path>.tmp.<本进程 pid>：活进程 pid 唯一，同名文件
+            # 不可能属于别的活进程——只能是上次同 pid 崩溃留下的
+            # 残留。不论新旧直接清掉重试一次（与 C 侧一致；再失败
+            # 如实上报）。
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                         0o600)
+        try:
+            with os.fdopen(fd, 'w', encoding='utf-8', newline=chr(10)) as fh:
+                fh.write(content)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.chmod(tmp, 0o644)
+            os.replace(tmp, path)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+    except OSError as exc:
+        return '无法写入 %s：%s（旧文件未改动）' % (path, exc.strerror or exc)
+    return None
+
+
+def cmd_lang_get(_args):
+    """aikctl lang get——系统默认/调用者用户文件/生效语言/OCC_LANG 状态。"""
+    sys_path = _lang_system_path()
+    user_path = _lang_user_path()
+    sys_val = _lang_read_file(sys_path)
+    user_val = _lang_read_file(user_path)
+
+    env_raw = os.environ.get('OCC_LANG')
+    env_norm = _lang_normalize(env_raw)
+    effective = env_norm or user_val or sys_val or 'zh'
+    if env_norm:
+        source = '环境变量 OCC_LANG'
+    elif user_val:
+        source = '用户文件'
+    elif sys_val:
+        source = '系统文件'
+    else:
+        source = '缺省（出厂 zh）'
+
+    if sys_val:
+        print('系统默认（%s）：%s' % (sys_path, sys_val))
+    else:
+        print('系统默认：%s（%s 缺失/无合法值=出厂缺省）'
+              % ('zh', sys_path if os.path.exists(sys_path)
+                 else sys_path + '：文件缺失'))
+    if user_path is None:
+        print('用户文件：无法定位（HOME 未设置）')
+    elif user_val:
+        print('用户文件（%s）：%s' % (user_path, user_val))
+    else:
+        print('用户文件（%s）：未设置' % user_path)
+    print('生效语言：%s（来源：%s）' % (effective, source))
+    if env_raw is None:
+        print('OCC_LANG：未设置')
+    else:
+        print('OCC_LANG：%s（%s）'
+              % (env_raw, '合法值，最高优先级' if env_norm
+                 else '非法值——不生效，落到下一级'))
+    return 0
+
+
+def cmd_lang_set(args):
+    """aikctl lang set zh|en——写系统文件 /etc/aikernel/lang.conf（root）。
+    普通用户持久化自己的语言：桌面设置行或文字端 /lang（写用户文件）。"""
+    value = _lang_normalize(args.value)
+    if not value:
+        print('拒绝：语言值须为 zh 或 en', file=sys.stderr)
+        return 2
+    path = _lang_system_path()
+    if os.geteuid() != 0 and not os.environ.get('UI_LANG_CONF'):
+        print('拒绝：aikctl lang set 需要 root（写系统默认 %s）。' % path,
+              file=sys.stderr)
+        print('持久化你自己的语言：桌面设置 → 语言，或文字端 /lang en|zh'
+              '（写 ~/.aikernel/lang.conf）。', file=sys.stderr)
+        return 1
+    err = _lang_atomic_write(path, value)
+    if err:
+        print(err, file=sys.stderr)
+        return 1
+    print('已写入 %s：lang = %s（新进程的桌面/文字端即生效；'
+          '正在运行的会话不受影响）' % (path, value))
+    return 0
+
+
 def _to_int(v):
     try:
         return int(str(v))
@@ -5922,6 +6089,18 @@ def main(argv=None):
     p_tl.add_argument('-n', type=int, default=20, metavar='N',
                       help='尾 N 行（缺省 20）')
     p_tl.set_defaults(func=cmd_audit_tail)
+
+    p_lang = sub.add_parser('lang', help='界面语言开关（桌面+文字端共用；'
+                 'P0 桌面多语言）')
+    langsub = p_lang.add_subparsers(dest='lang_cmd', required=True)
+    p_lg = langsub.add_parser('get', help='系统默认/调用者用户文件/生效语言/'
+                              'OCC_LANG 状态（只读）')
+    p_lg.set_defaults(func=cmd_lang_get)
+    p_ls = langsub.add_parser('set', help='写系统文件 /etc/aikernel/lang.conf'
+                              '（需 root；普通用户持久化用桌面设置或 /lang）')
+    p_ls.add_argument('value', metavar='zh|en',
+                      help='zh|en（不分大小写，归一成小写）')
+    p_ls.set_defaults(func=cmd_lang_set)
 
     args = ap.parse_args(argv)
     return args.func(args)
