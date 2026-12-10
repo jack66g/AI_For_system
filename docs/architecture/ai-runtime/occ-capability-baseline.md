@@ -228,7 +228,7 @@
 | glob | R | 宿主 | 路径清单 | 任意可读目录；≤200 项、深度 24、无元数据 | 免确认 | tools.c:1159-1161,1234-1347 |
 | grep | R | 宿主 | 文件:行号:行 | 任意可读文件/目录；朴素字节子串；≤100 行、单文件 ≤4MB、二进制跳过 | 免确认 | tools.c:1351-1352,1417-1456 |
 | bash | W1/W2 | 沙箱 | stdout+stderr 合流 + [exit=N] | 仅沙箱视图；采集 ≤1MB、截 8KB、默认 60s；一调用一区 | W1 免确认；W2 root 控制台需确认，admin/API 拒绝 | occ_tools/sandbox.c:18-22,403-601；occ_tools/tools.c:3422-3564,3591-3596,3712-3740 |
-| write | W1/W2 | 宿主 | 一句结果文本 | 目标域=工作目录∪/tmp∪/var/ai∪$HOME（越界 W2；~/.occ 恒拒）；≤512KB；写前快照 | 域内免确认；越界同 W2 规则 | tools.c:447-471,845-867,869-928 |
+| write | W1/W2 | 宿主 | 一句结果文本 | 目标域=工作目录∪/tmp∪/var/ai∪$HOME（越界 W2；~/.occ、~/.aikernel 恒拒）；≤512KB；写前快照 | 域内免确认；越界同 W2 规则 | tools.c:447-471,845-867,869-928 |
 | edit | W1/W2 | 宿主 | 一句结果文本 | 同 write 域；oldString 唯一命中或 replaceAll；写前快照 | 同 write | tools.c:932-1045 |
 | rm | W1/W2 | 宿主 | 一句结果文本 | 同 write 域；仅普通文件与空目录；不落快照 | 同 write | tools.c:1049-1088 |
 | mv | W1/W2 | 宿主 | 一句结果文本 | 两端同 write 域；不覆盖已有目标、跨设备报错 | 同 write | tools.c:1090-1131 |
@@ -253,7 +253,7 @@
 
 - `read` 的路径限制现状：**没有路径域限制**（只在 `occ_write_target_ok`/`w2_path_safe` 里管写面）；上限是单文件 4MB、含 NUL 拒读、默认 500 行/次、结果截 8KB。root 身份下这意味着 /etc/shadow、SSH 私钥、/etc/aikernel/api-token 等凭据文件在结构上都读得到。
 - 宿主工具与沙箱看到的是两套文件系统，只有 bash 的工作目录是共享的（`--rw-path`）：`write /tmp/x` 写的是宿主 /tmp，`bash cat /tmp/x` 看的是沙箱里的空 tmpfs。
-- `write` 的域含整个 $HOME：root 身份下 $HOME=/root，写 /root/.bashrc、/root/.ssh/authorized_keys 都是 W1（免确认）。
+- `write` 的域含整个 $HOME（`~/.aikernel` 与 `~/.occ` 除外——两棵子树任何档位都拒）：root 身份下 $HOME=/root，写 /root/.bashrc、/root/.ssh/authorized_keys 都是 W1（免确认）。
 - `bash` 的退出码歧义（AIF-09 夹具确认）：aik-sandbox 把沙箱内命令的退出码原样透传（aik-sandbox.c:107-108），而 occ 把 exit=1/2 一律当成「bash 沙箱执行失败」并把工具 rc 置 -1（occ_tools/sandbox.c:570-575）——`grep` 无匹配、`systemctl`、`ss` 等一切返回 1 的命令都会被记成工具错误；两条路径在 occ 侧无法区分。
 
 ## 7. 沙箱内命令可达表（静态推断，共 141 条）
@@ -488,7 +488,7 @@
 | F17 | 出厂 ai 是有 PTY 门和 SSH 会话审计的 OCC 包装脚本，沿用 SSH 身份 | 成立 |
 | F19 | /etc/aikernel 整目录只读挂入 | 成立 |
 | F20 | /proc 是新挂的只读 procfs | 成立 |
-| F21 | 写域=工作目录∪/tmp∪/var/ai∪$HOME，~/.occ 恒拒 | 成立 |
+| F21 | 写域=工作目录∪/tmp∪/var/ai∪$HOME，~/.occ 与 ~/.aikernel 恒拒 | 成立 |
 | F22 | model.toml/provider.toml 被拷入沙箱 /root/.aikernel | 成立 |
 | F23 | W2 档位取自 policy（按 uid）；headless 须显式 --allow-w2 | 成立 |
 | F24 | 三入口置 OCC_READ_TOOLS=1/OCC_RECALL_TOOL=1（console 4 条真执行行；api/desktop 各两行 Environment；desktop 两份逐字一致；gate-only 两行不加） | 成立 |
@@ -861,4 +861,4 @@
 | 173 | `cat /sys/kernel/ai/model_out` |
 | 183 | `aikctl session list` |
 
-<!-- MAPPING_SHA256: 8608a3dbe680d16c07d1cd96a7a872f44fe6cf44dc6648d4222fdf1f8202d606 -->
+<!-- MAPPING_SHA256: c453e036a0e6767400ea1f24de48ab9f912583c5fb9dc44f979fb72bd32ebc73 -->

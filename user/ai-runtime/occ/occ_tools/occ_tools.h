@@ -28,7 +28,8 @@
  * O-17 文件管理三件 rm/mv/mkdir（write 同款宿主面——不经沙箱）：
  *   write 走宿主、bash 走沙箱两视图——AI 建得了删不掉（演示残留
  *   dome.txt 无法自清）。守卫与 write_guard 同构（occ_write_target_ok
- *   域 + w2_confirmed 豁免；mv 两端各查）；v1 诚实限制：rm 仅普通
+ *   域 + w2_confirmed 豁免；mv 两端各查；~/.occ 与 ~/.aikernel 两棵
+ *   子树不豁免）；v1 诚实限制：rm 仅普通
  *   文件与空目录（非空报错建议逐个删）、mv 跨设备报错（不做
  *   copy+unlink）、mv 不覆盖已有目标、mkdir 幂等；均不落撤销快照
  *   （/undo 不回滚这三件——如实限制，见 W2-CHANGES）。
@@ -267,7 +268,7 @@ const char *occ_w2_classify(const struct occ_tool_ctx *ctx,
  *   write/edit                            → W1；目标出写域（复用
  *                                           occ_write_target_ok：
  *                                           workdir∪/tmp∪/var/ai∪$HOME，
- *                                           ~/.occ 恒拒）= W2
+ *                                           ~/.occ、~/.aikernel 恒拒）= W2
  *   rm/mv/mkdir                           → W1；出域 = W2（同
  *                                           occ_write_target_ok）
  *   bash                                  → W1；w2_bash_hit 命中 = W2
@@ -320,8 +321,9 @@ typedef struct occ_tool_ctx {
 	int w2_confirmed;			/* J-7=A（P-52 病②）：本次调用
 						 * 已经 W2 门确认/放行——
 						 * write/edit 域校验对特权档
-						 * 放行越界写（~/.occ 红线
-						 * 不豁免）；occ_tool_exec
+						 * 放行越界写（~/.occ、
+						 * ~/.aikernel 红线不豁免）；
+						 * occ_tool_exec
 						 * 门后置位，嵌入面恒 0 */
 	int plan_mode;				/* B2 §4.3：plan 只读调研
 						 * （会话级；occ_loop_opts
@@ -482,8 +484,12 @@ int occ_path_is_under(const char *abs, const char *base);
 /* Private aistreamd state, for both plain and dedicated file readers. */
 int occ_private_stream_state_path(const char *path);
 
-/* 写面守卫（write/edit）：cwd 子树 ∪ /tmp ∪ /var/ai（W1 惯例目标域）；
- * ~/.occ 一律拒绝（会话库完整性）。abs 必须已 realpath 化或以 / 开头。 */
+/* 写面守卫（write/edit/rm/mv/mkdir）：cwd 子树 ∪ /tmp ∪ /var/ai ∪ $HOME
+ * （W1 惯例目标域）；~/.occ（会话库完整性）与 ~/.aikernel（sec1：本人
+ * 的审计记录、模型密钥、桌面席位令牌与会话）两棵子树一律拒绝，任何
+ * 档位、确认与放行表都不豁免——只认这一个名字，邻名不受累；按字面
+ * 规范化后的路径与规范路径两路判，/root/.aikernel 不看 HOME。
+ * abs 必须已 realpath 化或以 / 开头。 */
 int occ_write_target_ok(const char *abs, const char *cwd);
 
 /* UTF-8 边界安全截断：至多 max 字节，返回实际保留字节数（不切多字节）。

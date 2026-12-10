@@ -690,6 +690,7 @@ static const struct {
 	{ "n/a（无会话）", "n/a (no session)" },
 	{ "剩余 %d/%d", "%d/%d remaining" },
 	{ "memory: 写回=%s · 检索/注入=始终开启 · 服务=%s · 本会话写回配额=%s · 最近写回=%s", "memory: writeback=%s · retrieval/injection=always on · service=%s · session writeback quota=%s · last writeback=%s" },
+	{ "ERROR: DENIED: 目标在受保护目录 ~/.aikernel 内——那里放着审计记录、模型密钥、桌面席位令牌和您的会话，AI 的写类工具不得改动，任何档位与确认都不放行（模型与语言设置请走 /models、/config、/lang 或桌面设置页）：", "ERROR: DENIED: the target is inside the protected directory ~/.aikernel: it holds the audit trail, model keys, the desktop seat token and your sessions; the AI's write tools may not change it at any tier or with any confirmation (for model and language settings use /models, /config, /lang or the desktop settings page):" },
 };
 
 #endif /* _TUI_LANG_TAB_H */

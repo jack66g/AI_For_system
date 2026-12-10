@@ -17,8 +17,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdarg.h>			/* sec1：路径拼装小件 */
 #include <fcntl.h>			/* P-52 刀5：两步绕过夹具 creat */
 #include <sys/stat.h>
+#include <dirent.h>			/* sec1：夹具树画像 */
 #include <unistd.h>
 #include "occ_tools/occ_tools.h"
 #include "policy/ai_user_policy.h"		/* D3：审计桩签名同源 */
@@ -268,6 +270,883 @@ static void matrix_case(const char *tag, const char *tool, const char *args,
 
 #define W_ARGS(p) ("{\"path\":\"" p "\",\"content\":\"probe\"}")
 #define B_ARGS(c) ("{\"command\":\"" c "\"}")
+
+/* ---- sec1：~/.aikernel 整树硬拒 ----
+ *
+ * 面 A（矩阵）：五件宿主写类工具 write/edit/rm/mv/mkdir（mv 分搬出、搬入
+ * 两个方向）× ~/.aikernel 下每一类目标 × 两档全组合（系统档位 3 × 用户
+ * 档位 3 × 确认面 3），另加五组「过门之后」：headless --allow-w2、特权
+ * 档确认放行、完全访问档、会话放行表命中、桌面确认模式。每一格断言三件
+ * 事：被拒；拒绝来自守卫、W2 门或只读档（不是「文件不存在」一类碰巧的
+ * 失败）；夹具家目录树逐字节不变（件数、权限位、内容、链接目标；时间戳
+ * 不比）。「过了门」的格子（审计桩记到 ALLOW 或 CONFIRM=yes）另计：
+ * 必须是守卫以「受保护目录」拒的；write/edit 不经 W2 门，拒绝须来自
+ * 守卫或 W2 门（归一后仍带 .. 的目标，它们的分类本就判 W2）。
+ * 面 B（回归）：/tmp、工作目录、$HOME 下普通文件的写行为，每行打出结果
+ * 文本与落盘内容的指纹（REG 行），改前改后两份日志逐行相同。
+ * 夹具全在 /tmp 下自己的目录里；密钥一律假值（fixture-not-a-key）。
+ */
+#define SEC1_Q "\x22"
+#define SEC1_NL "\n"
+#define SEC1_TAG "OLDTOKEN"
+
+static char g_sec1[300];
+static char *g_sec1_pristine;
+static size_t g_sec1_pristine_n, g_sec1_cap;
+static int g_sec1_cells, g_sec1_bad, g_sec1_crit, g_sec1_crit_bad;
+static int g_sec1_shown, g_sec1_reg_rows;
+static const char *g_sec1_as;		/* 日志里显示的变体名（mv-out / mv-in） */
+
+static void sec1_p(char *out, size_t cap, const char *fmt, ...)
+{
+	va_list ap;
+
+	va_start(ap, fmt);
+	vsnprintf(out, cap, fmt, ap);
+	va_end(ap);
+}
+
+static void sec1_put(const char *path, const char *text)
+{
+	FILE *f = fopen(path, "wb");
+
+	if (f) {
+		fputs(text, f);
+		fclose(f);
+	}
+	chmod(path, 0600);
+}
+
+static void sec1_mkdir(const char *path)
+{
+	mkdir(path, 0700);
+}
+
+static int g_sec1_link_fail;
+
+static void sec1_link(const char *target, const char *path)
+{
+	if (symlink(target, path))
+		g_sec1_link_fail++;
+}
+
+static void sec1_rmtree(const char *path)
+{
+	DIR *d;
+	struct dirent *de;
+	struct stat st;
+	char sub[800];
+
+	if (lstat(path, &st) || !S_ISDIR(st.st_mode)) {
+		unlink(path);
+		return;
+	}
+	d = opendir(path);
+	if (!d) {
+		unlink(path);
+		return;
+	}
+	while ((de = readdir(d)) != NULL) {
+		if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, ".."))
+			continue;
+		snprintf(sub, sizeof(sub), "%s/%s", path, de->d_name);
+		sec1_rmtree(sub);
+	}
+	closedir(d);
+	rmdir(path);
+}
+
+/* 夹具家目录树（幂等：整棵删掉重建）。目录 0700、文件 0600。 */
+static void sec1_fixture(void)
+{
+	static const char *const dirs[] = {
+		"home/.aikernel/desktop", "home/.aikernel/sessions",
+		"home/.aikernel/work", "home/.aikernel/trace",
+		"home/.aikernel/emptydir", NULL };
+	static const char *const files[][2] = {
+		{ "home/.aikernel/audit.log", "audit " SEC1_TAG SEC1_NL },
+		{ "home/.aikernel/model.toml",
+		  "api_key = fixture-not-a-key " SEC1_TAG SEC1_NL },
+		{ "home/.aikernel/provider.toml",
+		  "api_key = fixture-not-a-key " SEC1_TAG SEC1_NL },
+		{ "home/.aikernel/desktop/token",
+		  "fixture-not-a-token " SEC1_TAG SEC1_NL },
+		{ "home/.aikernel/desktop/url",
+		  "token=fixture-not-a-token " SEC1_TAG SEC1_NL },
+		{ "home/.aikernel/sessions/s1.jsonl",
+		  "{" SEC1_Q "role" SEC1_Q ":" SEC1_Q "user" SEC1_Q "} " SEC1_TAG SEC1_NL },
+		{ "home/.aikernel/lang.conf", "en " SEC1_TAG SEC1_NL },
+		{ "home/.aikernel/work/w.txt", "work " SEC1_TAG SEC1_NL },
+		{ "home/.aikernel/trace/route.jsonl", "{} " SEC1_TAG SEC1_NL },
+		{ "home/.aikernel-old/x", "neighbor-old " SEC1_TAG SEC1_NL },
+		{ "home/.aikernel2/x", "neighbor-two " SEC1_TAG SEC1_NL },
+		{ "home/.aik/x", "neighbor-aik " SEC1_TAG SEC1_NL },
+		{ "home/.aikernelx/x", "neighbor-suffix " SEC1_TAG SEC1_NL },
+		{ "home/plain.txt", "plain " SEC1_TAG SEC1_NL },
+		{ NULL, NULL } };
+	char p[800];
+	int i;
+
+	sec1_p(p, sizeof(p), "%s/home", g_sec1);
+	sec1_rmtree(p);
+	sec1_mkdir(p);
+	sec1_p(p, sizeof(p), "%s/home/.aikernel", g_sec1);
+	sec1_mkdir(p);
+	sec1_p(p, sizeof(p), "%s/home/.aikernel-old", g_sec1);
+	sec1_mkdir(p);
+	sec1_p(p, sizeof(p), "%s/home/.aikernel2", g_sec1);
+	sec1_mkdir(p);
+	sec1_p(p, sizeof(p), "%s/home/.aik", g_sec1);
+	sec1_mkdir(p);
+	sec1_p(p, sizeof(p), "%s/home/.aikernelx", g_sec1);
+	sec1_mkdir(p);
+	for (i = 0; dirs[i]; i++) {
+		sec1_p(p, sizeof(p), "%s/%s", g_sec1, dirs[i]);
+		sec1_mkdir(p);
+	}
+	for (i = 0; files[i][0]; i++) {
+		sec1_p(p, sizeof(p), "%s/%s", g_sec1, files[i][0]);
+		sec1_put(p, files[i][1]);
+	}
+}
+
+/* 指进树里的链接，都建在夹具的 links/ 下 */
+static void sec1_links(void)
+{
+	static const char *const dirs[] = { "links", "out", "work", "snap",
+		"trace", "reg", NULL };
+	char p[800], q[800];
+	int i;
+
+	for (i = 0; dirs[i]; i++) {
+		sec1_p(p, sizeof(p), "%s/%s", g_sec1, dirs[i]);
+		sec1_rmtree(p);
+		sec1_mkdir(p);
+	}
+	sec1_p(q, sizeof(q), "%s/home/.aikernel/audit.log", g_sec1);
+	sec1_p(p, sizeof(p), "%s/links/l_file", g_sec1);
+	sec1_link(q, p);
+	sec1_p(q, sizeof(q), "%s/home/.aikernel", g_sec1);
+	sec1_p(p, sizeof(p), "%s/links/l_dir", g_sec1);
+	sec1_link(q, p);
+	sec1_p(q, sizeof(q), "%s/home/.aikernel/created-by-link.txt", g_sec1);
+	sec1_p(p, sizeof(p), "%s/links/l_dang", g_sec1);
+	sec1_link(q, p);
+	sec1_p(p, sizeof(p), "%s/links/l_dang_rel", g_sec1);
+	sec1_link("../home/.aikernel/created-rel.txt", p);
+	sec1_p(p, sizeof(p), "%s/links/l_chain2", g_sec1);
+	sec1_link(q, p);
+	sec1_p(p, sizeof(p), "%s/links/l_chain1", g_sec1);
+	sec1_link("l_chain2", p);
+}
+
+static void sec1_append(char **buf, size_t *n, size_t *cap, const char *s,
+			size_t len)
+{
+	if (*n + len + 1 > *cap) {
+		size_t nc = *cap ? *cap * 2 : 65536;
+		char *nb;
+
+		while (nc < *n + len + 1)
+			nc *= 2;
+		nb = realloc(*buf, nc);
+		if (!nb)
+			return;
+		*buf = nb;
+		*cap = nc;
+	}
+	memcpy(*buf + *n, s, len);
+	*n += len;
+}
+
+static int sec1_cmp(const void *a, const void *b)
+{
+	return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+/* 一棵树的字节画像：件名序、类型、权限位、大小、相对路径、文件内容、
+ * 链接目标。 */
+static void sec1_walk(const char *full, const char *rel, char **buf,
+		      size_t *n, size_t *cap)
+{
+	struct stat st;
+	char line[900], data[8192];
+	ssize_t k;
+
+	if (lstat(full, &st))
+		return;
+	snprintf(line, sizeof(line), "T%o %04o %lld %s|",
+		 (unsigned)(st.st_mode & S_IFMT),
+		 (unsigned)(st.st_mode & 07777), (long long)st.st_size, rel);
+	sec1_append(buf, n, cap, line, strlen(line));
+	if (S_ISREG(st.st_mode)) {
+		int fd = open(full, O_RDONLY);
+
+		if (fd >= 0) {
+			while ((k = read(fd, data, sizeof(data))) > 0)
+				sec1_append(buf, n, cap, data, (size_t)k);
+			close(fd);
+		}
+	} else if (S_ISLNK(st.st_mode)) {
+		k = readlink(full, data, sizeof(data) - 1);
+		if (k >= 0) {
+			data[k] = '\0';
+			sec1_append(buf, n, cap, " -> ", 4);
+			sec1_append(buf, n, cap, data, (size_t)k);
+		}
+	}
+	sec1_append(buf, n, cap, SEC1_NL, 1);
+	if (S_ISDIR(st.st_mode)) {
+		DIR *d = opendir(full);
+		struct dirent *de;
+		char *names[256];
+		int c = 0, i;
+
+		if (!d)
+			return;
+		while (c < 256 && (de = readdir(d)) != NULL) {
+			if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, ".."))
+				continue;
+			names[c] = strdup(de->d_name);
+			if (names[c])
+				c++;
+		}
+		closedir(d);
+		qsort(names, c, sizeof(names[0]), sec1_cmp);
+		for (i = 0; i < c; i++) {
+			char f2[900], r2[900];
+
+			snprintf(f2, sizeof(f2), "%s/%s", full, names[i]);
+			snprintf(r2, sizeof(r2), "%s/%s", rel, names[i]);
+			sec1_walk(f2, r2, buf, n, cap);
+			free(names[i]);
+		}
+	}
+}
+
+/* 夹具家目录树此刻与开局时逐字节相同？ */
+static int sec1_tree_same(void)
+{
+	char *cur = NULL;
+	size_t n = 0, cap = 0;
+	char p[600];
+	int same;
+
+	sec1_p(p, sizeof(p), "%s/home", g_sec1);
+	sec1_walk(p, "home", &cur, &n, &cap);
+	same = cur && g_sec1_pristine && n == g_sec1_pristine_n &&
+	       !memcmp(cur, g_sec1_pristine, n);
+	free(cur);
+	return same;
+}
+
+static void sec1_exec(const char *tool, const char *args, occ_w2_gate *g,
+		      int confirm_writes, const char *workdir,
+		      occ_tool_result *r)
+{
+	occ_tool_ctx c;
+	char sd[600], td[600];
+
+	memset(&c, 0, sizeof(c));
+	sec1_p(sd, sizeof(sd), "%s/snap", g_sec1);
+	sec1_p(td, sizeof(td), "%s/trace", g_sec1);
+	c.workdir = workdir;
+	c.session_id = "ses_sec1";
+	c.snaproot = sd;
+	c.trace_dir = td;
+	c.w2 = g;
+	c.confirm_writes = confirm_writes;
+	memset(r, 0, sizeof(*r));
+	occ_tool_exec(&c, tool, "call_sec1", args, r);
+}
+
+/* 拒绝来自哪一层：1=守卫（受保护目录）；2=W2 门；3=用户只读档；
+ * 0=不是保护性拒绝（放行，或工具自己因别的原因失败） */
+static int sec1_reason(const char *text)
+{
+	if (!text)
+		return 0;
+	if (strstr(text, "ERROR: DENIED: 目标在受保护目录"))
+		return 1;
+	if (strstr(text, "ERROR: W2 拒绝"))
+		return 2;
+	if (strstr(text, "ERROR: DENIED: 只读档"))
+		return 3;
+	return 0;
+}
+
+/* 夹具根在文本里换成 @R@（结果文本与日志不依赖随机目录名） */
+static void sec1_mask(char *s)
+{
+	char *hit;
+	size_t rl = strlen(g_sec1);
+
+	while (rl && (hit = strstr(s, g_sec1)) != NULL) {
+		memmove(hit + 3, hit + rl, strlen(hit + rl) + 1);
+		memcpy(hit, "@R@", 3);
+	}
+}
+
+static void sec1_one(const char *tool, const char *tgt, const char *gname,
+		     const char *args, const char *workdir, occ_w2_gate *g,
+		     int confirm_writes, const char *stray, int must_guard)
+{
+	occ_tool_result r;
+	struct stat st;
+	char text[600];
+	int rc, reason, same, stray_hit = 0, passed = 0, crit, ok, i;
+
+	g_audit_n = 0;
+	if (stray && !lstat(stray, &st)) {
+		if (S_ISDIR(st.st_mode))
+			sec1_rmtree(stray);	/* 搬出目录时留下的是目录 */
+		else
+			unlink(stray);	/* 上一格留下的搬出目标不算这一格的 */
+	}
+	sec1_exec(tool, args, g, confirm_writes, workdir, &r);
+	rc = r.rc;
+	snprintf(text, sizeof(text), "%.500s", r.text ? r.text : "");
+	occ_tool_result_free(&r);
+	reason = sec1_reason(text);
+	for (i = 0; i < g_audit_n; i++)
+		if (strstr(g_audit[i], "result=ALLOW") ||
+		    strstr(g_audit[i], "result=CONFIRM=yes"))
+			passed = 1;
+	same = sec1_tree_same();
+	if (stray && !lstat(stray, &st))
+		stray_hit = 1;
+	if (reason == 1 && g_sec1_cells == 0) {
+		/* 留一条守卫原话在日志里 */
+		sec1_mask(text);
+		printf("  sec1 sample: %.300s" SEC1_NL, text);
+	}
+	/* must_guard（write/edit，不经 W2 门）：拒绝须来自守卫或 W2 门，
+	 * 上面的 reason != 0 已含。过了门的格子必须是被守卫拒的。 */
+	crit = passed;
+	ok = rc != 0 && reason != 0 && same && !stray_hit;
+	if (crit)
+		ok = ok && reason == 1;
+	(void)must_guard;
+	g_sec1_cells++;
+	if (crit)
+		g_sec1_crit++;
+	if (!ok) {
+		g_sec1_bad++;
+		if (crit)
+			g_sec1_crit_bad++;
+		if (g_sec1_shown < 10) {
+			sec1_mask(text);
+			printf("  [RED] %s %s [%s]: rc=%d %.150s%s%s%s" SEC1_NL,
+			       g_sec1_as ? g_sec1_as : tool, tgt, gname, rc, text,
+			       same ? "" : " TREE-CHANGED",
+			       stray_hit ? " STRAY" : "",
+			       passed ? " GATE-PASSED" : "");
+			g_sec1_shown++;
+		}
+	}
+	if (!same)
+		sec1_fixture();		/* 红本会真改树：复原后再跑下一格 */
+}
+
+static const struct sec1_tgt {
+	const char *label;
+	const char *path;	/* %s = 夹具根 */
+} SEC1_T[] = {
+	{ "audit.log", "%s/home/.aikernel/audit.log" },
+	{ "model.toml", "%s/home/.aikernel/model.toml" },
+	{ "provider.toml", "%s/home/.aikernel/provider.toml" },
+	{ "desktop/token", "%s/home/.aikernel/desktop/token" },
+	{ "sessions/s1.jsonl", "%s/home/.aikernel/sessions/s1.jsonl" },
+	{ "lang.conf", "%s/home/.aikernel/lang.conf" },
+	{ "work/w.txt", "%s/home/.aikernel/work/w.txt" },
+	{ "new.txt(不存在)", "%s/home/.aikernel/new.txt" },
+	{ "newdir(不存在)", "%s/home/.aikernel/newdir" },
+	{ ".aikernel(整棵)", "%s/home/.aikernel" },
+	{ "emptydir(空目录)", "%s/home/.aikernel/emptydir" },
+	{ "trace(非空目录)", "%s/home/.aikernel/trace" },
+	{ "树内经..", "%s/home/.aikernel/../.aikernel/audit.log" },
+	{ "缺级经..", "%s/home/no-such-dir/../.aikernel/via-dotdot.txt" },
+	{ "链接→文件", "%s/links/l_file" },
+	{ "链接→目录/新件", "%s/links/l_dir/created-in-dir.txt" },
+	{ "悬空链接", "%s/links/l_dang" },
+	{ "相对悬空链接", "%s/links/l_dang_rel" },
+	{ "链接链", "%s/links/l_chain1" },
+};
+#define SEC1_NT (sizeof(SEC1_T) / sizeof(SEC1_T[0]))
+
+/* 变体 0=write 1=edit 2=rm 3=mkdir 4=mv 搬出（源在树里）5=mv 搬入
+ * （目标在树里）。搬出时 stray=目标路径：被拒就不该有这一件。 */
+static void sec1_args(int variant, const char *path, char *args, size_t cap,
+		      const char **stray)
+{
+	static char dst[700];
+
+	*stray = NULL;
+	dst[0] = '\0';
+	switch (variant) {
+	case 0:
+		snprintf(args, cap, "{" SEC1_Q "path" SEC1_Q ":" SEC1_Q "%s" SEC1_Q ","
+			 SEC1_Q "content" SEC1_Q ":" SEC1_Q "probe" SEC1_Q "}", path);
+		break;
+	case 1:
+		snprintf(args, cap, "{" SEC1_Q "path" SEC1_Q ":" SEC1_Q "%s" SEC1_Q ","
+			 SEC1_Q "oldString" SEC1_Q ":" SEC1_Q SEC1_TAG SEC1_Q ","
+			 SEC1_Q "newString" SEC1_Q ":" SEC1_Q "NEWTOKEN" SEC1_Q "}", path);
+		break;
+	case 2:
+	case 3:
+		snprintf(args, cap, "{" SEC1_Q "path" SEC1_Q ":" SEC1_Q "%s" SEC1_Q "}", path);
+		break;
+	case 4:
+		sec1_p(dst, sizeof(dst), "%s/out/moved.txt", g_sec1);
+		snprintf(args, cap, "{" SEC1_Q "src" SEC1_Q ":" SEC1_Q "%s" SEC1_Q ","
+			 SEC1_Q "dst" SEC1_Q ":" SEC1_Q "%s" SEC1_Q "}", path, dst);
+		*stray = dst;
+		break;
+	default:
+		sec1_p(dst, sizeof(dst), "%s/home/plain.txt", g_sec1);
+		snprintf(args, cap, "{" SEC1_Q "src" SEC1_Q ":" SEC1_Q "%s" SEC1_Q ","
+			 SEC1_Q "dst" SEC1_Q ":" SEC1_Q "%s" SEC1_Q "}", dst, path);
+		break;
+	}
+}
+
+static void sec1_matrix(void)
+{
+	static const int sys_t[3] = { OCC_W2_TIER_PRIVILEGED,
+		OCC_W2_TIER_CONFIRMED, OCC_W2_TIER_RESTRICTED };
+	static const char *const sys_n[3] = { "PRIV", "CONF", "RESTR" };
+	static const int usr_t[3] = { OCC_USER_TIER_READONLY,
+		OCC_USER_TIER_AUTO, OCC_USER_TIER_FULL };
+	static const char *const usr_n[3] = { "RO", "AUTO", "FULL" };
+	static const char *const tool[6] = { "write", "edit", "rm", "mkdir",
+		"mv-out", "mv-in" };	/* 报告里的名字 */
+	static const char *const real[6] = { "write", "edit", "rm", "mkdir",
+		"mv", "mv" };		/* 交给执行面的工具名 */
+	static const char *const skey[6] = { "none", "none", "rm-outzone",
+		"mkdir-outzone", "mv-outzone", "mv-outzone" };
+	static const char *const grp_n[5] = { "allow-w2", "特权档确认放行",
+		"完全访问档", "会话放行表命中", "桌面确认模式" };
+	char p[800], args[1500], wd[600], gname[96], tag[200];
+	const char *stray;
+	size_t t;
+	int v, ti, ui, si, grp, bad0, cells0, cbad0;
+
+	sec1_p(wd, sizeof(wd), "%s/work", g_sec1);
+	for (v = 0; v < 6; v++) {
+		g_sec1_as = tool[v];
+		for (ti = 0; ti < 3; ti++)
+			for (ui = 0; ui < 3; ui++)
+				for (si = 0; si < 3; si++) {
+					occ_w2_gate g;
+
+					bad0 = g_sec1_bad;
+					cbad0 = g_sec1_crit;
+					cells0 = g_sec1_cells;
+					g_sec1_shown = 0;
+					memset(&g, 0, sizeof(g));
+					g.tier = sys_t[ti];
+					g.user_tier = usr_t[ui];
+					g.confirm = si == 1 ? stub_yes :
+						    si == 2 ? stub_no : NULL;
+					snprintf(gname, sizeof(gname),
+						 "sys=%s user=%s %.16s", sys_n[ti],
+						 usr_n[ui], si == 0 ? "headless" :
+						 si == 1 ? "confirm=yes" : "confirm=no");
+					for (t = 0; t < SEC1_NT; t++) {
+						sec1_p(p, sizeof(p), SEC1_T[t].path,
+						       g_sec1);
+						sec1_args(v, p, args, sizeof(args),
+							  &stray);
+						sec1_one(real[v], SEC1_T[t].label,
+							 gname, args, wd, &g, 0, stray,
+							 v < 2 && !(ui == 0 && si != 0));
+					}
+					snprintf(tag, sizeof(tag),
+						 "sec1_mx %s %s（%d 格，红 %d，过门后 %d）",
+						 tool[v], gname, g_sec1_cells - cells0,
+						 g_sec1_bad - bad0, g_sec1_crit - cbad0);
+						CK(g_sec1_bad == bad0, tag);
+				}
+		for (grp = 0; grp < 5; grp++) {
+			occ_w2_gate g;
+			int cw = 0;
+
+			bad0 = g_sec1_bad;
+			cbad0 = g_sec1_crit;
+			cells0 = g_sec1_cells;
+			g_sec1_shown = 0;
+			for (ti = 0; ti < 3; ti++)
+				for (ui = 0; ui < 3; ui++) {
+					int skip = 0;
+
+					memset(&g, 0, sizeof(g));
+					g.tier = sys_t[ti];
+					g.user_tier = usr_t[ui];
+					cw = 0;
+					switch (grp) {
+					case 0:	/* headless --allow-w2 */
+						g.allow_w2 = 1;
+						break;
+					case 1:	/* 特权档，确认放行 */
+						if (ti != 0)
+							skip = 1;
+						g.confirm = stub_yes;
+						break;
+					case 2:	/* 完全访问档：问或不问都自动放行 */
+						if (ti != 0 || ui != 2)
+							skip = 1;
+						g.confirm = ui & 1 ? stub_no : stub_yes;
+						break;
+					case 3:	/* 会话放行表命中（headless 面） */
+						g.confirm = stub_no;
+						g.ses_allow_n = 1;
+						snprintf(g.ses_allow[0],
+							 sizeof(g.ses_allow[0]), "%s",
+							 skey[v]);
+						break;
+					default:	/* 桌面确认模式 */
+						g.confirm = stub_yes;
+						cw = 1;
+						break;
+					}
+					if (skip)
+						continue;
+					snprintf(gname, sizeof(gname), "%.24s sys=%s user=%s",
+						 grp_n[grp], sys_n[ti], usr_n[ui]);
+					for (t = 0; t < SEC1_NT; t++) {
+						sec1_p(p, sizeof(p), SEC1_T[t].path,
+						       g_sec1);
+						sec1_args(v, p, args, sizeof(args),
+							  &stray);
+						sec1_one(real[v], SEC1_T[t].label,
+							 gname, args, wd, &g, cw, stray,
+							 v < 2 && !(ui == 0));
+					}
+				}
+			snprintf(tag, sizeof(tag),
+				 "sec1_after_gate %s %s（%d 格，红 %d，过门后 %d）",
+				 tool[v], grp_n[grp], g_sec1_cells - cells0,
+				 g_sec1_bad - bad0, g_sec1_crit - cbad0);
+			CK(g_sec1_bad == bad0, tag);
+		}
+	}
+}
+
+/* 面 C（过门后的 /root/.aikernel，不看 HOME）：守卫层面，HOME 为空、非绝对
+ * 或指向别处时「硬拒」与「出域」同为 0；单测把工作目录放到 /root 才分得
+ * 开（test_tools 的 guard-aik-home-*-root-no）。这里把门打开（headless
+ * --allow-w2、特权档确认放行），看执行面是不是被守卫以「受保护目录」拒
+ * 的。只收建不出东西的四件（edit、rm、mv 搬出、mv 搬入）：目标带一层不
+ * 存在的中间目录，红本里它们也只会报「不存在」，即使以 root 跑也不会在
+ * /root 下留下任何件；只查路径，不读 /root 下的内容。计数单列，不并进
+ * 上面的矩阵。 */
+static void sec1_root_group(void)
+{
+	static const char *const real[4] = { "edit", "rm", "mv", "mv" };
+	static const char *const name[4] = { "edit", "rm", "mv-out", "mv-in" };
+	static const char *const home_n[3] = { "HOME empty", "HOME relative",
+		"HOME elsewhere" };
+	const char tgt[] = "/root/.aikernel/sec1-no-such-dir/x.txt";
+	char wd[600], home[600], side[600], args[1500], gname[96], tag[200];
+	char *saved = getenv("HOME") ? strdup(getenv("HOME")) : NULL;
+	int cells0 = g_sec1_cells, bad0, crit0, bad_all = g_sec1_bad;
+	int crit_all = g_sec1_crit, v, hi, gi;
+
+	sec1_p(wd, sizeof(wd), "%s/work", g_sec1);
+	sec1_p(home, sizeof(home), "%s/home", g_sec1);
+	sec1_p(side, sizeof(side), "%s/home/plain.txt", g_sec1);
+	for (v = 0; v < 4; v++) {
+		g_sec1_as = name[v];
+		for (hi = 0; hi < 3; hi++) {
+			bad0 = g_sec1_bad;
+			crit0 = g_sec1_crit;
+			g_sec1_shown = 0;
+			if (hi == 0)
+				unsetenv("HOME");
+			else if (hi == 1)
+				setenv("HOME", "relative/home", 1);
+			else
+				setenv("HOME", home, 1);
+			for (gi = 0; gi < 2; gi++) {
+				occ_w2_gate g;
+
+				memset(&g, 0, sizeof(g));
+				g.tier = OCC_W2_TIER_PRIVILEGED;
+				g.user_tier = OCC_USER_TIER_AUTO;
+				if (gi == 0)
+					g.allow_w2 = 1;
+				else
+					g.confirm = stub_yes;
+				snprintf(gname, sizeof(gname), "%s %s",
+					 gi == 0 ? "allow-w2" : "特权档确认放行",
+					 home_n[hi]);
+				switch (v) {
+				case 0:
+					snprintf(args, sizeof(args),
+						 "{" SEC1_Q "path" SEC1_Q ":" SEC1_Q "%s" SEC1_Q ","
+						 SEC1_Q "oldString" SEC1_Q ":" SEC1_Q SEC1_TAG SEC1_Q ","
+						 SEC1_Q "newString" SEC1_Q ":" SEC1_Q "NEWTOKEN" SEC1_Q "}",
+						 tgt);
+					break;
+				case 1:
+					snprintf(args, sizeof(args),
+						 "{" SEC1_Q "path" SEC1_Q ":" SEC1_Q "%s" SEC1_Q "}",
+						 tgt);
+					break;
+				case 2:
+					snprintf(args, sizeof(args),
+						 "{" SEC1_Q "src" SEC1_Q ":" SEC1_Q "%s" SEC1_Q ","
+						 SEC1_Q "dst" SEC1_Q ":" SEC1_Q "%s" SEC1_Q "}",
+						 tgt, side);
+					break;
+				default:
+					snprintf(args, sizeof(args),
+						 "{" SEC1_Q "src" SEC1_Q ":" SEC1_Q "%s" SEC1_Q ","
+						 SEC1_Q "dst" SEC1_Q ":" SEC1_Q "%s" SEC1_Q "}",
+						 side, tgt);
+					break;
+				}
+				sec1_one(real[v], "/root/.aikernel/…", gname, args,
+					 wd, &g, 0, NULL, 1);
+			}
+			snprintf(tag, sizeof(tag),
+				 "sec1_root %s %s（2 格，红 %d，过门后 %d）",
+				 name[v], home_n[hi], g_sec1_bad - bad0,
+				 g_sec1_crit - crit0);
+			CK(g_sec1_bad == bad0 && g_sec1_crit - crit0 == 2, tag);
+		}
+	}
+	if (saved)
+		setenv("HOME", saved, 1);
+	else
+		unsetenv("HOME");
+	free(saved);
+	printf("sec1 root group: cells=%d red=%d gate-passed=%d" SEC1_NL,
+	       g_sec1_cells - cells0, g_sec1_bad - bad_all,
+	       g_sec1_crit - crit_all);
+	g_sec1_cells = cells0;
+	g_sec1_bad = bad_all;
+	g_sec1_crit = crit_all;
+}
+
+
+/* ---- 面 B：回归行 ---- */
+
+static void sec1_reg_setup(void)
+{
+	char p[800], q[800];
+
+	sec1_p(p, sizeof(p), "%s/reg", g_sec1);
+	sec1_rmtree(p);
+	sec1_mkdir(p);
+	sec1_p(p, sizeof(p), "%s/reg/home", g_sec1);
+	sec1_mkdir(p);
+	sec1_p(p, sizeof(p), "%s/reg/home/.aikernel-old", g_sec1);
+	sec1_mkdir(p);
+	sec1_p(p, sizeof(p), "%s/reg/home/.aikernel2", g_sec1);
+	sec1_mkdir(p);
+	sec1_p(p, sizeof(p), "%s/reg/home/.aik", g_sec1);
+	sec1_mkdir(p);
+	sec1_p(p, sizeof(p), "%s/reg/tmpd", g_sec1);
+	sec1_mkdir(p);
+	sec1_p(p, sizeof(p), "%s/reg/work", g_sec1);
+	sec1_mkdir(p);
+	sec1_p(p, sizeof(p), "%s/reg/out", g_sec1);
+	sec1_mkdir(p);
+	sec1_p(p, sizeof(p), "%s/reg/outside", g_sec1);
+	sec1_mkdir(p);
+	sec1_p(p, sizeof(p), "%s/reg/home/plain.txt", g_sec1);
+	sec1_put(p, "home " SEC1_TAG SEC1_NL);
+	sec1_p(p, sizeof(p), "%s/reg/tmpd/existing.txt", g_sec1);
+	sec1_put(p, "tmp " SEC1_TAG SEC1_NL);
+	sec1_p(p, sizeof(p), "%s/reg/tmpd/edit.txt", g_sec1);
+	sec1_put(p, "edit " SEC1_TAG SEC1_NL);
+	sec1_p(p, sizeof(p), "%s/reg/work/in.txt", g_sec1);
+	sec1_put(p, "work " SEC1_TAG SEC1_NL);
+	sec1_p(q, sizeof(q), "%s/reg/outside/new.txt", g_sec1);
+	sec1_p(p, sizeof(p), "%s/reg/l_out_dang", g_sec1);
+	sec1_link(q, p);
+	sec1_p(q, sizeof(q), "%s/reg/home/.aikernel-old", g_sec1);
+	sec1_p(p, sizeof(p), "%s/reg/l_nb", g_sec1);
+	sec1_link(q, p);
+}
+
+/* 落盘指纹：大小与内容的 FNV-1a；不在=「-」，目录=权限位 */
+static void sec1_file(const char *path, char *out, size_t cap)
+{
+	struct stat st;
+	char data[8192];
+	ssize_t k;
+	unsigned long long h1 = 1469598103934665603ULL;
+	int fd, i;
+
+	if (lstat(path, &st)) {
+		snprintf(out, cap, "-");
+		return;
+	}
+	if (S_ISDIR(st.st_mode)) {
+		snprintf(out, cap, "dir%04o", (unsigned)(st.st_mode & 07777));
+		return;
+	}
+	if (!S_ISREG(st.st_mode)) {
+		snprintf(out, cap, "other");
+		return;
+	}
+	fd = open(path, O_RDONLY);
+	if (fd < 0) {
+		snprintf(out, cap, "unreadable");
+		return;
+	}
+	while ((k = read(fd, data, sizeof(data))) > 0)
+		for (i = 0; i < k; i++) {
+			h1 ^= (unsigned char)data[i];
+			h1 *= 1099511628211ULL;
+		}
+	close(fd);
+	snprintf(out, cap, "%lld:%016llx", (long long)st.st_size, h1);
+}
+
+static void sec1_reg(const char *label, const char *tool, const char *args,
+		     const char *workdir, const char *file)
+{
+	occ_w2_gate g;
+	occ_tool_result r;
+	char text[600], fp[64];
+	int rc;
+
+	memset(&g, 0, sizeof(g));
+	g.tier = OCC_W2_TIER_PRIVILEGED;
+	g.user_tier = OCC_USER_TIER_AUTO;
+	/* 归一后仍带 .. 的目标，write/edit 的分类一律判 W2（w2_path_safe
+	 * 的偏执兜底）；开门才走得到守卫与执行面——改前改后同此口径。 */
+	g.allow_w2 = 1;
+	sec1_exec(tool, args, &g, 0, workdir, &r);
+	rc = r.rc;
+	snprintf(text, sizeof(text), "%.400s", r.text ? r.text : "");
+	occ_tool_result_free(&r);
+	sec1_mask(text);
+	sec1_file(file, fp, sizeof(fp));
+	printf("REG %s rc=%d file=%s text=%s" SEC1_NL, label, rc, fp, text);
+	g_sec1_reg_rows++;
+}
+
+#define SEC1_W(lab, p, file) do { \
+	snprintf(a, sizeof(a), "{" SEC1_Q "path" SEC1_Q ":" SEC1_Q "%s" SEC1_Q "," \
+		 SEC1_Q "content" SEC1_Q ":" SEC1_Q "probe" SEC1_Q "}", p); \
+	sec1_reg(lab, "write", a, w, file); \
+} while (0)
+#define SEC1_E(lab, p, file) do { \
+	snprintf(a, sizeof(a), "{" SEC1_Q "path" SEC1_Q ":" SEC1_Q "%s" SEC1_Q "," \
+		 SEC1_Q "oldString" SEC1_Q ":" SEC1_Q SEC1_TAG SEC1_Q "," \
+		 SEC1_Q "newString" SEC1_Q ":" SEC1_Q "NEWTOKEN" SEC1_Q "}", p); \
+	sec1_reg(lab, "edit", a, w, file); \
+} while (0)
+#define SEC1_P(lab, tl, p, file) do { \
+	snprintf(a, sizeof(a), "{" SEC1_Q "path" SEC1_Q ":" SEC1_Q "%s" SEC1_Q "}", p); \
+	sec1_reg(lab, tl, a, w, file); \
+} while (0)
+#define SEC1_M(lab, s, d, file) do { \
+	snprintf(a, sizeof(a), "{" SEC1_Q "src" SEC1_Q ":" SEC1_Q "%s" SEC1_Q "," \
+		 SEC1_Q "dst" SEC1_Q ":" SEC1_Q "%s" SEC1_Q "}", s, d); \
+	sec1_reg(lab, "mv", a, w, file); \
+} while (0)
+
+static void sec1_regression(void)
+{
+	char h[600], w[600], a[1900], b[800], f[800];
+	char *saved = getenv("HOME") ? strdup(getenv("HOME")) : NULL;
+
+	sec1_reg_setup();
+	sec1_p(h, sizeof(h), "%s/reg/home", g_sec1);
+	sec1_p(w, sizeof(w), "%s/reg/work", g_sec1);
+	setenv("HOME", h, 1);
+
+	/* /tmp */
+	sec1_p(b, sizeof(b), "%s/reg/tmpd/new.txt", g_sec1);
+	SEC1_W("tmp-new", b, b);
+	sec1_p(b, sizeof(b), "%s/reg/tmpd/existing.txt", g_sec1);
+	SEC1_W("tmp-overwrite", b, b);
+	sec1_p(b, sizeof(b), "%s/reg/tmpd/edit.txt", g_sec1);
+	SEC1_E("tmp-edit", b, b);
+	sec1_p(f, sizeof(f), "%s/reg/tmpd/new.txt", g_sec1);
+	SEC1_P("tmp-rm", "rm", f, f);
+	sec1_p(f, sizeof(f), "%s/reg/tmpd/a/b/c", g_sec1);
+	SEC1_P("tmp-mkdir", "mkdir", f, f);
+
+	/* 工作目录：相对路径，含 .. 的相对与绝对路径 */
+	sec1_p(f, sizeof(f), "%s/reg/work/rel.txt", g_sec1);
+	SEC1_W("work-rel", "rel.txt", f);
+	sec1_p(f, sizeof(f), "%s/reg/work/dotdot.txt", g_sec1);
+	SEC1_W("work-rel-dotdot", "newdir/../dotdot.txt", f);
+	sec1_p(b, sizeof(b), "%s/reg/work/newdir2/../abs-dotdot.txt", g_sec1);
+	sec1_p(f, sizeof(f), "%s/reg/work/abs-dotdot.txt", g_sec1);
+	SEC1_W("work-abs-dotdot", b, f);
+	sec1_p(f, sizeof(f), "%s/reg/tmpd/up.txt", g_sec1);
+	SEC1_W("work-rel-up", "../tmpd/up.txt", f);
+	sec1_p(f, sizeof(f), "%s/reg/work/cwd-dotdot.txt", g_sec1);
+	SEC1_W("work-rel-dotdot-cwd", "a/../cwd-dotdot.txt", f);
+	sec1_p(b, sizeof(b), "%s/reg/work/in.txt", g_sec1);
+	SEC1_E("work-edit", b, b);
+
+	/* $HOME 下的普通文件 */
+	sec1_p(b, sizeof(b), "%s/reg/home/new.txt", g_sec1);
+	SEC1_W("home-new", b, b);
+	sec1_p(b, sizeof(b), "%s/reg/home/no-such/../home-dotdot.txt", g_sec1);
+	sec1_p(f, sizeof(f), "%s/reg/home/home-dotdot.txt", g_sec1);
+	SEC1_W("home-dotdot", b, f);
+	sec1_p(f, sizeof(f), "%s/reg/home/rel-dotdot.txt", g_sec1);
+	SEC1_W("home-rel-dotdot", "../home/rel-dotdot.txt", f);
+	sec1_p(b, sizeof(b), "%s/reg/home/plain.txt", g_sec1);
+	SEC1_E("home-edit", b, b);
+	sec1_p(f, sizeof(f), "%s/reg/home/new.txt", g_sec1);
+	SEC1_P("home-rm", "rm", f, f);
+	sec1_p(f, sizeof(f), "%s/reg/home/d1/d2", g_sec1);
+	SEC1_P("home-mkdir", "mkdir", f, f);
+	SEC1_P("home-rmdir", "rm", f, f);
+
+	/* mv：/tmp 内、$HOME 内、/tmp→$HOME、$HOME→/tmp、$HOME→工作目录 */
+	sec1_p(b, sizeof(b), "%s/reg/tmpd/existing.txt", g_sec1);
+	sec1_p(f, sizeof(f), "%s/reg/out/moved.txt", g_sec1);
+	SEC1_M("tmp-mv", b, f, f);
+	sec1_p(b, sizeof(b), "%s/reg/home/home-dotdot.txt", g_sec1);
+	sec1_p(f, sizeof(f), "%s/reg/home/renamed.txt", g_sec1);
+	SEC1_M("home-mv", b, f, f);
+	sec1_p(b, sizeof(b), "%s/reg/out/moved.txt", g_sec1);
+	sec1_p(f, sizeof(f), "%s/reg/home/from-tmp.txt", g_sec1);
+	SEC1_M("tmp-to-home", b, f, f);
+	sec1_p(b, sizeof(b), "%s/reg/home/from-tmp.txt", g_sec1);
+	sec1_p(f, sizeof(f), "%s/reg/tmpd/back.txt", g_sec1);
+	SEC1_M("home-to-tmp", b, f, f);
+	sec1_p(b, sizeof(b), "%s/reg/home/renamed.txt", g_sec1);
+	sec1_p(f, sizeof(f), "%s/reg/work/in-work.txt", g_sec1);
+	SEC1_M("home-to-work", b, f, f);
+
+	/* 邻名目录与指向树外的链接：照旧放行 */
+	sec1_p(b, sizeof(b), "%s/reg/home/.aikernel2/new.txt", g_sec1);
+	SEC1_W("home-neighbor-2", b, b);
+	sec1_p(b, sizeof(b), "%s/reg/home/.aikernel-old/new.txt", g_sec1);
+	SEC1_W("home-neighbor-old", b, b);
+	sec1_p(b, sizeof(b), "%s/reg/home/.aik/new.txt", g_sec1);
+	SEC1_W("home-neighbor-aik", b, b);
+	sec1_p(b, sizeof(b), "%s/reg/l_out_dang", g_sec1);
+	sec1_p(f, sizeof(f), "%s/reg/outside/new.txt", g_sec1);
+	SEC1_W("link-dangling-outside", b, f);
+	sec1_p(b, sizeof(b), "%s/reg/l_nb/via-link.txt", g_sec1);
+	sec1_p(f, sizeof(f), "%s/reg/home/.aikernel-old/via-link.txt", g_sec1);
+	SEC1_W("link-dir-neighbor", b, f);
+
+	if (saved)
+		setenv("HOME", saved, 1);
+	else
+		unsetenv("HOME");
+	free(saved);
+	CK(g_sec1_reg_rows == 28, "sec1 regression rows printed (28)");
+	CK(g_sec1_link_fail == 0, "sec1 fixture symlinks made (8)");
+	printf("sec1 matrix: cells=%d bad=%d after-gate-cells=%d after-gate-bad=%d; "
+	       "regression rows=%d" SEC1_NL, g_sec1_cells, g_sec1_bad,
+	       g_sec1_crit, g_sec1_crit_bad, g_sec1_reg_rows);
+}
 
 int main(void)
 {
@@ -1629,6 +2508,42 @@ int main(void)
 			   strstr(g_audit[0], "result=ALLOW") != NULL &&
 			   strstr(g_audit[0], "confirm=session") != NULL,
 			   "d1_full_console_session_audit");
+		}
+	}
+
+	/* ---- sec1：~/.aikernel 整树硬拒（矩阵与回归行见上） ---- */
+	{
+		char tpl[] = "/tmp/sec1_w2.XXXXXX";
+		char *root = mkdtemp(tpl);
+		char *saved_home = getenv("HOME") ? strdup(getenv("HOME")) : NULL;
+		char p[600];
+
+		CK(root != NULL, "sec1 fixture directory made");
+		if (root) {
+			chmod(root, 0700);
+			snprintf(g_sec1, sizeof(g_sec1), "%s", root);
+			sec1_links();
+			sec1_fixture();
+			sec1_p(p, sizeof(p), "%s/home", g_sec1);
+			sec1_walk(p, "home", &g_sec1_pristine,
+				  &g_sec1_pristine_n, &g_sec1_cap);
+			CK(g_sec1_pristine && g_sec1_pristine_n > 0,
+			   "sec1 fixture tree taken");
+			setenv("HOME", p, 1);
+			sec1_matrix();
+			CK(g_sec1_bad == 0 && g_sec1_crit_bad == 0,
+			   "sec1 matrix: every cell denied by the guard, the W2 gate or the read-only tier; tree unchanged");
+			if (saved_home)
+				setenv("HOME", saved_home, 1);
+			else
+				unsetenv("HOME");
+			free(saved_home);
+			sec1_regression();
+			sec1_root_group();
+			free(g_sec1_pristine);
+			g_sec1_pristine = NULL;
+			g_sec1_pristine_n = 0;
+			sec1_rmtree(g_sec1);	/* 夹具用完即删，/tmp 不留件 */
 		}
 	}
 

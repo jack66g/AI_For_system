@@ -424,7 +424,7 @@
    "conntrack 计数与查询",
    "文件校验和（sha256sum，宿主文件）"
   ],
-  "mapping_sha256": "8608a3dbe680d16c07d1cd96a7a872f44fe6cf44dc6648d4222fdf1f8202d606"
+  "mapping_sha256": "c453e036a0e6767400ea1f24de48ab9f912583c5fb9dc44f979fb72bd32ebc73"
  },
  "old_view": {
   "objects_total": 97,
@@ -595,7 +595,7 @@
   },
   {
    "id": "F21",
-   "desc": "写域=工作目录∪/tmp∪/var/ai∪$HOME，~/.occ 恒拒",
+   "desc": "写域=工作目录∪/tmp∪/var/ai∪$HOME，~/.occ 与 ~/.aikernel 恒拒",
    "ok": true,
    "detail": ""
   },

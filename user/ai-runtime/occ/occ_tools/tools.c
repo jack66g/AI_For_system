@@ -824,19 +824,186 @@ static int occ_abs_under_home_occ(const char *abs)
 	return home_occ[0] && occ_path_is_under(abs, home_occ);
 }
 
+/* 字面规范化（sec1）：折掉 //、/./ 与「分量/..」，不跟符号链接。只用于
+ * 以 / 开头的绝对路径。调用方已把存在的分量 realpath 过，这里剩下的 ..
+ * 只出现在尚不存在的尾部（occ_resolve_path 对中间分量缺失的目标原样
+ * 保留 ..）——那一段的 .. 就是字面意义的上一级。超长返回 -1。 */
+static int occ_path_lex(const char *abs, char *out, size_t outlen)
+{
+	size_t n = 0;
+	const char *p = abs;
+
+	while (*p) {
+		const char *s = p;
+		size_t len;
+
+		while (*p && *p != '/')
+			p++;
+		len = (size_t)(p - s);
+		while (*p == '/')
+			p++;
+		if (!len || (len == 1 && s[0] == '.'))
+			continue;
+		if (len == 2 && s[0] == '.' && s[1] == '.') {
+			while (n > 1 && out[n - 1] != '/')
+				n--;
+			if (n > 1)
+				n--;		/* 连同分量前的 '/' 一起去掉 */
+			continue;
+		}
+		if (n + 1 + len + 1 > outlen)
+			return -1;
+		out[n++] = '/';
+		memcpy(out + n, s, len);
+		n += len;
+	}
+	if (!n)
+		out[n++] = '/';
+	out[n] = '\0';
+	return 0;
+}
+
+/* ~/.aikernel 子树判定——sec1：本人的审计记录、模型密钥、桌面席位令牌与
+ * 会话都落在这棵树下，五件宿主写类工具（write/edit/rm/mv/mkdir）不得
+ * 改动。与 ~/.occ 同在 occ_write_target_ok 首步硬拒，任何档位、确认与
+ * 放行表都不豁免（write_guard 的 w2_confirmed 豁免同一判定复拒）。
+ * 判定口径（p 已字面规范化）：
+ *   - 先按字面路径比：目标尚不存在时 realpath 必然失败，不能因此放行；
+ *     再按规范路径比——符号链接指进树里的，调用方已把存在的分量归一，
+ *     按归一后的规范路径照样拒；末分量是悬空链接的，跟到目标再判；
+ *   - /root/.aikernel 不看 HOME（HOME 为空、非绝对或指向别处时照拒）；
+ *     其余只认 <HOME>/.aikernel 这一个名字，~/.aikernel-old 一类邻名
+ *     不受累；
+ *   - HOME 空/非绝对/超长=只判 /root。
+ * 不缓存：单测按例改桩 HOME。 */
+#define OCC_HOME_AIKERNEL	".aikernel"
+/* 至多跟这么多跳符号链接；用尽仍是链接（成环或链更深）按受保护处理 */
+#define OCC_GUARD_LINK_HOPS	8
+
+/* 就地跟末分量的符号链接。交来的是字面规范化的绝对路径，其中存在的
+ * 分量都已由 occ_resolve_path 归一过，所以这里遇到的链接必是没解析开
+ * 的——目标尚不存在（悬空）或成环。write 顺着悬空链接会把新文件建到
+ * 链接目标处，所以跟到目标再判。读不出目标、放不下、跳数用尽返回 -1。 */
+static int occ_follow_links(char *cur, size_t cap)
+{
+	char tgt[4096], nxt[4096];
+	struct stat st;
+	size_t dl;
+	ssize_t tl;
+	int hop;
+
+	for (hop = 0; hop < OCC_GUARD_LINK_HOPS; hop++) {
+		const char *slash;
+
+		if (lstat(cur, &st))
+			return 0;		/* 到头：不存在（或看不到） */
+		if (!S_ISLNK(st.st_mode))
+			return 0;
+		tl = readlink(cur, tgt, sizeof(tgt) - 1);
+		if (tl < 0)
+			return -1;
+		tgt[tl] = '\0';
+		if (tgt[0] == '/') {
+			if (occ_path_lex(tgt, nxt, sizeof(nxt)))
+				return -1;
+		} else {
+			/* 相对目标：以链接所在目录为基（cur 以 / 开头） */
+			slash = strrchr(cur, '/');
+			if (!slash)
+				return -1;
+			dl = (size_t)(slash - cur) + 1;
+			if (dl + (size_t)tl + 1 > sizeof(nxt))
+				return -1;
+			memcpy(nxt, cur, dl);
+			memcpy(nxt + dl, tgt, (size_t)tl + 1);
+			if (occ_path_lex(nxt, tgt, sizeof(tgt)))
+				return -1;
+			memcpy(nxt, tgt, strlen(tgt) + 1);
+		}
+		if (strlen(nxt) + 1 > cap)
+			return -1;
+		memcpy(cur, nxt, strlen(nxt) + 1);
+	}
+	return lstat(cur, &st) == 0 && S_ISLNK(st.st_mode) ? -1 : 0;
+}
+
+static int occ_lex_under_home_aikernel(const char *p)
+{
+	char base[576], canon[4096];
+	const char *home = getenv("HOME");
+	size_t n;
+
+	if (occ_path_is_under(p, "/root/.aikernel"))
+		return 1;
+	if (!home || home[0] != '/' ||
+	    strlen(home) + sizeof(OCC_HOME_AIKERNEL) + 2 > sizeof(base))
+		return 0;
+	/* 字面基名 <HOME>/.aikernel（HOME 的尾随斜杠与 .. 一并折掉） */
+	snprintf(base, sizeof(base), "%s/%s", home, OCC_HOME_AIKERNEL);
+	if (occ_path_lex(base, canon, sizeof(canon)))
+		return 0;
+	if (occ_path_is_under(p, canon))
+		return 1;
+	/* 规范基名三路：~/.aikernel 自身是符号链接时它指向的位置（目标还在
+	 * =realpath；目标已不在=悬空链接，照样跟过去——写进那个位置，经
+	 * 链接看就是写进了树里）；realpath(<HOME>)/.aikernel——家目录路径
+	 * 含符号链接分量时，归一后的目标与字面基名对不上。解析不出来就按
+	 * 字面结果。 */
+	if (realpath(base, canon)) {
+		if (occ_path_is_under(p, canon))
+			return 1;
+	} else {
+		if (occ_path_lex(base, canon, sizeof(canon)) ||
+		    occ_follow_links(canon, sizeof(canon)))
+			return 0;
+		if (occ_path_is_under(p, canon))
+			return 1;
+	}
+	if (realpath(home, canon)) {
+		n = strlen(canon);
+		if (n + 1 + sizeof(OCC_HOME_AIKERNEL) <= sizeof(canon)) {
+			canon[n++] = '/';
+			memcpy(canon + n, OCC_HOME_AIKERNEL,
+			       sizeof(OCC_HOME_AIKERNEL));
+			return occ_path_is_under(p, canon);
+		}
+	}
+	return 0;
+}
+
+static int occ_abs_under_home_aikernel(const char *abs)
+{
+	char cur[4096], before[4096];
+
+	if (!abs || abs[0] != '/')
+		return 0;
+	if (occ_path_lex(abs, cur, sizeof(cur)))
+		return 1;		/* 规范化不了：按受保护处理 */
+	if (occ_lex_under_home_aikernel(cur))
+		return 1;
+	memcpy(before, cur, strlen(cur) + 1);
+	if (occ_follow_links(cur, sizeof(cur)))
+		return 1;		/* 跟不动：按受保护处理 */
+	if (!strcmp(cur, before))
+		return 0;
+	return occ_lex_under_home_aikernel(cur);
+}
+
 int occ_write_target_ok(const char *abs, const char *cwd)
 {
 	if (!abs || abs[0] != '/')
 		return 0;
 	if (occ_abs_under_home_occ(abs))
 		return 0;			/* 会话库/快照区拒绝 */
+	if (occ_abs_under_home_aikernel(abs))
+		return 0;			/* sec1：审计/密钥/席位区拒绝 */
 	if (occ_path_is_under(abs, "/tmp") ||
 	    occ_path_is_under(abs, "/var/ai"))
 		return 1;
 	/* O-6：$HOME 子树放行（/root 直写/直删——对齐 w2_path_safe 分
 	 * 类面已有口径，消「判 W1 却被守卫拒」假阳；HOME 空/非绝对/
-	 * 超长跳过（不缓存——getenv 直读，单测可桩 HOME）；~/.occ 首
-	 * 步恒拒不豁免） */
+	 * 超长跳过（不缓存——getenv 直读，单测可桩 HOME）；~/.occ、
+	 * ~/.aikernel 首步恒拒不豁免） */
 	{
 		const char *h = getenv("HOME");
 
@@ -1261,11 +1428,23 @@ static int write_guard(const occ_tool_ctx *ctx, const char *abs, occ_obuf *o)
 	 * （w2_confirmed——occ_tool_exec 门后置位，含 --allow-w2 显式
 	 * 开门）且特权档——越界写放行；~/.occ 红线不豁免（occ_write_
 	 * target_ok 首步已拒，此处复判同口径兜底）。受限档仍走下方
-	 * 原样硬拒——W2 门与写域校验自此单门贯通，不再「确认了还拒」。 */
+	 * 原样硬拒——W2 门与写域校验自此单门贯通，不再「确认了还拒」。
+	 * sec1：~/.aikernel 同一步复拒——守卫一拒，rm/mv/mkdir 的分类就
+	 * 变成 W2，过门后 w2_confirmed=1 会走到这里；不在同一个条件里
+	 * 复拒，特权档确认一次、完全访问档或 --allow-w2 之后就能把整棵
+	 * ~/.aikernel 搬走。 */
 	if (ctx->w2_confirmed && ctx->w2 &&
 	    ctx->w2->tier == OCC_W2_TIER_PRIVILEGED &&
-	    !occ_abs_under_home_occ(abs))
+	    !occ_abs_under_home_occ(abs) &&
+	    !occ_abs_under_home_aikernel(abs))
 		return 0;
+	if (occ_abs_under_home_aikernel(abs)) {
+		/* sec1：把理由说清（不说文件内容）；路径单独放，免得中文
+		 * 被 512 字节的格式缓冲从中间切断 */
+		occ_ob_puts(o, L_("ERROR: DENIED: 目标在受保护目录 ~/.aikernel 内——那里放着审计记录、模型密钥、桌面席位令牌和您的会话，AI 的写类工具不得改动，任何档位与确认都不放行（模型与语言设置请走 /models、/config、/lang 或桌面设置页）："));
+		occ_ob_puts(o, abs);
+		return -1;
+	}
 	occ_ob_printf(o, L_("ERROR: 目标 %s 越界：允许域=工作目录子树 ∪ /tmp ∪ /var/ai ∪ $HOME 子树（W1 惯例；~/.occ 一律拒绝）"), abs);
 	return -1;
 }

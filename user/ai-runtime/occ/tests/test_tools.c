@@ -423,6 +423,220 @@ int main(void)
 		OK(occ_write_target_ok("/tmp/x", cwd), "guard-tmp-ok");
 		OK(occ_write_target_ok("/etc/passwd", cwd) == 0,
 		   "guard-etc-no");
+		/* ---- sec1：~/.aikernel 整树硬拒（守卫首步的自含判定） ----
+		 * 夹具都在 tmpdir 下；密钥一律假值。 */
+		{
+			char h[300], k[320], b[460], f[540];
+
+			snprintf(h, sizeof(h), "%s/hk_home", tmpdir);
+			snprintf(k, sizeof(k), "%s/.aikernel", h);
+			snprintf(f, sizeof(f), "%s/audit.log", k);
+			mkdir(h, 0700);
+			mkdir(k, 0700);
+			{
+				FILE *fp = fopen(f, "wb");
+
+				if (fp) {
+					fputs("fixture-not-a-key", fp);
+					fclose(fp);
+				}
+			}
+
+			/* 1) /root/.aikernel 不看 HOME */
+			setenv("HOME", "/root", 1);
+			OK(occ_write_target_ok("/root/.aikernel/audit.log", cwd) == 0,
+			   "guard-aik-root-file-no");
+			OK(occ_write_target_ok("/root/.aikernel", cwd) == 0,
+			   "guard-aik-root-tree-no");
+			/* 目标不存在（本机 /root 下没有这些件）：按字面判，不放行 */
+			OK(occ_write_target_ok("/root/.aikernel/new/deeper.txt",
+					       cwd) == 0,
+			   "guard-aik-root-new-no");
+			OK(occ_write_target_ok("/root/no-such-dir/../.aikernel/x",
+					       cwd) == 0,
+			   "guard-aik-root-dotdot-in-no");
+			OK(occ_write_target_ok("/root/.aikernel/../plain.txt",
+					       cwd),
+			   "guard-aik-root-dotdot-out-ok");
+			/* 只认这一个名字：邻名照旧放行 */
+			OK(occ_write_target_ok("/root/.aikernel2/x", cwd) &&
+			   occ_write_target_ok("/root/.aikernel-old/x", cwd) &&
+			   occ_write_target_ok("/root/.aik/x", cwd) &&
+			   occ_write_target_ok("/root/.aikernelx/x", cwd) &&
+			   occ_write_target_ok("/root/plain.txt", cwd),
+			   "guard-aik-root-neighbors-ok");
+			/* HOME 为空、非绝对或指向别处：守卫层面「硬拒」与「出域」
+			 * 同为 0，分不出来——把工作目录放到 /root，出域那条路
+			 * 就关上了：改前经工作目录子树放行，改后首步仍拒 */
+			setenv("HOME", "", 1);
+			OK(occ_write_target_ok("/root/.aikernel/audit.log",
+					       "/root") == 0 &&
+			   occ_write_target_ok("/root/.aikernel", "/root") == 0 &&
+			   occ_write_target_ok("/root/no-such-dir/../.aikernel/x",
+					       "/root") == 0,
+			   "guard-aik-home-empty-root-no");
+			OK(occ_write_target_ok("/root/.aikernel2/x", "/root") == 1 &&
+			   occ_write_target_ok("/root/plain.txt", "/root") == 1,
+			   "guard-aik-home-empty-neighbor-unchanged");
+			setenv("HOME", "relative/home", 1);
+			OK(occ_write_target_ok("/root/.aikernel/audit.log",
+					       "/root") == 0 &&
+			   occ_write_target_ok("/root/.aikernel/new.txt",
+					       "/root") == 0,
+			   "guard-aik-home-relative-root-no");
+			snprintf(b, sizeof(b), "%s/hk_elsewhere", tmpdir);
+			mkdir(b, 0700);
+			setenv("HOME", b, 1);
+			OK(occ_write_target_ok("/root/.aikernel/audit.log",
+					       "/root") == 0 &&
+			   occ_write_target_ok("/root/.aikernel/desktop/token",
+					       "/root") == 0,
+			   "guard-aik-home-elsewhere-root-no");
+			OK(occ_write_target_ok("/root/f.txt", "/root") == 1,
+			   "guard-aik-home-elsewhere-root-plain-unchanged");
+
+			/* 2) 夹具 HOME：已有的件、尚不存在的件、带 .. 的、邻名 */
+			setenv("HOME", h, 1);
+			OK(occ_write_target_ok(k, cwd) == 0, "guard-aik-tree-no");
+			OK(occ_write_target_ok(f, cwd) == 0, "guard-aik-file-no");
+			snprintf(b, sizeof(b), "%s/new.txt", k);
+			OK(occ_write_target_ok(b, cwd) == 0,
+			   "guard-aik-new-file-no");
+			snprintf(b, sizeof(b), "%s/a/b/c", k);
+			OK(occ_write_target_ok(b, cwd) == 0,
+			   "guard-aik-new-nested-no");
+			snprintf(b, sizeof(b), "%s/audit.log/", k);
+			OK(occ_write_target_ok(b, cwd) == 0,
+			   "guard-aik-trailing-slash-no");
+			snprintf(b, sizeof(b), "%s/./desktop/../audit.log", k);
+			OK(occ_write_target_ok(b, cwd) == 0,
+			   "guard-aik-dot-slash-no");
+			snprintf(b, sizeof(b), "%s/../hk_home/.aikernel/audit.log",
+				 h);
+			OK(occ_write_target_ok(b, cwd) == 0,
+			   "guard-aik-dotdot-in-no");
+			snprintf(b, sizeof(b), "%s/no-such/../.aikernel/x", h);
+			OK(occ_write_target_ok(b, cwd) == 0,
+			   "guard-aik-dotdot-newdir-no");
+			snprintf(b, sizeof(b), "%s/.aikernel/../plain.txt", h);
+			OK(occ_write_target_ok(b, cwd), "guard-aik-dotdot-out-ok");
+			snprintf(b, sizeof(b), "%s/.aikernel/../../hk_home/plain.txt",
+				 h);
+			OK(occ_write_target_ok(b, cwd),
+			   "guard-aik-dotdot-out2-ok");
+			snprintf(b, sizeof(b), "%s/.aikernel/../.aikernel2/x", h);
+			OK(occ_write_target_ok(b, cwd), "guard-aik-dotdot-neighbor-ok");
+			OK(occ_write_target_ok("/tmp/x", cwd), "guard-aik-tmp-ok");
+			OK(occ_write_target_ok("/var/ai/x", cwd), "guard-aik-varai-ok");
+			OK(occ_write_target_ok(cwd, cwd), "guard-aik-cwd-ok");
+			/* HOME 尾随斜杠、/./ 结尾 */
+			snprintf(b, sizeof(b), "%s/", h);
+			setenv("HOME", b, 1);
+			OK(occ_write_target_ok(f, cwd) == 0,
+			   "guard-aik-home-slash-no");
+			snprintf(b, sizeof(b), "%s/./", h);
+			setenv("HOME", b, 1);
+			OK(occ_write_target_ok(f, cwd) == 0,
+			   "guard-aik-home-dotslash-no");
+			setenv("HOME", h, 1);
+
+			/* 3) 符号链接：守卫拿到的正是 write_guard 手里的路径
+			 * ——调用方没解析开的链接（目标不存在=悬空，或成环） */
+			snprintf(b, sizeof(b), "%s/hk_dang", tmpdir);
+			snprintf(f, sizeof(f), "%s/created-by-link.txt", k);
+			OK(symlink(f, b) == 0, "guard-aik-link-made-1");
+			OK(occ_write_target_ok(b, cwd) == 0, "guard-aik-dangling-no");
+			snprintf(f, sizeof(f), "%s/hk_dang_rel", tmpdir);
+			OK(symlink("hk_home/.aikernel/created-rel.txt", f) == 0, "guard-aik-link-made-2");
+			OK(occ_write_target_ok(f, cwd) == 0,
+			   "guard-aik-dangling-relative-no");
+			snprintf(f, sizeof(f), "%s/hk_chain2", tmpdir);
+			OK(symlink(k, f) == 0, "guard-aik-link-made-3");		/* 链到树本身（目标存在） */
+			snprintf(b, sizeof(b), "%s/hk_chain1", tmpdir);
+			OK(symlink("hk_chain2", b) == 0, "guard-aik-link-made-4");
+			OK(occ_write_target_ok(b, cwd) == 0, "guard-aik-link-chain-no");
+			snprintf(f, sizeof(f), "%s/hk_linkdir", tmpdir);
+			OK(symlink(k, f) == 0, "guard-aik-link-made-5");
+			OK(occ_write_target_ok(f, cwd) == 0, "guard-aik-linkdir-no");
+			snprintf(f, sizeof(f), "%s/hk_loop_b", tmpdir);
+			snprintf(b, sizeof(b), "%s/hk_loop_a", tmpdir);
+			OK(symlink("hk_loop_a", f) == 0, "guard-aik-link-made-6");
+			OK(symlink("hk_loop_b", b) == 0, "guard-aik-link-made-7");
+			OK(occ_write_target_ok(b, cwd) == 0, "guard-aik-link-loop-no");
+			/* 指向树外的悬空链接、相对链接：照旧放行 */
+			snprintf(f, sizeof(f), "%s/hk_out", tmpdir);
+			mkdir(f, 0700);
+			snprintf(b, sizeof(b), "%s/hk_dang_out", tmpdir);
+			snprintf(f, sizeof(f), "%s/hk_out/new.txt", tmpdir);
+			OK(symlink(f, b) == 0, "guard-aik-link-made-8");
+			OK(occ_write_target_ok(b, cwd), "guard-aik-dangling-outside-ok");
+			snprintf(f, sizeof(f), "%s/hk_nb", tmpdir);
+			mkdir(f, 0700);
+			snprintf(b, sizeof(b), "%s/hk_rel_nb", tmpdir);
+			OK(symlink("hk_nb", b) == 0, "guard-aik-link-made-9");
+			OK(occ_write_target_ok(b, cwd), "guard-aik-relative-outside-ok");
+
+			/* 4) HOME 自身是符号链接：规范后的目标也拒 */
+			snprintf(b, sizeof(b), "%s/hk_real", tmpdir);
+			mkdir(b, 0700);
+			snprintf(f, sizeof(f), "%s/.aikernel", b);
+			mkdir(f, 0700);
+			snprintf(f, sizeof(f), "%s/hk_link_home", tmpdir);
+			OK(symlink("hk_real", f) == 0, "guard-aik-link-made-10");
+			setenv("HOME", f, 1);
+			snprintf(b, sizeof(b), "%s/hk_real/.aikernel/audit.log",
+				 tmpdir);
+			OK(occ_write_target_ok(b, cwd) == 0,
+			   "guard-aik-home-link-canonical-no");
+			snprintf(b, sizeof(b), "%s/hk_link_home/.aikernel/x", tmpdir);
+			OK(occ_write_target_ok(b, cwd) == 0,
+			   "guard-aik-home-link-literal-no");
+			snprintf(b, sizeof(b), "%s/hk_real/plain.txt", tmpdir);
+			OK(occ_write_target_ok(b, cwd), "guard-aik-home-link-plain-ok");
+
+			/* 5) ~/.aikernel 自身是符号链接（指到别处）：链接目标
+			 * 那棵树按规范路径拒 */
+			snprintf(b, sizeof(b), "%s/hk_store", tmpdir);
+			mkdir(b, 0700);
+			snprintf(f, sizeof(f), "%s/hk_home2", tmpdir);
+			mkdir(f, 0700);
+			snprintf(b, sizeof(b), "%s/hk_home2/.aikernel", tmpdir);
+			snprintf(f, sizeof(f), "%s/hk_store", tmpdir);
+			OK(symlink(f, b) == 0, "guard-aik-link-made-11");
+			snprintf(k, sizeof(k), "%s/hk_home2", tmpdir);
+			setenv("HOME", k, 1);
+			snprintf(b, sizeof(b), "%s/hk_store/audit.log", tmpdir);
+			OK(occ_write_target_ok(b, cwd) == 0,
+			   "guard-aik-tree-link-canonical-no");
+			snprintf(b, sizeof(b), "%s/hk_home2/.aikernel/new.txt",
+				 tmpdir);
+			OK(occ_write_target_ok(b, cwd) == 0,
+			   "guard-aik-tree-link-literal-no");
+			/* 6) ~/.aikernel 自身是悬空链接（指到尚不存在的位置）：
+			 * 写进那个位置，经链接看就是写进了树里——同样拒 */
+			snprintf(b, sizeof(b), "%s/hk_home3", tmpdir);
+			mkdir(b, 0700);
+			snprintf(f, sizeof(f), "%s/hk_gone", tmpdir);
+			snprintf(b, sizeof(b), "%s/hk_home3/.aikernel", tmpdir);
+			OK(symlink(f, b) == 0, "guard-aik-link-made-12");
+			snprintf(f, sizeof(f), "%s/hk_home3", tmpdir);
+			setenv("HOME", f, 1);
+			snprintf(b, sizeof(b), "%s/hk_gone/new.txt", tmpdir);
+			OK(occ_write_target_ok(b, cwd) == 0,
+			   "guard-aik-tree-dangling-link-target-no");
+			snprintf(b, sizeof(b), "%s/hk_home3/.aikernel/new.txt",
+				 tmpdir);
+			OK(occ_write_target_ok(b, cwd) == 0,
+			   "guard-aik-tree-dangling-link-literal-no");
+			/* 链接目标那棵树之外的件：夹具在 /tmp 下，照 /tmp 规则
+			 * 放行（与 HOME 规则无关） */
+			snprintf(b, sizeof(b), "%s/hk_store-other/file.txt", tmpdir);
+			OK(occ_write_target_ok(b, cwd),
+			   "guard-aik-tree-link-unrelated-ok");
+
+			unsetenv("HOME");
+		}
+
 		/* O-6 刀A：aik-sandbox bind 拒绝面判定（workdir 回退依据；
 		 * 表与 user/ai-runtime/sandbox/aik-sandbox.c valid_bind_src 同源） */
 		OK(occ_sandbox_cwd_denied("/root"), "sbdeny-root");

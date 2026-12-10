@@ -129,7 +129,7 @@ OCC_TOOLS = [
      "截 8KB、默认 60s；一调用一区", "W1 免确认；W2 root 控制台需确认，admin/API 拒绝",
      "occ_tools/sandbox.c:18-22,403-601；occ_tools/" + TC + ":3422-3564,3591-3596,3712-3740"),
     ("write", "W1/W2", "宿主", "一句结果文本", "目标域=工作目录∪/tmp∪/var/ai∪$HOME（越界 W2；"
-     "~/.occ 恒拒）；≤512KB；写前快照", "域内免确认；越界同 W2 规则",
+     "~/.occ、~/.aikernel 恒拒）；≤512KB；写前快照", "域内免确认；越界同 W2 规则",
      TC + ":447-471,845-867,869-928"),
     ("edit", "W1/W2", "宿主", "一句结果文本", "同 write 域；oldString 唯一命中或 replaceAll；"
      "写前快照", "同 write", TC + ":932-1045"),
@@ -1222,9 +1222,11 @@ def source_facts(repo):
       "if (g->tier != OCC_W2_TIER_PRIVILEGED)" in tc
       and "#define OCC_W2_TIER_PRIVILEGED 0" in th
       and "#define OCC_W2_TIER_CONFIRMED  1" in th)
-    F("F21", "写域=工作目录∪/tmp∪/var/ai∪$HOME，~/.occ 恒拒",
+    F("F21", "写域=工作目录∪/tmp∪/var/ai∪$HOME，~/.occ 与 ~/.aikernel 恒拒",
       'occ_path_is_under(abs, "/tmp")' in tc and 'occ_path_is_under(abs, "/var/ai")' in tc
-      and "if (occ_abs_under_home_occ(abs))" in tc)
+      and "if (occ_abs_under_home_occ(abs))" in tc
+      and "if (occ_abs_under_home_aikernel(abs))" in tc
+      and "!occ_abs_under_home_aikernel(abs))" in tc)
     F("F23", "W2 档位取自 policy（按 uid）；headless 须显式 --allow-w2",
       "ai_policy_mode_for_uid(getuid())" in oc and '"--allow-w2"' in oc)
     # B4（2026-11-30）：15 件 typed 读工具与 recall 单列的入口开关面。
@@ -2972,8 +2974,8 @@ def render_markdown(rep):
              "SSH 私钥、/etc/aikernel/api-token 等凭据文件在结构上都读得到。")
     L.append("- 宿主工具与沙箱看到的是两套文件系统，只有 bash 的工作目录是共享的（`--rw-path`）："
              "`write /tmp/x` 写的是宿主 /tmp，`bash cat /tmp/x` 看的是沙箱里的空 tmpfs。")
-    L.append("- `write` 的域含整个 $HOME：root 身份下 $HOME=/root，写 /root/.bashrc、/root/.ssh/authorized_keys "
-             "都是 W1（免确认）。")
+    L.append("- `write` 的域含整个 $HOME（`~/.aikernel` 与 `~/.occ` 除外——两棵子树任何档位都拒）："
+             "root 身份下 $HOME=/root，写 /root/.bashrc、/root/.ssh/authorized_keys 都是 W1（免确认）。")
     L.append("- `bash` 的退出码歧义（AIF-09 夹具确认）：aik-sandbox 把沙箱内命令的退出码原样透传"
              "（aik-sandbox.c:107-108），而 occ 把 exit=1/2 一律当成「bash 沙箱执行失败」并把工具 rc 置 -1"
              "（occ_tools/sandbox.c:570-575）——`grep` 无匹配、`systemctl`、`ss` 等一切返回 1 的命令都会被"
