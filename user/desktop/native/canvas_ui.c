@@ -244,13 +244,17 @@ static void dock_pill(struct surface *s, int x, int y, int width, int active, in
 		panel(s, x, y + 4, width, 44, 9, light ? DOCK_HOVER_LIGHT : active > 0 ? DOCK_ACTIVE_DARK : DOCK_HOVER_DARK);
 }
 
+/* The panel of a tip above a hovered dock icon: as wide as its text needs,
+ * measured with the face that draws the row (surface_text_width), so the long
+ * words of the input method pill open the panel instead of ending in an
+ * ellipsis. Short tips keep the width they have always shown; only a name
+ * longer than the cap is still cut. */
 static void dock_tip(struct surface *s, int x, int y, const char *name)
 {
-	int left = x > WIDTH - 236 ? WIDTH - 236 : x;
-	int top = y - 48;
+	struct tip_panel tip = surface_dock_tip_panel(x, y, surface_text_width(s, 16, name), s->width);
 
-	panel(s, left, top, 202, 38, 8, 0x182830);
-	writing(s, left + 12, top + 9, 180, 16, 1, WHITE, name);
+	panel(s, tip.left, tip.top, tip.width, DOCK_TIP_HEIGHT, 8, 0x182830);
+	writing(s, tip.left + DOCK_TIP_BEFORE, tip.top + 9, tip.width - DOCK_TIP_PAD, 16, 1, WHITE, name);
 }
 
 static uint32_t dock_ink(const struct canvas_ui *ui, int dim)

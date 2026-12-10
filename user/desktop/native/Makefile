@@ -337,3 +337,23 @@ $(FILES_TEXT_TEST): ../../../tests/desktop/native/test_files_text.c files_ui_tex
 .PHONY: test-files-text
 test-files-text: $(FILES_TEXT_TEST)
 	"$(FILES_TEXT_TEST)" "$(FONT)" "$(FONT_FACE)"
+
+# The panels of the dock's tooltips: the place and width of a panel alone
+# (surface_dock_tip_panel), then every string the dock draws today against the
+# real face at the preview's ratio and at the 1024x768 of the candidate
+# machine, where the glyphs come out smaller than the panel scales; then the
+# pill's states on the frame, with the tips of the other icons, in both themes.
+DOCK_TIP_TEST := $(BUILD_DIR)/test_dock_tip
+
+$(DOCK_TIP_TEST): ../../../tests/desktop/native/test_dock_tip.c surface.c surface.h $(ICON_ASSEMBLY)
+	mkdir -p "$(BUILD_DIR)"
+	$(CC) $(CPPFLAGS) $(DISPLAY_CFLAGS) $(CFLAGS) $(LDFLAGS) ../../../tests/desktop/native/test_dock_tip.c \
+		surface.c $(ICON_ASSEMBLY) $(DISPLAY_LIBS) $(LDLIBS) -lm -o "$@"
+
+.PHONY: test-dock-tip
+test-dock-tip: $(BINARY) $(DOCK_TIP_TEST)
+	$(MAKE) -C ../../ai-runtime/observation BUILD_DIR="$(abspath $(BUILD_DIR))" all \
+		"$(abspath $(BUILD_DIR))/test_occ_database"
+	"$(DOCK_TIP_TEST)" "$(FONT)" "$(FONT_FACE)"
+	AIK_IME_DATA="$(RIME_DATA)" python3 ../../../tests/desktop/native/test_dock_tip.py "$(BINARY)" \
+		"$(BUILD_DIR)/aik-occ-watch" "$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)" "$(OCC)" "$(IME)"

@@ -166,6 +166,76 @@ void label(struct surface *s, int x, int y, int width, int size,
 	}
 }
 
+/* The width in pixels that label() needs to show this text complete on one row
+ * here: the advances of its glyphs at the pixel size label() would draw them
+ * with on this surface, each with the room of a glyph label keeps behind it for
+ * the ellipsis it would draw there — a glyph that consumed the last bytes has
+ * nothing behind it to cut, so that one asks for its advance alone, and a row
+ * of one glyph is exactly that wide. A panel that must fit its text measures
+ * the text with the face that draws it. */
+int surface_text_width(struct surface *s, int size, const char *value)
+{
+	mbstate_t state = {0};
+	const char *cursor = value;
+	size_t remaining = strlen(value);
+	int pen = 0, needed = 0;
+
+	size = (size * s->width + DESKTOP_WIDTH / 2) / DESKTOP_WIDTH;
+	if (size < 1)
+		size = 1;
+	if (FT_Set_Pixel_Sizes(s->face, 0, (FT_UInt)size))
+		return 0;
+	while (remaining) {
+		wchar_t rune = read_rune(&cursor, &remaining, &state);
+		int room;
+
+		rune = visible_rune(rune);
+		if (FT_Load_Char(s->face, (FT_ULong)rune, FT_LOAD_RENDER))
+			continue;
+		pen += (int)(s->face->glyph->advance.x >> 6);
+		room = remaining ? size : 0;
+		if (pen + room > needed)
+			needed = pen + room;
+	}
+	return needed;
+}
+
+/* The panel of a tip above the icon at x, y: as wide as its text needs — the
+ * text measured in the pixels of the surface that draws it (surface_text_width),
+ * so every screen ratio gets the room its own glyphs take — never below the
+ * width the short tips have always had, capped when a name is too long for any
+ * panel (the label then cuts it with …, and only then), above the icon, and
+ * inside the screen: a margin from the right edge, where the tray runs, and
+ * past neither of the other three. */
+struct tip_panel surface_dock_tip_panel(int x, int y, int text, int surface_width)
+{
+	struct tip_panel tip;
+	long long room;
+
+	if (surface_width < 1)
+		surface_width = 1;
+	/* A measured row times the logical screen does not stay inside an int
+	 * for a measurement in the thousands of pixels: wide enough here, and
+	 * capped before it comes back down. */
+	room = ((long long)text * DESKTOP_WIDTH + surface_width - 1) / surface_width;
+	if (room > DOCK_TIP_MAX - DOCK_TIP_PAD)
+		room = DOCK_TIP_MAX - DOCK_TIP_PAD;
+	if (room < 0)
+		room = 0;
+	tip.width = (int)room + DOCK_TIP_PAD;
+	if (tip.width < DOCK_TIP_MIN)
+		tip.width = DOCK_TIP_MIN;
+	tip.left = x;
+	if (tip.left + tip.width > DESKTOP_WIDTH - DOCK_TIP_EDGE)
+		tip.left = DESKTOP_WIDTH - DOCK_TIP_EDGE - tip.width;
+	if (tip.left < 0)
+		tip.left = 0;
+	tip.top = y - DOCK_TIP_ABOVE;
+	if (tip.top < 0)
+		tip.top = 0;
+	return tip;
+}
+
 void surface_caption(struct surface *s, int x, int y, int width, int size, int lines,
 		     uint32_t ink, uint32_t background, const char *text)
 {

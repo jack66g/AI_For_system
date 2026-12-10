@@ -50,6 +50,35 @@ void box(struct surface *s, int x, int y, int width, int height,
 	 int radius, uint32_t rgb);
 void label(struct surface *s, int x, int y, int width, int size,
 	   int lines, uint32_t color, const char *text);
+/* The width in pixels that label() needs to show this text complete on one row
+ * at the size label() would draw it with on this surface. Panels that must fit
+ * their text measure it with the face that draws it. */
+int surface_text_width(struct surface *s, int size, const char *text);
+
+/* A dock tooltip: the panel that opens above a hovered icon. Its width follows
+ * its text, measured in the pixels of the surface that draws it, so every
+ * screen ratio gets the room its own glyphs take; short tips keep the width
+ * they have always shown, a text too long even for the cap is the only one the
+ * label cuts, and the panel stays above its icon and inside the screen. */
+enum {
+	DOCK_TIP_BEFORE = 12,		/* the air before the text of a tip */
+	DOCK_TIP_PAD = DOCK_TIP_BEFORE + 10,	/* and the air behind it */
+	DOCK_TIP_MIN = 202,		/* the width the short tips have always shown */
+	DOCK_TIP_MAX = 640,		/* past this the label cuts the text with … */
+	DOCK_TIP_EDGE = 34,		/* the margin the panel keeps from the screen's right edge */
+	DOCK_TIP_HEIGHT = 38,		/* one row of text and its air */
+	DOCK_TIP_ABOVE = 48,		/* how far above the icon the panel sits */
+};
+
+struct tip_panel {
+	int left, top, width;
+};
+
+/* The panel for a tip over the icon at x, y: `text` is the width
+ * surface_text_width() measured for it, in the pixels of the surface whose
+ * width is `surface_width`. The place and width come back in logical pixels. */
+struct tip_panel surface_dock_tip_panel(int x, int y, int text, int surface_width);
+
 /* Original artwork from assets/refresh-2026-12, embedded when it is present.
  * The icon is centred in a logical square box and keeps its height on every
  * screen ratio. Colour artwork keeps its palette, monochrome artwork takes the
