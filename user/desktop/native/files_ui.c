@@ -765,6 +765,7 @@ static void paste(struct files_ui *view)
 	   it stopped to ask is over. */
 	view->paste_done_moved = 0;
 	view->paste_done_skipped = 0;
+	view->paste_done_replaced = 0;
 	if (!file_browser_clipboard_count(b)) {
 		say(view, 1, L_("剪贴板是空的：先复制或剪切一些项目。"));
 		return;
@@ -808,7 +809,7 @@ static void paste_apply(struct files_ui *view, enum file_conflict_policy policy)
 {
 	struct file_browser *b = &view->browser;
 	struct file_op_result result;
-	size_t moved, skipped;
+	size_t moved, skipped, replaced;
 	int cut = file_browser_clipboard_op(b) == FILE_CLIPBOARD_CUT;
 	int merge = view->paste_merge;
 	int rc;
@@ -836,6 +837,7 @@ static void paste_apply(struct files_ui *view, enum file_conflict_policy policy)
 		view->dialog_no_replace = result.ask_dst_is_dir ? 1 : 0;
 		view->paste_done_moved += result.succeeded;
 		view->paste_done_skipped += result.skipped;
+		view->paste_done_replaced += result.replaced;
 		copy_short(name, sizeof(name), base_name(result.path));
 		dialog_open(view, FILES_DIALOG_MERGE_ASK, name, 1);
 		snprintf(view->dialog_reason, sizeof(view->dialog_reason), "%s", result.message);
@@ -846,8 +848,10 @@ static void paste_apply(struct files_ui *view, enum file_conflict_policy policy)
 	   makes one story, the user's. */
 	moved = result.succeeded + view->paste_done_moved;
 	skipped = result.skipped + view->paste_done_skipped;
+	replaced = result.replaced + view->paste_done_replaced;
 	view->paste_done_moved = 0;
 	view->paste_done_skipped = 0;
+	view->paste_done_replaced = 0;
 	if (rc != 0) {
 		if (merge && (moved || result.remaining))
 			say(view, 1, L_("合并没有完成：已移入 %zu 项，还有 %zu 项留在原处；失败在「%s」：%s。"),
@@ -856,9 +860,20 @@ static void paste_apply(struct files_ui *view, enum file_conflict_policy policy)
 		else
 			files_ui_engine_error(view, L_("粘贴失败"), &result);
 	} else if (result.message[0] && moved) {
-		/* A word of the engine's own — a spared pair, or a merge that
-		   had nothing to carry — says more than the plain counting. */
-		say(view, 0, L_("%s %zu 项：%s"), cut ? L_("已移动") : L_("已粘贴"), moved, result.message);
+		/* A word of the engine's own — a spared pair, a merge that had
+		   nothing to carry, or where the old entries of a replace went —
+		   says more than the plain counting. When every entry that came
+		   took the place of an old one, and nothing was skipped, that
+		   word is the whole story: the engine's line for one entry, a
+		   count for more. */
+		if (replaced == moved && !skipped) {
+			if (moved == 1)
+				say(view, 0, "%s", result.message);
+			else
+				say(view, 0, L_("已替换 %zu 项，原来的项目在回收站里。"), moved);
+		} else {
+			say(view, 0, L_("%s %zu 项：%s"), cut ? L_("已移动") : L_("已粘贴"), moved, result.message);
+		}
 	} else if (!moved) {
 		if (result.message[0])
 			say(view, 0, "%s", result.message);
@@ -980,6 +995,10 @@ static void restore_apply(struct files_ui *view, enum file_conflict_policy polic
 		say(view, 0, "%s", result.message);
 	else if (!result.succeeded)
 		say(view, 0, L_("没有还原任何项目：原位置被占用的都跳过了。"));
+	else if (result.message[0])
+		/* The engine's own word — a replace put what was in the way
+		   into the Trash — goes with the count. */
+		say(view, 0, L_("已还原 %zu 项：%s"), result.succeeded, result.message);
 	else
 		say(view, 0, L_("已把 %zu 项还原到原来的位置。"), result.succeeded);
 	files_ui_settle(view);
@@ -1202,6 +1221,8 @@ static void rename_apply(struct files_ui *view, enum file_conflict_policy policy
 		say(view, 0, "%s", result.message);
 	else if (result.skipped)
 		say(view, 0, L_("名字没有改：这里已经有「%s」。"), view->name_box.buf);
+	else if (result.replaced)
+		say(view, 0, L_("已把「%s」改名为「%s」，原来的项目在回收站里。"), old, base_name(result.path));
 	else
 		say(view, 0, L_("已把「%s」改名为「%s」。"), old, base_name(result.path));
 	view->name_old[0] = '\0';
@@ -1846,40 +1867,63 @@ static void dialog_draw(struct paint *p, struct files_ui *view)
 			else
 				snprintf(body, sizeof(body), L_("要粘贴的项目里有 %zu 个在这里是文件夹，不会替换。"),
 					 view->dialog_count);
-		} else if (view->dialog_count == 1)
-			snprintf(body, sizeof(body), L_("「%s」在这里已经存在。"), name);
-		else
-			snprintf(body, sizeof(body), L_("要粘贴的项目里有 %zu 个在这里已经存在，例如「%s」。"), view->dialog_count, name);
+		} else if (file_browser_paste_pours_folder(&view->browser)) {
+			/* A copy that meets a same-name folder: 替换 pours the copy
+			 * into the folder already there, replacing the same-name
+			 * entries inside it one by one — and each one replaced has
+			 * its old entry go to the Trash. */
+			if (view->dialog_count == 1)
+				snprintf(body, sizeof(body),
+					 L_("「%s」在这里已经有一个同名的文件夹。替换会把两者合并，里面被替换的同名项目，原来的进回收站。"),
+					 name);
+			else
+				snprintf(body, sizeof(body),
+					 L_("要粘贴的项目里有 %zu 个在这里已经存在，例如「%s」。替换会合并同名的文件夹，里面被替换的同名项目，原来的进回收站。"),
+					 view->dialog_count, name);
+		} else if (view->dialog_count == 1) {
+			snprintf(body, sizeof(body), L_("「%s」在这里已经存在。替换会把原来的项目放进回收站。"), name);
+		} else {
+			snprintf(body, sizeof(body),
+				 L_("要粘贴的项目里有 %zu 个在这里已经存在，例如「%s」。替换会把原来的项目放进回收站。"),
+				 view->dialog_count, name);
+		}
 		break;
 	case FILES_DIALOG_MERGE:
 		title = L_("移动到同名文件夹");
+		/* 替换 here swaps the old folder out whole: it goes into the
+		 * Trash, and can be restored from there. */
 		if (view->dialog_count == 1)
-			snprintf(body, sizeof(body), L_("「%s」在这里已经有一个同名的文件夹。"), name);
+			snprintf(body, sizeof(body),
+				 L_("「%s」在这里已经有一个同名的文件夹。替换会把原来的整个文件夹放进回收站。"), name);
 		else
-			snprintf(body, sizeof(body), L_("要移动的项目里有 %zu 个同名的文件夹，例如「%s」。"), view->dialog_count, name);
+			snprintf(body, sizeof(body),
+				 L_("要移动的项目里有 %zu 个同名的文件夹，例如「%s」。替换会把原来的文件夹放进回收站。"),
+				 view->dialog_count, name);
 		break;
 	case FILES_DIALOG_MERGE_ASK:
 		/* The file question of a merging paste: which name is taken
 		 * where (the engine says it), that the answer decides this
 		 * file and every same-name file still to come in this move,
 		 * and what 取消 of the question spares. When the name belongs
-		 * to a folder, the body also says why there is no 替换. */
+		 * to a folder, the body also says why there is no 替换; when
+		 * there is one, it says where the old entry goes. */
 		title = L_("移动到同名文件夹");
 		if (view->dialog_reason[0])
 			snprintf(body, sizeof(body),
-				 L_("%s这个答案也用于这次移动里其余的同名文件。取消：剩下的不再移动，已移入的保留。"),
-				 view->dialog_reason);
+				 L_("%s%s这个答案也用于这次移动里其余的同名文件。取消：剩下的不再移动，已移入的保留。"),
+				 view->dialog_reason, view->dialog_no_replace ? "" : L_("替换会把原来的项目放进回收站。"));
 		else
 			snprintf(body, sizeof(body),
-				 L_("「%s」在这里已存在。这个答案也用于这次移动里其余的同名文件。取消：剩下的不再移动，已移入的保留。"),
-				 name);
+				 L_("「%s」在这里已存在。%s这个答案也用于这次移动里其余的同名文件。取消：剩下的不再移动，已移入的保留。"),
+				 name, view->dialog_no_replace ? "" : L_("替换会把原来的项目放进回收站。"));
 		break;
 	case FILES_DIALOG_RENAME:
 		title = L_("名称已被使用");
 		if (view->dialog_no_replace)
 			snprintf(body, sizeof(body), L_("「%s」在这里是一个文件夹，文件不会替换它。"), name);
 		else
-			snprintf(body, sizeof(body), L_("这里已经有「%s」。要替换它，还是换一个名字？"), name);
+			snprintf(body, sizeof(body),
+				 L_("这里已经有「%s」。要替换它，还是换一个名字？替换会把原来的项目放进回收站。"), name);
 		break;
 	case FILES_DIALOG_RESTORE:
 		title = L_("原来的位置已被占用");
@@ -1890,7 +1934,8 @@ static void dialog_draw(struct paint *p, struct files_ui *view)
 			snprintf(body, sizeof(body), L_("「%s」原来的位置是 %s，那里现在是一个文件夹，不会替换。"),
 				 name, view->dialog_path);
 		else
-			snprintf(body, sizeof(body), L_("「%s」原来的位置是 %s，那里现在有一个同名的项目。"),
+			snprintf(body, sizeof(body),
+				 L_("「%s」原来的位置是 %s，那里现在有一个同名的项目。替换会把原来的项目放进回收站。"),
 				 name, view->dialog_path);
 		break;
 	case FILES_DIALOG_DELETE:

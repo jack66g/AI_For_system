@@ -31,6 +31,7 @@ static int file_test_take_fault(int kind)
 #include <errno.h>
 #include <fcntl.h>
 #include <pwd.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -362,6 +363,34 @@ static void record_result_error(struct file_browser *b, struct file_op_result *o
 		}
 		++out->failed;
 	}
+}
+
+/* Adds a line to a result's message: a failed step says what went wrong,
+ * and where an old entry it could not put back is left. */
+static void append_note(struct file_op_result *out, const char *note)
+{
+	size_t len;
+
+	if (!out)
+		return;
+	len = strlen(out->message);
+	snprintf(out->message + len, sizeof(out->message) - len, "%s", note);
+}
+
+/* Adds formatted text to the end of a line a buffer already holds. */
+static void append_text(char *buf, size_t cap, const char *fmt, ...)
+{
+	va_list ap;
+	size_t len = strlen(buf);
+	int n;
+
+	if (len + 1 > cap)
+		return;
+	va_start(ap, fmt);
+	n = vsnprintf(buf + len, cap - len, fmt, ap);
+	va_end(ap);
+	if (n < 0)
+		buf[len] = '\0';
 }
 
 static void finalize_single_success(struct file_browser *b, struct file_op_result *out,
@@ -3150,8 +3179,33 @@ static int copy_symlink(const char *src, const char *dst, int overwrite_existing
 	return 0;
 }
 
-static int copy_tree_depth(const char *src, const char *dst, int dst_exists,
+/* What a copy met on taken names: replaced counts the entries that arrived
+ * in place of an old one which went into the Trash, refused the ones left as
+ * they were because the Trash would not take the old entry, old_in_trash
+ * tells of an old entry a failed step could not put back, and reason
+ * carries the first line the window shows for a replaced or refused pair. */
+struct copy_stats {
+	size_t replaced;
+	size_t refused;
+	int old_in_trash;
+	char reason[FILE_ERROR_MAX];
+};
+
+static int copy_tree_depth(struct file_browser *b, const char *src, const char *dst,
+			   int dst_exists, enum file_conflict_policy conflict, int depth,
+			   struct copy_stats *stats,
+			   char fail_path[PATH_MAX], int *fail_errno);
+static int copy_over_taken_name(struct file_browser *b, const char *src, const char *dst,
+				struct copy_stats *stats,
+				char fail_path[PATH_MAX], int *fail_errno);
+static int copy_dir_over_plain(struct file_browser *b, const char *src, const char *dst,
+			       enum file_conflict_policy conflict, int depth,
+			       struct copy_stats *stats,
+			       char fail_path[PATH_MAX], int *fail_errno);
+
+static int copy_tree_plain(struct file_browser *b, const char *src, const char *dst, int dst_exists,
 			   enum file_conflict_policy conflict, int depth,
+			   struct copy_stats *stats,
 			   char fail_path[PATH_MAX], int *fail_errno)
 {
 	struct stat src_st;
@@ -3289,8 +3343,8 @@ static int copy_tree_depth(const char *src, const char *dst, int dst_exists,
 			if (lstat(child_dst, &cdst_st) == 0 && S_ISDIR(cdst_st.st_mode))
 				continue;
 		}
-		if (copy_tree_depth(child_src, child_dst, c_exists, conflict,
-				    depth + 1, fail_path, fail_errno) != 0) {
+		if (copy_tree_depth(b, child_src, child_dst, c_exists, conflict,
+				    depth + 1, stats, fail_path, fail_errno) != 0) {
 			closedir(dir);
 			return -1;
 		}
@@ -3313,6 +3367,53 @@ static int copy_tree_depth(const char *src, const char *dst, int dst_exists,
 	return 0;
 }
 
+/* A copy with the browser at hand: a name that is taken at the destination
+ * gives way through the Trash — a file or a link over a plain entry, a
+ * folder over a plain entry — and is never taken down. The copies a move or
+ * a replace stage under fresh names run without a browser and never meet a
+ * taken name. A folder's name takes only a folder, which pours into it. */
+static int copy_tree_depth(struct file_browser *b, const char *src, const char *dst,
+			   int dst_exists, enum file_conflict_policy conflict, int depth,
+			   struct copy_stats *stats,
+			   char fail_path[PATH_MAX], int *fail_errno)
+{
+	struct stat src_st, dst_st;
+
+	if (!dst_exists || !b)
+		return copy_tree_plain(b, src, dst, dst_exists, conflict, depth, stats,
+				       fail_path, fail_errno);
+	if (lstat(src, &src_st) != 0) {
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, src);
+		if (fail_errno)
+			*fail_errno = errno;
+		return -1;
+	}
+	if (lstat(dst, &dst_st) != 0) {
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, dst);
+		if (fail_errno)
+			*fail_errno = errno ? errno : ENOENT;
+		return -1;
+	}
+	if (!S_ISDIR(dst_st.st_mode)) {
+		if (S_ISDIR(src_st.st_mode))
+			return copy_dir_over_plain(b, src, dst, conflict, depth, stats,
+						   fail_path, fail_errno);
+		return copy_over_taken_name(b, src, dst, stats, fail_path, fail_errno);
+	}
+	if (!S_ISDIR(src_st.st_mode)) {
+		/* A file never replaces a folder: the callers leave that pair
+		 * out, and one found here despite that refuses the copy. */
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, dst);
+		if (fail_errno)
+			*fail_errno = EISDIR;
+		return -1;
+	}
+	return copy_tree_plain(b, src, dst, 1, conflict, depth, stats, fail_path, fail_errno);
+}
+
 /* How a merging move went or stopped: moved and skipped count the source's
  * entries that became of the walk, asked tells that the walk stopped in
  * front of the same-name entry at ask_path, whose fate nobody has decided,
@@ -3330,13 +3431,159 @@ struct merge_stats {
 	int ask_dst_is_dir;
 	char ask_path[PATH_MAX];
 	char reason[FILE_ERROR_MAX];
+	size_t replaced;	/* the entry itself arrived by putting the old one into the Trash */
+	size_t replaced_inside;	/* same-name entries the walk of a merge replaced the same way */
+	int old_in_trash;	/* a step after that failed and the old entry could not be put back */
 };
 
-static int move_entry_internal(const char *canon_src, const char *canon_dst_dir,
+static int move_entry_internal(struct file_browser *b, const char *canon_src,
+			       const char *canon_dst_dir,
 			       const char *dst_base, enum file_conflict_policy conflict,
 			       int merge_folders, char final_dst[PATH_MAX], int *out_skipped,
 			       struct merge_stats *stats,
 			       char fail_path[PATH_MAX], int *fail_errno);
+
+/* 回收站的两个原语，替换流程要用（定义在文件尾部的回收站一节）：
+ * trash_move_one 把一个现存条目带着记录移进回收站（重名自动改名），
+ * trash_restore_one 把一个回收站条目放回其记录指向的原地。 */
+static int trash_move_one(struct file_browser *b, const char *raw_path,
+			  char out_trashed[PATH_MAX], char out_src_parent[PATH_MAX],
+			  char out_files_dir[PATH_MAX],
+			  char fail_path[PATH_MAX], int *fail_errno);
+static int trash_restore_one(struct file_browser *b, const char *trash_name,
+			     enum file_conflict_policy conflict,
+			     char final_dst[PATH_MAX], int *out_skipped,
+			     char out_reason[FILE_ERROR_MAX], size_t *out_replaced,
+			     char out_files_dir[PATH_MAX], char out_dst_parent[PATH_MAX],
+			     char fail_path[PATH_MAX], int *fail_errno);
+
+/* 「替换」的前半步：把目的地的旧项移进回收站（带记录，可「还原」）。
+ * trash_move_one 对重名与跨文件系统都有自己的办法。 */
+static int replace_trash_old(struct file_browser *b, const char *old_path,
+			     char out_trashed[PATH_MAX],
+			     char fail_path[PATH_MAX], int *fail_errno)
+{
+	return trash_move_one(b, old_path, out_trashed, NULL, NULL, fail_path, fail_errno);
+}
+
+/* 「替换」的后半步失败时：把旧项从回收站放回它的记录指向的原地。
+ * 返回 0 = 已放回原地；-1 = 还留在回收站里（reason 交给结果说明）。 */
+static int replace_trash_put_back(struct file_browser *b, const char *trashed_path,
+				  char fail_path[PATH_MAX], int *fail_errno)
+{
+	const char *slash = strrchr(trashed_path, '/');
+	char final_dst[PATH_MAX];
+	int skipped = 0;
+	char reason[FILE_ERROR_MAX];
+
+	if (!slash || !slash[1])
+		return -1;
+	if (trash_restore_one(b, slash + 1, FILE_CONFLICT_SKIP, final_dst, &skipped,
+			      reason, NULL, NULL, NULL, fail_path, fail_errno) != 0)
+		return -1;
+	/* A restore that was skipped (its place taken again) put nothing back. */
+	return skipped ? -1 : 0;
+}
+
+/* A copied file or link lands on a taken name: the copy is staged under a
+ * fresh name beside the target, the old entry moves into the Trash
+ * (recorded, restorable), the staged copy takes the name. The Trash
+ * refusing the old entry leaves the pair as it was and counts it as
+ * refused; a later step failing puts the old entry back and fails the
+ * copy. The source is only being copied and is never touched. */
+static int copy_over_taken_name(struct file_browser *b, const char *src, const char *dst,
+				struct copy_stats *stats,
+				char fail_path[PATH_MAX], int *fail_errno)
+{
+	char parent[PATH_MAX], base[NAME_MAX + 1];
+	char tmp[PATH_MAX] = "", trashed[PATH_MAX] = "";
+	int err;
+
+	if (split_parent_base(dst, parent, base) != 0 ||
+	    reserve_temp_name(parent, tmp, fail_path, fail_errno) != 0) {
+		/* Report the entry that could not be replaced, not the temporary name. */
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, dst);
+		return -1;
+	}
+	if (copy_tree_depth(NULL, src, tmp, 0, FILE_CONFLICT_OVERWRITE, 0, NULL,
+			    fail_path, fail_errno) != 0) {
+		(void)remove_tree_depth(tmp, 0, NULL, NULL);
+		return -1;
+	}
+	if (replace_trash_old(b, dst, trashed, fail_path, fail_errno) != 0) {
+		(void)remove_tree_depth(tmp, 0, NULL, NULL);
+		if (stats) {
+			++stats->refused;
+			if (!stats->reason[0])
+				snprintf(stats->reason, sizeof(stats->reason),
+					 "%s", L_("没能把原来的项目移到回收站，没有替换。"));
+		}
+		return 0;
+	}
+	if (file_test_take_fault(FILE_TEST_FAULT_PLACE) || rename(tmp, dst) != 0) {
+		err = errno;
+
+		(void)remove_tree_depth(tmp, 0, NULL, NULL);
+		if (replace_trash_put_back(b, trashed, fail_path, fail_errno) != 0 && stats)
+			stats->old_in_trash = 1;
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, dst);
+		if (fail_errno)
+			*fail_errno = err;
+		return -1;
+	}
+	if (stats) {
+		++stats->replaced;
+		if (!stats->reason[0])
+			snprintf(stats->reason, sizeof(stats->reason),
+				 L_("已替换「%s」，原来的项目在回收站里。"), base);
+	}
+	return 0;
+}
+
+/* A copied folder lands on the name of a plain entry: that entry moves into
+ * the Trash first (recorded, restorable), then the folder is copied to the
+ * name. A copy that cannot be made whole takes its part back down and puts
+ * the old entry back, and counts as failed; the Trash refusing the old
+ * entry leaves the pair as it was. */
+static int copy_dir_over_plain(struct file_browser *b, const char *src, const char *dst,
+			       enum file_conflict_policy conflict, int depth,
+			       struct copy_stats *stats,
+			       char fail_path[PATH_MAX], int *fail_errno)
+{
+	char parent[PATH_MAX], base[NAME_MAX + 1];
+	char trashed[PATH_MAX] = "";
+
+	if (split_parent_base(dst, parent, base) != 0) {
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, dst);
+		return -1;
+	}
+	if (replace_trash_old(b, dst, trashed, fail_path, fail_errno) != 0) {
+		if (stats) {
+			++stats->refused;
+			if (!stats->reason[0])
+				snprintf(stats->reason, sizeof(stats->reason),
+					 "%s", L_("没能把原来的项目移到回收站，没有替换。"));
+		}
+		return 0;
+	}
+	if (copy_tree_depth(NULL, src, dst, 0, conflict, depth, NULL,
+			    fail_path, fail_errno) != 0) {
+		(void)remove_tree_depth(dst, 0, NULL, NULL);
+		if (replace_trash_put_back(b, trashed, fail_path, fail_errno) != 0 && stats)
+			stats->old_in_trash = 1;
+		return -1;
+	}
+	if (stats) {
+		++stats->replaced;
+		if (!stats->reason[0])
+			snprintf(stats->reason, sizeof(stats->reason),
+				 L_("已替换「%s」，原来的项目在回收站里。"), base);
+	}
+	return 0;
+}
 
 /* The entries still in a directory, . and .. left out: what a merging move
  * that stopped has not carried over yet. */
@@ -3374,7 +3621,7 @@ static int move_plain_entry(const char *src, const char *dst, int depth,
 	/* Another filesystem: copy the entry whole, then take it out of the
 	 * source; a copy that fails halfway takes its fresh target back down,
 	 * and the entry stays in the source. */
-	if (copy_tree_depth(src, dst, 0, FILE_CONFLICT_OVERWRITE, depth,
+	if (copy_tree_depth(NULL, src, dst, 0, FILE_CONFLICT_OVERWRITE, depth, NULL,
 			    fail_path, fail_errno) != 0) {
 		(void)remove_tree_depth(dst, 0, NULL, NULL);
 		return -1;
@@ -3397,7 +3644,7 @@ static int merge_name_cmp(const void *a, const void *b)
 	return strcmp((const char *)a, (const char *)b);
 }
 
-static int merge_tree_move(const char *src_dir, const char *dst_dir,
+static int merge_tree_move(struct file_browser *b, const char *src_dir, const char *dst_dir,
 			   enum file_conflict_policy file_conflict, int depth,
 			   struct merge_stats *stats,
 			   char fail_path[PATH_MAX], int *fail_errno)
@@ -3541,7 +3788,7 @@ static int merge_tree_move(const char *src_dir, const char *dst_dir,
 			/* Same-name folders keep merging, without asking. */
 			size_t skipped_before = stats->skipped;
 
-			if (merge_tree_move(child_src, child_dst, file_conflict, depth + 1,
+			if (merge_tree_move(b, child_src, child_dst, file_conflict, depth + 1,
 					    stats, fail_path, fail_errno) != 0) {
 				free(names);
 				return -1;
@@ -3600,7 +3847,7 @@ static int merge_tree_move(const char *src_dir, const char *dst_dir,
 				char final_child[PATH_MAX];
 				int child_skipped = 0;
 
-				if (move_entry_internal(child_src, dst_dir, name, FILE_CONFLICT_AUTORENAME,
+				if (move_entry_internal(b, child_src, dst_dir, name, FILE_CONFLICT_AUTORENAME,
 							0, final_child, &child_skipped, NULL,
 							fail_path, fail_errno) != 0) {
 					free(names);
@@ -3623,27 +3870,75 @@ static int merge_tree_move(const char *src_dir, const char *dst_dir,
 			continue;
 		}
 		{
-			/* Decided: the same treatment any paste gives the pair. */
+			/* Decided: the same treatment any paste gives the pair.
+			 * A replace among them puts the old entry into the
+			 * Trash, and its word rides along for the window. */
 			char final_child[PATH_MAX];
 			int child_skipped = 0;
+			struct merge_stats pair;
 
-			if (move_entry_internal(child_src, dst_dir, name, file_conflict, 0,
-						final_child, &child_skipped, NULL,
+			memset(&pair, 0, sizeof(pair));
+			if (move_entry_internal(b, child_src, dst_dir, name, file_conflict, 0,
+						final_child, &child_skipped, &pair,
 						fail_path, fail_errno) != 0) {
+				/* The pair's old entry could not be put back:
+				 * said along with the failure. */
+				if (pair.old_in_trash)
+					stats->old_in_trash = 1;
 				free(names);
 				return -1;
 			}
-			if (child_skipped)
+			/* The pair's word rides along when it was left alone
+			 * (the Trash would not take the old entry); a replace
+			 * among them is counted and said at the end of the walk,
+			 * the walk's order being nobody's to lean on. */
+			if (child_skipped) {
 				++stats->skipped;
-			else
+				if (!stats->reason[0] && pair.reason[0])
+					copy_str(stats->reason, sizeof(stats->reason), pair.reason);
+			} else {
 				++stats->moved;
+			}
+			stats->replaced_inside += pair.replaced;
 		}
 	}
 	free(names);
 	return 0;
 }
 
-static int move_entry_internal(const char *canon_src, const char *canon_dst_dir,
+/* 「替换」的前置检查：旧项要去的是回收站，不是删除。同一个文件系统上
+ * 整个旧项一次 rename 就进了回收站，只要它的名字改得动；回收站在另一个
+ * 文件系统上时，旧项得先复制过去、再把原地的一份取下来，才要求整棵树
+ * 取得下来。检查不过时什么都还没动。 */
+static int can_go_to_trash(struct file_browser *b, const char *path,
+			   char fail_path[PATH_MAX], int *fail_errno)
+{
+	char base[PATH_MAX], files[PATH_MAX], info[PATH_MAX];
+	struct stat st, files_st;
+
+	if (lstat(path, &st) != 0) {
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, path);
+		if (fail_errno)
+			*fail_errno = errno ? errno : EIO;
+		return -1;
+	}
+	if (ensure_trash_dirs(b, base, files, info, NULL, NULL) != 0)
+		return 0;
+	/* ^ The Trash itself out of reach is not this check's verdict: nothing
+	 * can move into it, and the move that fails right after counts the
+	 * entry as skipped and says so. */
+	if (source_can_be_renamed(path, fail_path, fail_errno) != 0)
+		return -1;
+	if (stat(files, &files_st) != 0 || files_st.st_dev != st.st_dev) {
+		if (check_tree_removable(path, 0, fail_path, fail_errno) != 0)
+			return -1;
+	}
+	return 0;
+}
+
+static int move_entry_internal(struct file_browser *b, const char *canon_src,
+			       const char *canon_dst_dir,
 			       const char *dst_base, enum file_conflict_policy conflict,
 			       int merge_folders, char final_dst[PATH_MAX], int *out_skipped,
 			       struct merge_stats *stats,
@@ -3773,7 +4068,7 @@ static int move_entry_internal(const char *canon_src, const char *canon_dst_dir,
 				stats->ask_path[0] = '\0';
 				stats->reason[0] = '\0';
 			}
-			rc = merge_tree_move(canon_src, final_dst, conflict, 0, stats,
+			rc = merge_tree_move(b, canon_src, final_dst, conflict, 0, stats,
 					     fail_path, fail_errno);
 			if (stats && rc != 0)
 				stats->remaining = count_dir_entries(canon_src);
@@ -3867,30 +4162,53 @@ static int move_entry_internal(const char *canon_src, const char *canon_dst_dir,
 			struct stat dst_st;
 
 			if (lstat(final_dst, &dst_st) == 0 &&
-			    (S_ISDIR(dst_st.st_mode) || S_ISDIR(src_st.st_mode))) {
-				char old_now_at[PATH_MAX];
-
-				/* A directory replaces a directory (or a file
-				 * replaces one, or the other way about) without
-				 * the old content being taken down first: the
-				 * source is put in place whole, and the old
-				 * tree is removed only afterwards, so a
-				 * removal that fails halfway cannot take both
-				 * contents away at once. */
-				if (check_tree_removable(final_dst, 0, fail_path, fail_errno) != 0)
-					return -1;
-				if (replace_entry(canon_src, final_dst, old_now_at,
-						  fail_path, fail_errno) != 0)
-					return -1;
-				if (remove_tree_depth(old_now_at, 0, fail_path, fail_errno) != 0)
-					return -1;
-				return 0;
-			}
-			if (lstat(final_dst, &dst_st) == 0 &&
-			    src_st.st_dev == dst_st.st_dev && src_st.st_ino == dst_st.st_ino) {
+			    src_st.st_dev == dst_st.st_dev &&
+			    !S_ISDIR(src_st.st_mode) && !S_ISDIR(dst_st.st_mode) &&
+			    src_st.st_ino == dst_st.st_ino) {
+				/* 源与目的地是同一个文件（硬链接）：移走目的地名
+				 * 即可，无可替换、无需进回收站。 */
 				if (check_tree_removable(final_dst, 0, fail_path, fail_errno) != 0 ||
 				    remove_tree_depth(final_dst, 0, fail_path, fail_errno) != 0)
 					return -1;
+			} else if (lstat(final_dst, &dst_st) == 0) {
+				char trashed[PATH_MAX] = "";
+
+				/* 替换：旧项先进回收站（带记录，可「还原」），
+				 * 新项再落到名下。旧项进不了回收站就整个不
+				 * 替换（按跳过计，结果里说明原因）；新项落名
+				 * 失败则把旧项从回收站放回原地（按失败计）。
+				 * 两步之间旧项在回收站里，不会两边都没有。 */
+				if (can_go_to_trash(b, final_dst, fail_path, fail_errno) != 0)
+					return -1;
+				if (replace_trash_old(b, final_dst, trashed,
+						      fail_path, fail_errno) != 0) {
+					if (stats && !stats->reason[0])
+						snprintf(stats->reason, sizeof(stats->reason),
+							 "%s", L_("没能把原来的项目移到回收站，没有替换。"));
+					*out_skipped = 1;
+					return 0;
+				}
+				if (file_test_take_fault(FILE_TEST_FAULT_PLACE) ||
+				    rename(canon_src, final_dst) != 0) {
+					int err = errno;
+
+					if (replace_trash_put_back(b, trashed,
+								   fail_path, fail_errno) != 0 && stats)
+						stats->old_in_trash = 1;
+					if (fail_path)
+						copy_str(fail_path, PATH_MAX, final_dst);
+					if (fail_errno)
+						*fail_errno = err;
+					return -1;
+				}
+				if (stats) {
+					++stats->replaced;
+					if (!stats->reason[0])
+						snprintf(stats->reason, sizeof(stats->reason),
+							 L_("已替换「%s」，原来的项目在回收站里。"), dst_base);
+				}
+				/* rename 即完成移动：源已经在新位置，无需再删。 */
+				return 0;
 			}
 		}
 		if (rename(canon_src, final_dst) == 0)
@@ -3904,89 +4222,86 @@ static int move_entry_internal(const char *canon_src, const char *canon_dst_dir,
 		}
 	}
 
-	/* Cross-filesystem fallback: make sure the source can be removed, then
-	 * copy cleanly, then remove source. */
+	/* Cross-filesystem fallback: stage the new content under a fresh name
+	 * beside the target, the old entry goes to the Trash (recorded,
+	 * restorable), the staged content takes the name, then the source is
+	 * taken down. A failure along the way removes the staged name, leaves
+	 * the old entry in place (or puts it back from the Trash) and counts
+	 * the entry as failed. */
 	if (check_tree_removable(canon_src, 0, fail_path, fail_errno) != 0)
 		return -1;
-	if (dst_exists && S_ISDIR(src_st.st_mode)) {
-		char tmp_dir[PATH_MAX], old_dir[PATH_MAX];
-		struct stat old_st;
-		int old_is_dir;
+	if (dst_exists) {
+		char tmp_dir[PATH_MAX] = "", trashed[PATH_MAX] = "";
+		int staged_dir = S_ISDIR(src_st.st_mode);
 
-		if (check_tree_removable(final_dst, 0, fail_path, fail_errno) != 0)
+		if (can_go_to_trash(b, final_dst, fail_path, fail_errno) != 0)
 			return -1;
-		/* The old entry steps aside under a directory's name when it
-		 * is a directory, and under a reserved plain file name when it
-		 * is not: rename(2) refuses a file into a directory. */
-		old_is_dir = lstat(final_dst, &old_st) == 0 && S_ISDIR(old_st.st_mode);
-		if (make_temp_dir(canon_dst_dir, tmp_dir, fail_path, fail_errno) != 0) {
-			/* Report the entry that could not be replaced, not the temporary name. */
-			if (fail_path)
-				copy_str(fail_path, PATH_MAX, final_dst);
-			return -1;
+		/* The new content is staged under a fresh name: a directory's
+		 * name for a directory, a reserved plain file name for
+		 * anything else (rename(2) refuses a file into a directory). */
+		if (staged_dir) {
+			if (make_temp_dir(canon_dst_dir, tmp_dir, fail_path, fail_errno) != 0) {
+				/* Report the entry that could not be replaced, not the temporary name. */
+				if (fail_path)
+					copy_str(fail_path, PATH_MAX, final_dst);
+				return -1;
+			}
+			if (copy_tree_depth(NULL, canon_src, tmp_dir, 1, FILE_CONFLICT_OVERWRITE,
+					    0, NULL, fail_path, fail_errno) != 0) {
+				(void)chmod(tmp_dir, 0700);
+				(void)remove_tree_depth(tmp_dir, 0, NULL, NULL);
+				return -1;
+			}
+		} else {
+			if (reserve_temp_name(canon_dst_dir, tmp_dir, fail_path, fail_errno) != 0) {
+				if (fail_path)
+					copy_str(fail_path, PATH_MAX, final_dst);
+				return -1;
+			}
+			if (copy_tree_depth(NULL, canon_src, tmp_dir, 0, FILE_CONFLICT_OVERWRITE,
+					    0, NULL, fail_path, fail_errno) != 0) {
+				(void)remove_tree_depth(tmp_dir, 0, NULL, NULL);
+				return -1;
+			}
 		}
-		if (copy_tree_depth(canon_src, tmp_dir, 1, FILE_CONFLICT_OVERWRITE,
-				    0, fail_path, fail_errno) != 0) {
-			(void)chmod(tmp_dir, 0700);
+		/* The staged content is whole: the old entry moves into the
+		 * Trash. If the Trash cannot take it, nothing is replaced and
+		 * the pair counts as skipped. */
+		if (replace_trash_old(b, final_dst, trashed, fail_path, fail_errno) != 0) {
+			if (staged_dir)
+				(void)chmod(tmp_dir, 0700);
 			(void)remove_tree_depth(tmp_dir, 0, NULL, NULL);
-			return -1;
+			if (stats && !stats->reason[0])
+				snprintf(stats->reason, sizeof(stats->reason),
+					 "%s", L_("没能把原来的项目移到回收站，没有替换。"));
+			*out_skipped = 1;
+			return 0;
 		}
-		/* The copy is complete; the old tree steps aside under a
-		 * temporary name and is removed only once the copy sits at its
-		 * name, so a failure anywhere here leaves the old tree whole
-		 * and never takes the finished copy away. */
-		if ((old_is_dir ? make_temp_dir(canon_dst_dir, old_dir, fail_path, fail_errno)
-				: reserve_temp_name(canon_dst_dir, old_dir, fail_path, fail_errno)) != 0) {
-			int err = errno;
-
-			(void)chmod(tmp_dir, 0700);
-			(void)remove_tree_depth(tmp_dir, 0, NULL, NULL);
-			if (fail_path)
-				copy_str(fail_path, PATH_MAX, final_dst);
-			if (fail_errno)
-				*fail_errno = err;
-			return -1;
-		}
-		if (file_test_take_fault(FILE_TEST_FAULT_SWAP_OLD) ||
-		    rename(final_dst, old_dir) != 0) {
-			int err = errno;
-
-			if (old_is_dir)
-				(void)rmdir(old_dir);
-			(void)chmod(tmp_dir, 0700);
-			(void)remove_tree_depth(tmp_dir, 0, NULL, NULL);
-			if (fail_path)
-				copy_str(fail_path, PATH_MAX, final_dst);
-			if (fail_errno)
-				*fail_errno = err;
-			return -1;
-		}
+		/* The staged content takes the name. If the rename fails, the
+		 * old entry goes back from the Trash to its place. */
 		if (file_test_take_fault(FILE_TEST_FAULT_PLACE) ||
 		    rename(tmp_dir, final_dst) != 0) {
 			int err = errno;
 
-			if (rename(old_dir, final_dst) != 0) {
-				/* The old tree could not go back; it is whole at
-				 * the temporary name, which is what gets reported. */
-				if (fail_path)
-					copy_str(fail_path, PATH_MAX, old_dir);
-			} else {
-				if (old_is_dir)
-					(void)rmdir(old_dir);
-				if (fail_path)
-					copy_str(fail_path, PATH_MAX, final_dst);
-			}
 			(void)chmod(tmp_dir, 0700);
 			(void)remove_tree_depth(tmp_dir, 0, NULL, NULL);
+			if (replace_trash_put_back(b, trashed, fail_path, fail_errno) != 0 && stats)
+				stats->old_in_trash = 1;
+			if (fail_path)
+				copy_str(fail_path, PATH_MAX, final_dst);
 			if (fail_errno)
 				*fail_errno = err;
 			return -1;
 		}
-		if (remove_tree_depth(old_dir, 0, fail_path, fail_errno) != 0)
-			return -1;
+		if (stats) {
+			++stats->replaced;
+			if (!stats->reason[0])
+				snprintf(stats->reason, sizeof(stats->reason),
+					 L_("已替换「%s」，原来的项目在回收站里。"), dst_base);
+		}
 	} else {
-		if (copy_tree_depth(canon_src, final_dst, dst_exists, FILE_CONFLICT_OVERWRITE,
-				    0, fail_path, fail_errno) != 0) {
+		if (copy_tree_depth(NULL, canon_src, final_dst, dst_exists, FILE_CONFLICT_OVERWRITE,
+				    0, NULL, fail_path, fail_errno) != 0) {
 			if (!dst_exists)
 				(void)remove_tree_depth(final_dst, 0, NULL, NULL);
 			return -1;
@@ -4128,32 +4443,6 @@ int file_browser_rename(struct file_browser *b, const char *old_name, const char
 		return 0;
 	}
 	if (exists && lstat(dst, &dst_st) == 0 &&
-	    (S_ISDIR(dst_st.st_mode) || S_ISDIR(src_st.st_mode))) {
-		/* A directory in the way (or a directory being renamed onto a
-		 * file) steps aside only once the source sits at its name, so
-		 * a failure cannot leave the old tree half-taken-down at the
-		 * visible name. */
-		char fail_path[PATH_MAX] = "";
-		char old_now_at[PATH_MAX];
-		int fail_errno = 0;
-
-		if (source_can_be_renamed(src, fail_path, &fail_errno) != 0 ||
-		    check_tree_removable(dst, 0, fail_path, &fail_errno) != 0) {
-			record_result_error(b, out, L_("覆盖目标失败"), fail_path, fail_errno);
-			return -1;
-		}
-		if (replace_entry(src, dst, old_now_at, fail_path, &fail_errno) != 0 ||
-		    remove_tree_depth(old_now_at, 0, fail_path, &fail_errno) != 0) {
-			record_result_error(b, out, L_("覆盖目标失败"), fail_path, fail_errno);
-			return -1;
-		}
-		final_name[0] = '\0';
-		(void)split_parent_base(dst, dummy_parent, final_name);
-		(void)reload_dir_ex(b, final_name[0] ? final_name : new_name, 0, 0, 0);
-		finalize_single_success(b, out, dst, 0);
-		return 0;
-	}
-	if (exists && lstat(dst, &dst_st) == 0 &&
 	    src_st.st_dev == dst_st.st_dev && src_st.st_ino == dst_st.st_ino) {
 		char fail_path[PATH_MAX] = "";
 		int fail_errno = 0;
@@ -4164,6 +4453,43 @@ int file_browser_rename(struct file_browser *b, const char *old_name, const char
 			record_result_error(b, out, L_("覆盖目标失败"), fail_path, fail_errno);
 			return -1;
 		}
+	}
+	if (exists && lstat(dst, &dst_st) == 0) {
+		/* 「替换」：目的地的旧项（文件、文件夹、链接都可以）先进回收
+		 * 站（带记录，可「还原」），新项再落到名下。旧项进不了回收
+		 * 站就整个不改名（按跳过计）；改名落名失败则把旧项从回收站
+		 * 放回原地（按失败计）。 */
+		char fail_path[PATH_MAX] = "";
+		char trashed[PATH_MAX] = "";
+		int fail_errno = 0;
+
+		if (source_can_be_renamed(src, fail_path, &fail_errno) != 0 ||
+		    can_go_to_trash(b, dst, fail_path, &fail_errno) != 0) {
+			record_result_error(b, out, L_("覆盖目标失败"), fail_path, fail_errno);
+			return -1;
+		}
+		if (replace_trash_old(b, dst, trashed, fail_path, &fail_errno) != 0) {
+			finalize_single_success(b, out, dst, 1);
+			copy_str(out->message, sizeof(out->message), L_("没能把原来的项目移到回收站，没有替换。"));
+			return 0;
+		}
+		if (file_test_take_fault(FILE_TEST_FAULT_PLACE) || rename(src, dst) != 0) {
+			int err = errno;
+			int in_trash = replace_trash_put_back(b, trashed, fail_path, &fail_errno) != 0;
+
+			record_result_error(b, out, L_("重命名失败"), dst, err);
+			if (in_trash)
+				append_note(out, L_("原来的项目在回收站里。"));
+			return -1;
+		}
+		final_name[0] = '\0';
+		(void)split_parent_base(dst, dummy_parent, final_name);
+		(void)reload_dir_ex(b, final_name[0] ? final_name : new_name, 0, 0, 0);
+		finalize_single_success(b, out, dst, 0);
+		out->replaced = 1;
+		snprintf(out->message, sizeof(out->message),
+			 L_("已替换「%s」，原来的项目在回收站里。"), new_name);
+		return 0;
 	}
 	if (rename(src, dst) != 0) {
 		record_result_error(b, out, L_("重命名失败"), dst, errno);
@@ -4186,6 +4512,11 @@ int file_browser_copy_path(struct file_browser *b, const char *src_path, const c
 	int fail_errno = 0;
 	struct stat src_st, dst_dir_st, dst_st;
 	int skipped = 0, exists = 0;
+	/* Whether a waiting entry at the name is a plain one (a file or a
+	 * link): the copied entry then takes its name as a whole, instead of
+	 * pouring into a same-name folder. */
+	int onto_plain = 0;
+	struct copy_stats cstats;
 
 	init_result(out);
 	if (resolve_entry_path(b, src_path, canon_src, fail_path, &fail_errno) != 0) {
@@ -4245,7 +4576,10 @@ int file_browser_copy_path(struct file_browser *b, const char *src_path, const c
 			 L_("「%s」在这里是一个文件夹，没有替换。"), src_base);
 		return 0;
 	}
-	if (copy_tree_depth(canon_src, final_dst, exists, conflict, 0,
+	if (exists && lstat(final_dst, &dst_st) == 0)
+		onto_plain = !S_ISDIR(dst_st.st_mode);
+	memset(&cstats, 0, sizeof(cstats));
+	if (copy_tree_depth(b, canon_src, final_dst, exists, conflict, 0, &cstats,
 			    fail_path, &fail_errno) != 0) {
 		/* A target this run created is taken back down again: half a
 		 * copy must not survive the failed copy. A target that already
@@ -4254,12 +4588,38 @@ int file_browser_copy_path(struct file_browser *b, const char *src_path, const c
 		if (!exists)
 			(void)remove_tree_depth(final_dst, 0, NULL, NULL);
 		record_result_error(b, out, L_("复制失败"), fail_path, fail_errno);
+		if (cstats.old_in_trash)
+			append_note(out, L_("原来的项目在回收站里。"));
 		return -1;
 	}
 	final_base[0] = '\0';
 	(void)split_parent_base(final_dst, dummy_parent, final_base);
 	maybe_reload_view(b, canon_dst_dir, NULL, final_base);
-	finalize_single_success(b, out, final_dst, 0);
+	/* What the copy met: the entry of the paste itself arriving in place
+	 * of a plain entry counts as replaced, and as skipped when the Trash
+	 * would not take that old entry; a folder pouring into a same-name
+	 * folder counts the pairs met inside it (said with a count, not
+	 * `replaced`). The first word about any of them goes with the result
+	 * for the window to show. */
+	finalize_single_success(b, out, final_dst, skipped || (onto_plain && cstats.refused != 0));
+	if (!onto_plain && cstats.refused)
+		out->skipped = cstats.refused;
+	if (onto_plain && cstats.replaced)
+		out->replaced = 1;
+	if (onto_plain) {
+		if (cstats.reason[0])
+			copy_str(out->message, sizeof(out->message), cstats.reason);
+	} else {
+		/* The folder poured into a same-name folder: what it met on
+		 * the way is said with counts, the walk's order being
+		 * nobody's to lean on. */
+		if (cstats.replaced)
+			append_text(out->message, sizeof(out->message),
+				    L_("有 %zu 个同名项目被替换，原来的项目在回收站里。"), cstats.replaced);
+		if (cstats.refused)
+			append_text(out->message, sizeof(out->message),
+				    L_("有 %zu 个同名项目没能把原来的项目移到回收站，没有替换。"), cstats.refused);
+	}
 	return 0;
 }
 
@@ -4306,7 +4666,7 @@ static int move_one_entry(struct file_browser *b, const char *src_path, const ch
 		record_result_error(b, out, L_("移动失败"), canon_src, errno);
 		return -1;
 	}
-	if (move_entry_internal(canon_src, canon_dst_dir, src_base, file_conflict, merge_folders,
+	if (move_entry_internal(b, canon_src, canon_dst_dir, src_base, file_conflict, merge_folders,
 				final_dst, &skipped, &stats, fail_path, &fail_errno) != 0) {
 		if (stats.asked) {
 			/* Not a failure: the move stopped in front of the
@@ -4331,6 +4691,10 @@ static int move_one_entry(struct file_browser *b, const char *src_path, const ch
 			out->succeeded = stats.moved;
 			out->skipped = stats.skipped;
 			out->remaining = stats.remaining;
+			if (stats.replaced)
+				out->replaced = stats.replaced;
+			if (stats.old_in_trash)
+				append_note(out, L_("原来的项目在回收站里。"));
 		}
 		return -1;
 	}
@@ -4345,10 +4709,27 @@ static int move_one_entry(struct file_browser *b, const char *src_path, const ch
 		out->succeeded = stats.moved;
 		out->skipped = stats.skipped;
 	}
+	if (out && stats.replaced) {
+		/* The entry itself arrived by putting the old one into the
+		 * Trash: counted for the window. What the walk of a merge
+		 * replaced inside the folder is said in the message alone. */
+		out->replaced = stats.replaced;
+	}
+	if (out && stats.ran && stats.replaced_inside) {
+		/* The walk of the merge replaced same-name entries on its
+		 * way, each old one into the Trash: said with a count, after
+		 * any word already there. */
+		if (!stats.reason[0])
+			snprintf(stats.reason, sizeof(stats.reason),
+				 L_("有 %zu 个同名项目被替换，原来的项目在回收站里。"), stats.replaced_inside);
+		else
+			append_text(stats.reason, sizeof(stats.reason),
+				    L_("有 %zu 个同名项目被替换，原来的项目在回收站里。"), stats.replaced_inside);
+	}
 	if (out && stats.reason[0]) {
-		/* The why of a spared pair (a file that met a folder), or the
-		   note that there was nothing to carry, goes with the result
-		   for the window to show. */
+		/* The why of a spared pair (a file that met a folder), the note
+		 * that there was nothing to carry, or where the old content of
+		 * a replaced entry went, goes with the result for the window. */
 		copy_str(out->message, sizeof(out->message), stats.reason);
 	}
 	return 0;
@@ -4508,6 +4889,7 @@ static int clipboard_paste_internal(struct file_browser *b, int merge_folders,
 	struct file_op_result agg;
 	enum file_clipboard_op op;
 	char last_dst[PATH_MAX] = "";
+	char replaced_line[FILE_ERROR_MAX] = "";
 	size_t kept_count = 0, asked_at = 0;
 	int track_kept, asked = 0;
 
@@ -4548,6 +4930,7 @@ static int clipboard_paste_internal(struct file_browser *b, int merge_folders,
 			}
 			agg.needs_decision = 1;
 			agg.succeeded += one.succeeded;
+			agg.replaced += one.replaced;
 			agg.skipped += one.skipped;
 			agg.remaining = one.remaining;
 			agg.ask_dst_is_dir = one.ask_dst_is_dir;
@@ -4560,16 +4943,24 @@ static int clipboard_paste_internal(struct file_browser *b, int merge_folders,
 		}
 		if (rc == 0) {
 			agg.succeeded += one.succeeded;
+			agg.replaced += one.replaced;
 			agg.skipped += one.skipped;
-			/* A walk's word about a pair it spared (a file that met
-			 * a folder) rides along for the window to show. */
-			if (!agg.message[0] && one.message[0])
+			/* Two kinds of word ride along for the window to show,
+			 * the first of each kind: why the engine spared a pair
+			 * (a file that met a folder), and where the old entry of
+			 * a replace went. */
+			if (one.replaced) {
+				if (!replaced_line[0])
+					copy_str(replaced_line, sizeof(replaced_line), one.message);
+			} else if (!agg.message[0] && one.message[0]) {
 				copy_str(agg.message, sizeof(agg.message), one.message);
+			}
 			if (one.path[0])
 				copy_str(last_dst, sizeof(last_dst), one.path);
 		} else {
 			agg.succeeded += one.succeeded;
 			agg.skipped += one.skipped;
+			agg.replaced += one.replaced;
 			agg.remaining += one.remaining;
 			if (agg.failed == 0) {
 				agg.err_no = one.err_no;
@@ -4606,6 +4997,11 @@ static int clipboard_paste_internal(struct file_browser *b, int merge_folders,
 	} else {
 		agg.ok = 0;
 		set_error(b, L_("粘贴部分失败"), agg.path, agg.err_no);
+	}
+	if (!asked && replaced_line[0]) {
+		/* The spared pair's why comes first, the replace's line after
+		 * it: one does without the other no longer. */
+		append_text(agg.message, sizeof(agg.message), "%s", replaced_line);
 	}
 	if (out)
 		*out = agg;
@@ -4697,6 +5093,33 @@ size_t file_browser_paste_folder_conflict(const struct file_browser *b, char fir
 		++count;
 	}
 	return count;
+}
+
+/* Whether a copied folder on the clipboard would land on a same-name folder
+ * of the open directory. For a copy, 替换 pours the folder into the folder
+ * already there and replaces the same-name entries inside it, one by one,
+ * instead of swapping the old folder out whole the way a move does — the
+ * window says so where it explains what 替换 will do. An entry pasted
+ * where it already lies is no such pair: it is a copy onto itself. */
+int file_browser_paste_pours_folder(const struct file_browser *b)
+{
+	if (!b || !b->depth || !b->clipboard_count || b->clipboard_op != FILE_CLIPBOARD_COPY)
+		return 0;
+	for (size_t i = 0; i < b->clipboard_count; ++i) {
+		char parent[PATH_MAX], base[NAME_MAX + 1], target[PATH_MAX];
+		struct stat source_st, target_st;
+
+		if (split_parent_base(b->clipboard[i], parent, base) != 0 ||
+		    join_path(target, sizeof(target), b->current_path, base) != 0 ||
+		    lstat(b->clipboard[i], &source_st) != 0 || !S_ISDIR(source_st.st_mode))
+			continue;
+		if (lstat(target, &target_st) != 0 || !S_ISDIR(target_st.st_mode))
+			continue;
+		if (source_st.st_dev == target_st.st_dev && source_st.st_ino == target_st.st_ino)
+			continue;
+		return 1;
+	}
+	return 0;
 }
 
 /* How many clipboard entries would meet a same-name folder with a plain file
@@ -5111,7 +5534,7 @@ static int trash_move_one(struct file_browser *b, const char *raw_path,
 				return -1;
 			}
 		}
-		if (move_entry_internal(canon_src, trash_files, cand, FILE_CONFLICT_SKIP, 0,
+		if (move_entry_internal(b, canon_src, trash_files, cand, FILE_CONFLICT_SKIP, 0,
 					out_trashed, &skipped, NULL, fail_path, fail_errno) != 0) {
 			unlink(cand_info);
 			free(encoded);
@@ -5226,7 +5649,7 @@ int file_browser_trash_selected(struct file_browser *b, struct file_op_result *o
 static int trash_restore_one(struct file_browser *b, const char *trash_name,
 			     enum file_conflict_policy conflict,
 			     char final_dst[PATH_MAX], int *out_skipped,
-			     char out_reason[FILE_ERROR_MAX],
+			     char out_reason[FILE_ERROR_MAX], size_t *out_replaced,
 			     char out_files_dir[PATH_MAX], char out_dst_parent[PATH_MAX],
 			     char fail_path[PATH_MAX], int *fail_errno)
 {
@@ -5341,13 +5764,21 @@ static int trash_restore_one(struct file_browser *b, const char *trash_name,
 		struct merge_stats stats;
 
 		memset(&stats, 0, sizeof(stats));
-		if (move_entry_internal(trash_file, canon_orig_parent, orig_base, conflict, 0,
-					final_dst, out_skipped, &stats, fail_path, fail_errno) != 0)
+		if (move_entry_internal(b, trash_file, canon_orig_parent, orig_base, conflict, 0,
+					final_dst, out_skipped, &stats, fail_path, fail_errno) != 0) {
+			/* The entry that held the place could not be put back
+			 * from the Trash: said along with the failure. */
+			if (out_reason && stats.old_in_trash)
+				copy_str(out_reason, FILE_ERROR_MAX, L_("原来的项目在回收站里。"));
 			return -1;
+		}
 		/* The why of a spared pair (a file restored onto a folder)
-		   rides along for the window to show. */
+		   rides along for the window to show, and a replace (the old
+		   occupant went to the Trash) is counted. */
 		if (out_reason)
 			copy_str(out_reason, FILE_ERROR_MAX, stats.reason);
+		if (out_replaced)
+			*out_replaced = stats.replaced;
 	}
 	if (!*out_skipped)
 		(void)unlink(info_file);
@@ -5368,16 +5799,21 @@ int file_browser_restore_entry(struct file_browser *b, const char *trash_name,
 	char final_dst[PATH_MAX] = "", files_dir[PATH_MAX] = "", dst_parent[PATH_MAX] = "";
 	char reason[FILE_ERROR_MAX] = "";
 	char fail_path[PATH_MAX] = "";
+	size_t replaced = 0;
 	int fail_errno = 0, skipped = 0;
 
 	init_result(out);
 	if (trash_restore_one(b, trash_name, conflict, final_dst, &skipped,
-			      reason, files_dir, dst_parent, fail_path, &fail_errno) != 0) {
+			      reason, &replaced, files_dir, dst_parent, fail_path, &fail_errno) != 0) {
 		record_result_error(b, out, L_("从回收站还原失败"), fail_path, fail_errno);
+		if (reason[0])
+			append_note(out, reason);
 		return -1;
 	}
 	maybe_reload_view(b, files_dir, dst_parent, NULL);
 	finalize_single_success(b, out, final_dst, skipped);
+	if (out && replaced)
+		out->replaced = replaced;
 	if (out && reason[0])
 		copy_str(out->message, sizeof(out->message), reason);
 	return 0;
@@ -5390,6 +5826,7 @@ int file_browser_restore_selected(struct file_browser *b, enum file_conflict_pol
 	size_t count = 0;
 	struct file_op_result agg;
 	char last_dst[PATH_MAX] = "";
+	char replaced_line[FILE_ERROR_MAX] = "";
 
 	init_result(out);
 	memset(&agg, 0, sizeof(agg));
@@ -5405,23 +5842,35 @@ int file_browser_restore_selected(struct file_browser *b, enum file_conflict_pol
 	for (size_t i = 0; i < count; ++i) {
 		char final_dst[PATH_MAX] = "", fail_path[PATH_MAX] = "";
 		char reason[FILE_ERROR_MAX] = "";
+		size_t replaced_i = 0;
 		int fail_errno = 0, skipped = 0;
 
 		if (trash_restore_one(b, names[i], conflict, final_dst, &skipped,
-				      reason, NULL, NULL, fail_path, &fail_errno) == 0) {
+				      reason, &replaced_i, NULL, NULL, fail_path, &fail_errno) == 0) {
 			if (skipped)
 				++agg.skipped;
 			else
 				++agg.succeeded;
 			/* The why of a spared pair goes along, the first one
-			   winning, the way the engine reports its failures. */
-			if (!agg.message[0] && reason[0])
+			 * winning, the way the engine reports its failures; the
+			 * line of the first entry that replaced what was in its
+			 * way goes along after it. */
+			if (replaced_i) {
+				if (!replaced_line[0])
+					copy_str(replaced_line, sizeof(replaced_line), reason);
+			} else if (!agg.message[0] && reason[0]) {
 				copy_str(agg.message, sizeof(agg.message), reason);
+			}
+			agg.replaced += replaced_i;
 			copy_str(last_dst, sizeof(last_dst), final_dst);
 		} else {
 			record_result_error(b, &agg, L_("从回收站还原失败"), fail_path, fail_errno);
+			if (reason[0])
+				append_note(&agg, reason);
 		}
 	}
+	if (replaced_line[0])
+		append_text(agg.message, sizeof(agg.message), "%s", replaced_line);
 	for (size_t i = 0; i < count; ++i)
 		free(names[i]);
 	free(names);

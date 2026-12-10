@@ -21,14 +21,8 @@
 「%s」在这里是一个文件夹，不会替换。	\"%s\" is a folder here and will not be replaced.
 要粘贴的项目里有 %zu 个在这里是文件夹，不会替换。	%zu of the items to paste are folders here and will not be replaced.
 移动到同名文件夹	Move to the same-name folder
-「%s」在这里已经有一个同名的文件夹。	A folder with the same name as \"%s\" is already here.
-要移动的项目里有 %zu 个同名的文件夹，例如「%s」。	%zu of the items to move are folders of the same name, for example \"%s\".
-%s这个答案也用于这次移动里其余的同名文件。取消：剩下的不再移动，已移入的保留。	%sThis answer also applies to the other items of the same name in this move. Cancel: the rest are not moved, and what moved in stays.
-「%s」在这里已存在。这个答案也用于这次移动里其余的同名文件。取消：剩下的不再移动，已移入的保留。	\"%s\" already exists here. This answer also applies to the other items of the same name in this move. Cancel: the rest are not moved, and what moved in stays.
 「%s」在这里是一个文件夹，文件不会替换它。	\"%s\" is a folder here; a file will not replace it.
-这里已经有「%s」。要替换它，还是换一个名字？	\"%s\" is already here. Replace it, or pick another name?
 这个条目的记录指向另一个名字的文件：%s。	The record of this entry points at a file of another name: %s.
 「%s」原来的位置是 %s，那里现在是一个文件夹，不会替换。	The original place of \"%s\" was %s, where a folder sits now; nothing will be replaced.
-「%s」原来的位置是 %s，那里现在有一个同名的项目。	The original place of \"%s\" was %s, where an entry of the same name sits now.
 合并	Merge
 替换	Replace

@@ -100,6 +100,14 @@ struct file_op_result {
 	size_t remaining;
 	size_t ask_failed;
 	char ask_fail_path[PATH_MAX];
+	/* 「替换 / 覆盖」不再毁掉旧项：旧项带着记录进回收站（可「还原」）。
+	 * replaced 计这次操作里有几个条目是替换着到位的：条目自己顶替了目的
+	 * 地的一项，那一项进了回收站。文件夹合并（游走）里面被替换的同名项
+	 * 目不在这里计，message 里带着数目（「有 N 个同名项目被替换，原来的
+	 * 项目在回收站里。」）。旧项进不了回收站的那一对按跳过计，message
+	 * 说明原因；替换后新项落名失败则旧项放回原地，该条目按失败计（放
+	 * 不回去时 message 里带一句「原来的项目在回收站里。」）。 */
+	size_t replaced;
 };
 
 struct file_browser {
@@ -261,6 +269,12 @@ size_t file_browser_paste_conflicts(const struct file_browser *, char first[NAME
  * is the file question the merge asks on its way, and is not counted here.
  * The first such folder's name is copied out. */
 size_t file_browser_paste_folder_conflict(const struct file_browser *, char first[NAME_MAX + 1]);
+/* Whether a COPIED folder on the clipboard would land on a same-name folder
+ * of the open directory (1) or not (0): for a copy, 替换 pours the folder
+ * into the folder already there, replacing the same-name entries inside it
+ * one by one, instead of swapping the old folder out whole the way a move
+ * does. An entry pasted where it already lies is no such pair. */
+int file_browser_paste_pours_folder(const struct file_browser *);
 /* How many clipboard entries would meet a same-name FOLDER with a plain file
  * of their own — the pairs a file can never win, and the ones the window asks
  * about without a 替换 answer. When this is every conflict of the paste, the

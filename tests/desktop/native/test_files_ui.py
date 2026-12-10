@@ -514,6 +514,7 @@ def run():
         must(dialog(current) == 4 and current_button(current, 4) == 2, "a dialog asks what to do about the name that is taken")
         click(BUTTONS[4][0], BUTTON_Y)
         must((fresh / "1资料.txt").read_text(encoding="utf-8") == "资料一" and dialog(view()) == 0, "覆盖 puts the copy over the file")
+        must((trash / "1资料.txt").read_text(encoding="utf-8") == "改过", "and the file that was in the way waits in the trash")
         (fresh / "1资料.txt").write_text("改过", encoding="utf-8")
         send(b"\x16")
         must(dialog(view()) == 4, "it asks again")
@@ -540,6 +541,8 @@ def run():
         click(BUTTONS[4][0], BUTTON_Y)
         must((project / "1资料.txt").read_text(encoding="utf-8") == "资料一" and not (fresh / "1资料.txt").exists(),
             "覆盖 moves the cut entry over the one in the way")
+        must((trash / "1资料 (2).txt").read_text(encoding="utf-8") == "资料一",
+            "and the file that was in the way waits in the trash under the next free name")
         listing(5, "the listing after the move")
         pick(2)
         click(COPY, TOOLS_Y)
@@ -591,11 +594,36 @@ def run():
         click(BUTTONS[4][0], BUTTON_Y)
         must(not (project / "三.txt").exists() and (project / "2计划.md").read_text(encoding="utf-8") == "资料一",
             "覆盖 puts the renamed file under the taken name")
+        must((trash / "2计划.md").read_text(encoding="utf-8") == "计划", "and the file that was in the way waits in the trash")
 
         # The trash: the toolbar, restore, delete for good, and emptying it.
         # 0临时.txt has been waiting in the trash since Delete was tried; it is
         # restored to 子目录 first, so that the later rounds have the trash to
-        # themselves.
+        # themselves. The three 覆盖 above put the files that were in the way
+        # into the trash as well: each is deleted for good from the last row
+        # it is on, until the waiting file is alone again.
+        click(261, place_y(4))
+        current = view()
+        must(shown(current) == [0, 1, 2, 3] and current_place(current) == [4],
+            "the trash of the sidebar opens with the waiting file and the three replaced ones")
+        must(sorted(path.name for path in trash.iterdir()) == ["0临时.txt", "1资料 (2).txt", "1资料.txt", "2计划.md"],
+            "they are the three files that were replaced: %r" % sorted(path.name for path in trash.iterdir()))
+        for bottom in (3, 2, 1):
+            context(bottom)
+            must(menu_open(view(), 559, row_y(bottom)), "the menu of the entry on the last row opens")
+            click(*menu_point(559, row_y(bottom), 1, 84))
+            current = view()
+            must(dialog(current) == 2 and current_button(current, 2) == 1, "彻底删除 asks first, starting on 取消")
+            click(BUTTONS[2][0], BUTTON_Y)
+            must(shown(view()) == list(range(bottom)), "the entry on row %d is gone for good" % bottom)
+        must([path.name for path in trash.iterdir()] == ["0临时.txt"] and
+            [path.name for path in (trash.parent / "info").iterdir()] == ["0临时.txt.trashinfo"],
+            "only the waiting 0临时.txt is left, with its record")
+        # Back in the project folder for the rounds of the trash itself.
+        click(261, place_y(0))
+        listing(6, "the home")
+        pick(4)
+        send(b"\r")
         listing(4, "the folder after 覆盖")
         pick(2)
         click(DELETE, TOOLS_Y)

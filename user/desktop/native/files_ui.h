@@ -66,6 +66,7 @@ struct files_ui {
 	int paste_merge;		/* the paste on the way merges same-name folders (the 合并 answer) */
 	size_t paste_done_moved;	/* what the paste moved before it stopped to ask */
 	size_t paste_done_skipped;	/* and what it skipped on the way there */
+	size_t paste_done_replaced;	/* and how many old entries it put into the Trash for a replace */
 	int drag_row;			/* the row a range is being dragged to, -1 none */
 	int last_row;			/* the row of the last click, for the next click to open it */
 	int64_t last_click;		/* when the last click happened, milliseconds */

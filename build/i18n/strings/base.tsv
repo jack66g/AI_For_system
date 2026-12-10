@@ -94,7 +94,6 @@ X11 应用已退出。	The X11 app exited.
 X11 时钟 Ctrl+W	X11 clock Ctrl+W
 ← / → / Home / End · Shift+方向键 · 鼠标拖选	← / → / Home / End · Shift+arrows · mouse drag-select
 「%s」	\"%s\"
-「%s」在这里已经存在。	\"%s\" already exists here.
 「%s」是文件：%s，修改于 %s。	\"%s\" is a file: %s, modified %s.
 「%s」现在不可用。	\"%s\" is unavailable now.
 「.」和「..」是系统保留的名字，请换一个。	\".\" and \"..\" are reserved names; pick another.
@@ -742,7 +741,6 @@ X11 时钟 Ctrl+W	X11 clock Ctrl+W
 草稿已达 4 KiB，请删减后发送。	Draft reached 4 KiB; trim it and send.
 草稿暂不可用。	Draft unavailable.
 草稿格式或卡片不符合预览要求。请让 AI 生成更短的布局。	The draft format or cards do not meet preview rules. Ask the AI for a shorter layout.
-要粘贴的项目里有 %zu 个在这里已经存在，例如「%s」。	%zu of the items to paste already exist here, e.g. \"%s\".
 覆盖同名文件失败	Failed to overwrite the file with the same name
 覆盖目标失败	Failed to overwrite the target
 观察连接在线	Observer link online

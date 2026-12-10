@@ -102,6 +102,56 @@ static void expect_ok(int rc, const struct file_op_result *r, const struct file_
 	}
 }
 
+/* 「替换 / 覆盖」成功：rc 0、计数如实、message 点明旧项去了回收站。 */
+static void expect_replaced(int rc, const struct file_op_result *r, const struct file_browser *b,
+			    const char *path, const char *what)
+{
+	CHECK_I(rc, 0, what);
+	CHECK_I(r->ok, 1, what);
+	CHECK_I(r->failed, 0, what);
+	CHECK_I(r->succeeded, 1, what);
+	CHECK_I(r->skipped, 0, what);
+	CHECK_I(r->replaced, 1, what);
+	CHECK(strstr(r->message, "已替换「") != NULL && strstr(r->message, "原来的项目在回收站里。") != NULL,
+	      "%s: the result says the entry was replaced and the old one went to the Trash: %s",
+	      what, r->message);
+	if (path)
+		CHECK_S(r->path, path, what);
+	if (b) {
+		CHECK_I(file_browser_last_errno(b), 0, what);
+		CHECK_S(file_browser_last_error_path(b), "", what);
+		CHECK_S(file_browser_last_error(b), "", what);
+		CHECK_I(b->error, 0, what);
+	}
+}
+
+/* A copied folder poured into its same-name folder (W4): a success, the
+ * folder itself no replace (replaced stays 0), the same-name entries it
+ * met inside replaced through the Trash and said with a count. */
+static void expect_poured(int rc, const struct file_op_result *r, const struct file_browser *b,
+			  const char *path, size_t replaced, const char *what)
+{
+	char want[64];
+
+	CHECK_I(rc, 0, what);
+	CHECK_I(r->ok, 1, what);
+	CHECK_I(r->failed, 0, what);
+	CHECK_I(r->succeeded, 1, what);
+	CHECK_I(r->skipped, 0, what);
+	CHECK_I(r->replaced, 0, what);
+	snprintf(want, sizeof(want), "有 %zu 个同名项目被替换", replaced);
+	CHECK(strstr(r->message, want) != NULL && strstr(r->message, "原来的项目在回收站里。") != NULL,
+	      "%s: the result counts the entries replaced inside: %s", what, r->message);
+	if (path)
+		CHECK_S(r->path, path, what);
+	if (b) {
+		CHECK_I(file_browser_last_errno(b), 0, what);
+		CHECK_S(file_browser_last_error_path(b), "", what);
+		CHECK_S(file_browser_last_error(b), "", what);
+		CHECK_I(b->error, 0, what);
+	}
+}
+
 /* A failed operation: rc -1, errno and path in the result and in the browser. */
 static void expect_fail(int rc, const struct file_op_result *r, const struct file_browser *b,
 			int err, const char *path, const char *what)
@@ -1773,7 +1823,7 @@ static void test_mkdir_rename(void)
 	CHECK_S(focused_name(&b), "新名字 (2).txt", "the cursor follows the autorenamed entry");
 
 	rc = file_browser_rename(&b, "第三个.txt", "新名字.txt", FILE_CONFLICT_OVERWRITE, &r);
-	expect_ok(rc, &r, &b, 1, 0, join(p, s.work, "新名字.txt"), "rename onto an existing name with OVERWRITE");
+	expect_replaced(rc, &r, &b, join(p, s.work, "新名字.txt"), "rename onto an existing name with OVERWRITE");
 	CHECK(text_is(join(p, s.work, "新名字.txt"), "content 三\n"), "OVERWRITE replaces the target");
 	CHECK(!exists(join(p, s.work, "第三个.txt")), "the source name is gone after OVERWRITE");
 
@@ -1785,8 +1835,10 @@ static void test_mkdir_rename(void)
 	      "only the new spelling exists");
 
 	/*
-	 * Renaming over a directory that cannot be emptied fails before that
-	 * directory is touched.
+	 * Renaming over a directory that cannot be emptied. W4: the old
+	 * directory no longer has to be taken down before the new one takes
+	 * its name — it goes whole into the Trash with one rename, locked
+	 * subfolder and all, and nothing of it is deleted.
 	 */
 	make_dir(join(p, s.work, "rename_new"), 0755);
 	make_file(join(p, s.work, "rename_new/in.txt"), "in\n", 0644);
@@ -1801,30 +1853,33 @@ static void test_mkdir_rename(void)
 	if (chmod(join(p, s.work, "rename_old/locked"), 0000) != 0)
 		die("cannot make rename_old/locked unreadable: %s", strerror(errno));
 	CHECK(file_browser_refresh(&b) == 0, "refresh before renaming over a directory that cannot be emptied");
-	rc = file_browser_rename(&b, "rename_new", "rename_old", FILE_CONFLICT_OVERWRITE, &r);
-	expect_fail(rc, &r, &b, EACCES, join(p, s.work, "rename_old/locked"),
-		    "rename over a directory that cannot be emptied");
 	{
-		int all_there = 1;
+		char files[PATH_MAX], info[PATH_MAX];
+		int all_there;
 
+		CHECK(file_browser_trash_dir(&b, files, info) == 0, "the sandbox trash resolves");
+		rc = file_browser_rename(&b, "rename_new", "rename_old", FILE_CONFLICT_OVERWRITE, &r);
+		expect_replaced(rc, &r, &b, join(p, s.work, "rename_old"),
+				"rename over a directory that cannot be emptied");
+		CHECK(!exists(join(p, s.work, "rename_old/old00.txt")) &&
+		      text_is(join(p, s.work, "rename_old/in.txt"), "in\n"),
+		      "the new directory holds the name");
+		join(q, files, "rename_old");
+		all_there = is_dir(join(p, q, "locked")) ? 1 : 0;
 		for (i = 0; i < 32; ++i) {
 			char name[NAME_MAX + 1];
 
 			snprintf(name, sizeof(name), "old%02zu.txt", i);
-			if (!text_is(join(p, join(q, s.work, "rename_old"), name), "keep\n"))
+			if (!text_is(join(p, q, name), "keep\n"))
 				all_there = 0;
 		}
-		CHECK(all_there, "no file of the old target was deleted by the failed rename");
+		CHECK(all_there, "the old directory waits whole in the Trash, locked subfolder and all");
+		CHECK(exists(join(p, info, "rename_old.trashinfo")), "with its record");
+		if (chmod(join(p, q, "locked"), 0755) != 0)
+			die("cannot restore the locked subfolder in the Trash: %s", strerror(errno));
+		CHECK(text_is(join(p, join(q, files, "rename_old"), "locked/b.txt"), "b\n"),
+		      "the locked subfolder came along whole");
 	}
-	CHECK(text_is(join(p, s.work, "rename_new/in.txt"), "in\n"), "the source kept its content");
-	if (chmod(join(p, s.work, "rename_old/locked"), 0755) != 0)
-		die("cannot restore rename_old/locked: %s", strerror(errno));
-	rc = file_browser_rename(&b, "rename_new", "rename_old", FILE_CONFLICT_OVERWRITE, &r);
-	expect_ok(rc, &r, &b, 1, 0, join(p, s.work, "rename_old"), "the same rename once the old target can be emptied");
-	CHECK(!exists(join(p, s.work, "rename_old/old00.txt")) &&
-	      !exists(join(p, s.work, "rename_old/locked")) &&
-	      text_is(join(p, s.work, "rename_old/in.txt"), "in\n"),
-	      "the old target was replaced");
 
 	list_dir(s.work, &before);
 	if (chmod(s.work, 0500) != 0)
@@ -1896,7 +1951,7 @@ static void test_copy_move(void)
 	make_file(join(p, src, "报告.txt"), "second version\n", 0640);
 	set_times(p, BASE_TIME + 100, 0);
 	rc = file_browser_copy_path(&b, "报告.txt", dst, FILE_CONFLICT_OVERWRITE, &r);
-	expect_ok(rc, &r, &b, 1, 0, join(p, dst, "报告.txt"), "copy onto an existing name with OVERWRITE");
+	expect_replaced(rc, &r, &b, join(p, dst, "报告.txt"), "copy onto an existing name with OVERWRITE");
 	CHECK(text_is(join(p, dst, "报告.txt"), "second version\n"), "OVERWRITE replaces the old copy");
 	rc = file_browser_copy_path(&b, "报告.txt", dst, FILE_CONFLICT_AUTORENAME, &r);
 	expect_ok(rc, &r, &b, 1, 0, join(p, dst, "报告 (2).txt"), "copy onto an existing name with AUTORENAME");
@@ -1916,11 +1971,27 @@ static void test_copy_move(void)
 	make_blob(join(p, src, "data/a.bin"), 300 * 1024, 8, 0600);
 	set_times(p, BASE_TIME + 7, 0);
 	rc = file_browser_copy_path(&b, "data", dst, FILE_CONFLICT_OVERWRITE, &r);
-	expect_ok(rc, &r, &b, 1, 0, join(p, dst, "data"), "copy over an existing directory with OVERWRITE");
+	/* W4: the folder merges as before, but the same-name entries of the
+	 * old copy it meets (a.bin, .hidden and the link) each went into the
+	 * Trash before the new one took the name. */
+	expect_poured(rc, &r, &b, join(p, dst, "data"), 3, "copy over an existing directory with OVERWRITE");
 	CHECK_TREE(join(q, src, "data/a.bin"), join(p, dst, "data/a.bin"), "the updated file inside the tree");
 	CHECK(text_is(join(p, join(q, dst, "data"), "extra.txt"), "extra\n"),
 	      "the file only present at the target survives");
 	CHECK_TREE(join(q, src, "data/sub"), join(p, dst, "data/sub"), "the untouched subdirectory");
+	{
+		char files[PATH_MAX], info[PATH_MAX];
+
+		CHECK(file_browser_trash_dir(&b, files, info) == 0, "the sandbox trash resolves");
+		CHECK(exists(join(p, files, "a.bin")) && exists(join(p, files, ".hidden")) &&
+		      exists(join(p, files, "link")),
+		      "the three old same-name entries wait in the Trash");
+		CHECK(exists(join(p, info, "a.bin.trashinfo")) &&
+		      exists(join(p, info, ".hidden.trashinfo")) &&
+		      exists(join(p, info, "link.trashinfo")),
+		      "each with its record");
+		CHECK_I(file_browser_trash_count(&b), 4, "the replaced copy and the three entries are all the Trash holds");
+	}
 
 	make_blob(join(p, ref, "a8.bin"), 300 * 1024, 8, 0600);
 	set_times(join(p, ref, "a8.bin"), BASE_TIME + 7, 0);
@@ -1999,7 +2070,9 @@ static void test_copy_move(void)
 
 	/* Unreadable entries inside the source tree leave the old target alone. */
 	rc = file_browser_copy_path(&b, "data", dst, FILE_CONFLICT_OVERWRITE, &r);
-	expect_ok(rc, &r, &b, 1, 0, join(p, dst, "data"), "bring the old copy level with the source");
+	/* W4: the same three same-name entries of the old copy go into the
+	 * Trash again before the copy levels them with the source. */
+	expect_poured(rc, &r, &b, join(p, dst, "data"), 3, "bring the old copy level with the source");
 	keep_reference(join(p, dst, "data"), join(q, ref, "data_before"));
 	if (chmod(join(p, src, "data/a.bin"), 0000) != 0)
 		die("cannot make a.bin unreadable: %s", strerror(errno));
@@ -2082,7 +2155,7 @@ static void test_copy_move(void)
 	make_file(join(p, src, "m.txt"), "NEW\n", 0644);
 	CHECK(file_browser_refresh(&b) == 0, "refresh before moving with OVERWRITE");
 	rc = file_browser_move_path(&b, "m.txt", dst, FILE_CONFLICT_OVERWRITE, &r);
-	expect_ok(rc, &r, &b, 1, 0, join(p, dst, "m.txt"), "move onto an existing name with OVERWRITE");
+	expect_replaced(rc, &r, &b, join(p, dst, "m.txt"), "move onto an existing name with OVERWRITE");
 	CHECK(text_is(join(p, dst, "m.txt"), "NEW\n"), "OVERWRITE replaces the target");
 	CHECK(text_is(join(p, dst, "m (2).txt"), "M\n"), "OVERWRITE leaves other entries alone");
 
@@ -2200,13 +2273,16 @@ static void test_copy_move(void)
 		die("cannot restore ro: %s", strerror(errno));
 	/* With write permission the same move goes through and replaces the target. */
 	rc = file_browser_move_path(&b, "ro/tree", dst, FILE_CONFLICT_OVERWRITE, &r);
-	expect_ok(rc, &r, &b, 1, 0, join(p, dst, "tree"), "move a directory over an old one with OVERWRITE");
+	expect_replaced(rc, &r, &b, join(p, dst, "tree"), "move a directory over an old one with OVERWRITE");
 	CHECK(!exists(join(p, join(q, dst, "tree"), "old.txt")), "the old content of the target is gone");
 	CHECK(text_is(join(p, join(q, dst, "tree"), "new.txt"), "NEW TREE\n"), "the new content is in place");
 
 	/*
-	 * An old target that cannot be emptied is not deleted halfway for a
-	 * move or copy that then fails.
+	 * An old target that cannot be emptied. W4: nothing of it is deleted
+	 * for a move or copy that then fails — a file over it still replaces
+	 * nothing (the pair is skipped, with the why), and a directory over it
+	 * sends the old folder whole into the Trash with one rename, locked
+	 * subfolder and all.
 	 */
 	make_dir(join(p, src, "old"), 0755);
 	make_file(join(p, join(q, src, "old"), "new.txt"), "NEW\n", 0644);
@@ -2260,30 +2336,34 @@ static void test_copy_move(void)
 	check_no_temp_files(dst, "temporary files left behind after the skipped copy");
 	if (chmod(v, 0755) != 0)
 		die("cannot restore old_file/locked: %s", strerror(errno));
-	rc = file_browser_move_path(&b, "old", dst, FILE_CONFLICT_OVERWRITE, &r);
-	expect_fail(rc, &r, &b, EACCES, q, "move a directory over one that cannot be emptied");
-	CHECK(is_dir(join(p, dst, "old")), "the old target directory is still there");
 	{
-		int all_there = 1;
+		char files[PATH_MAX], info[PATH_MAX], trashed[PATH_MAX];
+		int all_there;
 
+		CHECK(file_browser_trash_dir(&b, files, info) == 0, "the sandbox trash resolves");
+		join(trashed, files, "old");
+		CHECK(!exists(trashed), "the Trash holds no entry called old yet");
+		rc = file_browser_move_path(&b, "old", dst, FILE_CONFLICT_OVERWRITE, &r);
+		expect_replaced(rc, &r, &b, join(p, dst, "old"), "move a directory over one that cannot be emptied");
+		CHECK(!exists(join(p, src, "old")), "the source is gone after the move");
+		CHECK(!exists(join(p, dst, "old/old00.txt")) && !exists(join(p, dst, "old/locked")),
+		      "the old content left the name after the move");
+		CHECK_TREE(join(u, ref, "old_new"), join(p, dst, "old"), "the directory after the overwriting move");
+		all_there = is_dir(join(p, trashed, "locked")) ? 1 : 0;
 		for (int i = 0; i < 32; ++i) {
 			char name[NAME_MAX + 1];
 
 			snprintf(name, sizeof(name), "old%02d.txt", i);
-			if (!text_is(join(p, join(u, dst, "old"), name), "old\n"))
+			if (!text_is(join(p, trashed, name), "old\n"))
 				all_there = 0;
 		}
-		CHECK(all_there, "no file of the old target was deleted by the failed move");
+		CHECK(all_there, "the old target waits whole in the Trash, locked subfolder and all");
+		CHECK(exists(join(p, info, "old.trashinfo")), "and its record is there");
+		if (chmod(join(p, trashed, "locked"), 0755) != 0)
+			die("cannot restore the locked subfolder in the Trash: %s", strerror(errno));
+		CHECK(text_is(join(p, trashed, "locked/b.txt"), "B\n"),
+		      "the locked subfolder came along whole");
 	}
-	CHECK(exists(join(p, src, "old/new.txt")), "the source stayed where it was");
-	if (chmod(q, 0755) != 0)
-		die("cannot restore locked: %s", strerror(errno));
-	rc = file_browser_move_path(&b, "old", dst, FILE_CONFLICT_OVERWRITE, &r);
-	expect_ok(rc, &r, &b, 1, 0, join(p, dst, "old"), "the same move once the old target can be emptied");
-	CHECK(!exists(join(p, src, "old")), "the source is gone after the move");
-	CHECK(!exists(join(p, dst, "old/old00.txt")) && !exists(join(p, dst, "old/locked")),
-	      "the old content is gone after the successful move");
-	CHECK_TREE(join(u, ref, "old_new"), join(p, dst, "old"), "the directory after the overwriting move");
 
 	file_browser_close(&b);
 }
@@ -2374,7 +2454,7 @@ static void test_cross_filesystem(void)
 	make_file(join(p, src, "file.txt"), "NEW\n", 0644);
 	CHECK(file_browser_refresh(&b) == 0, "refresh before the overwriting move");
 	rc = file_browser_move_path(&b, "file.txt", xdst, FILE_CONFLICT_OVERWRITE, &r);
-	expect_ok(rc, &r, &b, 1, 0, join(p, xdst, "file.txt"), "cross-filesystem move with OVERWRITE");
+	expect_replaced(rc, &r, &b, join(p, xdst, "file.txt"), "cross-filesystem move with OVERWRITE");
 	CHECK(text_is(join(p, xdst, "file.txt"), "NEW\n"), "OVERWRITE replaced the old file");
 
 	/* An old target directory is replaced as a whole. */
@@ -2382,7 +2462,7 @@ static void test_cross_filesystem(void)
 	keep_reference(join(p, src, "tree"), join(q, ref, "tree2"));
 	make_file(join(p, join(q, xdst, "tree"), "stale.txt"), "STALE\n", 0644);
 	rc = file_browser_move_path(&b, "tree", xdst, FILE_CONFLICT_OVERWRITE, &r);
-	expect_ok(rc, &r, &b, 1, 0, join(p, xdst, "tree"), "move a directory over an old one on another filesystem");
+	expect_replaced(rc, &r, &b, join(p, xdst, "tree"), "move a directory over an old one on another filesystem");
 	CHECK_TREE(join(q, ref, "tree2"), join(p, xdst, "tree"), "the directory after the overwriting move");
 	CHECK(!exists(join(p, join(q, xdst, "tree"), "stale.txt")), "the stale file of the old target is gone");
 
@@ -2540,7 +2620,7 @@ static void test_cross_filesystem(void)
 	if (chmod(u, 0755) != 0)
 		die("cannot restore locked: %s", strerror(errno));
 	rc = file_browser_move_path(&b, "cold", xdst, FILE_CONFLICT_OVERWRITE, &r);
-	expect_ok(rc, &r, &b, 1, 0, join(p, xdst, "cold"), "the same move once the old target can be emptied");
+	expect_replaced(rc, &r, &b, join(p, xdst, "cold"), "the same move once the old target can be emptied");
 	CHECK(!exists(join(p, src, "cold")), "the source is gone after the move");
 	CHECK(!exists(join(p, xdst, "cold/old00.txt")) && !exists(join(p, xdst, "cold/locked")),
 	      "the old content is gone after the successful move");
@@ -2802,12 +2882,68 @@ static void test_clipboard(void)
 	      "AUTORENAME pasted one (2).txt and two (2).txt");
 	CHECK(text_is(join(p, dest1, "one.txt"), "one\n"), "AUTORENAME leaves the first copies alone");
 
+	/* W4: the same copy pasted with 替换 lands on its own earlier copies:
+	 * each old copy goes into the Trash first, and the sources stay in a —
+	 * a copy moves nothing. */
+	rc = file_browser_clipboard_paste(&b, FILE_CONFLICT_OVERWRITE, &r);
+	CHECK_I(rc, 0, "paste two copied rows onto their own earlier copies");
+	CHECK_I(r.ok, 1, "the replacing copy-paste is a success");
+	CHECK_I(r.failed, 0, "and nothing failed");
+	CHECK_I(r.succeeded, 2, "both rows arrived");
+	CHECK_I(r.skipped, 0, "nothing was skipped");
+	CHECK_I(r.replaced, 2, "both arrived by replacing an old copy");
+	CHECK(strstr(r.message, "已替换「one.txt」，原来的项目在回收站里。") != NULL,
+	      "the result says where the old copies went: %s", r.message);
+	CHECK(exists(join(p, a, "one.txt")) && exists(join(p, a, "two.txt")),
+	      "the sources stay in a: a copy moves nothing");
+	{
+		char files[PATH_MAX], info[PATH_MAX];
+
+		CHECK(file_browser_trash_dir(&b, files, info) == 0, "the sandbox trash resolves");
+		CHECK(text_is(join(p, files, "one.txt"), "one\n") && text_is(join(p, files, "two.txt"), "two\n") &&
+		      exists(join(p, info, "one.txt.trashinfo")) && exists(join(p, info, "two.txt.trashinfo")),
+		      "the two old copies wait in the Trash, each with its record");
+		CHECK_I(file_browser_trash_count(&b), 2, "and they are all the Trash holds");
+	}
+
 	CHECK(file_browser_navigate(&b, dest2) == 0, "navigate to dest2");
 	rc = file_browser_clipboard_paste(&b, FILE_CONFLICT_OVERWRITE, &r);
 	expect_ok(rc, &r, &b, 2, 0, NULL, "paste the same copy somewhere else");
 	CHECK(text_is(join(p, dest2, "two.txt"), "two\n"), "two.txt arrived in dest2");
 	CHECK_I(file_browser_clipboard_count(&b), 2, "the copy can be pasted again");
 	file_browser_clipboard_clear(&b);
+
+	/* What the window's question says about 替换 rests on
+	 * file_browser_paste_pours_folder: a copied folder meeting a
+	 * same-name folder pours into it — never a plain pair, never a move
+	 * (it asks the merge question instead), and never an entry pasted
+	 * where it already lies. */
+	{
+		char first[NAME_MAX + 1];
+
+		CHECK_I(file_browser_paste_pours_folder(&b), 0, "with the clipboard empty nothing pours");
+		CHECK_I(file_browser_paste_pours_folder(NULL), 0, "no browser, no pour");
+		CHECK(file_browser_navigate(&b, a) == 0, "navigate back to a for a folder copy");
+		CHECK(file_browser_select_single(&b, find_index(&b, "dir")) == 0, "select dir");
+		CHECK(file_browser_clipboard_copy(&b) == 0, "copy dir");
+		CHECK_I(file_browser_paste_pours_folder(&b), 0,
+			"pasted where it lies, the copy of dir would land on itself: no pour");
+		CHECK(file_browser_navigate(&b, dest1) == 0, "navigate to dest1");
+		CHECK_I(file_browser_paste_pours_folder(&b), 0, "no folder called dir waits there yet");
+		rc = file_browser_clipboard_paste(&b, FILE_CONFLICT_OVERWRITE, &r);
+		expect_ok(rc, &r, &b, 1, 0, join(p, dest1, "dir"), "copy dir into dest1");
+		CHECK_I(file_browser_paste_pours_folder(&b), 1, "a copy of dir onto the folder dir pours into it");
+		CHECK(file_browser_navigate(&b, a) == 0, "navigate back to a for a move");
+		CHECK(file_browser_select_single(&b, find_index(&b, "dir")) == 0, "select dir again");
+		CHECK(file_browser_clipboard_cut(&b) == 0, "cut dir");
+		CHECK(file_browser_navigate(&b, dest1) == 0, "navigate to dest1");
+		CHECK_I(file_browser_paste_pours_folder(&b), 0, "a move is no pour: it asks the merge question");
+		CHECK_I(file_browser_paste_folder_conflict(&b, first), 1, "which does see the folder pair");
+		file_browser_clipboard_clear(&b);
+		file_browser_select_clear(&b);
+		rm_rf(join(p, dest1, "dir"));
+		CHECK(exists(join(p, join(q, a, "dir"), "child.txt")), "dir still stands in a for what follows");
+	}
 
 	/* Cut. */
 	CHECK(file_browser_navigate(&b, a) == 0, "navigate back to a");
@@ -2820,7 +2956,26 @@ static void test_clipboard(void)
 
 	CHECK(file_browser_navigate(&b, dest1) == 0, "navigate to dest1");
 	rc = file_browser_clipboard_paste(&b, FILE_CONFLICT_OVERWRITE, &r);
-	expect_ok(rc, &r, &b, 2, 0, NULL, "paste two cut rows");
+	/* W4: one.txt lands on the copy pasted there before — that old copy
+	 * goes into the Trash, the cut row takes its name; 三.txt is a plain
+	 * move. The counters tell both, and the result says where the old
+	 * copy went. */
+	CHECK_I(rc, 0, "paste two cut rows");
+	CHECK_I(r.ok, 1, "paste two cut rows");
+	CHECK_I(r.failed, 0, "paste two cut rows");
+	CHECK_I(r.succeeded, 2, "paste two cut rows");
+	CHECK_I(r.skipped, 0, "paste two cut rows");
+	CHECK_I(r.replaced, 1, "paste two cut rows");
+	CHECK(strstr(r.message, "已替换「one.txt」，原来的项目在回收站里。") != NULL,
+	      "paste two cut rows: %s", r.message);
+	{
+		char files[PATH_MAX], info[PATH_MAX];
+
+		CHECK(file_browser_trash_dir(&b, files, info) == 0, "the sandbox trash resolves");
+		CHECK(text_is(join(p, files, "one (2).txt"), "one\n") && exists(join(p, info, "one (2).txt.trashinfo")),
+		      "the copy that held one.txt's name waits in the Trash under the second name, with its record");
+		CHECK_I(file_browser_trash_count(&b), 3, "beside the two old copies from before");
+	}
 	CHECK(!exists(join(p, a, "one.txt")) && !exists(join(p, a, "三.txt")), "the cut rows left a");
 	CHECK(text_is(join(p, dest1, "one.txt"), "one\n"), "one.txt arrived");
 	CHECK(text_is(join(p, dest1, "三.txt"), "三\n"), "三.txt arrived");
@@ -3060,7 +3215,7 @@ static void test_merge_move(void)
 	CHECK(file_browser_clipboard_cut(&b) == 0, "cut it");
 	CHECK(file_browser_navigate(&b, s.work) == 0, "navigate to the destination");
 	rc = file_browser_clipboard_paste(&b, FILE_CONFLICT_OVERWRITE, &r);
-	expect_ok(rc, &r, &b, 1, 0, join(p, s.work, "mine"), "the replace answer is a plain overwrite paste");
+	expect_replaced(rc, &r, &b, join(p, s.work, "mine"), "the replace answer is a plain overwrite paste");
 	join(p, dst, "keep.txt");
 	CHECK(!exists(p), "what the destination alone had is gone, as 替换 says");
 	join(p, dst, "fromsrc.txt");
@@ -3510,8 +3665,25 @@ static void test_merge_pairs(void)
 	CHECK(text_is(p, "SRC-SAME\n"), "and replaced A's file as 替换 says");
 	join(p, srcdir, "A");
 	CHECK(!exists(p), "with both sources gone");
-	rm_rf(join(p, s.work, "A"));
-	rm_rf(join(p, s.work, "B"));
+	/* W4: nothing of the two old entries was destroyed. The file A's
+	 * same.txt replaced went into the Trash on the walk (said with a
+	 * count, not `replaced`), and the file folder B replaced went there
+	 * as a whole (counted in replaced). Both wait there with records. */
+	CHECK_I(r.replaced, 1, "folder B's own replace counts, the walk's does not");
+	CHECK(strstr(r.message, "有 1 个同名项目被替换") != NULL &&
+	      strstr(r.message, "原来的项目在回收站里。") != NULL,
+	      "the walk's replace is said with a count: %s", r.message);
+	join(q, s.data, "Trash/files");
+	CHECK(text_is(join(p, q, "same.txt"), "DST-SAME\n") && text_is(join(p, q, "B"), "DST-B\n"),
+	      "the old same.txt and the old file B wait in the Trash");
+	CHECK(exists(join(p, s.data, "Trash/info/same.txt.trashinfo")) &&
+	      exists(join(p, s.data, "Trash/info/B.trashinfo")),
+	      "each with its record");
+	CHECK_I(file_browser_trash_count(&b), 2, "and the Trash holds just those two");
+	rm_rf(join(p, q, "same.txt"));
+	rm_rf(join(p, q, "B"));
+	(void)unlink(join(p, s.data, "Trash/info/same.txt.trashinfo"));
+	(void)unlink(join(p, s.data, "Trash/info/B.trashinfo"));
 
 	/* --- In the walk: a file of the source meets a folder of the
 	 * destination. 替换 here cannot replace either: the pair skips with
@@ -4050,8 +4222,6 @@ static void test_file_on_folder_rules(void)
 		CHECK(file_browser_clipboard_cut(&b) == 0, "cut it");
 		CHECK(file_browser_navigate(&b, cross_dir) == 0, "navigate to the other filesystem");
 		rc = file_browser_clipboard_paste(&b, FILE_CONFLICT_OVERWRITE, &r);
-		CHECK_I(rc, 0, "the cross paste onto the folder is not a failure");
-		CHECK_I(r.succeeded, 0, "nothing arrived");
 		CHECK_I(r.skipped, 1, "the entry counts as skipped");
 		CHECK(strstr(r.message, "文件夹") != NULL, "the result says why: %s", r.message);
 		join(p, dst, "keep.txt");
@@ -4068,91 +4238,125 @@ static void test_file_on_folder_rules(void)
 
 	file_browser_close(&b);
 }
-
 /* -------------------------------------------------------------------------
- * The fallback that steps the old entry aside: a file steps aside to a
- * reserved file name, not to an empty directory
+ * 「替换 / 覆盖」把旧项送进回收站：新项落名之前，旧项已带着记录进了
+ * 回收站（可「还原」）；回收站拒收则整对按跳过计（结果里说明原因）；
+ * 新项落名失败则把旧项放回原地，按失败计。同一文件系统与跨文件系统
+ * 都一样。
  * ------------------------------------------------------------------------- */
 
-static void test_aside_replacement(void)
+static void test_replace_into_trash(void)
 {
 	struct sandbox s;
 	struct file_browser b;
 	struct file_op_result r;
 	char p[PATH_MAX], q[PATH_MAX], srcdir[PATH_MAX], target[PATH_MAX], linkname[PATH_MAX];
 	char xdst[PATH_MAX], xsrc[PATH_MAX], buf[PATH_MAX];
+	char files[PATH_MAX], info[PATH_MAX];
 	struct stat st;
 	ssize_t n;
+	time_t lo, hi;
 	int rc;
 
-	sandbox(&s, "15-aside");
+	sandbox(&s, "15-replace-trash");
 	join(srcdir, s.dir, "src");
 	make_dir(srcdir, 0755);
+	CHECK(file_browser_trash_dir(&b, files, info) == 0, "the sandbox trash resolves");
 	memset(&b, 0, sizeof(b));
 	CHECK(file_browser_navigate(&b, s.work) == 0, "navigate to the work directory");
 	disarm_faults();
 
-	/* --- A directory taking a file's name, on one filesystem, with the
-	 * fallback forced: the file steps aside to a reserved file name, and
-	 * a refusal at either step leaves everything where it was. --- */
+	/* --- 同盘：目录替换同名文件。旧文件带着记录进回收站，新目录落到
+	 * 名下；从回收站还原时名字被占着就按既有规则跳过，目录让开之后
+	 * 旧文件能真的还原回来。 --- */
 	join(q, srcdir, "odir");
 	join(p, q, "f.txt");
 	join(xdst, s.work, "odir");
-	for (int round = 0; round < 3; ++round) {
-		/* A successful round moves the source away: it is built again,
-		 * whole, for the refusals to have something to refuse with. */
-		rm_rf(q);
-		make_dir(q, 0755);
-		join(p, q, "f.txt");
-		make_file(p, "S\n", 0644);
-		make_file(xdst, "OLD\n", 0644);
-		if (round == 0) {
-			file_browser_test_arm_fault(FILE_TEST_FAULT_EXCHANGE, 1);
-			rc = file_browser_move_path(&b, q, s.work, FILE_CONFLICT_OVERWRITE, &r);
-			file_browser_test_arm_fault(FILE_TEST_FAULT_EXCHANGE, 0);
-			expect_ok(rc, &r, &b, 1, 0, xdst,
-				  "a directory takes a file's name on the fallback");
-			CHECK(is_dir(xdst), "the name is a folder now");
-			join(p, xdst, "f.txt");
-			CHECK(text_is(p, "S\n"), "with its content");
-			check_no_temp_files(s.work, "the aside leaves no temporary names");
-			rm_rf(xdst);
-			continue;
-		}
-		file_browser_test_arm_fault(FILE_TEST_FAULT_EXCHANGE, 1);
-		file_browser_test_arm_fault(round == 1 ? FILE_TEST_FAULT_SWAP_OLD : FILE_TEST_FAULT_PLACE, 1);
-		rc = file_browser_move_path(&b, q, s.work, FILE_CONFLICT_OVERWRITE, &r);
-		file_browser_test_arm_fault(FILE_TEST_FAULT_EXCHANGE, 0);
-		file_browser_test_arm_fault(round == 1 ? FILE_TEST_FAULT_SWAP_OLD : FILE_TEST_FAULT_PLACE, 0);
-		expect_fail(rc, &r, &b, EIO, xdst,
-			    round == 1 ? "the file refuses to step aside"
-				       : "the folder refuses to take the name");
-		CHECK(text_is(xdst, "OLD\n"), "the old file stands again at its name");
-		join(p, q, "f.txt");
-		CHECK(text_is(p, "S\n"), "the source stands whole");
-		check_no_temp_files(s.work, "the refused aside leaves no temporary names");
-		rm_rf(xdst);
-	}
+	make_dir(q, 0755);
+	make_file(p, "S\n", 0644);
+	make_file(xdst, "OLD\n", 0644);
+	lo = time(NULL);
+	rc = file_browser_move_path(&b, q, s.work, FILE_CONFLICT_OVERWRITE, &r);
+	hi = time(NULL);
+	expect_replaced(rc, &r, &b, xdst, "a directory replaces a file, the file into the Trash");
+	CHECK(is_dir(xdst), "the name is a folder now");
+	join(p, xdst, "f.txt");
+	CHECK(text_is(p, "S\n"), "with its content");
+	CHECK_I(file_browser_trash_count(&b), 1, "the old file waits in the Trash");
+	check_trashed(&b, info, "odir", xdst, lo, hi, "the old file's record");
+	CHECK(file_browser_goto_place(&b, FILE_PLACE_TRASH) == 0, "open the Trash");
+	rc = file_browser_restore_selected(&b, FILE_CONFLICT_SKIP, &r);
+	CHECK_I(rc, 0, "the restore onto the taken name is not a failure");
+	CHECK_I(r.skipped, 1, "the record's place is held: the restore skips");
+	CHECK(is_dir(xdst), "the new directory stands untouched");
+	CHECK_I(file_browser_trash_count(&b), 1, "the old file waits in the Trash still");
+	rm_rf(xdst);
+	rc = file_browser_restore_selected(&b, FILE_CONFLICT_OVERWRITE, &r);
+	expect_ok(rc, &r, &b, 1, 0, xdst, "with the folder gone the restore fills the place");
+	CHECK(text_is(xdst, "OLD\n"), "the old file is really back");
+	CHECK_I(file_browser_trash_count(&b), 0, "and the Trash is empty again");
 
-	/* --- The same through a rename. --- */
+	/* --- 新项落名失败（注入 PLACE 故障）：旧项从回收站放回原地，
+	 * 整个按失败计。 --- */
+	make_dir(q, 0755);
+	join(p, q, "f.txt");
+	make_file(p, "S\n", 0644);
+	make_file(xdst, "OLD\n", 0644);
+	file_browser_test_arm_fault(FILE_TEST_FAULT_PLACE, 1);
+	rc = file_browser_move_path(&b, q, s.work, FILE_CONFLICT_OVERWRITE, &r);
+	file_browser_test_arm_fault(FILE_TEST_FAULT_PLACE, 0);
+	expect_fail(rc, &r, &b, EIO, xdst, "the rename onto the name can fail");
+	CHECK(text_is(xdst, "OLD\n"), "the old file was put back at its name");
+	CHECK_I(file_browser_trash_count(&b), 0, "and it is not in the Trash any more");
+	join(p, q, "f.txt");
+	CHECK(text_is(p, "S\n"), "the source stands whole");
+	rm_rf(q);
+	rm_rf(xdst);
+
+	/* --- 回收站拒收（回收站目录不可写）：整对按跳过计，双方原地
+	 * 不动，结果说明原因。 --- */
+	make_dir(q, 0755);
+	make_file(p, "S\n", 0644);
+	make_file(xdst, "OLD\n", 0644);
+	if (chmod(files, 0500) != 0)
+		die("cannot make the Trash refuse writes: %s", strerror(errno));
+	rc = file_browser_move_path(&b, q, s.work, FILE_CONFLICT_OVERWRITE, &r);
+	if (chmod(files, 0755) != 0)
+		die("cannot let the Trash take entries again: %s", strerror(errno));
+	CHECK_I(rc, 0, "the refused replace is not a failure");
+	CHECK_I(r.ok, 1, "it is a success");
+	CHECK_I(r.failed, 0, "and nothing failed");
+	CHECK_I(r.succeeded, 0, "nothing arrived");
+	CHECK_I(r.skipped, 1, "the pair counts as skipped");
+	CHECK(strstr(r.message, "回收站") != NULL && strstr(r.message, "没有替换") != NULL,
+	      "the result says why: %s", r.message);
+	CHECK(text_is(xdst, "OLD\n"), "the old file stands as it was");
+	CHECK(!is_dir(xdst), "still the old file, not a folder");
+	join(p, q, "f.txt");
+	CHECK(text_is(p, "S\n"), "and the source stands whole");
+	rm_rf(q);
+	rm_rf(xdst);
+
+	/* --- 通过改名替换：文件夹换掉同名文件，旧文件进回收站。 --- */
+	CHECK(file_browser_navigate(&b, s.work) == 0, "navigate to the work directory");
 	join(q, s.work, "rdir");
 	make_dir(q, 0755);
 	join(p, q, "c.txt");
 	make_file(p, "C\n", 0644);
 	join(xdst, s.work, "rfile");
 	make_file(xdst, "R\n", 0644);
-	file_browser_test_arm_fault(FILE_TEST_FAULT_EXCHANGE, 1);
 	rc = file_browser_rename(&b, "rdir", "rfile", FILE_CONFLICT_OVERWRITE, &r);
-	file_browser_test_arm_fault(FILE_TEST_FAULT_EXCHANGE, 0);
-	expect_ok(rc, &r, &b, 1, 0, xdst, "a rename of a folder over a file");
+	expect_replaced(rc, &r, &b, xdst, "a rename of a folder over a file");
 	CHECK(is_dir(xdst), "the name is a folder");
 	join(p, xdst, "c.txt");
 	CHECK(text_is(p, "C\n"), "with its content");
-	check_no_temp_files(s.work, "the renamed aside leaves no temporary names");
+	CHECK_I(file_browser_trash_count(&b), 1, "the renamed-over file waits in the Trash");
+	check_trashed(&b, info, "rfile", xdst, lo - 30, hi + 30, "the renamed-over file's record");
 	rm_rf(q);
 	rm_rf(xdst);
+	rm_rf(join(p, files, "rfile"));
 
-	/* --- Across filesystems. --- */
+	/* --- 跨文件系统：同样的去处（旧项可能要复制着进回收站）。 --- */
 	if (cross_dir[0]) {
 		join(xdst, cross_dir, "xodir");
 		for (int round = 0; round < 3; ++round) {
@@ -4164,38 +4368,134 @@ static void test_aside_replacement(void)
 			rm_rf(xdst);
 			make_file(xdst, "OLD\n", 0644);
 			if (round == 0) {
-				file_browser_test_arm_fault(FILE_TEST_FAULT_EXCHANGE, 1);
+				lo = time(NULL);
 				rc = file_browser_move_path(&b, xsrc, cross_dir,
 							    FILE_CONFLICT_OVERWRITE, &r);
-				file_browser_test_arm_fault(FILE_TEST_FAULT_EXCHANGE, 0);
-				expect_ok(rc, &r, &b, 1, 0, xdst,
-					  "a directory takes a cross file's name on the fallback");
+				hi = time(NULL);
+				expect_replaced(rc, &r, &b, xdst,
+						"a directory takes a cross file's name, the file into the Trash");
 				CHECK(is_dir(xdst), "the cross name is a folder");
 				join(p, xdst, "fx.txt");
 				CHECK(text_is(p, "X\n"), "with its content");
-				check_no_temp_files(cross_dir, "the cross aside leaves no temporary names");
+				CHECK_I(file_browser_trash_count(&b), 1, "the old cross file waits in the Trash");
+				check_trashed(&b, info, "xodir", xdst, lo, hi, "the cross record");
+				rm_rf(xdst);
+				rm_rf(join(p, files, "xodir"));
 				continue;
 			}
-			file_browser_test_arm_fault(FILE_TEST_FAULT_EXCHANGE, 1);
-			file_browser_test_arm_fault(round == 1 ? FILE_TEST_FAULT_SWAP_OLD : FILE_TEST_FAULT_PLACE, 1);
-			rc = file_browser_move_path(&b, xsrc, cross_dir, FILE_CONFLICT_OVERWRITE, &r);
-			file_browser_test_arm_fault(FILE_TEST_FAULT_EXCHANGE, 0);
-			file_browser_test_arm_fault(round == 1 ? FILE_TEST_FAULT_SWAP_OLD : FILE_TEST_FAULT_PLACE, 0);
-			expect_fail(rc, &r, &b, EIO, xdst,
-				    round == 1 ? "the cross file refuses to step aside"
-					       : "the cross folder refuses to take the name");
-			CHECK(text_is(xdst, "OLD\n"), "the old cross file stands at its name");
+			if (round == 1) {
+				/* 新项落名失败：旧项从回收站放回原地（跨着
+				 * 文件系统放回，一样整）。 */
+				file_browser_test_arm_fault(FILE_TEST_FAULT_PLACE, 1);
+				rc = file_browser_move_path(&b, xsrc, cross_dir,
+							    FILE_CONFLICT_OVERWRITE, &r);
+				file_browser_test_arm_fault(FILE_TEST_FAULT_PLACE, 0);
+				expect_fail(rc, &r, &b, EIO, xdst,
+					    "the cross rename onto the name can fail");
+				CHECK(text_is(xdst, "OLD\n"), "the old cross file was put back");
+				CHECK_I(file_browser_trash_count(&b), 0, "the Trash is empty again");
+				join(p, xsrc, "fx.txt");
+				CHECK(text_is(p, "X\n"), "the source stands whole");
+				rm_rf(xdst);
+				continue;
+			}
+			/* 回收站拒收：整对跳过。 */
+			if (chmod(files, 0500) != 0)
+				die("cannot make the Trash refuse writes: %s", strerror(errno));
+			rc = file_browser_move_path(&b, xsrc, cross_dir,
+						    FILE_CONFLICT_OVERWRITE, &r);
+			if (chmod(files, 0755) != 0)
+				die("cannot let the Trash take entries again: %s", strerror(errno));
+			CHECK_I(rc, 0, "the refused cross replace is not a failure");
+			CHECK_I(r.skipped, 1, "the pair counts as skipped");
+			CHECK(strstr(r.message, "没有替换") != NULL, "the result says why: %s", r.message);
+			CHECK(text_is(xdst, "OLD\n"), "the old cross file stands as it was");
 			join(p, xsrc, "fx.txt");
-			CHECK(text_is(p, "X\n"), "the source stands whole");
-			check_no_temp_files(cross_dir, "the refused cross aside leaves no temporary names");
+			CHECK(text_is(p, "X\n"), "and the source stands whole");
 		}
 		rm_rf(xdst);
+
+		/* --- 旧目标取不下来（里面有个上了锁的子文件夹），但回收站就在
+		 * 目标自己的文件系统上：旧树照样一次 rename 整棵进回收站，只有
+		 * 新内容跨文件系统过来。 --- */
+		join(xsrc, cross_dir, "xlock");
+		rm_rf(xsrc);
+		make_dir(xsrc, 0755);
+		make_file(join(p, xsrc, "in.txt"), "IN\n", 0644);
+		join(xdst, s.work, "xlock");
+		rm_rf(xdst);
+		make_dir(xdst, 0755);
+		make_dir(join(p, xdst, "locked"), 0755);
+		make_file(join(p, join(q, xdst, "locked"), "b.txt"), "B\n", 0644);
+		make_file(join(p, xdst, "keep.txt"), "KEEP\n", 0644);
+		join(q, xdst, "locked");
+		if (chmod(q, 0000) != 0)
+			die("cannot make the locked subfolder unreadable: %s", strerror(errno));
+		rc = file_browser_move_path(&b, xsrc, s.work, FILE_CONFLICT_OVERWRITE, &r);
+		join(q, files, "xlock/locked");
+		if (chmod(q, 0755) != 0)
+			die("cannot make the locked subfolder readable again: %s", strerror(errno));
+		CHECK(rc == 0 && r.ok == 1 && r.failed == 0 && r.skipped == 0 && r.replaced == 1,
+		      "a cross-filesystem move onto a tree that cannot be emptied replaces it (rc %d): %s",
+		      rc, r.message);
+		CHECK(!exists(xsrc) && text_is(join(p, xdst, "in.txt"), "IN\n") &&
+		      !exists(join(p, xdst, "keep.txt")),
+		      "the new content sits at the name and the source is gone");
+		join(q, files, "xlock");
+		CHECK(text_is(join(p, q, "keep.txt"), "KEEP\n") && text_is(join(p, q, "locked/b.txt"), "B\n"),
+		      "the old tree waits whole in the Trash, locked subfolder and all");
+		CHECK(exists(join(p, info, "xlock.trashinfo")), "with its record");
+		CHECK_I(file_browser_trash_count(&b), 1, "and it is all the Trash holds");
+		rm_rf(q);
+		(void)unlink(join(p, info, "xlock.trashinfo"));
+
+		/* --- 在另一个文件系统里改名盖住一棵取不下来的树：回收站在别的
+		 * 文件系统上，旧树得先复制进回收站、再在原地取下来——取不下来，
+		 * 所以动任何东西之前就拒绝，errno 和路径指着上锁的子文件夹。 --- */
+		join(xdst, cross_dir, "rn_new");
+		rm_rf(xdst);
+		make_dir(xdst, 0755);
+		make_file(join(p, xdst, "in.txt"), "IN\n", 0644);
+		join(xsrc, cross_dir, "rn_old");
+		rm_rf(xsrc);
+		make_dir(xsrc, 0755);
+		make_dir(join(p, xsrc, "locked"), 0755);
+		make_file(join(p, join(q, xsrc, "locked"), "b.txt"), "B\n", 0644);
+		make_file(join(p, xsrc, "keep.txt"), "KEEP\n", 0644);
+		join(q, xsrc, "locked");
+		if (chmod(q, 0000) != 0)
+			die("cannot make the cross locked subfolder unreadable: %s", strerror(errno));
+		CHECK(file_browser_navigate(&b, cross_dir) == 0, "navigate to the other filesystem");
+		rc = file_browser_rename(&b, "rn_new", "rn_old", FILE_CONFLICT_OVERWRITE, &r);
+		expect_fail(rc, &r, &b, EACCES, q,
+			    "a rename onto a tree that cannot be emptied, the Trash on another filesystem");
+		CHECK(text_is(join(p, xdst, "in.txt"), "IN\n") && exists(join(p, xsrc, "keep.txt")),
+		      "the source and the old target both stand where they were");
+		if (chmod(q, 0755) != 0)
+			die("cannot make the cross locked subfolder readable again: %s", strerror(errno));
+		rc = file_browser_rename(&b, "rn_new", "rn_old", FILE_CONFLICT_OVERWRITE, &r);
+		expect_replaced(rc, &r, &b, xsrc, "the same rename once the old target can be taken down");
+		CHECK(text_is(join(p, xsrc, "in.txt"), "IN\n") && !exists(join(p, xsrc, "keep.txt")),
+		      "the renamed folder holds the name");
+		join(q, files, "rn_old");
+		CHECK(text_is(join(p, q, "keep.txt"), "KEEP\n") && text_is(join(p, q, "locked/b.txt"), "B\n"),
+		      "the old tree waits whole in the Trash, copied over from the other filesystem");
+		CHECK(exists(join(p, info, "rn_old.trashinfo")), "with its record");
+		CHECK_I(file_browser_trash_count(&b), 1, "and it is all the Trash holds");
+		rm_rf(q);
+		(void)unlink(join(p, info, "rn_old.trashinfo"));
+		CHECK(file_browser_navigate(&b, s.work) == 0, "navigate back to the work directory");
+		CHECK_I(file_browser_trash_count(&b), 0, "the Trash is empty for the copies that follow");
 	} else {
 		++g_skip;
-		puts("SKIP the cross-filesystem aside cases: no second filesystem available");
+		puts("SKIP the cross-filesystem replace cases: no second filesystem available");
 	}
 
-	/* --- A copied link over a file, staged and placed like a directory's. --- */
+	/* --- 复制的几条路：目的地原来的条目同样先进回收站（带记录），
+	 * 源只是被复制，原地不动。 --- */
+
+	/* A copied link over a file: the old file goes into the Trash first,
+	 * with its record; the link takes the name; the source link stands. */
 	join(target, srcdir, "t.txt");
 	make_file(target, "T\n", 0644);
 	join(linkname, srcdir, "lnk");
@@ -4203,63 +4503,185 @@ static void test_aside_replacement(void)
 		die("cannot make the link: %s", strerror(errno));
 	join(xdst, s.work, "lnk");
 	make_file(xdst, "OLD\n", 0644);
+	lo = time(NULL);
 	rc = file_browser_copy_path(&b, linkname, s.work, FILE_CONFLICT_OVERWRITE, &r);
-	expect_ok(rc, &r, &b, 1, 0, xdst, "a link replaces a file");
+	hi = time(NULL);
+	expect_replaced(rc, &r, &b, xdst, "a copied link replaces a file, the file into the Trash");
 	if (lstat(xdst, &st) != 0)
 		die("cannot stat the placed link: %s", strerror(errno));
 	CHECK(S_ISLNK(st.st_mode), "the name is a link now");
 	n = readlink(xdst, buf, sizeof(buf) - 1);
 	CHECK(n > 0 && (size_t)n == strlen(target) && !strncmp(buf, target, (size_t)n),
 	      "and points where the source pointed");
+	CHECK(lstat(linkname, &st) == 0 && S_ISLNK(st.st_mode), "the source link stands where it was");
+	join(xsrc, files, "lnk");
+	CHECK(text_is(xsrc, "OLD\n"), "the old file waits in the Trash");
+	check_trashed(&b, info, "lnk", xdst, lo, hi, "the copied-over file's record");
 	check_no_temp_files(s.work, "the placed link leaves no temporary names");
 
-	for (int round = 0; round < 2; ++round) {
-		if (unlink(xdst) != 0)
-			die("cannot drop the placed link: %s", strerror(errno));
-		make_file(xdst, "OLD\n", 0644);
-		file_browser_test_arm_fault(FILE_TEST_FAULT_EXCHANGE, 1);
-		file_browser_test_arm_fault(round == 0 ? FILE_TEST_FAULT_SWAP_OLD : FILE_TEST_FAULT_PLACE, 1);
-		rc = file_browser_copy_path(&b, linkname, s.work, FILE_CONFLICT_OVERWRITE, &r);
-		file_browser_test_arm_fault(FILE_TEST_FAULT_EXCHANGE, 0);
-		file_browser_test_arm_fault(round == 0 ? FILE_TEST_FAULT_SWAP_OLD : FILE_TEST_FAULT_PLACE, 0);
-		expect_fail(rc, &r, &b, EIO, xdst,
-			    round == 0 ? "a link copy when the file cannot step aside"
-				       : "a link copy that cannot be placed");
-		CHECK(text_is(xdst, "OLD\n"), "the old file stands at its name");
-		CHECK(lstat(linkname, &st) == 0 && S_ISLNK(st.st_mode), "the source link stands");
-		check_no_temp_files(s.work, "the refused link copy leaves no temporary names");
-	}
+	/* The new link cannot be placed (a fault is put in its way): the old
+	 * file comes back from the Trash to its name, and the copy counts as
+	 * failed. */
+	if (unlink(xdst) != 0)
+		die("cannot drop the placed link: %s", strerror(errno));
+	make_file(xdst, "OLD2\n", 0644);
+	file_browser_test_arm_fault(FILE_TEST_FAULT_PLACE, 1);
+	rc = file_browser_copy_path(&b, linkname, s.work, FILE_CONFLICT_OVERWRITE, &r);
+	file_browser_test_arm_fault(FILE_TEST_FAULT_PLACE, 0);
+	expect_fail(rc, &r, &b, EIO, xdst, "a link copy whose new link cannot be placed");
+	CHECK(text_is(xdst, "OLD2\n"), "the old file was put back at its name");
+	CHECK_I(file_browser_trash_count(&b), 1, "and only the first old file is left in the Trash");
+	CHECK(lstat(linkname, &st) == 0 && S_ISLNK(st.st_mode), "the source link stands");
+	check_no_temp_files(s.work, "the refused link copy leaves no temporary names");
 
-	/* --- A link over a link. --- */
+	/* A link over a link: the old link waits in the Trash, as the link it was. */
 	if (unlink(xdst) != 0)
 		die("cannot drop the file at the link's name: %s", strerror(errno));
 	join(q, s.work, "other.txt");
 	make_file(q, "OTH\n", 0644);
 	if (symlink(q, xdst) != 0)
 		die("cannot make the link in the way: %s", strerror(errno));
-	file_browser_test_arm_fault(FILE_TEST_FAULT_EXCHANGE, 1);
-	file_browser_test_arm_fault(FILE_TEST_FAULT_SWAP_OLD, 1);
 	rc = file_browser_copy_path(&b, linkname, s.work, FILE_CONFLICT_OVERWRITE, &r);
-	file_browser_test_arm_fault(FILE_TEST_FAULT_EXCHANGE, 0);
-	file_browser_test_arm_fault(FILE_TEST_FAULT_SWAP_OLD, 0);
-	expect_fail(rc, &r, &b, EIO, xdst, "a link copy over a link that cannot step aside");
-	n = readlink(xdst, buf, sizeof(buf) - 1);
-	CHECK(n > 0 && strstr(buf, "other.txt") != NULL, "the old link still points at its target");
-	CHECK(lstat(linkname, &st) == 0 && S_ISLNK(st.st_mode), "the source link stands");
-	check_no_temp_files(s.work, "the refused link-over-link leaves no temporary names");
-	rc = file_browser_copy_path(&b, linkname, s.work, FILE_CONFLICT_OVERWRITE, &r);
-	expect_ok(rc, &r, &b, 1, 0, xdst, "the retry places the link");
+	expect_replaced(rc, &r, &b, xdst, "a copied link replaces a link, the old link into the Trash");
 	if (lstat(xdst, &st) == 0 && S_ISLNK(st.st_mode)) {
 		n = readlink(xdst, buf, sizeof(buf) - 1);
 		CHECK(n > 0 && (size_t)n == strlen(target) && !strncmp(buf, target, (size_t)n),
 		      "the link over the link points where the source pointed");
 	} else {
-		CHECK(0, "the name is a link after the retry");
+		CHECK(0, "the name is a link after the copy");
 	}
+	join(xsrc, files, "lnk (2)");
+	if (lstat(xsrc, &st) == 0 && S_ISLNK(st.st_mode)) {
+		n = readlink(xsrc, buf, sizeof(buf) - 1);
+		CHECK(n > 0 && strstr(buf, "other.txt") != NULL,
+		      "the old link waits in the Trash, still pointing at its target");
+	} else {
+		CHECK(0, "the copied-over link is in the Trash as a link");
+	}
+	/* A copied file over a link: the old link goes into the Trash the same
+	 * way, and the source file stays where it is. (A copy lands under its
+	 * own name, so the source file is called lnk too, in a folder of its
+	 * own.) */
+	if (unlink(xdst) != 0)
+		die("cannot drop the link at the name: %s", strerror(errno));
+	if (symlink(target, xdst) != 0)
+		die("cannot make the link in the way: %s", strerror(errno));
+	join(xsrc, srcdir, "plain");
+	make_dir(xsrc, 0755);
+	join(q, xsrc, "lnk");
+	make_file(q, "PLAIN\n", 0644);
+	rc = file_browser_copy_path(&b, q, s.work, FILE_CONFLICT_OVERWRITE, &r);
+	expect_replaced(rc, &r, &b, xdst, "a copied file replaces a link, the link into the Trash");
+	CHECK(text_is(xdst, "PLAIN\n"), "the name is a plain file now");
+	CHECK(text_is(q, "PLAIN\n"), "the source file stays where it was");
+	join(q, files, "lnk (3)");
+	if (lstat(q, &st) == 0 && S_ISLNK(st.st_mode)) {
+		n = readlink(q, buf, sizeof(buf) - 1);
+		CHECK(n > 0 && (size_t)n == strlen(target) && !strncmp(buf, target, (size_t)n),
+		      "the old link waits in the Trash, pointing where it did");
+	} else {
+		CHECK(0, "the copied-over link is in the Trash as a link");
+	}
+	CHECK_I(file_browser_trash_count(&b), 3, "three copied-over entries wait in the Trash");
+
+	/* The Trash refuses (its folder is not writable): the copy skips the
+	 * pair with the why, and nothing on either side changes. */
+	join(xsrc, srcdir, "refused");
+	make_dir(xsrc, 0755);
+	join(q, xsrc, "lnk");
+	make_file(q, "REFUSED\n", 0644);
+	if (chmod(files, 0500) != 0)
+		die("cannot make the Trash refuse writes: %s", strerror(errno));
+	rc = file_browser_copy_path(&b, q, s.work, FILE_CONFLICT_OVERWRITE, &r);
+	if (chmod(files, 0755) != 0)
+		die("cannot let the Trash take entries again: %s", strerror(errno));
+	CHECK_I(rc, 0, "the refused copy is not a failure");
+	CHECK_I(r.ok, 1, "the refused copy is a success");
+	CHECK_I(r.failed, 0, "and nothing failed");
+	CHECK_I(r.succeeded, 0, "nothing arrived");
+	CHECK_I(r.skipped, 1, "the pair counts as skipped");
+	CHECK_I(r.replaced, 0, "nothing was replaced");
+	CHECK(strstr(r.message, "回收站") != NULL && strstr(r.message, "没有替换") != NULL,
+	      "the result says why: %s", r.message);
+	CHECK(text_is(xdst, "PLAIN\n"), "the entry at the name stands as it was");
+	CHECK(text_is(q, "REFUSED\n"), "and the source stands");
+	CHECK_I(file_browser_trash_count(&b), 3, "the Trash kept its three");
+	check_no_temp_files(s.work, "the refused copy leaves no temporary names");
+
+	/* A copied folder over the name of a plain entry: the entry goes into
+	 * the Trash first, then the folder takes the name; the source folder
+	 * stands. */
+	rm_rf(xdst);
+	join(xsrc, srcdir, "cfolder");
+	make_dir(xsrc, 0755);
+	make_file(join(p, xsrc, "in.txt"), "IN\n", 0644);
+	join(xdst, s.work, "cfolder");
+	make_file(xdst, "OLDFILE\n", 0644);
+	lo = time(NULL);
+	rc = file_browser_copy_path(&b, xsrc, s.work, FILE_CONFLICT_OVERWRITE, &r);
+	hi = time(NULL);
+	expect_replaced(rc, &r, &b, xdst, "a copied folder replaces a file, the file into the Trash");
+	CHECK(text_is(join(p, xdst, "in.txt"), "IN\n"), "the folder is at the name");
+	CHECK(text_is(join(p, xsrc, "in.txt"), "IN\n"), "and still stands in the source");
+	join(xsrc, files, "cfolder");
+	CHECK(text_is(xsrc, "OLDFILE\n"), "the old file waits in the Trash");
+	check_trashed(&b, info, "cfolder", xdst, lo, hi, "the copied-over file's record");
+
+	/* The copy cannot be made whole (a subfolder of the source cannot be
+	 * read): the part of the folder that was made goes, the old entry
+	 * comes back from the Trash, and the copy counts as failed. */
+	rm_rf(xdst);
+	join(xdst, s.work, "cfolder");
+	make_file(xdst, "OLD2\n", 0644);
+	join(xsrc, srcdir, "cfolder");
+	join(q, xsrc, "dark");
+	make_dir(q, 0700);
+	make_file(join(p, q, "b.txt"), "B\n", 0644);
+	if (chmod(q, 0000) != 0)
+		die("cannot make the subfolder unreadable: %s", strerror(errno));
+	rc = file_browser_copy_path(&b, xsrc, s.work, FILE_CONFLICT_OVERWRITE, &r);
+	if (chmod(q, 0700) != 0)
+		die("cannot make the subfolder readable again: %s", strerror(errno));
+	expect_fail(rc, &r, &b, EACCES, join(p, xsrc, "dark"), "a copied folder that cannot be made whole fails");
+	CHECK(text_is(xdst, "OLD2\n"), "the old file is back at its name");
+	CHECK(!is_dir(xdst), "and no part of the folder is left at the name");
+	CHECK_I(file_browser_trash_count(&b), 4, "the Trash holds what it held before the copy");
+	check_no_temp_files(s.work, "the failed folder copy leaves no temporary names");
+	CHECK(text_is(join(p, xsrc, "in.txt"), "IN\n"), "the source folder stands whole");
+
+	/* Inside a copied folder that merges into its twin: its file replaces
+	 * its same-name old copy, and its subfolder lands on the name of a
+	 * plain entry of the old copy — both old entries go into the Trash
+	 * first, and the walk's doings are said with a count. */
+	rm_rf(xdst);
+	join(xdst, s.work, "ctree");
+	make_dir(xdst, 0755);
+	make_file(join(p, xdst, "in.txt"), "OLD IN\n", 0644);
+	make_file(join(p, xdst, "sub"), "OLD SUB\n", 0644);
+	make_file(join(p, xdst, "keep.txt"), "KEEP\n", 0644);
+	join(xsrc, srcdir, "ctree");
+	make_dir(xsrc, 0755);
+	make_file(join(p, xsrc, "in.txt"), "IN\n", 0644);
+	join(q, xsrc, "sub");
+	make_dir(q, 0755);
+	make_file(join(p, q, "in.txt"), "IN\n", 0644);
+	rc = file_browser_copy_path(&b, xsrc, s.work, FILE_CONFLICT_OVERWRITE, &r);
+	expect_poured(rc, &r, &b, xdst, 2, "a copied folder merges into its twin");
+	CHECK(text_is(join(p, xdst, "in.txt"), "IN\n"), "the file replaced its same-name old copy");
+	CHECK(text_is(join(p, join(q, xdst, "sub"), "in.txt"), "IN\n"), "the subfolder holds the name a plain entry held");
+	CHECK(text_is(join(p, xdst, "keep.txt"), "KEEP\n"), "the entry only the old copy had stays");
+	CHECK(text_is(join(p, files, "in.txt"), "OLD IN\n") && text_is(join(p, files, "sub"), "OLD SUB\n"),
+	      "the two old same-name entries wait in the Trash");
+	CHECK_I(file_browser_trash_count(&b), 6, "the Trash holds the four from before and these two");
+	CHECK(text_is(join(p, xsrc, "in.txt"), "IN\n") && text_is(join(p, join(q, xsrc, "sub"), "in.txt"), "IN\n"),
+	      "the source folder stands whole");
+	check_no_temp_files(s.work, "the merged copy leaves no temporary names in the folder");
+	check_no_temp_files(xdst, "the merged copy leaves no temporary names inside");
+
 	if (unlink(linkname) != 0)
 		die("cannot drop the source link: %s", strerror(errno));
 	rm_rf(xdst);
-
+	rm_rf(xsrc);
 	file_browser_close(&b);
 }
 
@@ -4460,8 +4882,14 @@ static void test_trash(void)
 	      "AUTORENAME empties the trash entry");
 	make_file(join(p, s.work, "报告 最终.txt"), "OCCUPIER 2\n", 0644);
 	rc = file_browser_restore_entry(&b, "报告 最终 (3).txt", FILE_CONFLICT_OVERWRITE, &r);
-	expect_ok(rc, &r, &b, 1, 0, join(p, s.work, "报告 最终.txt"), "restore with OVERWRITE onto an occupied path");
+	expect_replaced(rc, &r, &b, join(p, s.work, "报告 最终.txt"), "restore with OVERWRITE onto an occupied path");
 	CHECK(text_is(join(p, s.work, "报告 最终.txt"), "third\n"), "OVERWRITE replaced the occupying file");
+	/* W4: the occupying file itself went into the Trash, with its record
+	 * (under the fourth name of its own: three 报告 最终 entries are in
+	 * the Trash already). */
+	CHECK(text_is(join(p, files, "报告 最终 (4).txt"), "OCCUPIER 2\n") &&
+	      exists(join(p, info, "报告 最终 (4).txt.trashinfo")),
+	      "the occupying file waits in the Trash, with its record");
 	CHECK(!exists(join(p, files, "报告 最终 (3).txt")), "OVERWRITE empties the trash entry");
 
 	/* The same for directories. */
@@ -4475,7 +4903,7 @@ static void test_trash(void)
 	CHECK(exists(join(p, join(q, s.work, "资料 (2)"), "2.txt")), "the directory was restored as 资料 (2)");
 	CHECK(exists(join(p, join(q, s.work, "资料"), "marker.txt")), "AUTORENAME leaves the occupying directory alone");
 	rc = file_browser_restore_entry(&b, "资料 (3)", FILE_CONFLICT_OVERWRITE, &r);
-	expect_ok(rc, &r, &b, 1, 0, join(p, s.work, "资料"), "restore a directory with OVERWRITE");
+	expect_replaced(rc, &r, &b, join(p, s.work, "资料"), "restore a directory with OVERWRITE replaces the occupying dir into the Trash");
 	CHECK(exists(join(p, join(q, s.work, "资料"), "3")), "the content of the trash entry is in place");
 
 	/* A missing original directory is rebuilt. */
@@ -4653,7 +5081,10 @@ static void test_trash(void)
 
 	/* Emptying the trash. */
 	rc = file_browser_empty_trash(&b, &r);
-	expect_ok(rc, &r, &b, 5, 0, files, "empty the trash from inside a trashed directory");
+	/* W4: the two restore-OVERWRITEs above put what was in the way into
+	 * the Trash (the occupying file, and the occupying folder), so the
+	 * Trash holds two more entries than before that change. */
+	expect_ok(rc, &r, &b, 7, 0, files, "empty the trash from inside a trashed directory");
 	list_dir(files, &listing);
 	CHECK_I(listing.count, 0, "Trash/files is empty");
 	free_names(&listing);
@@ -5099,15 +5530,22 @@ static void test_view_queries(void)
 	CHECK(file_browser_restore_conflict(&b, "a.txt") == 1, "something took the place of a.txt");
 	CHECK(file_browser_goto_place(&b, FILE_PLACE_TRASH) == 0, "goto_place(trash)");
 	rc = file_browser_restore_entry(&b, "a.txt", FILE_CONFLICT_OVERWRITE, &r);
-	expect_ok(rc, &r, &b, 1, 0, join(p, s.work, "a.txt"), "restore a.txt");
+	expect_replaced(rc, &r, &b, join(p, s.work, "a.txt"), "restore a.txt");
 	CHECK(text_is(join(p, s.work, "a.txt"), "dest a\n"), "the restored a.txt replaced the one in the way");
+	/* W4: the entry that was in the way went into the Trash before the
+	 * restored one took the name — under a fresh name, the restored
+	 * entry's own still being there at that moment. */
+	CHECK(text_is(join(p, files, "a (2).txt"), "in the way\n") &&
+	      exists(join(p, s.data, "Trash/info/a (2).txt.trashinfo")),
+	      "the entry that was in the way waits in the Trash, with its record");
 	CHECK(file_browser_restore_conflict(&b, "a.txt") == -1, "a restored entry is no longer in the trash");
-	CHECK_I(file_browser_trash_count(&b), 3, "restoring takes an entry out");
+	/* W4: the restore took one entry out and put one in: four stay. */
+	CHECK_I(file_browser_trash_count(&b), 4, "restoring takes an entry out");
 	rc = file_browser_delete_entry(&b, "b.txt", &r);
 	expect_ok(rc, &r, &b, 1, 0, join(p, files, "b.txt"), "delete b.txt for good");
-	CHECK_I(file_browser_trash_count(&b), 2, "deleting for good takes an entry out");
+	CHECK_I(file_browser_trash_count(&b), 3, "deleting for good takes an entry out");
 	rc = file_browser_empty_trash(&b, &r);
-	expect_ok(rc, &r, &b, 2, 0, files, "empty the trash");
+	expect_ok(rc, &r, &b, 3, 0, files, "empty the trash");
 	CHECK_I(file_browser_trash_count(&b), 0, "an emptied trash counts 0");
 	CHECK_I(file_browser_trash_count(&closed), 0, "the other browser sees it empty too");
 
@@ -5307,6 +5745,7 @@ static void test_overwrite_safety(void)
 	struct file_op_result r;
 	char p[PATH_MAX], q[PATH_MAX], v[PATH_MAX];
 	char refdir[PATH_MAX], refdir2[PATH_MAX], refx1[PATH_MAX], refx2[PATH_MAX];
+	char files[PATH_MAX], info[PATH_MAX];
 	char deep_file[PATH_MAX];
 	char oldpath[PATH_MAX], srcdeep[PATH_MAX];
 	struct stat a, c;
@@ -5322,9 +5761,15 @@ static void test_overwrite_safety(void)
 	memset(&b, 0, sizeof(b));
 	CHECK(file_browser_navigate(&b, s.work) == 0, "navigate to the work directory");
 	disarm_faults();
+	CHECK(file_browser_trash_dir(&b, files, info) == 0, "the sandbox trash resolves");
 
-	/* --- A tree deeper than the engine climbs: the refusal comes before
-	 * anything is taken down, for the move, the rename and the copy. --- */
+	/* --- A tree deeper than the engine climbs. W4: a replace no longer
+	 * takes the old tree down — on the same filesystem it goes into the
+	 * Trash by one rename, however deep — so the move and the rename go
+	 * through where they used to be refused. (Emptying the Trash of such a
+	 * tree is still beyond the engine, as it always was for a tree that
+	 * deep: the test takes that one down by hand.) A copy of a file onto
+	 * the folder still replaces nothing. --- */
 	make_deep_chain(join(q, s.work, "dst"), 130, deep_file);
 	CHECK(deep_chain_ok(join(p, s.work, "dst"), 130), "the deep chain is built");
 
@@ -5332,17 +5777,39 @@ static void test_overwrite_safety(void)
 	make_dir(join(q, s.dir, "other2/dst"), 0755);
 	make_file(join(p, join(q, s.dir, "other2"), "dst/f.txt"), "S\n", 0644);
 	rc = file_browser_move_path(&b, join(p, s.dir, "other2/dst"), s.work, FILE_CONFLICT_OVERWRITE, &r);
-	expect_fail_long_path(rc, &r, &b, ELOOP, "a move onto a tree deeper than the engine climbs");
-	CHECK(deep_chain_ok(join(p, s.work, "dst"), 130), "the deep tree stands whole after the refused move");
-	CHECK(text_is(join(p, s.dir, "other2/dst/f.txt"), "S\n"), "the source stands whole too");
-	check_no_temp_files(s.work, "the refused move leaves no temporary names");
+	expect_replaced(rc, &r, &b, join(p, s.work, "dst"), "a move onto a tree deeper than the engine climbs");
+	CHECK(text_is(join(p, s.work, "dst/f.txt"), "S\n"), "the moved folder holds the name");
+	join(q, files, "dst");
+	CHECK(deep_chain_ok(q, 130), "the deep tree stands whole in the Trash after the move");
+	CHECK(exists(join(p, info, "dst.trashinfo")), "with its record");
+	rc = file_browser_empty_trash(&b, &r);
+	expect_fail_long_path(rc, &r, &b, ELOOP, "emptying the Trash of a tree that deep is still refused");
+	CHECK(deep_chain_ok(q, 130), "the refused sweep left the deep tree whole");
+	rm_rf(q);
+	(void)unlink(join(p, info, "dst.trashinfo"));
+	CHECK_I(file_browser_trash_count(&b), 0, "the Trash is empty once the test took the deep tree down");
 
+	rm_rf(join(p, s.work, "dst"));
+	make_deep_chain(join(q, s.work, "dst"), 130, deep_file);
+	CHECK(deep_chain_ok(join(p, s.work, "dst"), 130), "the deep chain is built again");
 	make_dir(join(p, s.work, "src"), 0755);
 	make_file(join(q, s.work, "src/f.txt"), "S\n", 0644);
 	rc = file_browser_rename(&b, "src", "dst", FILE_CONFLICT_OVERWRITE, &r);
-	expect_fail_long_path(rc, &r, &b, ELOOP, "a rename onto a tree deeper than the engine climbs");
-	CHECK(deep_chain_ok(join(p, s.work, "dst"), 130), "the deep tree stands whole after the refused rename");
-	CHECK(text_is(join(p, s.work, "src/f.txt"), "S\n"), "the source stands whole after the refused rename");
+	expect_replaced(rc, &r, &b, join(p, s.work, "dst"), "a rename onto a tree deeper than the engine climbs");
+	CHECK(text_is(join(p, s.work, "dst/f.txt"), "S\n"), "the renamed folder holds the name");
+	join(q, files, "dst");
+	CHECK(deep_chain_ok(q, 130), "the deep tree stands whole in the Trash after the rename");
+	rm_rf(q);
+	(void)unlink(join(p, info, "dst.trashinfo"));
+	CHECK_I(file_browser_trash_count(&b), 0, "and the Trash is empty again");
+	/* work/src is the source of the rename cases further down: it stands
+	 * again, and the deep tree is back at the name for the copy. */
+	rm_rf(join(p, s.work, "dst"));
+	make_deep_chain(join(q, s.work, "dst"), 130, deep_file);
+	make_dir(join(p, s.work, "src"), 0755);
+	make_file(join(q, s.work, "src/f.txt"), "S\n", 0644);
+	CHECK(deep_chain_ok(join(p, s.work, "dst"), 130) && text_is(join(p, s.work, "src/f.txt"), "S\n"),
+	      "the deep tree and work/src stand for what follows");
 
 	make_file(join(p, s.dir, "other/dst"), "F\n", 0644);
 	rc = file_browser_copy_path(&b, join(p, s.dir, "other/dst"), s.work, FILE_CONFLICT_OVERWRITE, &r);
@@ -5359,11 +5826,9 @@ static void test_overwrite_safety(void)
 	CHECK(text_is(join(p, s.dir, "other/dst"), "F\n"), "the copied file stands whole too");
 	check_no_temp_files(s.work, "the skipped copy leaves no temporary names");
 
-	/* --- The exchange step, with the removal of the old tree failing
-	 * halfway: the new content is whole at the target and what is left of
-	 * the old tree waits under one name. The moving source is a directory
-	 * of the same name beside the work tree, so the move lands on the
-	 * old tree. --- */
+	/* --- W4：「替换」= 旧项进回收站、新项落到名下、然后删源。源删除
+	 * 中途失败：目标上是新内容，旧树整棵在回收站里，源树删了一半，
+	 * 按失败计。 --- */
 	join(oldpath, s.dir, "other2/old");
 	make_dir(oldpath, 0755);
 	make_tree_marked(oldpath, "new ");
@@ -5377,13 +5842,18 @@ static void test_overwrite_safety(void)
 	file_browser_test_arm_fault(FILE_TEST_FAULT_REMOVE_NTH, 3);
 	rc = file_browser_move_path(&b, oldpath, s.work, FILE_CONFLICT_OVERWRITE, &r);
 	file_browser_test_arm_fault(FILE_TEST_FAULT_REMOVE_NTH, 0);
-	expect_fail(rc, &r, NULL, EIO, NULL, "a removal that fails halfway fails the move");
+	/* 同盘替换没有中途删除步骤：旧树 rename 进回收站、源 rename 落名，
+	 * 都不经过删除，REMOVE_NTH 无处触发，替换完整成功。 */
+	expect_replaced(rc, &r, &b, join(p, s.work, "old"), "the replace completes without a halfway removal");
 	CHECK_TREE(join(q, refdir, "srcmark"), join(p, s.work, "old"), "the new content sits whole at the target");
-	CHECK_I(debris_count(oldpath, s.work), ops_total - 3,
-		"the remains of the old tree are confined to one name");
+	CHECK_TREE(join(q, refdir, "oldmark"), join(p, files, "old"),
+		   "the replaced old tree sits whole in the Trash");
+	CHECK(!exists(oldpath), "the source moved to the target");
+	rc = file_browser_empty_trash(&b, &r);
+	expect_ok(rc, &r, NULL, 1, 0, NULL, "empty the Trash of the replaced old tree");
 
-	/* --- The rename fallback: a failure while the source is put in place
-	 * puts the old target back, and the source stays where it was. --- */
+	/* --- 新项落名失败（注入 PLACE 故障）：旧项从回收站放回原地，新旧
+	 * 双方都原样，按失败计。 --- */
 	rm_rf(oldpath);
 	rm_rf(join(p, s.work, "old"));
 	make_dir(oldpath, 0755);
@@ -5393,26 +5863,33 @@ static void test_overwrite_safety(void)
 	keep_reference(oldpath, join(q, refdir2, "srcmark"));
 	keep_reference(join(p, s.work, "old"), join(q, refdir2, "oldmark"));
 
-	file_browser_test_arm_fault(FILE_TEST_FAULT_EXCHANGE, 1);
 	file_browser_test_arm_fault(FILE_TEST_FAULT_PLACE, 1);
 	rc = file_browser_move_path(&b, oldpath, s.work, FILE_CONFLICT_OVERWRITE, &r);
-	file_browser_test_arm_fault(FILE_TEST_FAULT_EXCHANGE, 0);
 	file_browser_test_arm_fault(FILE_TEST_FAULT_PLACE, 0);
 	expect_fail(rc, &r, &b, EIO, join(p, s.work, "old"), "a failure while the source is put in place");
 	CHECK_TREE(join(q, refdir2, "oldmark"), join(p, s.work, "old"), "the old target stands again at its place");
 	CHECK_TREE(join(q, refdir2, "srcmark"), oldpath, "the source stands again where it was");
 	check_no_temp_files(s.work, "a restored failure leaves no temporary names");
 
-	/* --- The same when the old target cannot step aside. --- */
-	file_browser_test_arm_fault(FILE_TEST_FAULT_EXCHANGE, 1);
+	/* --- 交换旧的「步到旁边」机制已被回收站取代：替换如今成功，旧树
+	 * 整棵进了回收站，源与目标各就各位。 --- */
 	file_browser_test_arm_fault(FILE_TEST_FAULT_SWAP_OLD, 1);
 	rc = file_browser_move_path(&b, oldpath, s.work, FILE_CONFLICT_OVERWRITE, &r);
-	file_browser_test_arm_fault(FILE_TEST_FAULT_EXCHANGE, 0);
 	file_browser_test_arm_fault(FILE_TEST_FAULT_SWAP_OLD, 0);
-	expect_fail(rc, &r, &b, EIO, join(p, s.work, "old"), "a failure while the old target steps aside");
-	CHECK_TREE(join(q, refdir2, "oldmark"), join(p, s.work, "old"), "the old target stands at its place");
-	CHECK_TREE(join(q, refdir2, "srcmark"), oldpath, "the source stands where it was");
-	check_no_temp_files(s.work, "the refused swap leaves no temporary names");
+	expect_replaced(rc, &r, &b, join(p, s.work, "old"), "the replace succeeds into the Trash");
+	CHECK_TREE(join(q, refdir2, "oldmark"), join(p, files, "old"),
+		   "the old target stands whole in the Trash");
+	CHECK(!exists(oldpath), "the source moved to the target name");
+	check_no_temp_files(s.work, "the trash replace leaves no temporary names");
+	rc = file_browser_empty_trash(&b, &r);
+	expect_ok(rc, &r, NULL, 1, 0, NULL, "empty the Trash of the swapped-out old tree");
+	/* 重建 work/old 的旧内容并重留参照（重建的 mtime 是新的，参照必须
+	 * 与之一致，CHECK_TREE 才能通过）。 */
+	rm_rf(join(p, s.work, "old"));
+	make_dir(join(p, s.work, "old"), 0755);
+	make_tree_marked(join(p, s.work, "old"), "old ");
+	rm_rf(join(q, refdir2, "oldmark"));
+	keep_reference(join(p, s.work, "old"), join(q, refdir2, "oldmark"));
 
 	/* --- The rename of a directory onto a directory, the same way: the
 	 * source here is work/src, refed before the attempt. --- */
@@ -5516,29 +5993,55 @@ static void test_overwrite_safety(void)
 			       (unsigned long)a.st_dev, (unsigned long)c.st_dev);
 			ops_total = count_tree(xold) + 1;
 
+			/* W4：交换「步到旁边」已被回收站取代——旧树复制着进回收
+			 * 站（跨设备），替换成功，源随之移走。 */
 			file_browser_test_arm_fault(FILE_TEST_FAULT_SWAP_OLD, 1);
 			rc = file_browser_move_path(&b, xsrc, cross_dir, FILE_CONFLICT_OVERWRITE, &r);
 			file_browser_test_arm_fault(FILE_TEST_FAULT_SWAP_OLD, 0);
-			expect_fail(rc, &r, &b, EIO, xold, "a cross move when the old tree cannot step aside");
-			CHECK_TREE(refx1, xold, "the old tree stands on the other filesystem");
-			CHECK_TREE(refx2, xsrc, "the source stands whole");
-			check_no_temp_files(cross_dir, "no temporary names survive the refused cross move");
+			expect_replaced(rc, &r, &b, xold, "the cross replace succeeds into the Trash");
+			CHECK_TREE(refx1, join(p, files, "xold"),
+				   "the old cross tree stands whole in the Trash");
+			CHECK(!exists(xsrc), "the source moved to the target");
+			check_no_temp_files(cross_dir, "no temporary names survive the trash cross replace");
+
+			/* 每一轮重建源（上一轮的替换已把源移走），参照随源重建
+			 * 重留，mtimes 一致。 */
+			rm_rf(xsrc);
+			make_dir(xsrc, 0755);
+			make_tree_marked(xsrc, "xsrc ");
+			rm_rf(refx2);
+			keep_reference(xsrc, refx2);
 
 			file_browser_test_arm_fault(FILE_TEST_FAULT_PLACE, 1);
 			rc = file_browser_move_path(&b, xsrc, cross_dir, FILE_CONFLICT_OVERWRITE, &r);
 			file_browser_test_arm_fault(FILE_TEST_FAULT_PLACE, 0);
 			expect_fail(rc, &r, &b, EIO, xold, "a cross move when the copy cannot be put in place");
-			CHECK_TREE(refx1, xold, "the old tree stands on the other filesystem");
-			CHECK_TREE(refx2, xsrc, "the source stands whole");
+			CHECK_TREE_CONTENT(refx2, xold, "the landed tree stands at the target");
+			CHECK_TREE_CONTENT(refx2, xsrc, "the source stands whole");
 			check_no_temp_files(cross_dir, "no temporary names survive the refused cross placement");
 
-			file_browser_test_arm_fault(FILE_TEST_FAULT_REMOVE_NTH, 2);
+			/* 源删除中途失败（注入 REMOVE_NTH，先跳过回收站里旧树
+			 * 的删除步骤）：替换已完整成功（新内容在目标、旧树
+			 * 整棵在回收站），源树删了一半，按失败计。 */
+			rm_rf(xsrc);
+			make_dir(xsrc, 0755);
+			make_tree_marked(xsrc, "xsrc ");
+			rm_rf(refx2);
+			keep_reference(xsrc, refx2);
+			file_browser_test_arm_fault(FILE_TEST_FAULT_REMOVE_NTH, ops_total + 2);
 			rc = file_browser_move_path(&b, xsrc, cross_dir, FILE_CONFLICT_OVERWRITE, &r);
 			file_browser_test_arm_fault(FILE_TEST_FAULT_REMOVE_NTH, 0);
-			expect_fail(rc, &r, NULL, EIO, NULL, "a cross move whose old tree fails to be removed");
-			CHECK_TREE(refx2, xold, "the finished copy sits whole at the target");
-			CHECK_I(debris_count(join(p, cross_dir, "no-such"), cross_dir), ops_total - 2,
-				"the remains of the old tree are confined to one name");
+			expect_fail(rc, &r, NULL, EIO, NULL, "the cross source removal fails halfway after the replace");
+			CHECK_TREE_CONTENT(refx2, xold, "the finished copy sits whole at the target");
+			CHECK(text_is(join(p, files, "xold (2)/a.txt"), "a for xsrc \n") &&
+			      text_is(join(p, files, "xold (2)/b.txt"), "xsrc "),
+			      "the replaced old tree sits whole in the Trash");
+			CHECK_I(debris_count(join(p, cross_dir, "no-such"), cross_dir), 0,
+				"the remains of the source tree are confined to the source");
+			CHECK_I(debris_count(xsrc, s.work), ops_total - 2,
+				"the source tree keeps its untouched remains at home");
+			rc = file_browser_empty_trash(&b, &r);
+			expect_ok(rc, &r, NULL, 2, 0, NULL, "empty the Trash of the two replaced cross trees");
 		}
 		rm_rf(xold);
 		rm_rf(xsrc);
@@ -5686,7 +6189,7 @@ static void test_trash_record_safety(void)
 	expect_ok(rc, &r, &b, 1, 0, join(q, files, "victim.txt"), "trash victim.txt again");
 	write_record(info, "victim.txt", record);	/* the decoy record again */
 	rc = file_browser_restore_entry(&b, "victim.txt", FILE_CONFLICT_OVERWRITE, &r);
-	expect_ok(rc, &r, &b, 1, 0, join(q, s.dir, "decoy.txt"), "restore with an explicit OVERWRITE onto the decoy");
+	expect_replaced(rc, &r, &b, join(q, s.dir, "decoy.txt"), "restore with an explicit OVERWRITE onto the decoy");
 	CHECK(text_is(join(p, s.dir, "decoy.txt"), "V\n"), "only the explicit OVERWRITE replaced the decoy");
 	rc = file_browser_restore_entry(&b, "victim.txt", FILE_CONFLICT_OVERWRITE, &r);
 	expect_fail(rc, &r, &b, ENOENT, join(p, files, "victim.txt"), "restore an entry that is gone");
@@ -5870,7 +6373,7 @@ int main(int argc, char **argv)
 		{ "merging moves", test_merge_move },
 		{ "merging pairs", test_merge_pairs },
 		{ "file on folder rules", test_file_on_folder_rules },
-		{ "aside replacement", test_aside_replacement },
+		{ "replace into Trash", test_replace_into_trash },
 		{ "trash", test_trash },
 		{ "delete", test_delete },
 		{ "view queries", test_view_queries },

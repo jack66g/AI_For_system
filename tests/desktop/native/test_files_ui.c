@@ -606,6 +606,16 @@ static void context(int x, int y)
 	files_ui_context(view, host, x, y);
 }
 
+/* A click on the canvas, outside the window. The window keeps the row of its
+ * last click for the second click of a double click, and only a click or a
+ * right click puts that away: the keys between do not. The inputs of the
+ * test come faster than anyone could click twice, so before the test clicks
+ * a row in another listing, this one sees to it that that is a first click. */
+static void break_double_click(void)
+{
+	click(-40, -40, 0, 0);
+}
+
 /* A click on the row of `name`, once, or twice at once (which opens it). */
 static void click_entry(const char *name, int ctrl, int shift, int twice)
 {
@@ -793,6 +803,7 @@ static void test_window(void)
 	char title[128], wanted[PATH_MAX + 32], path[PATH_MAX], kept[PATH_MAX], locked[PATH_MAX], documents[PATH_MAX],
 	     twin[PATH_MAX], forged[PATH_MAX], info_text[PATH_MAX + 128];
 	const char *base;
+	size_t trash_base;
 	struct canvas_text_field field;
 
 	printf("== window\n");
@@ -968,6 +979,10 @@ static void test_window(void)
 	CHECK_I(view->dialog, FILES_DIALOG_RENAME, "a rename onto a taken name asks");
 	CHECK_STR(view->dialog_name, "2计划.md", "naming the name that is taken");
 	CHECK_I(view->dialog_item, 2, "starting on 自动重命名");
+	draw_window();
+	/* W4: the question says where the file in the way goes. */
+	CHECK_STR(dialog_body(), "这里已经有「2计划.md」。要替换它，还是换一个名字？替换会把原来的项目放进回收站。",
+		  "the body asks, and says where the old file goes");
 	CHECK_I(view->focus, FILES_FOCUS_DIALOG, "the dialog has the keys");
 	CHECK(exists(path) && exists(kept), "nothing has changed yet");
 	key(27);
@@ -989,9 +1004,16 @@ static void test_window(void)
 	type("2计划.md");
 	key('\r');
 	dialog_choose(0);
-	CHECK(!exists(path), "覆盖 removes the file that was being renamed");
+	CHECK(!exists(path), "替换 renames the file onto the taken name");
 	CHECK_STR(content(kept), "资料一", "and its content stands under the taken name");
-	CHECK_STR(view->message, "已把「三.txt」改名为「2计划.md」。", "the status line says what became of it");
+	/* W4: the file that was in the way went into the Trash, with its
+	 * record, instead of being taken down, and the status line says so. */
+	CHECK_STR(view->message, "已把「三.txt」改名为「2计划.md」，原来的项目在回收站里。",
+		  "the status line says what became of it");
+	under(path, trash_files, "2计划.md");
+	CHECK_STR(content(path), "计划", "the file that was in the way waits in the Trash");
+	under(path, trash_info, "2计划.md.trashinfo");
+	CHECK(exists(path), "with its record");
 
 	/* A folder is renamed with all of its name selected. */
 	under(path, project, "资料库");
@@ -1098,13 +1120,19 @@ static void test_window(void)
 	CHECK_STR(view->dialog_name, "甲.txt", "naming it");
 	CHECK_I(view->dialog_count, 1, "one name is taken");
 	CHECK_I(view->dialog_item, 2, "starting on 自动重命名");
+	draw_window();
+	/* W4: the question says where the old file goes. */
+	CHECK_STR(dialog_body(), "「甲.txt」在这里已经存在。替换会把原来的项目放进回收站。",
+		  "the body names the file, and says where the old one goes");
 	key(27);
 	CHECK_I(view->dialog, FILES_DIALOG_NONE, "取消 closes the dialog");
 	CHECK_STR(content(kept), "改过", "and changes nothing");
 	key(22);
 	dialog_choose(0);
 	CHECK_STR(content(kept), "甲甲", "覆盖 puts the copy over the file");
-	CHECK_STR(view->message, "已粘贴 1 项。", "the status line says so");
+	/* W4：被覆盖的旧文件进了回收站，状态行如实说明。 */
+	CHECK_STR(view->message, "已替换「甲.txt」，原来的项目在回收站里。",
+		  "the status line says so");
 	make_file(kept, "改过");
 	key(22);
 	dialog_choose(1);
@@ -1116,6 +1144,183 @@ static void test_window(void)
 	CHECK_I(view->browser.total_count, 2, "自动重命名 pastes the copy under another name");
 	CHECK_STR(content(kept), "改过", "and the file that was in the way is as it was");
 	CHECK_STR(view->message, "已粘贴 1 项。", "the status line says so");
+	/* W4: two copies onto files of the same names. The question counts
+	 * them and says where the old files go; 替换 puts both into the Trash,
+	 * and the status line says so with the count. */
+	under(path, project, "乙.txt");
+	make_file(path, "乙源");
+	under(path, project, "丙.txt");
+	make_file(path, "丙源");
+	under(path, file_browser_path(&view->browser), "乙.txt");
+	make_file(path, "乙处");
+	under(path, file_browser_path(&view->browser), "丙.txt");
+	make_file(path, "丙处");
+	key(127);
+	CHECK_STR(file_browser_path(&view->browser), project, "Backspace goes up");
+	key(18);
+	click_entry("乙.txt", 0, 0, 0);
+	click_entry("丙.txt", 1, 0, 0);
+	key(3);
+	CHECK_STR(view->message, "已复制 2 项。", "Ctrl+C copies both");
+	click_entry("二零二六", 0, 0, 1);
+	key(22);
+	CHECK_I(view->dialog, FILES_DIALOG_PASTE, "pasting two copies onto taken names asks");
+	CHECK_I(view->dialog_count, 2, "counting both");
+	draw_window();
+	snprintf(info_text, sizeof(info_text), "要粘贴的项目里有 2 个在这里已经存在，例如「%s」。替换会把原来的项目放进回收站。",
+		 row_of("乙.txt") < row_of("丙.txt") ? "乙.txt" : "丙.txt");
+	CHECK_STR(dialog_body(), info_text,
+		  "the body counts them, names the first of them in the listing, and says where the old files go");
+	dialog_choose(0);
+	CHECK_STR(view->message, "已替换 2 项，原来的项目在回收站里。",
+		  "the status line counts the replaces and says where the old files went");
+	under(kept, file_browser_path(&view->browser), "乙.txt");
+	CHECK_STR(content(kept), "乙源", "the first copy replaced its old file");
+	under(kept, file_browser_path(&view->browser), "丙.txt");
+	CHECK_STR(content(kept), "丙源", "and the second its own");
+	under(kept, trash_files, "乙.txt");
+	CHECK_STR(content(kept), "乙处", "the first old file waits in the Trash");
+	under(kept, trash_files, "丙.txt");
+	CHECK_STR(content(kept), "丙处", "and the second old file with it");
+	under(path, project, "乙.txt");
+	CHECK_STR(content(path), "乙源", "the sources stay: a copy moves nothing");
+	/* The test takes its four files back out (the focus leaves the rows
+	 * that go, so that no input lands on what is gone). */
+	click_entry("甲.txt", 0, 0, 0);
+	under(kept, file_browser_path(&view->browser), "乙.txt");
+	CHECK(remove(kept) == 0, "the first pasted copy lets itself be taken away");
+	under(kept, file_browser_path(&view->browser), "丙.txt");
+	CHECK(remove(kept) == 0, "and the second");
+	key(18);
+	key(127);
+	under(kept, project, "乙.txt");
+	CHECK(remove(kept) == 0, "the first source lets itself be taken away");
+	under(kept, project, "丙.txt");
+	CHECK(remove(kept) == 0, "and the second source");
+	key(18);
+	click_entry("二零二六", 0, 0, 1);
+
+	/* W4: a copy of a folder onto a folder of the same name. The question
+	 * says 替换 merges the two and that the same-name entries replaced
+	 * inside go to the Trash; the status line counts them. */
+	key(127);
+	under(path, project, "拷源");
+	make_dir(path);
+	under(kept, path, "同.txt");
+	make_file(kept, "拷同");
+	under(kept, path, "新.txt");
+	make_file(kept, "拷新");
+	under(twin, project, "二零二六/拷源");
+	make_dir(twin);
+	under(kept, twin, "同.txt");
+	make_file(kept, "处同");
+	under(kept, twin, "留.txt");
+	make_file(kept, "处留");
+	key(18);
+	click_entry("拷源", 0, 0, 0);
+	key(3);
+	click_entry("二零二六", 0, 0, 1);
+	key(22);
+	CHECK_I(view->dialog, FILES_DIALOG_PASTE, "a copy of a folder onto its same-name folder asks the paste question");
+	CHECK_I(view->dialog_no_replace, 0, "with 替换 to offer");
+	draw_window();
+	CHECK_STR(dialog_body(),
+		  "「拷源」在这里已经有一个同名的文件夹。替换会把两者合并，里面被替换的同名项目，原来的进回收站。",
+		  "the body says 替换 merges the folders, and where the replaced ones go");
+	dialog_choose(0);
+	CHECK_STR(view->message, "已粘贴 1 项：有 1 个同名项目被替换，原来的项目在回收站里。",
+		  "the status line says the folder was pasted and counts the replaced entry");
+	under(kept, twin, "同.txt");
+	CHECK_STR(content(kept), "拷同", "the same-name file was replaced");
+	under(kept, twin, "新.txt");
+	CHECK_STR(content(kept), "拷新", "and the copy's own file arrived beside it");
+	under(kept, twin, "留.txt");
+	CHECK_STR(content(kept), "处留", "with what the old folder alone had staying");
+	under(kept, trash_files, "同.txt");
+	CHECK_STR(content(kept), "处同", "the old same-name file waits in the Trash");
+	under(kept, project, "拷源/同.txt");
+	CHECK_STR(content(kept), "拷同", "and the source folder stands whole: a copy moves nothing");
+	/* The test takes both folders back out (the focus leaves the row
+	 * that goes first). */
+	click_entry("甲.txt", 0, 0, 0);
+	under(kept, twin, "同.txt");
+	CHECK(remove(kept) == 0, "the replaced file lets itself be taken away");
+	under(kept, twin, "新.txt");
+	CHECK(remove(kept) == 0, "and the copy's own");
+	under(kept, twin, "留.txt");
+	CHECK(remove(kept) == 0, "and the old folder's own");
+	CHECK(rmdir(twin) == 0, "and the old folder itself");
+	under(kept, path, "同.txt");
+	CHECK(remove(kept) == 0, "the source's first file lets itself be taken away");
+	under(kept, path, "新.txt");
+	CHECK(remove(kept) == 0, "and its second");
+	CHECK(rmdir(path) == 0, "and the source folder itself");
+	key(18);
+
+	/* W4: two moves onto folders of the same names. The merge question
+	 * counts the folder pairs and says where the old folders go. */
+	under(path, project, "方甲");
+	make_dir(path);
+	under(kept, path, "甲.txt");
+	make_file(kept, "方甲源");
+	under(path, project, "方乙");
+	make_dir(path);
+	under(kept, path, "乙.txt");
+	make_file(kept, "方乙源");
+	under(twin, project, "二零二六/方甲");
+	make_dir(twin);
+	under(kept, twin, "甲处.txt");
+	make_file(kept, "甲处");
+	under(twin, project, "二零二六/方乙");
+	make_dir(twin);
+	under(kept, twin, "乙处.txt");
+	make_file(kept, "乙处");
+	key(127);
+	key(18);
+	break_double_click();
+	click_entry("方甲", 0, 0, 0);
+	click_entry("方乙", 1, 0, 0);
+	key(24);
+	click_entry("二零二六", 0, 0, 1);
+	key(22);
+	CHECK_I(view->dialog, FILES_DIALOG_MERGE, "a move of two folders onto same-name folders asks the merge question");
+	CHECK_I(view->dialog_count, 2, "counting both folder pairs");
+	draw_window();
+	snprintf(info_text, sizeof(info_text), "要移动的项目里有 2 个同名的文件夹，例如「%s」。替换会把原来的文件夹放进回收站。",
+		 row_of("方甲") < row_of("方乙") ? "方甲" : "方乙");
+	CHECK_STR(dialog_body(), info_text,
+		  "the body counts them, names the first of them in the listing, and says where the old folders go");
+	key(27);
+	CHECK_I(view->dialog, FILES_DIALOG_NONE, "取消 moves nothing");
+	under(kept, project, "方甲/甲.txt");
+	CHECK_STR(content(kept), "方甲源", "the sources stand where they were");
+	file_browser_clipboard_clear(&view->browser);
+	/* The test takes the four folders back out (the focus leaves the rows
+	 * that go first). */
+	break_double_click();
+	click_entry("甲.txt", 0, 0, 0);
+	under(kept, file_browser_path(&view->browser), "方甲/甲处.txt");
+	CHECK(remove(kept) == 0, "the first old folder's file lets itself be taken away");
+	under(kept, file_browser_path(&view->browser), "方乙/乙处.txt");
+	CHECK(remove(kept) == 0, "and the second old folder's");
+	under(kept, file_browser_path(&view->browser), "方甲");
+	CHECK(rmdir(kept) == 0, "and the first old folder itself");
+	under(kept, file_browser_path(&view->browser), "方乙");
+	CHECK(rmdir(kept) == 0, "and the second old folder itself");
+	key(127);
+	break_double_click();
+	click_entry("甲.txt", 0, 0, 0);
+	under(kept, project, "方甲/甲.txt");
+	CHECK(remove(kept) == 0, "the first source's file lets itself be taken away");
+	under(kept, project, "方乙/乙.txt");
+	CHECK(remove(kept) == 0, "and the second source's");
+	under(kept, project, "方甲");
+	CHECK(rmdir(kept) == 0, "and the first source folder itself");
+	under(kept, project, "方乙");
+	CHECK(rmdir(kept) == 0, "and the second source folder itself");
+	key(18);
+	click_entry("二零二六", 0, 0, 1);
+
 	/* Cut, then paste: a move. */
 	key(127);
 	under(path, project, "二零二六");
@@ -1191,6 +1396,11 @@ static void test_window(void)
 	dialog_choose(0);
 	CHECK_I(view->dialog, FILES_DIALOG_MERGE_ASK, "合并 asks the old question at the same-name file");
 	CHECK_STR(view->dialog_name, "共.txt", "naming the file");
+	draw_window();
+	/* W4: the file question says where the old file of a 替换 goes. */
+	CHECK_STR(dialog_body(),
+		  "「共.txt」在目标文件夹「并源」里也已存在。替换会把原来的项目放进回收站。这个答案也用于这次移动里其余的同名文件。取消：剩下的不再移动，已移入的保留。",
+		  "the body names the file, says where the old one goes, and what 取消 spares");
 	dialog_choose(1);
 	CHECK_I(view->dialog, FILES_DIALOG_NONE, "and 跳过 answers it");
 	under(kept, twin, "共.txt");
@@ -1252,7 +1462,9 @@ static void test_window(void)
 	{
 		char buttons[4][128];
 
-		CHECK_STR(dialog_body(), "「混源」在这里已经有一个同名的文件夹。", "the body speaks of one folder");
+		CHECK_STR(dialog_body(),
+			  "「混源」在这里已经有一个同名的文件夹。替换会把原来的整个文件夹放进回收站。",
+			  "the body speaks of one folder and where 替换 puts it");
 		CHECK_I(dialog_button_labels(buttons, 4), 3, "the merge question has three answers");
 		CHECK_STR(buttons[0], "合并", "the first keeps what the destination had");
 		CHECK_STR(buttons[1], "替换", "the taking-away answer is called 替换");
@@ -1281,9 +1493,10 @@ static void test_window(void)
 	{
 		char buttons[4][128];
 
+		/* W4: the question also says where the old entry of a 替换 goes. */
 		CHECK_STR(dialog_body(),
-			  "「混档」在这里是一个文件，替换会用这个文件夹把它换掉。这个答案也用于这次移动里其余的同名文件。取消：剩下的不再移动，已移入的保留。",
-			  "the body says what is taken and what 取消 spares");
+			  "「混档」在这里是一个文件，替换会用这个文件夹把它换掉。替换会把原来的项目放进回收站。这个答案也用于这次移动里其余的同名文件。取消：剩下的不再移动，已移入的保留。",
+			  "the body says what is taken, where the old entry goes, and what 取消 spares");
 		CHECK_I(dialog_button_labels(buttons, 4), 4, "a file at the destination keeps the four answers");
 		CHECK_STR(buttons[0], "替换", "starting from 替换");
 		CHECK_STR(buttons[3], "取消", "with 取消 last");
@@ -1470,8 +1683,13 @@ static void test_window(void)
 	CHECK_I(view->dialog_item, 2, "starting on the safe 自动重命名");
 	dialog_choose(0);
 	CHECK_I(view->dialog, FILES_DIALOG_NONE, "替换 answers without asking again");
-	CHECK_STR(view->message, "已移动 1 项：「混挡.txt」在这里是一个文件夹，没有替换。",
-		  "the plain pair moved, the folder pair says why");
+	/* W4: both are said — the plain pair replaced its old file, which
+	 * went into the Trash, and the folder pair was left as it was. */
+	CHECK_STR(view->message,
+		  "已移动 1 项：「混挡.txt」在这里是一个文件夹，没有替换。已替换「混同.txt」，原来的项目在回收站里。",
+		  "the plain pair moved and says where its old file went, the folder pair says why");
+	under(path, trash_files, "混同.txt");
+	CHECK_STR(content(path), "混同处", "the old file of the plain pair waits in the Trash");
 	under(path, project, "二零二六/混挡.txt");
 	CHECK(is_dir(path), "the folder is still a folder");
 	under(kept, project, "二零二六/混同.txt");
@@ -1544,6 +1762,7 @@ static void test_window(void)
 	under(path, project, "还源.txt");
 	make_file(path, "还原内容");
 	key(18);
+	trash_base = file_browser_trash_count(&view->browser);
 	click_entry("还源.txt", 0, 0, 0);
 	sequence("\x1b[3~");
 	CHECK_STR(view->message, "已把「还源.txt」移到回收站。", "the file goes into the trash");
@@ -1569,14 +1788,14 @@ static void test_window(void)
 	CHECK_I(view->dialog_item, 0, "starting on 跳过");
 	dialog_choose(0);
 	CHECK_STR(view->message, "「还源.txt」在这里是一个文件夹，没有替换。", "the status line says the why");
-	CHECK_I(file_browser_trash_count(&view->browser), 2, "the entry waits in the trash for another try");
+	CHECK_I(file_browser_trash_count(&view->browser), trash_base + 1, "the entry waits in the trash for another try");
 	/* The test takes its entry out of the trash for good, and goes back
 	 * down to the folder of the tree the next section works in. */
 	context_on("还源.txt");
 	menu_click(ACT_DELETE);
 	CHECK_I(view->dialog, FILES_DIALOG_DELETE, "deleting for good asks");
 	dialog_choose(0);
-	CHECK_I(file_browser_trash_count(&view->browser), 1, "and the entry is gone");
+	CHECK_I(file_browser_trash_count(&view->browser), trash_base, "and the entry is gone");
 	click_place(0);
 	open_entry("项目");
 	/* The placeholder folder the section made goes, with the listing fresh
@@ -1588,18 +1807,19 @@ static void test_window(void)
 	 * good, and emptying it from its row of the sidebar. */
 	under(path, trash_files, "资料库");
 	under(kept, project, "资料库");
+	trash_base = file_browser_trash_count(&view->browser);
 	click_entry("资料库", 0, 0, 0);
 	click_tool(530);
 	CHECK(is_dir(path), "the toolbar's 删除 puts the folder into the trash");
 	CHECK_STR(view->message, "已把「资料库」移到回收站。", "the status line says so");
-	CHECK_I(file_browser_trash_count(&view->browser), 2, "the trash holds two entries");
+	CHECK_I(file_browser_trash_count(&view->browser), trash_base + 1, "the trash holds one more entry");
 	click_entry("二零二六", 0, 0, 0);
 	key(3);
 	click_place(4);
 	CHECK_I(view->browser.in_trash, 1, "the sidebar's trash opens the trash");
 	files_ui_title(view, title, sizeof(title));
 	CHECK_STR(title, "文件管理器 · 回收站", "the title names it");
-	CHECK_I(view->browser.total_count, 2, "with its two entries");
+	CHECK_I(view->browser.total_count, trash_base + 1, "with the entries it holds");
 	key(22);
 	CHECK_STR(view->message, "回收站里不能粘贴；要把项目放回原处，请用「还原」。", "nothing is pasted into the trash");
 	key(14);
@@ -1612,7 +1832,7 @@ static void test_window(void)
 	menu_click(ACT_RESTORE);
 	CHECK(is_dir(kept), "还原 puts the folder back where it was");
 	CHECK_STR(view->message, "已把 1 项还原到原来的位置。", "the status line says so");
-	CHECK(!exists(path) && file_browser_trash_count(&view->browser) == 1, "and it is out of the trash");
+	CHECK(!exists(path) && file_browser_trash_count(&view->browser) == trash_base, "and it is out of the trash");
 	/* Restore where a folder of that name is back again: asked. */
 	click_place(0);
 	open_entry("项目");
@@ -1633,13 +1853,50 @@ static void test_window(void)
 	CHECK_I(view->dialog_item, 2, "and does not start on 替换");
 	key(27);
 	CHECK_I(view->dialog, FILES_DIALOG_NONE, "Esc keeps it in the trash");
-	CHECK_I(file_browser_trash_count(&view->browser), 2, "both entries are still there");
+	CHECK_I(file_browser_trash_count(&view->browser), trash_base + 1, "both entries are still there");
 	context_on("资料库");
 	menu_click(ACT_RESTORE);
 	dialog_choose(2);
-	CHECK_I(file_browser_trash_count(&view->browser), 1, "自动重命名 puts it back under another name");
+	CHECK_I(file_browser_trash_count(&view->browser), trash_base, "自动重命名 puts it back under another name");
 	CHECK_I(entries_in(project), 4, "beside the folder in the way, with the copy and the new folder");
 	CHECK_STR(view->message, "已把 1 项还原到原来的位置。", "the status line says so");
+
+	/* W4: a restore whose place is held by a plain file asks with 替换;
+	 * 替换 puts the file in the way into the Trash first, and the status
+	 * line says so. */
+	click_place(0);
+	open_entry("项目");
+	under(path, project, "替还.txt");
+	make_file(path, "替内");
+	key(18);
+	click_entry("替还.txt", 0, 0, 0);
+	sequence("\x1b[3~");
+	under(path, project, "替还.txt");
+	make_file(path, "占位替");
+	CHECK(exists(path), "a file of the same name is back in its place");
+	click_place(4);
+	context_on("替还.txt");
+	menu_click(ACT_RESTORE);
+	CHECK_I(view->dialog, FILES_DIALOG_RESTORE, "a restore onto a plain file's place asks");
+	CHECK_I(view->dialog_no_replace, 0, "with 替换 to offer: a file can replace a file");
+	draw_window();
+	under(path, project, "替还.txt");
+	snprintf(info_text, sizeof(info_text),
+		 "「替还.txt」原来的位置是 %s，那里现在有一个同名的项目。替换会把原来的项目放进回收站。", path);
+	CHECK_STR(dialog_body(), info_text, "the body says a same-name entry is there, and where it goes");
+	dialog_choose(0);
+	under(kept, project, "替还.txt");
+	CHECK_STR(content(kept), "替内", "替换 put the entry back over the file in the way");
+	CHECK_STR(view->message, "已还原 1 项：已替换「替还.txt」，原来的项目在回收站里。",
+		  "the status line says the entry is back, and where the old file went");
+	under(path, trash_files, "替还 (2).txt");
+	CHECK_STR(content(path), "占位替", "the file that was in the way waits in the Trash");
+	CHECK_I(file_browser_trash_count(&view->browser), trash_base + 1,
+		  "the entry left the trash, and the file that was in the way went in");
+	/* The test takes the restored file back out of the tree; the entry
+	 * the replace put into the trash stays there. */
+	under(wanted, project, "替还.txt");
+	CHECK(remove(wanted) == 0, "the restored file lets itself be taken away");
 	/* A record that points at another file than the entry it sits with (a
 	 * forged or hand-edited one) says so, names the file, and does not
 	 * start on 替换. The entry here is 3表格.csv, whose true place is held
@@ -1700,9 +1957,9 @@ static void test_window(void)
 	CHECK(menu_row(ACT_EMPTY) == 0 && view->items[0].enabled, "and offers 清空回收站");
 	menu_click(ACT_EMPTY);
 	CHECK_I(view->dialog, FILES_DIALOG_EMPTY, "emptying asks first");
-	CHECK_I(view->dialog_count, 1, "for the one entry in the trash");
+	CHECK_I(view->dialog_count, trash_base + 1, "for the entries the trash holds, with the file a W4 替换 put there");
 	key(27);
-	CHECK_I(file_browser_trash_count(&view->browser), 1, "Esc keeps the one entry the trash holds");
+	CHECK_I(file_browser_trash_count(&view->browser), trash_base + 1, "Esc keeps the entries the trash holds");
 	context(30, 360);
 	menu_click(ACT_EMPTY);
 	dialog_choose(0);
