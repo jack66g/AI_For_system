@@ -1,0 +1,13 @@
+# p4-shell.tsv — 外壳与杂项包裹的增量表（shell.c / notice_drawer.c /
+# surface.c / surface.h / wallpaper_pick.c / wallpaper_pick_jpeg.c）。
+#
+# 本包裹 113 处 L_() 包裹点涉及 100 个不同 zh 键，全部已在 base.tsv
+# （审校版全量表）里；本文件补验收裁定的两条运行时形态键——带 PRId64
+# 的计数文案，运行时键是与 PRId64 拼接后的完整格式串，登记段见
+# build/i18n/desktop_lang_display_keys.txt 末段：
+通知 · %ld	Notifications · %ld
+定时提醒 · %ld	Reminders · %ld
+# 用词与表里既有的裸词、99+ 变体一致（Notifications / Reminders）。
+# 原有「通知 · %」「定时提醒 · %」两键保留在 base.tsv 不动——机械检查
+# 的 C3 需要源码字面量（预处理前）形态的键在表里。本平台 PRId64 展开
+# 为 "l" "d"，test_dock_tip.c 已加两档计数断言钉住该前提。

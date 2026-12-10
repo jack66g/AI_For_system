@@ -2,6 +2,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "notice_drawer.h"
 #include "canvas_ui.h"
+#include "desktop_lang.h"
 #include "workspace.h"
 
 #include <inttypes.h>
@@ -67,25 +68,25 @@ void notice_draw(const struct notice_drawer *drawer, const struct workspace *w,
 
 	frame(s, left, 0, WIDTH, panel_h, 0, PANEL);
 	frame(s, left, 0, 1, panel_h, 0, EDGE);
-	title(s, x, top + (Y + 17), 168, 25, INK, "通知");
+	title(s, x, top + (Y + 17), 168, 25, INK, L_("通知"));
 	frame(s, left + WIDTH - 110, top + (Y + 13), 90, 34, 6, ROW);
-	title(s, left + WIDTH - 99, top + (Y + 21), 78, 16, MUTED, "关闭");
+	title(s, left + WIDTH - 99, top + (Y + 21), 78, 16, MUTED, L_("关闭"));
 	frame(s, x, top + (TAB_Y), 97, 36, 7, drawer->tab == NOTICE_TASKS ? ACTIVE : ROW);
-	title(s, x + 12, top + (TAB_Y + 9), 78, 18, INK, "任务");
+	title(s, x + 12, top + (TAB_Y + 9), 78, 18, INK, L_("任务"));
 	if (ui->store) {
 		if (ui->reminders_total > 99)
-			snprintf(tab, sizeof(tab), "定时提醒 · 99+");
+			snprintf(tab, sizeof(tab), "%s", L_("定时提醒 · 99+"));
 		else if (ui->reminders_total)
-			snprintf(tab, sizeof(tab), "定时提醒 · %" PRId64, ui->reminders_total);
+			snprintf(tab, sizeof(tab), L_("定时提醒 · %" PRId64), ui->reminders_total);
 		else
-			snprintf(tab, sizeof(tab), "定时提醒");
+			snprintf(tab, sizeof(tab), "%s", L_("定时提醒"));
 		frame(s, x + 106, top + (TAB_Y), 179, 36, 7, drawer->tab == NOTICE_REMINDERS ? ACTIVE : ROW);
 		title(s, x + 118, top + (TAB_Y + 9), 157, 18, INK, tab);
 	}
 	if (!count)
 		title(s, x + 3, top + (ROW_Y + 22), WIDTH - 2 * INSET - 6, 20, MUTED,
-		      drawer->tab == NOTICE_TASKS ? "暂无任务更新" :
-		      ui->reminders_result == CANVAS_OK ? "暂无到期提醒" : "暂时无法读取定时提醒");
+		      drawer->tab == NOTICE_TASKS ? L_("暂无任务更新") :
+		      ui->reminders_result == CANVAS_OK ? L_("暂无到期提醒") : L_("暂时无法读取定时提醒"));
 	for (size_t i = 0; i < count; ++i) {
 		int y = ROW_Y + (int)i * ROW_H;
 		char number[16];
@@ -96,7 +97,7 @@ void notice_draw(const struct notice_drawer *drawer, const struct workspace *w,
 		if (drawer->tab == NOTICE_TASKS) {
 			const struct workspace_activity *entry = &w->activity[i];
 
-			title(s, x + 45, top + (y + 9), 268, 20, INK, entry->task.title[0] ? entry->task.title : "未命名任务");
+			title(s, x + 45, top + (y + 9), 268, 20, INK, entry->task.title[0] ? entry->task.title : L_("未命名任务"));
 			title(s, x + 45, top + (y + 35), 268, 16, MUTED, entry->session_title);
 			title(s, x + 320, top + (y + 21), 101, 17, ACCENT, workspace_state_text(entry->task.state));
 		} else {
@@ -109,22 +110,22 @@ void notice_draw(const struct notice_drawer *drawer, const struct workspace *w,
 				strftime(when, sizeof(when), "%m-%d %H:%M", &local);
 			title(s, x + 45, top + (y + 9), 286, 20, INK, row->title);
 			title(s, x + 45, top + (y + 35), 286, 16, MUTED, when);
-			title(s, x + 320, top + (y + 21), 101, 17, WARN, "已到期");
+			title(s, x + 320, top + (y + 21), 101, 17, WARN, L_("已到期"));
 		}
 	}
 	if (drawer->tab == NOTICE_REMINDERS && count) {
 		if (ui->reminders_offset) {
 			frame(s, x, top + (bottom + 1), 110, 30, 6, ROW);
-			title(s, x + 9, top + (bottom + 8), 94, 16, INK, "上一页");
+			title(s, x + 9, top + (bottom + 8), 94, 16, INK, L_("上一页"));
 		}
 		if (ui->reminders_offset + (int64_t)count < ui->reminders_total) {
 			frame(s, x + 121, top + (bottom + 1), 110, 30, 6, ROW);
-			title(s, x + 130, top + (bottom + 8), 94, 16, INK, "下一页");
+			title(s, x + 130, top + (bottom + 8), 94, 16, INK, L_("下一页"));
 		}
 	}
 	const char *hint = drawer->feedback ? drawer->feedback :
-		count ? (ui->store ? "Tab 切换分类 · 数字键打开来源" : "数字键打开来源会话") :
-		ui->store ? "Tab 切换分类" : "F9 · 切换通知";
+		count ? (ui->store ? L_("Tab 切换分类 · 数字键打开来源") : L_("数字键打开来源会话")) :
+		ui->store ? L_("Tab 切换分类") : L_("F9 · 切换通知");
 
 	title(s, x + 3, top + (bottom + 42), WIDTH - 2 * INSET - 6, 16, drawer->feedback ? WARN : MUTED, hint);
 }

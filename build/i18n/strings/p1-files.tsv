@@ -1,0 +1,34 @@
+# p1-files.tsv — P1 文件窗口包裹（file_browser.c / files_ui.c）新增键。
+# 只收 base.tsv 尚未有的键；格式与转义约定见 build/i18n/gen_desktop_lang.py
+# 开头注释；术语依 design/i18n/glossary-en.tsv，文风依 en-style.md。
+「%s」在目标文件夹「%s」里是一个文件夹，不能替换。	\"%s\" is a folder in the destination folder \"%s\" and cannot be replaced.
+「%s」在目标文件夹「%s」的位置是一个文件，替换会用这个文件夹把它换掉。	The place of \"%s\" in the destination folder \"%s\" is a file; replacing would swap this folder in for it.
+「%s」在目标文件夹「%s」里也已存在。	\"%s\" already exists in the destination folder \"%s\" too.
+「%s」在目标文件夹「%s」里是一个文件夹，没有替换。	\"%s\" is a folder in the destination folder \"%s\"; nothing was replaced.
+「%s」在这里是一个文件夹，没有替换。	\"%s\" is a folder here; nothing was replaced.
+「%s」在这里是一个文件夹，不能替换。	\"%s\" is a folder here and cannot be replaced.
+「%s」里没有需要移动的项目。	Nothing in \"%s\" needs to be moved.
+「%s」在这里是一个文件，替换会用这个文件夹把它换掉。	\"%s\" is a file here; replacing would swap this folder in for it.
+「%s」在这里已存在。	\"%s\" already exists here.
+有 %zu 项没有移动，第一条失败在「%s」：%s。	%zu items were not moved; the first failure was at \"%s\": %s.
+合并没有完成：已移入 %zu 项，还有 %zu 项留在原处；失败在「%s」：%s。	The merge did not finish: %zu items moved in, %zu remain where they were; the failure was at \"%s\": %s.
+%s %zu 项：%s	%s %zu items: %s
+已移动	Moved
+已粘贴	Pasted
+，同名的项目跳过了 %zu 项	, %zu items of the same name were skipped
+%s %zu 项%s。	%s %zu items%s.
+这里是一个文件夹	There is a folder here
+「%s」在这里是一个文件夹，不会替换。	\"%s\" is a folder here and will not be replaced.
+要粘贴的项目里有 %zu 个在这里是文件夹，不会替换。	%zu of the items to paste are folders here and will not be replaced.
+移动到同名文件夹	Move to the same-name folder
+「%s」在这里已经有一个同名的文件夹。	A folder with the same name as \"%s\" is already here.
+要移动的项目里有 %zu 个同名的文件夹，例如「%s」。	%zu of the items to move are folders of the same name, for example \"%s\".
+%s这个答案也用于这次移动里其余的同名文件。取消：剩下的不再移动，已移入的保留。	%sThis answer also applies to the other items of the same name in this move. Cancel: the rest are not moved, and what moved in stays.
+「%s」在这里已存在。这个答案也用于这次移动里其余的同名文件。取消：剩下的不再移动，已移入的保留。	\"%s\" already exists here. This answer also applies to the other items of the same name in this move. Cancel: the rest are not moved, and what moved in stays.
+「%s」在这里是一个文件夹，文件不会替换它。	\"%s\" is a folder here; a file will not replace it.
+这里已经有「%s」。要替换它，还是换一个名字？	\"%s\" is already here. Replace it, or pick another name?
+这个条目的记录指向另一个名字的文件：%s。	The record of this entry points at a file of another name: %s.
+「%s」原来的位置是 %s，那里现在是一个文件夹，不会替换。	The original place of \"%s\" was %s, where a folder sits now; nothing will be replaced.
+「%s」原来的位置是 %s，那里现在有一个同名的项目。	The original place of \"%s\" was %s, where an entry of the same name sits now.
+合并	Merge
+替换	Replace

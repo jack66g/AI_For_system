@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0 */
+#define _POSIX_C_SOURCE 200809L
 /* The panels of the dock's tooltips: every tip the dock draws today has to be
  * shown complete — the panel takes the room its text measures with the face
  * that draws it, so the check runs the strings of the dock at the preview's
@@ -14,13 +15,17 @@
  * The preview sets its locale before it draws (watch.c); the check does the
  * same, so the strings come out as the glyphs the dock shows. */
 #include "surface.h"
+#include "desktop_lang.h"
+#include "ui_lang.h"
 
 #include <assert.h>
+#include <inttypes.h>
 #include <limits.h>
 #include <locale.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 /* The tips of the dock, at the place each is drawn from: the input method pill
  * in its three states plus the one without a helper at all, the system entries,
@@ -106,6 +111,49 @@ int main(int argc, char **argv)
 
 	assert(argc == 3);
 	assert(setlocale(LC_CTYPE, "C.UTF-8"));
+
+	/* The counted strings of the dock badge and of the notice drawer's
+	 * reminders tab go through desktop_lang in both tiers. Their formats
+	 * are what the preprocessor concatenates from "…" PRId64, so the key
+	 * desktop_lang_get looks up at runtime is the expanded form ("通知 · %ld"
+	 * on a platform whose PRId64 is "l" "d") and the table must answer
+	 * exactly that: these checks pin that premise, so a platform where the
+	 * expansion differs turns red here first. The english tier comes up the
+	 * way the desktop starts (OCC_LANG=en, then desktop_lang_init()); the
+	 * zh tier comes back through desktop_lang_set("zh"). The switch
+	 * persists to the user conf, so that file is pointed at a temporary
+	 * one here — never at the real ~/.aikernel. The tab line reproduces
+	 * the expression notice_drawer.c draws with, byte for byte. */
+	{
+		const char *tmp = getenv("TMPDIR");
+		char confdir[96], conf[160], notice[48], tab[56];
+		int fd, n;
+
+		n = snprintf(confdir, sizeof(confdir), "%s", tmp && tmp[0] ? tmp : "/tmp");
+		assert(n > 0 && (size_t)n < sizeof(confdir));
+		n = snprintf(conf, sizeof(conf), "%s/docktip-lang-XXXXXX", confdir);
+		assert(n > 0 && (size_t)n < sizeof(conf));
+		fd = mkstemp(conf);
+		assert(fd >= 0);
+		assert(close(fd) == 0);
+		assert(setenv("UI_LANG_USER_CONF", conf, 1) == 0);
+		unsetenv("UI_LANG_CONF");
+		assert(setenv("OCC_LANG", "en", 1) == 0);
+		desktop_lang_init();
+		assert(desktop_lang_is_en());
+		surface_notice_label(notice, 5);
+		assert(!strcmp(notice, "Notifications · 5"));
+		snprintf(tab, sizeof(tab), L_("定时提醒 · %" PRId64), (int64_t)5);
+		assert(!strcmp(tab, "Reminders · 5"));
+		assert(desktop_lang_set("zh", NULL, 0) == UI_LANG_OK);
+		assert(!desktop_lang_is_en());
+		surface_notice_label(notice, 5);
+		assert(!strcmp(notice, "通知 · 5"));
+		snprintf(tab, sizeof(tab), L_("定时提醒 · %" PRId64), (int64_t)5);
+		assert(!strcmp(tab, "定时提醒 · 5"));
+		assert(unlink(conf) == 0);
+	}
+
 	for (size_t i = 0; i < sizeof(screens) / sizeof(screens[0]); ++i) {
 		assert(!surface_open(&s, screens[i].width, screens[i].height, argv[1], atol(argv[2])));
 

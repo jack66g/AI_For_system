@@ -59,10 +59,10 @@ x11: $(BUILD_DIR)/aik-x11-compat
 
 X11_CATALOG := app_catalog.c canvas_layout.c ../../shared/storage/store_json.c
 
-$(BUILD_DIR)/aik-x11-compat: x11_worker.c x11_wire.h $(X11_CATALOG) app_catalog.h canvas_layout.h ../../../user/ai-runtime/occ/occ_utf8.h ../../../user/shared/include/store/store_json.h ../../../user/shared/include/desktop/component_lease.h
+$(BUILD_DIR)/aik-x11-compat: x11_worker.c x11_wire.h $(X11_CATALOG) app_catalog.h canvas_layout.h ../../../user/ai-runtime/occ/occ_utf8.h ../../../user/shared/include/store/store_json.h ../../../user/shared/include/desktop/component_lease.h desktop_lang.c desktop_lang.h desktop_lang_tab.h ../../../user/shared/lang/ui_lang.c ../../../user/shared/include/ui_lang.h
 	mkdir -p "$(BUILD_DIR)"
 	$(CC) $(CPPFLAGS) $(DISPLAY_CFLAGS) $(X11_CFLAGS) $(CFLAGS) $(LDFLAGS) \
-		x11_worker.c $(X11_CATALOG) $(X11_LIBS) $(DISPLAY_LIBS) -ldl -o "$@"
+		x11_worker.c $(X11_CATALOG) $(X11_LIBS) $(DISPLAY_LIBS) -ldl desktop_lang.c ../../../user/shared/lang/ui_lang.c -o "$@"
 
 XVFB ?= /usr/bin/Xvfb
 .PHONY: test-x11
@@ -97,6 +97,32 @@ $(DESKTOP_LANG_TEST): ../../../tests/desktop/native/test_desktop_lang.c desktop_
 .PHONY: test-desktop-lang
 test-desktop-lang: $(DESKTOP_LANG_TEST)
 	"$(abspath $(DESKTOP_LANG_TEST))"
+
+# The Settings language row: the switch flips zh/en at once, remembers it in
+# the user's file when it can, and when it cannot keeps the reason on the
+# row's status line in the language the switch went to. The unit test drives
+# the row's action over an isolated user file (as test-desktop-lang does);
+# the frame test then drives the row itself in the preview, a click on the
+# English option and the row's L key, marker-checked on the frame.
+SETTINGS_LANG_TEST := $(BUILD_DIR)/test_settings_lang
+
+$(SETTINGS_LANG_TEST): ../../../tests/desktop/native/test_settings_lang.c workspace.c workspace.h desktop_lang.c desktop_lang.h desktop_lang_tab.h ../../../user/shared/lang/ui_lang.c ../../../user/shared/include/ui_lang.h shell.c chat_process.c chat_process.h ime_process.c ime_process.h model_process.c model_process.h voice_process.c voice_process.h x11_process.c x11_process.h notice_drawer.c notice_drawer.h surface.c surface.h fb_seat.c fb_seat.h tty_raw.c tty_raw.h ../../ai-runtime/observation/wire.c ../../ai-runtime/observation/wire.h ../../shared/storage/store_json.c $(HEADERS) $(CANVAS) $(CANVAS_HEADERS) $(ARTWORK) $(ICON_ASSEMBLY) $(SQLITE)
+	mkdir -p "$(BUILD_DIR)"
+	$(CC) $(CPPFLAGS) $(DISPLAY_CFLAGS) $(CFLAGS) $(LDFLAGS) \
+		../../../tests/desktop/native/test_settings_lang.c desktop_lang.c \
+		../../../user/shared/lang/ui_lang.c chat_process.c ime_process.c \
+		model_process.c voice_process.c x11_process.c workspace.c notice_drawer.c \
+		surface.c fb_seat.c tty_raw.c $(CANVAS) wallpaper_assets.S $(ICON_ASSEMBLY) \
+		../../ai-runtime/observation/wire.c ../../shared/storage/store_json.c \
+		$(SQLITE) $(DISPLAY_LIBS) $(LDLIBS) -lpthread -ldl -lm -o "$@"
+
+.PHONY: test-settings-lang
+test-settings-lang: $(SETTINGS_LANG_TEST) $(BINARY)
+	$(MAKE) -C ../../ai-runtime/observation BUILD_DIR="$(abspath $(BUILD_DIR))" all \
+		"$(abspath $(BUILD_DIR))/test_occ_database"
+	"$(abspath $(SETTINGS_LANG_TEST))"
+	python3 ../../../tests/desktop/native/test_settings_lang.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
+		"$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)" "$(OCC)"
 
 # The modifiers of a click on the seat: the root proxy stamps every batch
 # that presses a button or turns the wheel with the keys held at that moment,
@@ -222,17 +248,17 @@ test-model-setup: $(BINARY)
 CANVAS_TEST := $(BUILD_DIR)/test_canvas_store
 FILE_BROWSER_TEST := $(BUILD_DIR)/test_file_browser
 
-$(FILE_BROWSER_TEST): ../../../tests/desktop/native/test_file_browser.c file_browser.c canvas_layout.c $(CANVAS_HEADERS) ../../shared/storage/store_json.c $(HEADERS)
+$(FILE_BROWSER_TEST): ../../../tests/desktop/native/test_file_browser.c file_browser.c canvas_layout.c $(CANVAS_HEADERS) ../../shared/storage/store_json.c $(HEADERS) desktop_lang.c desktop_lang.h desktop_lang_tab.h ../../../user/shared/lang/ui_lang.c ../../../user/shared/include/ui_lang.h
 	mkdir -p "$(BUILD_DIR)"
 	$(CC) $(CPPFLAGS) -DAIK_FILE_BROWSER_TEST $(CFLAGS) $(LDFLAGS) ../../../tests/desktop/native/test_file_browser.c file_browser.c canvas_layout.c \
-		../../shared/storage/store_json.c $(LDLIBS) -lm -o "$@"
+		../../shared/storage/store_json.c $(LDLIBS) -lm desktop_lang.c ../../../user/shared/lang/ui_lang.c -o "$@"
 
 FILE_OPS_TEST := $(BUILD_DIR)/test_file_ops
 
-$(FILE_OPS_TEST): ../../../tests/desktop/native/test_file_ops.c file_browser.c canvas_layout.c $(CANVAS_HEADERS) ../../shared/storage/store_json.c $(HEADERS)
+$(FILE_OPS_TEST): ../../../tests/desktop/native/test_file_ops.c file_browser.c canvas_layout.c $(CANVAS_HEADERS) ../../shared/storage/store_json.c $(HEADERS) desktop_lang.c desktop_lang.h desktop_lang_tab.h ../../../user/shared/lang/ui_lang.c ../../../user/shared/include/ui_lang.h
 	mkdir -p "$(BUILD_DIR)"
 	$(CC) $(CPPFLAGS) -DAIK_FILE_BROWSER_TEST $(CFLAGS) $(LDFLAGS) ../../../tests/desktop/native/test_file_ops.c file_browser.c canvas_layout.c \
-		../../shared/storage/store_json.c $(LDLIBS) -lm -o "$@"
+		../../shared/storage/store_json.c $(LDLIBS) -lm desktop_lang.c ../../../user/shared/lang/ui_lang.c -o "$@"
 
 # Real-filesystem exercise of the "Files" engine (places, navigation, search,
 # selection, copy/move, clipboard, trash) inside a disposable root.
@@ -241,10 +267,10 @@ test-file-ops: $(FILE_OPS_TEST)
 	@set -eu; root=$$(mktemp -d); trap 'chmod -R u+rwX "$$root" 2>/dev/null || true; rm -rf "$$root"' EXIT; \
 		"$(FILE_OPS_TEST)" "$$root"
 
-$(CANVAS_TEST): ../../../tests/desktop/native/test_canvas_store.c canvas_layout.c canvas_store.c $(CANVAS_HEADERS) ../../../user/ai-runtime/occ/occ_tools/sha256.c ../../shared/storage/store_json.c $(HEADERS) $(SQLITE)
+$(CANVAS_TEST): ../../../tests/desktop/native/test_canvas_store.c canvas_layout.c canvas_store.c $(CANVAS_HEADERS) ../../../user/ai-runtime/occ/occ_tools/sha256.c ../../shared/storage/store_json.c $(HEADERS) $(SQLITE) desktop_lang.c desktop_lang.h desktop_lang_tab.h ../../../user/shared/lang/ui_lang.c ../../../user/shared/include/ui_lang.h
 	mkdir -p "$(BUILD_DIR)"
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) ../../../tests/desktop/native/test_canvas_store.c canvas_layout.c canvas_store.c \
-		../../../user/ai-runtime/occ/occ_tools/sha256.c ../../shared/storage/store_json.c $(SQLITE) $(LDLIBS) -lpthread -ldl -lm -o "$@"
+		../../../user/ai-runtime/occ/occ_tools/sha256.c ../../shared/storage/store_json.c $(SQLITE) $(LDLIBS) -lpthread -ldl -lm desktop_lang.c ../../../user/shared/lang/ui_lang.c -o "$@"
 
 .PHONY: test-canvas
 test-canvas: $(BINARY) $(CANVAS_TEST) $(FILE_BROWSER_TEST)
@@ -271,11 +297,11 @@ test-apps: $(BINARY)
 
 WALLPAPER_PICK_TEST := $(BUILD_DIR)/test_wallpaper_pick
 
-$(WALLPAPER_PICK_TEST): ../../../tests/desktop/native/test_wallpaper_pick.c wallpaper_pick.c wallpaper_pick_jpeg.c canvas_layout.c $(CANVAS_HEADERS) ../../shared/storage/store_json.c $(HEADERS) $(SQLITE)
+$(WALLPAPER_PICK_TEST): ../../../tests/desktop/native/test_wallpaper_pick.c wallpaper_pick.c wallpaper_pick_jpeg.c canvas_layout.c $(CANVAS_HEADERS) ../../shared/storage/store_json.c $(HEADERS) $(SQLITE) desktop_lang.c desktop_lang.h desktop_lang_tab.h ../../../user/shared/lang/ui_lang.c ../../../user/shared/include/ui_lang.h
 	mkdir -p "$(BUILD_DIR)"
 	$(CC) $(CPPFLAGS) $(DISPLAY_CFLAGS) $(CFLAGS) $(LDFLAGS) ../../../tests/desktop/native/test_wallpaper_pick.c \
 		wallpaper_pick.c wallpaper_pick_jpeg.c canvas_layout.c ../../shared/storage/store_json.c $(SQLITE) \
-		$(DISPLAY_LIBS) $(LDLIBS) -lpthread -ldl -lm -o "$@"
+		$(DISPLAY_LIBS) $(LDLIBS) -lpthread -ldl -lm desktop_lang.c ../../../user/shared/lang/ui_lang.c -o "$@"
 
 # The decoders of the wallpaper pictures (PNG, BMP, JPEG, WebP) and the canvas
 # state that keeps a picture, inside a disposable root.
@@ -320,11 +346,11 @@ FILES_UI_TEST := $(BUILD_DIR)/test_files_ui
 # own (it has no path guard, only what it sees of the frame).
 FILES_UI_SANDBOX := $(abspath $(BUILD_DIR))/files-ui-sandbox
 
-$(FILES_UI_TEST): ../../../tests/desktop/native/test_files_ui.c files_ui.c files_ui_text.c file_browser.c wallpaper_pick.c wallpaper_pick_jpeg.c canvas_layout.c $(CANVAS_HEADERS) ../../shared/storage/store_json.c $(HEADERS) $(SQLITE)
+$(FILES_UI_TEST): ../../../tests/desktop/native/test_files_ui.c files_ui.c files_ui_text.c file_browser.c wallpaper_pick.c wallpaper_pick_jpeg.c canvas_layout.c $(CANVAS_HEADERS) ../../shared/storage/store_json.c $(HEADERS) $(SQLITE) desktop_lang.c desktop_lang.h desktop_lang_tab.h ../../../user/shared/lang/ui_lang.c ../../../user/shared/include/ui_lang.h
 	mkdir -p "$(BUILD_DIR)"
 	$(CC) $(CPPFLAGS) -DAIK_FILE_BROWSER_TEST $(DISPLAY_CFLAGS) $(CFLAGS) $(LDFLAGS) ../../../tests/desktop/native/test_files_ui.c \
 		files_ui.c files_ui_text.c file_browser.c wallpaper_pick.c wallpaper_pick_jpeg.c canvas_layout.c \
-		../../shared/storage/store_json.c $(SQLITE) $(DISPLAY_LIBS) $(LDLIBS) -lpthread -ldl -lm -o "$@"
+		../../shared/storage/store_json.c $(SQLITE) $(DISPLAY_LIBS) $(LDLIBS) -lpthread -ldl -lm desktop_lang.c ../../../user/shared/lang/ui_lang.c -o "$@"
 
 # The Files window of the graphical canvas. Without a frame first: its text
 # boxes (the search box and the name box) key by key, then the window on a real
@@ -357,10 +383,10 @@ test-files-ui: $(BINARY) $(WALLPAPER_PICK_TEST) $(FILES_UI_TEST)
 
 FILES_TEXT_TEST := $(BUILD_DIR)/test_files_text
 
-$(FILES_TEXT_TEST): ../../../tests/desktop/native/test_files_text.c files_ui_text.c files_ui_text.h surface.c surface.h $(ICON_ASSEMBLY)
+$(FILES_TEXT_TEST): ../../../tests/desktop/native/test_files_text.c files_ui_text.c files_ui_text.h surface.c surface.h $(ICON_ASSEMBLY) desktop_lang.c desktop_lang.h desktop_lang_tab.h ../../../user/shared/lang/ui_lang.c ../../../user/shared/include/ui_lang.h
 	mkdir -p "$(BUILD_DIR)"
 	$(CC) $(CPPFLAGS) $(DISPLAY_CFLAGS) $(CFLAGS) $(LDFLAGS) ../../../tests/desktop/native/test_files_text.c \
-		files_ui_text.c surface.c $(ICON_ASSEMBLY) $(DISPLAY_LIBS) $(LDLIBS) -lm -o "$@"
+		files_ui_text.c surface.c $(ICON_ASSEMBLY) $(DISPLAY_LIBS) $(LDLIBS) -lm desktop_lang.c ../../../user/shared/lang/ui_lang.c -o "$@"
 
 # The layout of the Files text boxes while the input method composes: the
 # arithmetic alone (where the composition starts, which selection it hides,
@@ -378,10 +404,10 @@ test-files-text: $(FILES_TEXT_TEST)
 # pill's states on the frame, with the tips of the other icons, in both themes.
 DOCK_TIP_TEST := $(BUILD_DIR)/test_dock_tip
 
-$(DOCK_TIP_TEST): ../../../tests/desktop/native/test_dock_tip.c surface.c surface.h $(ICON_ASSEMBLY)
+$(DOCK_TIP_TEST): ../../../tests/desktop/native/test_dock_tip.c surface.c surface.h $(ICON_ASSEMBLY) desktop_lang.c desktop_lang.h desktop_lang_tab.h ../../../user/shared/lang/ui_lang.c ../../../user/shared/include/ui_lang.h
 	mkdir -p "$(BUILD_DIR)"
 	$(CC) $(CPPFLAGS) $(DISPLAY_CFLAGS) $(CFLAGS) $(LDFLAGS) ../../../tests/desktop/native/test_dock_tip.c \
-		surface.c $(ICON_ASSEMBLY) $(DISPLAY_LIBS) $(LDLIBS) -lm -o "$@"
+		surface.c $(ICON_ASSEMBLY) $(DISPLAY_LIBS) $(LDLIBS) -lm desktop_lang.c ../../../user/shared/lang/ui_lang.c -o "$@"
 
 .PHONY: test-dock-tip
 test-dock-tip: $(BINARY) $(DOCK_TIP_TEST)

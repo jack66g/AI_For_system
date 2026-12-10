@@ -106,4 +106,11 @@ enum canvas_result canvas_store_find_component(struct canvas_store *, int64_t id
 enum canvas_result canvas_store_list_components(struct canvas_store *, int64_t offset,
 						struct canvas_component *, size_t limit, size_t *count);
 enum canvas_result canvas_store_delete_component(struct canvas_store *, int64_t id);
+
+/* Display text of a stored canvas title. Stored titles are always
+ * zh bytes; the default pattern「画布 <decimal digits>」 is rebuilt
+ * from the translated key, anything else goes through
+ * desktop_lang_display and unknown names show as stored. buf receives
+ * at most capacity bytes including the NUL. */
+void canvas_title_display(const char *stored, char *buf, size_t capacity);
 #endif

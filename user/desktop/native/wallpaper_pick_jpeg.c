@@ -2,6 +2,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "wallpaper_pick.h"
 #include "wallpaper_pick_jpeg.h"
+#include "desktop_lang.h"
 
 #include <math.h>
 #include <stdint.h>
@@ -211,7 +212,7 @@ static void transform(const int in[64], unsigned char *out, int stride)
 
 int wallpaper_pick_read_jpeg(const unsigned char *data, size_t size, struct wallpaper_picture *out, char *reason, size_t cap)
 {
-	const char *broken = "这张 JPEG 图片读不出来：文件可能已经损坏，或者不是 JPEG 图片。";
+	const char *broken = L_("这张 JPEG 图片读不出来：文件可能已经损坏，或者不是 JPEG 图片。");
 	struct huffman dc[4], ac[4];
 	unsigned short quant[4][64] = { { 0 } };
 	int have_dc[4] = { 0 }, have_ac[4] = { 0 }, have_quant[4] = { 0 };
@@ -293,11 +294,11 @@ int wallpaper_pick_read_jpeg(const unsigned char *data, size_t size, struct wall
 			break;
 		case 0xc2:
 			return wallpaper_pick_refuse(reason, cap,
-						     "这张 JPEG 图片是渐进式的，暂时不支持；请用看图软件另存为普通 JPEG 或 PNG。");
+						     L_("这张 JPEG 图片是渐进式的，暂时不支持；请用看图软件另存为普通 JPEG 或 PNG。"));
 		case 0xc3: case 0xc5: case 0xc6: case 0xc7:
 		case 0xc9: case 0xca: case 0xcb: case 0xce: case 0xcf:
 			return wallpaper_pick_refuse(reason, cap,
-						     "这张 JPEG 图片用了不支持的编码方式（无损或算术编码）；请另存为普通 JPEG 或 PNG。");
+						     L_("这张 JPEG 图片用了不支持的编码方式（无损或算术编码）；请另存为普通 JPEG 或 PNG。"));
 		case 0xc0: case 0xc1:	/* the frame: baseline and extended sequential */
 			if (count || span < 6 || body[0] != 8 || span != 6 + 3 * body[5])
 				return wallpaper_pick_refuse(reason, cap, "%s", broken);
@@ -306,13 +307,13 @@ int wallpaper_pick_read_jpeg(const unsigned char *data, size_t size, struct wall
 			count = body[5];
 			if (count == 4)
 				return wallpaper_pick_refuse(reason, cap,
-							     "这张 JPEG 图片有四个颜色通道（CMYK），不支持；请另存为普通 JPEG 或 PNG。");
+							     L_("这张 JPEG 图片有四个颜色通道（CMYK），不支持；请另存为普通 JPEG 或 PNG。"));
 			if (count < 1 || count > 3)
 				return wallpaper_pick_refuse(reason, cap, "%s", broken);
 			if (!width || !height)
 				return wallpaper_pick_refuse(reason, cap, "%s", broken);
 			if ((uint64_t)width * (uint64_t)height > WALLPAPER_PICK_PIXELS)
-				return wallpaper_pick_refuse(reason, cap, "这张图片太大（超过 %lu 万像素），不能用作壁纸。",
+				return wallpaper_pick_refuse(reason, cap, L_("这张图片太大（超过 %lu 万像素），不能用作壁纸。"),
 							      (unsigned long)(WALLPAPER_PICK_PIXELS / 10000));
 			for (int i = 0; i < count; ++i) {
 				int sampling = body[7 + 3 * i], q = body[8 + 3 * i];
@@ -414,7 +415,7 @@ scan:
 			free(comps[i].plane);
 		free(out->rgb);
 		out->rgb = NULL;
-		return wallpaper_pick_refuse(reason, cap, "这张 JPEG 图片不完整，读不出来：数据在中途就结束了。");
+		return wallpaper_pick_refuse(reason, cap, L_("这张 JPEG 图片不完整，读不出来：数据在中途就结束了。"));
 	}
 	/* The planes at full resolution, and YCbCr turned into RGB. Where a
 	 * component is sampled at half the rate, a sample is blended with the one
@@ -510,5 +511,5 @@ failed:
 	}
 	free(out->rgb);
 	out->rgb = NULL;
-	return wallpaper_pick_refuse(reason, cap, "内存不足，没能读入这张图片。");
+	return wallpaper_pick_refuse(reason, cap, L_("内存不足，没能读入这张图片。"));
 }

@@ -67,7 +67,7 @@ desktop:
 	$(MAKE) -C "$(ROOT)/user/desktop/native" BUILD_DIR="$(BUILD_DIR)" -j1 test-desktop-lang test test-chat test-ime test-component test-model-setup test-canvas test-canvas-draft test-apps test-file-ops test-wire test-ime-fields test-ime-recovery test-files-ui test-wallpaper-pick test-wallpaper-cache test-prepare-input test-files-ime test-files-text test-dock-tip
 	python3 "$(ROOT)/build/i18n/test_i18n_check_desktop.py"
 	python3 "$(ROOT)/build/i18n/gen_desktop_lang.py" --check
-	python3 "$(ROOT)/build/i18n/i18n_check_desktop.py"
+	python3 "$(ROOT)/build/i18n/i18n_check_desktop.py" --strict
 
 # B5：web 桌面（席位进程）——desktopd 组件单测 + OCC 契约/鉴权/静态壳/
 # 不再直连模型四套台架（隔离 HOME，不碰真实 ~/.occ）。

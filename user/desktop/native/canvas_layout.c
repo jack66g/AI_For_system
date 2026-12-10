@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 #include "canvas_layout.h"
+#include "desktop_lang.h"	/* 出厂模板标题的界面语言 */
 #include "occ_utf8.h"
 #include "store/store_json.h"
 
@@ -21,9 +22,11 @@ static const struct {
 	  "{\"id\":\"now\",\"type\":\"card\",\"rect\":[0,0,5,3],\"label\":\"本地时间\",\"style\":\"accent\",\"value\":{\"bind\":\"clock\"}}]}" }
 };
 
+/* 文件作用域数组在 C 里不能带动态初始化，模板标题在这唯一的取值点
+ * 逐帧查表（数组里的 zh 字节是键，见 build/i18n/strings 与允许清单）。 */
 const char *canvas_template_title(size_t index)
 {
-	return index < CANVAS_TEMPLATE_COUNT ? templates[index].title : NULL;
+	return index < CANVAS_TEMPLATE_COUNT ? L_(templates[index].title) : NULL;
 }
 
 const char *canvas_template_body(size_t index)

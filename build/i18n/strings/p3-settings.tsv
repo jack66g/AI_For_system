@@ -1,0 +1,13 @@
+# p3-settings.tsv — P3 包裹（workspace.c）的增量表：新键只有设置页
+# 「语言」行带来的 4 条（行的标签、中文选项的名字、分类副标题、切换后
+# 没记住的状态行句子）。格式与增量纪律见 build/i18n/gen_desktop_lang.py
+# 开头注释；已入库的键由生成器并回，勿在此重复登记。
+# 注意：「中文」是语言自己的名字。键与译文相同的行（en=zh）在
+# test_desktop_lang E1 必红（编译器把同形字面量并成同一地址，E1 的
+# 指针相等判据把它当「查表回落」），故专名意译为 Chinese：zh 档恒显
+# 「中文」，en 档该选项按钮显 Chinese、当前值显 English。
+zh	en
+语言	Language
+中文	Chinese
+切换桌面界面语言（中文 / English），立即生效	The interface language of the desktop (Chinese / English), switched at once
+界面语言已切换，但没能记住：%s。下次启动仍用原来的语言。系统级默认需要管理员：aikctl lang set zh。	The interface language switched, but it was not remembered: %s. The next start uses the previous language. The system default needs the administrator: aikctl lang set en.

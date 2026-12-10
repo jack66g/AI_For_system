@@ -54,6 +54,7 @@ enum settings_page {
 	SETTINGS_SOUND,
 	SETTINGS_NETWORK,
 	SETTINGS_ACCOUNT,
+	SETTINGS_LANG,          /* 界面语言 */
 	/* AI group */
 	SETTINGS_MODEL,         /* AI · 模型与连接 */
 	SETTINGS_DEFAULT_MODEL, /* AI · 默认模型 */
@@ -75,7 +76,7 @@ enum workspace_action {
 	WORK_SETTINGS_PAGE, WORK_SETTINGS_SEARCH, WORK_SETTINGS_KB_TEST, WORK_SETTINGS_IME_TOGGLE,
 	WORK_EDGE_TASK, WORK_EDGE_RECENT, WORK_EDGE_PIN, WORK_EDGE_SESSION, WORK_EDGE_QUIET, WORK_EDGE_KEY,
 	WORK_NAV_TOGGLE, WORK_TASKS, WORK_DETAIL_CLOSE, WORK_DRAFT_DETAIL, WORK_VOICE_TURN, WORK_VOICE_SPEAK,
-	WORK_CONTEXT, WORK_SETTINGS_SEND_KEY,
+	WORK_CONTEXT, WORK_SETTINGS_SEND_KEY, WORK_SETTINGS_LANG,
 };
 
 struct workspace_target {
@@ -366,6 +367,13 @@ void workspace_open_edge_settings(struct workspace *w);
 int workspace_edge_height(const struct workspace *w);
 enum dsk_control workspace_settings_toggle(struct workspace *w, int status);
 enum dsk_control workspace_settings_input(struct workspace *w, int key);
+/* The Settings language row: pick 0 for Chinese, 1 for English, 2 to flip.
+ * The switch takes effect at once and returns what desktop_lang_set
+ * returned; when it could not be remembered the reason sits on the row's
+ * status line (workspace_settings_lang_notice), in the language the switch
+ * went to. Exported for its unit test. */
+int workspace_settings_lang_pick(size_t pick);
+const char *workspace_settings_lang_notice(void);
 const char *workspace_state_text(const char *state);
 struct workspace_task_ref workspace_side_task(const struct workspace *w);
 enum dsk_control workspace_open_task(struct workspace *w, const char *sid, const char *id);

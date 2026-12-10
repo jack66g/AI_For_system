@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 #define _POSIX_C_SOURCE 200809L
 #include "files_ui.h"
+#include "desktop_lang.h"
 #include "wallpaper_pick.h"
 
 #include <errno.h>
@@ -455,29 +456,29 @@ static void say(struct files_ui *view, int error, const char *format, ...)
 const char *files_ui_errno_text(int err)
 {
 	switch (err) {
-	case EACCES: return "没有权限访问";
-	case EPERM: return "系统不允许这样做";
-	case ENOENT: return "它已经不在原来的位置";
-	case ENAMETOOLONG: return "名字太长";
-	case EEXIST: return "已经有同名的项目";
-	case ENOTDIR: return "它不是文件夹";
-	case EISDIR: return "它是一个文件夹";
-	case ENOTEMPTY: return "文件夹不是空的";
-	case EBUSY: return "它正被使用";
-	case EROFS: return "所在的文件系统是只读的";
-	case ENOSPC: return "存储空间已满";
-	case EDQUOT: return "超过了磁盘配额";
-	case EXDEV: return "不能跨设备移动";
-	case ELOOP: return "链接层级太深";
-	case ESTALE: return "项目已经变化，请刷新";
-	case EINVAL: return "这个名字或操作无效";
-	case ENOMEM: return "内存不足";
-	case EIO: return "读写时出错";
-	case ENOTSUP: return "不支持这种操作";
-	case ETXTBSY: return "文件正被执行";
-	case EMFILE: case ENFILE: return "打开的文件太多";
-	case EAGAIN: return "请稍后再试";
-	default: return "操作没有完成";
+	case EACCES: return L_("没有权限访问");
+	case EPERM: return L_("系统不允许这样做");
+	case ENOENT: return L_("它已经不在原来的位置");
+	case ENAMETOOLONG: return L_("名字太长");
+	case EEXIST: return L_("已经有同名的项目");
+	case ENOTDIR: return L_("它不是文件夹");
+	case EISDIR: return L_("它是一个文件夹");
+	case ENOTEMPTY: return L_("文件夹不是空的");
+	case EBUSY: return L_("它正被使用");
+	case EROFS: return L_("所在的文件系统是只读的");
+	case ENOSPC: return L_("存储空间已满");
+	case EDQUOT: return L_("超过了磁盘配额");
+	case EXDEV: return L_("不能跨设备移动");
+	case ELOOP: return L_("链接层级太深");
+	case ESTALE: return L_("项目已经变化，请刷新");
+	case EINVAL: return L_("这个名字或操作无效");
+	case ENOMEM: return L_("内存不足");
+	case EIO: return L_("读写时出错");
+	case ENOTSUP: return L_("不支持这种操作");
+	case ETXTBSY: return L_("文件正被执行");
+	case EMFILE: case ENFILE: return L_("打开的文件太多");
+	case EAGAIN: return L_("请稍后再试");
+	default: return L_("操作没有完成");
 	}
 }
 
@@ -505,11 +506,11 @@ void files_ui_engine_error(struct files_ui *view, const char *fallback, const st
 	}
 	subject[0] = '\0';
 	if (path && path[0] && strcmp(path, b->current_path))
-		snprintf(subject, sizeof(subject), "「%s」", base_name(path));
+		snprintf(subject, sizeof(subject), L_("「%s」"), base_name(path));
 	if (result && result->failed > 1)
-		say(view, 1, "有 %zu 项没有完成。%s：%s%s。", result->failed, what, files_ui_errno_text(err), subject);
+		say(view, 1, L_("有 %zu 项没有完成。%s：%s%s。"), result->failed, what, files_ui_errno_text(err), subject);
 	else
-		say(view, 1, "%s：%s%s。", what, files_ui_errno_text(err), subject);
+		say(view, 1, L_("%s：%s%s。"), what, files_ui_errno_text(err), subject);
 }
 
 /* The first crumb: the name of the place the path starts from. */
@@ -529,11 +530,11 @@ static void root_label(const struct files_ui *view, char *out, size_t cap)
 		return;
 	}
 	if (b->home_path[0] && !strcmp(b->root_path, b->home_path)) {
-		snprintf(out, cap, "主目录");
+		snprintf(out, cap, "%s", L_("主目录"));
 		return;
 	}
 	if (view->root[0] && !strcmp(b->root_path, view->root)) {
-		snprintf(out, cap, "%s", view->rooted ? "工作目录" : "主目录");
+		snprintf(out, cap, "%s", view->rooted ? L_("工作目录") : L_("主目录"));
 		return;
 	}
 	base = strrchr(b->root_path, '/');
@@ -565,9 +566,9 @@ static const char *dialog_label(const struct files_ui *view, int item)
 	static const char *const keep[] = { "跳过", "自动重命名", "取消" };
 
 	if (view->dialog == FILES_DIALOG_DELETE)
-		return item ? "取消" : "彻底删除";
+		return item ? L_("取消") : L_("彻底删除");
 	if (view->dialog == FILES_DIALOG_EMPTY)
-		return item ? "取消" : "清空回收站";
+		return item ? L_("取消") : L_("清空回收站");
 	if (view->dialog == FILES_DIALOG_MERGE)
 		return item >= 0 && item < 3 ? merge[item] : "";
 	if (view->dialog_no_replace &&
@@ -623,7 +624,7 @@ static void up(struct files_ui *view)
 {
 	if (!file_browser_can_up(&view->browser))
 		return;
-	moved(view, file_browser_up(&view->browser), "回到上一级失败");
+	moved(view, file_browser_up(&view->browser), L_("回到上一级失败"));
 }
 
 static void move(struct files_ui *view, int step, int shift)
@@ -670,7 +671,7 @@ static enum files_ui_result choose(struct files_ui *view, const struct files_ui_
 	char path[PATH_MAX], reason[256];
 
 	if (snprintf(path, sizeof(path), "%s/%s", file_browser_path(&view->browser), entry->name) >= (int)sizeof(path)) {
-		say(view, 1, "这张图片的路径太长。");
+		say(view, 1, L_("这张图片的路径太长。"));
 		return FILES_UI_HANDLED;
 	}
 	if (wallpaper_pick_choose(host.ui, path, reason, sizeof(reason)) != 0) {
@@ -692,7 +693,7 @@ static enum files_ui_result enter(struct files_ui *view, const struct files_ui_h
 		return FILES_UI_HANDLED;
 	if (S_ISDIR(entry->info.st_mode)) {
 		if (file_browser_open_entry(&view->browser, (size_t)index) != 0)
-			files_ui_engine_error(view, "打开文件夹失败", NULL);
+			files_ui_engine_error(view, L_("打开文件夹失败"), NULL);
 		else
 			view->entered = 1;
 		files_ui_settle(view);
@@ -702,15 +703,15 @@ static enum files_ui_result enter(struct files_ui *view, const struct files_ui_h
 		return choose(view, host, entry);
 	size_text(size, sizeof(size), (uintmax_t)entry->info.st_size);
 	if (!localtime_r(&entry->info.st_mtime, &local) || !strftime(when, sizeof(when), "%Y-%m-%d %H:%M", &local))
-		snprintf(when, sizeof(when), "时间未知");
-	say(view, 0, "「%s」是文件：%s，修改于 %s。", entry->name, size, when);
+		snprintf(when, sizeof(when), "%s", L_("时间未知"));
+	say(view, 0, L_("「%s」是文件：%s，修改于 %s。"), entry->name, size, when);
 	return FILES_UI_HANDLED;
 }
 
 static void refresh(struct files_ui *view)
 {
 	if (file_browser_refresh(&view->browser) != 0)
-		files_ui_engine_error(view, "刷新失败", NULL);
+		files_ui_engine_error(view, L_("刷新失败"), NULL);
 	else if (view->message_error)
 		view->message[0] = '\0';
 	files_ui_settle(view);
@@ -729,8 +730,8 @@ static void sort(struct files_ui *view, enum file_sort_field field)
 	int descending = b->sort_field == field ? !b->sort_desc : 0;
 
 	file_browser_set_sort(b, field, descending, b->dirs_first);
-	say(view, 0, "已按%s%s。", field == FILE_SORT_NAME ? "名称" : field == FILE_SORT_SIZE ? "大小" : "修改时间",
-	    descending ? "降序排列" : "升序排列");
+	say(view, 0, L_("已按%s%s。"), field == FILE_SORT_NAME ? L_("名称") : field == FILE_SORT_SIZE ? L_("大小") : L_("修改时间"),
+	    descending ? L_("降序排列") : L_("升序排列"));
 	files_ui_settle(view);
 }
 
@@ -749,9 +750,9 @@ static void copy_out(struct files_ui *view, int cut)
 	if (!targets(view))
 		return;
 	if ((cut ? file_browser_clipboard_cut(b) : file_browser_clipboard_copy(b)) != 0)
-		files_ui_engine_error(view, cut ? "剪切失败" : "复制失败", NULL);
+		files_ui_engine_error(view, cut ? L_("剪切失败") : L_("复制失败"), NULL);
 	else
-		say(view, 0, cut ? "已剪切 %zu 项，粘贴时会把它们移动过去。" : "已复制 %zu 项。", file_browser_clipboard_count(b));
+		say(view, 0, cut ? L_("已剪切 %zu 项，粘贴时会把它们移动过去。") : L_("已复制 %zu 项。"), file_browser_clipboard_count(b));
 }
 
 static void paste(struct files_ui *view)
@@ -765,11 +766,11 @@ static void paste(struct files_ui *view)
 	view->paste_done_moved = 0;
 	view->paste_done_skipped = 0;
 	if (!file_browser_clipboard_count(b)) {
-		say(view, 1, "剪贴板是空的：先复制或剪切一些项目。");
+		say(view, 1, L_("剪贴板是空的：先复制或剪切一些项目。"));
 		return;
 	}
 	if (b->in_trash) {
-		say(view, 1, "回收站里不能粘贴；要把项目放回原处，请用「还原」。");
+		say(view, 1, L_("回收站里不能粘贴；要把项目放回原处，请用「还原」。"));
 		return;
 	}
 	conflicts = file_browser_paste_conflicts(b, first);
@@ -828,7 +829,7 @@ static void paste_apply(struct files_ui *view, enum file_conflict_policy policy)
 		char name[NAME_MAX + 1];
 
 		if (result.ask_failed > 0)
-			say(view, 1, "有 %zu 项没有移动，第一条失败在「%s」：%s。",
+			say(view, 1, L_("有 %zu 项没有移动，第一条失败在「%s」：%s。"),
 			    result.ask_failed, base_name(result.ask_fail_path),
 			    files_ui_errno_text(result.err_no));
 		view->paste_merge = 1;
@@ -849,27 +850,27 @@ static void paste_apply(struct files_ui *view, enum file_conflict_policy policy)
 	view->paste_done_skipped = 0;
 	if (rc != 0) {
 		if (merge && (moved || result.remaining))
-			say(view, 1, "合并没有完成：已移入 %zu 项，还有 %zu 项留在原处；失败在「%s」：%s。",
+			say(view, 1, L_("合并没有完成：已移入 %zu 项，还有 %zu 项留在原处；失败在「%s」：%s。"),
 			    moved, result.remaining, base_name(result.path),
 			    files_ui_errno_text(result.err_no));
 		else
-			files_ui_engine_error(view, "粘贴失败", &result);
+			files_ui_engine_error(view, L_("粘贴失败"), &result);
 	} else if (result.message[0] && moved) {
 		/* A word of the engine's own — a spared pair, or a merge that
 		   had nothing to carry — says more than the plain counting. */
-		say(view, 0, "%s %zu 项：%s", cut ? "已移动" : "已粘贴", moved, result.message);
+		say(view, 0, L_("%s %zu 项：%s"), cut ? L_("已移动") : L_("已粘贴"), moved, result.message);
 	} else if (!moved) {
 		if (result.message[0])
 			say(view, 0, "%s", result.message);
 		else
-			say(view, 0, "%s：同名的项目都跳过了。", cut ? "没有移动任何项目" : "没有粘贴任何项目");
+			say(view, 0, L_("%s：同名的项目都跳过了。"), cut ? L_("没有移动任何项目") : L_("没有粘贴任何项目"));
 	} else {
 		char note[64];
 
 		note[0] = '\0';
 		if (skipped)
-			snprintf(note, sizeof(note), "，同名的项目跳过了 %zu 项", skipped);
-		say(view, 0, "%s %zu 项%s。", cut ? "已移动" : "已粘贴", moved, note);
+			snprintf(note, sizeof(note), L_("，同名的项目跳过了 %zu 项"), skipped);
+		say(view, 0, L_("%s %zu 项%s。"), cut ? L_("已移动") : L_("已粘贴"), moved, note);
 	}
 	files_ui_settle(view);
 }
@@ -889,11 +890,11 @@ static void trash(struct files_ui *view)
 	if (first)
 		snprintf(name, sizeof(name), "%s", first);
 	if (file_browser_trash_selected(&view->browser, &result) != 0)
-		files_ui_engine_error(view, "移到回收站失败", &result);
+		files_ui_engine_error(view, L_("移到回收站失败"), &result);
 	else if (count == 1 && name[0])
-		say(view, 0, "已把「%s」移到回收站。", name);
+		say(view, 0, L_("已把「%s」移到回收站。"), name);
 	else
-		say(view, 0, "已把 %zu 项移到回收站。", count);
+		say(view, 0, L_("已把 %zu 项移到回收站。"), count);
 	files_ui_settle(view);
 }
 
@@ -913,9 +914,9 @@ static void delete_forever(struct files_ui *view)
 	if (!count)
 		return;
 	if (file_browser_delete_selected(&view->browser, &result) != 0)
-		files_ui_engine_error(view, "彻底删除失败", &result);
+		files_ui_engine_error(view, L_("彻底删除失败"), &result);
 	else
-		say(view, 0, "已彻底删除 %zu 项。", count);
+		say(view, 0, L_("已彻底删除 %zu 项。"), count);
 	files_ui_settle(view);
 }
 
@@ -924,9 +925,9 @@ static void empty_trash(struct files_ui *view)
 	struct file_op_result result;
 
 	if (file_browser_empty_trash(&view->browser, &result) != 0)
-		files_ui_engine_error(view, "清空回收站失败", &result);
+		files_ui_engine_error(view, L_("清空回收站失败"), &result);
 	else
-		say(view, 0, "回收站已清空。");
+		say(view, 0, L_("回收站已清空。"));
 	files_ui_settle(view);
 }
 
@@ -937,7 +938,7 @@ static void restore(struct files_ui *view)
 	const char *name;
 
 	if (b->depth != 1 || !b->in_trash) {
-		say(view, 1, "只能在回收站的顶层还原项目。");
+		say(view, 1, L_("只能在回收站的顶层还原项目。"));
 		return;
 	}
 	if (!count)
@@ -974,13 +975,13 @@ static void restore_apply(struct files_ui *view, enum file_conflict_policy polic
 	struct file_op_result result;
 
 	if (file_browser_restore_selected(&view->browser, policy, &result) != 0)
-		files_ui_engine_error(view, "从回收站还原失败", &result);
+		files_ui_engine_error(view, L_("从回收站还原失败"), &result);
 	else if (!result.succeeded && result.message[0])
 		say(view, 0, "%s", result.message);
 	else if (!result.succeeded)
-		say(view, 0, "没有还原任何项目：原位置被占用的都跳过了。");
+		say(view, 0, L_("没有还原任何项目：原位置被占用的都跳过了。"));
 	else
-		say(view, 0, "已把 %zu 项还原到原来的位置。", result.succeeded);
+		say(view, 0, L_("已把 %zu 项还原到原来的位置。"), result.succeeded);
 	files_ui_settle(view);
 }
 
@@ -991,10 +992,10 @@ static void goto_place(struct files_ui *view, enum file_place place)
 
 	memset(&info, 0, sizeof(info));
 	if (file_browser_place_info(&view->browser, place, &info) != 0 || !info.available) {
-		say(view, 1, "「%s」现在不可用。", info.label[0] ? info.label : "这个位置");
+		say(view, 1, L_("「%s」现在不可用。"), info.label[0] ? info.label : L_("这个位置"));
 		return;
 	}
-	moved(view, file_browser_goto_place(&view->browser, place), "打开位置失败");
+	moved(view, file_browser_goto_place(&view->browser, place), L_("打开位置失败"));
 }
 
 /* A crumb of the path: the folder `level` levels below the first. */
@@ -1006,7 +1007,7 @@ static void crumb(struct files_ui *view, int level)
 		return;
 	file_browser_level(b, (size_t)level);
 	if (b->error)
-		files_ui_engine_error(view, "打开位置失败", NULL);
+		files_ui_engine_error(view, L_("打开位置失败"), NULL);
 	else if (view->message_error)
 		view->message[0] = '\0';
 	files_ui_settle(view);
@@ -1057,13 +1058,13 @@ static const char *name_problem(const char *name)
 	size_t length = strlen(name);
 
 	if (!length || strspn(name, " ") == length)
-		return "名字不能为空。";
+		return L_("名字不能为空。");
 	if (!strcmp(name, ".") || !strcmp(name, ".."))
-		return "「.」和「..」是系统保留的名字，请换一个。";
+		return L_("「.」和「..」是系统保留的名字，请换一个。");
 	if (strchr(name, '/'))
-		return "名字里不能有「/」。";
+		return L_("名字里不能有「/」。");
 	if (!canvas_text_valid(name, NAME_MAX + 1))
-		return "名字里有这里不能用的字符。";
+		return L_("名字里有这里不能用的字符。");
 	return NULL;
 }
 
@@ -1090,7 +1091,7 @@ static void new_folder(struct files_ui *view)
 		return;
 	/* The first free name of the series. */
 	for (int n = 1; n < 1000; ++n) {
-		snprintf(name, sizeof(name), n == 1 ? "新建文件夹" : "新建文件夹 (%d)", n);
+		snprintf(name, sizeof(name), n == 1 ? L_("新建文件夹") : L_("新建文件夹 (%d)"), n);
 		if (file_browser_name_exists(b, name) != 1)
 			break;
 	}
@@ -1100,7 +1101,7 @@ static void new_folder(struct files_ui *view)
 	view->name_old[0] = '\0';
 	view->name_error = 0;
 	view->focus = FILES_FOCUS_NAME;
-	say(view, 0, "输入文件夹的名称：Enter 确认，Esc 取消。");
+	say(view, 0, L_("输入文件夹的名称：Enter 确认，Esc 取消。"));
 }
 
 static void rename_start(struct files_ui *view)
@@ -1126,7 +1127,7 @@ static void rename_start(struct files_ui *view)
 		files_text_select_all(&view->name_box);
 	}
 	view->focus = FILES_FOCUS_NAME;
-	say(view, 0, "输入新的名称：Enter 确认，Esc 取消。");
+	say(view, 0, L_("输入新的名称：Enter 确认，Esc 取消。"));
 }
 
 /* The name was refused: the box stays and says why, or closes and says why
@@ -1149,7 +1150,7 @@ static void name_confirm(struct files_ui *view, int leaving)
 	char message[NAME_MAX + 96];
 
 	if (view->name_box.overflow) {
-		snprintf(message, sizeof(message), "名字太长：最多 %d 个字节（一个汉字占 3 个字节）。", NAME_MAX);
+		snprintf(message, sizeof(message), L_("名字太长：最多 %d 个字节（一个汉字占 3 个字节）。"), NAME_MAX);
 		name_refused(view, message, leaving);
 		return;
 	}
@@ -1160,14 +1161,14 @@ static void name_confirm(struct files_ui *view, int leaving)
 	}
 	if (!view->name_old[0]) {
 		if (file_browser_name_exists(b, name) == 1) {
-			snprintf(message, sizeof(message), "这里已经有叫「%s」的项目，请换一个名字。", name);
+			snprintf(message, sizeof(message), L_("这里已经有叫「%s」的项目，请换一个名字。"), name);
 			name_refused(view, message, leaving);
 			return;
 		}
 		if (file_browser_mkdir(b, name, FILE_CONFLICT_SKIP, &result) != 0)
-			files_ui_engine_error(view, "新建文件夹失败", &result);
+			files_ui_engine_error(view, L_("新建文件夹失败"), &result);
 		else
-			say(view, 0, "已新建文件夹「%s」。", base_name(result.path));
+			say(view, 0, L_("已新建文件夹「%s」。"), base_name(result.path));
 		view->focus = FILES_FOCUS_LIST;
 		files_ui_settle(view);
 		return;
@@ -1196,13 +1197,13 @@ static void rename_apply(struct files_ui *view, enum file_conflict_policy policy
 
 	strcpy(old, view->name_old);
 	if (file_browser_rename(&view->browser, view->name_old, view->name_box.buf, policy, &result) != 0)
-		files_ui_engine_error(view, "重命名失败", &result);
+		files_ui_engine_error(view, L_("重命名失败"), &result);
 	else if (result.skipped && result.message[0])
 		say(view, 0, "%s", result.message);
 	else if (result.skipped)
-		say(view, 0, "名字没有改：这里已经有「%s」。", view->name_box.buf);
+		say(view, 0, L_("名字没有改：这里已经有「%s」。"), view->name_box.buf);
 	else
-		say(view, 0, "已把「%s」改名为「%s」。", old, base_name(result.path));
+		say(view, 0, L_("已把「%s」改名为「%s」。"), old, base_name(result.path));
 	view->name_old[0] = '\0';
 	view->name_error = 0;
 	view->focus = FILES_FOCUS_LIST;
@@ -1221,7 +1222,7 @@ static void name_input(struct files_ui *view, const unsigned char *input, size_t
 		view->name_old[0] = '\0';
 		view->name_error = 0;
 		view->focus = FILES_FOCUS_LIST;
-		say(view, 0, renaming ? "已取消重命名。" : "已取消，没有新建文件夹。");
+		say(view, 0, renaming ? L_("已取消重命名。") : L_("已取消，没有新建文件夹。"));
 	} else if ((length == 1 && (input[0] == '\r' || input[0] == '\n')) ||
 		   (length >= 7 && !memcmp(input, "\x1b[13;", 5) && input[length - 1] == 'u')) {
 		name_confirm(view, 0);
@@ -1265,49 +1266,49 @@ static void menu_build(struct files_ui *view)
 
 	view->item_count = 0;
 	if (view->menu == FILES_MENU_SORT) {
-		item_add(view, ACT_SORT_NAME, "按名称排序", NULL, 1, b->sort_field == FILE_SORT_NAME, 0);
-		item_add(view, ACT_SORT_SIZE, "按大小排序", NULL, 1, b->sort_field == FILE_SORT_SIZE, 0);
-		item_add(view, ACT_SORT_MTIME, "按修改时间排序", NULL, 1, b->sort_field == FILE_SORT_MTIME, 0);
-		item_add(view, ACT_SORT_DESC, "降序排列", NULL, 1, b->sort_desc, 1);
-		item_add(view, ACT_SORT_DIRS, "文件夹排在前面", NULL, 1, b->dirs_first, 0);
-		item_add(view, ACT_HIDDEN, "显示隐藏文件", NULL, 1, b->show_hidden, 1);
+		item_add(view, ACT_SORT_NAME, L_("按名称排序"), NULL, 1, b->sort_field == FILE_SORT_NAME, 0);
+		item_add(view, ACT_SORT_SIZE, L_("按大小排序"), NULL, 1, b->sort_field == FILE_SORT_SIZE, 0);
+		item_add(view, ACT_SORT_MTIME, L_("按修改时间排序"), NULL, 1, b->sort_field == FILE_SORT_MTIME, 0);
+		item_add(view, ACT_SORT_DESC, L_("降序排列"), NULL, 1, b->sort_desc, 1);
+		item_add(view, ACT_SORT_DIRS, L_("文件夹排在前面"), NULL, 1, b->dirs_first, 0);
+		item_add(view, ACT_HIDDEN, L_("显示隐藏文件"), NULL, 1, b->show_hidden, 1);
 		return;
 	}
 	if (target == -2) {
-		item_add(view, ACT_EMPTY, "清空回收站", NULL, file_browser_trash_count(b) > 0, 0, 0);
+		item_add(view, ACT_EMPTY, L_("清空回收站"), NULL, file_browser_trash_count(b) > 0, 0, 0);
 		return;
 	}
 	if (b->in_trash) {
 		if (entry) {
-			item_add(view, ACT_RESTORE, "还原", "Enter", count > 0, 0, 0);
-			item_add(view, ACT_DELETE, "彻底删除", "Delete", count > 0, 0, 0);
+			item_add(view, ACT_RESTORE, L_("还原"), "Enter", count > 0, 0, 0);
+			item_add(view, ACT_DELETE, L_("彻底删除"), "Delete", count > 0, 0, 0);
 		} else {
-			item_add(view, ACT_EMPTY, "清空回收站", NULL, file_browser_trash_count(b) > 0, 0, 0);
-			item_add(view, ACT_ALL, "全选", "Ctrl+A", b->total_count > 0, 0, 1);
-			item_add(view, ACT_REFRESH, "刷新", "Ctrl+R", 1, 0, 0);
+			item_add(view, ACT_EMPTY, L_("清空回收站"), NULL, file_browser_trash_count(b) > 0, 0, 0);
+			item_add(view, ACT_ALL, L_("全选"), "Ctrl+A", b->total_count > 0, 0, 1);
+			item_add(view, ACT_REFRESH, L_("刷新"), "Ctrl+R", 1, 0, 0);
 		}
 		return;
 	}
 	if (entry) {
 		if (view->wallpaper) {
-			item_add(view, ACT_USE, "设为壁纸", "Enter", !folder && count > 0, 0, 0);
-			item_add(view, ACT_OPEN, "打开", "Enter", folder, 0, 0);
+			item_add(view, ACT_USE, L_("设为壁纸"), "Enter", !folder && count > 0, 0, 0);
+			item_add(view, ACT_OPEN, L_("打开"), "Enter", folder, 0, 0);
 		} else {
-			item_add(view, ACT_OPEN, "打开", "Enter", folder, 0, 0);
-			item_add(view, ACT_RENAME, "重命名", "F2", count > 0, 0, 0);
-			item_add(view, ACT_COPY, "复制", "Ctrl+C", count > 0, 0, 0);
-			item_add(view, ACT_CUT, "剪切", "Ctrl+X", count > 0, 0, 0);
-			item_add(view, ACT_PASTE, "粘贴", "Ctrl+V", clipboard, 0, 0);
-			item_add(view, ACT_TRASH, "移到回收站", "Delete", count > 0, 0, 0);
+			item_add(view, ACT_OPEN, L_("打开"), "Enter", folder, 0, 0);
+			item_add(view, ACT_RENAME, L_("重命名"), "F2", count > 0, 0, 0);
+			item_add(view, ACT_COPY, L_("复制"), "Ctrl+C", count > 0, 0, 0);
+			item_add(view, ACT_CUT, L_("剪切"), "Ctrl+X", count > 0, 0, 0);
+			item_add(view, ACT_PASTE, L_("粘贴"), "Ctrl+V", clipboard, 0, 0);
+			item_add(view, ACT_TRASH, L_("移到回收站"), "Delete", count > 0, 0, 0);
 		}
-		item_add(view, ACT_ALL, "全选", "Ctrl+A", b->total_count > 0, 0, 1);
+		item_add(view, ACT_ALL, L_("全选"), "Ctrl+A", b->total_count > 0, 0, 1);
 		return;
 	}
 	if (!view->wallpaper)
-		item_add(view, ACT_NEW, "新建文件夹", "Ctrl+N", 1, 0, 0);
-	item_add(view, ACT_HIDDEN, "显示隐藏文件", NULL, 1, b->show_hidden, 0);
-	item_add(view, ACT_ALL, "全选", "Ctrl+A", b->total_count > 0, 0, 0);
-	item_add(view, ACT_REFRESH, "刷新", "Ctrl+R", 1, 0, 0);
+		item_add(view, ACT_NEW, L_("新建文件夹"), "Ctrl+N", 1, 0, 0);
+	item_add(view, ACT_HIDDEN, L_("显示隐藏文件"), NULL, 1, b->show_hidden, 0);
+	item_add(view, ACT_ALL, L_("全选"), "Ctrl+A", b->total_count > 0, 0, 0);
+	item_add(view, ACT_REFRESH, L_("刷新"), "Ctrl+R", 1, 0, 0);
 }
 
 /* The top of menu row `index` from the menu's own top edge. */
@@ -1553,13 +1554,13 @@ static void toolbar_draw(const struct paint *p, struct files_ui *view, const cha
 			continue;
 		if (tool == TOOL_SEARCH)
 			continue;
-		button(p, tool_rect(tool), tools[tool].label, tool_glyph(tool), tool_enabled(view, tool),
+		button(p, tool_rect(tool), L_(tools[tool].label), tool_glyph(tool), tool_enabled(view, tool),
 		       tool == TOOL_HIDDEN && view->browser.show_hidden, tool == TOOL_USE);
 	}
 	glyph(p, GLYPH_SEARCH, search.x + 9, search.y + (search.height - 20) / 2, 20,
 	      view->search_box.length ? MUTE : DIM, PANEL);
 	files_text_draw(p->s, &view->search_box, p->x + search.x + 32, p->y + search.y, search.width - 36, search.height,
-			&style, view->focus == FILES_FOCUS_SEARCH, view->focus == FILES_FOCUS_SEARCH ? NULL : "搜索当前文件夹  Ctrl+F",
+			&style, view->focus == FILES_FOCUS_SEARCH, view->focus == FILES_FOCUS_SEARCH ? NULL : L_("搜索当前文件夹  Ctrl+F"),
 			view->focus == FILES_FOCUS_SEARCH ? preedit : NULL);
 }
 
@@ -1619,7 +1620,7 @@ static void sidebar_draw(struct paint *p, struct files_ui *view)
 
 	file_browser_list_places(b, places);
 	fill(p, rect(FW_PLACE_X, FW_BODY_Y, FW_PLACE_W, FW_HEADER_H + FW_ROWS * FW_ROW_H), 10, SIDE);
-	text(p, FW_PLACE_X + 14, FW_BODY_Y + 6, 100, 13, MUTE, "位置");
+	text(p, FW_PLACE_X + 14, FW_BODY_Y + 6, 100, 13, MUTE, L_("位置"));
 	for (int place = 0; place < FILE_PLACE_COUNT; ++place) {
 		struct files_rect r = place_rect(place);
 		const struct file_place_info *info = &places[place];
@@ -1637,9 +1638,9 @@ static void sidebar_draw(struct paint *p, struct files_ui *view)
 		/* The sidebar says whether the trash holds anything. */
 		if (place == FILE_PLACE_TRASH) {
 			if (trashed)
-				snprintf(count, sizeof(count), "%zu 项", trashed);
+				snprintf(count, sizeof(count), L_("%zu 项"), trashed);
 			else
-				snprintf(count, sizeof(count), "空");
+				snprintf(count, sizeof(count), "%s", L_("空"));
 			text_right(p, r.x + r.width - 8, r.y + (r.height - 14) / 2, 13, trashed ? MUTE : DIM, count);
 		}
 	}
@@ -1648,7 +1649,7 @@ static void sidebar_draw(struct paint *p, struct files_ui *view)
 	for (size_t i = 0; i < sizeof(hints) / sizeof(hints[0]); ++i) {
 		const char *line = view->wallpaper ? (i < sizeof(picking) / sizeof(picking[0]) ? picking[i] : NULL) : hints[i];
 		if (line)
-			text(p, FW_PLACE_X + 14, y + (int)i * 22, FW_PLACE_W - 28, 13, MUTE, line);
+			text(p, FW_PLACE_X + 14, y + (int)i * 22, FW_PLACE_W - 28, 13, MUTE, L_(line));
 	}
 }
 
@@ -1686,16 +1687,16 @@ static void list_draw(struct paint *p, struct files_ui *view)
 	int focus = focused(view), height;
 	char size[32], when[48];
 	struct tm local;
-	const char *empty = b->search[0] ? "没有找到匹配的项目。" : view->wallpaper ? "这个文件夹里没有图片。" : "这个文件夹是空的。";
+	const char *empty = b->search[0] ? L_("没有找到匹配的项目。") : view->wallpaper ? L_("这个文件夹里没有图片。") : L_("这个文件夹是空的。");
 
 	fill(p, list, 10, BLANK);
-	text(p, list.x + 52, list.y + 7, 300, 14, b->sort_field == FILE_SORT_NAME ? ACCENT : MUTE, "名称");
+	text(p, list.x + 52, list.y + 7, 300, 14, b->sort_field == FILE_SORT_NAME ? ACCENT : MUTE, L_("名称"));
 	if (b->sort_field == FILE_SORT_NAME)
 		glyph(p, b->sort_desc ? GLYPH_DOWN : GLYPH_UP, list.x + 88, list.y + 4, 20, ACCENT, BLANK);
-	text_right(p, list.x + 566, list.y + 7, 14, b->sort_field == FILE_SORT_SIZE ? ACCENT : MUTE, "大小");
+	text_right(p, list.x + 566, list.y + 7, 14, b->sort_field == FILE_SORT_SIZE ? ACCENT : MUTE, L_("大小"));
 	if (b->sort_field == FILE_SORT_SIZE)
 		glyph(p, b->sort_desc ? GLYPH_DOWN : GLYPH_UP, list.x + 420, list.y + 4, 20, ACCENT, BLANK);
-	text(p, list.x + 590, list.y + 7, 200, 14, b->sort_field == FILE_SORT_MTIME ? ACCENT : MUTE, "修改时间");
+	text(p, list.x + 590, list.y + 7, 200, 14, b->sort_field == FILE_SORT_MTIME ? ACCENT : MUTE, L_("修改时间"));
 	if (b->sort_field == FILE_SORT_MTIME)
 		glyph(p, b->sort_desc ? GLYPH_DOWN : GLYPH_UP, list.x + 670, list.y + 4, 20, ACCENT, BLANK);
 	fill(p, rect(list.x + 4, list.y + FW_HEADER_H - 1, list.width - 8, 1), 0, RULE);
@@ -1734,7 +1735,7 @@ static void list_draw(struct paint *p, struct files_ui *view)
 		if (localtime_r(&entry->info.st_mtime, &local))
 			strftime(when, sizeof(when), "%Y-%m-%d %H:%M", &local);
 		else
-			snprintf(when, sizeof(when), "时间未知");
+			snprintf(when, sizeof(when), "%s", L_("时间未知"));
 		text(p, list.x + 590, r.y + (r.height - 15) / 2, 230, 15, faint ? DIM : MUTE, when);
 	}
 	if (total > FW_ROWS) {
@@ -1780,20 +1781,20 @@ static void status_draw(struct paint *p, struct files_ui *view)
 	char left[96], right[96];
 
 	if (b->search[0])
-		snprintf(left, sizeof(left), "匹配 %zu 项", b->total_count);
+		snprintf(left, sizeof(left), L_("匹配 %zu 项"), b->total_count);
 	else
-		snprintf(left, sizeof(left), "%zu 个项目", b->total_count);
+		snprintf(left, sizeof(left), L_("%zu 个项目"), b->total_count);
 	if (selected)
-		snprintf(left + strlen(left), sizeof(left) - strlen(left), "   已选 %zu 项", selected);
+		snprintf(left + strlen(left), sizeof(left) - strlen(left), L_("   已选 %zu 项"), selected);
 	text(p, FW_PLACE_X + 4, FW_STATUS_Y, 270, 15, MUTE, left);
 	if (view->message[0])
 		text(p, 300, FW_STATUS_Y, 540, 15, view->message_error ? WARN : INK, view->message);
 	else if (view->wallpaper)
-		text(p, 300, FW_STATUS_Y, 540, 15, MUTE, "选中图片后按 Enter，或点「设为壁纸」。");
+		text(p, 300, FW_STATUS_Y, 540, 15, MUTE, L_("选中图片后按 Enter，或点「设为壁纸」。"));
 	right[0] = '\0';
 	if (clip)
-		snprintf(right, sizeof(right), "剪贴板：%s %zu 项",
-			 file_browser_clipboard_op(b) == FILE_CLIPBOARD_CUT ? "剪切" : "复制", clip);
+		snprintf(right, sizeof(right), L_("剪贴板：%s %zu 项"),
+			 file_browser_clipboard_op(b) == FILE_CLIPBOARD_CUT ? L_("剪切") : L_("复制"), clip);
 	else if (b->total_count > FW_ROWS)
 		snprintf(right, sizeof(right), "%zu / %zu", view->scroll + 1, b->total_count);
 	if (right[0])
@@ -1835,27 +1836,27 @@ static void dialog_draw(struct paint *p, struct files_ui *view)
 
 	switch (view->dialog) {
 	case FILES_DIALOG_PASTE:
-		title = "替换同名项目";
+		title = L_("替换同名项目");
 		if (view->dialog_no_replace) {
 			/* Every conflict of this paste is a file meeting a
 			 * folder: none of the answers replaces anything. */
-			title = "这里是一个文件夹";
+			title = L_("这里是一个文件夹");
 			if (view->dialog_count == 1)
-				snprintf(body, sizeof(body), "「%s」在这里是一个文件夹，不会替换。", name);
+				snprintf(body, sizeof(body), L_("「%s」在这里是一个文件夹，不会替换。"), name);
 			else
-				snprintf(body, sizeof(body), "要粘贴的项目里有 %zu 个在这里是文件夹，不会替换。",
+				snprintf(body, sizeof(body), L_("要粘贴的项目里有 %zu 个在这里是文件夹，不会替换。"),
 					 view->dialog_count);
 		} else if (view->dialog_count == 1)
-			snprintf(body, sizeof(body), "「%s」在这里已经存在。", name);
+			snprintf(body, sizeof(body), L_("「%s」在这里已经存在。"), name);
 		else
-			snprintf(body, sizeof(body), "要粘贴的项目里有 %zu 个在这里已经存在，例如「%s」。", view->dialog_count, name);
+			snprintf(body, sizeof(body), L_("要粘贴的项目里有 %zu 个在这里已经存在，例如「%s」。"), view->dialog_count, name);
 		break;
 	case FILES_DIALOG_MERGE:
-		title = "移动到同名文件夹";
+		title = L_("移动到同名文件夹");
 		if (view->dialog_count == 1)
-			snprintf(body, sizeof(body), "「%s」在这里已经有一个同名的文件夹。", name);
+			snprintf(body, sizeof(body), L_("「%s」在这里已经有一个同名的文件夹。"), name);
 		else
-			snprintf(body, sizeof(body), "要移动的项目里有 %zu 个同名的文件夹，例如「%s」。", view->dialog_count, name);
+			snprintf(body, sizeof(body), L_("要移动的项目里有 %zu 个同名的文件夹，例如「%s」。"), view->dialog_count, name);
 		break;
 	case FILES_DIALOG_MERGE_ASK:
 		/* The file question of a merging paste: which name is taken
@@ -1863,45 +1864,45 @@ static void dialog_draw(struct paint *p, struct files_ui *view)
 		 * file and every same-name file still to come in this move,
 		 * and what 取消 of the question spares. When the name belongs
 		 * to a folder, the body also says why there is no 替换. */
-		title = "移动到同名文件夹";
+		title = L_("移动到同名文件夹");
 		if (view->dialog_reason[0])
 			snprintf(body, sizeof(body),
-				 "%s这个答案也用于这次移动里其余的同名文件。取消：剩下的不再移动，已移入的保留。",
+				 L_("%s这个答案也用于这次移动里其余的同名文件。取消：剩下的不再移动，已移入的保留。"),
 				 view->dialog_reason);
 		else
 			snprintf(body, sizeof(body),
-				 "「%s」在这里已存在。这个答案也用于这次移动里其余的同名文件。取消：剩下的不再移动，已移入的保留。",
+				 L_("「%s」在这里已存在。这个答案也用于这次移动里其余的同名文件。取消：剩下的不再移动，已移入的保留。"),
 				 name);
 		break;
 	case FILES_DIALOG_RENAME:
-		title = "名称已被使用";
+		title = L_("名称已被使用");
 		if (view->dialog_no_replace)
-			snprintf(body, sizeof(body), "「%s」在这里是一个文件夹，文件不会替换它。", name);
+			snprintf(body, sizeof(body), L_("「%s」在这里是一个文件夹，文件不会替换它。"), name);
 		else
-			snprintf(body, sizeof(body), "这里已经有「%s」。要替换它，还是换一个名字？", name);
+			snprintf(body, sizeof(body), L_("这里已经有「%s」。要替换它，还是换一个名字？"), name);
 		break;
 	case FILES_DIALOG_RESTORE:
-		title = "原来的位置已被占用";
+		title = L_("原来的位置已被占用");
 		if (view->dialog_mismatch)
-			snprintf(body, sizeof(body), "这个条目的记录指向另一个名字的文件：%s。",
+			snprintf(body, sizeof(body), L_("这个条目的记录指向另一个名字的文件：%s。"),
 				 view->dialog_path[0] ? view->dialog_path : name);
 		else if (view->dialog_no_replace)
-			snprintf(body, sizeof(body), "「%s」原来的位置是 %s，那里现在是一个文件夹，不会替换。",
+			snprintf(body, sizeof(body), L_("「%s」原来的位置是 %s，那里现在是一个文件夹，不会替换。"),
 				 name, view->dialog_path);
 		else
-			snprintf(body, sizeof(body), "「%s」原来的位置是 %s，那里现在有一个同名的项目。",
+			snprintf(body, sizeof(body), L_("「%s」原来的位置是 %s，那里现在有一个同名的项目。"),
 				 name, view->dialog_path);
 		break;
 	case FILES_DIALOG_DELETE:
-		title = "彻底删除";
+		title = L_("彻底删除");
 		if (view->dialog_count == 1)
-			snprintf(body, sizeof(body), "将彻底删除「%s」，之后无法恢复。", name);
+			snprintf(body, sizeof(body), L_("将彻底删除「%s」，之后无法恢复。"), name);
 		else
-			snprintf(body, sizeof(body), "将彻底删除 %zu 个项目，之后无法恢复。", view->dialog_count);
+			snprintf(body, sizeof(body), L_("将彻底删除 %zu 个项目，之后无法恢复。"), view->dialog_count);
 		break;
 	case FILES_DIALOG_EMPTY:
-		title = "清空回收站";
-		snprintf(body, sizeof(body), "回收站里的 %zu 个项目将被彻底删除，之后无法恢复。", view->dialog_count);
+		title = L_("清空回收站");
+		snprintf(body, sizeof(body), L_("回收站里的 %zu 个项目将被彻底删除，之后无法恢复。"), view->dialog_count);
 		break;
 	default:
 		body[0] = '\0';
@@ -1928,7 +1929,7 @@ static void dialog_draw(struct paint *p, struct files_ui *view)
 			     (item == 1 && view->dialog == FILES_DIALOG_MERGE);
 
 		fill(p, b, 8, current ? (danger ? WARN : ACCENT) : HOVER);
-		text(p, b.x, b.y + (b.height - 16) / 2, b.width, 16, current ? BLANK : INK, dialog_label(view, item));
+		text(p, b.x, b.y + (b.height - 16) / 2, b.width, 16, current ? BLANK : INK, L_(dialog_label(view, item)));
 	}
 }
 
@@ -1955,15 +1956,15 @@ void files_ui_title(const struct files_ui *view, char *out, size_t cap)
 	char root[NAME_MAX + 1];
 
 	if (view->wallpaper) {
-		snprintf(out, cap, "选择壁纸图片");
+		snprintf(out, cap, "%s", L_("选择壁纸图片"));
 		return;
 	}
 	if (b->depth > 1) {
-		snprintf(out, cap, "文件管理器 · %s", b->folder[b->depth - 1]);
+		snprintf(out, cap, L_("文件管理器 · %s"), b->folder[b->depth - 1]);
 		return;
 	}
 	root_label(view, root, sizeof(root));
-	snprintf(out, cap, "文件管理器 · %s", root);
+	snprintf(out, cap, L_("文件管理器 · %s"), root);
 }
 
 int files_ui_text_at(const struct files_ui *view, int left, int top, int x, int y)
@@ -2023,8 +2024,8 @@ static enum files_ui_result tool_run(struct files_ui *view, const struct files_u
 	if (!tool_enabled(view, tool))
 		return FILES_UI_HANDLED;
 	switch (tool) {
-	case TOOL_BACK: moved(view, file_browser_back(b), "后退失败"); break;
-	case TOOL_FORWARD: moved(view, file_browser_forward(b), "前进失败"); break;
+	case TOOL_BACK: moved(view, file_browser_back(b), L_("后退失败")); break;
+	case TOOL_FORWARD: moved(view, file_browser_forward(b), L_("前进失败")); break;
 	case TOOL_UP: up(view); break;
 	case TOOL_NEW: new_folder(view); break;
 	case TOOL_COPY: copy_out(view, 0); break;
@@ -2355,7 +2356,7 @@ enum files_ui_result files_ui_key(struct files_ui *view, const struct files_ui_h
 		} else {
 			(void)files_text_byte(&view->search_box, key);
 			if (file_browser_set_search(b, view->search) != 0)
-				files_ui_engine_error(view, "搜索失败", NULL);
+				files_ui_engine_error(view, L_("搜索失败"), NULL);
 			files_ui_settle(view);
 		}
 		return FILES_UI_HANDLED;

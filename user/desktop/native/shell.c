@@ -2,7 +2,7 @@
 #define _DEFAULT_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #include "canvas_ui.h"
-#include "desktop_lang.h"	/* P0：桌面界面语言（L_/init/set） */
+#include "desktop_lang.h"	/* 桌面界面语言（L_/init/set） */
 #include "fb_seat.h"
 #include "desktop/component_lease.h"
 #include "ime_process.h"
@@ -186,13 +186,13 @@ static void voice_cancel(struct stage *v)
 static const char *voice_label(const struct stage *v)
 {
 	switch (v->voice.phase) {
-	case VOICE_RECORDING: return "正在录音";
-	case VOICE_STOPPING: return "正在停止录音";
-	case VOICE_RECORDED: return "松开转写";
-	case VOICE_TRANSCRIBING: return "本地转写中";
-	case VOICE_SPEAKING: return "正在播报";
-	default: return v->voice_error ? "听写失败 · 重试" :
-		v->workspace.voice_turn ? "按住对话" : "按住听写";
+	case VOICE_RECORDING: return L_("正在录音");
+	case VOICE_STOPPING: return L_("正在停止录音");
+	case VOICE_RECORDED: return L_("松开转写");
+	case VOICE_TRANSCRIBING: return L_("本地转写中");
+	case VOICE_SPEAKING: return L_("正在播报");
+	default: return v->voice_error ? L_("听写失败 · 重试") :
+		v->workspace.voice_turn ? L_("按住对话") : L_("按住听写");
 	}
 }
 
@@ -334,10 +334,10 @@ static void edge_companion(struct stage *v, int x, int y, int diameter)
 
 static const char *edge_task_phase(const struct task_row *task)
 {
-	if (!strcmp(task->state, "dispatched")) return "已派给子智能体";
-	if (!strcmp(task->state, "in_review")) return "已交回 · 等待主会话验收";
-	if (!strcmp(task->state, "done")) return "主会话验收通过";
-	if (!strcmp(task->state, "rework")) return "验收退回 · 等待返工";
+	if (!strcmp(task->state, "dispatched")) return L_("已派给子智能体");
+	if (!strcmp(task->state, "in_review")) return L_("已交回 · 等待主会话验收");
+	if (!strcmp(task->state, "done")) return L_("主会话验收通过");
+	if (!strcmp(task->state, "rework")) return L_("验收退回 · 等待返工");
 	return workspace_state_text(task->state);
 }
 
@@ -360,20 +360,20 @@ static void edge_panel_draw(struct stage *v, int x, int y, int preview)
 	int session_pin = w->edge_target.sid[0] && !w->edge_target.task[0];
 	int have_session = session_pin && w->connected && w->edge_session_available &&
 		!strcmp(w->edge_target.sid, w->edge_snapshot.sid);
-	const char *heading = w->edge_quiet || !w->edge_items ? "AI 工作台" :
-		session_pin ? (have_session ? w->edge_session_title : "固定会话") : w->title;
+	const char *heading = w->edge_quiet || !w->edge_items ? L_("AI 工作台") :
+		session_pin ? (have_session ? w->edge_session_title : L_("固定会话")) : w->title;
 
 	edge_label(s, x + 51, y + 15, EDGE_PANEL_W - (preview ? 69 : 112), 19, TITLE,
-		   heading[0] ? heading : "AI 工作台");
+		   heading[0] ? heading : L_("AI 工作台"));
 	if (!preview) {
 		edge_box(s, x + EDGE_PANEL_W - 62, y + 12, 47, 27, 6, 0x233854);
-		edge_label(s, x + EDGE_PANEL_W - 53, y + 17, 38, 13, ACCENT, "设置");
+		edge_label(s, x + EDGE_PANEL_W - 53, y + 17, 38, 13, ACCENT, L_("设置"));
 	}
 	if (w->edge_quiet) {
 		char status[85];
 		int count = task_unread(w);
 
-		snprintf(status, sizeof(status), count ? "%d 条任务更新 · 打开通知" : "打开通知", count);
+		snprintf(status, sizeof(status), count ? L_("%d 条任务更新 · 打开通知") : L_("打开通知"), count);
 		edge_box(s, x + 15, content, EDGE_PANEL_W - 30, EDGE_TASK_CARD_H, 7, 0x1b2b42);
 		edge_label(s, x + 25, content + 14, EDGE_PANEL_W - 48, 15, BODY, status);
 	} else if (w->edge_items & CANVAS_EDGE_TASK) {
@@ -384,19 +384,19 @@ static void edge_panel_draw(struct stage *v, int x, int y, int preview)
 			edge_label(s, x + 25, content + 5, EDGE_PANEL_W - 70, 14, BODY, task->title);
 			char phase[112];
 
-			snprintf(phase, sizeof(phase), "%s%s", w->edge_target.sid[0] ? "固定 · " : "", edge_task_phase(task));
+			snprintf(phase, sizeof(phase), "%s%s", w->edge_target.sid[0] ? L_("固定 · ") : "", edge_task_phase(task));
 			edge_label(s, x + 25, content + 25, EDGE_PANEL_W - 70, 13, ACCENT, phase);
 			if (!preview)
 				edge_label(s, x + EDGE_PANEL_W - 40, content + 12, 20, 16, ACCENT, "›");
 		} else if (session_pin) {
 			char status[90];
 
-			snprintf(status, sizeof(status), "固定会话 · %s", have_session ?
-				 workspace_state_text(w->edge_session_state) : "暂不可见");
+			snprintf(status, sizeof(status), L_("固定会话 · %s"), have_session ?
+				 workspace_state_text(w->edge_session_state) : L_("暂不可见"));
 			edge_label(s, x + 25, content + 14, EDGE_PANEL_W - 50, 14, have_session ? ACCENT : MUTED, status);
 		} else {
-			const char *status = !w->connected ? "连接已断开" : w->edge_target.sid[0] ?
-				"固定任务暂不可见" : w->tasks_ready ? "当前会话没有任务" : "正在同步任务";
+			const char *status = !w->connected ? L_("连接已断开") : w->edge_target.sid[0] ?
+				L_("固定任务暂不可见") : w->tasks_ready ? L_("当前会话没有任务") : L_("正在同步任务");
 
 			edge_label(s, x + 25, content + 14, EDGE_PANEL_W - 50, 14, MUTED, status);
 		}
@@ -404,7 +404,7 @@ static void edge_panel_draw(struct stage *v, int x, int y, int preview)
 	}
 	if (!w->edge_quiet && (w->edge_items & CANVAS_EDGE_RECENT)) {
 		edge_label(s, x + 16, content, EDGE_PANEL_W - 32, 13, MUTED,
-			   session_pin ? "固定会话近期对话" : w->history_open ? "当前对话页" : "近期对话");
+			   session_pin ? L_("固定会话近期对话") : w->history_open ? L_("当前对话页") : L_("近期对话"));
 		if (session_pin ? have_session : w->history_ready && !w->history_stale && w->connected) {
 			const struct message_row *messages = session_pin ? w->edge_messages : w->messages;
 			size_t count = session_pin ? w->edge_message_count : w->message_count;
@@ -418,7 +418,7 @@ static void edge_panel_draw(struct stage *v, int x, int y, int preview)
 				edge_label(s, x + 28, row, EDGE_PANEL_W - 43, 15, BODY, message->body);
 			}
 		} else {
-			edge_label(s, x + 16, content + 25, EDGE_PANEL_W - 32, 15, BODY, "对话暂不可用");
+			edge_label(s, x + 16, content + 25, EDGE_PANEL_W - 32, 15, BODY, L_("对话暂不可用"));
 		}
 	}
 	int mic = !preview && voice_available_in_edge(v);
@@ -426,7 +426,7 @@ static void edge_panel_draw(struct stage *v, int x, int y, int preview)
 	int footer = y + height - 43;
 
 	edge_box(s, x + 15, footer, open_width, 30, 7, 0x233854);
-	edge_label(s, x + 26, footer + 4, open_width - 45, 15, TITLE, mic ? "AI 工作台" : "打开 AI 工作台");
+	edge_label(s, x + 26, footer + 4, open_width - 45, 15, TITLE, mic ? L_("AI 工作台") : L_("打开 AI 工作台"));
 	snprintf(key, sizeof(key), "F%u", w->edge_key);
 	edge_label(s, x + open_width - 18, footer + 5, 38, 13, ACCENT, key);
 	if (mic) {
@@ -582,7 +582,7 @@ static void update_overview(struct workspace *v, const aik_json *data)
 		const char *title = field(item, "title");
 
 		snprintf(entry->sid, sizeof(entry->sid), "%s", field(item, "sid"));
-		snprintf(entry->title, sizeof(entry->title), "%s", title[0] ? title : "未命名会话");
+		snprintf(entry->title, sizeof(entry->title), "%s", title[0] ? title : L_("未命名会话"));
 		snprintf(entry->status, sizeof(entry->status), "%s", field(item, "status"));
 		entry->truncated = aik_json_bool(aik_json_get(item, "tasks_truncated"));
 		entry->task_count = aik_json_count(tasks);
@@ -677,7 +677,7 @@ static int update(void *context, enum dsk_view_update kind, const aik_json *data
 		v->chat.source = 0;
 		view->source[0] = 0;
 
-		snprintf(v->title, sizeof(v->title), "%s", title[0] ? title : "未命名会话");
+		snprintf(v->title, sizeof(v->title), "%s", title[0] ? title : L_("未命名会话"));
 		snprintf(v->status, sizeof(v->status), "%s", field(data, "status"));
 		v->connected = 1;
 		v->overview_ready = 0;
@@ -820,8 +820,8 @@ enum {
 };
 
 /* What the composer says of the engine, in the strip over the text box. */
-#define IME_NOTICE_LOST "拼音不可用。已切回直接输入，草稿保留。再按 Ctrl+空格可重新启动。"
-#define IME_NOTICE_FAILED "拼音启动失败。已切回直接输入，草稿保留。可再按 Ctrl+空格重试。"
+#define IME_NOTICE_LOST L_("拼音不可用。已切回直接输入，草稿保留。再按 Ctrl+空格可重新启动。")
+#define IME_NOTICE_FAILED L_("拼音启动失败。已切回直接输入，草稿保留。可再按 Ctrl+空格重试。")
 
 static void ime_lost(struct stage *v, int failed);
 
@@ -830,7 +830,7 @@ static const char *ime_giveup_notice(void)
 	static char text[sizeof(((struct composer *)0)->notice)];
 
 	if (!text[0])
-		snprintf(text, sizeof(text), "拼音连续 %d 次启动失败，本次登录内不再重试。请退出重新登录后再使用中文输入。",
+		snprintf(text, sizeof(text), L_("拼音连续 %d 次启动失败，本次登录内不再重试。请退出重新登录后再使用中文输入。"),
 			 IME_LAUNCH_LIMIT);
 	return text;
 }
@@ -1048,7 +1048,7 @@ static enum dsk_control voice_update(struct stage *v)
 		    workspace_dictation(w, v->voice.text)) {
 			if (v->canvases.mode != CANVAS_HIDDEN)
 				edge_toggle_workspace(v);
-			strcpy(w->chat.notice, "听写已加入草稿，可修改后发送。");
+			strcpy(w->chat.notice, L_("听写已加入草稿，可修改后发送。"));
 			puts("Voice transcript added to draft.");
 			if (send) {
 				voice_process_cancel(&v->voice);
@@ -1211,7 +1211,7 @@ static enum dsk_control notice_key(struct stage *v, int key)
 
 		if (n->tab == NOTICE_TASKS && index < v->workspace.activity_count) {
 			if (!v->workspace.connected) {
-				n->feedback = "会话连接暂不可用";
+				n->feedback = L_("会话连接暂不可用");
 				return DSK_CONTROL_NONE;
 			}
 			notice_toggle(v);
@@ -1225,7 +1225,7 @@ static enum dsk_control notice_key(struct stage *v, int key)
 				notice_toggle(v);
 			else
 				n->feedback = result == CANVAS_STALE || result == CANVAS_MISSING ?
-					"提醒已更新，请查看最新列表" : "暂时打不开来源画布";
+					L_("提醒已更新，请查看最新列表") : L_("暂时打不开来源画布");
 		}
 	} else if (n->tab == NOTICE_REMINDERS && key == 'p' && ui->reminders_offset) {
 		ui->reminders_offset -= CANVAS_PAGE;
@@ -1283,7 +1283,7 @@ static enum dsk_control repaint(struct stage *v, enum dsk_control command)
 		const struct app_item *item = &v->canvases.x11[slot].item;
 
 		if (x11_process_start(&v->x11[slot], v->x11_worker, v->x11_server, item->id[0] ? item : NULL))
-			strcpy(v->canvases.app_notice, "无法启动 X11 兼容组件。");
+			strcpy(v->canvases.app_notice, L_("无法启动 X11 兼容组件。"));
 		else {
 			canvas_ui_x11_opened(&v->canvases, slot);
 			v->observer->control_fds[v->x11_source + slot] = v->x11[slot].fd;
@@ -1300,7 +1300,7 @@ static enum dsk_control repaint(struct stage *v, enum dsk_control command)
 		const char *reply = workspace_canvas_reply(&v->workspace);
 
 		if (reply && canvas_ui_offer(&v->canvases, reply)) {
-			strcpy(chat->notice, "草稿格式或卡片不符合预览要求。请让 AI 生成更短的布局。");
+			strcpy(chat->notice, L_("草稿格式或卡片不符合预览要求。请让 AI 生成更短的布局。"));
 			puts("Canvas draft rejected.");
 		}
 		command = DSK_CONTROL_NONE;
@@ -1388,7 +1388,7 @@ static enum dsk_control repaint(struct stage *v, enum dsk_control command)
 
 		if (chat->canvas_design) {
 			if (chat->length + sizeof(canvas_prompt) > sizeof(design_request)) {
-				strcpy(chat->notice, "设计说明过长，请删减后发送。");
+				strcpy(chat->notice, L_("设计说明过长，请删减后发送。"));
 				return redraw(v, "Graphical frame ready.") ? DSK_CONTROL_ERROR : DSK_CONTROL_NONE;
 			}
 			static const char reference[] = "\nCurrent layout of the most recently opened canvas:\n";
@@ -1421,10 +1421,10 @@ static enum dsk_control repaint(struct stage *v, enum dsk_control command)
 		}
 		if (!database_matches(v->database, v->source)) {
 			chat->source = 0;
-			strcpy(chat->notice, "会话库已变化，请重新打开工作台。");
+			strcpy(chat->notice, L_("会话库已变化，请重新打开工作台。"));
 		} else if (chat_process_start(&v->child, v->occ, v->database, v->workspace.sid,
 					      v->source, prompt, v->canvases.store && !chat->canvas_design)) {
-			strcpy(chat->notice, "无法启动对话进程。草稿已保留。");
+			strcpy(chat->notice, L_("无法启动对话进程。草稿已保留。"));
 		} else {
 			v->observer->control_fds[v->chat_source] = v->child.fd;
 			chat->sending = 1;
@@ -1436,7 +1436,7 @@ static enum dsk_control repaint(struct stage *v, enum dsk_control command)
 		command = DSK_CONTROL_NONE;
 	} else if (command == DSK_CONTROL_STOP) {
 		chat_process_stop(&v->child);
-		strcpy(chat->notice, "正在停止回复…");
+		strcpy(chat->notice, L_("正在停止回复…"));
 		puts("Chat stop requested.");
 		command = DSK_CONTROL_NONE;
 	}
@@ -1478,23 +1478,23 @@ static enum dsk_control chat_update(struct stage *v)
 	v->voice_round = 0;
 	switch (result) {
 	case CHAT_COMPLETE:
-		message = "回复已保存到当前会话。";
+		message = L_("回复已保存到当前会话。");
 		break;
 	case CHAT_STOPPED:
-		message = "已停止本轮。已提交的输入保留在历史中。";
+		message = L_("已停止本轮。已提交的输入保留在历史中。");
 		break;
 	case CHAT_NO_MODEL:
-		message = "需要先在文字控制台配置模型。草稿已保留。";
+		message = L_("需要先在文字控制台配置模型。草稿已保留。");
 		break;
 	case CHAT_SESSION_BUSY:
-		message = "会话有进行中或待处理的轮次。草稿已保留。";
+		message = L_("会话有进行中或待处理的轮次。草稿已保留。");
 		break;
 	case CHAT_SOURCE_CHANGED:
 		chat->source = 0;
-		message = "会话库不可用。草稿已保留。";
+		message = L_("会话库不可用。草稿已保留。");
 		break;
 	default:
-		message = "本轮未完成，已请求刷新历史。";
+		message = L_("本轮未完成，已请求刷新历史。");
 		break;
 	}
 	int refresh = result == CHAT_COMPLETE || result == CHAT_STOPPED || result == CHAT_FAILED;
@@ -1599,7 +1599,7 @@ static void answer_confirmation(struct stage *v, int allow)
 		return;
 	if (chat_process_answer(&v->child, id, allow)) {
 		chat_process_stop(&v->child);
-		strcpy(v->workspace.chat.notice, "确认已失效，本轮已停止。");
+		strcpy(v->workspace.chat.notice, L_("确认已失效，本轮已停止。"));
 	} else {
 		puts(allow ? "Chat confirmation approved once." : "Chat confirmation declined.");
 	}
@@ -2593,7 +2593,7 @@ static enum dsk_control control(void *context, size_t source)
 		if (frame < 0) {
 			if (pointer_state(v)->pressed && slot == v->canvases.x11_active)
 				pointer_state(v)->drag_cancelled = 1;
-			close_x11(v, slot, window->pixels ? "X11 应用已退出。" : "未打开图形窗口。请刷新应用列表后重试。");
+			close_x11(v, slot, window->pixels ? L_("X11 应用已退出。") : L_("未打开图形窗口。请刷新应用列表后重试。"));
 			return redraw(v, "X11 application exited.") ? DSK_CONTROL_ERROR : DSK_CONTROL_NONE;
 		}
 		const char *announcement = window->pixels ? NULL : "X11 application visible.";
@@ -2643,7 +2643,7 @@ static enum dsk_control control(void *context, size_t source)
 
 int main(int argc, char **argv)
 {
-	/* P0：语言档解析一次并 setenv OCC_LANG——先于一切 L_() 消费点
+	/* 语言档解析一次并 setenv OCC_LANG——先于一切 L_() 消费点
 	 * 与子进程（occ --desktop-chat 等）spawn。 */
 	desktop_lang_init();
 	struct stage view = {
@@ -2724,9 +2724,9 @@ int main(int argc, char **argv)
 		if (!hardware || !view.workspace.chat.enabled || argc <= first + 2)
 			return 2;
 		if (!strcmp(argv[first + 1], "model"))
-			view.workspace.voice_setup = "语音需要本地转写模型";
+			view.workspace.voice_setup = L_("语音需要本地转写模型");
 		else if (!strcmp(argv[first + 1], "runtime"))
-			view.workspace.voice_setup = "语音需要录音和转写组件";
+			view.workspace.voice_setup = L_("语音需要录音和转写组件");
 		else
 			return 2;
 		first += 2;

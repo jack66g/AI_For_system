@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 #define _POSIX_C_SOURCE 200809L
 #include "canvas_store.h"
+#include "desktop_lang.h"	/* 标题显示点 */
 #include "sqlite3.h"
+#include "ui_lang.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -213,6 +215,59 @@ static void timer_cases(struct canvas_store *s, struct canvas_store *other, cons
 	puts("Reminder inbox: due count, ties, paging, hidden card, navigation and stale selection passed.");
 }
 
+/* 画布标题显示点（canvas_title_display）。语言档的隔离与切换照
+ * test_desktop_lang.c 的做法：OCC_LANG 显式清空，UI_LANG_USER_CONF 指
+ * 到本进程的临时文件，ui_lang_test_reset() 复位后 desktop_lang_init()；
+ * 英文档经 desktop_lang_set 翻转，测完切回 zh。 */
+static void title_display_cases(void)
+{
+	char root[96], userconf[192], cmd[256], err[512], out[CANVAS_NAME + 64];
+
+	snprintf(root, sizeof(root), "/tmp/canvas-title-%ld", (long)getpid());
+	snprintf(cmd, sizeof(cmd), "mkdir -p %s/home/.aikernel", root);
+	assert(system(cmd) == 0);
+	snprintf(userconf, sizeof(userconf), "%s/home/.aikernel/lang.conf", root);
+	setenv("UI_LANG_USER_CONF", userconf, 1);
+	unsetenv("OCC_LANG");
+	ui_lang_test_reset();
+
+	/* zh 档：默认样式原样、专名原样、用户起名原样（查不到即回落） */
+	desktop_lang_init();
+	assert(!desktop_lang_is_en());
+	canvas_title_display("画布 5", out, sizeof(out));
+	assert(!strcmp(out, "画布 5"));
+	canvas_title_display("超级画布", out, sizeof(out));
+	assert(!strcmp(out, "超级画布"));
+	canvas_title_display("工作画布", out, sizeof(out));
+	assert(!strcmp(out, "工作画布"));
+	canvas_title_display(NULL, out, sizeof(out));
+	assert(!out[0]);
+
+	/* en 档：默认样式重排为翻译键去 % 的前缀 + 原数字尾巴；专名查表；
+	 * 用户起名与「画布 12abc」（非默认样式）原样。 */
+	assert(desktop_lang_set("en", err, sizeof(err)) == 0);
+	assert(desktop_lang_is_en());
+	canvas_title_display("画布 5", out, sizeof(out));
+	assert(!strcmp(out, "Canvas 5"));
+	/* 组件面板标题下那一行（draw_timer_panel）画的就是这个转译：
+	 * 存储默认标题经同一入口，英文档必须显示 Canvas N。 */
+	canvas_title_display("画布 7", out, sizeof(out));
+	assert(!strcmp(out, "Canvas 7"));
+	canvas_title_display("超级画布", out, sizeof(out));
+	assert(!strcmp(out, "Super Canvas"));
+	canvas_title_display("工作画布", out, sizeof(out));
+	assert(!strcmp(out, "工作画布"));
+	canvas_title_display("画布 12abc", out, sizeof(out));
+	assert(!strcmp(out, "画布 12abc"));
+
+	/* 测完切回 zh，临时目录清场（conf 路径留着，不影响后续用例） */
+	assert(desktop_lang_set("zh", err, sizeof(err)) == 0);
+	assert(!desktop_lang_is_en());
+	snprintf(cmd, sizeof(cmd), "rm -rf %s", root);
+	assert(system(cmd) == 0);
+	setenv("UI_LANG_USER_CONF", userconf, 1);
+}
+
 int main(int argc, char **argv)
 {
 	static const char *const invalid[] = {
@@ -248,6 +303,7 @@ int main(int argc, char **argv)
 	const char sample[] = "keep the foreign file";
 
 	assert(argc == 2);
+	title_display_cases();
 	draft_cases();
 	wallpaper_cases();
 	pin_cases();

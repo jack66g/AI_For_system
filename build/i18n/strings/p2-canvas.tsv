@@ -1,0 +1,5 @@
+# p2-canvas.tsv — P2 画布包裹（canvas_ui.c / canvas_layout.c /
+# canvas_store.c / app_catalog.c）的增量表。本包裹零新键：四个文件里的
+# 全部用户可见中文已在 base.tsv（审校版）中，逐键核对见 P2 包裹报告
+# report.md（含显示点键与允许清单条目）。格式与增量纪律见
+# build/i18n/gen_desktop_lang.py 开头注释。

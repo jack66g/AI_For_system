@@ -2,6 +2,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "wallpaper_pick.h"
 #include "wallpaper_pick_jpeg.h"
+#include "desktop_lang.h"
 #include "sqlite3.h"
 #include <png.h>
 
@@ -59,11 +60,11 @@ static int read_png(const unsigned char *data, size_t size, struct wallpaper_pic
 
 	if (!png_image_begin_read_from_memory(&png, data, size)) {
 		png_image_free(&png);
-		return wallpaper_pick_refuse(reason, cap, "这张 PNG 图片读不出来：文件可能已经损坏，或者不是 PNG 图片。");
+		return wallpaper_pick_refuse(reason, cap, L_("这张 PNG 图片读不出来：文件可能已经损坏，或者不是 PNG 图片。"));
 	}
 	if (!png.width || !png.height || (uint64_t)png.width * png.height > WALLPAPER_PICK_PIXELS) {
 		png_image_free(&png);
-		return wallpaper_pick_refuse(reason, cap, "这张图片太大（超过 %lu 万像素），不能用作壁纸。",
+		return wallpaper_pick_refuse(reason, cap, L_("这张图片太大（超过 %lu 万像素），不能用作壁纸。"),
 				      (unsigned long)(WALLPAPER_PICK_PIXELS / 10000));
 	}
 	/* What the picture has is named before its output format is set: with
@@ -78,13 +79,13 @@ static int read_png(const unsigned char *data, size_t size, struct wallpaper_pic
 		free(rgb);
 		free(with_alpha);
 		png_image_free(&png);
-		return wallpaper_pick_refuse(reason, cap, "内存不足，没能读入这张图片。");
+		return wallpaper_pick_refuse(reason, cap, L_("内存不足，没能读入这张图片。"));
 	}
 	if (!png_image_finish_read(&png, NULL, alpha ? with_alpha : rgb, 0, NULL)) {
 		free(rgb);
 		free(with_alpha);
 		png_image_free(&png);
-		return wallpaper_pick_refuse(reason, cap, "这张 PNG 图片读不出来：文件可能已经损坏。");
+		return wallpaper_pick_refuse(reason, cap, L_("这张 PNG 图片读不出来：文件可能已经损坏。"));
 	}
 	png_image_free(&png);
 	for (at = 0; at < pixels; ++at) {
@@ -136,8 +137,8 @@ static int channel(uint32_t mask, int *shift)
  * with or without a channel of transparency. */
 int wallpaper_pick_read_bmp(const unsigned char *data, size_t size, struct wallpaper_picture *out, char *reason, size_t cap)
 {
-	const char *broken = "这张 BMP 图片读不出来：文件可能已经损坏，或者不是 BMP 图片。";
-	const char *cut_short = "这张 BMP 图片不完整，读不出来。";
+	const char *broken = L_("这张 BMP 图片读不出来：文件可能已经损坏，或者不是 BMP 图片。");
+	const char *cut_short = L_("这张 BMP 图片不完整，读不出来。");
 	uint32_t offset, header, compression, colours, masks[4] = { 0xff0000u, 0xff00u, 0xffu, 0 };
 	int shifts[4] = { 16, 8, 0, 24 }, transparent = 0, core, width, bits, stride, count = 0, bottom_up;
 	unsigned char table[256][3];
@@ -183,7 +184,7 @@ int wallpaper_pick_read_bmp(const unsigned char *data, size_t size, struct wallp
 		rows = -rows;
 	pixel_count = (int64_t)width * rows;
 	if (pixel_count > WALLPAPER_PICK_PIXELS)
-		return wallpaper_pick_refuse(reason, cap, "这张图片太大（超过 %lu 万像素），不能用作壁纸。",
+		return wallpaper_pick_refuse(reason, cap, L_("这张图片太大（超过 %lu 万像素），不能用作壁纸。"),
 			      (unsigned long)(WALLPAPER_PICK_PIXELS / 10000));
 	if (pixel_count < 1)
 		return wallpaper_pick_refuse(reason, cap, "%s", broken);
@@ -204,7 +205,7 @@ int wallpaper_pick_read_bmp(const unsigned char *data, size_t size, struct wallp
 		for (int i = 0; i < (fourth ? 4 : 3); ++i) {
 			masks[i] = little(data + where + 4 * (size_t)i, 4);
 			if (!channel(masks[i], &shifts[i]))
-				return wallpaper_pick_refuse(reason, cap, "这张 BMP 图片的颜色排列不支持；请另存为 24 位 BMP 或 PNG。");
+				return wallpaper_pick_refuse(reason, cap, L_("这张 BMP 图片的颜色排列不支持；请另存为 24 位 BMP 或 PNG。"));
 		}
 		transparent = fourth && masks[3] != 0;
 	}
@@ -213,7 +214,7 @@ int wallpaper_pick_read_bmp(const unsigned char *data, size_t size, struct wallp
 		size_t entry_bytes, room;
 
 		if (compression != 0)
-			return wallpaper_pick_refuse(reason, cap, "这张 BMP 图片用了压缩，不支持；请另存为 24 位 BMP 或 PNG。");
+			return wallpaper_pick_refuse(reason, cap, L_("这张 BMP 图片用了压缩，不支持；请另存为 24 位 BMP 或 PNG。"));
 		/* The palette has the entries the header names, 256 when it names
 		 * none. It never reaches past where the pixels start: a file that
 		 * keeps fewer entries than it names is read with the ones it has (an
@@ -236,16 +237,16 @@ int wallpaper_pick_read_bmp(const unsigned char *data, size_t size, struct wallp
 			table[i][2] = (unsigned char)entry;
 		}
 	} else if (compression != 0 && compression != 3) {
-		return wallpaper_pick_refuse(reason, cap, "这张 BMP 图片用了压缩，不支持；请另存为 24 位 BMP 或 PNG。");
+		return wallpaper_pick_refuse(reason, cap, L_("这张 BMP 图片用了压缩，不支持；请另存为 24 位 BMP 或 PNG。"));
 	}
 	if (bits != 8 && bits != 24 && bits != 32)
-		return wallpaper_pick_refuse(reason, cap, "这张 BMP 图片是 %d 位的，不支持；请另存为 24 位 BMP 或 PNG。", bits);
+		return wallpaper_pick_refuse(reason, cap, L_("这张 BMP 图片是 %d 位的，不支持；请另存为 24 位 BMP 或 PNG。"), bits);
 	stride = (int)(((int64_t)width * bits + 31) / 32 * 4);
 	if (offset < palette_at || offset > size || (uint64_t)(size - offset) < (uint64_t)stride * (uint64_t)rows)
 		return wallpaper_pick_refuse(reason, cap, "%s", cut_short);
 	rgb = malloc(3 * (size_t)pixel_count);
 	if (!rgb)
-		return wallpaper_pick_refuse(reason, cap, "内存不足，没能读入这张图片。");
+		return wallpaper_pick_refuse(reason, cap, L_("内存不足，没能读入这张图片。"));
 	for (int64_t y = 0; y < rows; ++y) {
 		const unsigned char *src = data + offset + (size_t)(bottom_up ? rows - 1 - y : y) * (size_t)stride;
 		unsigned char *dst = rgb + 3 * (size_t)y * (size_t)width;
@@ -317,19 +318,19 @@ int wallpaper_pick_read_webp(const unsigned char *data, size_t size, struct wall
 		looked = 1;
 	}
 	if (!get_info)
-		return wallpaper_pick_refuse(reason, cap, "系统里没有能用的 WebP 解码库，这张图片打不开；请先把它另存为 PNG 或 JPG。");
+		return wallpaper_pick_refuse(reason, cap, L_("系统里没有能用的 WebP 解码库，这张图片打不开；请先把它另存为 PNG 或 JPG。"));
 	if (!get_info((const uint8_t *)data, size, &width, &height) || width < 1 || height < 1)
-		return wallpaper_pick_refuse(reason, cap, "这张 WebP 图片读不出来：文件可能已经损坏，或者不是 WebP 图片。");
+		return wallpaper_pick_refuse(reason, cap, L_("这张 WebP 图片读不出来：文件可能已经损坏，或者不是 WebP 图片。"));
 	if ((uint64_t)width * (uint64_t)height > WALLPAPER_PICK_PIXELS)
-		return wallpaper_pick_refuse(reason, cap, "这张图片太大（超过 %lu 万像素），不能用作壁纸。",
+		return wallpaper_pick_refuse(reason, cap, L_("这张图片太大（超过 %lu 万像素），不能用作壁纸。"),
 				      (unsigned long)(WALLPAPER_PICK_PIXELS / 10000));
 	pixels = decode((const uint8_t *)data, size, &width, &height);
 	if (!pixels)
-		return wallpaper_pick_refuse(reason, cap, "这张 WebP 图片读不出来：文件可能已经损坏。");
+		return wallpaper_pick_refuse(reason, cap, L_("这张 WebP 图片读不出来：文件可能已经损坏。"));
 	out->rgb = malloc(3 * (size_t)width * (size_t)height);
 	if (!out->rgb) {
 		release(pixels);
-		return wallpaper_pick_refuse(reason, cap, "内存不足，没能读入这张图片。");
+		return wallpaper_pick_refuse(reason, cap, L_("内存不足，没能读入这张图片。"));
 	}
 	/* What has no colour of its own shows the colour behind the wallpaper. */
 	from = pixels;
@@ -360,13 +361,13 @@ int wallpaper_pick_read(const char *path, struct wallpaper_picture *out, char *r
 	file = fopen(path, "rb");
 	if (!file) {
 		problem = errno;
-		return wallpaper_pick_refuse(reason, cap, problem == ENOENT ? "找不到这个文件：它可能已经被移动或删除。" :
-			      problem == EACCES ? "没有权限读取这个文件。" : "无法打开这个文件，请检查它是否还在。");
+		return wallpaper_pick_refuse(reason, cap, problem == ENOENT ? L_("找不到这个文件：它可能已经被移动或删除。") :
+			      problem == EACCES ? L_("没有权限读取这个文件。") : L_("无法打开这个文件，请检查它是否还在。"));
 	}
 	data = malloc(FILE_LIMIT);
 	if (!data) {
 		fclose(file);
-		return wallpaper_pick_refuse(reason, cap, "内存不足，没能读入这张图片。");
+		return wallpaper_pick_refuse(reason, cap, L_("内存不足，没能读入这张图片。"));
 	}
 	while (size < FILE_LIMIT) {
 		size_t got = fread(data + size, 1, FILE_LIMIT - size, file);
@@ -379,11 +380,11 @@ int wallpaper_pick_read(const char *path, struct wallpaper_picture *out, char *r
 	fclose(file);
 	if (problem) {
 		free(data);
-		return wallpaper_pick_refuse(reason, cap, "读取这个文件时出错：它可能不是一个文件，或者磁盘有问题。");
+		return wallpaper_pick_refuse(reason, cap, L_("读取这个文件时出错：它可能不是一个文件，或者磁盘有问题。"));
 	}
 	if (size >= FILE_LIMIT) {
 		free(data);
-		return wallpaper_pick_refuse(reason, cap, "这个文件超过 64 MB，不能用作壁纸；请把它缩小后再试。");
+		return wallpaper_pick_refuse(reason, cap, L_("这个文件超过 64 MB，不能用作壁纸；请把它缩小后再试。"));
 	}
 	if (size >= 8 && !memcmp(data, "\x89PNG\r\n\x1a\n", 8))
 		result = read_png(data, size, out, reason, cap);
@@ -394,7 +395,7 @@ int wallpaper_pick_read(const char *path, struct wallpaper_picture *out, char *r
 	else if (size >= 12 && !memcmp(data, "RIFF", 4) && !memcmp(data + 8, "WEBP", 4))
 		result = wallpaper_pick_read_webp(data, size, out, reason, cap);
 	else
-		result = wallpaper_pick_refuse(reason, cap, "不支持的图片格式：可以用 JPG、PNG、BMP 或 WebP。");
+		result = wallpaper_pick_refuse(reason, cap, L_("不支持的图片格式：可以用 JPG、PNG、BMP 或 WebP。"));
 	free(data);
 	return result;
 }
@@ -566,7 +567,7 @@ int wallpaper_pick_choose(struct canvas_ui *ui, const char *path, char *reason, 
 	if (wallpaper_picture_shrink(&picture, WALLPAPER_PICK_WIDTH, WALLPAPER_PICK_HEIGHT) != 0 ||
 	    wallpaper_pick_encode(&picture, &png, &size) != 0) {
 		wallpaper_picture_clear(&picture);
-		return wallpaper_pick_refuse(reason, cap, "内存不足，没能读入这张图片。");
+		return wallpaper_pick_refuse(reason, cap, L_("内存不足，没能读入这张图片。"));
 	}
 	kept = wallpaper_store(ui, base, png, size) == 0;
 	free(png);
@@ -577,9 +578,9 @@ int wallpaper_pick_choose(struct canvas_ui *ui, const char *path, char *reason, 
 	thumbnail_make(ui);
 	shorten(base, shown, sizeof(shown), NAME_IN_NOTICE);
 	if (kept)
-		snprintf(ui->app_notice, sizeof(ui->app_notice), "已把「%s」设为这张画布的壁纸。", shown);
+		snprintf(ui->app_notice, sizeof(ui->app_notice), L_("已把「%s」设为这张画布的壁纸。"), shown);
 	else
-		snprintf(ui->app_notice, sizeof(ui->app_notice), "已把「%s」设为壁纸，但没能写进画布状态，重启后会丢失。", shown);
+		snprintf(ui->app_notice, sizeof(ui->app_notice), L_("已把「%s」设为壁纸，但没能写进画布状态，重启后会丢失。"), shown);
 	puts(kept ? "Local wallpaper applied." : "Local wallpaper applied for this run only.");
 	return 0;
 }
@@ -596,7 +597,7 @@ int wallpaper_pick_restore(struct canvas_ui *ui, char *reason, size_t cap)
 	}
 	local_clear(ui);
 	if (!done)
-		return wallpaper_pick_refuse(reason, cap, "没能把这一改动写进画布状态：重启后本地壁纸还会出现。");
+		return wallpaper_pick_refuse(reason, cap, L_("没能把这一改动写进画布状态：重启后本地壁纸还会出现。"));
 	return 0;
 }
 
@@ -638,9 +639,9 @@ void wallpaper_pick_title(const struct canvas_ui *ui, enum canvas_wallpaper buil
 	/* The picture stands in for the built-in wallpaper the canvas has; a
 	 * built-in on preview is named as itself. */
 	if (!ui->local_picture.rgb || builtin != ui->layout.wallpaper) {
-		snprintf(out, cap, "%s", canvas_wallpaper_title(builtin));
+		snprintf(out, cap, "%s", desktop_lang_display(canvas_wallpaper_title(builtin)));
 		return;
 	}
 	shorten(ui->local_name, name, sizeof(name), NAME_SHOWN);
-	snprintf(out, cap, "本地图片「%s」", name);
+	snprintf(out, cap, L_("本地图片「%s」"), name);
 }

@@ -2,6 +2,7 @@
 #define _POSIX_C_SOURCE 200809L
 #define _XOPEN_SOURCE 700
 #include "canvas_store.h"
+#include "desktop_lang.h"	/* 存储标题的显示点 */
 #include "occ_tools/sha256.h"
 #include "sqlite3.h"
 #include "store/store_json.h"
@@ -248,6 +249,13 @@ static int settings_set(struct canvas_store *s, int64_t id)
 	return done(q);
 }
 
+/* 存储默认标题「画布 <id>」的格式：这份 zh 字节同时是表键
+ * （build/i18n/strings，键「画布 %」，尾部 % 在这里接 PRId64）和写入点
+ * 格式——写入点（create_canvas）恒存中文字节，显示点
+ * （canvas_title_display）查同一键；两处共用这一份字面量，中文字面量
+ * 多重集才与基线持平（C5）。 */
+static const char canvas_title_fmt[] = "画布 %" PRId64;
+
 static int create_canvas(struct canvas_store *s, const char *hash, int64_t from_id, int64_t from_rev,
 			 int64_t *id)
 {
@@ -260,7 +268,7 @@ static int create_canvas(struct canvas_store *s, const char *hash, int64_t from_
 	if (*id == 1 && !from_id)
 		strcpy(title, "超级画布");
 	else
-		snprintf(title, sizeof(title), "画布 %" PRId64, *id);
+		snprintf(title, sizeof(title), canvas_title_fmt, *id);
 	q = statement(s, "UPDATE canvas SET title=? WHERE id=?");
 	if (!q)
 		return -1;
@@ -1054,6 +1062,48 @@ enum canvas_result canvas_store_list_components(struct canvas_store *s, int64_t 
 		return CANVAS_IO;
 	}
 	return CANVAS_OK;
+}
+
+/* 显示点：把存储的画布标题翻译成界面语言。写入点恒存中文字
+ * 节（超级画布 / canvas_title_fmt，见 create_canvas），这里只管显示：
+ * 存储值恰为默认样式「画布 <十进制数字>」时，用表键（zh 档
+ * 「画布 %」/en 档「Canvas %」）去掉尾 % 的前缀拼上原样的数字尾巴；
+ * 否则交 desktop_lang_display 精确查表（用户改名、AI 起名查不到，
+ * 原样显示）。键与前缀都从共用的 canvas_title_fmt 现算，不再添
+ * 第二份字面量。 */
+void canvas_title_display(const char *stored, char *buf, size_t capacity)
+{
+	const char *percent = strrchr(canvas_title_fmt, '%');
+	const char *translated;
+	char key[16];
+	size_t head, rest, i;
+
+	if (!capacity)
+		return;
+	buf[0] = 0;
+	if (!stored || !percent)
+		return;
+	head = (size_t)(percent - canvas_title_fmt);
+	if (head + 2 >= sizeof(key))
+		return;
+	memcpy(key, canvas_title_fmt, head + 1);	/* 键含尾 %：表键「画布 %」 */
+	key[head + 1] = 0;
+	translated = desktop_lang_display(key);	/* zh 档恒等；en 档查表 */
+	if (strncmp(stored, canvas_title_fmt, head))
+		goto fallback;
+	rest = strlen(stored) - head;
+	if (!rest)
+		goto fallback;
+	for (i = 0; i < rest; ++i)
+		if (stored[head + i] < '0' || stored[head + i] > '9')
+			goto fallback;
+	if (translated && *translated && translated[strlen(translated) - 1] == '%') {
+		snprintf(buf, capacity, "%.*s%s", (int)strlen(translated) - 1, translated,
+			 stored + head);
+		return;
+	}
+fallback:
+	snprintf(buf, capacity, "%s", desktop_lang_display(stored));
 }
 
 enum canvas_result canvas_store_delete_component(struct canvas_store *s, int64_t id)

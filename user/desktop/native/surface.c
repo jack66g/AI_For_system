@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 #define _POSIX_C_SOURCE 200809L
 #include "surface.h"
+#include "desktop_lang.h"
 
 #include <inttypes.h>
 #include <limits.h>
@@ -365,11 +366,11 @@ void surface_bar_item(struct surface *s, int x, int width, const char *text, int
 void surface_notice_label(char text[48], int64_t count)
 {
 	if (count > 99)
-		snprintf(text, 48, "通知 · 99+");
+		snprintf(text, 48, "%s", L_("通知 · 99+"));
 	else if (count)
-		snprintf(text, 48, "通知 · %" PRId64, count);
+		snprintf(text, 48, L_("通知 · %" PRId64), count);
 	else
-		snprintf(text, 48, "通知");
+		snprintf(text, 48, "%s", L_("通知"));
 }
 
 void surface_bar_clock(struct surface *s)

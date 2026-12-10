@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 #define _XOPEN_SOURCE 700
 #include "file_browser.h"
+#include "desktop_lang.h"
 #include "canvas_layout.h"
 #include "occ_utf8.h"
 /* The test-only fault injection: the kinds and the hook's prototype come from
@@ -745,7 +746,7 @@ int file_browser_place_info(const struct file_browser *b, enum file_place place,
 
 	switch (place) {
 	case FILE_PLACE_HOME:
-		copy_str(out->label, sizeof(out->label), "主目录");
+		copy_str(out->label, sizeof(out->label), L_("主目录"));
 		if (home[0]) {
 			copy_str(out->path, sizeof(out->path), home);
 			out->available = access(home, R_OK | X_OK) == 0;
@@ -753,13 +754,13 @@ int file_browser_place_info(const struct file_browser *b, enum file_place place,
 		return 0;
 
 	case FILE_PLACE_DOWNLOADS:
-		copy_str(out->label, sizeof(out->label), "下载");
+		copy_str(out->label, sizeof(out->label), L_("下载"));
 		out->available = resolve_localized_subdir(home, "XDG_DOWNLOAD_DIR",
 							  "Downloads", "下载", out->path);
 		return 0;
 
 	case FILE_PLACE_PICTURES:
-		copy_str(out->label, sizeof(out->label), "图片");
+		copy_str(out->label, sizeof(out->label), L_("图片"));
 		out->available = resolve_localized_subdir(home, "XDG_PICTURES_DIR",
 							  "Pictures", "图片", out->path);
 		return 0;
@@ -769,7 +770,7 @@ int file_browser_place_info(const struct file_browser *b, enum file_place place,
 		int ok_media = is_accessible_dir("/media", c_media);
 		int ok_mnt = is_accessible_dir("/mnt", c_mnt);
 
-		copy_str(out->label, sizeof(out->label), "设备");
+		copy_str(out->label, sizeof(out->label), L_("设备"));
 		if (ok_media && (dir_has_entries(c_media) || !ok_mnt || !dir_has_entries(c_mnt))) {
 			copy_str(out->path, sizeof(out->path), c_media);
 			out->available = 1;
@@ -787,7 +788,7 @@ int file_browser_place_info(const struct file_browser *b, enum file_place place,
 		char files[PATH_MAX];
 		char canon_files[PATH_MAX];
 
-		copy_str(out->label, sizeof(out->label), "回收站");
+		copy_str(out->label, sizeof(out->label), L_("回收站"));
 		if (resolve_trash_paths(b, NULL, files, NULL) == 0) {
 			copy_str(out->path, sizeof(out->path), files);
 			if (is_accessible_dir(files, canon_files)) {
@@ -1431,7 +1432,7 @@ static int open_canonical_dir(struct file_browser *b, const char *canonical,
 		int fd = open(canonical, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
 
 		if (fd < 0) {
-			set_error(b, "打开目录失败", canonical, errno);
+			set_error(b, L_("打开目录失败"), canonical, errno);
 			return -1;
 		}
 		new_levels[0] = fd;
@@ -1446,7 +1447,7 @@ static int open_canonical_dir(struct file_browser *b, const char *canonical,
 
 		while (new_depth)
 			close(new_levels[--new_depth]);
-		set_error(b, "读取目录失败", canonical, err);
+		set_error(b, L_("读取目录失败"), canonical, err);
 		return -1;
 	}
 
@@ -1469,7 +1470,7 @@ static int open_canonical_dir(struct file_browser *b, const char *canonical,
 
 	update_location_flags(b);
 	if (rebuild_view(b, focus_name, 0, 0) != 0) {
-		set_error(b, "构建目录视图失败", canonical, errno);
+		set_error(b, L_("构建目录视图失败"), canonical, errno);
 		return -1;
 	}
 	clear_error(b);
@@ -1499,22 +1500,22 @@ int file_browser_open(struct file_browser *b, const char *root)
 
 	if (!root) {
 		if (!home[0]) {
-			set_error(b, "打开主目录失败", "", ENOENT);
+			set_error(b, L_("打开主目录失败"), "", ENOENT);
 			return -1;
 		}
 		root = home;
 	}
 	if (root[0] != '/') {
-		set_error(b, "打开目录失败", root, EINVAL);
+		set_error(b, L_("打开目录失败"), root, EINVAL);
 		return -1;
 	}
 	errno = 0;
 	if (!realpath(root, canonical)) {
-		set_error(b, "打开目录失败", root, errno ? errno : ENOENT);
+		set_error(b, L_("打开目录失败"), root, errno ? errno : ENOENT);
 		return -1;
 	}
 	if (strcmp(root, canonical) != 0) {
-		set_error(b, "目录路径包含符号链接或非规范路径", root, EINVAL);
+		set_error(b, L_("目录路径包含符号链接或非规范路径"), root, EINVAL);
 		return -1;
 	}
 	if (open_canonical_dir(b, canonical, 1, NULL, 1) != 0) {
@@ -1544,17 +1545,17 @@ static int open_entry_internal(struct file_browser *b, struct file_entry *row)
 		return -1;
 	parent = b->levels[b->depth - 1];
 	if (join_path(next_path, sizeof(next_path), b->current_path, row->name) != 0) {
-		set_error(b, "打开条目失败", row->name, errno);
+		set_error(b, L_("打开条目失败"), row->name, errno);
 		return -1;
 	}
 	if (fstatat(parent, row->name, &actual, AT_SYMLINK_NOFOLLOW) != 0) {
-		set_error(b, "读取条目状态失败", next_path, errno);
+		set_error(b, L_("读取条目状态失败"), next_path, errno);
 		return -1;
 	}
 	if (actual.st_ino != row->info.st_ino || actual.st_dev != row->info.st_dev ||
 	    S_ISDIR(actual.st_mode) != S_ISDIR(row->info.st_mode) ||
 	    S_ISREG(actual.st_mode) != S_ISREG(row->info.st_mode)) {
-		set_error(b, "条目已变化", next_path, ESTALE);
+		set_error(b, L_("条目已变化"), next_path, ESTALE);
 		return -1;
 	}
 	if (S_ISREG(actual.st_mode)) {
@@ -1567,29 +1568,29 @@ static int open_entry_internal(struct file_browser *b, struct file_entry *row)
 		return 0;
 	}
 	if (!S_ISDIR(actual.st_mode)) {
-		set_error(b, "不支持打开符号链接或特殊文件", next_path, ENOTDIR);
+		set_error(b, L_("不支持打开符号链接或特殊文件"), next_path, ENOTDIR);
 		return -1;
 	}
 	if (b->depth == FILE_DEPTH) {
-		set_error(b, "目录层级超出上限", next_path, ELOOP);
+		set_error(b, L_("目录层级超出上限"), next_path, ELOOP);
 		return -1;
 	}
 	int fd = openat(parent, row->name, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
 
 	if (fd < 0) {
-		set_error(b, "进入目录失败", next_path, errno);
+		set_error(b, L_("进入目录失败"), next_path, errno);
 		return -1;
 	}
 	if (fstat(fd, &actual) != 0) {
 		int err = errno ? errno : EIO;
 
 		close(fd);
-		set_error(b, "读取目录状态失败", next_path, err);
+		set_error(b, L_("读取目录状态失败"), next_path, err);
 		return -1;
 	}
 	if (actual.st_ino != row->info.st_ino || actual.st_dev != row->info.st_dev) {
 		close(fd);
-		set_error(b, "目录已变化", next_path, ESTALE);
+		set_error(b, L_("目录已变化"), next_path, ESTALE);
 		return -1;
 	}
 
@@ -1614,7 +1615,7 @@ static int open_entry_internal(struct file_browser *b, struct file_entry *row)
 		copy_str(b->current_path, sizeof(b->current_path), old_path);
 		copy_str(b->search, sizeof(b->search), old_search);
 		update_location_flags(b);
-		set_error(b, "读取目录失败", next_path, err);
+		set_error(b, L_("读取目录失败"), next_path, err);
 		return -1;
 	}
 	clear_error(b);
@@ -1634,7 +1635,7 @@ int file_browser_open_entry(struct file_browser *b, size_t index)
 	size_t page_off;
 
 	if (!b || !b->depth || index >= b->total_count) {
-		set_error(b, "打开条目失败", "", EINVAL);
+		set_error(b, L_("打开条目失败"), "", EINVAL);
 		return -1;
 	}
 	page_off = index - (index % FILE_PAGE);
@@ -1683,7 +1684,7 @@ void file_browser_level(struct file_browser *b, size_t level)
 		copy_str(b->current_path, sizeof(b->current_path), old_path);
 		copy_str(b->search, sizeof(b->search), old_search);
 		update_location_flags(b);
-		set_error(b, "返回上级目录失败", new_path, err);
+		set_error(b, L_("返回上级目录失败"), new_path, err);
 		return;
 	}
 	clear_error(b);
@@ -1701,7 +1702,7 @@ int file_browser_refresh(struct file_browser *b)
 	if (b->selected < b->count)
 		copy_str(selected, sizeof(selected), b->rows[b->selected].name);
 	if (reload_dir_ex(b, selected, b->offset, 1, 1) != 0) {
-		set_error(b, "刷新目录失败", b->current_path, errno);
+		set_error(b, L_("刷新目录失败"), b->current_path, errno);
 		return -1;
 	}
 	if (!b->count && b->offset) {
@@ -1762,7 +1763,7 @@ int file_browser_navigate(struct file_browser *b, const char *path)
 	struct stat st;
 
 	if (!b || !path || !path[0]) {
-		set_error(b, "路径跳转失败", path ? path : "", EINVAL);
+		set_error(b, L_("路径跳转失败"), path ? path : "", EINVAL);
 		return -1;
 	}
 	init_defaults_if_fresh(b);
@@ -1770,39 +1771,39 @@ int file_browser_navigate(struct file_browser *b, const char *path)
 		char home[PATH_MAX];
 
 		if (resolve_home_dir(b, home) != 0) {
-			set_error(b, "解析主目录失败", path, errno);
+			set_error(b, L_("解析主目录失败"), path, errno);
 			return -1;
 		}
 		if (path[1] == '\0') {
 			copy_str(expanded, sizeof(expanded), home);
 		} else if (join_path(expanded, sizeof(expanded), home, path + 2) != 0) {
-			set_error(b, "路径过长", path, errno);
+			set_error(b, L_("路径过长"), path, errno);
 			return -1;
 		}
 	} else if (path[0] == '/') {
 		if (copy_str(expanded, sizeof(expanded), path) != 0) {
-			set_error(b, "路径过长", path, ENAMETOOLONG);
+			set_error(b, L_("路径过长"), path, ENAMETOOLONG);
 			return -1;
 		}
 	} else if (b->current_path[0]) {
 		if (join_path(expanded, sizeof(expanded), b->current_path, path) != 0) {
-			set_error(b, "路径过长", path, errno);
+			set_error(b, L_("路径过长"), path, errno);
 			return -1;
 		}
 	} else {
-		set_error(b, "路径必须为绝对路径", path, EINVAL);
+		set_error(b, L_("路径必须为绝对路径"), path, EINVAL);
 		return -1;
 	}
 	if (!realpath(expanded, canonical)) {
-		set_error(b, "路径不存在或不可访问", expanded, errno);
+		set_error(b, L_("路径不存在或不可访问"), expanded, errno);
 		return -1;
 	}
 	if (stat(canonical, &st) != 0) {
-		set_error(b, "读取路径状态失败", canonical, errno);
+		set_error(b, L_("读取路径状态失败"), canonical, errno);
 		return -1;
 	}
 	if (!S_ISDIR(st.st_mode)) {
-		set_error(b, "目标不是目录", canonical, ENOTDIR);
+		set_error(b, L_("目标不是目录"), canonical, ENOTDIR);
 		return -1;
 	}
 	return open_canonical_dir(b, canonical, 0, NULL, 1);
@@ -1823,13 +1824,13 @@ int file_browser_goto_place(struct file_browser *b, enum file_place place)
 		int fail_errno = 0;
 
 		if (ensure_trash_dirs(b, NULL, files, NULL, fail_path, &fail_errno) != 0) {
-			set_error(b, "初始化回收站失败", fail_path, fail_errno);
+			set_error(b, L_("初始化回收站失败"), fail_path, fail_errno);
 			return -1;
 		}
 		return open_canonical_dir(b, files, 1, NULL, 1);
 	}
 	if (file_browser_place_info(b, place, &info) != 0 || !info.available || !info.path[0]) {
-		set_error(b, "快捷位置不可用", info.path[0] ? info.path : "", ENOENT);
+		set_error(b, L_("快捷位置不可用"), info.path[0] ? info.path : "", ENOENT);
 		return -1;
 	}
 	if (place == FILE_PLACE_HOME || place == FILE_PLACE_DEVICES)
@@ -1865,7 +1866,7 @@ int file_browser_up(struct file_browser *b)
 		return 0;
 	}
 	if (split_parent_base(b->current_path, parent, child) != 0) {
-		set_error(b, "计算上级目录失败", b->current_path, errno);
+		set_error(b, L_("计算上级目录失败"), b->current_path, errno);
 		return -1;
 	}
 	return open_canonical_dir(b, parent, 0, child, 1);
@@ -1879,7 +1880,7 @@ int file_browser_can_back(const struct file_browser *b)
 int file_browser_back(struct file_browser *b)
 {
 	if (!file_browser_can_back(b)) {
-		set_error(b, "没有可返回的历史目录", b ? b->current_path : "", ENOENT);
+		set_error(b, L_("没有可返回的历史目录"), b ? b->current_path : "", ENOENT);
 		return -1;
 	}
 	if (open_canonical_dir(b, b->history[b->history_pos - 1], 0, NULL, 0) != 0)
@@ -1896,7 +1897,7 @@ int file_browser_can_forward(const struct file_browser *b)
 int file_browser_forward(struct file_browser *b)
 {
 	if (!file_browser_can_forward(b)) {
-		set_error(b, "没有可前进的历史目录", b ? b->current_path : "", ENOENT);
+		set_error(b, L_("没有可前进的历史目录"), b ? b->current_path : "", ENOENT);
 		return -1;
 	}
 	if (open_canonical_dir(b, b->history[b->history_pos + 1], 0, NULL, 0) != 0)
@@ -1927,7 +1928,7 @@ int file_browser_set_search(struct file_browser *b, const char *query)
 		query = "";
 	len = strlen(query);
 	if (len >= sizeof(b->search) || !occ_utf8_valid(query, len)) {
-		set_error(b, "搜索关键词无效", query, EINVAL);
+		set_error(b, L_("搜索关键词无效"), query, EINVAL);
 		return -1;
 	}
 	memcpy(b->search, query, len + 1);
@@ -1936,7 +1937,7 @@ int file_browser_set_search(struct file_browser *b, const char *query)
 		ret = rebuild_view(b, NULL, 0, 0);
 		restore_anchor(b, anchor_name, tracked);
 		if (ret != 0) {
-			set_error(b, "应用搜索过滤失败", b->current_path, errno);
+			set_error(b, L_("应用搜索过滤失败"), b->current_path, errno);
 			return -1;
 		}
 		sync_selection_to_all(b);
@@ -2021,7 +2022,7 @@ int file_browser_set_suffixes(struct file_browser *b, const char *suffixes)
 		while (len && at[len - 1] == ' ')
 			--len;
 		if (!len || len > NAME_MAX) {
-			set_error(b, "名称后缀无效", suffixes, EINVAL);
+			set_error(b, L_("名称后缀无效"), suffixes, EINVAL);
 			return -1;
 		}
 		if (at[0] != '.')
@@ -2030,7 +2031,7 @@ int file_browser_set_suffixes(struct file_browser *b, const char *suffixes)
 			token[token_len++] = (char)ascii_tolower((unsigned char)at[i]);
 		token[token_len] = '\0';
 		if (used + token_len + 2 > sizeof(packed)) {
-			set_error(b, "名称后缀无效", suffixes, E2BIG);
+			set_error(b, L_("名称后缀无效"), suffixes, E2BIG);
 			return -1;
 		}
 		memcpy(packed + used, token, token_len + 1);
@@ -2070,7 +2071,7 @@ static void focus_index(struct file_browser *b, size_t index)
 int file_browser_focus(struct file_browser *b, size_t index)
 {
 	if (!b || !b->depth || index >= b->total_count) {
-		set_error(b, "定位条目失败", b ? b->current_path : "", EINVAL);
+		set_error(b, L_("定位条目失败"), b ? b->current_path : "", EINVAL);
 		return -1;
 	}
 	focus_index(b, index);
@@ -3572,15 +3573,15 @@ static int merge_tree_move(const char *src_dir, const char *dst_dir,
 			stats->ask_dst_is_dir = S_ISDIR(cdst_st.st_mode) ? 1 : 0;
 			if (stats->ask_dst_is_dir)
 				snprintf(stats->reason, sizeof(stats->reason),
-					 "「%s」在目标文件夹「%s」里是一个文件夹，不能替换。",
+					 L_("「%s」在目标文件夹「%s」里是一个文件夹，不能替换。"),
 					 name, folder ? folder + 1 : dst_dir);
 			else if (S_ISDIR(csrc_st.st_mode))
 				snprintf(stats->reason, sizeof(stats->reason),
-					 "「%s」在目标文件夹「%s」的位置是一个文件，替换会用这个文件夹把它换掉。",
+					 L_("「%s」在目标文件夹「%s」的位置是一个文件，替换会用这个文件夹把它换掉。"),
 					 name, folder ? folder + 1 : dst_dir);
 			else
 				snprintf(stats->reason, sizeof(stats->reason),
-					 "「%s」在目标文件夹「%s」里也已存在。",
+					 L_("「%s」在目标文件夹「%s」里也已存在。"),
 					 name, folder ? folder + 1 : dst_dir);
 			stats->asked = 1;
 			copy_str(stats->ask_path, PATH_MAX, child_src);
@@ -3615,7 +3616,7 @@ static int merge_tree_move(const char *src_dir, const char *dst_dir,
 				const char *folder = strrchr(dst_dir, '/');
 
 				snprintf(stats->reason, sizeof(stats->reason),
-					 "「%s」在目标文件夹「%s」里是一个文件夹，没有替换。",
+					 L_("「%s」在目标文件夹「%s」里是一个文件夹，没有替换。"),
 					 name, folder ? folder + 1 : dst_dir);
 			}
 			++stats->skipped;
@@ -3704,7 +3705,7 @@ static int move_entry_internal(const char *canon_src, const char *canon_dst_dir,
 
 			if (lstat(final_dst, &twin_st) == 0 && S_ISDIR(twin_st.st_mode))
 				snprintf(stats->reason, sizeof(stats->reason),
-					 "「%s」在这里是一个文件夹，没有替换。", dst_base);
+					 L_("「%s」在这里是一个文件夹，没有替换。"), dst_base);
 		}
 		return 0;
 	}
@@ -3730,7 +3731,7 @@ static int move_entry_internal(const char *canon_src, const char *canon_dst_dir,
 				}
 				stats->ask_dst_is_dir = 1;
 				snprintf(stats->reason, sizeof(stats->reason),
-					 "「%s」在这里是一个文件夹，不能替换。", dst_base);
+					 L_("「%s」在这里是一个文件夹，不能替换。"), dst_base);
 				stats->asked = 1;
 				copy_str(stats->ask_path, PATH_MAX, canon_src);
 				/* The source here is the plain file itself: the
@@ -3740,7 +3741,7 @@ static int move_entry_internal(const char *canon_src, const char *canon_dst_dir,
 			}
 			if (stats && !stats->reason[0])
 				snprintf(stats->reason, sizeof(stats->reason),
-					 "「%s」在这里是一个文件夹，没有替换。", dst_base);
+					 L_("「%s」在这里是一个文件夹，没有替换。"), dst_base);
 			*out_skipped = 1;
 			return 0;
 		}
@@ -3796,7 +3797,7 @@ static int move_entry_internal(const char *canon_src, const char *canon_dst_dir,
 			if (stats && stats->ran && stats->moved == 0 && stats->skipped == 0 &&
 			    !stats->reason[0])
 				snprintf(stats->reason, sizeof(stats->reason),
-					 "「%s」里没有需要移动的项目。", dst_base);
+					 L_("「%s」里没有需要移动的项目。"), dst_base);
 			return 0;
 		}
 		/* The taken name is a plain entry, not a folder: this is the
@@ -3843,13 +3844,13 @@ static int move_entry_internal(const char *canon_src, const char *canon_dst_dir,
 		stats->ask_dst_is_dir = twin_is_dir ? 1 : 0;
 		if (twin_is_dir)
 			snprintf(stats->reason, sizeof(stats->reason),
-				 "「%s」在这里是一个文件夹，不能替换。", dst_base);
+				 L_("「%s」在这里是一个文件夹，不能替换。"), dst_base);
 		else if (S_ISDIR(src_st.st_mode))
 			snprintf(stats->reason, sizeof(stats->reason),
-				 "「%s」在这里是一个文件，替换会用这个文件夹把它换掉。", dst_base);
+				 L_("「%s」在这里是一个文件，替换会用这个文件夹把它换掉。"), dst_base);
 		else
 			snprintf(stats->reason, sizeof(stats->reason),
-				 "「%s」在这里已存在。", dst_base);
+				 L_("「%s」在这里已存在。"), dst_base);
 		stats->asked = 1;
 		copy_str(stats->ask_path, PATH_MAX, canon_src);
 		stats->remaining = count_dir_entries(canon_src);
@@ -4024,12 +4025,12 @@ int file_browser_mkdir(struct file_browser *b, const char *name,
 
 	init_result(out);
 	if (!b || !b->depth || !valid_entry_name(name)) {
-		record_result_error(b, out, "新建目录失败", name ? name : "", EINVAL);
+		record_result_error(b, out, L_("新建目录失败"), name ? name : "", EINVAL);
 		return -1;
 	}
 	if (resolve_conflict_path(b->current_path, name, 1, conflict,
 				  target, &skipped, &exists) != 0) {
-		record_result_error(b, out, "新建目录失败", target[0] ? target : name, errno);
+		record_result_error(b, out, L_("新建目录失败"), target[0] ? target : name, errno);
 		return -1;
 	}
 	if (skipped) {
@@ -4046,7 +4047,7 @@ int file_browser_mkdir(struct file_browser *b, const char *name,
 				return 0;
 			}
 			if (unlink(target) != 0) {
-				record_result_error(b, out, "覆盖同名文件失败", target, errno);
+				record_result_error(b, out, L_("覆盖同名文件失败"), target, errno);
 				return -1;
 			}
 		}
@@ -4057,15 +4058,15 @@ int file_browser_mkdir(struct file_browser *b, const char *name,
 		if (errno == EEXIST && conflict == FILE_CONFLICT_AUTORENAME) {
 			if (resolve_conflict_path(b->current_path, name, 1, conflict,
 						  target, &skipped, &exists) != 0) {
-				record_result_error(b, out, "新建目录失败", target, errno);
+				record_result_error(b, out, L_("新建目录失败"), target, errno);
 				return -1;
 			}
 			continue;
 		}
-		record_result_error(b, out, "新建目录失败", target, errno);
+		record_result_error(b, out, L_("新建目录失败"), target, errno);
 		return -1;
 	}
-	record_result_error(b, out, "新建目录失败", target, EEXIST);
+	record_result_error(b, out, L_("新建目录失败"), target, EEXIST);
 	return -1;
 
 created:
@@ -4086,15 +4087,15 @@ int file_browser_rename(struct file_browser *b, const char *old_name, const char
 
 	init_result(out);
 	if (!b || !b->depth || !valid_entry_name(old_name) || !valid_entry_name(new_name)) {
-		record_result_error(b, out, "重命名失败", new_name ? new_name : "", EINVAL);
+		record_result_error(b, out, L_("重命名失败"), new_name ? new_name : "", EINVAL);
 		return -1;
 	}
 	if (join_path(src, sizeof(src), b->current_path, old_name) != 0) {
-		record_result_error(b, out, "重命名失败", old_name, errno);
+		record_result_error(b, out, L_("重命名失败"), old_name, errno);
 		return -1;
 	}
 	if (lstat(src, &src_st) != 0) {
-		record_result_error(b, out, "重命名失败", src, errno);
+		record_result_error(b, out, L_("重命名失败"), src, errno);
 		return -1;
 	}
 	if (strcmp(old_name, new_name) == 0) {
@@ -4103,7 +4104,7 @@ int file_browser_rename(struct file_browser *b, const char *old_name, const char
 	}
 	if (resolve_conflict_path(b->current_path, new_name, S_ISDIR(src_st.st_mode) ? 1 : 0,
 				  conflict, dst, &skipped, &exists) != 0) {
-		record_result_error(b, out, "重命名失败", dst[0] ? dst : new_name, errno);
+		record_result_error(b, out, L_("重命名失败"), dst[0] ? dst : new_name, errno);
 		return -1;
 	}
 	if (skipped) {
@@ -4113,7 +4114,7 @@ int file_browser_rename(struct file_browser *b, const char *old_name, const char
 		if (out && !out->message[0] && !S_ISDIR(src_st.st_mode) &&
 		    lstat(dst, &dst_st) == 0 && S_ISDIR(dst_st.st_mode))
 			snprintf(out->message, sizeof(out->message),
-				 "「%s」在这里是一个文件夹，没有替换。", new_name);
+				 L_("「%s」在这里是一个文件夹，没有替换。"), new_name);
 		return 0;
 	}
 	/* A file renamed onto a same-name folder replaces nothing, whatever
@@ -4123,7 +4124,7 @@ int file_browser_rename(struct file_browser *b, const char *old_name, const char
 	    S_ISDIR(dst_st.st_mode) && !S_ISDIR(src_st.st_mode)) {
 		finalize_single_success(b, out, dst, 1);
 		snprintf(out->message, sizeof(out->message),
-			 "「%s」在这里是一个文件夹，没有替换。", new_name);
+			 L_("「%s」在这里是一个文件夹，没有替换。"), new_name);
 		return 0;
 	}
 	if (exists && lstat(dst, &dst_st) == 0 &&
@@ -4138,12 +4139,12 @@ int file_browser_rename(struct file_browser *b, const char *old_name, const char
 
 		if (source_can_be_renamed(src, fail_path, &fail_errno) != 0 ||
 		    check_tree_removable(dst, 0, fail_path, &fail_errno) != 0) {
-			record_result_error(b, out, "覆盖目标失败", fail_path, fail_errno);
+			record_result_error(b, out, L_("覆盖目标失败"), fail_path, fail_errno);
 			return -1;
 		}
 		if (replace_entry(src, dst, old_now_at, fail_path, &fail_errno) != 0 ||
 		    remove_tree_depth(old_now_at, 0, fail_path, &fail_errno) != 0) {
-			record_result_error(b, out, "覆盖目标失败", fail_path, fail_errno);
+			record_result_error(b, out, L_("覆盖目标失败"), fail_path, fail_errno);
 			return -1;
 		}
 		final_name[0] = '\0';
@@ -4160,12 +4161,12 @@ int file_browser_rename(struct file_browser *b, const char *old_name, const char
 		if (source_can_be_renamed(src, fail_path, &fail_errno) != 0 ||
 		    check_tree_removable(dst, 0, fail_path, &fail_errno) != 0 ||
 		    remove_tree_depth(dst, 0, fail_path, &fail_errno) != 0) {
-			record_result_error(b, out, "覆盖目标失败", fail_path, fail_errno);
+			record_result_error(b, out, L_("覆盖目标失败"), fail_path, fail_errno);
 			return -1;
 		}
 	}
 	if (rename(src, dst) != 0) {
-		record_result_error(b, out, "重命名失败", dst, errno);
+		record_result_error(b, out, L_("重命名失败"), dst, errno);
 		return -1;
 	}
 	final_name[0] = '\0';
@@ -4188,40 +4189,40 @@ int file_browser_copy_path(struct file_browser *b, const char *src_path, const c
 
 	init_result(out);
 	if (resolve_entry_path(b, src_path, canon_src, fail_path, &fail_errno) != 0) {
-		record_result_error(b, out, "复制失败", fail_path, fail_errno);
+		record_result_error(b, out, L_("复制失败"), fail_path, fail_errno);
 		return -1;
 	}
 	if (!dst_dir || !dst_dir[0]) {
-		record_result_error(b, out, "复制失败", "", EINVAL);
+		record_result_error(b, out, L_("复制失败"), "", EINVAL);
 		return -1;
 	}
 	if (!realpath(dst_dir, canon_dst_dir)) {
-		record_result_error(b, out, "复制目标目录不可用", dst_dir, errno);
+		record_result_error(b, out, L_("复制目标目录不可用"), dst_dir, errno);
 		return -1;
 	}
 	if (stat(canon_dst_dir, &dst_dir_st) != 0) {
-		record_result_error(b, out, "复制目标目录不可用", canon_dst_dir, errno);
+		record_result_error(b, out, L_("复制目标目录不可用"), canon_dst_dir, errno);
 		return -1;
 	}
 	if (!S_ISDIR(dst_dir_st.st_mode)) {
-		record_result_error(b, out, "复制目标不是目录", canon_dst_dir, ENOTDIR);
+		record_result_error(b, out, L_("复制目标不是目录"), canon_dst_dir, ENOTDIR);
 		return -1;
 	}
 	if (lstat(canon_src, &src_st) != 0) {
-		record_result_error(b, out, "复制失败", canon_src, errno);
+		record_result_error(b, out, L_("复制失败"), canon_src, errno);
 		return -1;
 	}
 	if (S_ISDIR(src_st.st_mode) && path_is_same_or_descendant(canon_src, canon_dst_dir)) {
-		record_result_error(b, out, "不能将目录复制到其自身或子目录中", canon_dst_dir, EINVAL);
+		record_result_error(b, out, L_("不能将目录复制到其自身或子目录中"), canon_dst_dir, EINVAL);
 		return -1;
 	}
 	if (split_parent_base(canon_src, src_parent, src_base) != 0) {
-		record_result_error(b, out, "复制失败", canon_src, errno);
+		record_result_error(b, out, L_("复制失败"), canon_src, errno);
 		return -1;
 	}
 	if (resolve_conflict_path(canon_dst_dir, src_base, S_ISDIR(src_st.st_mode) ? 1 : 0,
 				  conflict, final_dst, &skipped, &exists) != 0) {
-		record_result_error(b, out, "复制失败", final_dst[0] ? final_dst : canon_dst_dir, errno);
+		record_result_error(b, out, L_("复制失败"), final_dst[0] ? final_dst : canon_dst_dir, errno);
 		return -1;
 	}
 	if (skipped) {
@@ -4230,7 +4231,7 @@ int file_browser_copy_path(struct file_browser *b, const char *src_path, const c
 	}
 	if (exists && lstat(final_dst, &dst_st) == 0 &&
 	    src_st.st_dev == dst_st.st_dev && src_st.st_ino == dst_st.st_ino) {
-		record_result_error(b, out, "源路径与目标路径为同一文件", final_dst, EINVAL);
+		record_result_error(b, out, L_("源路径与目标路径为同一文件"), final_dst, EINVAL);
 		return -1;
 	}
 	/* A copy of a file (or a link) onto a same-name folder replaces
@@ -4241,7 +4242,7 @@ int file_browser_copy_path(struct file_browser *b, const char *src_path, const c
 		maybe_reload_view(b, canon_dst_dir, NULL, NULL);
 		finalize_single_success(b, out, final_dst, 1);
 		snprintf(out->message, sizeof(out->message),
-			 "「%s」在这里是一个文件夹，没有替换。", src_base);
+			 L_("「%s」在这里是一个文件夹，没有替换。"), src_base);
 		return 0;
 	}
 	if (copy_tree_depth(canon_src, final_dst, exists, conflict, 0,
@@ -4252,7 +4253,7 @@ int file_browser_copy_path(struct file_browser *b, const char *src_path, const c
 		 * entries copied before the failure). */
 		if (!exists)
 			(void)remove_tree_depth(final_dst, 0, NULL, NULL);
-		record_result_error(b, out, "复制失败", fail_path, fail_errno);
+		record_result_error(b, out, L_("复制失败"), fail_path, fail_errno);
 		return -1;
 	}
 	final_base[0] = '\0';
@@ -4282,27 +4283,27 @@ static int move_one_entry(struct file_browser *b, const char *src_path, const ch
 	init_result(out);
 	memset(&stats, 0, sizeof(stats));
 	if (resolve_entry_path(b, src_path, canon_src, fail_path, &fail_errno) != 0) {
-		record_result_error(b, out, "移动失败", fail_path, fail_errno);
+		record_result_error(b, out, L_("移动失败"), fail_path, fail_errno);
 		return -1;
 	}
 	if (!dst_dir || !dst_dir[0]) {
-		record_result_error(b, out, "移动失败", "", EINVAL);
+		record_result_error(b, out, L_("移动失败"), "", EINVAL);
 		return -1;
 	}
 	if (!realpath(dst_dir, canon_dst_dir)) {
-		record_result_error(b, out, "移动目标目录不可用", dst_dir, errno);
+		record_result_error(b, out, L_("移动目标目录不可用"), dst_dir, errno);
 		return -1;
 	}
 	if (stat(canon_dst_dir, &dst_dir_st) != 0) {
-		record_result_error(b, out, "移动目标目录不可用", canon_dst_dir, errno);
+		record_result_error(b, out, L_("移动目标目录不可用"), canon_dst_dir, errno);
 		return -1;
 	}
 	if (!S_ISDIR(dst_dir_st.st_mode)) {
-		record_result_error(b, out, "移动目标不是目录", canon_dst_dir, ENOTDIR);
+		record_result_error(b, out, L_("移动目标不是目录"), canon_dst_dir, ENOTDIR);
 		return -1;
 	}
 	if (split_parent_base(canon_src, src_parent, src_base) != 0) {
-		record_result_error(b, out, "移动失败", canon_src, errno);
+		record_result_error(b, out, L_("移动失败"), canon_src, errno);
 		return -1;
 	}
 	if (move_entry_internal(canon_src, canon_dst_dir, src_base, file_conflict, merge_folders,
@@ -4325,7 +4326,7 @@ static int move_one_entry(struct file_browser *b, const char *src_path, const ch
 			clear_error(b);
 			return -1;
 		}
-		record_result_error(b, out, "移动失败", fail_path, fail_errno);
+		record_result_error(b, out, L_("移动失败"), fail_path, fail_errno);
 		if (out) {
 			out->succeeded = stats.moved;
 			out->skipped = stats.skipped;
@@ -4421,11 +4422,11 @@ static int clipboard_capture(struct file_browser *b, enum file_clipboard_op op)
 	char **paths = NULL;
 
 	if (!b || !b->depth) {
-		set_error(b, "剪贴板操作失败", "", EINVAL);
+		set_error(b, L_("剪贴板操作失败"), "", EINVAL);
 		return -1;
 	}
 	if (collect_target_names(b, &names, &count) != 0) {
-		set_error(b, "没有可操作的文件项", b->current_path, errno);
+		set_error(b, L_("没有可操作的文件项"), b->current_path, errno);
 		return -1;
 	}
 	paths = calloc(count, sizeof(*paths));
@@ -4433,7 +4434,7 @@ static int clipboard_capture(struct file_browser *b, enum file_clipboard_op op)
 		for (size_t i = 0; i < count; ++i)
 			free(names[i]);
 		free(names);
-		set_error(b, "剪贴板分配内存失败", b->current_path, ENOMEM);
+		set_error(b, L_("剪贴板分配内存失败"), b->current_path, ENOMEM);
 		return -1;
 	}
 	for (size_t i = 0; i < count; ++i) {
@@ -4449,7 +4450,7 @@ static int clipboard_capture(struct file_browser *b, enum file_clipboard_op op)
 			for (size_t j = 0; j < count; ++j)
 				free(names[j]);
 			free(names);
-			set_error(b, "剪贴板记录路径失败", b->current_path, err);
+			set_error(b, L_("剪贴板记录路径失败"), b->current_path, err);
 			return -1;
 		}
 	}
@@ -4513,7 +4514,7 @@ static int clipboard_paste_internal(struct file_browser *b, int merge_folders,
 	init_result(out);
 	memset(&agg, 0, sizeof(agg));
 	if (!b || !b->depth || !b->clipboard_count || b->clipboard_op == FILE_CLIPBOARD_NONE) {
-		record_result_error(b, out, "粘贴失败", b ? b->current_path : "", ENOENT);
+		record_result_error(b, out, L_("粘贴失败"), b ? b->current_path : "", ENOENT);
 		return -1;
 	}
 	op = b->clipboard_op;
@@ -4604,7 +4605,7 @@ static int clipboard_paste_internal(struct file_browser *b, int merge_folders,
 		clear_error(b);
 	} else {
 		agg.ok = 0;
-		set_error(b, "粘贴部分失败", agg.path, agg.err_no);
+		set_error(b, L_("粘贴部分失败"), agg.path, agg.err_no);
 	}
 	if (out)
 		*out = agg;
@@ -5144,7 +5145,7 @@ int file_browser_trash_path(struct file_browser *b, const char *path,
 
 	init_result(out);
 	if (trash_move_one(b, path, trashed, src_parent, files_dir, fail_path, &fail_errno) != 0) {
-		record_result_error(b, out, "移至回收站失败", fail_path, fail_errno);
+		record_result_error(b, out, L_("移至回收站失败"), fail_path, fail_errno);
 		return -1;
 	}
 	maybe_reload_view(b, src_parent, files_dir, NULL);
@@ -5159,11 +5160,11 @@ int file_browser_trash_entry(struct file_browser *b, const char *name,
 
 	init_result(out);
 	if (!b || !b->depth || !valid_entry_name(name)) {
-		record_result_error(b, out, "移至回收站失败", name ? name : "", EINVAL);
+		record_result_error(b, out, L_("移至回收站失败"), name ? name : "", EINVAL);
 		return -1;
 	}
 	if (join_path(full, sizeof(full), b->current_path, name) != 0) {
-		record_result_error(b, out, "移至回收站失败", name, errno);
+		record_result_error(b, out, L_("移至回收站失败"), name, errno);
 		return -1;
 	}
 	return file_browser_trash_path(b, full, out);
@@ -5179,11 +5180,11 @@ int file_browser_trash_selected(struct file_browser *b, struct file_op_result *o
 	init_result(out);
 	memset(&agg, 0, sizeof(agg));
 	if (!b || !b->depth) {
-		record_result_error(b, out, "移至回收站失败", "", EINVAL);
+		record_result_error(b, out, L_("移至回收站失败"), "", EINVAL);
 		return -1;
 	}
 	if (collect_target_names(b, &names, &count) != 0) {
-		record_result_error(b, out, "没有可移至回收站的条目", b->current_path, errno);
+		record_result_error(b, out, L_("没有可移至回收站的条目"), b->current_path, errno);
 		return -1;
 	}
 	for (size_t i = 0; i < count; ++i) {
@@ -5192,14 +5193,14 @@ int file_browser_trash_selected(struct file_browser *b, struct file_op_result *o
 		int fail_errno = 0;
 
 		if (join_path(full, sizeof(full), b->current_path, names[i]) != 0) {
-			record_result_error(b, &agg, "移至回收站失败", names[i], errno);
+			record_result_error(b, &agg, L_("移至回收站失败"), names[i], errno);
 			continue;
 		}
 		if (trash_move_one(b, full, trashed, NULL, NULL, fail_path, &fail_errno) == 0) {
 			++agg.succeeded;
 			copy_str(last_trashed, sizeof(last_trashed), trashed);
 		} else {
-			record_result_error(b, &agg, "移至回收站失败", fail_path, fail_errno);
+			record_result_error(b, &agg, L_("移至回收站失败"), fail_path, fail_errno);
 		}
 	}
 	for (size_t i = 0; i < count; ++i)
@@ -5215,7 +5216,7 @@ int file_browser_trash_selected(struct file_browser *b, struct file_op_result *o
 		clear_error(b);
 	} else {
 		agg.ok = 0;
-		set_error(b, "移至回收站部分失败", agg.path, agg.err_no);
+		set_error(b, L_("移至回收站部分失败"), agg.path, agg.err_no);
 	}
 	if (out)
 		*out = agg;
@@ -5372,7 +5373,7 @@ int file_browser_restore_entry(struct file_browser *b, const char *trash_name,
 	init_result(out);
 	if (trash_restore_one(b, trash_name, conflict, final_dst, &skipped,
 			      reason, files_dir, dst_parent, fail_path, &fail_errno) != 0) {
-		record_result_error(b, out, "从回收站还原失败", fail_path, fail_errno);
+		record_result_error(b, out, L_("从回收站还原失败"), fail_path, fail_errno);
 		return -1;
 	}
 	maybe_reload_view(b, files_dir, dst_parent, NULL);
@@ -5393,12 +5394,12 @@ int file_browser_restore_selected(struct file_browser *b, enum file_conflict_pol
 	init_result(out);
 	memset(&agg, 0, sizeof(agg));
 	if (!b || !b->depth || !is_at_trash_root(b)) {
-		record_result_error(b, out, "仅可在回收站根目录执行还原",
+		record_result_error(b, out, L_("仅可在回收站根目录执行还原"),
 				    b ? b->current_path : "", EINVAL);
 		return -1;
 	}
 	if (collect_target_names(b, &names, &count) != 0) {
-		record_result_error(b, out, "没有可还原的回收站条目", b->current_path, errno);
+		record_result_error(b, out, L_("没有可还原的回收站条目"), b->current_path, errno);
 		return -1;
 	}
 	for (size_t i = 0; i < count; ++i) {
@@ -5418,7 +5419,7 @@ int file_browser_restore_selected(struct file_browser *b, enum file_conflict_pol
 				copy_str(agg.message, sizeof(agg.message), reason);
 			copy_str(last_dst, sizeof(last_dst), final_dst);
 		} else {
-			record_result_error(b, &agg, "从回收站还原失败", fail_path, fail_errno);
+			record_result_error(b, &agg, L_("从回收站还原失败"), fail_path, fail_errno);
 		}
 	}
 	for (size_t i = 0; i < count; ++i)
@@ -5434,7 +5435,7 @@ int file_browser_restore_selected(struct file_browser *b, enum file_conflict_pol
 		clear_error(b);
 	} else {
 		agg.ok = 0;
-		set_error(b, "还原部分失败", agg.path, agg.err_no);
+		set_error(b, L_("还原部分失败"), agg.path, agg.err_no);
 	}
 	if (out)
 		*out = agg;
@@ -5505,21 +5506,21 @@ int file_browser_delete_path(struct file_browser *b, const char *path,
 
 	init_result(out);
 	if (!path || !path[0] || !strcmp(path, "/")) {
-		record_result_error(b, out, "永久删除失败", path ? path : "", EINVAL);
+		record_result_error(b, out, L_("永久删除失败"), path ? path : "", EINVAL);
 		return -1;
 	}
 	if (resolve_entry_path(b, path, canon_path, fail_path, &fail_errno) != 0) {
-		record_result_error(b, out, "永久删除失败", fail_path, fail_errno);
+		record_result_error(b, out, L_("永久删除失败"), fail_path, fail_errno);
 		return -1;
 	}
 	if (strcmp(canon_path, "/") == 0) {
-		record_result_error(b, out, "禁止删除根目录", canon_path, EINVAL);
+		record_result_error(b, out, L_("禁止删除根目录"), canon_path, EINVAL);
 		return -1;
 	}
 	parent[0] = '\0';
 	(void)split_parent_base(canon_path, parent, base);
 	if (remove_tree_depth(canon_path, 0, fail_path, &fail_errno) != 0) {
-		record_result_error(b, out, "永久删除失败", fail_path, fail_errno);
+		record_result_error(b, out, L_("永久删除失败"), fail_path, fail_errno);
 		return -1;
 	}
 	cleanup_matching_trashinfo(b, canon_path);
@@ -5535,11 +5536,11 @@ int file_browser_delete_entry(struct file_browser *b, const char *name,
 
 	init_result(out);
 	if (!b || !b->depth || !valid_entry_name(name)) {
-		record_result_error(b, out, "永久删除失败", name ? name : "", EINVAL);
+		record_result_error(b, out, L_("永久删除失败"), name ? name : "", EINVAL);
 		return -1;
 	}
 	if (join_path(full, sizeof(full), b->current_path, name) != 0) {
-		record_result_error(b, out, "永久删除失败", name, errno);
+		record_result_error(b, out, L_("永久删除失败"), name, errno);
 		return -1;
 	}
 	return file_browser_delete_path(b, full, out);
@@ -5555,11 +5556,11 @@ int file_browser_delete_selected(struct file_browser *b, struct file_op_result *
 	init_result(out);
 	memset(&agg, 0, sizeof(agg));
 	if (!b || !b->depth) {
-		record_result_error(b, out, "永久删除失败", "", EINVAL);
+		record_result_error(b, out, L_("永久删除失败"), "", EINVAL);
 		return -1;
 	}
 	if (collect_target_names(b, &names, &count) != 0) {
-		record_result_error(b, out, "没有可永久删除的条目", b->current_path, errno);
+		record_result_error(b, out, L_("没有可永久删除的条目"), b->current_path, errno);
 		return -1;
 	}
 	for (size_t i = 0; i < count; ++i) {
@@ -5567,11 +5568,11 @@ int file_browser_delete_selected(struct file_browser *b, struct file_op_result *
 		int fail_errno = 0;
 
 		if (join_path(full, sizeof(full), b->current_path, names[i]) != 0) {
-			record_result_error(b, &agg, "永久删除失败", names[i], errno);
+			record_result_error(b, &agg, L_("永久删除失败"), names[i], errno);
 			continue;
 		}
 		if (resolve_entry_path(b, full, canon, fail_path, &fail_errno) != 0) {
-			record_result_error(b, &agg, "永久删除失败", fail_path, fail_errno);
+			record_result_error(b, &agg, L_("永久删除失败"), fail_path, fail_errno);
 			continue;
 		}
 		if (remove_tree_depth(canon, 0, fail_path, &fail_errno) == 0) {
@@ -5579,7 +5580,7 @@ int file_browser_delete_selected(struct file_browser *b, struct file_op_result *
 			++agg.succeeded;
 			copy_str(last_deleted, sizeof(last_deleted), canon);
 		} else {
-			record_result_error(b, &agg, "永久删除失败", fail_path, fail_errno);
+			record_result_error(b, &agg, L_("永久删除失败"), fail_path, fail_errno);
 		}
 	}
 	for (size_t i = 0; i < count; ++i)
@@ -5595,7 +5596,7 @@ int file_browser_delete_selected(struct file_browser *b, struct file_op_result *
 		clear_error(b);
 	} else {
 		agg.ok = 0;
-		set_error(b, "永久删除部分失败", agg.path, agg.err_no);
+		set_error(b, L_("永久删除部分失败"), agg.path, agg.err_no);
 	}
 	if (out)
 		*out = agg;
@@ -5619,7 +5620,7 @@ static void empty_dir_contents(struct file_browser *b, const char *dir_path,
 
 		if (!dir) {
 			if (errno != ENOENT)
-				record_result_error(b, agg, "清空回收站失败", dir_path, errno);
+				record_result_error(b, agg, L_("清空回收站失败"), dir_path, errno);
 			return;
 		}
 		for (;;) {
@@ -5632,7 +5633,7 @@ static void empty_dir_contents(struct file_browser *b, const char *dir_path,
 			if (!de) {
 				if (errno) {
 					failed = 1;
-					record_result_error(b, agg, "清空回收站失败", dir_path, errno);
+					record_result_error(b, agg, L_("清空回收站失败"), dir_path, errno);
 				}
 				break;
 			}
@@ -5640,7 +5641,7 @@ static void empty_dir_contents(struct file_browser *b, const char *dir_path,
 				continue;
 			if (join_path(child, sizeof(child), dir_path, de->d_name) != 0) {
 				failed = 1;
-				record_result_error(b, agg, "清空回收站失败", dir_path, errno);
+				record_result_error(b, agg, L_("清空回收站失败"), dir_path, errno);
 				continue;
 			}
 			if (remove_tree_depth(child, 0, fail_path, &fail_errno) == 0) {
@@ -5649,7 +5650,7 @@ static void empty_dir_contents(struct file_browser *b, const char *dir_path,
 					++agg->succeeded;
 			} else {
 				failed = 1;
-				record_result_error(b, agg, "清空回收站失败", fail_path, fail_errno);
+				record_result_error(b, agg, L_("清空回收站失败"), fail_path, fail_errno);
 			}
 		}
 		closedir(dir);
@@ -5658,7 +5659,7 @@ static void empty_dir_contents(struct file_browser *b, const char *dir_path,
 	}
 	/* Still finding entries after FILE_EMPTY_SWEEPS sweeps: say so rather
 	 * than claim an emptying that did not happen. */
-	record_result_error(b, agg, "清空回收站失败", dir_path, EIO);
+	record_result_error(b, agg, L_("清空回收站失败"), dir_path, EIO);
 }
 
 int file_browser_empty_trash(struct file_browser *b, struct file_op_result *out)
@@ -5669,7 +5670,7 @@ int file_browser_empty_trash(struct file_browser *b, struct file_op_result *out)
 	init_result(out);
 	memset(&agg, 0, sizeof(agg));
 	if (resolve_trash_paths(b, NULL, files_dir, info_dir) != 0) {
-		record_result_error(b, out, "定位回收站失败", "Trash", errno ? errno : ENOENT);
+		record_result_error(b, out, L_("定位回收站失败"), "Trash", errno ? errno : ENOENT);
 		return -1;
 	}
 	empty_dir_contents(b, files_dir, 1, &agg);
@@ -5686,7 +5687,7 @@ int file_browser_empty_trash(struct file_browser *b, struct file_op_result *out)
 		clear_error(b);
 	} else {
 		agg.ok = 0;
-		set_error(b, "清空回收站部分失败", agg.path, agg.err_no);
+		set_error(b, L_("清空回收站部分失败"), agg.path, agg.err_no);
 	}
 	if (out)
 		*out = agg;
