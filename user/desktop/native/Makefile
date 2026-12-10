@@ -321,3 +321,19 @@ test-files-ui: $(BINARY) $(WALLPAPER_PICK_TEST) $(FILES_UI_TEST)
 			python3 ../../../tests/desktop/native/test_files_ui.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
 			"$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)" > "$$log" 2>&1; then rc=0; else rc=$$?; fi; \
 		cat "$$log"; exit "$$rc"
+
+FILES_TEXT_TEST := $(BUILD_DIR)/test_files_text
+
+$(FILES_TEXT_TEST): ../../../tests/desktop/native/test_files_text.c files_ui_text.c files_ui_text.h surface.c surface.h $(ICON_ASSEMBLY)
+	mkdir -p "$(BUILD_DIR)"
+	$(CC) $(CPPFLAGS) $(DISPLAY_CFLAGS) $(CFLAGS) $(LDFLAGS) ../../../tests/desktop/native/test_files_text.c \
+		files_ui_text.c surface.c $(ICON_ASSEMBLY) $(DISPLAY_LIBS) $(LDLIBS) -lm -o "$@"
+
+# The layout of the Files text boxes while the input method composes: the
+# arithmetic alone (where the composition starts, which selection it hides,
+# how far the line scrolls, where the caret sits), then the rename box drawn
+# with the real face, which must not put the composition over the name it is
+# about to replace.
+.PHONY: test-files-text
+test-files-text: $(FILES_TEXT_TEST)
+	"$(FILES_TEXT_TEST)" "$(FONT)" "$(FONT_FACE)"

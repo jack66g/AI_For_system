@@ -405,6 +405,35 @@ size_t files_text_offset_at(struct surface *s, const struct files_text *box, int
 	return best;
 }
 
+struct files_text_plan files_text_plan(const struct files_text *field, int composing, int caret_width,
+				       int sel_from, int sel_to, int text_width, int composed, int room, int pad)
+{
+	struct files_text_plan plan;
+	size_t a = lowest(field->cursor, field->anchor), b = highest(field->cursor, field->anchor);
+
+	/* The selection is never more than the text, whatever the caret says. */
+	if (a > field->length)
+		a = field->length;
+	if (b > field->length)
+		b = field->length;
+	/* A composition is drawn where committing it would put it: at the
+	 * start of the selection it replaces, and that selection stays out of
+	 * the line for as long as the composition lasts, so the two never
+	 * draw over each other. */
+	plan.hidden = composing && a < b;
+	plan.head = plan.hidden ? a : field->cursor;
+	plan.tail = plan.hidden ? b : field->cursor;
+	plan.caret_x = (plan.hidden ? sel_from : caret_width) + composed;
+	plan.total = (plan.hidden ? sel_from + text_width - sel_to : text_width) + composed;
+	/* The text follows the caret: what is composed before it stays in view. */
+	plan.scroll = plan.caret_x + pad - room;
+	if (plan.scroll > plan.total - room)
+		plan.scroll = plan.total - room;
+	if (plan.scroll < 0)
+		plan.scroll = 0;
+	return plan;
+}
+
 void files_text_draw(struct surface *s, const struct files_text *field, int x, int y, int width, int height,
 		     const struct files_text_style *style, int focused, const char *guide, const char *preedit)
 {
@@ -413,7 +442,8 @@ void files_text_draw(struct surface *s, const struct files_text *field, int x, i
 	int pad = TEXT_PAD * s->width / DESKTOP_WIDTH, edge = TEXT_EDGE * s->width / DESKTOP_WIDTH;
 	int radius = TEXT_RADIUS * s->width / DESKTOP_WIDTH, caret = TEXT_CARET * s->width / DESKTOP_WIDTH;
 	int pixels = style->size * s->width / DESKTOP_WIDTH;
-	int room, text, caret_width, composed = 0, scroll, start, baseline, mark, a, b;
+	int room, text, caret_width, composed = 0, start, baseline, mark, a, b, composing;
+	struct files_text_plan plan;
 
 	if (right - left < 4 * pad || bottom - top < pixels + 2 || pixels < 1)
 		return;
@@ -432,18 +462,17 @@ void files_text_draw(struct surface *s, const struct files_text *field, int x, i
 	room = right - left - 2 * pad;
 	text = files_text_width(s, pixels, field->buf, 0, field->length);
 	caret_width = files_text_width(s, pixels, field->buf, 0, field->cursor);
-	if (focused && preedit)
-		composed = files_text_width(s, pixels, preedit, 0, strlen(preedit));
-	/* The text follows the caret: what is composed before it stays in view. */
-	scroll = caret_width + composed + pad - room;
-	if (scroll > text + composed - room)
-		scroll = text + composed - room;
-	if (scroll < 0)
-		scroll = 0;
-	start = left + pad - scroll;
 	a = files_text_width(s, pixels, field->buf, 0, lowest(field->cursor, field->anchor));
 	b = files_text_width(s, pixels, field->buf, 0, highest(field->cursor, field->anchor));
-	if (a != b) {
+	composing = focused && preedit && *preedit;
+	if (composing)
+		composed = files_text_width(s, pixels, preedit, 0, strlen(preedit));
+	plan = files_text_plan(field, composing, caret_width, a, b, text, composed, room, pad);
+	start = left + pad - plan.scroll;
+	/* No bar where the hidden selection was: over the composition it
+	 * would read as the composition being picked, and the bar comes back
+	 * with the selection as soon as the composition is gone. */
+	if (!plan.hidden && a != b) {
 		int from = start + a, to = start + b;
 
 		if (from < left + edge)
@@ -454,15 +483,15 @@ void files_text_draw(struct surface *s, const struct files_text *field, int x, i
 			box(s, from, top + edge + 2, to - from, bottom - top - 2 * edge - 4, 3 * s->width / DESKTOP_WIDTH,
 			    style->selection);
 	}
-	blit(s, left + pad, right - pad, start, baseline, style->ink, field->buf, 0, field->cursor);
+	blit(s, left + pad, right - pad, start, baseline, style->ink, field->buf, 0, plan.head);
 	if (composed)
-		blit(s, left + pad, right - pad, start + caret_width, baseline, style->preedit, preedit, 0,
-		     strlen(preedit));
-	blit(s, left + pad, right - pad, start + caret_width + composed, baseline, style->ink, field->buf,
-	     field->cursor, field->length);
+		blit(s, left + pad, right - pad, start + plan.caret_x - composed, baseline, style->preedit, preedit,
+		     0, strlen(preedit));
+	blit(s, left + pad, right - pad, start + plan.caret_x, baseline, style->ink, field->buf, plan.tail,
+	     field->length);
 	if (!focused)
 		return;
-	mark = start + caret_width + composed;
+	mark = start + plan.caret_x;
 	if (mark > right - pad - caret)
 		mark = right - pad - caret;
 	if (mark < left + pad)
