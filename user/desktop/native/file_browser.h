@@ -47,6 +47,14 @@ enum file_conflict_policy {
 	 * ask and repeat the move with the answer (file_browser_clipboard_paste_merge
 	 * keeps merging folders, the answer decides the files). */
 	FILE_CONFLICT_MERGE,
+	/* 「替换」 as the merge question's second answer: the old entry at the
+	 * destination goes into the Trash whole (recorded, restorable) and the
+	 * new one takes its name -- never a pour into a same-name folder. For
+	 * plain pairs it says what 替换 has always said; only a folder meeting
+	 * a same-name folder tells it apart from FILE_CONFLICT_OVERWRITE. The
+	 * four values above keep their order: the window maps dialog buttons
+	 * to them by number. */
+	FILE_CONFLICT_REPLACE,
 };
 
 enum file_clipboard_op {
@@ -145,6 +153,11 @@ struct file_browser {
 	char **clipboard;
 	size_t clipboard_count, clipboard_cap;
 	enum file_clipboard_op clipboard_op;
+	/* A copy paste that stopped for a merge question remembers the entry
+	 * the question is about: its continuation (paste_merge) starts there,
+	 * the entries before it having been copied by the stopped pass. */
+	size_t clipboard_ask_index;
+	int clipboard_ask_pending;
 
 	int last_errno;
 	char last_error_path[PATH_MAX];
@@ -192,6 +205,11 @@ int file_browser_set_suffixes(struct file_browser *, const char *suffixes);
 int file_browser_select_single(struct file_browser *, size_t index);
 int file_browser_select_toggle(struct file_browser *, size_t index);
 int file_browser_select_range(struct file_browser *, size_t from, size_t to);
+/* Ctrl+Shift+click: the range from the anchor to `index` joins the selection
+ * and whatever was selected stays selected. The anchor does not move, so the
+ * next Ctrl+Shift+click extends from it again. Without an anchor it is the
+ * plain Shift range. */
+int file_browser_select_range_add(struct file_browser *, size_t index);
 int file_browser_select_to(struct file_browser *, size_t index);
 void file_browser_select_all(struct file_browser *);
 void file_browser_select_invert(struct file_browser *);
@@ -263,11 +281,12 @@ int file_browser_name_exists(const struct file_browser *, const char *name);
  * something else or by nothing (0), and -1 when it cannot be told. */
 int file_browser_name_is_dir(const struct file_browser *, const char *name);
 size_t file_browser_paste_conflicts(const struct file_browser *, char first[NAME_MAX + 1]);
-/* How many clipboard entries would move onto a same-name folder (0 when none
- * would — a copy already merges, and a file never asks). This is the count of
- * folder pairs alone: an entry meeting a plain file or another kind of entry
- * is the file question the merge asks on its way, and is not counted here.
- * The first such folder's name is copied out. */
+/* How many clipboard entries would land on a same-name folder (0 when none
+ * would — a file never asks it). This is the count of folder pairs alone: an
+ * entry meeting a plain file or another kind of entry is the file question
+ * the merge asks on its way, and is not counted here. A move and a copy both
+ * ask 合并 / 替换 / 取消 in front of such a pair. The first such folder's
+ * name is copied out. */
 size_t file_browser_paste_folder_conflict(const struct file_browser *, char first[NAME_MAX + 1]);
 /* Whether a COPIED folder on the clipboard would land on a same-name folder
  * of the open directory (1) or not (0): for a copy, 替换 pours the folder

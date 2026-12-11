@@ -80,43 +80,17 @@ MODEL_LOADED = "Model settings loaded."
 
 # The cuts the test allows, each with its reason: (the page, or the start of
 # its name; the words of the row; why it is left). A row of data is not a
-# label and needs no entry. They are all rows of the Files window, whose four
-# files (file_browser.c, file_browser.h, files_ui.c, files_ui.h) another work
-# order (W4) is changing: measured here (fit.tsv, with the room its words
-# need), widened in the second wave. An entry that no page draws cut any more
-# fails the test as well: the list is to shrink with the rows.
+# label and needs no entry. W5 emptied the list: the Files window draws every
+# word whole at both sizes, so nothing is allowed and any cut fails.
 WINDOW = "the Files window, which W4 is changing (file_browser.c, files_ui.c): left to the second wave"
 TOOLBAR = "toolbar button of " + WINDOW
 PLACES = "a place of the sidebar of " + WINDOW
 CRUMB = "a crumb of the path bar of " + WINDOW
 HINT = "a hint under the places of " + WINDOW
-ALLOWED = [
-    ("files-", "New folder", TOOLBAR),
-    ("files-", "Copy", TOOLBAR),
-    ("files-", "Paste", TOOLBAR),
-    ("files-", "Delete", TOOLBAR),
-    ("files-", "Sort", TOOLBAR),
-    ("files-", "Refresh", TOOLBAR),
-    ("files-", "Hidden files", TOOLBAR),
-    ("files-", "Minimize  -", TOOLBAR),
-    ("files-", "Downloads", PLACES),
-    ("files-", "Documents", CRUMB),
-    ("files-", "Empty folder", PLACES + " and " + CRUMB),
-    ("files-", "Trash", PLACES + " and " + CRUMB),
-    ("files-", "Home", CRUMB),
-    ("files-", "Backspace up one level", HINT),
-    ("files-", "Space adds to selection · Ctrl+A selects all", HINT),
-    ("files-", "This folder is empty.", "the empty state of the list of " + WINDOW),
-    ("files-", "Move to Trash", "an item of the context menu of " + WINDOW),
-    ("wallpaper-picker", 'Enter or "Set as wallpaper"', HINT + ", in its wallpaper mode"),
-    ("wallpaper-picker", "Uses the selected image.", HINT + ", in its wallpaper mode"),
-    ("wallpaper-picker", "Set as wallpaper", TOOLBAR + ", in its wallpaper mode"),
-    ("wallpaper-picker", "Downloads", PLACES + ", in its wallpaper mode"),
-    ("wallpaper-picker", "Home", CRUMB + ", in its wallpaper mode"),
-    ("wallpaper-picker", "Sort", TOOLBAR + ", in its wallpaper mode"),
-    ("wallpaper-picker", "Refresh", TOOLBAR + ", in its wallpaper mode"),
-    ("wallpaper-picker", "Hidden files", TOOLBAR + ", in its wallpaper mode"),
-]
+# W5 emptied this list: the Files window (whose four files the second wave
+# was to widen) now draws every word of its whole, at both sizes, with no
+# cut left and none allowed.
+ALLOWED = []
 matched = set()
 
 DATA = "DATA:"

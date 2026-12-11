@@ -1,0 +1,14 @@
+# w5-conflict-select.tsv — W5 文件窗口的冲突语义与范围选择（工单 2.1–2.4）新增或改动的键。
+# 格式与转义约定见 build/i18n/gen_desktop_lang.py 开头注释；术语依 design/i18n/glossary-en.tsv，
+# 文风依 en-style.md。带两个计数的句子（合并完成的状态句）英文用中性写法（名词不跟在数后面），
+# 仍是两列、不经 LN_()——依据记在 accept/w5/plurals-applied.tsv。
+「%s」在这里已经有一个同名的文件夹。合并会并进去；替换会把原来的整个文件夹放进回收站。	A folder with the same name as "%s" is already here. Merge pours it in; Replace puts the original folder in the Trash.
+复制到同名文件夹	Copy to the same-name folder
+已把「%s」合并进这里的同名文件夹：复制了 %zu 项，跳过 %zu 项。	Merged "%s" here: %zu copied in, %zu skipped.
+已把「%s」合并进这里的同名文件夹：复制了 %zu 项%s。	Merged "%s" into the same-name folder here: %zu copied in%s.
+已把「%s」合并进这里的同名文件夹：移入 %zu 项%s。	Merged "%s" into the same-name folder here: %zu moved in%s.
+已把「%s」合并进这里的同名文件夹：移入 %zu 项，跳过 %zu 项。	Merged "%s" here: %zu moved in, %zu skipped.
+要复制的项目里有 %zu 个在这里已经有同名的文件夹，例如「%s」。合并会并进去；替换会把原来的文件夹放进回收站。	%zu items to copy meet a same-name folder here, e.g. "%s". Merge pours each in; Replace puts the originals in the Trash.
+要移动的项目里有 %zu 个同名的文件夹，例如「%s」。合并会并进去；替换会把原来的文件夹放进回收站。	%zu of the items to move are same-name folders, e.g. "%s". Merge pours each in; Replace puts the originals in the Trash.
+这里的「%s」已经有这些项目，没有需要移动的。	The "%s" here already has these items; there was nothing to move.
+本次复制留下的临时目录「%s」没能删掉，请手动清理。	This copy left the temporary folder "%s" behind and could not delete it; delete it by hand.

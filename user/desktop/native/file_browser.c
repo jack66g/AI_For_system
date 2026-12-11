@@ -18,6 +18,8 @@ enum {
 	FILE_TEST_FAULT_EXCHANGE,	/* the atomic exchange of the two entries */
 	FILE_TEST_FAULT_SWAP_OLD,	/* the rename that moves the old entry aside */
 	FILE_TEST_FAULT_PLACE,		/* the rename that puts the new entry in place */
+	FILE_TEST_FAULT_STAGE,		/* the copy that stages the new content under a fresh name */
+	FILE_TEST_FAULT_RACE_TWIN,	/* the undecided pour's test twin */
 };
 
 static int file_test_take_fault(int kind)
@@ -2160,6 +2162,35 @@ int file_browser_select_range(struct file_browser *b, size_t from, size_t to)
 	return 0;
 }
 
+/* Ctrl+Shift+click: the range from the anchor to `index` joins the selection,
+ * whatever was selected staying selected. The anchor keeps its place, so the
+ * next Ctrl+Shift+click extends from it again; without an anchor the range
+ * starts where a plain Shift range would. */
+int file_browser_select_range_add(struct file_browser *b, size_t index)
+{
+	size_t anchor, lo, hi;
+
+	if (!b || index >= b->total_count)
+		return -1;
+	if (b->has_anchor && b->select_anchor < b->total_count)
+		anchor = b->select_anchor;
+	else if (b->offset + b->selected < b->total_count)
+		anchor = b->offset + b->selected;
+	else
+		anchor = index;
+	lo = anchor < index ? anchor : index;
+	hi = anchor < index ? index : anchor;
+	for (size_t i = lo; i <= hi; ++i) {
+		if (!b->entries[i].selected) {
+			b->entries[i].selected = 1;
+			++b->selected_count;
+		}
+	}
+	sync_selection_to_all(b);
+	focus_index(b, index);
+	return 0;
+}
+
 int file_browser_select_to(struct file_browser *b, size_t index)
 {
 	size_t anchor;
@@ -2317,7 +2348,9 @@ static int resolve_conflict_path(const char *dst_dir, const char *base_name, int
 		*out_skipped = 1;
 		return 0;
 	}
-	if (policy == FILE_CONFLICT_OVERWRITE) {
+	if (policy == FILE_CONFLICT_OVERWRITE || policy == FILE_CONFLICT_REPLACE) {
+		/* The pair lands on the taken name either way; what the old entry
+		 * there comes to is decided where the pair is met. */
 		*out_exists = 1;
 		return 0;
 	}
@@ -2433,12 +2466,12 @@ static int write_all(int fd, const void *buf, size_t len)
  * ------------------------------------------------------------------------- */
 
 #ifdef AIK_FILE_BROWSER_TEST
-static int file_test_fault_nth[4];
-static int file_test_fault_seen[4];
+static int file_test_fault_nth[6];
+static int file_test_fault_seen[6];
 
 void file_browser_test_arm_fault(int kind, int nth)
 {
-	if (kind < FILE_TEST_FAULT_REMOVE_NTH || kind > FILE_TEST_FAULT_PLACE) {
+	if (kind < FILE_TEST_FAULT_REMOVE_NTH || kind > FILE_TEST_FAULT_RACE_TWIN) {
 		errno = EINVAL;
 		return;
 	}
@@ -2553,6 +2586,60 @@ static int remove_tree_depth(const char *path, int depth,
 		return -1;
 	}
 	return 0;
+}
+
+/* Gives every folder of the tree the bits its own removal needs (0700)
+ * on the way down, so a tree whose folders carry the source's read-only
+ * bits can be taken back down whole. Only a staged copy of this run's
+ * own is walked here -- the content a replacing copy stages under a
+ * fresh ".aik-" name -- never a tree of the user's. */
+static int chmod_tree_removable(const char *path, int depth)
+{
+	struct stat st;
+	DIR *dir;
+
+	if (depth > FILE_MAX_TREE_DEPTH)
+		return 0;
+	if (lstat(path, &st) != 0)
+		return errno == ENOENT ? 0 : -1;
+	if (!S_ISDIR(st.st_mode))
+		return 0;
+	(void)chmod(path, 0700);
+	dir = opendir(path);
+	if (!dir)
+		return -1;
+	for (;;) {
+		struct dirent *de;
+		char child[PATH_MAX];
+
+		errno = 0;
+		de = readdir(dir);
+		if (!de) {
+			int err = errno;
+
+			closedir(dir);
+			return err ? -1 : 0;
+		}
+		if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, ".."))
+			continue;
+		if (join_path(child, sizeof(child), path, de->d_name) != 0) {
+			closedir(dir);
+			return -1;
+		}
+		if (chmod_tree_removable(child, depth + 1) != 0) {
+			closedir(dir);
+			return -1;
+		}
+	}
+}
+
+/* The staged copy of a replacing copy goes back down: every folder gets
+ * its removal bits first (chmod_tree_removable), then the usual removal
+ * takes the tree and says where it failed. */
+static int remove_staged_tree(const char *path, char fail_path[PATH_MAX], int *fail_errno)
+{
+	(void)chmod_tree_removable(path, 0);
+	return remove_tree_depth(path, 0, fail_path, fail_errno);
 }
 
 /* unlink(2) and rename(2) need write and search permission on the parent
@@ -3187,9 +3274,79 @@ static int copy_symlink(const char *src, const char *dst, int overwrite_existing
 struct copy_stats {
 	size_t replaced;
 	size_t refused;
+	/* The entry itself arrived over a replaced old one (a folder over a
+	 * plain entry, or a told-apart 替换): its own word is the result's. */
+	int top_replaced;
+	/* What a pouring copy carried across and what a skipped answer kept,
+	 * entry by entry -- the story a merging copy tells at its end. */
+	size_t copied;
+	size_t skipped;
 	int old_in_trash;
 	char reason[FILE_ERROR_MAX];
+	/* The undecided pour stops in front of the first name that got
+	 * taken after the pre-scan read the folder -- the same stand-and-ask
+	 * a merging move's walk makes. The question rides in these fields,
+	 * and `created` holds what this pass had already made: it goes back
+	 * down before the question returns, so the destination folder stands
+	 * as it was and the continuation with the answer pours into it
+	 * once. */
+	int asked;
+	int ask_dst_is_dir;
+	char ask_path[PATH_MAX];
+	char ask_reason[FILE_ERROR_MAX];
+	char **created;
+	size_t created_len, created_cap;
+	/* A staged copy this run could not take back down (a folder inside
+	 * it kept its read-only bits against every recovery this run could
+	 * make): said in the result, never left silent. */
+	int temp_residue;
+	char temp_residue_path[PATH_MAX];
 };
+
+static int record_created_depth(struct copy_stats *stats, const char *path)
+{
+	char *dup;
+	char **grown;
+
+	dup = strdup(path);
+	if (!dup)
+		return -1;
+	if (stats->created_len == stats->created_cap) {
+		size_t cap = stats->created_cap ? stats->created_cap * 2 : 8;
+
+		grown = realloc(stats->created, cap * sizeof(*grown));
+		if (!grown) {
+			free(dup);
+			return -1;
+		}
+		stats->created = grown;
+		stats->created_cap = cap;
+	}
+	stats->created[stats->created_len++] = dup;
+	return 0;
+}
+
+/* What the undecided pour created until it stopped for its question goes
+ * back down (a copied folder may hold read-only folders of its own),
+ * leaving the destination as the question found it. */
+static void free_created_depth(struct copy_stats *stats);
+
+static void remove_created_depth(struct copy_stats *stats)
+{
+	for (size_t i = 0; i < stats->created_len; ++i)
+		(void)remove_staged_tree(stats->created[i], NULL, NULL);
+	free_created_depth(stats);
+}
+
+static void free_created_depth(struct copy_stats *stats)
+{
+	for (size_t i = 0; i < stats->created_len; ++i)
+		free(stats->created[i]);
+	free(stats->created);
+	stats->created = NULL;
+	stats->created_len = 0;
+	stats->created_cap = 0;
+}
 
 static int copy_tree_depth(struct file_browser *b, const char *src, const char *dst,
 			   int dst_exists, enum file_conflict_policy conflict, int depth,
@@ -3198,8 +3355,7 @@ static int copy_tree_depth(struct file_browser *b, const char *src, const char *
 static int copy_over_taken_name(struct file_browser *b, const char *src, const char *dst,
 				struct copy_stats *stats,
 				char fail_path[PATH_MAX], int *fail_errno);
-static int copy_dir_over_plain(struct file_browser *b, const char *src, const char *dst,
-			       enum file_conflict_policy conflict, int depth,
+static int copy_dir_over_entry(struct file_browser *b, const char *src, const char *dst,
 			       struct copy_stats *stats,
 			       char fail_path[PATH_MAX], int *fail_errno);
 
@@ -3320,8 +3476,73 @@ static int copy_tree_plain(struct file_browser *b, const char *src, const char *
 				*fail_errno = err;
 			return -1;
 		}
-		if (resolve_conflict_path(dst, de->d_name, S_ISDIR(csrc_st.st_mode) ? 1 : 0,
-					  conflict, child_dst, &c_skipped, &c_exists) != 0) {
+		if (conflict == FILE_CONFLICT_MERGE && stats) {
+			/* The undecided pour checks every name against the
+			 * destination the moment before it copies it, the way a
+			 * merging move's walk does: a name that got taken after the
+			 * pre-scan read this folder stops the walk in front of the
+			 * pair, for the window to ask, instead of being replaced in
+			 * silence. Same-name folders still pour into one another
+			 * without asking. (The fault hook plants the twin the tests
+			 * need; production takes nothing here.) */
+			struct stat twin_st;
+			int taken;
+
+			if (join_path(child_dst, sizeof(child_dst), dst, de->d_name) != 0) {
+				int err = errno;
+
+				closedir(dir);
+				if (fail_path)
+					copy_str(fail_path, PATH_MAX, dst);
+				if (fail_errno)
+					*fail_errno = err;
+				return -1;
+			}
+			if (file_test_take_fault(FILE_TEST_FAULT_RACE_TWIN)) {
+				FILE *f = fopen(child_dst, "w");
+
+				if (f) {
+					fputs("RACE\n", f);
+					fclose(f);
+				}
+			}
+			taken = lstat(child_dst, &twin_st) == 0;
+			if (!taken && errno != ENOENT) {
+				int err = errno;
+
+				closedir(dir);
+				if (fail_path)
+					copy_str(fail_path, PATH_MAX, child_dst);
+				if (fail_errno)
+					*fail_errno = err;
+				return -1;
+			}
+			if (taken && !(S_ISDIR(twin_st.st_mode) && S_ISDIR(csrc_st.st_mode))) {
+				const char *folder = strrchr(dst, '/');
+
+				stats->ask_dst_is_dir = S_ISDIR(twin_st.st_mode) ? 1 : 0;
+				if (stats->ask_dst_is_dir)
+					snprintf(stats->ask_reason, sizeof(stats->ask_reason),
+						 L_("「%s」在目标文件夹「%s」里是一个文件夹，不能替换。"),
+						 de->d_name, folder ? folder + 1 : dst);
+				else if (S_ISDIR(csrc_st.st_mode))
+					snprintf(stats->ask_reason, sizeof(stats->ask_reason),
+						 L_("「%s」在目标文件夹「%s」的位置是一个文件，替换会用这个文件夹把它换掉。"),
+						 de->d_name, folder ? folder + 1 : dst);
+				else
+					snprintf(stats->ask_reason, sizeof(stats->ask_reason),
+						 L_("「%s」在目标文件夹「%s」里也已存在。"),
+						 de->d_name, folder ? folder + 1 : dst);
+				stats->asked = 1;
+				copy_str(stats->ask_path, PATH_MAX, child_src);
+				remove_created_depth(stats);
+				closedir(dir);
+				return -1;
+			}
+			c_skipped = 0;
+			c_exists = taken;
+		} else if (resolve_conflict_path(dst, de->d_name, S_ISDIR(csrc_st.st_mode) ? 1 : 0,
+						 conflict, child_dst, &c_skipped, &c_exists) != 0) {
 			int err = errno;
 
 			closedir(dir);
@@ -3331,6 +3552,8 @@ static int copy_tree_plain(struct file_browser *b, const char *src, const char *
 				*fail_errno = err;
 			return -1;
 		}
+		if (stats && c_skipped)
+			++stats->skipped;
 		if (c_skipped)
 			continue;
 		if (c_exists && !S_ISDIR(csrc_st.st_mode)) {
@@ -3346,6 +3569,22 @@ static int copy_tree_plain(struct file_browser *b, const char *src, const char *
 		if (copy_tree_depth(b, child_src, child_dst, c_exists, conflict,
 				    depth + 1, stats, fail_path, fail_errno) != 0) {
 			closedir(dir);
+			return -1;
+		}
+		if (stats)
+			/* What the pour carried across: the story of a
+			   merging copy (a skipped answer kept its count at
+			   the resolution above). */
+			++stats->copied;
+		if (stats && conflict == FILE_CONFLICT_MERGE &&
+		    record_created_depth(stats, child_dst) != 0) {
+			int err = errno;
+
+			closedir(dir);
+			if (fail_path)
+				copy_str(fail_path, PATH_MAX, child_dst);
+			if (fail_errno)
+				*fail_errno = err;
 			return -1;
 		}
 	}
@@ -3398,8 +3637,7 @@ static int copy_tree_depth(struct file_browser *b, const char *src, const char *
 	}
 	if (!S_ISDIR(dst_st.st_mode)) {
 		if (S_ISDIR(src_st.st_mode))
-			return copy_dir_over_plain(b, src, dst, conflict, depth, stats,
-						   fail_path, fail_errno);
+			return copy_dir_over_entry(b, src, dst, stats, fail_path, fail_errno);
 		return copy_over_taken_name(b, src, dst, stats, fail_path, fail_errno);
 	}
 	if (!S_ISDIR(src_st.st_mode)) {
@@ -3411,6 +3649,10 @@ static int copy_tree_depth(struct file_browser *b, const char *src, const char *
 			*fail_errno = EISDIR;
 		return -1;
 	}
+	if (conflict == FILE_CONFLICT_REPLACE)
+		/* A told-apart 替换: the folder already there goes into the
+		 * Trash whole, this one takes its name -- no pouring. */
+		return copy_dir_over_entry(b, src, dst, stats, fail_path, fail_errno);
 	return copy_tree_plain(b, src, dst, 1, conflict, depth, stats, fail_path, fail_errno);
 }
 
@@ -3434,6 +3676,11 @@ struct merge_stats {
 	size_t replaced;	/* the entry itself arrived by putting the old one into the Trash */
 	size_t replaced_inside;	/* same-name entries the walk of a merge replaced the same way */
 	int old_in_trash;	/* a step after that failed and the old entry could not be put back */
+	/* 「替换」的前置检查拒收时（旧项去不了回收站），这一对按跳过计；
+	 * 检查的 errno 与路径留在这里，随结果的结构体字段走（排查用），
+	 * 不再当成失败显示。 */
+	int trash_check_errno;
+	char trash_check_path[PATH_MAX];
 };
 
 static int move_entry_internal(struct file_browser *b, const char *canon_src,
@@ -3508,11 +3755,17 @@ static int copy_over_taken_name(struct file_browser *b, const char *src, const c
 	}
 	if (copy_tree_depth(NULL, src, tmp, 0, FILE_CONFLICT_OVERWRITE, 0, NULL,
 			    fail_path, fail_errno) != 0) {
-		(void)remove_tree_depth(tmp, 0, NULL, NULL);
+		if (remove_staged_tree(tmp, NULL, NULL) != 0 && stats) {
+			stats->temp_residue = 1;
+			copy_str(stats->temp_residue_path, PATH_MAX, tmp);
+		}
 		return -1;
 	}
 	if (replace_trash_old(b, dst, trashed, fail_path, fail_errno) != 0) {
-		(void)remove_tree_depth(tmp, 0, NULL, NULL);
+		if (remove_staged_tree(tmp, NULL, NULL) != 0 && stats) {
+			stats->temp_residue = 1;
+			copy_str(stats->temp_residue_path, PATH_MAX, tmp);
+		}
 		if (stats) {
 			++stats->refused;
 			if (!stats->reason[0])
@@ -3524,7 +3777,10 @@ static int copy_over_taken_name(struct file_browser *b, const char *src, const c
 	if (file_test_take_fault(FILE_TEST_FAULT_PLACE) || rename(tmp, dst) != 0) {
 		err = errno;
 
-		(void)remove_tree_depth(tmp, 0, NULL, NULL);
+		if (remove_staged_tree(tmp, NULL, NULL) != 0 && stats) {
+			stats->temp_residue = 1;
+			copy_str(stats->temp_residue_path, PATH_MAX, tmp);
+		}
 		if (replace_trash_put_back(b, trashed, fail_path, fail_errno) != 0 && stats)
 			stats->old_in_trash = 1;
 		if (fail_path)
@@ -3542,25 +3798,50 @@ static int copy_over_taken_name(struct file_browser *b, const char *src, const c
 	return 0;
 }
 
-/* A copied folder lands on the name of a plain entry: that entry moves into
- * the Trash first (recorded, restorable), then the folder is copied to the
- * name. A copy that cannot be made whole takes its part back down and puts
- * the old entry back, and counts as failed; the Trash refusing the old
- * entry leaves the pair as it was. */
-static int copy_dir_over_plain(struct file_browser *b, const char *src, const char *dst,
-			       enum file_conflict_policy conflict, int depth,
+/* A copied folder lands on the name of a plain entry (or, on a told-apart
+ * 替换, of a same-name folder): the folder is copied whole to a fresh
+ * directory name in the same folder first, then the old entry moves into the
+ * Trash (recorded, restorable), and the fresh copy takes the name. A copy
+ * that cannot be made whole takes its fresh name back down and leaves the
+ * old entry where it was, and counts as failed; a step after the Trash
+ * took the old entry puts it back; the Trash refusing the old entry leaves
+ * the pair as it was and counts it as refused. Killing the run between the
+ * steps can at worst leave a fresh ".aik-dir" name behind -- never a half
+ * folder at the real one, and the old entry whole. */
+static int copy_dir_over_entry(struct file_browser *b, const char *src, const char *dst,
 			       struct copy_stats *stats,
 			       char fail_path[PATH_MAX], int *fail_errno)
 {
 	char parent[PATH_MAX], base[NAME_MAX + 1];
-	char trashed[PATH_MAX] = "";
+	char tmp[PATH_MAX] = "", trashed[PATH_MAX] = "";
+	int err;
 
-	if (split_parent_base(dst, parent, base) != 0) {
-		if (fail_path)
+	if (split_parent_base(dst, parent, base) != 0 ||
+	    make_temp_dir(parent, tmp, fail_path, fail_errno) != 0) {
+		/* Report the entry that could not be replaced, not the temporary name. */
+		if (fail_path && !fail_path[0])
+			copy_str(fail_path, PATH_MAX, dst);
+		return -1;
+	}
+	/* The copy is made whole under the fresh name before anything old is
+	 * touched; the fresh directory already exists, so the staged copy
+	 * fills it (no name inside can be taken). */
+	if (file_test_take_fault(FILE_TEST_FAULT_STAGE) ||
+	    copy_tree_depth(NULL, src, tmp, 1, FILE_CONFLICT_OVERWRITE, 0, NULL,
+			    fail_path, fail_errno) != 0) {
+		if (remove_staged_tree(tmp, NULL, NULL) != 0 && stats) {
+			stats->temp_residue = 1;
+			copy_str(stats->temp_residue_path, PATH_MAX, tmp);
+		}
+		if (fail_path && !fail_path[0])
 			copy_str(fail_path, PATH_MAX, dst);
 		return -1;
 	}
 	if (replace_trash_old(b, dst, trashed, fail_path, fail_errno) != 0) {
+		if (remove_staged_tree(tmp, NULL, NULL) != 0 && stats) {
+			stats->temp_residue = 1;
+			copy_str(stats->temp_residue_path, PATH_MAX, tmp);
+		}
 		if (stats) {
 			++stats->refused;
 			if (!stats->reason[0])
@@ -3569,15 +3850,24 @@ static int copy_dir_over_plain(struct file_browser *b, const char *src, const ch
 		}
 		return 0;
 	}
-	if (copy_tree_depth(NULL, src, dst, 0, conflict, depth, NULL,
-			    fail_path, fail_errno) != 0) {
-		(void)remove_tree_depth(dst, 0, NULL, NULL);
+	if (file_test_take_fault(FILE_TEST_FAULT_PLACE) || rename(tmp, dst) != 0) {
+		err = errno;
+
+		if (remove_staged_tree(tmp, NULL, NULL) != 0 && stats) {
+			stats->temp_residue = 1;
+			copy_str(stats->temp_residue_path, PATH_MAX, tmp);
+		}
 		if (replace_trash_put_back(b, trashed, fail_path, fail_errno) != 0 && stats)
 			stats->old_in_trash = 1;
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, dst);
+		if (fail_errno)
+			*fail_errno = err;
 		return -1;
 	}
 	if (stats) {
 		++stats->replaced;
+		stats->top_replaced = 1;
 		if (!stats->reason[0])
 			snprintf(stats->reason, sizeof(stats->reason),
 				 L_("已替换「%s」，原来的项目在回收站里。"), base);
@@ -3631,52 +3921,29 @@ static int move_plain_entry(const char *src, const char *dst, int depth,
 	return 0;
 }
 
-/* The walk that pours a source folder into the same-name folder at dst_dir,
- * entry by entry. A nested same-name folder merges on the way (and its
- * emptied source goes at once); a same-name file is decided by
- * file_conflict — or, undecided, stops the walk with stats->asked set and
- * nothing lost. What the destination alone had is never touched. On -1
- * without asked the failing entry is named, as the copy and the removal of
- * a moved entry can fail as well. */
-/* The names of one layer, ordered as the listing orders them. */
+/* The names of one layer, ordered as the listing orders them: collected
+ * before anything moves — reading a directory while its entries change
+ * position is undefined — and sorted, so that "which one the run asks about
+ * first" is the listing's order and not the filesystem's whim. The array is
+ * the caller's to free. */
 static int merge_name_cmp(const void *a, const void *b)
 {
 	return strcmp((const char *)a, (const char *)b);
 }
 
-static int merge_tree_move(struct file_browser *b, const char *src_dir, const char *dst_dir,
-			   enum file_conflict_policy file_conflict, int depth,
-			   struct merge_stats *stats,
-			   char fail_path[PATH_MAX], int *fail_errno)
+static int merge_names_collect(const char *src_dir, char (**out_names)[NAME_MAX + 1],
+			       size_t *out_len,
+			       char fail_path[PATH_MAX], int *fail_errno)
 {
-	struct stat dst_st;
 	size_t names_cap = 64, names_len = 0;
 	char (*names)[NAME_MAX + 1];
+	DIR *dir;
 
-	if (depth > FILE_MAX_TREE_DEPTH) {
-		if (fail_path)
-			copy_str(fail_path, PATH_MAX, src_dir);
-		if (fail_errno)
-			*fail_errno = ELOOP;
-		return -1;
-	}
-	if (lstat(dst_dir, &dst_st) != 0 || !S_ISDIR(dst_st.st_mode)) {
-		int err = errno ? errno : ENOTDIR;
-
-		if (fail_path)
-			copy_str(fail_path, PATH_MAX, dst_dir);
-		if (fail_errno)
-			*fail_errno = err;
-		return -1;
-	}
-	/* The layer's names are collected before anything moves — reading a
-	 * directory while its entries change position is undefined — and
-	 * sorted, so that "which one the run asks about first" is the
-	 * listing's order and not the filesystem's whim. */
-	DIR *dir = opendir(src_dir);
-
+	*out_names = NULL;
+	*out_len = 0;
 	/* The source is opened before anything moves: a folder that cannot be
 	 * read must not leave half of itself behind. */
+	dir = opendir(src_dir);
 	if (!dir) {
 		if (fail_path)
 			copy_str(fail_path, PATH_MAX, src_dir);
@@ -3735,6 +4002,162 @@ static int merge_tree_move(struct file_browser *b, const char *src_dir, const ch
 	}
 	closedir(dir);
 	qsort(names, names_len, sizeof(*names), merge_name_cmp);
+	*out_names = names;
+	*out_len = names_len;
+	return 0;
+}
+
+/* The pre-walk of a merging COPY (the 合并 answer): it only reads its way to
+ * the first undecided same-name pair, and copies nothing. The question then
+ * stands before anything of this folder has been copied, so whatever the
+ * answers turn out to be, the one walk that follows never meets what an
+ * earlier run of itself already copied -- a copy that is stopped and taken
+ * up again would otherwise pour the same entries twice. */
+static int merge_tree_scan(const char *src_dir, const char *dst_dir,
+			   enum file_conflict_policy file_conflict, int depth,
+			   struct merge_stats *stats,
+			   char fail_path[PATH_MAX], int *fail_errno)
+{
+	struct stat dst_st;
+	size_t names_len = 0;
+	char (*names)[NAME_MAX + 1];
+
+	if (depth > FILE_MAX_TREE_DEPTH) {
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, src_dir);
+		if (fail_errno)
+			*fail_errno = ELOOP;
+		return -1;
+	}
+	if (file_conflict != FILE_CONFLICT_MERGE)
+		return 0;
+	if (lstat(dst_dir, &dst_st) != 0 || !S_ISDIR(dst_st.st_mode)) {
+		int err = errno ? errno : ENOTDIR;
+
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, dst_dir);
+		if (fail_errno)
+			*fail_errno = err;
+		return -1;
+	}
+	if (merge_names_collect(src_dir, &names, &names_len, fail_path, fail_errno) != 0)
+		return -1;
+	for (size_t i = 0; i < names_len; ++i) {
+		const char *name = names[i];
+		char child_src[PATH_MAX], child_dst[PATH_MAX];
+		struct stat csrc_st, cdst_st;
+
+		if (join_path(child_src, sizeof(child_src), src_dir, name) != 0 ||
+		    join_path(child_dst, sizeof(child_dst), dst_dir, name) != 0) {
+			int err = errno;
+
+			free(names);
+			if (fail_path)
+				copy_str(fail_path, PATH_MAX, src_dir);
+			if (fail_errno)
+				*fail_errno = err;
+			return -1;
+		}
+		if (lstat(child_src, &csrc_st) != 0) {
+			/* The entry is gone from the source already: another
+			   step of this run carried it over, and there is
+			   nothing left to do about it. */
+			if (errno == ENOENT)
+				continue;
+			free(names);
+			if (fail_path)
+				copy_str(fail_path, PATH_MAX, child_src);
+			if (fail_errno)
+				*fail_errno = errno;
+			return -1;
+		}
+		if (lstat(child_dst, &cdst_st) != 0) {
+			if (errno != ENOENT) {
+				int err = errno;
+
+				free(names);
+				if (fail_path)
+					copy_str(fail_path, PATH_MAX, child_dst);
+				if (fail_errno)
+					*fail_errno = err;
+				return -1;
+			}
+			continue;
+		}
+		if (S_ISDIR(csrc_st.st_mode) && S_ISDIR(cdst_st.st_mode)) {
+			/* Same-name folders keep merging, without asking. */
+			if (merge_tree_scan(child_src, child_dst,
+					    file_conflict, depth + 1, stats,
+					    fail_path, fail_errno) != 0) {
+				free(names);
+				return -1;
+			}
+			continue;
+		}
+		/* Undecided: the question stands in front of the pair. Nothing
+		 * has been copied yet, nothing lost, and the question says
+		 * which name is taken where, and what kind of entry waits
+		 * there. */
+		{
+			const char *folder = strrchr(dst_dir, '/');
+
+			stats->ask_dst_is_dir = S_ISDIR(cdst_st.st_mode) ? 1 : 0;
+			if (stats->ask_dst_is_dir)
+				snprintf(stats->reason, sizeof(stats->reason),
+					 L_("「%s」在目标文件夹「%s」里是一个文件夹，不能替换。"),
+					 name, folder ? folder + 1 : dst_dir);
+			else if (S_ISDIR(csrc_st.st_mode))
+				snprintf(stats->reason, sizeof(stats->reason),
+					 L_("「%s」在目标文件夹「%s」的位置是一个文件，替换会用这个文件夹把它换掉。"),
+					 name, folder ? folder + 1 : dst_dir);
+			else
+				snprintf(stats->reason, sizeof(stats->reason),
+					 L_("「%s」在目标文件夹「%s」里也已存在。"),
+					 name, folder ? folder + 1 : dst_dir);
+			stats->asked = 1;
+			copy_str(stats->ask_path, PATH_MAX, child_src);
+			free(names);
+			return -1;
+		}
+	}
+	free(names);
+	return 0;
+}
+
+/* The walk that pours a source folder into the same-name folder at dst_dir,
+ * entry by entry. A nested same-name folder merges on the way (and its
+ * emptied source goes at once); a same-name file is decided by
+ * file_conflict — or, undecided, stops the walk with stats->asked set and
+ * nothing lost. What the destination alone had is never touched. On -1
+ * without asked the failing entry is named, as the copy and the removal of
+ * a moved entry can fail as well. */
+static int merge_tree_move(struct file_browser *b, const char *src_dir, const char *dst_dir,
+			   enum file_conflict_policy file_conflict, int depth,
+			   struct merge_stats *stats,
+			   char fail_path[PATH_MAX], int *fail_errno)
+{
+	struct stat dst_st;
+	size_t names_len = 0;
+	char (*names)[NAME_MAX + 1];
+
+	if (depth > FILE_MAX_TREE_DEPTH) {
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, src_dir);
+		if (fail_errno)
+			*fail_errno = ELOOP;
+		return -1;
+	}
+	if (lstat(dst_dir, &dst_st) != 0 || !S_ISDIR(dst_st.st_mode)) {
+		int err = errno ? errno : ENOTDIR;
+
+		if (fail_path)
+			copy_str(fail_path, PATH_MAX, dst_dir);
+		if (fail_errno)
+			*fail_errno = err;
+		return -1;
+	}
+	if (merge_names_collect(src_dir, &names, &names_len, fail_path, fail_errno) != 0)
+		return -1;
 	for (size_t i = 0; i < names_len; ++i) {
 		const char *name = names[i];
 		char child_src[PATH_MAX], child_dst[PATH_MAX];
@@ -4087,12 +4510,13 @@ static int move_entry_internal(struct file_browser *b, const char *canon_src,
 				}
 			}
 			/* A source that had nothing to give still finished its
-			   work: the twin absorbed it whole. Saying so keeps the
-			   window from reporting every entry as skipped. */
+			   work: the twin here already held what it holds, and
+			   nothing needed carrying. Saying so keeps the window
+			   from reporting every entry as skipped. */
 			if (stats && stats->ran && stats->moved == 0 && stats->skipped == 0 &&
 			    !stats->reason[0])
 				snprintf(stats->reason, sizeof(stats->reason),
-					 L_("「%s」里没有需要移动的项目。"), dst_base);
+					 L_("这里的「%s」已经有这些项目，没有需要移动的。"), dst_base);
 			return 0;
 		}
 		/* The taken name is a plain entry, not a folder: this is the
@@ -4174,12 +4598,25 @@ static int move_entry_internal(struct file_browser *b, const char *canon_src,
 				char trashed[PATH_MAX] = "";
 
 				/* 替换：旧项先进回收站（带记录，可「还原」），
-				 * 新项再落到名下。旧项进不了回收站就整个不
-				 * 替换（按跳过计，结果里说明原因）；新项落名
-				 * 失败则把旧项从回收站放回原地（按失败计）。
-				 * 两步之间旧项在回收站里，不会两边都没有。 */
-				if (can_go_to_trash(b, final_dst, fail_path, fail_errno) != 0)
-					return -1;
+				 * 新项再落到名下。旧项进不了回收站——前置检
+				 * 查就拒了、还是回收站操作本身失败——都整个
+				 * 不替换（按跳过计，结果里说明原因，检查的
+				 * errno 与路径留在结果的结构体字段里）；新项
+				 * 落名失败则把旧项从回收站放回原地（按失败
+				 * 计）。两步之间旧项在回收站里，不会两边都没
+				 * 有。 */
+				if (can_go_to_trash(b, final_dst, fail_path, fail_errno) != 0) {
+					if (stats) {
+						stats->trash_check_errno = fail_errno ? *fail_errno : EIO;
+						if (fail_path)
+							copy_str(stats->trash_check_path, PATH_MAX, fail_path);
+						if (!stats->reason[0])
+							snprintf(stats->reason, sizeof(stats->reason),
+								 "%s", L_("没能把原来的项目移到回收站，没有替换。"));
+					}
+					*out_skipped = 1;
+					return 0;
+				}
 				if (replace_trash_old(b, final_dst, trashed,
 						      fail_path, fail_errno) != 0) {
 					if (stats && !stats->reason[0])
@@ -4234,8 +4671,21 @@ static int move_entry_internal(struct file_browser *b, const char *canon_src,
 		char tmp_dir[PATH_MAX] = "", trashed[PATH_MAX] = "";
 		int staged_dir = S_ISDIR(src_st.st_mode);
 
-		if (can_go_to_trash(b, final_dst, fail_path, fail_errno) != 0)
-			return -1;
+		if (can_go_to_trash(b, final_dst, fail_path, fail_errno) != 0) {
+			/* The front check refused: the pair counts as skipped,
+			 * with the same sentence a refused Trash gives, and the
+			 * check's errno and path kept in the result's fields. */
+			if (stats) {
+				stats->trash_check_errno = fail_errno ? *fail_errno : EIO;
+				if (fail_path)
+					copy_str(stats->trash_check_path, PATH_MAX, fail_path);
+				if (!stats->reason[0])
+					snprintf(stats->reason, sizeof(stats->reason),
+						 "%s", L_("没能把原来的项目移到回收站，没有替换。"));
+			}
+			*out_skipped = 1;
+			return 0;
+		}
 		/* The new content is staged under a fresh name: a directory's
 		 * name for a directory, a reserved plain file name for
 		 * anything else (rename(2) refuses a file into a directory). */
@@ -4463,10 +4913,22 @@ int file_browser_rename(struct file_browser *b, const char *old_name, const char
 		char trashed[PATH_MAX] = "";
 		int fail_errno = 0;
 
-		if (source_can_be_renamed(src, fail_path, &fail_errno) != 0 ||
-		    can_go_to_trash(b, dst, fail_path, &fail_errno) != 0) {
+		if (source_can_be_renamed(src, fail_path, &fail_errno) != 0) {
 			record_result_error(b, out, L_("覆盖目标失败"), fail_path, fail_errno);
 			return -1;
+		}
+		/* The front check refusing (the Trash could not take the old
+		 * tree on another filesystem) skips the rename, with the same
+		 * sentence a refused Trash gives; the check's errno stays in
+		 * the result for the log, but this is not a failure: nothing
+		 * was touched. The result keeps naming the rename itself --
+		 * the path its sentence and its counters are about. */
+		if (can_go_to_trash(b, dst, fail_path, &fail_errno) != 0) {
+			finalize_single_success(b, out, dst, 1);
+			copy_str(out->message, sizeof(out->message),
+				 L_("没能把原来的项目移到回收站，没有替换。"));
+			out->err_no = fail_errno;
+			return 0;
 		}
 		if (replace_trash_old(b, dst, trashed, fail_path, &fail_errno) != 0) {
 			finalize_single_success(b, out, dst, 1);
@@ -4623,6 +5085,289 @@ int file_browser_copy_path(struct file_browser *b, const char *src_path, const c
 	return 0;
 }
 
+/* One entry COPIED into dst_dir -- the copy's half of a paste, merge-aware
+ * the way move_one_entry is. A merging copy pours its folder into the
+ * same-name folder there; the question about an undecided same-name entry
+ * stands before anything is copied (merge_tree_scan), and the answer, coming
+ * back through the same door, pours with the decided answers. The engine
+ * errors are recorded the way the window reads them, and the counters of the
+ * pour are carried into the result. */
+static int copy_one_entry(struct file_browser *b, const char *src_path, const char *dst_dir,
+			  int merge_folders, enum file_conflict_policy file_conflict,
+			  struct file_op_result *out)
+{
+	char canon_src[PATH_MAX], canon_dst_dir[PATH_MAX];
+	char src_parent[PATH_MAX], src_base[NAME_MAX + 1];
+	char final_dst[PATH_MAX] = "", final_base[NAME_MAX + 1], dummy_parent[PATH_MAX];
+	char fail_path[PATH_MAX] = "";
+	int fail_errno = 0;
+	int skipped = 0, exists = 0;
+	/* Whether a waiting entry at the name is a plain one (a file or a
+	 * link): the copied entry then takes its name as a whole, instead of
+	 * pouring into a same-name folder. */
+	int onto_plain = 0;
+	int merge_here = 0;
+	struct stat src_st, dst_dir_st, dst_st;
+	struct merge_stats stats;
+	struct copy_stats cstats;
+
+	init_result(out);
+	memset(&stats, 0, sizeof(stats));
+	if (resolve_entry_path(b, src_path, canon_src, fail_path, &fail_errno) != 0) {
+		record_result_error(b, out, L_("复制失败"), fail_path, fail_errno);
+		return -1;
+	}
+	if (!dst_dir || !dst_dir[0]) {
+		record_result_error(b, out, L_("复制失败"), "", EINVAL);
+		return -1;
+	}
+	if (!realpath(dst_dir, canon_dst_dir)) {
+		record_result_error(b, out, L_("复制目标目录不可用"), dst_dir, errno);
+		return -1;
+	}
+	if (stat(canon_dst_dir, &dst_dir_st) != 0) {
+		record_result_error(b, out, L_("复制目标目录不可用"), canon_dst_dir, errno);
+		return -1;
+	}
+	if (!S_ISDIR(dst_dir_st.st_mode)) {
+		record_result_error(b, out, L_("复制目标不是目录"), canon_dst_dir, ENOTDIR);
+		return -1;
+	}
+	if (lstat(canon_src, &src_st) != 0) {
+		record_result_error(b, out, L_("复制失败"), canon_src, errno);
+		return -1;
+	}
+	if (S_ISDIR(src_st.st_mode) && path_is_same_or_descendant(canon_src, canon_dst_dir)) {
+		record_result_error(b, out, L_("不能将目录复制到其自身或子目录中"), canon_dst_dir, EINVAL);
+		return -1;
+	}
+	if (split_parent_base(canon_src, src_parent, src_base) != 0) {
+		record_result_error(b, out, L_("复制失败"), canon_src, errno);
+		return -1;
+	}
+	/* A merging copy answers for the folders themselves: the plain name,
+	 * whether one waits there or not; the entries met on the way are what
+	 * `file_conflict` decides (or asks about). A folder meeting a plain
+	 * entry takes the answer the way a merging move does (move_entry_
+	 * internal): 跳过 leaves both sides where they are, 自动重命名 finds
+	 * the folder a fresh name; 合并, 替换 and the undecided question keep
+	 * the name and let the copy meet the pair. */
+	if (merge_folders && (S_ISDIR(src_st.st_mode) || file_conflict == FILE_CONFLICT_MERGE)) {
+		enum file_conflict_policy top = FILE_CONFLICT_OVERWRITE;
+		struct stat twin_st;
+		char probe[PATH_MAX];
+
+		if (S_ISDIR(src_st.st_mode) &&
+		    (file_conflict == FILE_CONFLICT_SKIP || file_conflict == FILE_CONFLICT_AUTORENAME) &&
+		    join_path(probe, sizeof(probe), canon_dst_dir, src_base) == 0 &&
+		    lstat(probe, &twin_st) == 0 && !S_ISDIR(twin_st.st_mode))
+			top = file_conflict;
+		if (resolve_conflict_path(canon_dst_dir, src_base, S_ISDIR(src_st.st_mode) ? 1 : 0,
+					  top, final_dst, &skipped, &exists) != 0) {
+			record_result_error(b, out, L_("复制失败"),
+					    final_dst[0] ? final_dst : canon_dst_dir, errno);
+			return -1;
+		}
+	} else if (resolve_conflict_path(canon_dst_dir, src_base, S_ISDIR(src_st.st_mode) ? 1 : 0,
+					 file_conflict, final_dst, &skipped, &exists) != 0) {
+		record_result_error(b, out, L_("复制失败"),
+				    final_dst[0] ? final_dst : canon_dst_dir, errno);
+		return -1;
+	}
+	if (skipped) {
+		finalize_single_success(b, out, final_dst, 1);
+		return 0;
+	}
+	if (exists && lstat(final_dst, &dst_st) == 0 &&
+	    src_st.st_dev == dst_st.st_dev && src_st.st_ino == dst_st.st_ino) {
+		/* The pair is the entry with its own self: the clipboard never
+		 * sends it here (an entry pasted where it lies is renamed
+		 * beside itself), and a copy over itself would replace the
+		 * file with its own duplicate. */
+		record_result_error(b, out, L_("源路径与目标路径为同一文件"), final_dst, EINVAL);
+		return -1;
+	}
+	/* A copy of a file (or a link) onto a same-name folder replaces
+	 * nothing, whatever the answer said: the folder and everything it
+	 * holds stay, the entry counts as skipped, and the result says why.
+	 * An undecided run stops here and asks, as a merging move does. */
+	if (exists && lstat(final_dst, &dst_st) == 0 &&
+	    S_ISDIR(dst_st.st_mode) && !S_ISDIR(src_st.st_mode)) {
+		if (merge_folders && file_conflict == FILE_CONFLICT_MERGE) {
+			stats.ask_dst_is_dir = 1;
+			snprintf(stats.reason, sizeof(stats.reason),
+				 L_("「%s」在这里是一个文件夹，不能替换。"), src_base);
+			stats.asked = 1;
+			copy_str(stats.ask_path, PATH_MAX, canon_src);
+			stats.remaining = 1;
+			out->ok = 0;
+			out->needs_decision = 1;
+			copy_str(out->path, sizeof(out->path), stats.ask_path);
+			out->ask_dst_is_dir = stats.ask_dst_is_dir;
+			copy_str(out->message, sizeof(out->message), stats.reason);
+			clear_error(b);
+			return -1;
+		}
+		maybe_reload_view(b, canon_dst_dir, NULL, NULL);
+		finalize_single_success(b, out, final_dst, 1);
+		snprintf(out->message, sizeof(out->message),
+			 L_("「%s」在这里是一个文件夹，没有替换。"), src_base);
+		return 0;
+	}
+	if (exists && lstat(final_dst, &dst_st) == 0)
+		onto_plain = !S_ISDIR(dst_st.st_mode);
+	if (merge_folders && exists && !onto_plain && S_ISDIR(src_st.st_mode) &&
+	    lstat(final_dst, &dst_st) == 0 && S_ISDIR(dst_st.st_mode)) {
+		if (file_conflict == FILE_CONFLICT_MERGE) {
+			/* The question comes before the copying: read the whole
+			 * pour once, and stop in front of the first undecided
+			 * pair, nothing lost. */
+			stats.ran = 1;
+			if (merge_tree_scan(canon_src, final_dst, file_conflict, 0, &stats,
+					    fail_path, &fail_errno) != 0) {
+				if (stats.asked) {
+					stats.remaining = count_dir_entries(canon_src);
+					out->ok = 0;
+					out->needs_decision = 1;
+					copy_str(out->path, sizeof(out->path), stats.ask_path);
+					out->remaining = stats.remaining;
+					out->ask_dst_is_dir = stats.ask_dst_is_dir;
+					copy_str(out->message, sizeof(out->message), stats.reason);
+					clear_error(b);
+					return -1;
+				}
+				record_result_error(b, out, L_("复制失败"), fail_path, fail_errno);
+				return -1;
+			}
+		}
+		merge_here = 1;
+	} else if (merge_folders && exists && file_conflict == FILE_CONFLICT_MERGE) {
+		/* Not a pour -- a file over a taken name, or a folder over a
+		 * same-name file. The answer decides pairs like these, and
+		 * nobody has given one: stop in front of it, nothing copied,
+		 * saying which name is taken and what kind of entry is
+		 * sitting there. */
+		struct stat twin_st;
+		const int twin_is_dir = lstat(final_dst, &twin_st) == 0 && S_ISDIR(twin_st.st_mode);
+
+		stats.ask_dst_is_dir = twin_is_dir ? 1 : 0;
+		if (twin_is_dir)
+			snprintf(stats.reason, sizeof(stats.reason),
+				 L_("「%s」在这里是一个文件夹，不能替换。"), src_base);
+		else if (S_ISDIR(src_st.st_mode))
+			snprintf(stats.reason, sizeof(stats.reason),
+				 L_("「%s」在这里是一个文件，替换会用这个文件夹把它换掉。"), src_base);
+		else
+			snprintf(stats.reason, sizeof(stats.reason),
+				 L_("「%s」在这里已存在。"), src_base);
+		stats.asked = 1;
+		copy_str(stats.ask_path, PATH_MAX, canon_src);
+		stats.remaining = count_dir_entries(canon_src);
+		out->ok = 0;
+		out->needs_decision = 1;
+		copy_str(out->path, sizeof(out->path), stats.ask_path);
+		out->remaining = stats.remaining;
+		out->ask_dst_is_dir = stats.ask_dst_is_dir;
+		copy_str(out->message, sizeof(out->message), stats.reason);
+		clear_error(b);
+		return -1;
+	}
+	memset(&cstats, 0, sizeof(cstats));
+	if (copy_tree_depth(b, canon_src, final_dst, exists,
+			    file_conflict, 0, &cstats, fail_path, &fail_errno) != 0) {
+		if (cstats.asked) {
+			/* Not a failure: the undecided pour stopped in front of a
+			 * name that got taken after the pre-scan read the folder.
+			 * What the pass had already made went back down, so the
+			 * question reaches the window with the folder as it was. */
+			stats.remaining = count_dir_entries(canon_src);
+			out->ok = 0;
+			out->needs_decision = 1;
+			copy_str(out->path, sizeof(out->path), cstats.ask_path);
+			out->remaining = stats.remaining;
+			out->ask_dst_is_dir = cstats.ask_dst_is_dir;
+			copy_str(out->message, sizeof(out->message), cstats.ask_reason);
+			clear_error(b);
+			free_created_depth(&cstats);
+			return -1;
+		}
+		/* A target this run created is taken back down again: half a
+		 * copy must not survive the failed copy. A target that already
+		 * existed keeps what it had (plus, in a merged directory, the
+		 * entries copied before the failure). */
+		if (!exists) {
+			if (remove_staged_tree(final_dst, NULL, NULL) != 0) {
+				cstats.temp_residue = 1;
+				copy_str(cstats.temp_residue_path, PATH_MAX, final_dst);
+			}
+		}
+		record_result_error(b, out, L_("复制失败"), fail_path, fail_errno);
+		if (cstats.old_in_trash)
+			append_note(out, L_("原来的项目在回收站里。"));
+		if (cstats.temp_residue) {
+			char note[FILE_ERROR_MAX];
+
+			snprintf(note, sizeof(note),
+				 L_("本次复制留下的临时目录「%s」没能删掉，请手动清理。"),
+				 cstats.temp_residue_path);
+			append_note(out, note);
+		}
+		free_created_depth(&cstats);
+		return -1;
+	}
+	final_base[0] = '\0';
+	(void)split_parent_base(final_dst, dummy_parent, final_base);
+	maybe_reload_view(b, canon_dst_dir, NULL, final_base);
+	finalize_single_success(b, out, final_dst, skipped || (onto_plain && cstats.refused != 0));
+	if ((onto_plain || cstats.top_replaced) && cstats.replaced)
+		out->replaced = 1;
+	if (!onto_plain && cstats.refused && !merge_here)
+		out->skipped = cstats.refused;
+	if (merge_here) {
+		/* The pour told the whole story of the entry: what it copied
+		 * across, what a skipped answer kept, and the pairs the Trash
+		 * would not take (skipped, with the why in the message). */
+		out->succeeded = cstats.copied;
+		out->skipped = cstats.skipped + cstats.refused;
+	}
+	if (onto_plain || cstats.top_replaced) {
+		/* The entry itself took a replaced old one's place (or was
+		   refused it): the engine's own word for that is the story. */
+		if (cstats.reason[0])
+			copy_str(out->message, sizeof(out->message), cstats.reason);
+	} else if (merge_here && (cstats.copied || cstats.skipped) &&
+		   (!cstats.skipped || !cstats.reason[0])) {
+		/* The pour is over and carries its own line: into the folder
+		   of the same name here, what was copied, what a skipped
+		   answer kept. What it replaced inside went into the Trash as
+		   always, and the count of the pairs the Trash refused is in
+		   the skipped count of the result. */
+		snprintf(out->message, sizeof(out->message),
+			 L_("已把「%s」合并进这里的同名文件夹：复制了 %zu 项，跳过 %zu 项。"),
+			 src_base, cstats.copied, cstats.skipped);
+	} else {
+		/* The folder poured into a same-name folder: what it met on
+		 * the way is said with counts, the walk's order being
+		 * nobody's to lean on. */
+		if (cstats.replaced)
+			append_text(out->message, sizeof(out->message),
+				    LN_("有 %zu 个同名项目被替换，原来的项目在回收站里。", (long)cstats.replaced), cstats.replaced);
+		if (cstats.refused)
+			append_text(out->message, sizeof(out->message),
+				    LN_("有 %zu 个同名项目没能把原来的项目移到回收站，没有替换。", (long)cstats.refused), cstats.refused);
+	}
+	if (cstats.temp_residue) {
+		char note[FILE_ERROR_MAX];
+
+		snprintf(note, sizeof(note),
+			 L_("本次复制留下的临时目录「%s」没能删掉，请手动清理。"),
+			 cstats.temp_residue_path);
+		append_note(out, note);
+	}
+	free_created_depth(&cstats);
+	return 0;
+}
+
 /* One entry moved into dst_dir: the engine errors are recorded the way the
  * window reads them, a merging move that stops in front of an undecided
  * same-name file is told apart from a failure (needs_decision, no error
@@ -4703,6 +5448,14 @@ static int move_one_entry(struct file_browser *b, const char *src_path, const ch
 	maybe_reload_view(b, src_parent, canon_dst_dir,
 			  (b && !strcmp(b->current_path, canon_dst_dir)) ? final_base : NULL);
 	finalize_single_success(b, out, final_dst, skipped);
+	if (out && skipped && stats.trash_check_errno) {
+		/* A skip the front check of 「替换」 decided: the check's errno
+		 * and path stay in the result's fields for the log, but this
+		 * is not shown as a failure. */
+		out->err_no = stats.trash_check_errno;
+		if (stats.trash_check_path[0])
+			copy_str(out->path, sizeof(out->path), stats.trash_check_path);
+	}
 	if (out && stats.ran) {
 		/* The walk told the whole story of the entry: what moved and
 		 * what a skipped answer kept, not the folder itself. */
@@ -4715,21 +5468,34 @@ static int move_one_entry(struct file_browser *b, const char *src_path, const ch
 		 * replaced inside the folder is said in the message alone. */
 		out->replaced = stats.replaced;
 	}
-	if (out && stats.ran && stats.replaced_inside) {
-		/* The walk of the merge replaced same-name entries on its
-		 * way, each old one into the Trash: said with a count, after
-		 * any word already there. */
-		if (!stats.reason[0])
-			snprintf(stats.reason, sizeof(stats.reason),
-				 LN_("有 %zu 个同名项目被替换，原来的项目在回收站里。", (long)stats.replaced_inside), stats.replaced_inside);
-		else
-			append_text(stats.reason, sizeof(stats.reason),
-				    LN_("有 %zu 个同名项目被替换，原来的项目在回收站里。", (long)stats.replaced_inside), stats.replaced_inside);
+	if (out && stats.ran && (stats.moved || (stats.skipped && !stats.reason[0]))) {
+		/* A merge that carried something over -- or kept pairs behind
+		 * without a why -- says its whole story in one line: into the
+		 * folder of the same name here, how much moved, what a
+		 * skipped answer kept. The why of the spared pairs and the
+		 * count of the replaced ones ride in it; what it replaced
+		 * inside went into the Trash as always. */
+		snprintf(stats.reason, sizeof(stats.reason),
+			 L_("已把「%s」合并进这里的同名文件夹：移入 %zu 项，跳过 %zu 项。"),
+			 src_base, stats.moved, stats.skipped);
+	} else {
+		if (out && stats.ran && stats.replaced_inside) {
+			/* The walk of the merge replaced same-name entries on
+			 * its way, each old one into the Trash: said with a
+			 * count, after any word already there. */
+			if (!stats.reason[0])
+				snprintf(stats.reason, sizeof(stats.reason),
+					 LN_("有 %zu 个同名项目被替换，原来的项目在回收站里。", (long)stats.replaced_inside), stats.replaced_inside);
+			else
+				append_text(stats.reason, sizeof(stats.reason),
+					    LN_("有 %zu 个同名项目被替换，原来的项目在回收站里。", (long)stats.replaced_inside), stats.replaced_inside);
+		}
 	}
 	if (out && stats.reason[0]) {
 		/* The why of a spared pair (a file that met a folder), the note
-		 * that there was nothing to carry, or where the old content of
-		 * a replaced entry went, goes with the result for the window. */
+		 * that there was nothing to carry, the merge's own line, or
+		 * where the old content of a replaced entry went, goes with
+		 * the result for the window. */
 		copy_str(out->message, sizeof(out->message), stats.reason);
 	}
 	return 0;
@@ -4884,13 +5650,13 @@ enum file_clipboard_op file_browser_clipboard_op(const struct file_browser *b)
  * kept in the clipboard for the continuation). */
 static int clipboard_paste_internal(struct file_browser *b, int merge_folders,
 				    enum file_conflict_policy file_conflict,
-				    struct file_op_result *out)
+				    struct file_op_result *out, int resume)
 {
 	struct file_op_result agg;
 	enum file_clipboard_op op;
 	char last_dst[PATH_MAX] = "";
 	char replaced_line[FILE_ERROR_MAX] = "";
-	size_t kept_count = 0, asked_at = 0;
+	size_t kept_count = 0, asked_at = 0, start = 0;
 	int track_kept, asked = 0;
 
 	init_result(out);
@@ -4903,18 +5669,43 @@ static int clipboard_paste_internal(struct file_browser *b, int merge_folders,
 	/* A cut entry leaves the clipboard once it has been moved; entries that
 	 * were skipped or failed stay for another paste. */
 	track_kept = op == FILE_CLIPBOARD_CUT;
-	for (size_t i = 0; i < b->clipboard_count; ++i) {
+	/* The continuation of a copy paste that stopped for a question starts
+	 * in front of the entry the question is about: the entries before it
+	 * were copied by the stopped pass, and copying them again would file
+	 * the same content twice -- an 自动重命名 answer would list a fresh
+	 * copy beside every one. A cut paste needs none of this: its clipboard
+	 * was truncated to the waiting entry when it stopped. */
+	if (resume && op == FILE_CLIPBOARD_COPY && b->clipboard_ask_pending &&
+	    b->clipboard_ask_index < b->clipboard_count)
+		start = b->clipboard_ask_index;
+	b->clipboard_ask_pending = 0;
+	for (size_t i = start; i < b->clipboard_count; ++i) {
 		struct file_op_result one;
 		char *entry = b->clipboard[i];
 		int rc;
 
-		if (op == FILE_CLIPBOARD_COPY)
-			rc = file_browser_copy_path(b, entry, b->current_path,
-						    file_conflict == FILE_CONFLICT_MERGE ?
-						    FILE_CONFLICT_OVERWRITE : file_conflict, &one);
-		else
+		if (op == FILE_CLIPBOARD_COPY) {
+			/* A copy pasted where it lies meets its own self: the
+			 * answer for that pair is 自动重命名, whatever the
+			 * paste was told -- the dialog never asks about it (a
+			 * paste_conflict it is not), and 替换 would replace the
+			 * file with its own duplicate. A mixed paste keeps the
+			 * answer for the pairs that are not the entry's own. */
+			char tparent[PATH_MAX], tbase[NAME_MAX + 1], target[PATH_MAX];
+			struct stat src_st, target_st;
+			enum file_conflict_policy one_conflict = file_conflict;
+
+			if (split_parent_base(entry, tparent, tbase) == 0 &&
+			    join_path(target, sizeof(target), b->current_path, tbase) == 0 &&
+			    lstat(entry, &src_st) == 0 && lstat(target, &target_st) == 0 &&
+			    src_st.st_dev == target_st.st_dev && src_st.st_ino == target_st.st_ino)
+				one_conflict = FILE_CONFLICT_AUTORENAME;
+			rc = copy_one_entry(b, entry, b->current_path, merge_folders,
+					    one_conflict, &one);
+		} else {
 			rc = move_one_entry(b, entry, b->current_path, merge_folders,
 					    file_conflict, &one);
+		}
 		if (rc != 0 && one.needs_decision) {
 			/* The window must ask about the pair at one.path: the
 			 * paste stops here, what moved already is counted, and
@@ -4936,7 +5727,12 @@ static int clipboard_paste_internal(struct file_browser *b, int merge_folders,
 			agg.ask_dst_is_dir = one.ask_dst_is_dir;
 			copy_str(agg.path, sizeof(agg.path), one.path);
 			copy_str(agg.message, sizeof(agg.message), one.message);
-			b->clipboard[kept_count++] = entry;
+			if (op == FILE_CLIPBOARD_COPY) {
+				b->clipboard_ask_pending = 1;
+				b->clipboard_ask_index = i;
+			}
+			if (track_kept)
+				b->clipboard[kept_count++] = entry;
 			asked = 1;
 			asked_at = i;
 			break;
@@ -4969,7 +5765,9 @@ static int clipboard_paste_internal(struct file_browser *b, int merge_folders,
 			}
 			++agg.failed;
 		}
-		if (track_kept && rc == 0 && one.skipped == 0)
+		if (!track_kept)
+			continue;
+		if (rc == 0 && one.skipped == 0)
 			free(entry);
 		else
 			b->clipboard[kept_count++] = entry;
@@ -5012,14 +5810,14 @@ int file_browser_clipboard_paste(struct file_browser *b, enum file_conflict_poli
 				 struct file_op_result *out)
 {
 	if (conflict == FILE_CONFLICT_MERGE)
-		return clipboard_paste_internal(b, 1, FILE_CONFLICT_MERGE, out);
-	return clipboard_paste_internal(b, 0, conflict, out);
+		return clipboard_paste_internal(b, 1, FILE_CONFLICT_MERGE, out, 0);
+	return clipboard_paste_internal(b, 0, conflict, out, 0);
 }
 
 int file_browser_clipboard_paste_merge(struct file_browser *b, enum file_conflict_policy file_conflict,
 				       struct file_op_result *out)
 {
-	return clipboard_paste_internal(b, 1, file_conflict, out);
+	return clipboard_paste_internal(b, 1, file_conflict, out, 1);
 }
 
 int file_browser_name_exists(const struct file_browser *b, const char *name)
@@ -5047,14 +5845,15 @@ size_t file_browser_paste_conflicts(const struct file_browser *b, char first[NAM
 	for (size_t i = 0; i < b->clipboard_count; ++i) {
 		char parent[PATH_MAX], base[NAME_MAX + 1], target[PATH_MAX];
 		struct stat source_st, target_st;
-		int cut = b->clipboard_op == FILE_CLIPBOARD_CUT;
 
-		/* A cut entry pasted where it already lies is a no-op, not a conflict. */
+		/* An entry pasted where it already lies is no conflict: a cut
+		 * is a no-op there, and a copy is answered with 自动重命名
+		 * before the dialog is ever asked about it. */
 		if (split_parent_base(b->clipboard[i], parent, base) != 0 ||
 		    join_path(target, sizeof(target), b->current_path, base) != 0 ||
 		    lstat(target, &target_st) != 0)
 			continue;
-		if (cut && lstat(b->clipboard[i], &source_st) == 0 &&
+		if (lstat(b->clipboard[i], &source_st) == 0 &&
 		    source_st.st_dev == target_st.st_dev && source_st.st_ino == target_st.st_ino)
 			continue;
 		if (first && !first[0])
@@ -5070,9 +5869,10 @@ size_t file_browser_paste_folder_conflict(const struct file_browser *b, char fir
 
 	if (first)
 		first[0] = '\0';
-	/* Only a move can meet the question: a copy already merges, and a
-	 * file over anything never asks it. */
-	if (!b || !b->depth || !b->clipboard_count || b->clipboard_op != FILE_CLIPBOARD_CUT)
+	/* A cut meets the question and so does a copy now: both ask 合并 /
+	 * 替换 / 取消 in front of a same-name folder. A file over anything
+	 * never asks it. */
+	if (!b || !b->depth || !b->clipboard_count || b->clipboard_op == FILE_CLIPBOARD_NONE)
 		return 0;
 	for (size_t i = 0; i < b->clipboard_count; ++i) {
 		char parent[PATH_MAX], base[NAME_MAX + 1], target[PATH_MAX];
@@ -5140,14 +5940,14 @@ size_t file_browser_paste_file_on_folder_conflicts(const struct file_browser *b,
 		char parent[PATH_MAX], base[NAME_MAX + 1], target[PATH_MAX];
 		struct stat source_st, target_st;
 
-		/* A cut entry pasted where it already lies is a no-op, not a
-		 * conflict — as in paste_conflicts. */
+		/* An entry pasted where it already lies is no conflict — as in
+		 * paste_conflicts: a cut is a no-op there, a copy renames
+		 * itself beside itself. */
 		if (split_parent_base(b->clipboard[i], parent, base) != 0 ||
 		    join_path(target, sizeof(target), b->current_path, base) != 0 ||
 		    lstat(target, &target_st) != 0)
 			continue;
-		if (b->clipboard_op == FILE_CLIPBOARD_CUT &&
-		    lstat(b->clipboard[i], &source_st) == 0 &&
+		if (lstat(b->clipboard[i], &source_st) == 0 &&
 		    source_st.st_dev == target_st.st_dev && source_st.st_ino == target_st.st_ino)
 			continue;
 		if (lstat(b->clipboard[i], &source_st) != 0 || S_ISDIR(source_st.st_mode))

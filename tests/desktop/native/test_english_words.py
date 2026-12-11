@@ -101,46 +101,16 @@ ESCAPED = re.compile(r"\\(.)")
 WALKS = (("started-en", "en", None), ("switched-to-en", "en", "zh"),
 	 ("started-zh", "zh", None), ("switched-to-zh", "zh", "en"))
 
-# The places of the Files window this walk finds cut in English, each with why
-# it is left and the rows of accept/p5d/fit.tsv that measured it (the walk of
-# the layout round; a pair of rows is its 1024x768 row, then its 1440x900 one
-# -- this walk is 1440x900). An entry is (the stops whose name starts so, the
-# word as the probe writes it, y and x of its place in the 1440x900 frame,
-# what it is, the rows of p5d's fit.tsv). They are all of the Files
-# window, whose four files (file_browser.c, file_browser.h, files_ui.c,
-# files_ui.h) W4 was changing while the layout was made: the second wave
-# widens them. A cut is owned by an entry only when the word, the place and a
-# stop of the window all agree; an entry that owns no cut fails the walk -- the
-# list is to shrink with the rows.
+# The places of the Files window this walk found cut in English, each with
+# why it was left and the rows of accept/p5d/fit.tsv that measured it. W5
+# emptied this list (workorder 2.8): the window widens its words at run time
+# and wraps its hints, so no cut of the desktop is allowed any more -- every
+# cut the walk finds fails, wherever it lies.
 TOOLBAR = "a button of the toolbar of the Files window"
 PLACES = "a place of the sidebar of the Files window"
 CRUMB = "a crumb of the path bar of the Files window"
 HINT = "a hint under the places of the Files window"
-ALLOWED = [
-    # (stops, word, y, x, what it is, rows of accept/p5d/fit.tsv)
-    ("files-", "Minimize  -", 114, 1002, "the button of the title bar of the Files window",
-     "108 (1440x900; at 1024x768 its 96 px are enough)"),
-    ("files-", "New folder", 167, 379, TOOLBAR, "100, 116"),
-    ("files-", "Copy", 167, 485, TOOLBAR, "101, 117"),
-    ("files-", "Paste", 167, 613, TOOLBAR, "102, 118"),
-    ("files-", "Delete", 167, 677, TOOLBAR, "103, 119"),
-    ("files-", "Sort", 167, 1041, TOOLBAR, "104, 109"),
-    ("files-", "Refresh", 167, 1107, TOOLBAR, "105, 110"),
-    ("files-", "Hidden files", 167, 1169, TOOLBAR, "106, 111"),
-    ("wallpaper-picker", "Set as wallpaper", 167, 379, TOOLBAR + ", in its mode of picking a wallpaper", "207, 210"),
-    ("files-", "Home", 213, 1191, CRUMB + " while it shows the one folder", "107, 112"),
-    ("files-", "Home", 213, 1110,
-     CRUMB + " while it shows two folders (there Home / Documents, which puts it 43 px further left)", "120, 122"),
-    ("files-", "Downloads", 332, 225, PLACES, "99, 115"),
-    ("files-", "Backspace up one level", 545, 191, HINT, "97, 113"),
-    ("files-", "Space adds to selection · Ctrl+A selects all", 567, 191, HINT, "98, 114"),
-    ("files-", "This folder is empty.", 439, 718, "the empty state of the list of the Files window", "125, 130"),
-    ("files-", "Move to Trash", 484, 603, "an item of the menu of an entry of the Files window",
-     "124 (1440x900; there the menu opens on another row, x 847)"),
-    ("wallpaper-picker", 'Enter or "Set as wallpaper"', 523, 191, HINT + ", in its mode of picking a wallpaper",
-     "205, 208"),
-    ("wallpaper-picker", "Uses the selected image.", 545, 191, HINT + ", in its mode of picking a wallpaper", "206, 209"),
-]
+ALLOWED = []
 matched = set()
 
 
@@ -204,11 +174,14 @@ def lines_of(log):
 		return []
 
 
-def walk(desktop, count, keep=None):
+def walk(desktop, count, keep=None, en=False):
 	"""The walk: [(the name of a stop, its frame, its PNG, what is live in
 	it)]. It starts on the AI workspace, Settings closed, and ends with every
 	page of Settings. `count` is called once the frame of a stop is read: the
-	probe then writes the number of the next stop into its lines."""
+	probe then writes the number of the next stop into its lines. `en` is the
+	tier the walk speaks: the toolbar lays its buttons out by the room their
+	words take, and the English words take more, so its Sort button sits a
+	little further to the left (W5)."""
 	stops = []
 
 	def stop(name, where=AWAY, live=()):
@@ -287,7 +260,7 @@ def walk(desktop, count, keep=None):
 	desktop.keys(b"\x06", None)
 	stop("files-search", BESIDE)
 	leave()
-	desktop.click(1061, 175)
+	desktop.click(1010 if en else 1061, 175)
 	stop("files-sort-menu", BESIDE)
 	leave()
 	desktop.click(1206, 175)
@@ -582,7 +555,7 @@ def main():
 	(home / "alpha" / "note.txt").write_text("x", encoding="utf-8")
 	(home / "beta.txt").write_text("y", encoding="utf-8")
 
-	def take(name, language, started=None, program=PREVIEW):
+	def take(name, language, started=None, program=PREVIEW, en=False):
 		"""The walk on a preview started in `started or language`, switched to
 		`language` on the language row first when it did not start in it: (the
 		stops of the walk, the frames kept before it: see to_language_page).
@@ -622,17 +595,18 @@ def main():
 			assert language_on(desktop) == language, "the row does not say the language of the walk"
 			desktop.keys(b"\x1b", None)		# Settings closed: the walk starts on the AI workspace
 			turns.write_text("1\n", encoding="utf-8")	# 0 was drawn before the walk
-			return walk(desktop, count, frames), first
+			return walk(desktop, count, frames, en), first
 		finally:
 			desktop.close()
 
-	steps = {name: take(name, language, started) for name, language, started in WALKS}
+	steps = {name: take(name, language, started, en=language == "en")
+		 for name, language, started in WALKS}
 	problems = []
 	for language in ("en", "zh"):
 		problems += alike(steps[f"started-{language}"][0], steps[f"switched-to-{language}"][0],
 				  f"switched to {language} while running, against started in {language}", kept, language)
 	if plain:
-		problems += alike(steps["started-en"][0], take("plain-en", "en", program=plain)[0],
+		problems += alike(steps["started-en"][0], take("plain-en", "en", program=plain, en=True)[0],
 				  "under the probe, against the preview built without it", kept, "probe")
 	for problem in problems:
 		print("   " + problem)

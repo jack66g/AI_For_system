@@ -10,7 +10,6 @@
 「%s」在目标文件夹「%s」里是一个文件夹，没有替换。	\"%s\" is a folder in the destination folder \"%s\"; nothing was replaced.
 「%s」在这里是一个文件夹，没有替换。	\"%s\" is a folder here; nothing was replaced.
 「%s」在这里是一个文件夹，不能替换。	\"%s\" is a folder here and cannot be replaced.
-「%s」里没有需要移动的项目。	Nothing in \"%s\" needs to be moved.
 「%s」在这里是一个文件，替换会用这个文件夹把它换掉。	\"%s\" is a file here; replacing would swap this folder in for it.
 「%s」在这里已存在。	\"%s\" already exists here.
 有 %zu 项没有移动，第一条失败在「%s」：%s。	%zu item was not moved; the first failure was at \"%s\": %s.	%zu items were not moved; the first failure was at \"%s\": %s.

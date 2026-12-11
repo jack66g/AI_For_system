@@ -11,13 +11,9 @@
 已把「%s」改名为「%s」，原来的项目在回收站里。	Renamed \"%s\" to \"%s\"; the original is in the Trash.
 已还原 %zu 项：%s	Restored %zu item: %s	Restored %zu items: %s
 替换会把原来的项目放进回收站。	Replace puts the original in the Trash. 
-%s%s这个答案也用于这次移动里其余的同名文件。取消：剩下的不再移动，已移入的保留。	%s%sThis answer also applies to the other items of the same name in this move. Cancel: the rest are not moved, and what moved in stays.
-「%s」在这里已存在。%s这个答案也用于这次移动里其余的同名文件。取消：剩下的不再移动，已移入的保留。	\"%s\" already exists here. %sThis answer also applies to the other items of the same name in this move. Cancel: the rest are not moved, and what moved in stays.
+%s%s这个答案也用于这次粘贴里其余的同名文件。取消：剩下的不再粘贴，已粘贴的保留。	%s%sThis answer also applies to the other items of the same name in this paste. Cancel: the rest are not pasted, and what pasted in stays.
+「%s」在这里已存在。%s这个答案也用于这次粘贴里其余的同名文件。取消：剩下的不再粘贴，已粘贴的保留。	\"%s\" already exists here. %sThis answer also applies to the other items of the same name in this paste. Cancel: the rest are not pasted, and what pasted in stays.
 「%s」原来的位置是 %s，那里现在有一个同名的项目。替换会把原来的项目放进回收站。	The original place of \"%s\" was %s, where an entry of the same name sits now. Replace puts the original in the Trash.
 「%s」在这里已经存在。替换会把原来的项目放进回收站。	\"%s\" already exists here. Replace puts the original in the Trash.
-「%s」在这里已经有一个同名的文件夹。替换会把两者合并，里面被替换的同名项目，原来的进回收站。	A folder with the same name as \"%s\" is already here. Replace merges the two; the originals of the replaced items of the same name inside go to the Trash.
-「%s」在这里已经有一个同名的文件夹。替换会把原来的整个文件夹放进回收站。	A folder with the same name as \"%s\" is already here. Replace puts the whole original folder in the Trash.
-要移动的项目里有 %zu 个同名的文件夹，例如「%s」。替换会把原来的文件夹放进回收站。	%zu of the items to move are folders of the same name, for example \"%s\". Replace puts the original folders in the Trash.
-要粘贴的项目里有 %zu 个在这里已经存在，例如「%s」。替换会合并同名的文件夹，里面被替换的同名项目，原来的进回收站。	%zu of the items to paste already exist here, e.g. \"%s\". Replace merges the folders of the same name; the originals of the replaced items of the same name inside go to the Trash.
 要粘贴的项目里有 %zu 个在这里已经存在，例如「%s」。替换会把原来的项目放进回收站。	%zu of the items to paste already exist here, e.g. \"%s\". Replace puts the originals in the Trash.
 这里已经有「%s」。要替换它，还是换一个名字？替换会把原来的项目放进回收站。	\"%s\" is already here. Replace it, or pick another name? Replace puts the original in the Trash.

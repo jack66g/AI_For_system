@@ -617,14 +617,17 @@ static void context(int x, int y)
 	files_ui_context(view, host, x, y);
 }
 
-/* A click on the canvas, outside the window. The window keeps the row of its
- * last click for the second click of a double click, and only a click or a
- * right click puts that away: the keys between do not. The inputs of the
- * test come faster than anyone could click twice, so before the test clicks
- * a row in another listing, this one sees to it that that is a first click. */
+/* A key press (W5): any key puts a pending double click away now, so the
+ * window keeps the row of its last click only until the keyboard touches
+ * it. The inputs of the test come faster than anyone could click twice, so
+ * before the test clicks a row in another listing, this one presses a key
+ * -- the refresh, which changes nothing else -- to see to it that that is
+ * a first click. */
+static void key(int value);
+
 static void break_double_click(void)
 {
-	click(-40, -40, 0, 0);
+	key(18);
 }
 
 /* A click on the row of `name`, once, or twice at once (which opens it). */
@@ -939,6 +942,24 @@ static void test_window(void)
 	click_entry("第06号.txt", 0, 1, 0);
 	CHECK(!is_selected("第01号.txt") && is_selected("第02号.txt") && is_selected("第06号.txt") && selected_count() == 5,
 	      "Shift+click takes the range from the anchor to the entry");
+	/* W5: with Ctrl as well, the range joins the selection and what was
+	 * selected stays; the anchor keeps its place, so extending again
+	 * still runs from it. */
+	click_entry("第04号.txt", 1, 0, 0);
+	CHECK(!is_selected("第04号.txt") && selected_count() == 4, "Ctrl+click takes one entry of the range out");
+	click_entry("第08号.txt", 1, 1, 0);
+	CHECK(is_selected("第04号.txt") && is_selected("第07号.txt") && is_selected("第08号.txt") &&
+	      !is_selected("第09号.txt") && selected_count() == 7,
+	      "Ctrl+Shift+click adds the range from the anchor to the row, the taken entry back in");
+	click_entry("第01号.txt", 1, 1, 0);
+	CHECK(is_selected("第01号.txt") && selected_count() == 8,
+	      "extending the other way runs from the same anchor");
+	sequence("\x1b[H");
+	file_browser_select_clear(&view->browser);
+	click_entry("第05号.txt", 1, 1, 0);
+	CHECK(is_selected("第01号.txt") && is_selected("第02号.txt") && is_selected("第03号.txt") &&
+	      is_selected("第04号.txt") && is_selected("第05号.txt") && selected_count() == 5,
+	      "without an anchor Ctrl+Shift+click is the plain Shift range");
 	key(127);
 	CHECK_STR(file_browser_path(&view->browser), project, "Backspace goes up");
 
@@ -1124,6 +1145,41 @@ static void test_window(void)
 	CHECK(exists(kept), "Ctrl+V pastes the copy into the other folder");
 	CHECK_STR(content(kept), "甲甲", "with its content");
 	CHECK_STR(view->message, "已粘贴 1 项。", "the status line says so");
+	/* W5: a key between two clicks is a first click again -- it selects,
+	 * it does not open. */
+	key(18);
+	click_entry("甲.txt", 0, 0, 0);
+	key(18);
+	click_entry("甲.txt", 0, 0, 0);
+	CHECK_STR(file_browser_path(&view->browser), path, "the key put the pending double click away: nothing opened");
+	CHECK_I(file_browser_selected_count(&view->browser), 1, "the second click selected the row instead");
+	/* W5: a copy pasted where it lies duplicates itself without asking:
+	 * the pair it would meet is its own self, and 替换 would replace the
+	 * file with its own copy. */
+	key(3);
+	CHECK_STR(view->message, "已复制 1 项。", "copy it again, in the folder it lies in");
+	key(22);
+	CHECK_I(view->dialog, FILES_DIALOG_NONE, "the paste asks nothing");
+	CHECK_STR(view->message, "已粘贴 1 项。", "and says what it did");
+	under(kept, file_browser_path(&view->browser), "甲 (2).txt");
+	CHECK(exists(kept), "the duplicate stands under a fresh name");
+	CHECK_STR(content(kept), "甲甲", "with the copy's content");
+	under(kept, file_browser_path(&view->browser), "甲.txt");
+	CHECK_STR(content(kept), "甲甲", "and the original as it was");
+	/* The focus leaves the duplicate first, so no input lands on what
+	 * is about to be taken away. */
+	click_entry("甲.txt", 0, 0, 0);
+	under(kept, file_browser_path(&view->browser), "甲 (2).txt");
+	CHECK(remove(kept) == 0, "the duplicate lets itself be taken away");
+	key(18);
+	/* The clipboard goes back to the copy that came from 项目, so the
+	 * paste below asks about a pair of two different files again. */
+	key(127);
+	click_entry("甲.txt", 0, 0, 0);
+	key(3);
+	CHECK_STR(view->message, "已复制 1 项。", "the copy from the other folder is on the clipboard");
+	click_entry("二零二六", 0, 0, 1);
+	under(kept, file_browser_path(&view->browser), "甲.txt");
 	/* The same name again: 取消, 覆盖, 跳过 and 自动重命名. */
 	make_file(kept, "改过");
 	key(22);
@@ -1232,15 +1288,20 @@ static void test_window(void)
 	key(3);
 	click_entry("二零二六", 0, 0, 1);
 	key(22);
-	CHECK_I(view->dialog, FILES_DIALOG_PASTE, "a copy of a folder onto its same-name folder asks the paste question");
+	CHECK_I(view->dialog, FILES_DIALOG_MERGE, "a copy of a folder onto its same-name folder asks the merge question");
 	CHECK_I(view->dialog_no_replace, 0, "with 替换 to offer");
 	draw_window();
 	CHECK_STR(dialog_body(),
-		  "「拷源」在这里已经有一个同名的文件夹。替换会把两者合并，里面被替换的同名项目，原来的进回收站。",
-		  "the body says 替换 merges the folders, and where the replaced ones go");
+		  "「拷源」在这里已经有一个同名的文件夹。合并会并进去；替换会把原来的整个文件夹放进回收站。",
+		  "the body says what 合并 pours in and where 替换 puts the old folder");
 	dialog_choose(0);
-	CHECK_STR(view->message, "已粘贴 1 项：有 1 个同名项目被替换，原来的项目在回收站里。",
-		  "the status line says the folder was pasted and counts the replaced entry");
+	/* W5: the merge of a copy asks the same file question a move's does,
+	 * and the answer 替换 carries the rest of the paste. */
+	CHECK_I(view->dialog, FILES_DIALOG_MERGE_ASK, "the merge asks about the same-name file inside");
+	dialog_choose(0);
+	CHECK_I(view->dialog, FILES_DIALOG_NONE, "and 替换 answers it");
+	CHECK_STR(view->message, "已把「拷源」合并进这里的同名文件夹：复制了 2 项。",
+		  "the status line says the merge and counts what the copy carried");
 	under(kept, twin, "同.txt");
 	CHECK_STR(content(kept), "拷同", "the same-name file was replaced");
 	under(kept, twin, "新.txt");
@@ -1297,10 +1358,10 @@ static void test_window(void)
 	CHECK_I(view->dialog, FILES_DIALOG_MERGE, "a move of two folders onto same-name folders asks the merge question");
 	CHECK_I(view->dialog_count, 2, "counting both folder pairs");
 	draw_window();
-	snprintf(info_text, sizeof(info_text), "要移动的项目里有 2 个同名的文件夹，例如「%s」。替换会把原来的文件夹放进回收站。",
+	snprintf(info_text, sizeof(info_text), "要移动的项目里有 2 个同名的文件夹，例如「%s」。合并会并进去；替换会把原来的文件夹放进回收站。",
 		 row_of("方甲") < row_of("方乙") ? "方甲" : "方乙");
 	CHECK_STR(dialog_body(), info_text,
-		  "the body counts them, names the first of them in the listing, and says where the old folders go");
+		  "the body counts them, names the first of them in the listing, and says what 合并 and 替换 do");
 	key(27);
 	CHECK_I(view->dialog, FILES_DIALOG_NONE, "取消 moves nothing");
 	under(kept, project, "方甲/甲.txt");
@@ -1410,7 +1471,7 @@ static void test_window(void)
 	draw_window();
 	/* W4: the file question says where the old file of a 替换 goes. */
 	CHECK_STR(dialog_body(),
-		  "「共.txt」在目标文件夹「并源」里也已存在。替换会把原来的项目放进回收站。这个答案也用于这次移动里其余的同名文件。取消：剩下的不再移动，已移入的保留。",
+		  "「共.txt」在目标文件夹「并源」里也已存在。替换会把原来的项目放进回收站。这个答案也用于这次粘贴里其余的同名文件。取消：剩下的不再粘贴，已粘贴的保留。",
 		  "the body names the file, says where the old one goes, and what 取消 spares");
 	dialog_choose(1);
 	CHECK_I(view->dialog, FILES_DIALOG_NONE, "and 跳过 answers it");
@@ -1422,7 +1483,8 @@ static void test_window(void)
 	CHECK_STR(content(kept), "处留", "and what the twin alone had stays");
 	under(kept, project, "并源/共.txt");
 	CHECK_STR(content(kept), "源共2", "the skipped file stayed in the source");
-	CHECK_STR(view->message, "没有移动任何项目：同名的项目都跳过了。", "the status line says so");
+	CHECK_STR(view->message, "已把「并源」合并进这里的同名文件夹：移入 0 项，跳过 1 项。",
+		  "the status line says the merge kept the pair");
 	/* The answer carries the rest of the paste: the entry waits, and the
 	 * next paste asks again, this time answered 自动重命名. */
 	key(22);
@@ -1436,7 +1498,7 @@ static void test_window(void)
 	CHECK_STR(content(kept), "源共2", "the colliding file arrives under a new name");
 	under(kept, project, "并源");
 	CHECK(!exists(kept), "the source emptied and went");
-	CHECK_STR(view->message, "已移动 1 项。", "the status line says so");
+	CHECK_STR(view->message, "已把「并源」合并进这里的同名文件夹：移入 1 项。", "the status line says so");
 	CHECK_I(file_browser_clipboard_count(&view->browser), 0, "and the clipboard is empty");
 	key(127);
 
@@ -1474,8 +1536,8 @@ static void test_window(void)
 		char buttons[4][128];
 
 		CHECK_STR(dialog_body(),
-			  "「混源」在这里已经有一个同名的文件夹。替换会把原来的整个文件夹放进回收站。",
-			  "the body speaks of one folder and where 替换 puts it");
+			  "「混源」在这里已经有一个同名的文件夹。合并会并进去；替换会把原来的整个文件夹放进回收站。",
+			  "the body speaks of one folder, what 合并 pours in, and where 替换 puts it");
 		CHECK_I(dialog_button_labels(buttons, 4), 3, "the merge question has three answers");
 		CHECK_STR(buttons[0], "合并", "the first keeps what the destination had");
 		CHECK_STR(buttons[1], "替换", "the taking-away answer is called 替换");
@@ -1506,7 +1568,7 @@ static void test_window(void)
 
 		/* W4: the question also says where the old entry of a 替换 goes. */
 		CHECK_STR(dialog_body(),
-			  "「混档」在这里是一个文件，替换会用这个文件夹把它换掉。替换会把原来的项目放进回收站。这个答案也用于这次移动里其余的同名文件。取消：剩下的不再移动，已移入的保留。",
+			  "「混档」在这里是一个文件，替换会用这个文件夹把它换掉。替换会把原来的项目放进回收站。这个答案也用于这次粘贴里其余的同名文件。取消：剩下的不再粘贴，已粘贴的保留。",
 			  "the body says what is taken, where the old entry goes, and what 取消 spares");
 		CHECK_I(dialog_button_labels(buttons, 4), 4, "a file at the destination keeps the four answers");
 		CHECK_STR(buttons[0], "替换", "starting from 替换");
@@ -1555,7 +1617,7 @@ static void test_window(void)
 		char buttons[4][128];
 
 		CHECK_STR(dialog_body(),
-			  "「冲.txt」在目标文件夹「带夹」里是一个文件夹，不能替换。这个答案也用于这次移动里其余的同名文件。取消：剩下的不再移动，已移入的保留。",
+			  "「冲.txt」在目标文件夹「带夹」里是一个文件夹，不能替换。这个答案也用于这次粘贴里其余的同名文件。取消：剩下的不再粘贴，已粘贴的保留。",
 			  "the body says why there is no 替换");
 		CHECK_I(dialog_button_labels(buttons, 4), 3, "no 替换 for a name a folder holds");
 		CHECK_STR(buttons[0], "跳过", "跳过 first");
@@ -1605,7 +1667,7 @@ static void test_window(void)
 	CHECK_I(view->dialog, FILES_DIALOG_MERGE_ASK, "the merge asks about 同.txt");
 	CHECK_STR(view->dialog_name, "同.txt", "naming it");
 	dialog_choose(1);
-	CHECK_STR(view->message, "已移动 1 项，同名的项目跳过了 1 项。",
+	CHECK_STR(view->message, "已把「顺源」合并进这里的同名文件夹：移入 1 项，同名的项目跳过了 1 项。",
 		  "what the first pass moved counts in the answer's story");
 	under(kept, twin, "同.txt");
 	CHECK_STR(content(kept), "处顺", "跳过 left the twin's file alone");

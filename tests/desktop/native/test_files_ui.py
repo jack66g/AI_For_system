@@ -52,8 +52,13 @@ THUMB = (0x9F, 0xB5, 0xAE)
 SELECTED = (0x1B, 0x6E, 0x5D)
 ROWS = 12
 TASKS = (160, 848, 988, 900)		# the task area of the dock
-BACK, FORWARD, DELETE, SORT, HIDDEN = 201, 249, 695, 1061, 1206
-COPY = 503				# the 复制 button: Ctrl+C is SIGINT on the way in, never a key
+# The toolbar lays its buttons out by the room their words take, so the
+# English tier (a wider word takes a wider button) sits further along: the
+# Delete and Sort buttons move (the rest keep a place the fixed clicks hit).
+import os as _os
+_EN = _os.environ.get("AIK_TEST_LANG") == "en"
+BACK, FORWARD, DELETE, SORT, HIDDEN = 201, 249, 740 if _EN else 695, 1010 if _EN else 1061, 1206
+COPY = 503				# the Copy button: Ctrl+C is SIGINT on the way in, never a key
 TOOLS_Y = 175
 # The sort menu is pinned under its toolbar button (its corner at 866 local,
 # kept inside the window at 844), not where the button was clicked.

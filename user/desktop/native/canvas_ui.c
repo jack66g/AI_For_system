@@ -1895,7 +1895,13 @@ static void draw_file_window(struct canvas_ui *ui, struct surface *s, struct can
 	/* The picker has nothing to minimize to: it returns or is cancelled. */
 	if (!window->picking) {
 		panel(s, left + FILE_MINIMIZE_X, top + 10, 120, 35, 6, DOCK);
-		writing(s, left + FILE_MINIMIZE_X + 12, top + 17, 96, 17, 1, WHITE, L_("最小化  -"));
+		/* The room the word takes in the face on show: the Chinese
+		   keeps the fixed slot, the English word takes what it needs
+		   (it still fits the button, which keeps its place and size).
+		   writing() keeps a glyph of room behind the text for the
+		   ellipsis it would otherwise draw there. */
+		writing(s, left + FILE_MINIMIZE_X + 12, top + 17,
+			surface_text_room(s, 17, 96, L_("最小化  -")), 17, 1, WHITE, L_("最小化  -"));
 		hot(ui, left + FILE_MINIMIZE_X, top + 10, 120, 35, '-');
 	}
 	panel(s, left + 963, top + 10, 114, 35, 6, DOCK);

@@ -175,6 +175,31 @@ static void expect_fail(int rc, const struct file_op_result *r, const struct fil
 	}
 }
 
+/* 「替换」的前置检查拒收（W5，验收负责人 12-11 裁定的统一口径）：回收站
+ * 收不下旧项——不管是回收站操作本身失败，还是 can_go_to_trash 在事前就
+ * 拒了——这一对都按跳过计，双方原地不动；检查的 errno 与路径留在结果的
+ * 结构体字段里（日志与排查用），但不再当成失败显示。 */
+static void expect_skipped_by_trash(int rc, const struct file_op_result *r, const struct file_browser *b,
+				    int err, const char *path, const char *what)
+{
+	CHECK_I(rc, 0, what);
+	CHECK_I(r->ok, 1, what);
+	CHECK_I(r->failed, 0, what);
+	CHECK_I(r->succeeded, 0, what);
+	CHECK_I(r->skipped, 1, what);
+	CHECK_I(r->replaced, 0, what);
+	CHECK_S(r->message, "没能把原来的项目移到回收站，没有替换。", what);
+	CHECK_I(r->err_no, err, what);
+	if (path)
+		CHECK_S(r->path, path, what);
+	if (b) {
+		CHECK_I(file_browser_last_errno(b), 0, what);
+		CHECK_S(file_browser_last_error_path(b), "", what);
+		CHECK_S(file_browser_last_error(b), "", what);
+		CHECK_I(b->error, 0, what);
+	}
+}
+
 /* -------------------------------------------------------------------------
  * Filesystem helpers
  * ------------------------------------------------------------------------- */
@@ -2530,15 +2555,18 @@ static void test_cross_filesystem(void)
 	CHECK(!exists(join(p, xdst, "bad")), "nothing arrived in the read-only directory");
 	CHECK(exists(join(p, join(q, src, "bad"), "z.txt")), "the source directory is intact");
 	/* Old targets are replaced through temporary names; the entry itself is what gets reported. */
+	/* W5: the front check of 「替换」 refusing (a destination the old
+	 * entry cannot be renamed out of) skips the pair, it does not fail
+	 * it, and both sides stay as they were. */
 	rc = file_browser_move_path(&b, "rw2.txt", xdst, FILE_CONFLICT_OVERWRITE, &r);
-	expect_fail(rc, &r, &b, EACCES, join(p, xdst, "rw2.txt"),
-		    "cross-filesystem move of a file over an old one into a read-only directory");
+	expect_skipped_by_trash(rc, &r, &b, EACCES, join(p, xdst, "rw2.txt"),
+					"cross-filesystem move of a file over an old one into a read-only directory");
 	CHECK(text_is(join(p, xdst, "rw2.txt"), "OLD RW2\n"), "the old file stayed");
 	rc = file_browser_move_path(&b, "rwdir", xdst, FILE_CONFLICT_OVERWRITE, &r);
-	expect_fail(rc, &r, &b, EACCES, join(p, xdst, "rwdir"),
-		    "cross-filesystem move of a directory over an old one into a read-only directory");
+	expect_skipped_by_trash(rc, &r, &b, EACCES, join(p, xdst, "rwdir"),
+					"cross-filesystem move of a directory over an old one into a read-only directory");
 	CHECK(text_is(join(p, xdst, "rwdir/old.txt"), "OLD DIR\n"), "the old directory stayed");
-	check_no_temp_files(xdst, "temporary directories left behind in the read-only destination");
+	CHECK(text_is(join(p, src, "rw2.txt"), "RW2\n"), "and the source stayed");
 	if (chmod(xdst, 0755) != 0)
 		die("cannot restore the destination: %s", strerror(errno));
 
@@ -2602,7 +2630,8 @@ static void test_cross_filesystem(void)
 	if (chmod(u, 0000) != 0)
 		die("cannot make locked unreadable: %s", strerror(errno));
 	rc = file_browser_move_path(&b, "cold", xdst, FILE_CONFLICT_OVERWRITE, &r);
-	expect_fail(rc, &r, &b, EACCES, u, "cross-filesystem move over a directory that cannot be emptied");
+	expect_skipped_by_trash(rc, &r, &b, EACCES, u,
+					"cross-filesystem move over a directory that cannot be emptied");
 	{
 		int all_there = 1;
 
@@ -3424,7 +3453,9 @@ static void test_merge_move(void)
 		puts("SKIP the cross-filesystem merge cases: no second filesystem available");
 	}
 
-	/* --- The query only asks for a move onto a same-name folder. --- */
+	/* --- The query asks for a move or a copy onto a same-name folder
+	 * (W5: the copy asks 合并 / 替换 / 取消 the same way); a plain file
+	 * of either clipboard never asks it. --- */
 	join(srcdir, s.dir, "mq");
 	make_dir(srcdir, 0755);
 	join(p, srcdir, "file.txt");
@@ -3448,7 +3479,8 @@ static void test_merge_move(void)
 	CHECK(file_browser_select_single(&b, find_index(&b, "fold")) == 0, "select the colliding folder");
 	CHECK(file_browser_clipboard_copy(&b) == 0, "copy it");
 	CHECK(file_browser_navigate(&b, s.work) == 0, "navigate to the destination");
-	CHECK_I(file_browser_paste_folder_conflict(&b, p), 0, "a copy never asks the folder question");
+	CHECK_I(file_browser_paste_folder_conflict(&b, p), 1, "a copy onto a same-name folder asks the question too");
+	CHECK_S(p, "fold", "and the first such folder is named");
 	file_browser_clipboard_clear(&b);
 
 	/* --- A folder moved onto a same-name file: the file question decides
@@ -3476,6 +3508,481 @@ static void test_merge_move(void)
 
 	file_browser_close(&b);
 }
+
+/* -------------------------------------------------------------------------
+ * W5: a COPY onto a same-name folder asks 合并 / 替换 / 取消 like a move,
+ * with the question standing before anything is copied (取消 leaves the
+ * disk byte for byte); the answers pour and ask, and 替换 swaps the old
+ * folder out whole. A copy pasted where it lies duplicates itself without
+ * asking. The engine's range-add behind Ctrl+Shift+click.
+ * ------------------------------------------------------------------------- */
+
+static size_t debris_count(const char *src_path, const char *dst_parent);
+static void test_copy_merge(void)
+{
+	struct sandbox s;
+	struct file_browser b;
+	struct file_op_result r;
+	char p[PATH_MAX], q[PATH_MAX];
+	char srcdir[PATH_MAX], dst[PATH_MAX], twin[PATH_MAX], trash[PATH_MAX];
+	char name[32];
+	int rc;
+
+	sandbox(&s, "18-copy-merge");
+	memset(&b, 0, sizeof(b));
+	CHECK(file_browser_open(&b, s.work) == 0, "open the work directory");
+	join(trash, s.data, "Trash/files");
+
+	/* --- The queries: the copy asks the folder question a move asks. --- */
+	join(srcdir, s.dir, "src");
+	make_dir(srcdir, 0755);
+	join(dst, srcdir, "拷源");
+	make_dir(dst, 0755);
+	join(q, dst, "同.txt");
+	make_file(q, "SRC-SAME\n", 0644);
+	join(q, dst, "新.txt");
+	make_file(q, "SRC-NEW\n", 0644);
+	join(twin, s.work, "拷源");
+	make_dir(twin, 0755);
+	join(q, twin, "同.txt");
+	make_file(q, "DST-SAME\n", 0644);
+	join(q, twin, "留.txt");
+	make_file(q, "DST-KEEP\n", 0644);
+	CHECK(file_browser_navigate(&b, srcdir) == 0, "navigate to the copy source");
+	CHECK(file_browser_select_single(&b, find_index(&b, "拷源")) == 0, "select the folder");
+	CHECK(file_browser_clipboard_copy(&b) == 0, "copy it");
+	CHECK(file_browser_navigate(&b, s.work) == 0, "navigate to the destination");
+	CHECK_I(file_browser_paste_conflicts(&b, q), 1, "the copy onto the taken name is a conflict");
+	CHECK_S(q, "拷源", "naming the folder");
+	CHECK_I(file_browser_paste_folder_conflict(&b, q), 1, "and it is the folder question");
+	CHECK_I(file_browser_paste_pours_folder(&b), 1, "which a plain overwrite would pour into");
+
+	/* --- 合并: the question stands before anything is copied, so 取消
+	 * (the window never calling again) leaves the disk byte for byte. --- */
+	rc = file_browser_clipboard_paste(&b, FILE_CONFLICT_MERGE, &r);
+	expect_ask(rc, &r, &b, "拷源/同.txt", "the merging copy stops at the same-name file");
+	CHECK_I(r.succeeded, 0, "nothing was copied before the question");
+	CHECK_I(r.remaining, 2, "both of the source's entries wait");
+	join(q, twin, "同.txt");
+	CHECK(text_is(q, "DST-SAME\n"), "the twin's file is not touched");
+	join(q, twin, "新.txt");
+	CHECK(!exists(q), "and nothing of the copy arrived");
+	join(q, srcdir, "拷源/新.txt");
+	CHECK(text_is(q, "SRC-NEW\n"), "the source stands whole");
+	join(q, trash, "同.txt");
+	CHECK(!exists(q), "and the Trash took nothing");
+
+	/* The answer 替换: the pair is replaced through the Trash, the rest
+	 * of the copy pours in, and the merge says what it carried. */
+	rc = file_browser_clipboard_paste_merge(&b, FILE_CONFLICT_OVERWRITE, &r);
+	CHECK_I(rc, 0, "the continuation with the answer 替换 succeeds");
+	CHECK_I(r.ok, 1, "it is a success");
+	CHECK_I(r.succeeded, 2, "the replaced pair and the fresh entry both arrived");
+	CHECK_I(r.skipped, 0, "with nothing skipped");
+	join(q, twin, "同.txt");
+	CHECK(text_is(q, "SRC-SAME\n"), "替换 put the copy over the twin's file");
+	join(q, twin, "新.txt");
+	CHECK(text_is(q, "SRC-NEW\n"), "with the copy's own file beside it");
+	join(q, twin, "留.txt");
+	CHECK(text_is(q, "DST-KEEP\n"), "and what the twin alone had stays");
+	join(q, trash, "同.txt");
+	CHECK(text_is(q, "DST-SAME\n"), "the old file waits in the Trash");
+	CHECK(exists(join(p, s.data, "Trash/info/同.txt.trashinfo")), "with its record");
+	join(q, srcdir, "拷源/同.txt");
+	CHECK(text_is(q, "SRC-SAME\n"), "the source stands whole: a copy moves nothing");
+	CHECK(strstr(r.message, "已把「拷源」合并进这里的同名文件夹：复制了 2 项，跳过 0 项。") == r.message,
+	      "the finished merge says its own line: %s", r.message);
+	rm_rf(join(p, trash, "同.txt"));
+	(void)unlink(join(p, s.data, "Trash/info/同.txt.trashinfo"));
+	rm_rf(twin);
+	file_browser_clipboard_clear(&b);
+
+	/* --- The answer 跳过: the pair stays as it is, the rest pours in. --- */
+	make_dir(twin, 0755);
+	join(q, twin, "同.txt");
+	make_file(q, "DST-SAME2\n", 0644);
+	join(q, twin, "留.txt");
+	make_file(q, "DST-KEEP\n", 0644);
+	CHECK(file_browser_navigate(&b, srcdir) == 0, "navigate back to the source");
+	CHECK(file_browser_select_single(&b, find_index(&b, "拷源")) == 0, "select the folder again");
+	CHECK(file_browser_clipboard_copy(&b) == 0, "copy it again");
+	CHECK(file_browser_navigate(&b, s.work) == 0, "and back to the destination");
+	rc = file_browser_clipboard_paste(&b, FILE_CONFLICT_MERGE, &r);
+	expect_ask(rc, &r, &b, "拷源/同.txt", "the question again");
+	rc = file_browser_clipboard_paste_merge(&b, FILE_CONFLICT_SKIP, &r);
+	CHECK_I(rc, 0, "the continuation with the answer 跳过 succeeds");
+	CHECK_I(r.succeeded, 1, "only the fresh entry arrived");
+	CHECK_I(r.skipped, 1, "and the pair was skipped");
+	join(q, twin, "同.txt");
+	CHECK(text_is(q, "DST-SAME2\n"), "跳过 left the twin's file alone");
+	join(q, twin, "新.txt");
+	CHECK(text_is(q, "SRC-NEW\n"), "with the copy's own file beside it");
+	join(q, srcdir, "拷源/同.txt");
+	CHECK(text_is(q, "SRC-SAME\n"), "the skipped file stays in the source: a copy empties nothing");
+	CHECK(strstr(r.message, "已把「拷源」合并进这里的同名文件夹：复制了 1 项，跳过 1 项。") == r.message,
+	      "the merge of the skipped pour says its own line: %s", r.message);
+	file_browser_clipboard_clear(&b);
+	rm_rf(twin);
+
+	/* --- 替换 of the merge question: the old folder goes into the Trash
+	 * whole, and the copy takes its name. --- */
+	make_dir(twin, 0755);
+	join(q, twin, "旧.txt");
+	make_file(q, "OLD\n", 0644);
+	join(q, twin, "nested");
+	make_dir(q, 0755);
+	join(q, twin, "nested/deep.txt");
+	make_file(q, "DEEP\n", 0644);
+	CHECK(file_browser_navigate(&b, srcdir) == 0, "navigate to the source once more");
+	CHECK(file_browser_select_single(&b, find_index(&b, "拷源")) == 0, "select the folder");
+	CHECK(file_browser_clipboard_copy(&b) == 0, "copy it");
+	CHECK(file_browser_navigate(&b, s.work) == 0, "and to the destination");
+	rc = file_browser_clipboard_paste(&b, FILE_CONFLICT_REPLACE, &r);
+	expect_replaced(rc, &r, &b, twin, "替换 swaps the old folder out whole");
+	join(q, twin, "同.txt");
+	CHECK(text_is(q, "SRC-SAME\n"), "the copy sits at the name");
+	join(q, twin, "旧.txt");
+	CHECK(!exists(q), "with nothing of the old folder left beside it");
+	join(q, trash, "拷源/旧.txt");
+	CHECK(text_is(q, "OLD\n"), "the old folder waits whole in the Trash");
+	join(q, trash, "拷源/nested/deep.txt");
+	CHECK(text_is(q, "DEEP\n"), "its nested file with it");
+	CHECK(exists(join(p, s.data, "Trash/info/拷源.trashinfo")), "with its record");
+	join(q, srcdir, "拷源/同.txt");
+	CHECK(text_is(q, "SRC-SAME\n"), "and the source stands as it was");
+	rm_rf(join(p, trash, "拷源"));
+	(void)unlink(join(p, s.data, "Trash/info/拷源.trashinfo"));
+	file_browser_clipboard_clear(&b);
+	rm_rf(twin);
+
+	/* --- A copy pasted where it lies duplicates itself, no questions. --- */
+	join(q, s.work, "自.txt");
+	make_file(q, "SELF\n", 0644);
+	CHECK(file_browser_refresh(&b) == 0, "the listing sees the file");
+	CHECK(file_browser_select_single(&b, find_index(&b, "自.txt")) == 0, "select it");
+	CHECK(file_browser_clipboard_copy(&b) == 0, "copy it where it lies");
+	CHECK_I(file_browser_paste_conflicts(&b, NULL), 0, "the self-pair is no conflict");
+	rc = file_browser_clipboard_paste(&b, FILE_CONFLICT_OVERWRITE, &r);
+	expect_ok(rc, &r, &b, 1, 0, join(p, s.work, "自 (2).txt"), "the paste makes a copy under a fresh name");
+	join(q, s.work, "自 (2).txt");
+	CHECK(text_is(q, "SELF\n"), "the duplicate holds the content");
+	join(q, s.work, "自.txt");
+	CHECK(text_is(q, "SELF\n"), "and the original stands as it was");
+	CHECK_I(file_browser_trash_count(&b), 0, "and the Trash took nothing");
+	(void)unlink(join(p, s.work, "自 (2).txt"));
+
+	/* --- A multi-select pasted where it lies: every entry meets its own
+	 * self, so none of them asks and each one renames itself. --- */
+	join(dst, s.work, "双");
+	make_dir(dst, 0755);
+	make_file(join(p, dst, "甲.txt"), "A\n", 0644);
+	make_file(join(p, dst, "乙.txt"), "B\n", 0644);
+	CHECK(file_browser_navigate(&b, dst) == 0, "open the folder of the two");
+	file_browser_select_all(&b);
+	CHECK(file_browser_clipboard_copy(&b) == 0, "copy both where they lie");
+	CHECK_I(file_browser_paste_conflicts(&b, NULL), 0, "no conflict: both pairs are the entries' own selves");
+	rc = file_browser_clipboard_paste(&b, FILE_CONFLICT_OVERWRITE, &r);
+	CHECK_I(rc, 0, "the paste succeeds");
+	CHECK_I(r.succeeded, 2, "both arrived");
+	join(q, dst, "甲 (2).txt");
+	CHECK(text_is(q, "A\n"), "the first under a fresh name");
+	join(q, dst, "乙 (2).txt");
+	CHECK(text_is(q, "B\n"), "and the second");
+	join(q, dst, "甲.txt");
+	CHECK(text_is(q, "A\n"), "with the originals standing");
+	CHECK_I(file_browser_trash_count(&b), 0, "and the Trash took nothing");
+	(void)unlink(join(p, dst, "甲 (2).txt"));
+	(void)unlink(join(p, dst, "乙 (2).txt"));
+	file_browser_clipboard_clear(&b);
+
+	/* --- The engine's range-add behind Ctrl+Shift+click. --- */
+	build_tree(join(p, s.work, "选树"));
+	for (int i = 1; i <= 8; ++i) {
+		snprintf(name, sizeof(name), "f%02d.txt", i);
+		make_file(join(p, join(q, s.work, "选树"), name), "x\n", 0644);
+	}
+	CHECK(file_browser_navigate(&b, join(q, s.work, "选树")) == 0, "open the tree of eight files");
+	CHECK(file_browser_select_single(&b, 2) == 0, "select f03: the anchor");
+	CHECK(file_browser_select_range_add(&b, 5) == 0, "Ctrl+Shift at f06 adds the range 3..6");
+	CHECK_I(file_browser_selected_count(&b), 4, "four entries selected");
+	CHECK(file_browser_is_selected(&b, 2) && file_browser_is_selected(&b, 3) &&
+	      file_browser_is_selected(&b, 4) && file_browser_is_selected(&b, 5), "and they are 03 to 06");
+	CHECK(file_browser_select_range_add(&b, 0) == 0, "Ctrl+Shift at f01 extends the range to it");
+	CHECK_I(file_browser_selected_count(&b), 6, "the range 1..6, the anchor having kept its place");
+	CHECK(file_browser_is_selected(&b, 0) && file_browser_is_selected(&b, 2) && file_browser_is_selected(&b, 5),
+	      "both ends and the anchor in");
+	CHECK(file_browser_select_toggle(&b, 7) == 0, "a Ctrl+click toggles f08");
+	CHECK_I(file_browser_selected_count(&b), 7, "seven selected");
+	file_browser_select_clear(&b);
+	CHECK(file_browser_select_single(&b, 4) == 0, "an anchor at f05");
+	CHECK(file_browser_select_range_add(&b, 1) == 0, "and Ctrl+Shift at f02 runs backwards");
+	CHECK_I(file_browser_selected_count(&b), 4, "the range 2..5 alone");
+	CHECK(file_browser_is_selected(&b, 1) && file_browser_is_selected(&b, 4), "ends in");
+
+	file_browser_close(&b);
+}
+/* -------------------------------------------------------------------------
+ * The round-2 review's cases for the merging copy: a folder landing on a
+ * plain entry takes the answer the way a merging move does (跳过 leaves
+ * both sides, 自动重命名 finds the folder a fresh name and the plain entry
+ * keeps the name it had); a multi-entry paste continues in front of the
+ * entry its question is about instead of copying the batch again; a name
+ * that got taken between the pre-scan and the pour stops the pour for a
+ * question instead of being replaced in silence; the staged copy of a
+ * failed replace answers for its own hook; and a staged copy holding
+ * read-only folders goes back down whole, its removal bits given back
+ * first.
+ * ------------------------------------------------------------------------- */
+static void test_copy_merge_answers(void)
+{
+	struct sandbox s;
+	struct file_browser b;
+	struct file_op_result r;
+	char p[PATH_MAX], q[PATH_MAX], srcdir[PATH_MAX], dst[PATH_MAX];
+	char other[PATH_MAX];
+	size_t debris;
+	int rc;
+
+	sandbox(&s, "21-copy-merge-answers");
+	memset(&b, 0, sizeof(b));
+	CHECK(file_browser_open(&b, s.work) == 0, "open the work directory");
+
+	/* --- 跳过 on a folder over a plain entry: both sides stay. (The old
+	 * code replaced whatever the answer said, the old entry going to the
+	 * Trash.) --- */
+	join(srcdir, s.dir, "盖源");
+	make_dir(srcdir, 0755);
+	join(dst, srcdir, "盖");
+	make_dir(dst, 0755);
+	make_file(join(p, dst, "同.txt"), "SRC-SAME\n", 0644);
+	make_file(join(p, dst, "新.txt"), "SRC-NEW\n", 0644);
+	join(dst, s.work, "盖");
+	make_file(dst, "PLAIN\n", 0644);
+	CHECK(file_browser_navigate(&b, srcdir) == 0, "navigate to the covering source");
+	CHECK(file_browser_select_single(&b, find_index(&b, "盖")) == 0, "select the folder");
+	CHECK(file_browser_clipboard_copy(&b) == 0, "copy it");
+	CHECK(file_browser_navigate(&b, s.work) == 0, "navigate to the destination");
+	rc = file_browser_clipboard_paste(&b, FILE_CONFLICT_MERGE, &r);
+	expect_ask(rc, &r, &b, "盖", "the copy stops in front of the folder over the plain entry");
+	CHECK_I(r.ask_dst_is_dir, 0, "and says a plain entry holds the name");
+	rc = file_browser_clipboard_paste_merge(&b, FILE_CONFLICT_SKIP, &r);
+	CHECK_I(rc, 0, "the continuation with the answer 跳过 succeeds");
+	CHECK_I(r.ok, 1, "and it is a success");
+	CHECK_I(r.failed, 0, "and nothing failed");
+	CHECK_I(r.skipped, 1, "the pair counts as skipped");
+	CHECK_I(r.succeeded, 0, "and nothing was copied");
+	CHECK(text_is(dst, "PLAIN\n"), "跳过 left the plain entry the name");
+	CHECK(text_is(join(p, srcdir, "盖/同.txt"), "SRC-SAME\n"), "the folder stayed in the source");
+	CHECK_I(file_browser_trash_count(&b), 0, "and the Trash took nothing");
+	CHECK_I(debris_count(join(p, s.work, "no-such"), s.work), 0, "with no temporary names behind");
+	file_browser_clipboard_clear(&b);
+	rm_rf(srcdir);
+	rm_rf(dst);
+
+	/* --- 自动重命名 on the same pair: the plain entry keeps its name, the
+	 * folder finds a fresh one beside it, nothing is replaced. --- */
+	join(srcdir, s.dir, "盖2源");
+	make_dir(srcdir, 0755);
+	join(dst, srcdir, "盖2");
+	make_dir(dst, 0755);
+	make_file(join(p, dst, "同.txt"), "SRC-SAME\n", 0644);
+	join(dst, s.work, "盖2");
+	make_file(dst, "PLAIN2\n", 0644);
+	CHECK(file_browser_navigate(&b, srcdir) == 0, "navigate to the source again");
+	CHECK(file_browser_select_single(&b, find_index(&b, "盖2")) == 0, "select the folder");
+	CHECK(file_browser_clipboard_copy(&b) == 0, "copy it");
+	CHECK(file_browser_navigate(&b, s.work) == 0, "navigate to the destination");
+	rc = file_browser_clipboard_paste(&b, FILE_CONFLICT_MERGE, &r);
+	expect_ask(rc, &r, &b, "盖2", "the question again, over the second plain entry");
+	rc = file_browser_clipboard_paste_merge(&b, FILE_CONFLICT_AUTORENAME, &r);
+	CHECK_I(rc, 0, "the continuation with the answer 自动重命名 succeeds");
+	CHECK_I(r.ok, 1, "and it is a success");
+	CHECK_I(r.succeeded, 1, "the folder arrived under a fresh name");
+	CHECK_I(r.skipped, 0, "and nothing was skipped");
+	CHECK(text_is(dst, "PLAIN2\n"), "自动重命名 left the plain entry the name");
+	join(other, s.work, "盖2 (2)");
+	CHECK(is_dir(other), "the folder took the fresh name");
+	CHECK(text_is(join(p, other, "同.txt"), "SRC-SAME\n"), "with the copy's content in it");
+	CHECK_I(file_browser_trash_count(&b), 0, "and the Trash took nothing");
+	file_browser_clipboard_clear(&b);
+	rm_rf(srcdir);
+	rm_rf(dst);
+	rm_rf(other);
+
+	/* --- B-2: the continuation of a two-entry merging copy starts in
+	 * front of the entry its question is about. (The old code copied the
+	 * batch again from the first entry: an 自动重命名 answer listed a
+	 * fresh copy beside what the stopped pass had already copied.) aa
+	 * holds no twin, bb's same-name file does; the listing orders aa
+	 * first. --- */
+	join(srcdir, s.dir, "multi-src");
+	make_dir(srcdir, 0755);
+	join(other, srcdir, "aa");
+	make_dir(other, 0755);
+	make_file(join(p, other, "x.txt"), "X\n", 0644);
+	join(other, srcdir, "bb");
+	make_dir(other, 0755);
+	make_file(join(p, other, "y.txt"), "Y\n", 0644);
+	join(dst, s.work, "bb");
+	make_dir(dst, 0755);
+	make_file(join(p, dst, "y.txt"), "DST-Y\n", 0644);
+	CHECK(file_browser_navigate(&b, srcdir) == 0, "navigate to the two-folder source");
+	CHECK(file_browser_select_single(&b, find_index(&b, "aa")) == 0, "select the folder without a twin");
+	CHECK(file_browser_select_toggle(&b, find_index(&b, "bb")) == 0, "and add the folder with one");
+	CHECK(file_browser_clipboard_copy(&b) == 0, "copy both");
+	CHECK(file_browser_navigate(&b, s.work) == 0, "navigate to the destination");
+	rc = file_browser_clipboard_paste(&b, FILE_CONFLICT_MERGE, &r);
+	expect_ask(rc, &r, &b, "bb/y.txt", "the paste stops at the same-name file inside bb");
+	CHECK_I(r.succeeded, 1, "the entry without a twin was copied first");
+	rc = file_browser_clipboard_paste_merge(&b, FILE_CONFLICT_AUTORENAME, &r);
+	CHECK_I(rc, 0, "the continuation with the answer 自动重命名 succeeds");
+	CHECK_I(r.ok, 1, "and it is a success");
+	CHECK(text_is(join(p, s.work, "aa/x.txt"), "X\n"), "the folder without a twin is there once");
+	CHECK(!exists(join(p, s.work, "aa/x (2).txt")), "and the continuation did not copy it again");
+	CHECK(text_is(join(p, dst, "y.txt"), "DST-Y\n"), "the twin's file stands");
+	CHECK(text_is(join(p, dst, "y (2).txt"), "Y\n"), "with the answer's fresh-named copy beside it");
+	CHECK_I(file_browser_clipboard_count(&b), 2, "a copy keeps both entries on the clipboard");
+	file_browser_clipboard_clear(&b);
+	rm_rf(srcdir);
+	rm_rf(dst);
+
+	/* --- B-3: a name that got taken between the pre-scan and the pour
+	 * stops the undecided pour for a question, the way a merging move's
+	 * walk does, instead of being replaced in silence. The hook plants
+	 * the twin the race would plant; against the old engine this test
+	 * replaces it without asking, and ran red there. --- */
+	join(srcdir, s.dir, "竞源");
+	make_dir(srcdir, 0755);
+	join(dst, srcdir, "竞");
+	make_dir(dst, 0755);
+	make_file(join(p, dst, "a.txt"), "SRC-A\n", 0644);
+	make_file(join(p, dst, "b.txt"), "SRC-B\n", 0644);
+	join(dst, s.work, "竞");
+	make_dir(dst, 0755);
+	make_file(join(p, dst, "留.txt"), "KEEP\n", 0644);
+	CHECK(file_browser_navigate(&b, srcdir) == 0, "navigate to the racing source");
+	CHECK(file_browser_select_single(&b, find_index(&b, "竞")) == 0, "select the folder");
+	CHECK(file_browser_clipboard_copy(&b) == 0, "copy it");
+	CHECK(file_browser_navigate(&b, s.work) == 0, "navigate to the destination");
+	file_browser_test_arm_fault(FILE_TEST_FAULT_RACE_TWIN, 1);
+	rc = file_browser_clipboard_paste(&b, FILE_CONFLICT_MERGE, &r);
+	file_browser_test_arm_fault(FILE_TEST_FAULT_RACE_TWIN, 0);
+	CHECK_I(r.needs_decision, 1, "the undecided pour stops for the name that got taken");
+	CHECK(r.path[0] != '\0' &&
+	      (strstr(r.path, "竞/a.txt") != NULL || strstr(r.path, "竞/b.txt") != NULL),
+	      "the ask names the pair that got taken: %s", r.path);
+	join(q, dst, "a.txt");
+	join(other, dst, "b.txt");
+	if (strstr(r.path, "竞/a.txt") != NULL) {
+		CHECK(text_is(q, "RACE\n"), "the planted twin was not replaced");
+		CHECK(!exists(other), "and the pour took its own first copy back down");
+	} else {
+		CHECK(text_is(other, "RACE\n"), "the planted twin was not replaced");
+		CHECK(!exists(q), "and the pour took its own first copy back down");
+	}
+	CHECK(text_is(join(p, dst, "留.txt"), "KEEP\n"), "what the destination alone had stays");
+	rc = file_browser_clipboard_paste_merge(&b, FILE_CONFLICT_SKIP, &r);
+	CHECK_I(rc, 0, "the continuation with the answer 跳过 succeeds");
+	CHECK_I(r.ok, 1, "and it is a success");
+	CHECK_I(r.skipped, 1, "the raced pair skipped");
+	CHECK_I(r.succeeded, 1, "and the other entry poured in");
+	if (strstr(r.path, "竞/a.txt") != NULL) {
+		CHECK(text_is(q, "RACE\n"), "跳过 left the planted twin alone");
+		CHECK(text_is(other, "SRC-B\n"), "and the other entry poured in");
+	} else {
+		CHECK(text_is(other, "RACE\n"), "跳过 left the planted twin alone");
+		CHECK(text_is(q, "SRC-A\n"), "and the other entry poured in");
+	}
+	CHECK(text_is(join(p, srcdir, "竞/a.txt"), "SRC-A\n"), "the source stands whole");
+	CHECK(text_is(join(p, srcdir, "竞/b.txt"), "SRC-B\n"), "and the source stands whole");
+	file_browser_clipboard_clear(&b);
+	rm_rf(srcdir);
+	rm_rf(dst);
+
+	/* --- I-1: the staged copy answers for its own hook: the step fails,
+	 * the plain entry keeps the name, the source stands, and the fresh
+	 * name goes back down. --- */
+	join(srcdir, s.dir, "stage-src");
+	make_dir(srcdir, 0755);
+	join(dst, srcdir, "stage");
+	make_dir(dst, 0755);
+	make_file(join(p, dst, "a.txt"), "SRC-A\n", 0644);
+	join(dst, s.work, "stage");
+	make_file(dst, "PLAIN\n", 0644);
+	CHECK(file_browser_navigate(&b, srcdir) == 0, "navigate to the staged source");
+	CHECK(file_browser_select_single(&b, find_index(&b, "stage")) == 0, "select the folder");
+	CHECK(file_browser_clipboard_copy(&b) == 0, "copy it");
+	CHECK(file_browser_navigate(&b, s.work) == 0, "navigate to the destination");
+	file_browser_test_arm_fault(FILE_TEST_FAULT_STAGE, 1);
+	rc = file_browser_clipboard_paste(&b, FILE_CONFLICT_REPLACE, &r);
+	file_browser_test_arm_fault(FILE_TEST_FAULT_STAGE, 0);
+	CHECK(rc == -1 && !r.ok && r.failed == 1, "the failed stage is a failure (rc %d)", rc);
+	CHECK(text_is(dst, "PLAIN\n"), "the plain entry keeps the name");
+	CHECK(text_is(join(p, srcdir, "stage/a.txt"), "SRC-A\n"), "the source stands whole");
+	CHECK_I(debris_count(join(p, s.work, "no-such"), s.work), 0, "and the staged name went back down");
+	file_browser_clipboard_clear(&b);
+	rm_rf(srcdir);
+	rm_rf(dst);
+
+	/* --- A-1: the staged copy of a failed landing holds a read-only
+	 * folder; taking it back down gives every folder its removal bits
+	 * first, so nothing is left behind and the user's own bits are
+	 * untouched. (The old removal died on the read-only folder and left
+	 * the tree behind; this test ran red there.) --- */
+	join(srcdir, s.dir, "lock-src");
+	make_dir(srcdir, 0755);
+	join(dst, srcdir, "lock");
+	make_dir(dst, 0755);
+	make_dir(join(p, dst, "锁"), 0755);
+	make_file(join(p, dst, "锁/inner.txt"), "IN\n", 0644);
+	make_file(join(p, dst, "ok.txt"), "OK\n", 0644);
+	join(q, dst, "锁");
+	if (chmod(q, 0500) != 0)
+		die("cannot make the locked folder read-only: %s", strerror(errno));
+	join(dst, s.work, "lock");
+	make_file(dst, "OLD\n", 0644);
+	CHECK(file_browser_navigate(&b, srcdir) == 0, "navigate to the locked source");
+	CHECK(file_browser_select_single(&b, find_index(&b, "lock")) == 0, "select the folder");
+	CHECK(file_browser_clipboard_copy(&b) == 0, "copy it");
+	CHECK(file_browser_navigate(&b, s.work) == 0, "navigate to the destination");
+	file_browser_test_arm_fault(FILE_TEST_FAULT_PLACE, 1);
+	rc = file_browser_clipboard_paste(&b, FILE_CONFLICT_REPLACE, &r);
+	file_browser_test_arm_fault(FILE_TEST_FAULT_PLACE, 0);
+	CHECK(rc == -1 && !r.ok, "the failed landing is a failure");
+	CHECK(text_is(dst, "OLD\n"), "the old plain entry was put back");
+	CHECK(text_is(join(p, srcdir, "lock/ok.txt"), "OK\n"), "the source stands whole");
+	CHECK(text_is(join(p, srcdir, "lock/锁/inner.txt"), "IN\n"), "with its locked folder whole");
+	debris = debris_count(join(p, s.work, "no-such"), s.work);
+	CHECK_I(debris, 0, "and the staged copy went back down, read-only folder and all");
+	if (debris != 0) {
+		/* the red run leaves the tree behind; give it its bits and
+		 * clear it, so the sandbox can go away */
+		struct name_list l;
+
+		list_dir(s.work, &l);
+		for (size_t i = 0; i < l.count; ++i) {
+			char deep[PATH_MAX], deeplock[PATH_MAX];
+
+			if (strncmp(l.items[i], ".aik-dir-", 9) != 0)
+				continue;
+			join(deep, s.work, l.items[i]);
+			join(deeplock, deep, "锁");
+			(void)chmod(deep, 0700);
+			(void)chmod(deeplock, 0700);
+			rm_rf(deep);
+		}
+		free_names(&l);
+	}
+	if (chmod(join(p, srcdir, "lock/锁"), 0755) != 0)
+		die("cannot restore the locked folder: %s", strerror(errno));
+	file_browser_clipboard_clear(&b);
+	rm_rf(srcdir);
+	rm_rf(dst);
+
+	file_browser_close(&b);
+}
+
+
 
 /* -------------------------------------------------------------------------
  * The pairs a merging move meets besides folder-with-folder: a clipboard
@@ -3558,7 +4065,11 @@ static void test_merge_pairs(void)
 	CHECK_I(r.succeeded + moved_before, 1, "a.txt is at the destination across the two passes");
 	CHECK_I(r.skipped, 2, "both same-name pairs were skipped");
 	CHECK_I(r.err_no, 0, "with no error left");
-	CHECK_I(r.message[0], 0, "and no note: neither skip was a spared folder pair");
+	/* W5: a merge that finished says its own line. A carried nothing in
+	 * this pass (its pair was skipped without a why), so its line is the
+	 * story the first entry's result carries. */
+	CHECK(strstr(r.message, "已把「A」合并进这里的同名文件夹") != NULL,
+	      "the merge of A says its own line: %s", r.message);
 	CHECK_I(file_browser_clipboard_count(&b), 2, "both folders stay on the clipboard");
 	join(p, s.work, "B");
 	CHECK(text_is(p, "DST-B\n"), "the answer 跳过 leaves the file B as it is");
@@ -3670,9 +4181,14 @@ static void test_merge_pairs(void)
 	 * count, not `replaced`), and the file folder B replaced went there
 	 * as a whole (counted in replaced). Both wait there with records. */
 	CHECK_I(r.replaced, 1, "folder B's own replace counts, the walk's does not");
-	CHECK(strstr(r.message, "有 1 个同名项目被替换") != NULL &&
-	      strstr(r.message, "原来的项目在回收站里。") != NULL,
-	      "the walk's replace is said with a count: %s", r.message);
+	/* W5: the finished merge says its own line -- what moved in and what
+	 * was skipped. The count of the walk's replaces rides in the moved
+	 * count, and the Trash holds the old entries all the same. */
+	/* The paste carried two folders: A's line leads, and B's own word
+	 * (its replace went to the Trash) rides after it, as every note of
+	 * a multi-entry paste does. */
+	CHECK(strstr(r.message, "已把「A」合并进这里的同名文件夹：移入 1 项，跳过 0 项。") == r.message,
+	      "the finished merge of the first entry leads the message: %s", r.message);
 	join(q, s.data, "Trash/files");
 	CHECK(text_is(join(p, q, "same.txt"), "DST-SAME\n") && text_is(join(p, q, "B"), "DST-B\n"),
 	      "the old same.txt and the old file B wait in the Trash");
@@ -3849,8 +4365,19 @@ static void test_merge_pairs(void)
 	CHECK_I(file_browser_clipboard_count(&b), 3, "all three entries wait, the question unanswered");
 	moved_before = r.succeeded;
 	rc = file_browser_clipboard_paste_merge(&b, FILE_CONFLICT_SKIP, &r);
-	expect_ok(rc, &r, &b, 3 - moved_before, 1, NULL,
-		  "the continuation moves what the ask left and skips the pair");
+	/* W5: the merge of mA finished (what the ask left moved, the pair
+	 * skipped), and its own line rides where an empty message used to. */
+	CHECK_I(rc, 0, "the continuation moves what the ask left and skips the pair");
+	CHECK_I(r.ok, 1, "and it is a success");
+	CHECK_I(r.failed, 0, "and not a failure");
+	CHECK_I(r.succeeded, 3 - moved_before, "what the ask left moved");
+	CHECK_I(r.skipped, 1, "and the pair was skipped as the answer said");
+	CHECK_I(r.err_no, 0, "with no error left");
+	CHECK(strstr(r.message, "已把「mA」合并进这里的同名文件夹") != NULL,
+	      "the merge of mA says its own line: %s", r.message);
+	CHECK_I(file_browser_last_errno(&b), 0, "with no error left behind");
+	CHECK_S(file_browser_last_error_path(&b), "", "and no error path");
+	CHECK_I(b.error, 0, "and no error on the browser");
 	CHECK_I(file_browser_clipboard_count(&b), 1, "only the entry with work left stays");
 	join(q, srcdir, "mA");
 	CHECK_S(b.clipboard[0], q, "and that is folder mA");
@@ -4467,8 +4994,8 @@ static void test_replace_into_trash(void)
 			die("cannot make the cross locked subfolder unreadable: %s", strerror(errno));
 		CHECK(file_browser_navigate(&b, cross_dir) == 0, "navigate to the other filesystem");
 		rc = file_browser_rename(&b, "rn_new", "rn_old", FILE_CONFLICT_OVERWRITE, &r);
-		expect_fail(rc, &r, &b, EACCES, q,
-			    "a rename onto a tree that cannot be emptied, the Trash on another filesystem");
+		expect_skipped_by_trash(rc, &r, &b, EACCES, xsrc,
+					"a rename onto a tree that cannot be emptied, the Trash on another filesystem");
 		CHECK(text_is(join(p, xdst, "in.txt"), "IN\n") && exists(join(p, xsrc, "keep.txt")),
 		      "the source and the old target both stand where they were");
 		if (chmod(q, 0755) != 0)
@@ -4484,6 +5011,35 @@ static void test_replace_into_trash(void)
 		CHECK_I(file_browser_trash_count(&b), 1, "and it is all the Trash holds");
 		rm_rf(q);
 		(void)unlink(join(p, info, "rn_old.trashinfo"));
+		/* --- W5: 同盘移动（源与目的地都在另一个文件系统上、回收站在
+		 * 这边）盖住一棵取不下来的树：前置检查拒收，按跳过计，双方
+		 * 原地不动。 --- */
+		join(xsrc, cross_dir, "sd_src");
+		rm_rf(xsrc);
+		make_dir(xsrc, 0755);
+		make_dir(join(p, xsrc, "sd_new"), 0755);
+		make_file(join(p, join(q, xsrc, "sd_new"), "in.txt"), "IN\n", 0644);
+		join(xdst, cross_dir, "sd_new");
+		rm_rf(xdst);
+		make_dir(xdst, 0755);
+		make_file(join(p, xdst, "keep.txt"), "KEEP\n", 0644);
+		make_dir(join(p, xdst, "locked"), 0755);
+		make_file(join(p, join(q, xdst, "locked"), "b.txt"), "B\n", 0644);
+		join(q, xdst, "locked");
+		if (chmod(q, 0000) != 0)
+			die("cannot make the same-disk locked subfolder unreadable: %s", strerror(errno));
+		CHECK(file_browser_navigate(&b, xsrc) == 0, "navigate to the same-disk source");
+		rc = file_browser_move_path(&b, "sd_new", cross_dir, FILE_CONFLICT_OVERWRITE, &r);
+		expect_skipped_by_trash(rc, &r, &b, EACCES, q,
+					"a same-disk move onto a tree that cannot be emptied, the Trash on another filesystem");
+		CHECK(text_is(join(p, xdst, "keep.txt"), "KEEP\n") && text_is(join(p, join(q, xsrc, "sd_new"), "in.txt"), "IN\n"),
+		      "the old target and the source both stand where they were");
+		check_no_temp_files(cross_dir, "temporary names left behind on the other filesystem");
+		if (chmod(q, 0755) != 0)
+			die("cannot restore the same-disk locked subfolder: %s", strerror(errno));
+		rm_rf(xsrc);
+		rm_rf(xdst);
+
 		CHECK(file_browser_navigate(&b, s.work) == 0, "navigate back to the work directory");
 		CHECK_I(file_browser_trash_count(&b), 0, "the Trash is empty for the copies that follow");
 	} else {
@@ -5663,6 +6219,8 @@ static void disarm_faults(void)
 	file_browser_test_arm_fault(FILE_TEST_FAULT_EXCHANGE, 0);
 	file_browser_test_arm_fault(FILE_TEST_FAULT_SWAP_OLD, 0);
 	file_browser_test_arm_fault(FILE_TEST_FAULT_PLACE, 0);
+	file_browser_test_arm_fault(FILE_TEST_FAULT_STAGE, 0);
+	file_browser_test_arm_fault(FILE_TEST_FAULT_RACE_TWIN, 0);
 }
 
 /* Four files and a directory with one file, whose names carry `mark`, so two
@@ -6372,6 +6930,8 @@ int main(int argc, char **argv)
 		{ "clipboard", test_clipboard },
 		{ "merging moves", test_merge_move },
 		{ "merging pairs", test_merge_pairs },
+		{ "copy merge and self paste", test_copy_merge },
+		{ "copy merge answers and races", test_copy_merge_answers },
 		{ "file on folder rules", test_file_on_folder_rules },
 		{ "replace into Trash", test_replace_into_trash },
 		{ "trash", test_trash },

@@ -14,6 +14,11 @@ enum files_ui_dialog { FILES_DIALOG_NONE, FILES_DIALOG_PASTE, FILES_DIALOG_MERGE
 		       FILES_DIALOG_RESTORE, FILES_DIALOG_RENAME, FILES_DIALOG_DELETE, FILES_DIALOG_EMPTY };
 enum files_ui_menu { FILES_MENU_NONE, FILES_MENU_CONTEXT, FILES_MENU_SORT };
 enum files_ui_arrow { FILES_ARROW_UP, FILES_ARROW_DOWN, FILES_ARROW_LEFT, FILES_ARROW_RIGHT };
+/* The tools of the toolbar, from the left. The window lays them out where
+ * their words fit the face on show (a wider word takes a wider button) and
+ * keeps the rects it drew in the view, so a click finds what was drawn. */
+enum files_tool { TOOL_BACK, TOOL_FORWARD, TOOL_UP, TOOL_NEW, TOOL_COPY, TOOL_CUT, TOOL_PASTE, TOOL_DELETE,
+		  TOOL_USE, TOOL_SEARCH, TOOL_SORT, TOOL_REFRESH, TOOL_HIDDEN, TOOL_COUNT };
 /* What an interaction did: nothing, something to paint, or something to paint
  * and the window is done (FILES_UI_CLOSE). */
 enum files_ui_result { FILES_UI_IGNORED, FILES_UI_HANDLED, FILES_UI_CLOSE };
@@ -73,6 +78,7 @@ struct files_ui {
 	struct files_rect crumbs[FILE_DEPTH];	/* the crumbs of the path, the current one first */
 	unsigned char crumb_level[FILE_DEPTH];
 	size_t crumb_count;
+	struct files_rect tool_rects[TOOL_COUNT];	/* the toolbar as it was drawn last; width 0: not drawn yet */
 };
 
 /* The window's owner and the window's corner on the desktop. */

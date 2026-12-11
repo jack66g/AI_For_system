@@ -33,10 +33,9 @@ enum {
 	BLANK = 0xf2f4ef, RULE = 0xd9e2dc, THUMB = 0x9fb5ae,
 };
 
-enum files_tool { TOOL_BACK, TOOL_FORWARD, TOOL_UP, TOOL_NEW, TOOL_COPY, TOOL_CUT, TOOL_PASTE, TOOL_DELETE,
-		  TOOL_USE, TOOL_SEARCH, TOOL_SORT, TOOL_REFRESH, TOOL_HIDDEN, TOOL_COUNT };
-
-/* The toolbar, from the left. */
+/* The toolbar, from the left. The x and width are the layout a word that
+ * fits its slot keeps; a wider word takes a wider button, and the row closes
+ * up again around the search box (see toolbar_layout). */
 static const struct { int x, width; const char *label; } tools[TOOL_COUNT] = {
 	[TOOL_BACK] = { 14, 44, NULL }, [TOOL_FORWARD] = { 62, 44, NULL }, [TOOL_UP] = { 110, 44, NULL },
 	[TOOL_NEW] = { 174, 128, "新建文件夹" }, [TOOL_COPY] = { 310, 56, "复制" }, [TOOL_CUT] = { 374, 56, "剪切" },
@@ -55,14 +54,20 @@ static int inside(struct files_rect r, int x, int y)
 	return x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height;
 }
 
-static struct files_rect tool_rect(int tool)
+/* The rect of a tool as the window drew it last; before the first draw, the
+   fixed table's place (the tests that click without a surface). */
+static struct files_rect tool_rect(const struct files_ui *view, int tool)
 {
+	if (view && view->tool_rects[tool].width > 0)
+		return view->tool_rects[tool];
 	return rect(tools[tool].x, FW_TOOLBAR_Y, tools[tool].width, FW_TOOLBAR_H);
 }
 
-static struct files_rect search_rect(void)
+static struct files_rect search_rect(const struct files_ui *view)
 {
-	return rect(tools[TOOL_SEARCH].x + 2, FW_TOOLBAR_Y + 2, tools[TOOL_SEARCH].width - 4, FW_TOOLBAR_H - 4);
+	struct files_rect box = tool_rect(view, TOOL_SEARCH);
+
+	return rect(box.x + 2, FW_TOOLBAR_Y + 2, box.width - 4, FW_TOOLBAR_H - 4);
 }
 
 static struct files_rect place_rect(int place)
@@ -116,6 +121,31 @@ static int measure(const struct paint *p, int size, const char *value)
 
 	return (int)((int64_t)files_text_width(p->s, pixels < 1 ? 1 : pixels, value, 0, strlen(value)) *
 		     DESKTOP_WIDTH / (p->s->width ? p->s->width : 1));
+}
+
+/* The room on one row that label() needs to show `value` whole here: the
+ * width of the text itself plus the glyph of room it keeps behind the text
+ * for the ellipsis it would draw otherwise -- a room the last glyph covers
+ * by itself when it is as wide as that (a CJK glyph is, an ASCII one is
+ * not), so the width alone is what fits there. In logical pixels. */
+static int label_room(const struct paint *p, int size, const char *value)
+{
+	size_t len = strlen(value), at = len;
+	int pixels = size * p->s->width / DESKTOP_WIDTH;
+	int whole, prev, last, width;
+
+	if (pixels < 1)
+		pixels = 1;
+	whole = files_text_width(p->s, pixels, value, 0, len);
+	width = (int)((int64_t)whole * DESKTOP_WIDTH / (p->s->width ? p->s->width : 1));
+	if (!len)
+		return width;
+	--at;		/* the last byte belongs to the last rune */
+	while (at > 0 && ((unsigned char)value[at] & 0xC0) == 0x80)
+		--at;	/* back to that rune's first byte */
+	prev = files_text_width(p->s, pixels, value, 0, at);
+	last = whole - prev;
+	return width + (size > last ? size - last : 0);
 }
 
 static void text_right(const struct paint *p, int right, int y, int size, uint32_t color, const char *value)
@@ -661,7 +691,11 @@ static void select_row(struct files_ui *view, int index, int ctrl, int shift)
 		file_browser_select_clear(b);
 		return;
 	}
-	(void)(ctrl ? file_browser_select_toggle(b, (size_t)index) :
+	/* Ctrl+Shift is the range ADD of the GTK habit: from the anchor to the
+	 * row, joining what is selected already. Ctrl alone toggles the row,
+	 * Shift alone replaces with the range, plain clicks pick one. */
+	(void)(ctrl && shift ? file_browser_select_range_add(b, (size_t)index) :
+	       ctrl ? file_browser_select_toggle(b, (size_t)index) :
 	       shift ? file_browser_select_to(b, (size_t)index) : file_browser_select_single(b, (size_t)index));
 	(void)shown(view, index);
 }
@@ -781,12 +815,14 @@ static void paste(struct files_ui *view)
 		char file_on_folder[NAME_MAX + 1];
 		size_t folders;
 
-		/* A move onto a same-name folder asks what a copy never does:
-		 * pour it in, swap it out whole, or leave everything be. The
-		 * question counts the folder pairs alone — an entry meeting a
-		 * plain file is the file question the merge asks on its way. */
+		/* A move or a copy onto a same-name folder asks the same
+		 * question: pour it in (asking about the files met on the
+		 * way), swap the old folder out whole, or leave everything
+		 * be. The question counts the folder pairs alone — an entry
+		 * meeting a plain file is the file question the merge asks on
+		 * its way. */
 		folders = file_browser_paste_folder_conflict(b, folder);
-		if (b->clipboard_op == FILE_CLIPBOARD_CUT && folders > 0) {
+		if (folders > 0) {
 			view->paste_merge = 1;
 			dialog_open(view, FILES_DIALOG_MERGE, folder, folders);
 			return;
@@ -811,6 +847,10 @@ static void paste_apply(struct files_ui *view, enum file_conflict_policy policy)
 	struct file_browser *b = &view->browser;
 	struct file_op_result result;
 	size_t moved, skipped, replaced;
+	/* How many entries this paste was given: the clipboard shrinks as a
+	 * cut entry leaves it, and a single-entry paste shows the engine's
+	 * own line for a merge as the whole story. */
+	size_t paste_size = file_browser_clipboard_count(b);
 	int cut = file_browser_clipboard_op(b) == FILE_CLIPBOARD_CUT;
 	int merge = view->paste_merge;
 	int rc;
@@ -861,13 +901,28 @@ static void paste_apply(struct files_ui *view, enum file_conflict_policy policy)
 		else
 			files_ui_engine_error(view, L_("粘贴失败"), &result);
 	} else if (result.message[0] && moved) {
-		/* A word of the engine's own — a spared pair, a merge that had
-		   nothing to carry, or where the old entries of a replace went —
-		   says more than the plain counting. When every entry that came
-		   took the place of an old one, and nothing was skipped, that
-		   word is the whole story: the engine's line for one entry, a
-		   count for more. */
-		if (replaced == moved && !skipped) {
+		/* The finished merge of the one entry is its own story, with
+		   what the passes before the question carried counted in. A
+		   word of the engine's — a spared pair, or where the old
+		   entries of a replace went — says more than the plain
+		   counting. When every entry that came took the place of an
+		   old one, and nothing was skipped, that word is the whole
+		   story: the engine's line for one entry, a count for more. */
+		if (merge && paste_size == 1 && base_name(result.path)[0]) {
+			char note[64];
+
+			note[0] = '\0';
+			if (skipped)
+				snprintf(note, sizeof(note),
+					 LN_("，同名的项目跳过了 %zu 项", (long)skipped), skipped);
+			/* The English wording counts neutrally (the nouns do
+			   not follow the numbers), so one form serves every
+			   count and L_() carries it. */
+			say(view, 0,
+			    cut ? L_("已把「%s」合并进这里的同名文件夹：移入 %zu 项%s。") :
+			      L_("已把「%s」合并进这里的同名文件夹：复制了 %zu 项%s。"),
+			    base_name(result.path), moved, note);
+		} else if (replaced == moved && !skipped) {
 			if (moved == 1)
 				say(view, 0, "%s", result.message);
 			else
@@ -1463,14 +1518,15 @@ static enum files_ui_result dialog_run(struct files_ui *view, const struct files
 		break;
 	case FILES_DIALOG_MERGE:
 		/* 合并 pours the folder into its same-name twin, entry by
-		 * entry, and asks the old question when a file meets one;
-		 * 替换 swaps the old folder out whole, as a move always did. */
+		 * entry, and asks the old question when an entry meets one;
+		 * 替换 swaps the old folder out whole -- into the Trash, and
+		 * a move or a copy alike. */
 		if (item == 0) {
 			view->paste_merge = 1;
 			paste_apply(view, FILE_CONFLICT_MERGE);
 		} else if (item == 1) {
 			view->paste_merge = 0;
-			paste_apply(view, FILE_CONFLICT_OVERWRITE);
+			paste_apply(view, FILE_CONFLICT_REPLACE);
 		}
 		break;
 	case FILES_DIALOG_MERGE_ASK:
@@ -1565,20 +1621,73 @@ static int tool_glyph(int tool)
 	}
 }
 
+/* The toolbar's layout, by the room the words take in the face on show. A
+ * word that fits its fixed slot keeps that slot and the row is the table's
+ * own, to the pixel; a wider word (the English one) takes a wider button,
+ * the left row runs on from where it starts, the right row keeps its right
+ * edge, and the search box takes what is left between them. The rects go
+ * into the view, so a click finds what was drawn. */
+static void toolbar_layout(const struct paint *p, struct files_ui *view)
+{
+	int width[TOOL_COUNT], x, right, search_x, search_w;
+
+	for (int tool = 0; tool < TOOL_COUNT; ++tool) {
+		width[tool] = tools[tool].width;
+		if (tools[tool].label) {
+			int need = label_room(p, 16, L_(tools[tool].label));
+
+			need += tool_glyph(tool) >= 0 ? 48 : 20;
+			if (need > width[tool])
+				width[tool] = need;
+		}
+	}
+	/* The left row: back, forward, up where they stand, then the labeled
+	 * tools from the table's starting place, 8 px apart. */
+	for (int tool = TOOL_BACK; tool <= TOOL_UP; ++tool)
+		view->tool_rects[tool] = rect(tools[tool].x, FW_TOOLBAR_Y, width[tool], FW_TOOLBAR_H);
+	x = tools[TOOL_NEW].x;
+	for (int tool = TOOL_NEW; tool <= TOOL_DELETE; ++tool) {
+		if (tool == TOOL_USE)
+			continue;
+		if (!tool_shown(view, tool))
+			continue;
+		view->tool_rects[tool] = rect(x, FW_TOOLBAR_Y, width[tool], FW_TOOLBAR_H);
+		x += width[tool] + 8;
+	}
+	if (tool_shown(view, TOOL_USE))
+		view->tool_rects[TOOL_USE] = rect(x, FW_TOOLBAR_Y, width[TOOL_USE], FW_TOOLBAR_H);
+	/* The right row: hidden files, refresh, sort, 6 px apart, ending at
+	 * the table's right edge. */
+	right = tools[TOOL_HIDDEN].x + tools[TOOL_HIDDEN].width;
+	for (int tool = TOOL_HIDDEN; tool >= TOOL_SORT; --tool) {
+		view->tool_rects[tool] = rect(right - width[tool], FW_TOOLBAR_Y, width[tool], FW_TOOLBAR_H);
+		right -= width[tool] + 6;
+	}
+	/* The search box between them: from the table's place when the left
+	   row is short of it, else just past the row. */
+	search_x = x - 8 + 16 > tools[TOOL_SEARCH].x ? x - 8 + 16 : tools[TOOL_SEARCH].x;
+	search_w = view->tool_rects[TOOL_SORT].x - 8 - search_x;
+	if (search_w < 120)
+		search_w = 120;
+	view->tool_rects[TOOL_SEARCH] = rect(search_x, FW_TOOLBAR_Y, search_w, FW_TOOLBAR_H);
+}
+
 static void toolbar_draw(const struct paint *p, struct files_ui *view, const char *preedit)
 {
-	struct files_rect search = search_rect();
+	struct files_rect search;
 	struct files_text_style style = { INK, BLANK, view->focus == FILES_FOCUS_SEARCH ? RING : IDLE,
 					  SELECTED, DIM, ACCENT, 16 };
 
+	toolbar_layout(p, view);
 	for (int tool = 0; tool < TOOL_COUNT; ++tool) {
 		if (!tool_shown(view, tool))
 			continue;
 		if (tool == TOOL_SEARCH)
 			continue;
-		button(p, tool_rect(tool), L_(tools[tool].label), tool_glyph(tool), tool_enabled(view, tool),
+		button(p, view->tool_rects[tool], L_(tools[tool].label), tool_glyph(tool), tool_enabled(view, tool),
 		       tool == TOOL_HIDDEN && view->browser.show_hidden, tool == TOOL_USE);
 	}
+	search = search_rect(view);
 	glyph(p, GLYPH_SEARCH, search.x + 9, search.y + (search.height - 20) / 2, 20,
 	      view->search_box.length ? MUTE : DIM, PANEL);
 	files_text_draw(p->s, &view->search_box, p->x + search.x + 32, p->y + search.y, search.width - 36, search.height,
@@ -1599,7 +1708,11 @@ static void path_draw(struct paint *p, struct files_ui *view)
 	view->crumb_count = 0;
 	for (size_t level = b->depth; level-- > 0;) {
 		const char *label = level ? b->folder[level] : root;
-		int width = measure(p, 16, label) + 22, x = right - width;
+		/* label() keeps a glyph of room behind the text for the
+		 * ellipsis it would draw: the English tier, whose words run
+		 * longer, gives the chip that much more, and the Chinese chip
+		 * keeps the width it has always had. */
+		int width = measure(p, 16, label) + (desktop_lang_is_en() ? 32 : 22), x = right - width;
 		struct files_rect chip;
 
 		if (width > 240)
@@ -1656,7 +1769,13 @@ static void sidebar_draw(struct paint *p, struct files_ui *view)
 			paper = FOCUS;
 		}
 		glyph(p, glyphs[place], r.x + 9, r.y + (r.height - 22) / 2, 22, ink, paper);
-		text(p, r.x + 42, r.y + (r.height - 16) / 2, 76, 16, ink, info->label);
+		{
+			int room = 76;
+
+			if (desktop_lang_is_en() && measure(p, 16, info->label) + 16 > room)
+				room = measure(p, 16, info->label) + 16;
+			text(p, r.x + 42, r.y + (r.height - 16) / 2, room, 16, ink, info->label);
+		}
 		/* The sidebar says whether the trash holds anything. */
 		if (place == FILE_PLACE_TRASH) {
 			if (trashed)
@@ -1668,10 +1787,27 @@ static void sidebar_draw(struct paint *p, struct files_ui *view)
 	}
 	fill(p, rect(FW_PLACE_X + 14, y, FW_PLACE_W - 28, 1), 0, RULE);
 	y += 12;
-	for (size_t i = 0; i < sizeof(hints) / sizeof(hints[0]); ++i) {
-		const char *line = view->wallpaper ? (i < sizeof(picking) / sizeof(picking[0]) ? picking[i] : NULL) : hints[i];
-		if (line)
-			text(p, FW_PLACE_X + 14, y + (int)i * 22, FW_PLACE_W - 28, 13, MUTE, L_(line));
+	{
+		/* The English words of the wider hints break at spaces and the
+		 * rows that follow follow them down; the Chinese rows keep
+		 * their step. A hint that would run past the bottom of the
+		 * sidebar is left out rather than drawn over what sits under
+		 * it (the English tier only; the Chinese rows all fit). */
+		int bottom = FW_BODY_Y + FW_HEADER_H + FW_ROWS * FW_ROW_H, at = y;
+
+		for (size_t i = 0; i < sizeof(hints) / sizeof(hints[0]); ++i) {
+			const char *line = view->wallpaper ? (i < sizeof(picking) / sizeof(picking[0]) ? picking[i] : NULL) : hints[i];
+			int room = FW_PLACE_W - 28, need, rows_of;
+
+			if (!line)
+				continue;
+			need = desktop_lang_is_en() ? label_room(p, 13, L_(line)) : 0;
+			rows_of = need > 2 * room - 12 ? 3 : need > room ? 2 : 1;
+			if (at + (rows_of - 1) * 20 + 13 > bottom)
+				break;		/* the English tier only; the Chinese rows all fit */
+			lines(p, FW_PLACE_X + 14, at, room, 13, rows_of, MUTE, L_(line));
+			at += 22 + (rows_of - 1) * 20;
+		}
 	}
 }
 
@@ -1772,8 +1908,9 @@ static void list_draw(struct paint *p, struct files_ui *view)
 	}
 	if (!total) {
 		int width = measure(p, 18, empty);
+		int room = desktop_lang_is_en() ? width + 22 : width + 4;
 
-		text(p, list.x + (list.width - width) / 2, list.y + 190, width + 4, 18, b->error ? WARN : MUTE, empty);
+		text(p, list.x + (list.width - width) / 2, list.y + 190, room, 18, b->error ? WARN : MUTE, empty);
 		if (b->error) {
 			const char *reason = files_ui_errno_text(file_browser_last_errno(b));
 
@@ -1843,7 +1980,13 @@ static void menu_draw(struct paint *p, struct files_ui *view)
 		}
 		if (item->checked)
 			glyph(p, GLYPH_CHECK, row.x + 12, row.y + (row.height - 20) / 2, 20, ACCENT, paper);
-		text(p, row.x + 40, row.y + (row.height - 16) / 2, row.width - (item->hint[0] ? 132 : 52), 16, ink, item->label);
+		{
+			int room = row.width - (item->hint[0] ? 132 : 52);
+
+			if (desktop_lang_is_en() && measure(p, 16, item->label) + 16 > room)
+				room = measure(p, 16, item->label) + 16;
+			text(p, row.x + 40, row.y + (row.height - 16) / 2, room, 16, ink, item->label);
+		}
 		if (item->hint[0])
 			text_right(p, row.x + row.width - 10, row.y + (row.height - 14) / 2, 14, MUTE, item->hint);
 	}
@@ -1868,19 +2011,6 @@ static void dialog_draw(struct paint *p, struct files_ui *view)
 			else
 				snprintf(body, sizeof(body), L_("要粘贴的项目里有 %zu 个在这里是文件夹，不会替换。"),
 					 view->dialog_count);
-		} else if (file_browser_paste_pours_folder(&view->browser)) {
-			/* A copy that meets a same-name folder: 替换 pours the copy
-			 * into the folder already there, replacing the same-name
-			 * entries inside it one by one — and each one replaced has
-			 * its old entry go to the Trash. */
-			if (view->dialog_count == 1)
-				snprintf(body, sizeof(body),
-					 L_("「%s」在这里已经有一个同名的文件夹。替换会把两者合并，里面被替换的同名项目，原来的进回收站。"),
-					 name);
-			else
-				snprintf(body, sizeof(body),
-					 L_("要粘贴的项目里有 %zu 个在这里已经存在，例如「%s」。替换会合并同名的文件夹，里面被替换的同名项目，原来的进回收站。"),
-					 view->dialog_count, name);
 		} else if (view->dialog_count == 1) {
 			snprintf(body, sizeof(body), L_("「%s」在这里已经存在。替换会把原来的项目放进回收站。"), name);
 		} else {
@@ -1890,32 +2020,41 @@ static void dialog_draw(struct paint *p, struct files_ui *view)
 		}
 		break;
 	case FILES_DIALOG_MERGE:
-		title = L_("移动到同名文件夹");
-		/* 替换 here swaps the old folder out whole: it goes into the
-		 * Trash, and can be restored from there. */
+		/* A move and a copy ask the same question at a same-name
+		 * folder. 合并 pours the entries in one by one (and asks the
+		 * old question at a same-name file); 替换 swaps the old folder
+		 * out whole: it goes into the Trash, and can be restored from
+		 * there. */
+		title = file_browser_clipboard_op(&view->browser) == FILE_CLIPBOARD_COPY ?
+			L_("复制到同名文件夹") : L_("移动到同名文件夹");
 		if (view->dialog_count == 1)
 			snprintf(body, sizeof(body),
-				 L_("「%s」在这里已经有一个同名的文件夹。替换会把原来的整个文件夹放进回收站。"), name);
+				 L_("「%s」在这里已经有一个同名的文件夹。合并会并进去；替换会把原来的整个文件夹放进回收站。"), name);
+		else if (file_browser_clipboard_op(&view->browser) == FILE_CLIPBOARD_COPY)
+			snprintf(body, sizeof(body),
+				 L_("要复制的项目里有 %zu 个在这里已经有同名的文件夹，例如「%s」。合并会并进去；替换会把原来的文件夹放进回收站。"),
+				 view->dialog_count, name);
 		else
 			snprintf(body, sizeof(body),
-				 L_("要移动的项目里有 %zu 个同名的文件夹，例如「%s」。替换会把原来的文件夹放进回收站。"),
+				 L_("要移动的项目里有 %zu 个同名的文件夹，例如「%s」。合并会并进去；替换会把原来的文件夹放进回收站。"),
 				 view->dialog_count, name);
 		break;
 	case FILES_DIALOG_MERGE_ASK:
 		/* The file question of a merging paste: which name is taken
 		 * where (the engine says it), that the answer decides this
-		 * file and every same-name file still to come in this move,
+		 * entry and every same-name entry still to come in this move,
 		 * and what 取消 of the question spares. When the name belongs
 		 * to a folder, the body also says why there is no 替换; when
 		 * there is one, it says where the old entry goes. */
-		title = L_("移动到同名文件夹");
+		title = file_browser_clipboard_op(&view->browser) == FILE_CLIPBOARD_COPY ?
+			L_("复制到同名文件夹") : L_("移动到同名文件夹");
 		if (view->dialog_reason[0])
 			snprintf(body, sizeof(body),
-				 L_("%s%s这个答案也用于这次移动里其余的同名文件。取消：剩下的不再移动，已移入的保留。"),
+				 L_("%s%s这个答案也用于这次粘贴里其余的同名文件。取消：剩下的不再粘贴，已粘贴的保留。"),
 				 view->dialog_reason, view->dialog_no_replace ? "" : L_("替换会把原来的项目放进回收站。"));
 		else
 			snprintf(body, sizeof(body),
-				 L_("「%s」在这里已存在。%s这个答案也用于这次移动里其余的同名文件。取消：剩下的不再移动，已移入的保留。"),
+				 L_("「%s」在这里已存在。%s这个答案也用于这次粘贴里其余的同名文件。取消：剩下的不再粘贴，已粘贴的保留。"),
 				 name, view->dialog_no_replace ? "" : L_("替换会把原来的项目放进回收站。"));
 		break;
 	case FILES_DIALOG_RENAME:
@@ -2019,7 +2158,7 @@ int files_ui_text_at(const struct files_ui *view, int left, int top, int x, int 
 		return 0;
 	if (view->focus == FILES_FOCUS_NAME)
 		return inside(name_rect(view), x - left, y - top);
-	return inside(search_rect(), x - left, y - top);
+	return inside(search_rect(view), x - left, y - top);
 }
 
 int files_ui_focus_field(struct files_ui *view, int left, int top, struct canvas_text_field *field)
@@ -2031,7 +2170,7 @@ int files_ui_focus_field(struct files_ui *view, int left, int top, struct canvas
 		r = name_rect(view);
 		box = &view->name_box;
 	} else if (view->focus == FILES_FOCUS_SEARCH) {
-		r = search_rect();
+		r = search_rect(view);
 		r.x += 32;
 		r.width -= 36;
 		box = &view->search_box;
@@ -2087,7 +2226,7 @@ static enum files_ui_result tool_run(struct files_ui *view, const struct files_u
 		entry = index >= 0 ? file_browser_entry(b, (size_t)index) : NULL;
 		return entry && !S_ISDIR(entry->info.st_mode) ? choose(view, host, entry) : FILES_UI_HANDLED;
 	case TOOL_SORT:
-		menu_open(view, FILES_MENU_SORT, -1, tools[TOOL_SORT].x, FW_TOOLBAR_Y + FW_TOOLBAR_H + 4);
+		menu_open(view, FILES_MENU_SORT, -1, tool_rect(view, TOOL_SORT).x, FW_TOOLBAR_Y + FW_TOOLBAR_H + 4);
 		break;
 	case TOOL_REFRESH: refresh(view); break;
 	case TOOL_HIDDEN: hidden(view); break;
@@ -2125,14 +2264,14 @@ enum files_ui_result files_ui_click(struct files_ui *view, const struct files_ui
 			name_confirm(view, 1);
 		return FILES_UI_HANDLED;
 	}
-	if (inside(search_rect(), at_x, at_y)) {
+	if (inside(search_rect(view), at_x, at_y)) {
 		view->last_row = -1;
 		view->focus = FILES_FOCUS_SEARCH;
 		view->search_box.cursor = view->search_box.anchor = view->search_box.length;
 		return FILES_UI_HANDLED;
 	}
 	for (tool = 0; tool < TOOL_COUNT; ++tool)
-		if (tool != TOOL_SEARCH && tool_shown(view, tool) && inside(tool_rect(tool), at_x, at_y)) {
+		if (tool != TOOL_SEARCH && tool_shown(view, tool) && inside(tool_rect(view, tool), at_x, at_y)) {
 			view->last_row = -1;
 			return tool_run(view, host, tool);
 		}
@@ -2330,6 +2469,10 @@ enum files_ui_result files_ui_arrow(struct files_ui *view, const struct files_ui
 {
 	static const int codes[4] = { FILES_KEY_UP, FILES_KEY_DOWN, FILES_KEY_LEFT, FILES_KEY_RIGHT };
 
+	/* A key press puts a pending double click away, as a click anywhere
+	   but the same row does: click a row, walk away with the keys, and
+	   the next click on that row is a first click again. */
+	view->last_row = -1;
 	if ((unsigned)arrow < 4)
 		return cursor(view, host, codes[arrow], (shift ? FILES_MOD_SHIFT : 0) | (ctrl ? FILES_MOD_CTRL : 0));
 	return FILES_UI_HANDLED;
@@ -2344,6 +2487,9 @@ enum files_ui_result files_ui_sequence(struct files_ui *view, const struct files
 	int f2 = (len == 3 && !memcmp(seq, "\x1bOQ", 3)) || (len == 4 && !memcmp(seq, "\x1b[[B", 4)) ||
 		 (len == 5 && !memcmp(seq, "\x1b[11~", 5));
 	int confirm = len >= 7 && !memcmp(seq, "\x1b[13;", 5) && seq[len - 1] == 'u';
+
+	/* Any key press puts a pending double click away. */
+	view->last_row = -1;
 
 	if (f2 || confirm) {
 		if (view->focus == FILES_FOCUS_NAME) {
@@ -2369,6 +2515,11 @@ enum files_ui_result files_ui_key(struct files_ui *view, const struct files_ui_h
 {
 	struct file_browser *b = &view->browser;
 	int total = (int)b->total_count, index = focused(view);
+
+	/* Any key press puts a pending double click away: click a row, go up
+	   a level with the keys, and a click on the same row number within
+	   the double click's time is not its second click. */
+	view->last_row = -1;
 
 	switch (view->focus) {
 	case FILES_FOCUS_NAME:
