@@ -22,6 +22,16 @@
  * 手法同 test_shell_pty/test_w2_confirm_pty：fixture 隔离（HOME/DB/
  * model.toml/policy 桩）、mock LLM（127.0.0.1 绝无真网）、gate skip。
  * 前置：../../../user/ai-runtime/occ/occ 已构建；未构建诚实 skip。
+ * 沙箱可用性前置（W6）：判据同 occ sb_bin()/occ_sandbox_bash_ex 可用性门；
+ * 不可用则 T1..T10 整段诚实 skip（这些段的 /~ 命令必在 setup 阶段被拒，
+ * 块尾是 sandbox-fail 而非 exit=，硬等只会超时红），保留 enter 与 T11
+ * （/exit 注销语义与沙箱无关）；摘要行写出 skipped 数。前置只挡「环境里
+ * 没有可用的沙箱」，不挡「沙箱本身坏了」（探测说可用而 run 失败照跑照红）。
+ * 输出行首锚（W6 §B）：渲染器逐行 CUP 定位（tui_core.c:853-856 发
+ * ESC[row;colH）、行间无 \r\n——「\r\n行首」锚不存在，但块内容行固定
+ * 从第 2 列起画，行首锚取 ESC[<行>;2H+行文（";2H"+needle，80/100 列
+ * 两种屏宽实测命中，logs/pty-raw-*）；只有行中needle（t5 的 PLAIN，
+ * 行首是 SGR+RED）退用块头命中锚（wait_after_anchor）。
  */
 #define _XOPEN_SOURCE 700
 #define _DEFAULT_SOURCE 1
@@ -41,7 +51,7 @@
 #include <time.h>
 #include <unistd.h>
 
-static int n_ok, n_fail;
+static int n_ok, n_fail, n_skip;
 
 #define OK(cond, name) do { \
 	if (cond) { n_ok++; } \
@@ -285,6 +295,57 @@ static void w_chunked(int fd, const char *s, size_t n)
 	}
 }
 
+/* ---- 沙箱可用性前置（W6；判据同 occ occ_sandbox_bash_ex 的可用性门，
+ * 手法 test_shell_pty 同款）：二进制定位同 sandbox.c sb_bin()——
+ * OCC_SANDBOX_BIN → AIKERNEL_SANDBOX_BIN → /usr/local/bin/aik-sandbox，
+ * 可执行；--occ-probe 输出含 --rw-path；非 root 还须含 --userns
+ * （CON-02(d) 起）。不可用时 /~ 必在 setup 阶段拒绝（红线：不降级裸跑），
+ * 块尾是 sandbox-fail 而非 exit=——诚实 skip，不硬等超时红。 ---- */
+static int sandbox_usable(char *why, size_t whycap)
+{
+	const char *bin;
+	char cmd[1200];
+	static char probe[65536];	/* 采满整段输出再 strstr：occ 自己的
+					 * sb_probe 采到 1MB（sandbox.c:87）、
+					 * 门禁探针采全量；旧版沙箱的 usage
+					 * 文本超 512B，截断会误报缺 --rw-path */
+	FILE *p;
+	size_t n;
+
+	bin = getenv("OCC_SANDBOX_BIN");
+	if (!bin || !bin[0])
+		bin = getenv("AIKERNEL_SANDBOX_BIN");
+	if (!bin || !bin[0])
+		bin = "/usr/local/bin/aik-sandbox";
+	if (access(bin, X_OK) != 0) {
+		snprintf(why, whycap, "%s 不存在或不可执行", bin);
+		return 0;
+	}
+	if (strchr(bin, '\'')) {
+		snprintf(why, whycap, "%s 路径含单引号，无法安全探测", bin);
+		return 0;
+	}
+	snprintf(cmd, sizeof(cmd), "'%s' --occ-probe 2>/dev/null", bin);
+	p = popen(cmd, "r");
+	if (!p) {
+		snprintf(why, whycap, "%s --occ-probe 无法启动", bin);
+		return 0;
+	}
+	n = fread(probe, 1, sizeof(probe) - 1, p);
+	pclose(p);
+	probe[n] = '\0';
+	if (!strstr(probe, "--rw-path")) {
+		snprintf(why, whycap, "%s 探测缺 --rw-path（版本过旧）", bin);
+		return 0;
+	}
+	if (geteuid() != 0 && !strstr(probe, "--userns")) {
+		snprintf(why, whycap, "%s 探测缺 --userns（非 root 无特权沙箱）",
+			 bin);
+		return 0;
+	}
+	return 1;
+}
+
 /* ---- mock LLM（tests/console/tui/mock_w2_llm.py；python3，127.0.0.1） ---- */
 
 static pid_t mock_start(int port, const char *reqdir)
@@ -459,6 +520,8 @@ int main(void)
 	char occbin[160], reqdir[160], subdir[192], w2dir[192], w2del[192];
 	char marker[256], w2keep[256], w2delkeep[256], auditp[192];
 	char cwdneedle[192];
+	char sb_why[256];
+	int sb_ok;
 	struct pty pt;
 	struct winsize ws = { .ws_row = 24, .ws_col = 100 };
 	pid_t pid, mock;
@@ -471,6 +534,7 @@ int main(void)
 		       "make all 后生效）\n");
 		return 0;
 	}
+	sb_ok = sandbox_usable(sb_why, sizeof(sb_why));
 
 	snprintf(root, sizeof(root), "/tmp/btui-b1-%d", (int)getpid());
 	snprintf(homep, sizeof(homep), "%s/home", root);
@@ -606,6 +670,15 @@ int main(void)
 	if (pos < 0)
 		goto done;
 
+	/* ---- 沙箱可用性前置（W6 §B）：不可用则 T1..T10 整段诚实 skip
+	 * （不硬等）；enter 已验，T11（/exit，与沙箱无关）照跑。跳过不许
+	 * 静默：此处一行 + 末尾摘要都写明跳过条数与原因。 ---- */
+	if (!sb_ok) {
+		printf("SKIP t1..t10（68 条；沙箱不可用：%s）\n", sb_why);
+		n_skip += 68;
+		goto t11;
+	}
+
 	/* ---- T1 /~echo：块头/输出/块尾 ---- */
 	usleep(250000);
 	mark = have;
@@ -613,8 +686,12 @@ int main(void)
 	pos = wait_new(pt.master, out, OUT_CAP, &have, mark,
 		       "\xe2\x96\x8cshell $ echo TILDE_ECHO_OK", 15000);
 	OK(pos >= 0, "t1-block-header");
+	/* 输出断言不得被块头回显满足：键入回显（输入框逐键重画）与块头都
+	 * 含同串，前版从 mark 起扫是假阳性（W6 §B）。行首锚 ";2H+行文"：
+	 * 输出行固定从第 2 列起画（tui_core.c:853-856，80/100 列实测），
+	 * 头行以 ▌ 起头、输入框回显不在第 2 列，都不可能满足它（W6 §B）。 */
 	pos = wait_new(pt.master, out, OUT_CAP, &have, mark,
-		       "TILDE_ECHO_OK", 8000);
+		       ";2HTILDE_ECHO_OK", 8000);
 	OK(pos >= 0, "t1-output");
 	pos = wait_new(pt.master, out, OUT_CAP, &have, mark,
 		       "[exit=0 ", 8000);
@@ -794,9 +871,14 @@ int main(void)
 	w_or_die(pt.master, "/~seq -f 'B1LINE%03g' 1 300\r");
 	/* TUI 帧 diff 只发变化格：连续数字行的公共前缀不会重复落字节，
 	 * 这里断言输出行可见（B1LINE 前缀）+ 截断标记，行数帽由实现
-	 * （200 行）与审计 exit=0 对账。 */
+	 * （200 行）与审计 exit=0 对账。输出断言不得被块头回显满足
+	 * （键入回显与块头都含 B1LINE）：行首锚 ";2HB1LINE" 只可能命中
+	 * 「一行以 B1LINE 起头」的第 2 列字节——头行以 ▌ 起头、输入回显
+	 * 不在第 2 列，都不可能满足（W6 §B）。行首锚不带行号：300 行
+	 * 超帽后块内只画尾部（首行 B1LINE001 可能整行从未上屏，本路
+	 * env1 实跑红过一次后改前缀锚），任何一行输出行上屏即满足。 */
 	pos = wait_new(pt.master, out, OUT_CAP, &have, mark,
-		       "B1LINE", 15000);
+		       ";2HB1LINE", 15000);
 	OK(pos >= 0, "t4-output-visible");
 	pos = wait_new(pt.master, out, OUT_CAP, &have, mark,
 		       "\xe5\xb7\xb2\xe6\x88\xaa\xe6\x96\xad", 8000);
@@ -829,12 +911,16 @@ int main(void)
 	mark = have;
 	w_or_die(pt.master, "/~printf '\\033[31mRED\\033[0m PLAIN'\r");
 	/* 输入回显里也有 RED/PLAIN 字面；SGR 256 色码只有渲染层会发
-	 * ——等它即证明 ANSI 被翻译而非原样落屏。 */
+	 * ——等它即证明 ANSI 被翻译而非原样落屏。PLAIN 断言不得被块头
+	 * 回显满足：PLAIN 在输出行行中（行首是 SGR+RED），行首锚套不上
+	 * ——按工单退路用块头命中锚（"PLAIN'" 取块头最后一次出现，
+	 * needle 只认锚后字节；锚串吞掉头行自身的 PLAIN，头行不可能满足），
+	 * 残余窗口=无（W6 §B）。 */
 	pos = wait_new(pt.master, out, OUT_CAP, &have, mark,
 		       "38;5;1", 10000);
 	OK(pos >= 0, "t5-sgr-translated-256");
-	pos = wait_new(pt.master, out, OUT_CAP, &have, mark,
-		       "PLAIN", 8000);
+	pos = wait_after_anchor(pt.master, out, OUT_CAP, &have, mark,
+				"PLAIN'", "PLAIN", 8000);
 	OK(pos >= 0, "t5-plain");
 
 	/* ---- T6 /~compact 按系统命令（不映射 OCC；命令不存在 127） ---- */
@@ -1051,7 +1137,9 @@ int main(void)
 			audit_dump(auditp);
 	}
 
-	/* ---- T11 /exit → rc=71（既有注销语义不变） ---- */
+t11:
+	/* ---- T11 /exit → rc=71（既有注销语义不变；与沙箱无关，skip 路径
+	 * 也照跑） ---- */
 	usleep(200000);
 	usleep(250000);
 	mark = have;
@@ -1088,6 +1176,11 @@ done:
 			/* 清理失败不影响判定 */
 		}
 	}
-	printf("test_tilde_pty: %d ok, %d fail\n", n_ok, n_fail);
+	/* 跳过不许静默（W6 §B）：有 skip 时摘要行写出跳过了几条与原因。 */
+	if (n_skip)
+		printf("test_tilde_pty: %d ok, %d fail, %d skipped"
+		       "（沙箱不可用：%s）\n", n_ok, n_fail, n_skip, sb_why);
+	else
+		printf("test_tilde_pty: %d ok, %d fail\n", n_ok, n_fail);
 	return n_fail ? 1 : 0;
 }

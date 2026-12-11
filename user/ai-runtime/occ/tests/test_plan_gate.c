@@ -16,7 +16,11 @@
  *   按 W1 拒（不会 spawn）。
  *
  * 沙箱：bash 探针用 test_tools 同款 stub（create/destroy/run 直接执行
- * 命令）+ sudo shim；仅本单测，生产路径不变。
+ * 命令）+ sudo shim；仅本单测，生产路径不变。W6 修正：stub 的 --occ-probe
+ * 照现版沙箱回一行机器可读探测（含 --userns——CON-02(d) 起非 root 的
+ * bash/console 执行硬要求，缺了工具拒执、两条 unplan 用例红），run 认得
+ * --userns（丢参）；程序退出时清掉自己的 /tmp/occ_plan_gate_<pid> 夹具
+ * （成功与失败都清；atexit 处理器先 fflush 打印再拆夹具）。
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -90,7 +94,13 @@ static int stub_confirm(void *ud, const char *title, const char *detail)
 	return 1;
 }
 
-/* ---- 沙箱 stub（test_tools.c 同款：create/destroy=0，run 直接执行） ---- */
+/* ---- 沙箱 stub（test_tools.c 同款：create/destroy=0，run 直接执行） ----
+ * W6：--occ-probe 照现版沙箱（user/ai-runtime/sandbox/aik-sandbox.c）回
+ * 一行机器可读探测、退出码 0——非 root 的 bash/console 执行门
+ * （occ_tools/sandbox.c:744-748、:1127-1134）在探测输出里 strstr
+ * --userns，缺了即拒执（此前桩停在 CON-02(d) 之前，回 usage、无
+ * --userns，是 bash-unplan/console-unplan 两条红的根因）；run 分支认得
+ * --userns（现版工具非 root 恒传该旗标，丢参即可）。 */
 static void write_sandbox_stub(const char *path)
 {
 	FILE *f = fopen(path, "wb");
@@ -101,8 +111,12 @@ static void write_sandbox_stub(const char *path)
 	}
 	fputs("#!/bin/bash\n"
 	      "# occ test stub for aik-sandbox (test only)\n"
-	      "if [ \"$1\" = \"--occ-probe\" ] || [ $# -eq 0 ]; then\n"
-	      "  echo 'usage: stub create|run|destroy [--rw-path P] [--status-fd N] -- cmd'\n"
+	      "if [ \"$1\" = \"--occ-probe\" ]; then\n"
+	      "  echo 'aik-sandbox --occ-probe: --rw-path=1 --status-fd=1 --userns=1'\n"
+	      "  exit 0\n"
+	      "fi\n"
+	      "if [ $# -eq 0 ]; then\n"
+	      "  echo 'usage: stub create|run|destroy [--rw-path P] [--status-fd N] [--userns] -- cmd'\n"
 	      "  exit 1\n"
 	      "fi\n"
 	      "case \"$1\" in\n"
@@ -114,6 +128,7 @@ static void write_sandbox_stub(const char *path)
 	      "      case \"$1\" in\n"
 	      "        --rw-path) shift 2 ;;\n"
 	      "        --status-fd) sfd=$2; shift 2 ;;\n"
+	      "        --userns) shift ;;\n"
 	      "        --) shift; break ;;\n"
 	      "        *) shift ;;\n"
 	      "      esac\n"
@@ -153,6 +168,26 @@ static void write_sudo_shim(const char *dir)
 static occ_tool_ctx g_ctx;
 static char g_wd[512];
 static char g_tmp[1024];
+
+/* W6：程序退出时清掉自己的夹具（/tmp/occ_plan_gate_<pid>），成功与失败
+ * 都清——此前从不清理，每跑一次在 /tmp 多留一个。C 退出序列先跑 atexit
+ * 处理器、后冲刷 stdio，故这里先 fflush 把已打印的（含 FAIL 明细）落盘，
+ * 再拆夹具——「失败时先把要打印的都打印完」由此保证。 */
+static void cleanup_fixture(void)
+{
+	char cmd[600];
+
+	if (!g_wd[0])
+		return;
+	fflush(stdout);
+	snprintf(cmd, sizeof(cmd), "rm -rf %s", g_wd);
+	if (system(cmd)) {
+		/* 清理失败不影响判定（夹具目录可能从未建出）；
+		 * system 的返回值按库约定必须被使用——写法同
+		 * tests/console/tui/test_shell_pty.c 的夹具清场 */
+	}
+	g_wd[0] = '\0';
+}
 
 static void set_file(const char *path, const char *content)
 {
@@ -312,6 +347,7 @@ int main(void)
 
 	snprintf(g_wd, sizeof(g_wd), "/tmp/occ_plan_gate_%d", (int)getpid());
 	snprintf(g_tmp, sizeof(g_tmp), "%.900s/tmp", g_wd);
+	atexit(cleanup_fixture);	/* W6：任何退出路径都清自己的夹具 */
 	if (mkdir(g_wd, 0755) != 0 || mkdir(g_tmp, 0755) != 0) {
 		perror("fixture");
 		return 1;

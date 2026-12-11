@@ -26,7 +26,10 @@
  * 手法 test_tilde_pty/test_su_pty 同源；断言以匹配位置为界只认其后字节
  * （读块常合并——位置界抗合块）。
  * 前置：../../../user/ai-runtime/occ/occ 已构建（occ 顶层 make all）；
- * aik-sandbox 与 sudo -n 可用（occ 沙箱执行红线）；未构建诚实 skip（exit 0）。
+ * 未构建诚实 skip（exit 0）。沙箱可用性前置（W6）：判据同 occ
+ * sb_bin()/occ_sandbox_bash_ex 可用性门，不可用则 S2m 诚实 skip（不再
+ * 硬等 10 秒红，摘要行写明 skipped 数）；前置只挡「环境里没有可用的
+ * 沙箱」，不挡「沙箱本身坏了」（探测说可用而 run 失败照跑照红）。
  */
 #define _XOPEN_SOURCE 700
 #define _DEFAULT_SOURCE 1
@@ -44,7 +47,7 @@
 #include <time.h>
 #include <unistd.h>
 
-static int n_ok, n_fail;
+static int n_ok, n_fail, n_skip;
 
 #define OK(cond, name) do { \
 	if (cond) { n_ok++; } \
@@ -266,6 +269,58 @@ static void w_or_die(int fd, const char *s)
 		printf("FAIL write %s\n", s);
 }
 
+/* ---- 沙箱可用性前置（W6；判据同 occ occ_sandbox_bash_ex 的可用性门：
+ * 二进制定位同 sandbox.c sb_bin()——OCC_SANDBOX_BIN → AIKERNEL_SANDBOX_BIN
+ * → /usr/local/bin/aik-sandbox，可执行；--occ-probe 输出含 --rw-path；
+ * 非 root 还须含 --userns（CON-02(d) 起）。不可用时 /~ 必在 setup 阶段
+ * 拒绝（红线：不降级裸跑），块尾是 sandbox-fail 而非 exit=——诚实 skip，
+ * 不硬等超时红。只挡「环境里没有可用的沙箱」，不挡「沙箱本身坏了」：
+ * 探测说可用而 run 失败时 S2m 照跑照红（环境反例由测试红保真）。 ---- */
+static int sandbox_usable(char *why, size_t whycap)
+{
+	const char *bin;
+	char cmd[1200];
+	static char probe[65536];	/* 采满整段输出再 strstr：occ 自己的
+					 * sb_probe 采到 1MB（sandbox.c:87）、
+					 * 门禁探针采全量；旧版沙箱的 usage
+					 * 文本超 512B，截断会误报缺 --rw-path */
+	FILE *p;
+	size_t n;
+
+	bin = getenv("OCC_SANDBOX_BIN");
+	if (!bin || !bin[0])
+		bin = getenv("AIKERNEL_SANDBOX_BIN");
+	if (!bin || !bin[0])
+		bin = "/usr/local/bin/aik-sandbox";
+	if (access(bin, X_OK) != 0) {
+		snprintf(why, whycap, "%s 不存在或不可执行", bin);
+		return 0;
+	}
+	if (strchr(bin, '\'')) {
+		snprintf(why, whycap, "%s 路径含单引号，无法安全探测", bin);
+		return 0;
+	}
+	snprintf(cmd, sizeof(cmd), "'%s' --occ-probe 2>/dev/null", bin);
+	p = popen(cmd, "r");
+	if (!p) {
+		snprintf(why, whycap, "%s --occ-probe 无法启动", bin);
+		return 0;
+	}
+	n = fread(probe, 1, sizeof(probe) - 1, p);
+	pclose(p);
+	probe[n] = '\0';
+	if (!strstr(probe, "--rw-path")) {
+		snprintf(why, whycap, "%s 探测缺 --rw-path（版本过旧）", bin);
+		return 0;
+	}
+	if (geteuid() != 0 && !strstr(probe, "--userns")) {
+		snprintf(why, whycap, "%s 探测缺 --userns（非 root 无特权沙箱）",
+			 bin);
+		return 0;
+	}
+	return 1;
+}
+
 int main(void)
 {
 	static char out[OUT_CAP];
@@ -273,6 +328,8 @@ int main(void)
 	char tmpl[] = "/tmp/btui-o2-XXXXXX";
 	char *tmp;
 	char toml[512], dbp[512], homep[512], occbin[512];
+	char sb_why[256];
+	int sb_ok;
 	struct pty pt;
 	struct winsize ws = { .ws_row = 24, .ws_col = 80 };
 	pid_t pid;
@@ -285,6 +342,7 @@ int main(void)
 		       "make all 后生效）\n");
 		return 0;
 	}
+	sb_ok = sandbox_usable(sb_why, sizeof(sb_why));
 	tmp = mkdtemp(tmpl);
 	if (!tmp) {
 		printf("FAIL mkdtemp\n");
@@ -379,18 +437,36 @@ int main(void)
 			      "\x1b[?1049l") == NULL,
 		   "s1r-no-leave-alt-screen");
 
-	/* ---- S2m：单条命令语义迁移到 /~（沙箱执行 → 输出 + 块尾 exit=0） ---- */
+	/* ---- S2m：单条命令语义迁移到 /~（沙箱执行 → 输出 + 块尾 exit=0） ----
+	 * 沙箱不可用时诚实 skip 整段（前版硬等 10 秒红；W6 §B）。 */
+	if (!sb_ok) {
+		printf("SKIP s2m-block-header,s2m-command-output,"
+		       "s2m-footer-exit-0（沙箱不可用：%s）\n", sb_why);
+		n_skip += 3;
+		goto s3;
+	}
 	usleep(250000);
 	pos = have;
 	w_or_die(pt.master, "/~sh -c 'echo B2-NOSHELL-OK'\r");
 	foot = wait_new(pt.master, out, OUT_CAP, &have, pos,
 			"shell $ sh -c 'echo B2-NOSHELL-OK'", 15000);
 	OK(foot >= 0, "s2m-block-header");
-	foot = wait_new_stripped(pt.master, out, OUT_CAP, &have, pos,
-				 "B2-NOSHELL-OK", 8000);
+	/* 输出断言不得被块头回显满足（前版从发令位置扫——键入回显与块头
+	 * 都含同串，假阳性，wdiag pty-raw 字节为证）。W6 取证（沙箱可用
+	 * 环境下抓 PTY 原始字节，logs/pty-raw-*）：块内容行由渲染器逐行
+	 * CUP 定位（tui_core.c:853-856 发 ESC[row;colH、行间无 \r\n），
+	 * 「\r\n行首」锚不存在，但真实行首分隔符是 ESC[<行>;2H——输出行
+	 * 固定从第 2 列起画（80/100 列两种屏宽实测命中）。故按工单优先
+	 * 采纳行锚：needle 带「;2H+行文」，只可能命中「一行以 B2-NOSHELL-OK
+	 * 起头」的字节——头行以 ▌ 起头、输入框回显不在第 2 列，都不会满足
+	 * 它；全屏重绘按原坐标回放输出行，命中它仍是「输出行在屏」的真证据。 */
+	foot = wait_new(pt.master, out, OUT_CAP, &have, pos,
+			";2HB2-NOSHELL-OK", 8000);
 	OK(foot >= 0, "s2m-command-output");
 	/* footer 断言用 ANSI-stripped 文本：全屏重绘会按屏幕序逐段回放
-	 * 并插 SGR，raw 字节扫描不可靠（footer 也可能与重绘合块）。 */
+	 * 并插 SGR，raw 字节扫描不可靠（footer 也可能与重绘合块）。
+	 * S2m 之前屏幕上没有任何 exit=0 字节（S1r 只回 unknown command、
+	 * 无块尾），从发令位置起扫无提前命中面——保持原扫法不动。 */
 	foot = wait_new_stripped(pt.master, out, OUT_CAP, &have, pos,
 				 "exit=0", 10000);
 	OK(foot >= 0, "s2m-footer-exit-0");
@@ -402,6 +478,7 @@ int main(void)
 		printf("  [pty tail stripped] %.*s\n", dn - ds, dbg + ds);
 	}
 
+s3:
 	/* ---- S3：/exit → 退屏 + rc=71（注销语义不受退役影响） ---- */
 	usleep(300000);
 	pos = have;
@@ -422,6 +499,11 @@ int main(void)
 		}
 	}
 	close(pt.master);
-	printf("test_shell_pty: %d ok, %d fail\n", n_ok, n_fail);
+	/* 跳过不许静默（W6 §B）：有 skip 时摘要行写出跳过了几条与原因。 */
+	if (n_skip)
+		printf("test_shell_pty: %d ok, %d fail, %d skipped"
+		       "（沙箱不可用：%s）\n", n_ok, n_fail, n_skip, sb_why);
+	else
+		printf("test_shell_pty: %d ok, %d fail\n", n_ok, n_fail);
 	return n_fail ? 1 : 0;
 }
