@@ -20,6 +20,13 @@
  * does not change this process's tier), and the resolved value is
  * exported back via setenv("OCC_LANG", ...) so children such as
  * `occ --desktop-chat` inherit the same language.
+ *
+ * Counted text (one English form per number): LN_(zh, n) below. A
+ * string whose English changes with a count is written in the table
+ * with a third column, the plural form, and asked for through
+ * desktop_lang_get_n() with the count; the zh tier returns the Chinese
+ * input itself, as L_() does. Strings that read the same for every
+ * number ("%zu selected") stay on L_().
  */
 #ifndef _DESKTOP_LANG_H
 #define _DESKTOP_LANG_H
@@ -32,6 +39,40 @@ const char *desktop_lang_get(const char *zh);
 
 /* UI macro (zh-keyed scheme, same shape as occ's). */
 #define L_(s) desktop_lang_get(s)
+
+/*
+ * Counted text: LN_(zh, n).
+ *
+ * The English of a counted sentence has two forms ("Copied 1 item." /
+ * "Copied 2 items."); the Chinese has one. The zh tier returns the
+ * input itself, pointer-equal, whatever n is. The en tier picks the
+ * form the table row of the key carries:
+ *
+ *   n == 1          en         the singular (the second TSV column)
+ *   anything else   en_plural  the plural (the optional third TSV
+ *                              column); 0 is plural, as in "0 items"
+ *
+ * A row without en_plural (every ordinary two-column row) gives en for
+ * every n, so LN_(zh, n) and L_(zh) say the same thing there. A key
+ * that is not in the table gives the input back. NULL in, NULL out.
+ * The tier is the one desktop_lang_init() fixed, as for L_().
+ *
+ * Use: the count goes twice -- once to choose the form, once to fill
+ * the format -- and it is the number the sentence is about:
+ *
+ *   say(view, 0, LN_("已复制 %zu 项。", count), count);
+ *
+ * The literal is the key, as with L_(): it has to be in the table
+ * (i18n_check_desktop.py, C3). A row carries a third column only when
+ * its English really changes with the count; then its second column is
+ * the singular. A sentence with two counts of its own ("1 item moved
+ * in, 2 remain") cannot be chosen by one n: leave it on L_() and have
+ * its wording reviewed rather than guess.
+ */
+const char *desktop_lang_get_n(const char *zh, long n);
+
+/* Counted-text macro (zh-keyed scheme, the same shape as L_()). */
+#define LN_(s, n) desktop_lang_get_n(s, n)
 
 /* Startup resolution (idempotent): one ui_lang resolution + setenv
  * ("OCC_LANG", resolved, 1). Call it early in main(), before any

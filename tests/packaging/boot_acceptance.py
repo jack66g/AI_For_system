@@ -63,7 +63,7 @@ NBD = "/dev/nbd1"
 MNT = STATE + "/mnt" if STATE else "/mnt/w17o"
 PW = "aik12345"                       # 台架自设测试钥（非真机 gate 密码）
 ANSI = re.compile(rb"\x1b\[[0-9;?]*[A-Za-z]")
-WIZ_RE = "首次使用|First use: set admin password".encode("utf-8")
+WIZ_RE = "首次使用|Set admin password \(6\+ chars\)".encode("utf-8")
 
 sys.stdout.reconfigure(line_buffering=True)
 PHASE_T0 = [0.0]

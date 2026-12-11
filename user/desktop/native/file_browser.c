@@ -4615,10 +4615,10 @@ int file_browser_copy_path(struct file_browser *b, const char *src_path, const c
 		 * nobody's to lean on. */
 		if (cstats.replaced)
 			append_text(out->message, sizeof(out->message),
-				    L_("有 %zu 个同名项目被替换，原来的项目在回收站里。"), cstats.replaced);
+				    LN_("有 %zu 个同名项目被替换，原来的项目在回收站里。", (long)cstats.replaced), cstats.replaced);
 		if (cstats.refused)
 			append_text(out->message, sizeof(out->message),
-				    L_("有 %zu 个同名项目没能把原来的项目移到回收站，没有替换。"), cstats.refused);
+				    LN_("有 %zu 个同名项目没能把原来的项目移到回收站，没有替换。", (long)cstats.refused), cstats.refused);
 	}
 	return 0;
 }
@@ -4721,10 +4721,10 @@ static int move_one_entry(struct file_browser *b, const char *src_path, const ch
 		 * any word already there. */
 		if (!stats.reason[0])
 			snprintf(stats.reason, sizeof(stats.reason),
-				 L_("有 %zu 个同名项目被替换，原来的项目在回收站里。"), stats.replaced_inside);
+				 LN_("有 %zu 个同名项目被替换，原来的项目在回收站里。", (long)stats.replaced_inside), stats.replaced_inside);
 		else
 			append_text(stats.reason, sizeof(stats.reason),
-				    L_("有 %zu 个同名项目被替换，原来的项目在回收站里。"), stats.replaced_inside);
+				    LN_("有 %zu 个同名项目被替换，原来的项目在回收站里。", (long)stats.replaced_inside), stats.replaced_inside);
 	}
 	if (out && stats.reason[0]) {
 		/* The why of a spared pair (a file that met a folder), the note

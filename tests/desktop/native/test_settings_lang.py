@@ -59,7 +59,10 @@ def run(root):
                         str(root / name), sid), env, root / name, (BRIDGE, database), screen)
 
     def conf():
-        return (home / ".aikernel" / "lang.conf")
+        # Where UI_LANG_USER_CONF puts the user's file (frame_input.py points
+        # it away from the real one when it sets the language of the run).
+        return Path(os.environ["UI_LANG_USER_CONF"]) if os.environ.get("UI_LANG_USER_CONF") \
+            else home / ".aikernel" / "lang.conf"
 
     desktop = launch("first.sock")
     try:

@@ -1,6 +1,9 @@
 # p1-files.tsv — P1 文件窗口包裹（file_browser.c / files_ui.c）新增键。
 # 只收 base.tsv 尚未有的键；格式与转义约定见 build/i18n/gen_desktop_lang.py
 # 开头注释；术语依 design/i18n/glossary-en.tsv，文风依 en-style.md。
+# 带 en_plural 第三列的行（英文单复数）：第二列是单数形态、第三列是复数形态，
+# 运行时 LN_(zh, n) 在英文档 n == 1 取单数、其余（含 0）取复数；
+# 没有第三列的行与从前完全一样（格式见 gen_desktop_lang.py 开头注释）。
 「%s」在目标文件夹「%s」里是一个文件夹，不能替换。	\"%s\" is a folder in the destination folder \"%s\" and cannot be replaced.
 「%s」在目标文件夹「%s」的位置是一个文件，替换会用这个文件夹把它换掉。	The place of \"%s\" in the destination folder \"%s\" is a file; replacing would swap this folder in for it.
 「%s」在目标文件夹「%s」里也已存在。	\"%s\" already exists in the destination folder \"%s\" too.
@@ -10,13 +13,13 @@
 「%s」里没有需要移动的项目。	Nothing in \"%s\" needs to be moved.
 「%s」在这里是一个文件，替换会用这个文件夹把它换掉。	\"%s\" is a file here; replacing would swap this folder in for it.
 「%s」在这里已存在。	\"%s\" already exists here.
-有 %zu 项没有移动，第一条失败在「%s」：%s。	%zu items were not moved; the first failure was at \"%s\": %s.
-合并没有完成：已移入 %zu 项，还有 %zu 项留在原处；失败在「%s」：%s。	The merge did not finish: %zu items moved in, %zu remain where they were; the failure was at \"%s\": %s.
-%s %zu 项：%s	%s %zu items: %s
+有 %zu 项没有移动，第一条失败在「%s」：%s。	%zu item was not moved; the first failure was at \"%s\": %s.	%zu items were not moved; the first failure was at \"%s\": %s.
+合并没有完成：已移入 %zu 项，还有 %zu 项留在原处；失败在「%s」：%s。	The merge did not finish: %zu moved in, %zu left in place; the failure was at \"%s\": %s.
+%s %zu 项：%s	%s %zu item: %s	%s %zu items: %s
 已移动	Moved
 已粘贴	Pasted
-，同名的项目跳过了 %zu 项	, %zu items of the same name were skipped
-%s %zu 项%s。	%s %zu items%s.
+，同名的项目跳过了 %zu 项	, %zu item of the same name was skipped	, %zu items of the same name were skipped
+%s %zu 项%s。	%s %zu item%s.	%s %zu items%s.
 这里是一个文件夹	There is a folder here
 「%s」在这里是一个文件夹，不会替换。	\"%s\" is a folder here and will not be replaced.
 要粘贴的项目里有 %zu 个在这里是文件夹，不会替换。	%zu of the items to paste are folders here and will not be replaced.

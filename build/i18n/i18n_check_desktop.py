@@ -13,16 +13,25 @@
 检查项：
   C1 包裹覆盖：扫 user/desktop/native/ 根下 *.[ch]（机制文件
      desktop_lang.c/.h/desktop_lang_tab.h 除外——表本身就是中文）里含
-     CJK 的字符串字面量；凡既不在 L_(...) 内、也不是 desktop_lang_display
-     的直接字面量、又不在允许清单里的 → 报出（--strict 才失败）。
+     CJK 的字符串字面量；凡既不在 L_(...) / LN_(...) 内、也不是
+     desktop_lang_display 的直接字面量、又不在允许清单里的 → 报出
+     （--strict 才失败）。
      允许清单 = 文件 + 内容片段（不依赖行号）：
        * canvas_layout.c 的出厂布局 JSON 模板 4 条；
        * shell.c 的 AI 画布提示词（canvas_prompt，1 条拼接串）；
        * workspace.c 的设置搜索关键词行 11 条（zh+en 混合索引）。
   C2 表键 ⊆ 源码字面量 ∪ 显示点补充键（防丢键/键漂移，occ P-58）。
-  C3 源码 L_( 键 ⊆ 表键；desktop_lang_display("…") 的直接字面量同样
+     不含中文、直接写在 L_(…) 里的键也算源码字面量（只放占位符的
+     一行：两种语言之间只有写法不同）。
+  C3 源码 L_( 键 ⊆ 表键；LN_( 键同等对待（同一张表、同一个键空间，
+     同样必须在表里）；desktop_lang_display("…") 的直接字面量同样
      ⊆ 表键（防表漏译静默回落——显示点查不到，英文档也会显示中文）。
   C4 desktop_lang_display_keys.txt 每行 ⊆ 表键。
+  C6 用了 LN_( 的键，表里那一行必须带复数列（en_plural，TSV 第三列）。
+     没有第三列时 LN_ 对任何 n 都给 en——英文档要么 n≠1 显示单数、
+     要么 n==1 显示复数（"Copied 1 items."），静默错，所以恒为硬失败。
+  C7 带复数列的表行必须至少有一处 LN_( 调用点，且不得再经 L_( 取
+     （这类行的第二列已是单数，L_( 对任何 n 都给单数）。恒为硬失败。
   C5 中文字面量多重集与基线相等（build/i18n/cjk_strings_baseline.txt；
      基线由 --update-baseline 生成并入库。基线口径 = 表格键尚未包裹
      的提交态；任何「改中文文案」的施工都会破坏 C5——这是中文逐字节
@@ -83,6 +92,11 @@ ALLOWLIST = {
         # AI 画布提示词（canvas_prompt；协议文本，不翻）。拼接串逐行分段，
         # 唯一含 CJK 的段是示例 JSON 的 label（「时间」）——就放行该段。
         '~\\"label\\":\\"时间\\"',
+        # 会话无标题时的占位名：存储值（shell.c 在会话与总览到达时以 zh
+        # 字节写入 workspace.title / sessions[].title，随后进入
+        # activity[].session_title）；显示点经 workspace_session_title()
+        # 查表，语言运行中切换后占位名随之变化。显示点那份仍包 L_()。
+        '未命名会话',
     ],
     'workspace.c': [
         # 设置搜索关键词行（zh+en 混合索引，11 条；find_preset 消费）：
@@ -211,10 +225,14 @@ def detect_func(raw):
     return name
 
 
-# 字面量前紧挨着的调用 → 字面量的身份。L_( 是翻译调用点；
-# desktop_lang_display( 是存储值的显示点（键即字面量本身，查不到原样
-# 显示）。调用名之前不能再有标识符字符：POOL( / my_L_( 不算。
-WRAP_HEADS = (('L_(', 'L'), ('desktop_lang_display(', 'display'))
+# 字面量前紧挨着的调用 → 字面量的身份。L_( 是翻译调用点；LN_( 是带计数
+# 的翻译调用点（单复数机制）：与 L_( 同等对待——同一张表、同一个键空间，
+# C1 算已包裹、C3 键必须在表里——只是身份另记为 'LN'，好让 C6/C7 把两种
+# 调用点分开对表（LN_ 的键要带复数列；带复数列的行要由 LN_ 取）。
+# 'L_(' 排在 'LN_(' 前面：LN_( 也以 L_( 结尾，靠「调用名之前不能再有
+# 标识符字符」把它让给下一条。desktop_lang_display( 是存储值的显示点（键
+# 即字面量本身，查不到原样显示）。POOL( / my_L_( / XLN_( 都不算。
+WRAP_HEADS = (('L_(', 'L'), ('LN_(', 'LN'), ('desktop_lang_display(', 'display'))
 
 
 def wrap_kind(head):
@@ -365,38 +383,64 @@ def unescape_c(text):
     return ''.join(out)
 
 
-def parse_tab_keys():
-    """desktop_lang_tab.h -> {zh 真实键: en 真实值}。"""
+def read_c_field(body, j):
+    """body[j] 是开引号：读出这一个字符串字面量的原文（转义未解）-> (原文,
+    收尾引号之后的下标)。"""
+    j += 1
+    buf = []
+    while j < len(body):
+        ch = body[j]
+        if ch == '\\' and j + 1 < len(body):
+            buf.append(body[j:j + 2])
+            j += 2
+            continue
+        if ch == '"':
+            break
+        buf.append(ch)
+        j += 1
+    return ''.join(buf), j + 1
+
+
+def next_field(body, j):
+    """跳过字段之间的空白与一个逗号，停在下一个字段的开头。"""
+    while j < len(body) and body[j] in ' \t\r\n':
+        j += 1
+    if j < len(body) and body[j] == ',':
+        j += 1
+        while j < len(body) and body[j] in ' \t\r\n':
+            j += 1
+    return j
+
+
+def parse_tab_rows():
+    """desktop_lang_tab.h -> {zh 真实键: (en 真实值, en_plural 真实值 | None)}。
+
+    每行 { zh, en[, en_plural] }：第三个字段是引号串就是复数列（TSV 第三
+    列）；NULL、或者干脆没有第三个字段（生成器加复数列之前的两字段表）
+    都算没有。"""
     text = io.open(TAB_PATH, 'r', encoding='utf-8').read()
     body = text[text.index('L_TAB[] = {'):]
-    table = {}
+    rows = {}
     i = 0
     while True:
         i = body.find('{ "', i)
         if i < 0:
             break
-        fields = []
-        j = i + 1
-        for _ in range(2):
-            while body[j] != '"':
-                j += 1
-            j += 1
-            buf = []
-            while True:
-                ch = body[j]
-                if ch == '\\' and j + 1 < len(body):
-                    buf.append(body[j:j + 2])
-                    j += 2
-                    continue
-                if ch == '"':
-                    break
-                buf.append(ch)
-                j += 1
-            fields.append(unescape_c(''.join(buf)))
-            j += 1
-        table[fields[0]] = fields[1]
+        zh_raw, j = read_c_field(body, body.index('"', i + 1))
+        en_raw, j = read_c_field(body, next_field(body, j))
+        j = next_field(body, j)
+        plural = None
+        if j < len(body) and body[j] == '"':
+            plural_raw, j = read_c_field(body, j)
+            plural = unescape_c(plural_raw)
+        rows[unescape_c(zh_raw)] = (unescape_c(en_raw), plural)
         i = j
-    return table
+    return rows
+
+
+def parse_tab_keys():
+    """desktop_lang_tab.h -> {zh 真实键: en 真实值}。"""
+    return {zh: value[0] for zh, value in parse_tab_rows().items()}
 
 
 def parse_display_keys():
@@ -406,6 +450,27 @@ def parse_display_keys():
         if not line.strip() or line.lstrip().startswith('#'):
             continue
         keys.append(line.strip())
+    return keys
+
+PLAIN_KEY = re.compile(r'L_\(\s*("(?:[^"\\]|\\.)*")')
+
+
+def plain_l_keys():
+    """不含中文、直接写在 L_(…) 里的键（真实的字符串）。扫描器只收含中文
+    的字面量；一行只放占位符、两种语言之间只有写法不同的键（两句之间的
+    连接方式）只能这样找到，否则在 C2 里永远是孤儿。"""
+    keys = set()
+    paths = sorted(glob.glob(os.path.join(NATIVE, '*.c')) +
+                   glob.glob(os.path.join(NATIVE, '*.h')))
+    for path in paths:
+        if os.path.basename(path) in EXCLUDED_FILES:
+            continue
+        with io.open(path, 'r', encoding='utf-8', errors='replace') as f:
+            text = f.read()
+        for token in PLAIN_KEY.findall(text):
+            key = unescape_c(token[1:-1])
+            if not CJK.search(key):
+                keys.add(key)
     return keys
 
 
@@ -434,7 +499,7 @@ def main():
     allow_hit = 0
     part_hit = 0
     violations = []
-    n_wrapped = sum(1 for r in c1_rows if r[4] == 'L')
+    n_wrapped = sum(1 for r in c1_rows if r[4] in ('L', 'LN'))
     n_display = sum(1 for r in c1_rows if r[4] == 'display')
     unwrapped_c1 = [r for r in c1_rows if r[4] is None]
     for rel, line, func, toktext, _w in unwrapped_c1:
@@ -464,16 +529,21 @@ def main():
     else:
         print('C1: OK（全部字面量已包裹或已豁免）')
 
-    table = parse_tab_keys()
+    tab_rows = parse_tab_rows()
+    table = {zh: value[0] for zh, value in tab_rows.items()}
     display_keys = parse_display_keys()
-    print('表行数：%d；显示点补充键 %d 条' % (len(table), len(display_keys)))
+    plural_keys = set(k for k, (_en, plural) in tab_rows.items() if plural)
+    print('表行数：%d；显示点补充键 %d 条；带复数列 %d 行'
+          % (len(table), len(display_keys), len(plural_keys)))
 
-    # C2：表键 ⊆ 源码字面量 ∪ 显示点键
+    # C2：表键 ⊆ 源码字面量 ∪ 显示点键 ∪ 不含中文的 L_( 键
     source_keys = set()
     for rel, _line, _func, toktext, _w in rows:
         source_keys.add(unescape_c(toktext))
+    plain = plain_l_keys()
     c2_missing = sorted(k for k in table
-                        if k not in source_keys and k not in display_keys)
+                        if k not in source_keys and k not in display_keys
+                        and k not in plain)
     if c2_missing:
         print('C2: FAIL — %d 个表键既不是源码字面量也不在显示点清单：'
               % len(c2_missing))
@@ -482,15 +552,19 @@ def main():
     else:
         print('C2: OK（表键 ⊆ 源码字面量 ∪ 显示点键）')
 
-    # C3：源码 L_( 键 ⊆ 表键；显示点的直接字面量同样 ⊆ 表键
+    # C3：源码 L_( / LN_( 键 ⊆ 表键；显示点的直接字面量同样 ⊆ 表键
     l_keys = set()
+    ln_keys = set()
     d_keys = set()
     for _rel, _line, _func, toktext, kind in rows:
         if kind == 'L':
             l_keys.add(unescape_c(toktext))
+        elif kind == 'LN':
+            ln_keys.add(unescape_c(toktext))
         elif kind == 'display':
             d_keys.add(unescape_c(toktext))
-    c3_missing = sorted(k for k in l_keys if k not in table)
+    wrapped_keys = l_keys | ln_keys
+    c3_missing = sorted(k for k in wrapped_keys if k not in table)
     d_missing = sorted(k for k in d_keys if k not in table)
     if c3_missing:
         print('C3: FAIL — %d 个 L_() 键不在表里：' % len(c3_missing))
@@ -503,7 +577,7 @@ def main():
             print('  C3-DISPLAY-MISSING "%s"' % k)
     if not c3_missing and not d_missing:
         print('C3: OK（L_() 键 %d 个、显示点字面量 %d 个全部在表）'
-              % (len(l_keys), len(d_keys)))
+              % (len(wrapped_keys), len(d_keys)))
 
     # C4：显示点键 ⊆ 表键
     c4_missing = [k for k in display_keys if k not in table]
@@ -513,6 +587,31 @@ def main():
             print('  C4-MISSING "%s"' % k)
     else:
         print('C4: OK（显示点键全部在表）')
+
+    # C6：LN_( 键在表里要带复数列。键不在表里的归 C3 报，这里不重复。
+    c6_missing = sorted(k for k in ln_keys if k in table and k not in plural_keys)
+    if c6_missing:
+        print('C6: FAIL — %d 个 LN_() 键在表里没有复数列（en_plural）：'
+              % len(c6_missing))
+        for k in c6_missing[:20]:
+            print('  C6-NO-PLURAL "%s"' % k)
+    else:
+        print('C6: OK（LN_() 键 %d 个全部带复数列）' % len(ln_keys))
+
+    # C7：带复数列的表行至少有一处 LN_( 调用点（只剩 L_( 的、一处调用都
+    # 没有的都算没有），且不再经 L_( 取（两种调用点并存的算混用）。
+    c7_no_ln = sorted(k for k in plural_keys if k not in ln_keys)
+    c7_mixed = sorted(k for k in plural_keys if k in ln_keys and k in l_keys)
+    if c7_no_ln or c7_mixed:
+        print('C7: FAIL — %d 个带复数列的表行没有 LN_() 调用点，%d 个仍在经 L_() 取：'
+              % (len(c7_no_ln), len(c7_mixed)))
+        for k in c7_no_ln[:20]:
+            print('  C7-NO-LN "%s"%s' % (k, u'  (L_() 调用点仍在)' if k in l_keys else ''))
+        for k in c7_mixed[:20]:
+            print('  C7-MIXED "%s"' % k)
+    else:
+        print('C7: OK（带复数列 %d 行全部经 LN_() 取，无残留 L_() 调用）'
+              % len(plural_keys))
 
     # C5：中文字面量多重集 == 基线
     counter = Counter(esc_store(toktext) for _rel, _l, _f, toktext, _w in rows)
@@ -551,7 +650,8 @@ def main():
 
     hard_pass = c2_pass_ok = (not c2_missing) and (not c3_missing) \
         and (not d_missing) \
-        and (not c4_missing) and c5_pass
+        and (not c4_missing) and c5_pass \
+        and (not c6_missing) and (not c7_no_ln) and (not c7_mixed)
     if not hard_pass:
         print('i18n_check_desktop: FAIL')
         return 1

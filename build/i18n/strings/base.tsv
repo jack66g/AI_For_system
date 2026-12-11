@@ -4,6 +4,9 @@
 # 另含显示点补充键（出厂卡片 label、画布默认标题、内置壁纸名——见
 # build/i18n/desktop_lang_display_keys.txt 与设计 open-questions Q9）。
 # 各包裹的增量表放同目录的 <包裹>.tsv，生成器合并 strings/*.tsv。
+# 带 en_plural 第三列的行（英文单复数）：第二列是单数形态、第三列是复数形态，
+# 运行时 LN_(zh, n) 在英文档 n == 1 取单数、其余（含 0）取复数；
+# 没有第三列的行与从前完全一样（格式见 gen_desktop_lang.py 开头注释）。
 zh	en
    %s  ·  源版本 %	   %s  ·  from version %
    ·   壁纸	   ·   wallpaper
@@ -16,26 +19,26 @@ zh	en
   ·  每 2 秒自动刷新	  ·  auto-refresh every 2 s
   ·  草稿目标	  ·  draft target
   · 近期	  · recent
-%d 条任务更新 · 打开通知	%d task updates · open notifications
+%d 条任务更新 · 打开通知	%d task update · open notifications	%d task updates · open notifications
 %s   ·   外观	%s   ·   appearance
 %s  ·  %zu 派发  %zu 待审%s	%s  ·  %zu dispatched  %zu to review%s
-%s · %zu 条	%s · %zu items
+%s · %zu 条	%s · %zu item	%s · %zu items
 %s · Ctrl+空格切中英 · Shift+方向键/Ctrl+A 选区 · Ctrl+U 清空	%s · Ctrl+Space toggles CN/EN · Shift+arrows/Ctrl+A select · Ctrl+U clears
 %s · Ctrl+空格重试拼音 · Shift+方向键/Ctrl+A 选区 · Ctrl+U 清空	%s · Ctrl+Space retries Pinyin · Shift+arrows/Ctrl+A select · Ctrl+U clears
 %s · Esc 结束编辑 · Shift+方向键/Ctrl+A 选区 · Ctrl+U 清空	%s · Esc ends editing · Shift+arrows/Ctrl+A select · Ctrl+U clears
 %s%s / 上限未知	%s%s / limit unknown
-%s：%s%s。	%s: %s%s.
+%s：%s%s。	%s: %s %s.
 %s：同名的项目都跳过了。	%s: all items with matching names were skipped.
-%zu 个项目	%zu items
-%zu 项	%zu items
+%zu 个项目	%zu item	%zu items
+%zu 项	%zu item	%zu items
 %zu 项   ·   %zu / %zu 页	%zu items   ·   %zu / %zu pages
 1 分钟系统负载	1-min load average
 1 壁纸 · 保留	1 wallpaper · keep
 1 壁纸 · 跳过	1 wallpaper · skip
 2 底栏 · 保留	2 dock · keep
 2 底栏 · 跳过	2 dock · skip
-3 样式 · 保留	3 style · keep
-3 样式 · 跳过	3 style · skip
+3 样式 · 保留	3 styles · keep
+3 样式 · 跳过	3 styles · skip
 4 主题 · 浅色	4 theme · light
 4 主题 · 石墨	4 theme · graphite
 4 组件 · 保留	4 widgets · keep
@@ -120,12 +123,12 @@ X11 时钟 Ctrl+W	X11 clock Ctrl+W
 不支持这种操作	This operation is not supported
 不能将目录复制到其自身或子目录中	A folder cannot be copied into itself or its own subfolders
 不能跨设备移动	Cannot move across devices
-专业 AI	Pro AI
+专业 AI	Professional AI
 专业 AI 桌面	Professional AI Desktop
 专注布局	Focus layout
 中	CN
 中 · 拼音	CN · Pinyin
-中文 · 拼音 · 点击或 Ctrl+空格切到英文	Chinese · Pinyin · Click or Ctrl+Space for English
+中文 · 拼音 · 点击或 Ctrl+空格切到英文	Chinese · Pinyin · click or Ctrl+Space for English
 中文输入法 (Rime)	Chinese IME (Rime)
 中英切换	CN/EN toggle
 为当前画布命名	Name this canvas
@@ -133,7 +136,7 @@ X11 时钟 Ctrl+W	X11 clock Ctrl+W
 主目录	Home
 仅可在回收站根目录执行还原	Restore works only at the top of Trash
 仅这次允许	Allow once
-从出厂模板新建	From factory template
+从出厂模板新建	From a factory template
 从另一画布新建	From another canvas
 从回收站还原失败	Failed to restore from Trash
 从这版新建  N	New from this version  N
@@ -193,8 +196,8 @@ X11 时钟 Ctrl+W	X11 clock Ctrl+W
 剪贴板操作失败	Clipboard operation failed
 剪贴板是空的：先复制或剪切一些项目。	The clipboard is empty: copy or cut some items first.
 剪贴板记录路径失败	Failed to record clipboard paths
-剪贴板：%s %zu 项	Clipboard: %s %zu items
-匹配 %zu 项	%zu matches
+剪贴板：%s %zu 项	Clipboard: %s %zu item	Clipboard: %s %zu items
+匹配 %zu 项	%zu match	%zu matches
 升序排列	ascending order
 协议 · %s	Protocol · %s
 协议类型	Protocol
@@ -225,7 +228,7 @@ X11 时钟 Ctrl+W	X11 clock Ctrl+W
 可选模型	Models offered
 名字不能为空。	The name cannot be empty.
 名字太长	The name is too long
-名字太长：最多 %d 个字节（一个汉字占 3 个字节）。	Name too long: at most %d bytes (one CJK character takes 3).
+名字太长：最多 %d 个字节（一个汉字占 3 个字节）。	Name too long: at most %d bytes (one CJK character takes 3 bytes).
 名字没有改：这里已经有「%s」。	Name unchanged: \"%s\" already exists here.
 名字里不能有「/」。	The name cannot contain \"/\".
 名字里有这里不能用的字符。	The name contains characters not allowed here.
@@ -252,8 +255,8 @@ X11 时钟 Ctrl+W	X11 clock Ctrl+W
 回复已保存到当前会话。	Reply saved to the current session.
 回收站	Trash
 回收站已清空。	Trash is now empty.
-回收站里不能粘贴；要把项目放回原处，请用「还原」。	Nothing can be pasted into Trash; to put items back, use Restore.
-回收站里的 %zu 个项目将被彻底删除，之后无法恢复。	All %zu items in Trash will be deleted forever; this cannot be undone.
+回收站里不能粘贴；要把项目放回原处，请用「还原」。	Nothing can be pasted into Trash; to put items back, use \"Restore\".
+回收站里的 %zu 个项目将被彻底删除，之后无法恢复。	%zu item in Trash will be deleted forever; this cannot be undone.	All %zu items in Trash will be deleted forever; this cannot be undone.
 固定	Pin
 固定 · 	Pinned · 
 固定「文件」	Pin \"Files\"
@@ -288,7 +291,7 @@ X11 时钟 Ctrl+W	X11 clock Ctrl+W
 外观已保存，可从版本历史恢复。	Appearance saved; restorable from version history.
 大小	Size
 如 deepseek-chat / deepseek-reasoner	e.g. deepseek-chat / deepseek-reasoner
-如需切换壁纸与主题，可在超级画布桌面按 A 或右键画布打开「外观预览」即时保存。	To switch wallpaper or theme, press A on a canvas desktop or right-click it to open appearance preview and save instantly.
+如需切换壁纸与主题，可在超级画布桌面按 A 或右键画布打开「外观预览」即时保存。	To switch wallpaper or theme, press A on the Super Canvas desktop or right-click it to open \"Appearance preview\" and save instantly.
 子智能体已交回，等待主会话验收。	The subagent returned; awaiting main-session review.
 字符 %zu  ·  光标字节 %zu  ·  已选字节 %zu	Chars %zu  ·  caret byte %zu  ·  selected bytes %zu
 存储空间已满	Storage is full
@@ -326,22 +329,22 @@ X11 时钟 Ctrl+W	X11 clock Ctrl+W
 已停止本轮。已提交的输入保留在历史中。	Turn stopped. Submitted input stays in history.
 已关闭 U	Off U
 已到期	Due
-已剪切 %zu 项，粘贴时会把它们移动过去。	Cut %zu items; pasting moves them.
+已剪切 %zu 项，粘贴时会把它们移动过去。	Cut %zu item; pasting moves it.	Cut %zu items; pasting moves them.
 已取消固定「文件」。文件窗口打开时它仍会出现在任务栏。	Unpinned Files. It still shows on the dock while its window is open.
 已取消重命名。	Rename canceled.
 已取消，没有新建文件夹。	Canceled; no folder was created.
-已复制 %zu 项。	Copied %zu items.
+已复制 %zu 项。	Copied %zu item.	Copied %zu items.
 已完成	Done
 已就绪 · 当前为中文拼音	Ready · Chinese Pinyin active
 已就绪 · 当前为英文直接输入	Ready · direct English input active
 已应用。按 H 查看历史，可恢复此前的版本。	Applied. Press H for history to restore an earlier version.
 已开启 U	On U
 已归档	Archived
-已彻底删除 %zu 项。	Deleted %zu items forever.
+已彻底删除 %zu 项。	Deleted %zu item forever.	Deleted %zu items forever.
 已恢复内置壁纸。	Built-in wallpaper restored.
 已打开 %d 个 X11 应用。关闭一个后可继续。	%d X11 apps are already open. Close one to continue.
-已把 %zu 项移到回收站。	Moved %zu items to Trash.
-已把 %zu 项还原到原来的位置。	Restored %zu items to their original place.
+已把 %zu 项移到回收站。	Moved %zu item to Trash.	Moved %zu items to Trash.
+已把 %zu 项还原到原来的位置。	Restored %zu item to its original place.	Restored %zu items to their original place.
 已把「%s」改名为「%s」。	Renamed \"%s\" to \"%s\".
 已把「%s」移到回收站。	Moved \"%s\" to Trash.
 已把「%s」设为壁纸，但没能写进画布状态，重启后会丢失。	Set \"%s\" as wallpaper, but canvas state could not be saved; it will be lost on restart.
@@ -359,7 +362,7 @@ X11 时钟 Ctrl+W	X11 clock Ctrl+W
 已移出快捷方式，可从版本历史恢复。	Shortcut removed; restorable from version history.
 已经有同名的项目	An item with the same name already exists
 已设提醒	Reminder set
-已转人工	Handed to human
+已转人工	Escalated
 已选择模型 · 未配置密钥	Model chosen · no key configured
 已隐藏 C	Hidden C
 已隐藏 T	Hidden T
@@ -379,12 +382,12 @@ X11 时钟 Ctrl+W	X11 clock Ctrl+W
 应用草稿  Enter	Apply draft  Enter
 底栏位置	Dock position
 底部居中	Bottom center
-开启「语音对话」后松手自动发送；已有文字草稿时仍保留手动发送。	With voice conversation on, releasing sends automatically; with a text draft, manual sending is kept.
+开启「语音对话」后松手自动发送；已有文字草稿时仍保留手动发送。	With \"Voice conversation\" on, releasing sends automatically; with a text draft, manual sending is kept.
 当前	Current
 当前  %s   ·   预览  %s	Current  %s   ·   preview  %s
 当前主题、壁纸风格与桌面视觉	Theme, wallpaper style, and desktop visuals
 当前会话	Current session
-当前会话「%s」· 近期缓存 %zu 条消息	Current session \"%s\" · %zu recent messages cached
+当前会话「%s」· 近期缓存 %zu 条消息	Current session \"%s\" · %zu recent message cached	Current session \"%s\" · %zu recent messages cached
 当前会话与设备摘要	Current session and device summary
 当前会话为只读观察模式	This session is in read-only observe mode
 当前会话没有任务	No tasks in this session
@@ -411,11 +414,11 @@ X11 时钟 Ctrl+W	X11 clock Ctrl+W
 当前：中 · 拼音	Current: CN · Pinyin
 彻底删除	Delete forever
 彻底删除失败	Failed to delete forever
-待同步	Pending sync
-待审阅	Awaiting review
+待同步	Unsynced
+待审阅	In review
 待本席位长期记忆授权通道就绪后，可在此统一管理记忆检索、清理与权限策略。	Once this seat's memory authorization is ready, retrieval, cleanup, and permissions are managed here.
-待派发	Pending dispatch
-待返工	Rework needed
+待派发	Queued
+待返工	Rework
 待配置	Not set up
 快捷位置不可用	Quick place unavailable
 快捷方式位置已保存，可从版本历史恢复。	Shortcut position saved; restorable from version history.
@@ -543,7 +546,7 @@ X11 时钟 Ctrl+W	X11 clock Ctrl+W
 最近 8 个会话 · 数字键打开	8 most recent sessions · number opens
 最近对话	Recent messages
 最近画布  R	Recent canvas  R
-有 %zu 项没有完成。%s：%s%s。	%zu items did not finish. %s: %s%s.
+有 %zu 项没有完成。%s：%s%s。	%zu items did not finish. %s: %s %s.
 未命名任务	Unnamed task
 未命名会话	Unnamed session
 未打开图形窗口。请刷新应用列表后重试。	No graphics window opened. Refresh the app list and try again.
@@ -579,7 +582,7 @@ X11 时钟 Ctrl+W	X11 clock Ctrl+W
 查看画布草稿	View canvas draft
 查看草稿  V	View draft  V
 根分区	Root partition
-根分区余量	Root disk free
+根分区余量	Root partition free
 桌面 %	Desktop %
 桌面 1   AI 操作台	Desktop 1   AI console
 桌面 D	Desktop D
@@ -637,7 +640,7 @@ X11 时钟 Ctrl+W	X11 clock Ctrl+W
 清空回收站部分失败	Empty Trash partially failed
 清空搜索	Clear search
 源路径与目标路径为同一文件	Source and target are the same file
-点击供应商自动预填协议、官方地址与可选模型；填写掩码密钥并测试后即可保存并设为默认。	Clicking a provider pre-fills protocol, official URL, and model options; enter a masked key, test, then save & set default.
+点击供应商自动预填协议、官方地址与可选模型；填写掩码密钥并测试后即可保存并设为默认。	Clicking a provider pre-fills protocol, official URL, and model options; enter a masked key, test, then \"save & set default\".
 点击圆环展开分项：消息、系统提示、工具与附件。	Click the ring to expand: messages, system prompt, tools, and attachments.
 点击圆环或卡片收起	Click the ring or card to collapse
 点击此处输入，支持方向键/Home/End 移动光标与鼠标拖选/Ctrl+A 选区高亮…	Click here to type; arrows/Home/End move the caret, drag or Ctrl+A selects...
@@ -734,9 +737,9 @@ X11 时钟 Ctrl+W	X11 clock Ctrl+W
 英	EN
 英 · 切换拼音	EN · switch to Pinyin
 英 · 重试拼音	EN · retry Pinyin
-英文直接输入 · 拼音不可用 · 点击或 Ctrl+空格重新启动	Direct English input · Pinyin unavailable · Click or Ctrl+Space to restart
+英文直接输入 · 拼音不可用 · 点击或 Ctrl+空格重新启动	Direct English input · Pinyin unavailable · click or Ctrl+Space to restart
 英文直接输入 · 拼音输入法不可用	Direct English input · Pinyin IME unavailable
-英文直接输入 · 点击或 Ctrl+空格切到拼音	Direct English input · Click or Ctrl+Space for Pinyin
+英文直接输入 · 点击或 Ctrl+空格切到拼音	Direct English input · click or Ctrl+Space for Pinyin
 草稿包含新的应用快捷方式。请先在应用列表固定。	The draft adds new app shortcuts. Pin them from the app list first.
 草稿已达 4 KiB，请删减后发送。	Draft reached 4 KiB; trim it and send.
 草稿暂不可用。	Draft unavailable.
@@ -787,7 +790,7 @@ X11 时钟 Ctrl+W	X11 clock Ctrl+W
 路径过长	Path too long
 跳过	Skip
 较长消息显示摘要	Long messages show a summary
-输入 %s · 输出 %s · 缓存 %s	In %s · Out %s · Cache %s
+输入 %s · 输出 %s · 缓存 %s	In %s · out %s · cache %s
 输入 API 密钥（掩码显示）	Enter the API key (masked)
 输入交互测试区（悬停 I 形指针 · 点击/拖选/Shift+方向键/Ctrl+A）	Input playground (hover I-beam · click/drag-select/Shift+arrows/Ctrl+A)
 输入名称	Enter a name
@@ -803,7 +806,7 @@ X11 时钟 Ctrl+W	X11 clock Ctrl+W
 输入消息，Enter 换行，Ctrl+Enter 发送	Type a message; Enter adds a new line, Ctrl+Enter sends
 输入超过长度上限，请删减。	Input exceeds the length limit; trim it.
 运行中	Running
-近期 %zu 会话  %zu 派发  %zu 待审	%zu recent sessions  %zu dispatched  %zu to review
+近期 %zu 会话  %zu 派发  %zu 待审	%zu recent session  %zu dispatched  %zu to review	%zu recent sessions  %zu dispatched  %zu to review
 近期 %zu 项 · %zu–%zu	%zu recent · %zu–%zu
 近期 %zu 项已派发  %zu 项待审阅	%zu dispatched recently  %zu awaiting review
 近期对话	Recent messages
@@ -855,7 +858,7 @@ X11 时钟 Ctrl+W	X11 clock Ctrl+W
 连接测试通过。点击「保存并设默认」写入 ~/.aikernel/model.toml 并设为默认模型。	Connection test passed. Click "Save & set default" to write ~/.aikernel/model.toml and make it the default model.
 退出 Q	Quit Q
 选中图片后按 Enter，或点「设为壁纸」。	Select an image, press Enter, or click \"Set as wallpaper\".
-选择以下入口跳转到「模型与连接」，填入密钥并测试通过后自动设为默认模型。	Pick an entry to jump to Models & connections; enter the key, and once the test passes it becomes the default automatically.
+选择以下入口跳转到「模型与连接」，填入密钥并测试通过后自动设为默认模型。	Pick an entry to jump to \"Models & connections\"; enter the key, and once the test passes it becomes the default automatically.
 选择壁纸图片	Choose wallpaper image
 选择画布以预览 AI 草稿	Pick a canvas to preview the AI draft
 选择目标画布。回车移动，Esc 取消	Pick the target canvas. Enter moves, Esc cancels

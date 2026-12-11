@@ -15,19 +15,133 @@ preview reads its terminal 128 bytes at a time, so one write holding more, or
 keys next to reports, arrives in pieces that may cut a report in two.
 
 Frames are read back as pixels: the preview writes 8-bit RGB PNG.
+
+The language the desktop under test speaks is chosen before the test starts,
+with the environment variable AIK_TEST_LANG (see LANG below): with en every
+preview comes up in English and tr() hands a test the English of a Chinese
+label; not set, nothing here is different from what it always was.
 """
+import atexit
 import os
 import re
 import select
+import shutil
 import socket
 import struct
 import subprocess
+import tempfile
 import termios
 import time
 import zlib
+from pathlib import Path
 
 LEFT, RIGHT, MOTION, WHEEL_UP, WHEEL_DOWN = 0, 2, 32, 64, 65
 NO_BUTTON = 35
+
+# The language of the desktop under test, from the environment variable
+# AIK_TEST_LANG:
+#   en   every preview starts in English, the way a desktop does whose switch
+#        says so (user/shared/include/ui_lang.h): OCC_LANG=en goes into the
+#        environment the preview starts with and hands to its children (the
+#        chat writer, the input method), and the two language files are pointed
+#        at paths of a directory private to this test that hold nothing, so the
+#        language files of the machine running the test have no say. tr() then
+#        answers the English the string files have for a Chinese label.
+#   zh   the same, for Chinese.
+#   not set: nothing is changed, and tr() returns what it is given.
+# Every suite builds the environment of its preview from os.environ, so one
+# import of this module (all of them make it, directly or through another)
+# is the whole switch. A test that is to find a file the language row wrote
+# reads UI_LANG_USER_CONF from the environment, as test_settings_lang.py does.
+LANG = os.environ.get("AIK_TEST_LANG", "")
+if LANG not in ("", "zh", "en"):
+    raise SystemExit(f"AIK_TEST_LANG={LANG!r}: en, zh, or not set")
+if LANG:
+    _private = tempfile.mkdtemp(prefix="aik-desktop-lang-")
+    atexit.register(shutil.rmtree, _private, ignore_errors=True)
+    os.environ.update({"OCC_LANG": LANG,
+                       "UI_LANG_CONF": str(Path(_private, "no-system-lang.conf")),
+                       "UI_LANG_USER_CONF": str(Path(_private, "no-user-lang.conf"))})
+
+# The string files the English of the desktop is generated from
+# (build/i18n/gen_desktop_lang.py): every *.tsv of build/i18n/strings, merged.
+STRINGS = Path(__file__).resolve().parents[3] / "build" / "i18n" / "strings"
+# A format of a count in a label: %zu, %d, %2$s, ...
+COUNTED = re.compile(r"%(?!%)[-+ #0]*\d*(?:\.\d+)?(?:hh|h|ll|l|j|z|t|L)?[diouxXeEfgGaAcspn]")
+_words = None
+
+
+def _unescape(text):
+    """The escapes of the string files: backslash, quote, n, t and r after a
+    backslash become the character; any other backslash and what follows it
+    stay as they are."""
+    out, at = [], 0
+    while at < len(text):
+        if text[at] == "\\" and at + 1 < len(text):
+            out.append({"\\": "\\", '"': '"', "n": "\n", "t": "\t", "r": "\r"}.get(text[at + 1], text[at:at + 2]))
+            at += 2
+        else:
+            out.append(text[at])
+            at += 1
+    return "".join(out)
+
+
+def _load():
+    """{a Chinese label: its English}, read from the string files: '#' starts a
+    comment, the first row may be the header zh<TAB>en, a row is a label, a
+    tab, its English, and whatever else the row carries (a plural form) which
+    is not looked at here."""
+    words = {}
+    for path in sorted(STRINGS.glob("*.tsv")):
+        with open(path, encoding="utf-8", newline="") as source:
+            text = source.read()
+        if "\r" in text:
+            raise ValueError(f"{path}: a carriage return (the string files end their lines with LF)")
+        header = True
+        for number, line in enumerate(text.split("\n"), 1):
+            if not line.strip() or line.startswith("#"):
+                continue
+            fields = line.split("\t", 2)
+            if header:
+                header = False
+                if fields[:2] == ["zh", "en"]:
+                    continue
+            if len(fields) < 2 or not fields[0] or not fields[1]:
+                raise ValueError(f"{path}:{number}: a label, a tab and its English expected: {line!r}")
+            zh, en = _unescape(fields[0]), _unescape(fields[1])
+            if words.setdefault(zh, en) != en:
+                raise ValueError(f"{path}:{number}: {zh!r} has two English: {words[zh]!r} and {en!r}")
+    return words
+
+
+def tr(zh):
+    """What the desktop draws for the Chinese label zh in the language of this
+    run: its English from the string files with AIK_TEST_LANG=en, and zh itself
+    in any other case. A label the files do not have is an error and not the
+    Chinese: a test must not go looking for words the desktop does not draw.
+    A label with a count in it (%zu, %d, ...) is refused as well: its English
+    has a singular and a plural, and which one is drawn is not a test's to
+    fix."""
+    if LANG != "en":
+        return zh
+    global _words
+    if _words is None:
+        _words = _load()
+    if COUNTED.search(zh):
+        raise ValueError(f"{zh!r} counts: its English has more than one form")
+    if zh not in _words:
+        raise KeyError(f"{zh!r} is not in the string files under {STRINGS}")
+    return _words[zh]
+
+
+def words():
+    """The string files as {a Chinese label: its English}, for the tests that
+    ask whether a word is one the desktop has a file for."""
+    global _words
+    if _words is None:
+        _words = _load()
+    return _words
+
 
 
 def read_until(process, output, target, start=0, timeout=8):

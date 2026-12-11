@@ -69,15 +69,15 @@ LANG_SYSTEM_DEFAULT = "/etc/aikernel/lang.conf"
 
 LANG_EN = {
     LOGIN_TEXT: "AIKernel Login",
-    SETUP_TEXT: "First run: set admin password",
+    SETUP_TEXT: "Set admin password (6+ chars)",
     "登录": "Login",
     "初始化": "First run",
     "用户名": "Username",
     "密码": "Password",
     "设置密码": "Set password",
     "确认密码": "Confirm password",
-    "Tab 切换  Enter 登录  Esc 退出": "Tab move Enter login Esc quit",
-    "Tab 切换  Enter 提交  Esc 退出": "Tab move Enter submit Esc quit",
+    "Tab 切换  Enter 登录  Esc 退出": "Tab switch  Enter login  Esc quit",
+    "Tab 切换  Enter 提交  Esc 退出": "Tab switch  Enter submit  Esc quit",
     "请输入用户名": "Enter the username",
     "请输入密码": "Enter the password",
     "尝试过多，冷却 10 秒…": "Too many attempts; wait 10 s",

@@ -5,9 +5,20 @@
  * directory tree under a disposable root, driven the way the desktop drives it
  * (keys, escape sequences, clicks with their modifiers, the wheel, a drag),
  * looking at what the window keeps, at its status line, and at what became of
- * the files. Drawing is not looked at here. */
+ * the files. Drawing is not looked at here.
+ *
+ * Last, the counted words of the window once in each tier (zh, then en), on
+ * a tree of its own per tier: the sentences that count what was copied, cut,
+ * pasted, moved, skipped, trashed, deleted or restored, and the counts of the
+ * status line, of the sidebar's trash and of the question before the trash
+ * is emptied. In the zh tier they are the Chinese the window has always
+ * said; in the en tier one entry reads "1 item" and two read "2 items".
+ * The words the window draws (and not only keeps in its message) are read
+ * back from one drawn frame. */
 #define _POSIX_C_SOURCE 200809L
 #include "files_ui.h"
+#include "desktop_lang.h"
+#include "ui_lang.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -2078,6 +2089,470 @@ static void test_window(void)
 	files_ui_close(view);
 }
 
+/* -------------------------------------------------------------------------
+ * The counted words, in both tiers
+ * ------------------------------------------------------------------------- */
+
+/* What the counted sentences of the window say in one tier. In the zh tier
+ * LN_() gives back the Chinese itself, so these are the words the window has
+ * always said; in the en tier one entry reads "1 item" and two read
+ * "2 items" (the plural is also what 0 takes). */
+struct counted {
+	const char *items_many, *items_one, *items_none;	/* the status line: %zu 个项目 */
+	const char *match_two, *match_one, *match_none;		/* a search on: 匹配 %zu 项 */
+	const char *clip_copy_one, *clip_copy_two, *clip_cut_one;	/* at the right of the status line: 剪贴板：%s %zu 项 */
+	const char *copied_one, *copied_two, *cut_one, *cut_two;
+	const char *pasted_one, *pasted_two, *moved_one, *moved_two;
+	const char *pasted_one_skipped_one, *pasted_two_skipped_two;
+	const char *moved_one_reason, *moved_two_reason;	/* what moved, then why one stayed */
+	const char *not_moved_one, *not_moved_two;		/* what did not move before a question */
+	const char *to_trash_two;
+	const char *trash_one, *trash_two;			/* the count beside the trash in the sidebar */
+	const char *deleted_one, *deleted_two;
+	const char *restored_one, *restored_two;
+	const char *empty_one, *empty_two;			/* the question before the trash is emptied */
+};
+
+static const struct counted zh_words = {
+	.items_many = "7 个项目", .items_one = "1 个项目", .items_none = "0 个项目",
+	.match_two = "匹配 2 项", .match_one = "匹配 1 项", .match_none = "匹配 0 项",
+	.clip_copy_one = "剪贴板：复制 1 项", .clip_copy_two = "剪贴板：复制 2 项",
+	.clip_cut_one = "剪贴板：剪切 1 项",
+	.copied_one = "已复制 1 项。", .copied_two = "已复制 2 项。",
+	.cut_one = "已剪切 1 项，粘贴时会把它们移动过去。", .cut_two = "已剪切 2 项，粘贴时会把它们移动过去。",
+	.pasted_one = "已粘贴 1 项。", .pasted_two = "已粘贴 2 项。",
+	.moved_one = "已移动 1 项。", .moved_two = "已移动 2 项。",
+	.pasted_one_skipped_one = "已粘贴 1 项，同名的项目跳过了 1 项。",
+	.pasted_two_skipped_two = "已粘贴 2 项，同名的项目跳过了 2 项。",
+	.moved_one_reason = "已移动 1 项：「癸.txt」在这里是一个文件夹，没有替换。",
+	.moved_two_reason = "已移动 2 项：「癸.txt」在这里是一个文件夹，没有替换。",
+	.not_moved_one = "有 1 项没有移动，第一条失败在「a源」：没有权限访问。",
+	.not_moved_two = "有 2 项没有移动，第一条失败在「a源」：没有权限访问。",
+	.to_trash_two = "已把 2 项移到回收站。",
+	.trash_one = "1 项", .trash_two = "2 项",
+	.deleted_one = "已彻底删除 1 项。", .deleted_two = "已彻底删除 2 项。",
+	.restored_one = "已把 1 项还原到原来的位置。", .restored_two = "已把 2 项还原到原来的位置。",
+	.empty_one = "回收站里的 1 个项目将被彻底删除，之后无法恢复。",
+	.empty_two = "回收站里的 2 个项目将被彻底删除，之后无法恢复。",
+};
+
+static const struct counted en_words = {
+	.items_many = "7 items", .items_one = "1 item", .items_none = "0 items",
+	.match_two = "2 matches", .match_one = "1 match", .match_none = "0 matches",
+	.clip_copy_one = "Clipboard: Copy 1 item", .clip_copy_two = "Clipboard: Copy 2 items",
+	.clip_cut_one = "Clipboard: Cut 1 item",
+	.copied_one = "Copied 1 item.", .copied_two = "Copied 2 items.",
+	.cut_one = "Cut 1 item; pasting moves it.", .cut_two = "Cut 2 items; pasting moves them.",
+	.pasted_one = "Pasted 1 item.", .pasted_two = "Pasted 2 items.",
+	.moved_one = "Moved 1 item.", .moved_two = "Moved 2 items.",
+	.pasted_one_skipped_one = "Pasted 1 item, 1 item of the same name was skipped.",
+	.pasted_two_skipped_two = "Pasted 2 items, 2 items of the same name were skipped.",
+	.moved_one_reason = "Moved 1 item: \"癸.txt\" is a folder here; nothing was replaced.",
+	.moved_two_reason = "Moved 2 items: \"癸.txt\" is a folder here; nothing was replaced.",
+	.not_moved_one = "1 item was not moved; the first failure was at \"a源\": Permission denied.",
+	.not_moved_two = "2 items were not moved; the first failure was at \"a源\": Permission denied.",
+	.to_trash_two = "Moved 2 items to Trash.",
+	.trash_one = "1 item", .trash_two = "2 items",
+	.deleted_one = "Deleted 1 item forever.", .deleted_two = "Deleted 2 items forever.",
+	.restored_one = "Restored 1 item to its original place.",
+	.restored_two = "Restored 2 items to their original place.",
+	.empty_one = "1 item in Trash will be deleted forever; this cannot be undone.",
+	.empty_two = "All 2 items in Trash will be deleted forever; this cannot be undone.",
+};
+
+/* A folder of `parent`, holding one small file of each of `names`. */
+static void make_folder_of(const char *parent, const char *folder, const char *const *names, int count)
+{
+	char path[PATH_MAX];
+
+	under(path, parent, folder);
+	make_dir(path);
+	for (int i = 0; i < count; ++i) {
+		char file[PATH_MAX];
+
+		under(file, path, names[i]);
+		make_file(file, names[i]);
+	}
+}
+
+/* The tree of this scene, one of its own per tier under the root of the test
+ * (so that the second tier starts from the files the first started with):
+ * the home of make_tree() with one more file whose name has 图, and in 项目
+ * the folders the pastes go between. The language switch of the scene is
+ * remembered inside this tree alone. */
+static void make_counted_tree(const char *name)
+{
+	static const char *const copied[] = { "甲.txt", "乙.txt", "丙.txt", "丁.txt", "戊.txt", "己.txt", "庚.txt", "辛.txt", "壬.txt" };
+	static const char *const blocked[] = { "子.txt", "丑.txt", "寅.txt", "癸.txt" };
+	static const char *const trashed[] = { "一.txt", "二.txt", "三.txt", "四.txt", "五.txt", "六.txt" };
+	char path[PATH_MAX], data[PATH_MAX], config[PATH_MAX];
+
+	under(home, top, name);
+	make_dir(home);		/* the tier's own folder under the root of the test */
+	under(home, home, "home");
+	under(project, home, "项目");
+	under(data, home, ".local");
+	under(config, home, ".config");
+	make_dir(home);
+	make_dir(data);
+	under(data, home, ".local/share");
+	make_dir(data);
+	make_dir(config);
+	under(trash_files, data, "Trash/files");
+	under(trash_info, data, "Trash/info");
+	make_dir(project);
+	make_folder_of(home, "下载", NULL, 0);
+	make_folder_of(home, "图片", NULL, 0);
+	make_folder_of(home, "文档", NULL, 0);
+	make_folder_of(home, "音乐", NULL, 0);
+	under(path, home, "自述.txt");
+	make_file(path, "自述");
+	under(path, home, "图形.txt");
+	make_file(path, "图");
+	/* what is copied and cut, and where it goes */
+	make_folder_of(project, "计数源", copied, 9);
+	make_folder_of(project, "计数处", NULL, 0);
+	/* the file 癸.txt of 挡源 meets a folder of its name in 挡处 */
+	make_folder_of(project, "挡源", blocked, 4);
+	make_folder_of(project, "挡处", NULL, 0);
+	under(path, project, "挡处");
+	under(path, path, "癸.txt");
+	make_dir(path);
+	/* a源, b源 and c源 are cut onto 并处, where a folder of c源's name sits
+	 * with a file of the name c源 holds */
+	make_folder_of(project, "a源", blocked, 1);
+	make_folder_of(project, "b源", blocked, 1);
+	make_folder_of(project, "c源", blocked, 1);
+	make_folder_of(project, "并处", NULL, 0);
+	make_folder_of(project, "并处/c源", blocked, 1);
+	/* what goes to the trash */
+	make_folder_of(project, "收源", trashed, 6);
+	under(path, home, ".aikernel/lang.conf");
+	setenv("UI_LANG_USER_CONF", path, 1);
+	unsetenv("UI_LANG_CONF");
+	setenv("HOME", home, 1);
+	setenv("XDG_DATA_HOME", data, 1);
+	setenv("XDG_CONFIG_HOME", config, 1);
+}
+
+/* What the frame last drew on the status line (y 674 is FW_STATUS_Y of
+ * files_ui.c): at its left edge x 16 is FW_PLACE_X + 4; the message stands
+ * at x 300, and what text_right() puts at the right edge stands beyond it. */
+static const char *status_left(void)
+{
+	for (size_t i = 0; i < draw_label_count; ++i)
+		if (draw_labels[i].x == 16 && draw_labels[i].y == 674)
+			return draw_labels[i].text;
+	return "";
+}
+
+static const char *status_right(void)
+{
+	for (size_t i = 0; i < draw_label_count; ++i)
+		if (draw_labels[i].x > 300 && draw_labels[i].y == 674)
+			return draw_labels[i].text;
+	return "";
+}
+
+/* The count the sidebar draws at the right end of the trash's row (y 368). */
+static const char *trash_row_count(void)
+{
+	for (size_t i = 0; i < draw_label_count; ++i)
+		if (draw_labels[i].y == 368)
+			return draw_labels[i].text;
+	return "";
+}
+
+/* The scene once, in the tier it is given. Every sentence is read twice:
+ * what the window keeps in its message, and what it draws. */
+static void counted_scene(const struct counted *w, int en)
+{
+	char merged[PATH_MAX];
+
+	view = files_ui_open(home, 0);
+	CHECK(view != NULL, "the window opens on the home");
+	if (!view)
+		return;
+	CHECK_I(desktop_lang_is_en(), en, "the scene runs in the tier it was given");
+	CHECK_I(view->browser.total_count, 7, "seven entries at home: the five folders, then two files");
+
+	/* The status line counts the folder on show: many, none, one. */
+	draw_window();
+	CHECK_STR(status_left(), w->items_many, "the status line counts the folder on show");
+	open_entry("文档");
+	draw_window();
+	CHECK_STR(status_left(), w->items_none, "an empty folder is no items");
+	key(14);
+	key('\r');
+	draw_window();
+	CHECK_STR(status_left(), w->items_one, "and a folder holding the one just made is one item");
+	key(127);
+
+	/* A search on: the status line counts what matches. */
+	key(6);
+	type("图");
+	draw_window();
+	CHECK_STR(status_left(), w->match_two, "two entries have 图");
+	type("片");
+	draw_window();
+	CHECK_STR(status_left(), w->match_one, "one entry is 图片");
+	type("看");
+	draw_window();
+	CHECK_STR(status_left(), w->match_none, "and nothing has 图片看");
+	key(27);
+	key(27);
+
+	/* Copy: the status line says how many, and the count of the clipboard
+	 * stands at the right of the line. */
+	click_entry("自述.txt", 0, 0, 0);
+	key(3);
+	CHECK_STR(view->message, w->copied_one, "Ctrl+C on one entry");
+	draw_window();
+	CHECK_STR(status_right(), w->clip_copy_one, "the clipboard holds one entry");
+	click_entry("图形.txt", 1, 0, 0);
+	key(3);
+	CHECK_STR(view->message, w->copied_two, "Ctrl+C on two entries");
+	draw_window();
+	CHECK_STR(status_right(), w->clip_copy_two, "the clipboard holds two entries");
+
+	/* Cut, then paste: a move. 计数源 holds the files, 计数处 takes them. */
+	open_entry("项目");
+	open_entry("计数源");
+	click_entry("乙.txt", 0, 0, 0);
+	key(24);
+	CHECK_STR(view->message, w->cut_one, "Ctrl+X on one entry");
+	draw_window();
+	CHECK_STR(status_right(), w->clip_cut_one, "the clipboard says its entry is a move");
+	key(127);
+	open_entry("计数处");
+	key(22);
+	CHECK_STR(view->message, w->moved_one, "pasting one cut entry moves it");
+	key(127);
+
+	/* Copy, then paste: one, then two. */
+	open_entry("计数源");
+	click_entry("甲.txt", 0, 0, 0);
+	key(3);
+	key(127);
+	open_entry("计数处");
+	key(22);
+	CHECK_STR(view->message, w->pasted_one, "pasting one copied entry");
+	key(127);
+	open_entry("计数源");
+	click_entry("丙.txt", 0, 0, 0);
+	click_entry("丁.txt", 1, 0, 0);
+	key(3);
+	key(127);
+	open_entry("计数处");
+	key(22);
+	CHECK_STR(view->message, w->pasted_two, "pasting two copied entries");
+	key(127);
+
+	/* Cut two, then paste: the two 辛.txt and 壬.txt move. */
+	open_entry("计数源");
+	click_entry("辛.txt", 0, 0, 0);
+	click_entry("壬.txt", 1, 0, 0);
+	key(24);
+	CHECK_STR(view->message, w->cut_two, "Ctrl+X on two entries");
+	key(127);
+	open_entry("计数处");
+	key(22);
+	CHECK_STR(view->message, w->moved_two, "pasting two cut entries moves them");
+	key(127);
+
+	/* What a paste moved and what it skipped, in one sentence: 甲.txt and
+	 * 丙.txt, 丁.txt have their names taken in 计数处 by now, 戊.txt, 己.txt
+	 * and 庚.txt have not. 跳过 leaves the taken ones where they are. */
+	open_entry("计数源");
+	click_entry("甲.txt", 0, 0, 0);
+	click_entry("戊.txt", 1, 0, 0);
+	key(3);
+	key(127);
+	open_entry("计数处");
+	key(22);
+	CHECK_I(view->dialog, FILES_DIALOG_PASTE, "pasting onto one taken name asks");
+	CHECK_I(view->dialog_count, 1, "one name is taken");
+	dialog_choose(1);
+	CHECK_STR(view->message, w->pasted_one_skipped_one, "one pasted, one skipped");
+	key(127);
+	open_entry("计数源");
+	click_entry("丙.txt", 0, 0, 0);
+	click_entry("丁.txt", 1, 0, 0);
+	click_entry("己.txt", 1, 0, 0);
+	click_entry("庚.txt", 1, 0, 0);
+	key(3);
+	key(127);
+	open_entry("计数处");
+	key(22);
+	CHECK_I(view->dialog, FILES_DIALOG_PASTE, "pasting onto two taken names asks");
+	CHECK_I(view->dialog_count, 2, "two names are taken");
+	dialog_choose(1);
+	CHECK_STR(view->message, w->pasted_two_skipped_two, "two pasted, two skipped");
+	key(127);
+
+	/* A cut file meeting a folder of its name in 挡处: the sentence says
+	 * what moved, then why the other entry stayed. */
+	open_entry("挡源");
+	click_entry("子.txt", 0, 0, 0);
+	click_entry("癸.txt", 1, 0, 0);
+	key(24);
+	key(127);
+	open_entry("挡处");
+	key(22);
+	CHECK_I(view->dialog, FILES_DIALOG_PASTE, "a file onto a folder asks");
+	CHECK_I(view->dialog_no_replace, 1, "with no answer that replaces");
+	dialog_choose(0);
+	CHECK_STR(view->message, w->moved_one_reason, "one moved, the folder pair says why it stayed");
+	key(127);
+	open_entry("挡源");
+	click_entry("丑.txt", 0, 0, 0);
+	click_entry("寅.txt", 1, 0, 0);
+	click_entry("癸.txt", 1, 0, 0);
+	key(24);
+	key(127);
+	open_entry("挡处");
+	key(22);
+	CHECK_I(view->dialog, FILES_DIALOG_PASTE, "two files onto the folder ask");
+	dialog_choose(0);
+	CHECK_STR(view->message, w->moved_two_reason, "two moved, the folder pair says why it stayed");
+	file_browser_clipboard_clear(&view->browser);
+
+	/* A merging move that fails before it comes to its question: 并处 is
+	 * read-only, so a源 (and b源) cannot go in, and c源 meets its twin and
+	 * asks about the file inside. The status line says how many did not
+	 * move while the question stands. The permissions of the files have to
+	 * count for it (not root). */
+	under(merged, project, "并处");
+	key(127);
+	if (chmod(merged, 0555) == 0 && access(merged, W_OK) != 0) {
+		click_entry("a源", 0, 0, 0);
+		click_entry("c源", 1, 0, 0);
+		key(24);
+		open_entry("并处");
+		key(22);
+		CHECK_I(view->dialog, FILES_DIALOG_MERGE, "a move onto a same-name folder asks");
+		dialog_choose(0);
+		CHECK_I(view->dialog, FILES_DIALOG_MERGE_ASK, "and the merge asks about the file inside");
+		CHECK_STR(view->message, w->not_moved_one, "one entry did not move before the question");
+		dialog_choose(3);
+		file_browser_clipboard_clear(&view->browser);
+		key(127);
+		click_entry("a源", 0, 0, 0);
+		click_entry("b源", 1, 0, 0);
+		click_entry("c源", 1, 0, 0);
+		key(24);
+		open_entry("并处");
+		key(22);
+		CHECK_I(view->dialog, FILES_DIALOG_MERGE, "the move asks again");
+		dialog_choose(0);
+		CHECK_I(view->dialog, FILES_DIALOG_MERGE_ASK, "and asks about the file again");
+		CHECK_STR(view->message, w->not_moved_two, "two entries did not move before the question");
+		dialog_choose(3);
+		file_browser_clipboard_clear(&view->browser);
+		key(127);
+	} else {
+		++skipped;
+		printf("skipped: the folder could not be made read-only (running as root?), so the failing merge was not run\n");
+	}
+	(void)chmod(merged, 0700);
+
+	/* The trash. One entry, then another: the sidebar counts what the trash
+	 * holds; two at once: the status line counts what went there. */
+	open_entry("收源");
+	click_entry("一.txt", 0, 0, 0);
+	sequence("\x1b[3~");
+	draw_window();
+	CHECK_STR(trash_row_count(), w->trash_one, "the sidebar counts the one entry in the trash");
+	click_entry("二.txt", 0, 0, 0);
+	sequence("\x1b[3~");
+	draw_window();
+	CHECK_STR(trash_row_count(), w->trash_two, "the sidebar counts the two entries in the trash");
+	click_entry("三.txt", 0, 0, 0);
+	click_entry("四.txt", 1, 0, 0);
+	sequence("\x1b[3~");
+	CHECK_STR(view->message, w->to_trash_two, "Delete on two entries names the number");
+
+	/* Delete for good, one entry and two. */
+	click_place(4);
+	click_entry("一.txt", 0, 0, 0);
+	sequence("\x1b[3~");
+	CHECK_I(view->dialog, FILES_DIALOG_DELETE, "deleting for good asks");
+	dialog_choose(0);
+	CHECK_STR(view->message, w->deleted_one, "one entry deleted for good");
+	click_entry("二.txt", 0, 0, 0);
+	click_entry("三.txt", 1, 0, 0);
+	sequence("\x1b[3~");
+	dialog_choose(0);
+	CHECK_STR(view->message, w->deleted_two, "two entries deleted for good");
+
+	/* Restore, one entry and two: back to where they were. */
+	context_on("四.txt");
+	menu_click(ACT_RESTORE);
+	CHECK_STR(view->message, w->restored_one, "one entry restored");
+	click_place(0);
+	open_entry("项目");
+	open_entry("收源");
+	click_entry("四.txt", 0, 0, 0);
+	click_entry("五.txt", 1, 0, 0);
+	sequence("\x1b[3~");
+	click_place(4);
+	click_entry("四.txt", 0, 0, 0);
+	click_entry("五.txt", 1, 0, 0);
+	context(600, row_y(row_of("五.txt")));
+	menu_click(ACT_RESTORE);
+	CHECK_STR(view->message, w->restored_two, "two entries restored");
+
+	/* The question before the trash is emptied, for one entry and for two. */
+	click_place(0);
+	open_entry("项目");
+	open_entry("收源");
+	click_entry("六.txt", 0, 0, 0);
+	sequence("\x1b[3~");
+	click_place(4);
+	context(30, 360);
+	menu_click(ACT_EMPTY);
+	CHECK_I(view->dialog, FILES_DIALOG_EMPTY, "emptying the trash asks first");
+	draw_window();
+	CHECK_STR(dialog_body(), w->empty_one, "the question counts the one entry in the trash");
+	key(27);
+	click_place(0);
+	open_entry("项目");
+	open_entry("收源");
+	click_entry("五.txt", 0, 0, 0);
+	sequence("\x1b[3~");
+	click_place(4);
+	context(30, 360);
+	menu_click(ACT_EMPTY);
+	CHECK_I(view->dialog, FILES_DIALOG_EMPTY, "emptying the trash asks again");
+	draw_window();
+	CHECK_STR(dialog_body(), w->empty_two, "the question counts the two entries in the trash");
+	key(27);
+
+	files_ui_close(view);
+}
+
+/* The counted words once in each tier. The tier is switched the way the
+ * Settings row switches it (desktop_lang_set), and what it remembers goes
+ * into a file of the scene's own tree, never into the real ~/.aikernel. */
+static void test_counted(void)
+{
+	char err[512];
+
+	printf("== the counted words, in both tiers\n");
+	/* the factory tier, whatever the shell around the test says */
+	ui_lang_test_reset();
+	unsetenv("OCC_LANG");
+	make_counted_tree("zh");
+	CHECK(desktop_lang_set("zh", err, sizeof(err)) == UI_LANG_OK, "the zh tier is switched to");
+	counted_scene(&zh_words, 0);
+	ui_lang_test_reset();
+	make_counted_tree("en");
+	CHECK(desktop_lang_set("en", err, sizeof(err)) == UI_LANG_OK, "the en tier is switched to");
+	counted_scene(&en_words, 1);
+	/* back to the factory tier for whoever comes after */
+	CHECK(desktop_lang_set("zh", err, sizeof(err)) == UI_LANG_OK, "back to the zh tier");
+}
+
 /* For whoever wants to see the guards work. A decoy (a file that is not the
  * test's) is put beside the tree of the test. "--leave up" takes the window up
  * out of the tree with the engine's own going up (which changes nothing).
@@ -2193,6 +2668,7 @@ int main(int argc, char **argv)
 		return leave(argv[2]);
 	test_text_boxes();
 	test_window();
+	test_counted();
 	printf("test_files_ui: %d checks, %d passed, %d failed, %d skipped\n", checks, checks - failed - skipped, failed,
 	       skipped);
 	if (failed) {

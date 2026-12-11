@@ -150,6 +150,41 @@ static void writing(struct surface *s, int x, int y, int w, int size, int lines,
 	      actual < 1 ? 1 : actual, lines, color, value);
 }
 
+/* The width a button takes: the one it was given, or what its words need in
+ * the tier on show -- the room of its text (surface_text_room) and the 12
+ * pixels of air on each side of it. */
+static int button_room(struct surface *s, int width, const char *text)
+{
+	return surface_text_room(s, 18, width - 24, text) + 24;
+}
+
+/* Whether a picture of the user's own is the wallpaper on show (as under
+ * the appearance panel: while another built-in one is on preview, it is not). */
+static int own_wallpaper(const struct canvas_ui *ui, const struct canvas_layout *layout)
+{
+	return ui->local_picture.rgb && layout->wallpaper == ui->layout.wallpaper;
+}
+
+/* The shade the title of a page stands on while a picture of the user's own
+ * is the wallpaper, bright or busy as it may be: darkest from the top edge
+ * to under the title and its line, then fading out. The built-in wallpapers
+ * are dark enough by themselves and get none. */
+static void title_shade(struct surface *s)
+{
+	static const unsigned char ink[3] = { 12, 22, 30 };
+	enum { SHADE_TOP = 148, SHADE_BOTTOM = 196, SHADE_ALPHA = 214 };
+	int top = SHADE_TOP * s->height / HEIGHT, bottom = SHADE_BOTTOM * s->height / HEIGHT;
+
+	for (int y = 0; y < bottom; ++y) {
+		int alpha = y < top || bottom <= top ? SHADE_ALPHA : SHADE_ALPHA * (bottom - y) / (bottom - top);
+		unsigned char *line = s->rgb + 3 * (size_t)y * s->width;
+
+		for (int x = 0; x < s->width; ++x)
+			for (int c = 0; c < 3; ++c)
+				line[3 * x + c] = (unsigned char)((ink[c] * alpha + line[3 * x + c] * (255 - alpha) + 127) / 255);
+	}
+}
+
 static void hot(struct canvas_ui *ui, int x, int y, int w, int h, int key)
 {
 	if (ui->hit_count < CANVAS_HITS)
@@ -1416,22 +1451,32 @@ static void draw_overview(struct canvas_ui *ui, struct surface *s)
 			panel(s, center - 23, mid - 23, 46, 46, 13, 0x3b5360);
 			panel(s, center - 10, mid - 1, 20, 2, 1, WHITE);
 			panel(s, center - 1, mid - 10, 2, 20, 1, WHITE);
-			writing(s, center - 43, mid + 42, 95, 21, 1, WHITE, L_("新建画布"));
+			/* The name stays in the middle of the square it names, whatever its width. */
+			const char *add = L_("新建画布");
+			int room = surface_text_room(s, 21, 95, add);
+
+			writing(s, center - 43 - (room - 95) / 2, mid + 42, room, 21, 1, WHITE, add);
 		}
+		const char *current_text = L_("当前");
+		int current = surface_text_room(s, 16, 56, current_text);
+
 		if (active)
-			writing(s, x + width - 72, title_y + 2, 56, 16, 1, 0xa3d8e7, L_("当前"));
+			writing(s, x + width - 72 - current + 56, title_y + 2, current, 16, 1, 0xa3d8e7, current_text);
 		hot(ui, x, y, width, card.h, OVERVIEW_PICK + (int)i);
 	}
 	if (ui->overview_menu && ui->overview_menu <= ui->count) {
 		struct overview_box card = overview_card(ui, ui->overview_menu);
-		int x = card.x + card.w - 156, y = card.y + 20;
+		const char *const labels[] = { L_("重命名"), L_("复制画布"), L_("移动窗口"), L_("前移画布"), L_("后移画布") };
+		static const int keys[] = { 't', 'c', 'w', 'h', 'l' };
+		static const int down[] = { 6, 56, 103, 151, 199 };
+		int menu = 148, x, y = card.y + 20;
 
-		panel(s, x, y, 148, 255, 10, 0x14242c);
-		button(ui, s, x + 6, y + 6, 136, L_("重命名"), 't', 0);
-		button(ui, s, x + 6, y + 56, 136, L_("复制画布"), 'c', 0);
-		button(ui, s, x + 6, y + 103, 136, L_("移动窗口"), 'w', 0);
-		button(ui, s, x + 6, y + 151, 136, L_("前移画布"), 'h', 0);
-		button(ui, s, x + 6, y + 199, 136, L_("后移画布"), 'l', 0);
+		for (size_t i = 0; i < 5; ++i)
+			menu = button_room(s, menu - 12, labels[i]) + 12;
+		x = card.x + card.w - menu - 8;
+		panel(s, x, y, menu, 255, 10, 0x14242c);
+		for (size_t i = 0; i < 5; ++i)
+			button(ui, s, x + 6, y + down[i], menu - 12, labels[i], keys[i], 0);
 	}
 	if (ui->list_offset)
 		button(ui, s, 54, 755, 129, L_("上一页"), 'p', 0);
@@ -1497,11 +1542,30 @@ static void draw_history(struct canvas_ui *ui, struct surface *s)
 		writing(s, 1030, y + 19, 320, 17, 1, MUTE, when);
 		hot(ui, 54, y, 1332, 60, '0' + (int)i + 1);
 	}
-	button(ui, s, 54, 756, 212, L_("预览所选版本  Enter"), ui->count ? '\r' : 0, 1);
-	button(ui, s, 281, 756, 216, L_("恢复出厂预览  F"), 'f', 0);
-	button(ui, s, 512, 756, 151, L_("上一页  P"), ui->history_offset ? 'p' : 0, 0);
-	button(ui, s, 678, 756, 151, L_("下一页  ]"), ui->more ? ']' : 0, 0);
-	button(ui, s, 844, 756, 172, L_("回到画布  Esc"), 27, 0);
+	/* Each button takes the room of its words; the next one starts behind it. */
+	const char *text;
+	int bx = 54, room;
+
+	text = L_("预览所选版本  Enter");
+	room = button_room(s, 212, text);
+	button(ui, s, bx, 756, room, text, ui->count ? '\r' : 0, 1);
+	bx += room + 15;
+	text = L_("恢复出厂预览  F");
+	room = button_room(s, 216, text);
+	button(ui, s, bx, 756, room, text, 'f', 0);
+	bx += room + 15;
+	text = L_("上一页  P");
+	room = button_room(s, 151, text);
+	button(ui, s, bx, 756, room, text, ui->history_offset ? 'p' : 0, 0);
+	bx += room + 15;
+	text = L_("下一页  ]");
+	room = button_room(s, 151, text);
+	button(ui, s, bx, 756, room, text, ui->more ? ']' : 0, 0);
+	bx += room + 15;
+	text = L_("回到画布  Esc");
+	room = button_room(s, 172, text);
+	button(ui, s, bx, 756, room, text, 27, 0);
+	bx += room + 15;
 }
 
 static void app_icon_draw(struct surface *s, int x, int y, const struct app_icon *icon);
@@ -1639,6 +1703,10 @@ static void draw_cards(struct canvas_ui *ui, struct surface *s, const char *ram,
 	} else {
 		heading[0] = 0;
 	}
+	/* Over a picture of the user's own, bright or busy, the title and its
+	 * line get a shade to stand on; the built-in wallpapers need none. */
+	if (heading[0] && own_wallpaper(ui, layout))
+		title_shade(s);
 	if (heading[0])
 		writing(s, 54, 78, 1332, 27, 1, WHITE, heading);
 	if (subtitle)
@@ -1722,44 +1790,70 @@ static void draw_cards(struct canvas_ui *ui, struct surface *s, const char *ram,
 		struct canvas_diff diff = canvas_layout_diff(&ui->layout, layout);
 		/* While a picture of the user's own is on show, none of the built-in
 		 * wallpapers is the one in use, unless another is on preview. */
-		int own = ui->local_picture.rgb && layout->wallpaper == ui->layout.wallpaper;
+		int own = own_wallpaper(ui, layout);
+		const char *pick = L_("8 选择本地图片…"), *restore = L_("9 恢复内置壁纸");
+		const char *back_text = L_("返回画布  Esc"), *shown_text = L_("当前壁纸");
+		/* The bar has two rows. The words of the English tier are longer and
+		 * need three there: the bar then grows upward, over the wallpaper, and
+		 * keeps its bottom edge. The rows are the wallpapers with what is done
+		 * to them, the look of the desktop, and the two ways out. */
+		int english = desktop_lang_is_en();
+		int top = english ? 621 : 683, height = english ? 184 : 122;
+		int last = top + 65 + (english ? 54 : 0);
+		int thumb_x = english ? 70 : 712, thumb_y = top + 11 + (english ? 54 : 0);
+		int look_x = english ? thumb_x + 228 : 70;
+		int w8 = button_room(s, 194, pick), w9 = button_room(s, 198, L_("9 恢复内置壁纸"));
+		int w7 = button_room(s, 200, notice_labels[layout->notice]);
+		int wback = button_room(s, 198, back_text);
+		int shown_room = surface_text_room(s, 13, 116, shown_text);
+		int x8 = english ? 718 : 940, x9 = english ? x8 + w8 + 16 : 1150;
+		int xback = english ? 280 : 1150;
 
-		panel(s, 54, 683, 1332, 122, 14, DARK);
+		panel(s, 54, top, 1332, height, 14, DARK);
 		for (int i = 0; i < CANVAS_WALLPAPERS; ++i) {
 			char choice[70];
 
 			snprintf(choice, sizeof(choice), "%d %s", i + 1,
 				 desktop_lang_display(canvas_wallpaper_title((enum canvas_wallpaper)i)));
-			button(ui, s, 70 + i * 216, 694, 200, choice, '1' + i,
-			       !own && layout->wallpaper == (enum canvas_wallpaper)i);
+			button(ui, s, 70 + i * 216, top + 11, 200, choice, '1' + i,
+				!own && layout->wallpaper == (enum canvas_wallpaper)i);
 		}
 		/* In the place of a fourth choice: the wallpaper on show as a small
 		 * picture, and the file it came from. */
 		if (own)
-			panel(s, 712, 688, 212, 58, 12, FOCUS);
-		wallpaper_thumb(ui, s, 718, 694, 74, 46);
-		writing(s, 802, 699, 116, 13, 1, own ? MUTE : SUBTLE, L_("当前壁纸"));
-		writing(s, 802, 717, 116, 15, 1, own ? INK : WHITE,
+			panel(s, thumb_x, thumb_y - 6, 212, 58, 12, FOCUS);
+		wallpaper_thumb(ui, s, thumb_x + 6, thumb_y, 74, 46);
+		writing(s, thumb_x + 90, thumb_y + 5, shown_room, 13, 1, own ? MUTE : SUBTLE, shown_text);
+		writing(s, thumb_x + 90, thumb_y + 23, 116, 15, 1, own ? INK : WHITE,
 			ui->local_picture.rgb ? desktop_lang_display(ui->local_name) :
 			desktop_lang_display(canvas_wallpaper_title(ui->layout.wallpaper)));
-		button(ui, s, 940, 694, 194, L_("8 选择本地图片…"), '8', 0);
+		button(ui, s, x8, top + 11, w8, pick, '8', 0);
 		if (ui->local_picture.rgb)
-			button(ui, s, 1150, 694, 198, L_("9 恢复内置壁纸"), '9', 0);
+			button(ui, s, x9, top + 11, w9, restore, '9', 0);
 		else
-			dim_button(ui, s, 1150, 694, 198, L_("9 恢复内置壁纸"), '9');
-		button(ui, s, 70, 748, 200, layout->theme == CANVAS_LIGHT ? L_("4 主题 · 浅色") : L_("4 主题 · 石墨"), '4', 0);
-		button(ui, s, 286, 748, 200, layout->cursor == CANVAS_CURSOR_AMBER ? L_("5 指针 · 琥珀") : L_("5 指针 · 经典"), '5', 0);
-		button(ui, s, 502, 748, 200, dock_labels[layout->dock], '6', 0);
-		button(ui, s, 718, 748, 200, notice_labels[layout->notice], '7', 0);
+			dim_button(ui, s, x9, top + 11, w9, restore, '9');
+		button(ui, s, look_x, top + 65, 200, layout->theme == CANVAS_LIGHT ? L_("4 主题 · 浅色") : L_("4 主题 · 石墨"), '4', 0);
+		button(ui, s, look_x + 216, top + 65, 200, layout->cursor == CANVAS_CURSOR_AMBER ? L_("5 指针 · 琥珀") : L_("5 指针 · 经典"), '5', 0);
+		button(ui, s, look_x + 432, top + 65, 200, dock_labels[layout->dock], '6', 0);
+		button(ui, s, look_x + 648, top + 65, w7, notice_labels[layout->notice], '7', 0);
 		if ((diff.wallpaper || diff.dock || diff.style) && ui->result != CANVAS_STALE)
-			button(ui, s, 940, 748, 194, L_("应用  Enter"), '\r', 1);
-		button(ui, s, 1150, 748, 198, L_("返回画布  Esc"), 27, 0);
+			button(ui, s, xback - 210, last, 194, L_("应用  Enter"), '\r', 1);
+		button(ui, s, xback, last, wback, back_text, 27, 0);
 	} else if (ui->mode == CANVAS_RENAME) {
+		char shown[CANVAS_NAME];
+
 		panel(s, 54, 725, 790, 77, 10, PANEL);
 		writing(s, 70, 734, 754, 15, 1, MUTE, L_("为当前画布命名"));
-		writing(s, 70, 759, 754, 20, 1, INK, ui->name[0] ? ui->name : L_("输入名称"));
-		button(ui, s, 859, 756, 145, L_("确认  Enter"), '\r', 1);
-		button(ui, s, 1018, 756, 180, L_("取消  Esc"), 27, 0);
+		/* The name on show goes through the display lookup, as a title does
+		 * elsewhere: a canvas that still has its default name is named in
+		 * the language on show, not in the bytes it is stored as. */
+		canvas_title_display(ui->name, shown, sizeof(shown));
+		writing(s, 70, 759, 754, 20, 1, INK, ui->name[0] ? shown : L_("输入名称"));
+		const char *confirm_text = L_("确认  Enter");
+		int confirm_room = button_room(s, 145, confirm_text);
+
+		button(ui, s, 859, 756, confirm_room, confirm_text, '\r', 1);
+		button(ui, s, 1018 + confirm_room - 145, 756, 180, L_("取消  Esc"), 27, 0);
 	} else if (ui->mode == CANVAS_DESKTOP) {
 		if (ui->drag_visible) {
 			int left = GRID_LEFT + ui->drag_x * GRID_WIDTH / layout->columns;
@@ -1883,12 +1977,21 @@ static void draw_apps(struct canvas_ui *ui, struct surface *s)
 		snprintf(pages, sizeof(pages), L_("%zu 项   ·   %zu / %zu 页"), ui->app_total,
 			 ui->app_offset / APP_PAGE + 1, (ui->app_total + APP_PAGE - 1) / APP_PAGE);
 	else
-		snprintf(pages, sizeof(pages), L_("%zu 项"), ui->app_total);
+		snprintf(pages, sizeof(pages), LN_("%zu 项", (long)ui->app_total), ui->app_total);
 	writing(s, 78, 681, 450, 18, 1, SUBTLE, pages);
-	if (ui->app_offset)
-		button(ui, s, 71, 731, 190, L_("上一页 Ctrl+P"), 16, 0);
+	/* The page buttons: the one on show takes the room its words need
+	 * (English says Previous page Ctrl+P, longer than its Chinese), and
+	 * the one after it keeps its 18 pixels of air from it. */
+	int back_room = 190;
+
+	if (ui->app_offset) {
+		const char *back = L_("上一页 Ctrl+P");
+
+		back_room = button_room(s, 190, back);
+		button(ui, s, 71, 731, back_room, back, 16, 0);
+	}
 	if (ui->app_offset + APP_PAGE < ui->app_total)
-		button(ui, s, 279, 731, 190, L_("下一页 Ctrl+N"), 14, 0);
+		button(ui, s, 71 + back_room + 18, 731, 190, L_("下一页 Ctrl+N"), 14, 0);
 	if (ui->x11_clock)
 		button(ui, s, 839, 731, 284, L_("X11 时钟 Ctrl+W"), 23, 0);
 	button(ui, s, 1148, 731, 210, L_("刷新 Ctrl+R"), 18, 0);
@@ -2404,7 +2507,13 @@ void canvas_ui_draw(struct canvas_ui *ui, struct surface *s, const struct deskto
 		surface_bar_clock(s);
 		if (ui->mode != CANVAS_APPS && ui->mode != CANVAS_RENAME && ui->mode != CANVAS_TIMER_PANEL) {
 			bar_action(ui, s, 28, 115, L_("画布总览"), 'd', 0);
-			bar_action(ui, s, 1100, 113, L_("专业 AI"), 'a', 0);
+			/* The cell takes the room its words need: Professional AI is
+			 * longer than its Chinese. It grows into the free bar before the
+			 * clock; a tier whose words fit keeps its 113. */
+			const char *pro = L_("专业 AI");
+
+			bar_action(ui, s, 1100, surface_text_room(s, 17, 113 - 22, pro) + 22,
+				   pro, 'a', 0);
 		}
 	}
 	if (uses_dock(ui->mode))
@@ -2439,7 +2548,10 @@ void canvas_ui_draw(struct canvas_ui *ui, struct surface *s, const struct deskto
 	}
 	if (show_dock)
 		desktop_dock(ui, s, readings, notice_count, notices_open, settings_open);
-	writing(s, 54, show_dock ? 805 : 831, ui->mode == CANVAS_DESKTOP && ui->pin_selected < ui->layout.count ? 1030 : 1332,
+	/* Under the appearance bar the line keeps its distance from it: the bar
+	 * ends at 805, and a line set right there loses the top of its glyphs
+	 * with a face taller than the one of the build machine. */
+	writing(s, 54, show_dock ? (ui->mode == CANVAS_APPEARANCE ? 815 : 805) : 831, ui->mode == CANVAS_DESKTOP && ui->pin_selected < ui->layout.count ? 1030 : 1332,
 		16, 1, WARN,
 		ui->mode == CANVAS_RENAME && ui->name_overflow ? L_("名称超过长度限制，请删减。") :
 		ui->app_notice[0] ? ui->app_notice :

@@ -180,11 +180,45 @@ def search_ring(view):
     return view.pixel(881, 157) == ACCENT and view.pixel(881, 159) == BLANK
 
 
+# The row of the trash in the sidebar (place_rect of files_ui.c), ink included.
+TRASH_ROW = (184, place_y(4) - 19, 339, place_y(4) + 19)
+
+
+def ink_columns(view, rect):
+    """The columns of the rectangle that have ink, a pixel that is not the colour most of the rectangle is."""
+    x0, y0, x1, y1 = rect
+    seen = {}
+    for y in range(y0, y1):
+        row = view.rows[y]
+        for x in range(x0, x1):
+            colour = bytes(row[3 * x:3 * x + 3])
+            seen[colour] = seen.get(colour, 0) + 1
+    paper = max(seen, key=seen.get)
+    return [x for x in range(x0, x1) if any(bytes(view.rows[y][3 * x:3 * x + 3]) != paper for y in range(y0, y1))]
+
+
+def right_word(view, rect, gap=8):
+    """The ink of the rectangle that stands against its right edge, as the count of the trash does: from the last run of ink back towards the one before it, so long as no more than `gap` empty columns lie between (the air of a space): (first, last), or None."""
+    columns = ink_columns(view, rect)
+    if not columns or rect[2] - 1 - columns[-1] > 16:
+        return None
+    first = last = columns[-1]
+    for x in reversed(columns[:-1]):
+        if first - x > gap:
+            break
+        first = x
+    return first, last
+
+
 def trash_state(view):
-    """"empty", "holding", or None when neither word is there."""
-    if count(view, (296, 466, 334, 482), MUTE):
+    """"empty", "holding", or None when no count is there. The sidebar says it by the word set against the right edge of the row of the trash (files_ui.c): the count in MUTE, 空 in DIM. The word is found by its ink, and read by how dark it is, so that it is the same in whatever language it is written."""
+    word = right_word(view, TRASH_ROW)
+    if not word:
+        return None
+    darkest = min(sum(view.pixel(x, y)) for x in range(word[0], word[1] + 1) for y in range(TRASH_ROW[1], TRASH_ROW[3]))
+    if darkest < 360:
         return "holding"
-    return "empty" if count(view, (296, 466, 334, 482), DIM) else None
+    return "empty" if darkest < 600 else None
 
 
 def current_place(view):

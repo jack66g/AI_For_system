@@ -98,7 +98,8 @@ void notice_draw(const struct notice_drawer *drawer, const struct workspace *w,
 			const struct workspace_activity *entry = &w->activity[i];
 
 			title(s, x + 45, top + (y + 9), 268, 20, INK, entry->task.title[0] ? entry->task.title : L_("未命名任务"));
-			title(s, x + 45, top + (y + 35), 268, 16, MUTED, entry->session_title);
+			title(s, x + 45, top + (y + 35), 268, 16, MUTED,
+			      workspace_session_title(entry->session_title));
 			title(s, x + 320, top + (y + 21), 101, 17, ACCENT, workspace_state_text(entry->task.state));
 		} else {
 			const struct canvas_reminder *row = &ui->reminders[i];

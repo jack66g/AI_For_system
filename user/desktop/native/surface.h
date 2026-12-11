@@ -54,6 +54,12 @@ void label(struct surface *s, int x, int y, int width, int size,
  * at the size label() would draw it with on this surface. Panels that must fit
  * their text measure it with the face that draws it. */
 int surface_text_width(struct surface *s, int size, const char *text);
+/* The room a row of text takes in the frame's own coordinates (1440 across):
+ * what label() needs to show it whole on one row on this surface, and never
+ * less than the room it was given -- a row that fits in Chinese keeps its
+ * size there and grows only where the words of the English tier run past
+ * it. */
+int surface_text_room(struct surface *s, int size, int room, const char *text);
 
 /* A dock tooltip: the panel that opens above a hovered icon. Its width follows
  * its text, measured in the pixels of the surface that draws it, so every

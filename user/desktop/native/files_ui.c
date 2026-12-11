@@ -752,7 +752,8 @@ static void copy_out(struct files_ui *view, int cut)
 	if ((cut ? file_browser_clipboard_cut(b) : file_browser_clipboard_copy(b)) != 0)
 		files_ui_engine_error(view, cut ? L_("剪切失败") : L_("复制失败"), NULL);
 	else
-		say(view, 0, cut ? L_("已剪切 %zu 项，粘贴时会把它们移动过去。") : L_("已复制 %zu 项。"), file_browser_clipboard_count(b));
+		say(view, 0, cut ? LN_("已剪切 %zu 项，粘贴时会把它们移动过去。", (long)file_browser_clipboard_count(b)) :
+		       LN_("已复制 %zu 项。", (long)file_browser_clipboard_count(b)), file_browser_clipboard_count(b));
 }
 
 static void paste(struct files_ui *view)
@@ -830,7 +831,7 @@ static void paste_apply(struct files_ui *view, enum file_conflict_policy policy)
 		char name[NAME_MAX + 1];
 
 		if (result.ask_failed > 0)
-			say(view, 1, L_("有 %zu 项没有移动，第一条失败在「%s」：%s。"),
+			say(view, 1, LN_("有 %zu 项没有移动，第一条失败在「%s」：%s。", (long)result.ask_failed),
 			    result.ask_failed, base_name(result.ask_fail_path),
 			    files_ui_errno_text(result.err_no));
 		view->paste_merge = 1;
@@ -872,7 +873,7 @@ static void paste_apply(struct files_ui *view, enum file_conflict_policy policy)
 			else
 				say(view, 0, L_("已替换 %zu 项，原来的项目在回收站里。"), moved);
 		} else {
-			say(view, 0, L_("%s %zu 项：%s"), cut ? L_("已移动") : L_("已粘贴"), moved, result.message);
+			say(view, 0, LN_("%s %zu 项：%s", (long)moved), cut ? L_("已移动") : L_("已粘贴"), moved, result.message);
 		}
 	} else if (!moved) {
 		if (result.message[0])
@@ -884,8 +885,8 @@ static void paste_apply(struct files_ui *view, enum file_conflict_policy policy)
 
 		note[0] = '\0';
 		if (skipped)
-			snprintf(note, sizeof(note), L_("，同名的项目跳过了 %zu 项"), skipped);
-		say(view, 0, L_("%s %zu 项%s。"), cut ? L_("已移动") : L_("已粘贴"), moved, note);
+			snprintf(note, sizeof(note), LN_("，同名的项目跳过了 %zu 项", (long)skipped), skipped);
+		say(view, 0, LN_("%s %zu 项%s。", (long)moved), cut ? L_("已移动") : L_("已粘贴"), moved, note);
 	}
 	files_ui_settle(view);
 }
@@ -909,7 +910,7 @@ static void trash(struct files_ui *view)
 	else if (count == 1 && name[0])
 		say(view, 0, L_("已把「%s」移到回收站。"), name);
 	else
-		say(view, 0, L_("已把 %zu 项移到回收站。"), count);
+		say(view, 0, LN_("已把 %zu 项移到回收站。", (long)count), count);
 	files_ui_settle(view);
 }
 
@@ -931,7 +932,7 @@ static void delete_forever(struct files_ui *view)
 	if (file_browser_delete_selected(&view->browser, &result) != 0)
 		files_ui_engine_error(view, L_("彻底删除失败"), &result);
 	else
-		say(view, 0, L_("已彻底删除 %zu 项。"), count);
+		say(view, 0, LN_("已彻底删除 %zu 项。", (long)count), count);
 	files_ui_settle(view);
 }
 
@@ -998,9 +999,9 @@ static void restore_apply(struct files_ui *view, enum file_conflict_policy polic
 	else if (result.message[0])
 		/* The engine's own word — a replace put what was in the way
 		   into the Trash — goes with the count. */
-		say(view, 0, L_("已还原 %zu 项：%s"), result.succeeded, result.message);
+		say(view, 0, LN_("已还原 %zu 项：%s", (long)result.succeeded), result.succeeded, result.message);
 	else
-		say(view, 0, L_("已把 %zu 项还原到原来的位置。"), result.succeeded);
+		say(view, 0, LN_("已把 %zu 项还原到原来的位置。", (long)result.succeeded), result.succeeded);
 	files_ui_settle(view);
 }
 
@@ -1659,7 +1660,7 @@ static void sidebar_draw(struct paint *p, struct files_ui *view)
 		/* The sidebar says whether the trash holds anything. */
 		if (place == FILE_PLACE_TRASH) {
 			if (trashed)
-				snprintf(count, sizeof(count), L_("%zu 项"), trashed);
+				snprintf(count, sizeof(count), LN_("%zu 项", (long)trashed), trashed);
 			else
 				snprintf(count, sizeof(count), "%s", L_("空"));
 			text_right(p, r.x + r.width - 8, r.y + (r.height - 14) / 2, 13, trashed ? MUTE : DIM, count);
@@ -1802,9 +1803,9 @@ static void status_draw(struct paint *p, struct files_ui *view)
 	char left[96], right[96];
 
 	if (b->search[0])
-		snprintf(left, sizeof(left), L_("匹配 %zu 项"), b->total_count);
+		snprintf(left, sizeof(left), LN_("匹配 %zu 项", (long)b->total_count), b->total_count);
 	else
-		snprintf(left, sizeof(left), L_("%zu 个项目"), b->total_count);
+		snprintf(left, sizeof(left), LN_("%zu 个项目", (long)b->total_count), b->total_count);
 	if (selected)
 		snprintf(left + strlen(left), sizeof(left) - strlen(left), L_("   已选 %zu 项"), selected);
 	text(p, FW_PLACE_X + 4, FW_STATUS_Y, 270, 15, MUTE, left);
@@ -1814,7 +1815,7 @@ static void status_draw(struct paint *p, struct files_ui *view)
 		text(p, 300, FW_STATUS_Y, 540, 15, MUTE, L_("选中图片后按 Enter，或点「设为壁纸」。"));
 	right[0] = '\0';
 	if (clip)
-		snprintf(right, sizeof(right), L_("剪贴板：%s %zu 项"),
+		snprintf(right, sizeof(right), LN_("剪贴板：%s %zu 项", (long)clip),
 			 file_browser_clipboard_op(b) == FILE_CLIPBOARD_CUT ? L_("剪切") : L_("复制"), clip);
 	else if (b->total_count > FW_ROWS)
 		snprintf(right, sizeof(right), "%zu / %zu", view->scroll + 1, b->total_count);
@@ -1947,7 +1948,7 @@ static void dialog_draw(struct paint *p, struct files_ui *view)
 		break;
 	case FILES_DIALOG_EMPTY:
 		title = L_("清空回收站");
-		snprintf(body, sizeof(body), L_("回收站里的 %zu 个项目将被彻底删除，之后无法恢复。"), view->dialog_count);
+		snprintf(body, sizeof(body), LN_("回收站里的 %zu 个项目将被彻底删除，之后无法恢复。", (long)view->dialog_count), view->dialog_count);
 		break;
 	default:
 		body[0] = '\0';

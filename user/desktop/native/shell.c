@@ -361,19 +361,23 @@ static void edge_panel_draw(struct stage *v, int x, int y, int preview)
 	int have_session = session_pin && w->connected && w->edge_session_available &&
 		!strcmp(w->edge_target.sid, w->edge_snapshot.sid);
 	const char *heading = w->edge_quiet || !w->edge_items ? L_("AI 工作台") :
-		session_pin ? (have_session ? w->edge_session_title : L_("固定会话")) : w->title;
+		session_pin ? (have_session ? w->edge_session_title : L_("固定会话")) :
+		workspace_session_title(w->title);
 
 	edge_label(s, x + 51, y + 15, EDGE_PANEL_W - (preview ? 69 : 112), 19, TITLE,
 		   heading[0] ? heading : L_("AI 工作台"));
 	if (!preview) {
 		edge_box(s, x + EDGE_PANEL_W - 62, y + 12, 47, 27, 6, 0x233854);
-		edge_label(s, x + EDGE_PANEL_W - 53, y + 17, 38, 13, ACCENT, L_("设置"));
+		const char *settings_word = L_("设置");
+		int edge = surface_text_room(s, 13, 38, settings_word);
+
+		edge_label(s, x + EDGE_PANEL_W - 15 - edge, y + 17, edge, 13, ACCENT, settings_word);
 	}
 	if (w->edge_quiet) {
 		char status[85];
 		int count = task_unread(w);
 
-		snprintf(status, sizeof(status), count ? L_("%d 条任务更新 · 打开通知") : L_("打开通知"), count);
+		snprintf(status, sizeof(status), count ? LN_("%d 条任务更新 · 打开通知", count) : L_("打开通知"), count);
 		edge_box(s, x + 15, content, EDGE_PANEL_W - 30, EDGE_TASK_CARD_H, 7, 0x1b2b42);
 		edge_label(s, x + 25, content + 14, EDGE_PANEL_W - 48, 15, BODY, status);
 	} else if (w->edge_items & CANVAS_EDGE_TASK) {
@@ -582,7 +586,10 @@ static void update_overview(struct workspace *v, const aik_json *data)
 		const char *title = field(item, "title");
 
 		snprintf(entry->sid, sizeof(entry->sid), "%s", field(item, "sid"));
-		snprintf(entry->title, sizeof(entry->title), "%s", title[0] ? title : L_("未命名会话"));
+		/* Without a title a session is stored under the placeholder, as zh
+		 * bytes like a stored value: the pages say it in the language on
+		 * show (workspace_session_title). */
+		snprintf(entry->title, sizeof(entry->title), "%s", title[0] ? title : "未命名会话");
 		snprintf(entry->status, sizeof(entry->status), "%s", field(item, "status"));
 		entry->truncated = aik_json_bool(aik_json_get(item, "tasks_truncated"));
 		entry->task_count = aik_json_count(tasks);
@@ -677,7 +684,9 @@ static int update(void *context, enum dsk_view_update kind, const aik_json *data
 		v->chat.source = 0;
 		view->source[0] = 0;
 
-		snprintf(v->title, sizeof(v->title), "%s", title[0] ? title : L_("未命名会话"));
+		/* The placeholder of a session without a title: zh bytes, as in
+		 * update_overview(). */
+		snprintf(v->title, sizeof(v->title), "%s", title[0] ? title : "未命名会话");
 		snprintf(v->status, sizeof(v->status), "%s", field(data, "status"));
 		v->connected = 1;
 		v->overview_ready = 0;
@@ -829,9 +838,11 @@ static const char *ime_giveup_notice(void)
 {
 	static char text[sizeof(((struct composer *)0)->notice)];
 
-	if (!text[0])
-		snprintf(text, sizeof(text), L_("拼音连续 %d 次启动失败，本次登录内不再重试。请退出重新登录后再使用中文输入。"),
-			 IME_LAUNCH_LIMIT);
+	/* Written anew at every call: the sentence follows a language switched
+	 * at runtime, where one written at the first call would stay in the
+	 * language the desktop started with. */
+	snprintf(text, sizeof(text), L_("拼音连续 %d 次启动失败，本次登录内不再重试。请退出重新登录后再使用中文输入。"),
+		 IME_LAUNCH_LIMIT);
 	return text;
 }
 
@@ -2724,9 +2735,9 @@ int main(int argc, char **argv)
 		if (!hardware || !view.workspace.chat.enabled || argc <= first + 2)
 			return 2;
 		if (!strcmp(argv[first + 1], "model"))
-			view.workspace.voice_setup = L_("语音需要本地转写模型");
+			view.workspace.voice_setup = VOICE_SETUP_MODEL;
 		else if (!strcmp(argv[first + 1], "runtime"))
-			view.workspace.voice_setup = L_("语音需要录音和转写组件");
+			view.workspace.voice_setup = VOICE_SETUP_RUNTIME;
 		else
 			return 2;
 		first += 2;

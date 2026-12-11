@@ -787,14 +787,16 @@ void aik_input_draw(struct surface *s, const struct aik_input_view *v, struct ai
 		break;
 	}
 	if (show_badge) {
-		int bx = v->x + v->width - 54;
+		const char *badge = v->state == AIK_INPUT_READONLY ? L_("只读") : L_("禁用");
+		int pill = surface_text_room(s, 13, 30, badge) + 14;
+
+		int bx = v->x + v->width - pill - 10;
 		int by = v->y + (v->height - 22) / 2;
 		uint32_t pill_bg = v->state == AIK_INPUT_READONLY ? INPUT_RO_TAG_BG : 0xd8dfdb;
 		uint32_t pill_ink = v->state == AIK_INPUT_READONLY ? INPUT_RO_TAG_INK : 0x73837d;
 
-		paint_box(s, bx, by, 44, 22, 5, pill_bg);
-		paint_label(s, bx + 8, by + 3, 30, 13, 1, pill_ink,
-			    v->state == AIK_INPUT_READONLY ? L_("只读") : L_("禁用"));
+		paint_box(s, bx, by, pill, 22, 5, pill_bg);
+		paint_label(s, bx + 8, by + 3, pill - 14, 13, 1, pill_ink, badge);
 	}
 
 	int pad_x = 12;
@@ -1420,6 +1422,14 @@ static void button(struct workspace *w, struct surface *s, int x, int y, int wid
 	button_sized(w, s, x, y, width, 44, 17, text, action, 0, theme);
 }
 
+/* The width a button takes: the one it was given, or what its words need in
+ * the tier on show -- the room of its text (surface_text_room) and the 12
+ * pixels of air on each side of it. */
+static int button_room(struct surface *s, int font_size, int width, const char *text)
+{
+	return surface_text_room(s, font_size, width - 24, text) + 24;
+}
+
 static void bar_action(struct workspace *w, struct surface *s, int x, int width,
 		       const char *text, enum workspace_action action, int state)
 {
@@ -1474,11 +1484,12 @@ static void header(struct workspace *w, struct surface *s)
 			task_counts(session->tasks, session->task_count, &running, &waiting);
 	}
 	if (w->session_count)
-		snprintf(counters, sizeof(counters), L_("近期 %zu 会话  %zu 派发  %zu 待审"),
+		snprintf(counters, sizeof(counters), LN_("近期 %zu 会话  %zu 派发  %zu 待审", (long)w->session_count),
 			 w->session_count, running, waiting);
 	else
 		snprintf(counters, sizeof(counters), L_("近期 %zu 项已派发  %zu 项待审阅"), running, waiting);
-	paint_label(s, LEFT, 67, 930, 29, 1, INK, w->title[0] ? w->title : L_("AI 会话"));
+	paint_label(s, LEFT, 67, 930, 29, 1, INK,
+		    w->title[0] ? workspace_session_title(w->title) : L_("AI 会话"));
 	paint_label(s, LEFT + 1, 112, 880, 17, 1, MUTED, subtitle);
 	if (w->tasks_ready && w->connected)
 		paint_label(s, 1035, 115, 377, 18, 1, TEAL, counters);
@@ -2001,6 +2012,48 @@ static void context_ring(struct workspace *w, struct surface *s, const struct co
 /* The ring's detail card: what is used of what, and where each number comes
  * from. A part the backend does not account on its own says so rather than
  * show a made-up share. */
+/* Where a part of the context is accounted, or why it is not on record. */
+static const char *context_note(const struct chat_context *usage, size_t i)
+{
+	int known = usage->quality != CHAT_CONTEXT_NONE, exact = usage->quality == CHAT_CONTEXT_EXACT;
+
+	return i == 1 || i == 2 ? L_("后端未单列，已计入消息") : i == 3 ? L_("桌面入口只发送文字") :
+		!known ? L_("后端尚未记录用量") : usage->baseline ? L_("后端账本 · 压缩后的基线") :
+		exact ? L_("后端账本 · 最近一条回复") : L_("后端账本 · 含估算成分");
+}
+
+/* The room of the names of the parts: the one they have, or what the
+ * longest of them needs in the tier on show. */
+static int context_name_room(struct surface *s, const char *const names[])
+{
+	int room = 76;
+
+	for (size_t i = 0; i < 4; ++i)
+		room = surface_text_room(s, 15, room, names[i]);
+	return room;
+}
+
+/* The card is as wide as the longest of its rows needs -- the headline,
+ * or a note behind its name -- and never narrower than where every row
+ * fits, as in Chinese. */
+static int context_card_width(struct surface *s, const struct chat_context *usage, int name_room)
+{
+	char headline[112];
+	int card_w = CONTEXT_CARD_W, headline_room;
+
+	context_headline(usage, headline, sizeof(headline));
+	headline_room = surface_text_room(s, 21, card_w - 32, headline) + 32;
+	if (card_w < headline_room)
+		card_w = headline_room;
+	for (size_t i = 0; i < 4; ++i) {
+		int note_room = 124 + name_room + surface_text_room(s, 13, CONTEXT_CARD_W - 216, context_note(usage, i)) + 16;
+
+		if (card_w < note_room)
+			card_w = note_room;
+	}
+	return card_w;
+}
+
 static void context_card(struct workspace *w, struct surface *s, const struct composer_layout *l)
 {
 	const char *const names[] = { L_("消息"), L_("系统提示"), L_("工具"), L_("附件") };
@@ -2010,23 +2063,24 @@ static void context_card(struct workspace *w, struct surface *s, const struct co
 	uint32_t pill_bg = known && usage->limit > 0 ? (exact ? FOCUS : 0xf6ead6) : INPUT_RO_TAG_BG;
 	uint32_t pill_ink = known && usage->limit > 0 ? (exact ? TEAL : AMBER) : INPUT_RO_TAG_INK;
 	char headline[112], value[48], short_form[24], line[160];
-	int x = l->right - CONTEXT_CARD_W, y = l->box_y - 8 - CONTEXT_CARD_H, pill_width;
+	int name_room = context_name_room(s, names), card_w = context_card_width(s, usage, name_room);
+	int x = l->right - card_w, y = l->box_y - 8 - CONTEXT_CARD_H, pill_width;
 
 	if (x < l->left)
 		x = l->left;
 	w->context_rect[0] = x;
 	w->context_rect[1] = y;
-	w->context_rect[2] = CONTEXT_CARD_W;
+	w->context_rect[2] = card_w;
 	w->context_rect[3] = CONTEXT_CARD_H;
-	paint_box(s, x + 3, y + 4, CONTEXT_CARD_W, CONTEXT_CARD_H, 15, 0xc9d3cf);
-	paint_box(s, x, y, CONTEXT_CARD_W, CONTEXT_CARD_H, 14, INPUT_BORDER);
-	paint_box(s, x + 1, y + 1, CONTEXT_CARD_W - 2, CONTEXT_CARD_H - 2, 13, PANEL);
+	paint_box(s, x + 3, y + 4, card_w, CONTEXT_CARD_H, 15, 0xc9d3cf);
+	paint_box(s, x, y, card_w, CONTEXT_CARD_H, 14, INPUT_BORDER);
+	paint_box(s, x + 1, y + 1, card_w - 2, CONTEXT_CARD_H - 2, 13, PANEL);
 	paint_label(s, x + 16, y + 13, 240, 17, 1, INK, L_("上下文用量"));
 	pill_width = text_extent(s, 14, pill) * FRAME_WIDTH / s->width + 20;
-	paint_box(s, x + CONTEXT_CARD_W - 16 - pill_width, y + 11, pill_width, 24, 6, pill_bg);
-	paint_label(s, x + CONTEXT_CARD_W - 6 - pill_width, y + 16, pill_width - 6, 14, 1, pill_ink, pill);
+	paint_box(s, x + card_w - 16 - pill_width, y + 11, pill_width, 24, 6, pill_bg);
+	paint_label(s, x + card_w - 6 - pill_width, y + 16, pill_width - 6, 14, 1, pill_ink, pill);
 	context_headline(usage, headline, sizeof(headline));
-	paint_label(s, x + 16, y + 42, CONTEXT_CARD_W - 32, 21, 1, INK, headline);
+	paint_label(s, x + 16, y + 42, card_w - 32, 21, 1, INK, headline);
 	if (!known) {
 		snprintf(line, sizeof(line), "%s", L_("后端尚未记录带用量的回复"));
 	} else if (usage->baseline) {
@@ -2039,13 +2093,11 @@ static void context_card(struct workspace *w, struct surface *s, const struct co
 		tokens_count(usage->cache, cache, sizeof(cache));
 		snprintf(line, sizeof(line), L_("输入 %s · 输出 %s · 缓存 %s"), input, output, cache);
 	}
-	paint_label(s, x + 16, y + 74, CONTEXT_CARD_W - 32, 14, 1, MUTED, line);
-	paint_box(s, x + 16, y + 100, CONTEXT_CARD_W - 32, 1, 0, LINE);
+	paint_label(s, x + 16, y + 74, card_w - 32, 14, 1, MUTED, line);
+	paint_box(s, x + 16, y + 100, card_w - 32, 1, 0, LINE);
 	for (size_t i = 0; i < 4; ++i) {
 		int row = y + 112 + (int)i * 26;
-		const char *note = i == 1 || i == 2 ? L_("后端未单列，已计入消息") : i == 3 ? L_("桌面入口只发送文字") :
-			!known ? L_("后端尚未记录用量") : usage->baseline ? L_("后端账本 · 压缩后的基线") :
-			exact ? L_("后端账本 · 最近一条回复") : L_("后端账本 · 含估算成分");
+		const char *note = context_note(usage, i);
 
 		if (!i && known && exact) {
 			tokens_count(usage->used, value, sizeof(value));
@@ -2055,14 +2107,14 @@ static void context_card(struct workspace *w, struct surface *s, const struct co
 		} else {
 			snprintf(value, sizeof(value), "%s", i == 3 ? "0" : "—");
 		}
-		paint_label(s, x + 16, row, 76, 15, 1, MUTED, names[i]);
-		paint_label(s, x + 96, row - 1, 96, 16, 1, INK, value);
-		paint_label(s, x + 200, row + 1, CONTEXT_CARD_W - 216, 13, 1, MUTED, note);
+		paint_label(s, x + 16, row, name_room, 15, 1, MUTED, names[i]);
+		paint_label(s, x + 20 + name_room, row - 1, 96, 16, 1, INK, value);
+		paint_label(s, x + 124 + name_room, row + 1, card_w - 140 - name_room, 13, 1, MUTED, note);
 	}
-	paint_box(s, x + 16, y + 218, CONTEXT_CARD_W - 32, 1, 0, LINE);
+	paint_box(s, x + 16, y + 218, card_w - 32, 1, 0, LINE);
 	context_source(w, line, sizeof(line));
-	paint_label(s, x + 16, y + 226, CONTEXT_CARD_W - 32, 13, 1, MUTED, line);
-	paint_label(s, x + 16, y + 244, CONTEXT_CARD_W - 32, 13, 1, MUTED, L_("点击圆环或卡片收起"));
+	paint_label(s, x + 16, y + 226, card_w - 32, 13, 1, MUTED, line);
+	paint_label(s, x + 16, y + 244, card_w - 32, 13, 1, MUTED, L_("点击圆环或卡片收起"));
 }
 
 /* The candidate strip: the pinyin typed so far, the page and up to five
@@ -2182,9 +2234,12 @@ static void composer(struct workspace *w, struct surface *s, const struct compos
 		paint_label(s, l->left + 1, l->box_y - 54, 265, 15, 1, MUTED, L_("较长消息显示摘要"));
 
 	if (w->canvases) {
-		button(w, s, x, COMPOSER_BAR_Y, 180, chat->canvas_design ? L_("设计画布 · 已开启") : L_("设计画布"),
+		const char *design = chat->canvas_design ? L_("设计画布 · 已开启") : L_("设计画布");
+		int design_room = button_room(s, 17, 180, design);
+
+		button(w, s, x, COMPOSER_BAR_Y, design_room, design,
 		       WORK_CANVAS_DESIGN, enabled ? chat->canvas_design : -1);
-		x += 192;
+		x += design_room + 12;
 	} else {
 		button(w, s, x, COMPOSER_BAR_Y, 140, L_("回到任务 C"), WORK_HISTORY, 0);
 		button(w, s, x + 154, COMPOSER_BAR_Y, 142, L_("更早记录 P"), WORK_OLDER,
@@ -2198,10 +2253,10 @@ static void composer(struct workspace *w, struct surface *s, const struct compos
 			desktop_ime.state == IME_UNAVAILABLE ? (retry ? L_("英 · 重试拼音") : L_("拼音不可用")) :
 			desktop_ime.chinese ? L_("中 · 拼音") : L_("英 · 切换拼音");
 
-		button(w, s, x, COMPOSER_BAR_Y, 147, name, WORK_IME,
+		button(w, s, x, COMPOSER_BAR_Y, button_room(s, 17, 147, name), name, WORK_IME,
 		       desktop_ime.state == IME_READY ? (enabled ? desktop_ime.chinese : -1) :
 		       retry && enabled ? 0 : -1);
-		x += 159;
+		x += button_room(s, 17, 147, name) + 12;
 	}
 	if (w->voice_present) {
 		voice_rect = (struct workspace_rect){ l->voice_x, COMPOSER_BAR_Y, COMPOSER_VOICE_W, COMPOSER_BAR_H };
@@ -2242,7 +2297,7 @@ static void history(struct workspace *w, struct surface *s)
 	paint_label(s, LEFT + INSET, 169, 249, 23, 1, INK, L_("会话记录"));
 	if (draft)
 		button(w, s, 427, 159, 232, L_("预览最新草稿  G"), WORK_CANVAS_REVIEW, 1);
-	snprintf(count, sizeof(count), L_("%s · %zu 条"), w->earlier ? L_("更早") : L_("最近"), w->message_count);
+	snprintf(count, sizeof(count), LN_("%s · %zu 条", (long)w->message_count), w->earlier ? L_("更早") : L_("最近"), w->message_count);
 	if (w->history_ready && !w->history_stale)
 		paint_label(s, LEFT + width - 209, 174, 180, 17, 1, MUTED, count);
 	paint_box(s, LEFT + INSET, 213, width - 2 * INSET, 1, 0, LINE);
@@ -2309,7 +2364,7 @@ static void sessions(struct workspace *w, struct surface *s)
 			paint_box(s, LEFT + 1, y, LEFT_W - 2, SESSION_ROW, 0, FOCUS);
 		paint_box(s, LEFT + INSET, y, LEFT_W - 2 * INSET, 1, 0, LINE);
 		paint_label(s, LEFT + INSET, y + 17, 463, 20, 1, INK,
-			    row->title[0] ? row->title : L_("未命名会话"));
+			    row->title[0] ? workspace_session_title(row->title) : L_("未命名会话"));
 		paint_label(s, 556, y + 19, 314, 17, 1, current ? TEAL : MUTED, state);
 		target(w, LEFT, y, LEFT_W, SESSION_ROW, WORK_SESSION, i);
 	}
@@ -2480,34 +2535,49 @@ static void model_editor(struct workspace *w, struct surface *s)
 	const int editable = m->phase == MODEL_EDIT;
 
 	paint_label(s, x, 206, width, 15, 1, MUTED, L_("常用供应商预设"));
+	/* Each chip takes the room of its name; the next one starts behind it. */
+	int chip_x = x;
+
 	for (size_t i = 0; i < sizeof(MODEL_PRESETS) / sizeof(MODEL_PRESETS[0]); ++i) {
 		const struct model_preset_spec *p = &MODEL_PRESETS[i];
-		int bx = x + (int)i * 160;
+		int bx = chip_x;
 		int active = m->preset == p->id;
 
-		button_sized(w, s, bx, 230, 148, 40, 15, L_(p->name), WORK_MODEL_PRESET, (size_t)p->id,
+		int chip = button_room(s, 15, 148, L_(p->name));
+
+		button_sized(w, s, bx, 230, chip, 40, 15, L_(p->name), WORK_MODEL_PRESET, (size_t)p->id,
 			     editable ? (active ? 1 : 0) : -1);
+
+		chip_x += chip + 12;
 	}
 
 	char proto_label[48];
 
 	snprintf(proto_label, sizeof(proto_label), L_("协议 · %s"),
 		 m->form.protocol == AIK_SETUP_ANTHROPIC ? "Anthropic" : L_("OpenAI 兼容"));
-	button_sized(w, s, x, 284, 236, 40, 15, proto_label, WORK_MODEL_PROTOCOL, 0, editable ? 0 : -1);
+	/* The protocol takes the room of its words; what follows it moves along. */
+	int proto_w = button_room(s, 15, 236, proto_label);
+
+	button_sized(w, s, x, 284, proto_w, 40, 15, proto_label, WORK_MODEL_PROTOCOL, 0, editable ? 0 : -1);
 	if (spec->models[0][0]) {
-		paint_label(s, x + 252, 295, 76, 15, 1, MUTED, L_("可选模型"));
+		paint_label(s, x + 16 + proto_w, 295, 76, 15, 1, MUTED, L_("可选模型"));
 		for (size_t i = 0; i < 2; ++i) {
 			if (!spec->models[i][0])
 				continue;
-			int mx = x + 332 + (int)i * 232;
+			int mx = x + 96 + proto_w + (int)i * 232;
 			int chosen = !strcmp(m->form.model, spec->models[i]);
 
 			button_sized(w, s, mx, 284, 224, 40, 15, spec->models[i],
 				     WORK_MODEL_PRESET_MODEL, i, editable ? (chosen ? 1 : 0) : -1);
 		}
 	} else {
-		paint_label(s, x + 252, 295, width - 252, 15, 1, MUTED,
-			    L_("自定义兼容模式：可填写任意远端 HTTPS 或 127.0.0.1 本地接口"));
+		/* What the custom endpoint takes: a second row where the protocol
+		 * button leaves too little of this one. */
+		const char *mode = L_("自定义兼容模式：可填写任意远端 HTTPS 或 127.0.0.1 本地接口");
+		int mode_room = width - 16 - proto_w;
+
+		paint_label(s, x + 16 + proto_w, 295, mode_room, 15,
+			    surface_text_room(s, 15, mode_room, mode) > mode_room ? 2 : 1, MUTED, mode);
 	}
 
 	const char *const names[] = { "Base URL", L_("模型 ID"), L_("API 密钥") };
@@ -2611,21 +2681,31 @@ static void settings_model_view(struct workspace *w, struct surface *s)
 			     WORK_MODEL_EDIT, 0, can_edit ? 1 : -1);
 
 	paint_label(s, x, 318, width, 18, 1, INK, L_("常用供应商预设"));
-	paint_label(s, x, 344, width, 14, 1, MUTED,
-		    L_("点击供应商自动预填协议、官方地址与可选模型；填写掩码密钥并测试后即可保存并设为默认。"));
+	/* The words of the English tier need a second row above the presets:
+	 * what is under them takes the room of it. */
+	const char *hint = L_("点击供应商自动预填协议、官方地址与可选模型；填写掩码密钥并测试后即可保存并设为默认。");
+	int drop = surface_text_room(s, 14, width, hint) > width ? 21 : 0;
+
+	paint_label(s, x, 344, width, 14, drop ? 2 : 1, MUTED,
+		    hint);
 
 	for (size_t i = 0; i < 4; ++i) {
 		const struct model_preset_spec *p = &MODEL_PRESETS[i];
 		int col = (int)(i % 2), row = (int)(i / 2);
-		int cx = x + col * 404, cy = 374 + row * 98, cw = 384, ch = 84;
+		int cx = x + col * 404, cy = 374 + row * 98 + drop, cw = 384, ch = 84;
 		int featured = (p->id == MODEL_PRESET_DEEPSEEK);
 
 		paint_box(s, cx, cy, cw, ch, 10, featured ? TEAL : LINE);
 		paint_box(s, cx + 1, cy + 1, cw - 2, ch - 2, 9, featured ? 0xf3faf8 : PANEL);
-		paint_label(s, cx + 16, cy + 12, cw - 116, 19, 1, featured ? TEAL : INK, L_(p->name));
+		/* The pill of the recommended preset is as wide as its words, and the
+		 * name beside it gives it the room. */
+		const char *recommended = featured ? L_("推荐预设") : NULL;
+		int pill = featured ? surface_text_room(s, 13, 60, recommended) - 60 : 0;
+
+		paint_label(s, cx + 16, cy + 12, cw - 116 - pill, 19, 1, featured ? TEAL : INK, L_(p->name));
 		if (featured) {
-			paint_box(s, cx + cw - 92, cy + 12, 76, 22, 5, SIDEBAR_ACTIVE);
-			paint_label(s, cx + cw - 82, cy + 15, 60, 13, 1, TEAL, L_("推荐预设"));
+			paint_box(s, cx + cw - 92 - pill, cy + 12, 76 + pill, 22, 5, SIDEBAR_ACTIVE);
+			paint_label(s, cx + cw - 82 - pill, cy + 15, 60 + pill, 13, 1, TEAL, recommended);
 		}
 		paint_label(s, cx + 16, cy + 38, cw - 32, 14, 1, MUTED, p->url);
 		paint_label(s, cx + 16, cy + 58, cw - 32, 13, 1, TEAL, L_(p->tagline));
@@ -2634,17 +2714,22 @@ static void settings_model_view(struct workspace *w, struct surface *s)
 	}
 
 	/* Custom compatible endpoint bar */
-	paint_box(s, x, 576, width, 60, 10, LINE);
-	paint_box(s, x + 1, 577, width - 2, 58, 9, PANEL);
-	paint_label(s, x + 16, 587, width - 220, 18, 1, INK, L_("自定义兼容接口"));
-	paint_label(s, x + 16, 612, width - 220, 14, 1, MUTED,
-		    L_("支持任意 OpenAI 兼容或 Anthropic Messages 端点（含本地 127.0.0.1 服务）"));
-	button_sized(w, s, x + width - 178, 586, 162, 40, 15, L_("打开自定义  E"),
+	/* The bar of the custom endpoint grows by the second row its second
+	 * line needs, as the page above it grew. */
+	const char *works = L_("支持任意 OpenAI 兼容或 Anthropic Messages 端点（含本地 127.0.0.1 服务）");
+	int grown = surface_text_room(s, 14, width - 220, works) > width - 220 ? 21 : 0;
+
+	paint_box(s, x, 576 + drop, width, 60 + grown, 10, LINE);
+	paint_box(s, x + 1, 577 + drop, width - 2, 58 + grown, 9, PANEL);
+	paint_label(s, x + 16, 587 + drop, width - 220, 18, 1, INK, L_("自定义兼容接口"));
+	paint_label(s, x + 16, 612 + drop, width - 220, 14, grown ? 2 : 1, MUTED,
+		    works);
+	button_sized(w, s, x + width - 178, 586 + drop, 162, 40, 15, L_("打开自定义  E"),
 		     WORK_MODEL_EDIT, 0, can_edit ? 0 : -1);
 
 	if (!(flags & AIK_SETUP_WRITABLE)) {
 		struct aik_input_view ro = {
-			.x = x, .y = 656, .width = width, .height = 44,
+			.x = x, .y = 656 + drop + grown, .width = width, .height = 44,
 			.font_size = 16, .lines = 1, .radius = 7,
 			.state = (flags & AIK_SETUP_MANAGED) ? AIK_INPUT_READONLY : AIK_INPUT_DISABLED,
 			.flags = AIK_INPUT_FLAG_BADGE,
@@ -2655,8 +2740,11 @@ static void settings_model_view(struct workspace *w, struct surface *s)
 
 		aik_input_draw(s, &ro, NULL);
 	} else {
-		paint_label(s, x, 658, width, 14, 1, MUTED,
-			    L_("配置写入 ~/.aikernel/model.toml（0600 权限），先通过探测再更新默认模型，密钥不落审计日志。"));
+		const char *written = L_("配置写入 ~/.aikernel/model.toml（0600 权限），先通过探测再更新默认模型，密钥不落审计日志。");
+		int file_rows = surface_text_room(s, 14, width, written) > width ? 2 : 1;
+
+		paint_label(s, x, 658 + drop + grown, width, 14, file_rows, MUTED,
+			    written);
 	}
 }
 
@@ -2702,13 +2790,20 @@ static void settings_default_model(struct workspace *w, struct surface *s)
 	paint_label(s, x + 16, 398, width - 32, 16, 1, INK, status);
 
 	paint_label(s, x, 460, width, 17, 1, INK, L_("快捷配置默认模型"));
-	paint_label(s, x, 488, width, 14, 1, MUTED,
-		    L_("选择以下入口跳转到「模型与连接」，填入密钥并测试通过后自动设为默认模型。"));
-	button_sized(w, s, x, 522, 248, 44, 16, L_("配置 DeepSeek 对话"),
+	const char *quick = L_("选择以下入口跳转到「模型与连接」，填入密钥并测试通过后自动设为默认模型。");
+	int drop = surface_text_room(s, 14, width, quick) > width ? 21 : 0;
+
+	paint_label(s, x, 488, width, 14, drop ? 2 : 1, MUTED,
+		    quick);
+	button_sized(w, s, x, 522 + drop, 248, 44, 16, L_("配置 DeepSeek 对话"),
 		     WORK_MODEL_QUICK_PRESET, 0, can_edit || !m->current.flags ? 1 : -1);
-	button_sized(w, s, x + 264, 522, 256, 44, 16, L_("配置 DeepSeek 推理"),
+	button_sized(w, s, x + 264, 522 + drop, 256, 44, 16, L_("配置 DeepSeek 推理"),
 		     WORK_MODEL_QUICK_PRESET, 1, can_edit || !m->current.flags ? 0 : -1);
-	button_sized(w, s, x + 536, 522, 252, 44, 16, L_("前往模型与连接  1"),
+	/* The last of the three keeps its right edge and takes the room of its words. */
+	const char *go_text = L_("前往模型与连接  1");
+	int go = button_room(s, 16, 252, go_text);
+
+	button_sized(w, s, x + 788 - go, 522 + drop, go, 44, 16, go_text,
 		     WORK_SETTINGS_MODEL, 0, 0);
 }
 
@@ -2727,7 +2822,7 @@ static void settings_appearance(struct workspace *w, struct surface *s)
 		if (canvas_current(w->edge_store, &id) == CANVAS_OK &&
 		    canvas_load(w->edge_store, id, 0, &layout) == CANVAS_OK) {
 			theme_text = layout.theme == CANVAS_LIGHT ? L_("浅色明净") : L_("石墨深色");
-			wallpaper_text = canvas_wallpaper_title(layout.wallpaper);
+			wallpaper_text = desktop_lang_display(canvas_wallpaper_title(layout.wallpaper));
 			dock_text = layout.dock == CANVAS_TOP ? L_("顶部") :
 				layout.dock == CANVAS_DOCK_HIDDEN ? L_("自动隐藏") : L_("底部居中");
 			pointer_text = layout.cursor == CANVAS_CURSOR_AMBER ?
@@ -2793,8 +2888,8 @@ static void settings_keyboard(struct workspace *w, struct surface *s)
 
 	paint_box(s, x, 212, width, 86, 10, SOFT);
 	paint_label(s, x + 16, 224, 240, 17, 1, INK, L_("中文输入法 (Rime)"));
-	paint_label(s, x + 16, 254, width - 230, 15, 1, MUTED, ime_state);
-	button_sized(w, s, x + width - 196, 232, 180, 44, 15, ime_button,
+	paint_label(s, x + 16, 254, width - 50 - button_room(s, 15, 180, ime_button), 15, 1, MUTED, ime_state);
+	button_sized(w, s, x + width - 16 - button_room(s, 15, 180, ime_button), 232, button_room(s, 15, 180, ime_button), 44, 15, ime_button,
 		     WORK_SETTINGS_IME_TOGGLE, 0,
 		     desktop_ime.state == IME_READY ? desktop_ime.chinese : retry ? 0 : -1);
 
@@ -2828,7 +2923,9 @@ static void settings_keyboard(struct workspace *w, struct surface *s)
 	aik_input_draw(s, &ro_view, NULL);
 
 	paint_box(s, x, 468, width, 210, 10, SOFT);
-	paint_label(s, x + 16, 482, 300, 17, 1, INK, L_("常用系统与编辑快捷键"));
+	const char *shortcuts = L_("常用系统与编辑快捷键");
+
+	paint_label(s, x + 16, 482, surface_text_room(s, 17, 300, shortcuts), 17, 1, INK, shortcuts);
 	char edge_key[40];
 
 	snprintf(edge_key, sizeof(edge_key), "F%u", w->edge_key ? w->edge_key : CANVAS_EDGE_DEFAULT_KEY);
@@ -2841,11 +2938,15 @@ static void settings_keyboard(struct workspace *w, struct surface *s)
 		edge_key,
 	};
 
+	int label_room = 210;
+
+	for (size_t i = 0; i < 5; ++i)
+		label_room = surface_text_room(s, 15, label_room, klabels[i]);
 	for (size_t i = 0; i < 5; ++i) {
 		int row = 516 + (int)i * 31;
 
-		paint_label(s, x + 16, row, 210, 15, 1, MUTED, klabels[i]);
-		paint_label(s, x + 236, row, width - 252, 15, 1, INK, kvals[i]);
+		paint_label(s, x + 16, row, label_room, 15, 1, MUTED, klabels[i]);
+		paint_label(s, x + 26 + label_room, row, width - 42 - label_room, 15, 1, INK, kvals[i]);
 	}
 }
 
@@ -2866,7 +2967,9 @@ static void settings_status(struct workspace *w, struct surface *s)
 	systems(w, s, x + 18, 358, width - 36);
 
 	paint_box(s, x, 572, width, 96, 10, SOFT);
-	paint_label(s, x + 18, 586, 200, 18, 1, INK, L_("当前会话与设备摘要"));
+	const char *summary_text = L_("当前会话与设备摘要");
+
+	paint_label(s, x + 18, 586, surface_text_room(s, 18, 200, summary_text), 18, 1, INK, summary_text);
 	paint_label(s, x + 18, 616, width - 36, 15, 1, w->connected ? TEAL : MUTED,
 		    w->chat.sending ? L_("对话回复中") :
 		    w->connected ? workspace_state_text(w->status) : L_("观察连接已断开"));
@@ -2876,6 +2979,32 @@ static void settings_status(struct workspace *w, struct surface *s)
 		 w->network_ready ? L_("网络在线") : L_("无可用网络"),
 		 w->audio_ready ? L_("已检测到音频设备") : L_("暂无音频设备"));
 	paint_label(s, x + 18, 640, width - 36, 14, 1, MUTED, hw);
+}
+
+/* Why there is no voice on this seat, said when the Sound page is drawn. The
+ * shell fixes the reason when the process starts and keeps it as its key: a
+ * sentence translated at the start would stay in the language the desktop
+ * started with after the language was switched at runtime. Exported for the
+ * unit test. */
+const char *workspace_voice_setup_text(int setup)
+{
+	switch (setup) {
+	case VOICE_SETUP_MODEL: return L_("语音需要本地转写模型");
+	case VOICE_SETUP_RUNTIME: return L_("语音需要录音和转写组件");
+	default: return NULL;
+	}
+}
+
+/* The name of a session on show. A session without a title is stored under
+ * the placeholder, as zh bytes like a stored value (shell.c, where the
+ * session and the overview arrive), so every page asks here: the placeholder
+ * then follows a language switched at runtime, where a translation kept with
+ * the session would stay in the language the desktop had when it arrived. A
+ * title of the user's own is not in the table and comes back as it is.
+ * Exported for the shell's edge panel and the notice drawer. */
+const char *workspace_session_title(const char *stored)
+{
+	return desktop_lang_display(stored);
 }
 
 static void settings_sound(struct workspace *w, struct surface *s)
@@ -2891,7 +3020,9 @@ static void settings_sound(struct workspace *w, struct surface *s)
 		    L_("语音听写与朗读播报仅在本地运行，不上传原始音频流。"));
 
 	paint_box(s, x, 336, width, 188, 10, SOFT);
-	paint_label(s, x + 18, 352, 260, 18, 1, INK, L_("本地语音听写与播报"));
+	const char *voice_text = L_("本地语音听写与播报");
+
+	paint_label(s, x + 18, 352, surface_text_room(s, 18, 260, voice_text), 18, 1, INK, voice_text);
 	if (w->voice_configured) {
 		paint_label(s, x + 18, 386, width - 36, 15, 1, MUTED,
 			    L_("开启「语音对话」后松手自动发送；已有文字草稿时仍保留手动发送。"));
@@ -2902,7 +3033,8 @@ static void settings_sound(struct workspace *w, struct surface *s)
 			     w->voice_speak ? L_("语音播报已开 · Y") : L_("语音播报已关 · Y"),
 			     WORK_VOICE_SPEAK, 0, w->voice_speaker_available ? w->voice_speak : -1);
 	} else if (w->voice_setup) {
-		paint_label(s, x + 18, 386, width - 36, 16, 1, INK, w->voice_setup);
+		paint_label(s, x + 18, 386, width - 36, 16, 1, INK,
+			    workspace_voice_setup_text(w->voice_setup));
 		paint_label(s, x + 18, 418, width - 36, 15, 1, MUTED,
 			    L_("在文字终端运行 aik-voice-model download 准备本地模型后重新登录桌面。"));
 	} else {
@@ -2931,7 +3063,9 @@ static void settings_network(struct workspace *w, struct surface *s)
 	aik_input_draw(s, &ro_if, NULL);
 
 	paint_box(s, x, 378, width, 168, 10, SOFT);
-	paint_label(s, x + 18, 394, 300, 18, 1, INK, L_("AI 模型连接安全边界"));
+	const char *boundary_text = L_("AI 模型连接安全边界");
+
+	paint_label(s, x + 18, 394, surface_text_room(s, 18, 300, boundary_text), 18, 1, INK, boundary_text);
 	paint_label(s, x + 18, 428, width - 36, 15, 2, MUTED,
 		    L_("远端模型供应商（如 https://api.deepseek.com）强制校验 HTTPS；本地调试仅放行 http://127.0.0.1。"));
 	paint_label(s, x + 18, 480, width - 36, 15, 2, MUTED,
@@ -2972,7 +3106,8 @@ static void settings_account(struct workspace *w, struct surface *s)
 
 	paint_box(s, x, 382, width, 142, 10, SOFT);
 	paint_label(s, x + 18, 398, 280, 18, 1, INK, L_("当前关联会话"));
-	paint_label(s, x + 18, 432, width - 36, 16, 1, INK, w->title[0] ? w->title : L_("未命名会话"));
+	paint_label(s, x + 18, 432, width - 36, 16, 1, INK,
+		    w->title[0] ? workspace_session_title(w->title) : L_("未命名会话"));
 	paint_label(s, x + 18, 462, width - 36, 14, 1, MUTED, w->sid[0] ? w->sid : L_("暂无活跃会话 ID"));
 	paint_label(s, x + 18, 488, width - 36, 14, 1, MUTED,
 		    L_("模型配置与审计日志均严格限制在当前 UID 私有目录（~/.aikernel，0700/0600）。"));
@@ -3007,10 +3142,14 @@ static void settings_edge(struct workspace *w, struct surface *s)
 	int pinned_task = w->edge_target.task[0] != 0;
 	int pinned_session = w->edge_target.sid[0] && !pinned_task;
 
-	paint_label(s, x, 336, 200, 17, 1, INK, pinned_task ? L_("跟踪固定任务") :
-		    pinned_session ? L_("跟踪固定会话") : L_("跟随当前会话"));
+	/* The buttons of the row stand behind the name of what is followed:
+	 * its words go on to a second row when they need one. */
+	const char *followed = pinned_task ? L_("跟踪固定任务") : pinned_session ? L_("跟踪固定会话") : L_("跟随当前会话");
+	int follow_rows = surface_text_room(s, 17, 200, followed) > 200 ? 2 : 1;
+
+	paint_label(s, x, 336, 200, 17, follow_rows, INK, followed);
 	if (pinned_task || pinned_session)
-		paint_label(s, x, 360, 196, 13, 1, MUTED, pinned_task ?
+		paint_label(s, x, 360 + 24 * (follow_rows - 1), 196, 13, 1, MUTED, pinned_task ?
 			    (side.task ? side.task->title : L_("固定任务暂不可见")) :
 			    (w->edge_session_available ? w->edge_session_title : L_("固定会话暂不可见")));
 	button_sized(w, s, x + col_w - 252, 330, 120, 40, 14,
@@ -3029,7 +3168,7 @@ static void settings_edge(struct workspace *w, struct surface *s)
 	snprintf(shortcut, sizeof(shortcut), L_("F%u · 更改 K"),
 		 w->edge_key ? w->edge_key : CANVAS_EDGE_DEFAULT_KEY);
 	paint_label(s, x, 462, 260, 17, 1, INK, L_("收起与恢复快捷键"));
-	button_sized(w, s, x + col_w - 142, 452, 142, 40, 15, shortcut, WORK_EDGE_KEY, 0, active ? 0 : -1);
+	button_sized(w, s, x + col_w - button_room(s, 15, 142, shortcut), 452, button_room(s, 15, 142, shortcut), 40, 15, shortcut, WORK_EDGE_KEY, 0, active ? 0 : -1);
 
 	paint_label(s, x, 524, col_w, 15, 2, w->edge_save_error ? WARN : MUTED,
 		    !active ? L_("当前未启用超级画布存储，侧边助手偏好为只读。") :
@@ -3072,8 +3211,8 @@ static void settings_memory(struct workspace *w, struct surface *s)
 
 	aik_input_draw(s, &dis_mem, NULL);
 
-	snprintf(session_ctx, sizeof(session_ctx), L_("当前会话「%s」· 近期缓存 %zu 条消息"),
-		 w->title[0] ? w->title : L_("未命名会话"), w->message_count);
+	snprintf(session_ctx, sizeof(session_ctx), LN_("当前会话「%s」· 近期缓存 %zu 条消息", (long)w->message_count),
+		 w->title[0] ? workspace_session_title(w->title) : L_("未命名会话"), w->message_count);
 	paint_box(s, x, 434, width, 116, 10, SOFT);
 	paint_label(s, x + 18, 450, 260, 18, 1, INK, L_("短期会话上下文"));
 	paint_label(s, x + 18, 484, width - 36, 15, 1, INK, session_ctx);
@@ -3086,30 +3225,35 @@ static void settings_chat(struct workspace *w, struct surface *s)
 {
 	const int x = SETTINGS_CONTENT_X, width = SETTINGS_CONTENT_W;
 	char headline[112], source[160], desc[512];
+	/* The two paragraphs need a third row in English; the rows under them
+	 * take the room of it. */
+	int drop = desktop_lang_is_en() ? 22 : 0;
 
 	context_sync(w);
-	paint_box(s, x, 212, width, 150, 10, SOFT);
+	paint_box(s, x, 212, width, 150 + drop, 10, SOFT);
 	paint_label(s, x + 18, 226, 300, 18, 1, INK, L_("发送按键  F"));
-	snprintf(desc, sizeof(desc), "%s%s",
+	snprintf(desc, sizeof(desc), L_("%s%s"),
 		 L_("输入框支持多行。中文输入法选字时，Enter 先把候选词上屏，两个选项都保留这一规则。"),
 		 L_("Ctrl+Enter 在终端里与 Ctrl+J 是同一个键；其余界面里 Enter 与 Ctrl+Enter 仍然等效。"));
-	paint_label(s, x + 18, 254, width - 36, 15, 2, MUTED, desc);
-	button_sized(w, s, x + 18, 298, 330, 44, 16, L_("Ctrl+Enter 发送 · Enter 换行"), WORK_SETTINGS_SEND_KEY, 0,
-		     w->send_on_enter ? 0 : 1);
-	button_sized(w, s, x + 362, 298, 180, 44, 16, L_("Enter 发送"), WORK_SETTINGS_SEND_KEY, 1, w->send_on_enter);
+	paint_label(s, x + 18, 254, width - 36, 15, drop ? 3 : 2, MUTED, desc);
+	const char *send = L_("Ctrl+Enter 发送 · Enter 换行");
 
-	paint_box(s, x, 382, width, 230, 10, SOFT);
-	paint_label(s, x + 18, 396, 300, 18, 1, INK, L_("上下文用量圆环"));
-	snprintf(desc, sizeof(desc), "%s%s",
+	button_sized(w, s, x + 18, 298 + drop, button_room(s, 16, 330, send), 44, 16, send, WORK_SETTINGS_SEND_KEY, 0,
+		     w->send_on_enter ? 0 : 1);
+	button_sized(w, s, x + 32 + button_room(s, 16, 330, send), 298 + drop, 180, 44, 16, L_("Enter 发送"), WORK_SETTINGS_SEND_KEY, 1, w->send_on_enter);
+
+	paint_box(s, x, 382 + drop, width, 230 + drop, 10, SOFT);
+	paint_label(s, x + 18, 396 + drop, 300, 18, 1, INK, L_("上下文用量圆环"));
+	snprintf(desc, sizeof(desc), L_("%s%s"),
 		 L_("输入框右侧的圆环显示当前会话占模型上下文窗口的比例：低于 70% 为青色，70% 起为琥珀色，90% 起为红色。"),
 		 L_("用量取自后端会话账本：估算值标「约」，模型上限没有记录时显示「上限未知」。"));
-	paint_label(s, x + 18, 424, width - 36, 15, 2, MUTED, desc);
+	paint_label(s, x + 18, 424 + drop, width - 36, 15, drop ? 3 : 2, MUTED, desc);
 	context_headline(&w->usage, headline, sizeof(headline));
-	paint_label(s, x + 18, 472, 160, 15, 1, MUTED, L_("当前会话"));
-	paint_label(s, x + 184, 470, width - 202, 17, 1, INK, headline);
+	paint_label(s, x + 18, 472 + drop, 160, 15, 1, MUTED, L_("当前会话"));
+	paint_label(s, x + 184, 470 + drop, width - 202, 17, 1, INK, headline);
 	context_source(w, source, sizeof(source));
-	paint_label(s, x + 18, 500, width - 36, 14, 1, MUTED, source);
-	paint_label(s, x + 18, 530, width - 36, 14, 1, MUTED, L_("点击圆环展开分项：消息、系统提示、工具与附件。"));
+	paint_label(s, x + 18, 500 + drop, width - 36, 14, 1, MUTED, source);
+	paint_label(s, x + 18, 530 + drop, width - 36, 14, 1, MUTED, L_("点击圆环展开分项：消息、系统提示、工具与附件。"));
 }
 
 /* The language row of the Settings window: the interface language of the
@@ -3240,8 +3384,11 @@ static void settings_sidebar(struct workspace *w, struct surface *s, int editing
 	if (!shown_any)
 		paint_label(s, sx + 8, y + 12, sw - 16, 15, 2, MUTED, L_("没有匹配的设置项"));
 
-	paint_label(s, sx + 6, SETTINGS_Y + SETTINGS_H - 34, sw - 12, 13, 1, MUTED,
-		    L_("Tab 切换 · / 搜索 · Esc 关闭"));
+	const char *hint_keys = L_("Tab 切换 · / 搜索 · Esc 关闭");
+	int hint_room = surface_text_room(s, 13, sw - 12, hint_keys);
+
+	paint_label(s, sx + 6, SETTINGS_Y + SETTINGS_H - 34, hint_room, 13, 1, MUTED,
+		    hint_keys);
 }
 
 static void clear_input_drawn(struct workspace *w)
@@ -3281,9 +3428,13 @@ void workspace_settings_draw(struct workspace *w, struct surface *s)
 	paint_box(s, SETTINGS_X + 1, SETTINGS_Y + 1, SETTINGS_W - 2, SETTINGS_HEADER_H, 12, INPUT_BG);
 	paint_box(s, SETTINGS_X + 1, SETTINGS_Y + SETTINGS_HEADER_H, SETTINGS_W - 2, 1, 0, LINE);
 	(void)surface_icon(s, DESKTOP_ICON_SETTINGS, SETTINGS_X + 20, SETTINGS_Y + 15, 26, TEAL);
-	paint_label(s, SETTINGS_X + 54, SETTINGS_Y + 15, 84, 23, 1, INK, L_("设置"));
+	/* The title takes the room of its word; the trail behind it starts after it. */
+	const char *settings_title = L_("设置");
+	int title_room = surface_text_room(s, 23, 84, settings_title);
+
+	paint_label(s, SETTINGS_X + 54, SETTINGS_Y + 15, title_room, 23, 1, INK, settings_title);
 	snprintf(crumb, sizeof(crumb), "%s  ›  %s", cat->is_ai ? "AI" : L_("系统"), L_(cat->title));
-	paint_label(s, SETTINGS_X + 132, SETTINGS_Y + 20, 420, 16, 1, MUTED, crumb);
+	paint_label(s, SETTINGS_X + 48 + title_room, SETTINGS_Y + 20, 504 - title_room, 16, 1, MUTED, crumb);
 	if (!editing)
 		button_sized(w, s, SETTINGS_X + SETTINGS_W - 134, SETTINGS_Y + 9, 114, 38, 15,
 			     L_("关闭  Esc"), WORK_SETTINGS_CLOSE, 0, 0);
@@ -3331,7 +3482,7 @@ static void professional_navigation(struct workspace *w, struct surface *s)
 			int current = !strcmp(row->sid, w->sid);
 
 			paint_box(s, 38, y, 231, 56, 7, current ? PANEL : 0xe6ebee);
-			paint_label(s, 48, y + 6, 203, 18, 1, INK, row->title);
+			paint_label(s, 48, y + 6, 203, 18, 1, INK, workspace_session_title(row->title));
 			paint_label(s, 48, y + 30, 203, 14, 1, MUTED,
 				    current ? L_("当前会话") : workspace_state_text(row->status));
 			target(w, 38, y, 231, 56, WORK_SESSION, i);
@@ -3381,7 +3532,10 @@ static void professional_history(struct workspace *w, struct surface *s, int lef
 		++first;
 	paint_box(s, left, 94, width, bottom - 94, 15, PANEL);
 	paint_label(s, left + 26, 116, width - 64, 18, 1, MUTED, w->earlier ? L_("更早的消息") : L_("会话"));
-	button(w, s, right - 160, 104, 134, L_("更早消息"), WORK_OLDER,
+	const char *older_text = L_("更早消息");
+	int older = button_room(s, 17, 134, older_text);
+
+	button(w, s, right - older - 26, 104, older, older_text, WORK_OLDER,
 	       w->connected && w->more && !chat->sending ? 0 : -1);
 	if (draft)
 		button(w, s, left + 106, 104, 191, L_("查看画布草稿"), WORK_DRAFT_DETAIL, 1);
@@ -3547,8 +3701,12 @@ static void professional(struct workspace *w, struct surface *s, int64_t count, 
 	struct composer_layout layout;
 
 	paint_box(s, 0, 0, FRAME_WIDTH, FRAME_HEIGHT, 0, 0xedf1f3);
-	button(w, s, 31, 19, 115, w->navigation_hidden ? L_("展开导航") : L_("收起导航"), WORK_NAV_TOGGLE, 0);
-	paint_label(s, 169, 24, 1080, 30, 1, INK, w->title[0] ? w->title : L_("专业 AI 桌面"));
+	const char *fold_text = w->navigation_hidden ? L_("展开导航") : L_("收起导航");
+	int fold = button_room(s, 17, 115, fold_text);
+
+	button(w, s, 31, 19, fold, fold_text, WORK_NAV_TOGGLE, 0);
+	paint_label(s, 54 + fold, 24, 1195 - fold, 30, 1, INK,
+		    w->title[0] ? workspace_session_title(w->title) : L_("专业 AI 桌面"));
 	if (!w->connected || w->wanted_sid[0] || w->feedback == WORK_SWITCH_FAILED)
 		paint_label(s, 171, 65, 712, 16, 1, WARN, w->wanted_sid[0] ? L_("正在切换会话") :
 			    w->connected ? L_("目标会话不可用，仍在原会话") : L_("观察连接暂不可用"));

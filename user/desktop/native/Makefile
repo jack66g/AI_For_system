@@ -124,6 +124,90 @@ test-settings-lang: $(SETTINGS_LANG_TEST) $(BINARY)
 	python3 ../../../tests/desktop/native/test_settings_lang.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
 		"$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)" "$(OCC)"
 
+# Words a page keeps from before a language switch follow it: the Sound page's
+# reason for having no voice (fixed when the process starts, kept as its key),
+# the wallpaper name of Settings > Appearance (a stored name, through the
+# display lookup) and the placeholder name of a session without a title are
+# drawn from what they are kept as, so a desktop switched to the other
+# language while it runs draws the rows a desktop started in that language
+# draws. The unit test draws the pages with the real face at the preview's
+# ratio and at the 1024x768 of the candidate machine, in one process per
+# starting language; the second holds its rows against the first one's. The
+# user conf and the canvas store are made under a private short directory.
+LANG_FOLLOW_TEST := $(BUILD_DIR)/test_lang_follow
+
+$(LANG_FOLLOW_TEST): ../../../tests/desktop/native/test_lang_follow.c workspace.c workspace.h desktop_lang.c desktop_lang.h desktop_lang_tab.h ../../../user/shared/lang/ui_lang.c ../../../user/shared/include/ui_lang.h shell.c chat_process.c chat_process.h ime_process.c ime_process.h model_process.c model_process.h voice_process.c voice_process.h x11_process.c x11_process.h notice_drawer.c notice_drawer.h surface.c surface.h fb_seat.c fb_seat.h tty_raw.c tty_raw.h ../../ai-runtime/observation/wire.c ../../ai-runtime/observation/wire.h ../../shared/storage/store_json.c $(HEADERS) $(CANVAS) $(CANVAS_HEADERS) $(ARTWORK) $(ICON_ASSEMBLY) $(SQLITE)
+	mkdir -p "$(BUILD_DIR)"
+	$(CC) $(CPPFLAGS) $(DISPLAY_CFLAGS) $(CFLAGS) $(LDFLAGS) \
+		../../../tests/desktop/native/test_lang_follow.c desktop_lang.c \
+		../../../user/shared/lang/ui_lang.c chat_process.c ime_process.c \
+		model_process.c voice_process.c x11_process.c workspace.c notice_drawer.c \
+		surface.c fb_seat.c tty_raw.c $(CANVAS) wallpaper_assets.S $(ICON_ASSEMBLY) \
+		../../ai-runtime/observation/wire.c ../../shared/storage/store_json.c \
+		$(SQLITE) $(DISPLAY_LIBS) $(LDLIBS) -lpthread -ldl -lm -o "$@"
+
+.PHONY: test-lang-follow
+test-lang-follow: $(LANG_FOLLOW_TEST)
+	@set -eu; own=$$(mktemp -d /tmp/langfollow-XXXXXX); \
+		trap 'rm -rf "$$own"' EXIT; \
+		TMPDIR="$$own" "$(abspath $(LANG_FOLLOW_TEST))" "$(FONT)" "$(FONT_FACE)" en > "$$own/started-en.txt"; \
+		cat "$$own/started-en.txt"; \
+		TMPDIR="$$own" "$(abspath $(LANG_FOLLOW_TEST))" "$(FONT)" "$(FONT_FACE)" zh "$$own/started-en.txt"
+
+# The rows label() gives a text (tests/desktop/native/test_label_wrap.c):
+# English words break after a space, the Chinese tier keeps its rows, with
+# the real face.
+LABEL_WRAP_TEST := $(BUILD_DIR)/test_label_wrap
+
+$(LABEL_WRAP_TEST): ../../../tests/desktop/native/test_label_wrap.c surface.c surface.h $(ICON_ASSEMBLY) desktop_lang.c desktop_lang.h desktop_lang_tab.h ../../../user/shared/lang/ui_lang.c ../../../user/shared/include/ui_lang.h
+	mkdir -p "$(BUILD_DIR)"
+	$(CC) $(CPPFLAGS) $(DISPLAY_CFLAGS) $(CFLAGS) $(LDFLAGS) ../../../tests/desktop/native/test_label_wrap.c \
+		surface.c $(ICON_ASSEMBLY) $(DISPLAY_LIBS) $(LDLIBS) -lm desktop_lang.c ../../../user/shared/lang/ui_lang.c -o "$@"
+
+.PHONY: test-label-wrap
+test-label-wrap: $(LABEL_WRAP_TEST)
+	@set -eu; own=$$(mktemp -d /tmp/labelfold-XXXXXX); \
+		trap 'rm -rf "$$own"' EXIT; \
+		TMPDIR="$$own" "$(abspath $(LABEL_WRAP_TEST))" "$(FONT)" "$(FONT_FACE)"
+
+# The audit build of the desktop: the program of $(BINARY) itself, linked
+# under another name with tests/desktop/native/label_audit.c wrapped around the
+# rows it draws (see there). The rule of $(BINARY) builds it: the inner make is
+# given BINARY, LDFLAGS and LDLIBS on its command line, which holds for that run
+# alone.
+AUDIT := $(BUILD_DIR)/aik-desktop-audit
+AUDIT_HOOK := $(BUILD_DIR)/label_audit.o
+AUDIT_WRAPS := -Wl,--wrap=label -Wl,--wrap=surface_caption -Wl,--wrap=surface_bar_item \
+	-Wl,--wrap=FT_Load_Char -Wl,--wrap=surface_open
+
+.PHONY: audit
+audit: $(AUDIT_HOOK)
+	@if [ "$<" -nt "$(AUDIT)" ]; then rm -f "$(AUDIT)"; fi
+	$(MAKE) -s --no-print-directory BINARY="$(AUDIT)" \
+		LDFLAGS="$(LDFLAGS) $(AUDIT_WRAPS)" LDLIBS="$(LDLIBS) $<" all
+
+$(AUDIT_HOOK): ../../../tests/desktop/native/label_audit.c surface.h desktop_lang.h
+	mkdir -p "$(BUILD_DIR)"
+	$(CC) $(CPPFLAGS) $(DISPLAY_CFLAGS) $(CFLAGS) -c $< -o $@
+
+# The English layout of the desktop: the audit build is driven through its
+# pages in English, at the preview's own 1440x900 and at the 1024x768 of the
+# candidate machine, and every row it had to end in an ellipsis is held
+# against the rows the test allows (tests/desktop/native/test_en_layout.py:
+# the rows of the Files window until the second wave, with the reason). The
+# files the walk makes are under a private short directory of its own.
+.PHONY: test-en-layout
+test-en-layout: $(BINARY) audit
+	$(MAKE) -C ../../../user/input-method/aikime all
+	$(MAKE) -C ../../ai-runtime/observation BUILD_DIR="$(abspath $(BUILD_DIR))" all \
+		"$(abspath $(BUILD_DIR))/test_occ_database"
+	@set -eu; own=$$(mktemp -d /tmp/enlayout-XXXXXX); \
+		trap 'rm -rf "$$own"' EXIT; \
+		TMPDIR="$$own" AIK_IME_DATA="$(RIME_DATA)" \
+		python3 ../../../tests/desktop/native/test_en_layout.py "$(AUDIT)" \
+			"$(BUILD_DIR)/aik-occ-watch" "$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)" \
+			"$(OCC)" "$(IME)"
+
 # The modifiers of a click on the seat: the root proxy stamps every batch
 # that presses a button or turns the wheel with the keys held at that moment,
 # after a handshake; the desktop latches them at the press. Over a socketpair

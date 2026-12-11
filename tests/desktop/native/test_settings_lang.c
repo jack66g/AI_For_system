@@ -12,6 +12,11 @@
  *   R3 the user file unwritable: negative reason code, the tier DID switch,
  *      and the status line carries the reason (en form on the way in)
  *   R4 the same on the way back: the notice speaks Chinese there
+ *   R5 the counted sentences of the workbench, in both tiers: the
+ *      expressions their call sites format with (workspace.c
+ *      settings_memory and header, canvas_ui.c draw_apps) read in the
+ *      singular in English for one and in the plural for two; in Chinese
+ *      both are the one Chinese sentence
  *
  * Isolation as in test_desktop_lang.c: OCC_LANG cleared, UI_LANG_USER_CONF
  * pointed into a throwaway root, ui_lang_test_reset(), desktop_lang_init();
@@ -35,6 +40,14 @@ static int n_ok, n_fail;
 #define OK(cond, name) do { \
 	if (cond) { n_ok++; } \
 	else { n_fail++; printf("FAIL %s (line %d)\n", name, __LINE__); } \
+} while (0)
+
+/* SAYS(want, name, 格串, 参数…): a sentence filled the way its call site
+ * fills it, read back whole. */
+#define SAYS(want, name, ...) do { \
+	char out_[256]; \
+	snprintf(out_, sizeof(out_), __VA_ARGS__); \
+	OK(!strcmp(out_, (want)), name); \
 } while (0)
 
 int main(void)
@@ -124,6 +137,42 @@ int main(void)
 		}
 		chmod(ro, 0755);
 	}
+
+	/* ---- R5: the counted sentences of the workbench, in both tiers ----
+	 * Each is formatted the way its call site formats it: settings_memory
+	 * and header of workspace.c, draw_apps of canvas_ui.c. The frames
+	 * that draw them belong to the frame tests; what is pinned here is
+	 * that one entry reads in the singular in English, two in the plural,
+	 * and that in Chinese both counts give the one Chinese sentence. */
+	setenv("UI_LANG_USER_CONF", userconf, 1);
+	OK(desktop_lang_set("en", NULL, 0) == UI_LANG_OK, "R5-set-en");
+	OK(desktop_lang_is_en() == 1, "R5-tier-en");
+	SAYS("Current session \"s\" · 1 recent message cached", "R5-memory-en-one",
+	     LN_("当前会话「%s」· 近期缓存 %zu 条消息", (long)1), "s", (size_t)1);
+	SAYS("Current session \"s\" · 2 recent messages cached", "R5-memory-en-two",
+	     LN_("当前会话「%s」· 近期缓存 %zu 条消息", (long)2), "s", (size_t)2);
+	SAYS("1 recent session  2 dispatched  3 to review", "R5-header-en-one",
+	     LN_("近期 %zu 会话  %zu 派发  %zu 待审", (long)1), (size_t)1, (size_t)2, (size_t)3);
+	SAYS("2 recent sessions  2 dispatched  3 to review", "R5-header-en-two",
+	     LN_("近期 %zu 会话  %zu 派发  %zu 待审", (long)2), (size_t)2, (size_t)2, (size_t)3);
+	SAYS("Recent · 1 item", "R5-history-en-one", LN_("%s · %zu 条", (long)1), L_("最近"), (size_t)1);
+	SAYS("Earlier · 2 items", "R5-history-en-two", LN_("%s · %zu 条", (long)2), L_("更早"), (size_t)2);
+	SAYS("1 item", "R5-apps-en-one", LN_("%zu 项", (long)1), (size_t)1);
+	SAYS("2 items", "R5-apps-en-two", LN_("%zu 项", (long)2), (size_t)2);
+	SAYS("0 items", "R5-apps-en-zero", LN_("%zu 项", (long)0), (size_t)0);
+
+	OK(desktop_lang_set("zh", NULL, 0) == UI_LANG_OK, "R5-set-zh");
+	OK(desktop_lang_is_en() == 0, "R5-tier-zh");
+	SAYS("当前会话「s」· 近期缓存 1 条消息", "R5-memory-zh-one",
+	     LN_("当前会话「%s」· 近期缓存 %zu 条消息", (long)1), "s", (size_t)1);
+	SAYS("当前会话「s」· 近期缓存 2 条消息", "R5-memory-zh-two",
+	     LN_("当前会话「%s」· 近期缓存 %zu 条消息", (long)2), "s", (size_t)2);
+	SAYS("近期 1 会话  2 派发  3 待审", "R5-header-zh-one",
+	     LN_("近期 %zu 会话  %zu 派发  %zu 待审", (long)1), (size_t)1, (size_t)2, (size_t)3);
+	SAYS("最近 · 1 条", "R5-history-zh-one", LN_("%s · %zu 条", (long)1), L_("最近"), (size_t)1);
+	SAYS("最近 · 2 条", "R5-history-zh-two", LN_("%s · %zu 条", (long)2), L_("最近"), (size_t)2);
+	SAYS("1 项", "R5-apps-zh-one", LN_("%zu 项", (long)1), (size_t)1);
+	SAYS("2 项", "R5-apps-zh-two", LN_("%zu 项", (long)2), (size_t)2);
 
 	/* ---- cleanup ---- */
 	snprintf(cmd, sizeof(cmd), "rm -rf %s", root);

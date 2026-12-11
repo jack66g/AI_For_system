@@ -262,6 +262,12 @@ struct model_settings {
 struct chat_confirmation;
 struct chat_tool_event;
 
+/* Why a seat has no voice (shell.c, --voice-setup). The reason is fixed when
+ * the process starts, so it is kept as this key and said when the Sound page
+ * is drawn (workspace_voice_setup_text): a sentence translated at the start
+ * would stay in the language the desktop started with after a switch. */
+enum voice_setup { VOICE_SETUP_NONE, VOICE_SETUP_MODEL, VOICE_SETUP_RUNTIME };
+
 struct workspace {
 	char sid[65], title[160], status[24], selection[65];
 	struct composer chat;
@@ -283,7 +289,8 @@ struct workspace {
 	int earlier, more, excerpt, history_open;
 	int navigation_hidden, detail_open;
 	int voice_present, voice_configured, voice_turn, voice_speak, voice_speaker_available;
-	const char *voice_status, *voice_setup;
+	const char *voice_status;
+	int voice_setup;	/* enum voice_setup: why there is no voice, kept as its key */
 	const struct chat_tool_event *tool;
 	int unread[ACTIVITY_WINDOW];
 	enum workspace_panel panel;
@@ -374,6 +381,12 @@ enum dsk_control workspace_settings_input(struct workspace *w, int key);
  * went to. Exported for its unit test. */
 int workspace_settings_lang_pick(size_t pick);
 const char *workspace_settings_lang_notice(void);
+/* Why there is no voice on this seat (enum voice_setup), in the language on
+ * show; NULL without a reason. */
+const char *workspace_voice_setup_text(int setup);
+/* The name of a session on show: its title, or the placeholder a session
+ * without a title is stored under, in the language on show. */
+const char *workspace_session_title(const char *stored);
 const char *workspace_state_text(const char *state);
 struct workspace_task_ref workspace_side_task(const struct workspace *w);
 enum dsk_control workspace_open_task(struct workspace *w, const char *sid, const char *id);

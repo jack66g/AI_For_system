@@ -268,20 +268,24 @@ def test_en_widths():
     1024x768 is the worst case in scope: scale 3, card
     min(xres - 16*scale, 900), pad 28*scale, so the inner width the
     draw code can use is width - 2*28*scale = 732 px.  text_width
-    counts CJK as 16 px and everything else as 8 px per scale unit;
-    every LANG_EN value (with %d expanded) must stay inside it.  The
-    ASCII box banners must fit the 42-column fallback box."""
+    counts CJK as 16 px and everything else as 8 px per scale unit.
+    The limit is the card's own width, 900 px (37 characters at scale
+    3), as the p5c ruling A-8 set it: the key hint at the bottom of
+    the card is drawn alone and centred on the whole card, and inside
+    732 px it had to say "Tab move" for a switch that is not a move.
+    The ASCII box banners must fit the 42-column fallback box."""
     scale, width, _h, _x, _y = greeter.card_geometry(FakeFB(1024, 768))
-    inner = width - 2 * 28 * scale
+    need(width == 900, "the card is 900 px wide at 1024x768 (got %d)"
+         % width)
     for zh, en in sorted(greeter.LANG_EN.items()):
         samples = [en]
         if "%d" in en:
             samples.append(en.replace("%d", "99"))
         for text in samples:
             w = greeter.text_width(text, scale)
-            need(w <= inner,
-                 "en %r fits the card inner width at 1024x768"
-                 " (%d <= %d px)" % (text, w, inner))
+            need(w <= width,
+                 "en %r fits the card width at 1024x768"
+                 " (%d <= %d px)" % (text, w, width))
     for zh in (greeter.LOGIN_TEXT, greeter.SETUP_TEXT):
         en = greeter.LANG_EN[zh]
         need(len(en) <= greeter.BOX_LINE,

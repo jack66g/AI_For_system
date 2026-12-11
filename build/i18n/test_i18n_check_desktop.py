@@ -44,10 +44,15 @@ def write(path, text):
 
 
 def table(rows):
-    """最小的一份生成表，形状同 gen_desktop_lang.py 的输出。"""
-    body = ''.join('\t{ "%s", "%s" },\n' % (zh, en) for zh, en in rows)
+    """最小的一份生成表，形状同 gen_desktop_lang.py 的输出：两字段的行
+    复数列为 NULL，三字段的行（zh, en, en_plural）带复数串。"""
+    def row(item):
+        if len(item) == 2:
+            return '\t{ "%s", "%s", NULL },\n' % item
+        return '\t{ "%s", "%s", "%s" },\n' % item
+    body = ''.join(row(item) for item in rows)
     return ('/* generated */\n'
-            'static const struct { const char *zh, *en; } L_TAB[] = {\n'
+            'static const struct { const char *zh, *en, *en_plural; } L_TAB[] = {\n'
             + body + '};\n')
 
 
@@ -113,6 +118,10 @@ def scenario_scanner(mod):
         '\tPOOL("以大写 L 结尾的宏");\n'
         '\tconst char *d = desktop_lang_display( "显示点" );\n'
         '\tg(my_desktop_lang_display("像显示点"));\n'
+        '\tsnprintf(b, n, LN_("带计数的中文 %zu 项。"), count);\n'
+        '\tsay(cut ? LN_("剪切 %zu 项", n) : LN_("复制 %zu 项", n), n);\n'
+        '\tPOOLN_("以 N 结尾的宏");\n'
+        '\tmy_LN_("像带计数的中文");\n'
         '\tplain = "英文 only";\n'
         '}\n')
     root = tempfile.mkdtemp(prefix='aik-i18n-scan-')
@@ -131,7 +140,12 @@ def scenario_scanner(mod):
         (14, None, u'以大写 L 结尾的宏'),
         (15, 'display', u'显示点'),
         (16, None, u'像显示点'),
-        (17, None, u'英文 only'),
+        (17, 'LN', u'带计数的中文 %zu 项。'),
+        (18, 'LN', u'剪切 %zu 项'),
+        (18, 'LN', u'复制 %zu 项'),
+        (19, None, u'以 N 结尾的宏'),
+        (20, None, u'像带计数的中文'),
+        (21, None, u'英文 only'),
     ]
     got = [(line, kind, text) for line, _func, text, kind in got]
     check('scanner: the literals, their lines, their kinds',
@@ -198,6 +212,193 @@ def scenario_clean():
     rc, out = repo.run('--strict', '--files', 'a.c')
     check('clean: --files strict rc=0', rc == 0, out)
     repo.close()
+
+
+def scenario_counted():
+    """LN_( 与 L_( 同等对待：C1 算已包裹、C3 键必须在表里、与 L 键一起计数；
+    形似调用（前面还有标识符字符）算未包裹。表的第三字段是复数串还是
+    NULL，检查脚本都读得出 zh/en。"""
+    rows = [(u'在表里', 'Listed'),
+            (u'已复制 %zu 项。', 'Copied %zu item.', 'Copied %zu items.'),
+            (u'已剪切 %zu 项。', 'Cut %zu item.', 'Cut %zu items.')]
+    repo = Repo(
+        'void f(void)\n'
+        '{\n'
+        '\tconst char *a = L_("在表里");\n'
+        '\tsnprintf(b, n, LN_("已复制 %zu 项。"), count);\n'
+        '\tsay(cut ? LN_("已剪切 %zu 项。", n) : LN_("已复制 %zu 项。", n), n);\n'
+        '}\n', rows)
+    repo.freeze()
+    rc, out = repo.run('--strict')
+    check('LN_: keys in the table pass strict, with a plural string or NULL in the rows',
+          rc == 0, out)
+    check('LN_: counted as wrapped together with the L keys',
+          u'L_() 已包裹 4，显示点 0，未包裹 0' in out, out)
+    check('LN_: C3 counts them together with the L keys',
+          u'L_() 键 3 个、显示点字面量 0 个全部在表' in out, out)
+    check('LN_: the table is read whatever its third field',
+          u'表行数：3；' in out and u'带复数列 2 行' in out and u'C2: OK' in out, out)
+    check('LN_: every LN key has its plural column (C6)',
+          u'C6: OK（LN_() 键 2 个全部带复数列）' in out, out)
+    check('LN_: every plural row is asked for through LN_ (C7)',
+          u'C7: OK（带复数列 2 行全部经 LN_() 取，无残留 L_() 调用）' in out, out)
+    repo.close()
+
+    repo = Repo(
+        'void f(void)\n'
+        '{\n'
+        '\tconst char *a = L_("在表里");\n'
+        '\tsnprintf(b, n, LN_("带计数却不在表里 %zu"), count);\n'
+        '\tsnprintf(b, n, LN_("另一个缺键 %zu"), count);\n'
+        '}\n', [(u'在表里', 'Listed')])
+    repo.freeze()
+    rc, out = repo.run()
+    check('LN_: a key outside the table fails C3 even not strict',
+          rc == 1, out)
+    check('LN_: counts the missing keys together with the L keys',
+          u'2 个 L_() 键不在表里' in out, out)
+    check('LN_: names them',
+          u'C3-MISSING "带计数却不在表里 %zu"' in out
+          and u'C3-MISSING "另一个缺键 %zu"' in out, out)
+    check('LN_: a missing key is still a wrapped literal for C1',
+          u'L_() 已包裹 3，显示点 0，未包裹 0' in out, out)
+    check('LN_: a key outside the table is C3\'s to report, not C6\'s',
+          u'C6: OK' in out and u'C6-NO-PLURAL' not in out, out)
+    repo.close()
+
+    repo = Repo(
+        'void f(void)\n'
+        '{\n'
+        '\tsnprintf(b, n, POOLN_("像带计数的中文"));\n'
+        '\tg(my_LN_("也像带计数"));\n'
+        '}\n', [])
+    repo.freeze()
+    rc, out = repo.run('--strict')
+    check('LN_: look-alike calls are unwrapped literals',
+          rc == 1 and u'L_() 已包裹 0，显示点 0，未包裹 2' in out, out)
+    repo.close()
+
+
+def old_table(rows):
+    """两字段的表：生成器加复数列之前的形状。"""
+    body = ''.join('\t{ "%s", "%s" },\n' % (zh, en) for zh, en in rows)
+    return ('/* generated */\n'
+            'static const struct { const char *zh, *en; } L_TAB[] = {\n'
+            + body + '};\n')
+
+
+def scenario_plural_consistency(mod):
+    """C6：LN_( 的键在表里要带复数列；C7：带复数列的行要由 LN_( 取、且不再
+    经 L_( 取。两者恒为硬失败（非 strict 也失败）。表的第三字段是引号串、
+    NULL 还是没有（两字段的旧表），检查脚本都读得出。"""
+    plain = (u'已复制 %zu 项。', 'Copied %zu items.')
+    both = (u'已复制 %zu 项。', 'Copied %zu item.', 'Copied %zu items.')
+
+    # C6：LN_ 取一个没有第三列的键（NULL 的三字段表、两字段的旧表都一样）
+    for name, text in (('a NULL third field', table([plain])),
+                       ('the two-field table of an earlier generator', old_table([plain]))):
+        repo = Repo('void f(void)\n{\n\tsnprintf(b, n, LN_("已复制 %zu 项。"), count);\n}\n', [])
+        write(os.path.join(repo.native, 'desktop_lang_tab.h'), text)
+        repo.freeze()
+        rc, out = repo.run()
+        check('C6: an LN key without a plural column (%s) fails even not strict'
+              % name, rc == 1, out)
+        check('C6: names it (%s)' % name,
+              u'C6: FAIL — 1 个 LN_() 键在表里没有复数列' in out
+              and u'C6-NO-PLURAL "已复制 %zu 项。"' in out, out)
+        check('C6: the row itself is still a table row (%s)' % name,
+              u'表行数：1；' in out and u'带复数列 0 行' in out
+              and u'C2: OK' in out and u'C3: OK' in out and u'C7: OK' in out, out)
+        repo.close()
+
+    # C7：带复数列的行只剩 L_( 的调用点
+    repo = Repo('void f(void)\n{\n\tsnprintf(b, n, L_("已复制 %zu 项。"), count);\n}\n',
+                [both])
+    repo.freeze()
+    rc, out = repo.run()
+    check('C7: a plural row still asked for through L_ only fails even not strict',
+          rc == 1, out)
+    check('C7: says it has no LN call site, and that the L call site remains',
+          u'C7: FAIL — 1 个带复数列的表行没有 LN_() 调用点，0 个仍在经 L_() 取' in out
+          and u'C7-NO-LN "已复制 %zu 项。"  (L_() 调用点仍在)' in out, out)
+    check('C7: the L key is in the table, so C3 is quiet',
+          u'C3: OK' in out and u'C6: OK' in out, out)
+    repo.close()
+
+    # C7：一处调用点都没有（C2 也报它，各报各的）
+    repo = Repo('void f(void)\n{\n\treturn;\n}\n', [both])
+    repo.freeze()
+    rc, out = repo.run()
+    check('C7: a plural row nobody asks for fails',
+          rc == 1 and u'C7-NO-LN "已复制 %zu 项。"' in out
+          and u'C7-NO-LN "已复制 %zu 项。"  (L_()' not in out, out)
+    check('C7: a row no literal names is C2\'s too',
+          u'C2-ORPHAN "已复制 %zu 项。"' in out, out)
+    repo.close()
+
+    # C7：LN_( 与 L_( 并存
+    repo = Repo(
+        'void f(void)\n'
+        '{\n'
+        '\tsnprintf(b, n, LN_("已复制 %zu 项。", count), count);\n'
+        '\tsay(L_("已复制 %zu 项。"), count);\n'
+        '}\n', [both])
+    repo.freeze()
+    rc, out = repo.run('--strict')
+    check('C7: a plural row asked for through both LN_ and L_ fails strict',
+          rc == 1, out)
+    check('C7: names it as mixed, and not as missing its LN call site',
+          u'0 个带复数列的表行没有 LN_() 调用点，1 个仍在经 L_() 取' in out
+          and u'C7-MIXED "已复制 %zu 项。"' in out and u'C7-NO-LN' not in out, out)
+    check('C7: the LN key does have its plural column',
+          u'C6: OK（LN_() 键 1 个全部带复数列）' in out, out)
+    repo.close()
+
+    # 两处 LN_ 调用点、同一键：一个键只算一次
+    repo = Repo(
+        'void f(void)\n'
+        '{\n'
+        '\tsnprintf(b, n, LN_("已复制 %zu 项。", count), count);\n'
+        '\tsay(LN_("已复制 %zu 项。", n), n);\n'
+        '}\n', [both])
+    repo.freeze()
+    rc, out = repo.run('--strict')
+    check('C6/C7: the same key asked for twice is one key, and all is well',
+          rc == 0 and u'C6: OK（LN_() 键 1 个全部带复数列）' in out
+          and u'C7: OK（带复数列 1 行全部经 LN_() 取，无残留 L_() 调用）' in out
+          and u'带复数列 1 行' in out, out)
+    repo.close()
+
+    # 读表本身：三字段的引号串 / NULL、两字段的旧表，混在一张表里也读得出；
+    # 第三列里的转义原样解回。
+    root = tempfile.mkdtemp(prefix='aik-i18n-tab-')
+    saved = mod.TAB_PATH
+    mod.TAB_PATH = os.path.join(root, 'desktop_lang_tab.h')
+    try:
+        write(mod.TAB_PATH,
+              'static const struct { const char *zh; const char *en; '
+              'const char *en_plural; } L_TAB[] = {\n'
+              '\t{ "一", "One", NULL },\n'
+              '\t{ "二", "Two \\"2\\"" },\n'
+              '\t{ "三", "Three\\nline", "Threes\\nlines" },\n'
+              '\t{ "四", "Four" },\n'
+              '};\n')
+        check('table: every shape of row in one table is read',
+              mod.parse_tab_rows() == {u'一': ('One', None), u'二': ('Two "2"', None),
+                                       u'三': ('Three\nline', 'Threes\nlines'),
+                                       u'四': ('Four', None)},
+              repr(mod.parse_tab_rows()))
+        check('table: parse_tab_keys gives the second column of the same rows',
+              mod.parse_tab_keys() == {u'一': 'One', u'二': 'Two "2"',
+                                       u'三': 'Three\nline', u'四': 'Four'},
+              repr(mod.parse_tab_keys()))
+        write(mod.TAB_PATH, old_table([(u'一', 'One'), (u'二', 'Two')]))
+        check('table: the two-field table reads with no plural column',
+              mod.parse_tab_rows() == {u'一': ('One', None), u'二': ('Two', None)},
+              repr(mod.parse_tab_rows()))
+    finally:
+        mod.TAB_PATH = saved
+        shutil.rmtree(root, ignore_errors=True)
 
 
 def scenario_key_outside_table():
@@ -354,6 +555,30 @@ def scenario_table_key_without_source():
           rc == 1 and u'C4-MISSING "清单里有表里没有"' in out, out)
     repo.close()
 
+def scenario_plain_key():
+    """A row of the table that holds no Chinese: the way two sentences are
+    joined differs between the tiers, so it is looked up through L_(). The
+    scanner keeps the literals with Chinese alone; C2 looks for such keys in
+    the sources by their text, or every such row is an orphan for good."""
+    source = ('void f(void)\n{\n'
+              '\tsnprintf(b, n, L_("%s%s"), L_("第一句。"), L_("第二句。"));\n'
+              '}\n')
+    rows = [(u'%s%s', '%s %s'), (u'第一句。', 'First.'), (u'第二句。', 'Second.')]
+    repo = Repo(source, rows)
+    repo.freeze()
+    rc, out = repo.run('--strict')
+    check('C2: a key without Chinese that L_() names is no orphan', rc == 0, out)
+    check('C1: the key without Chinese is not a literal of the count',
+          u'含 CJK 的字符串字面量 2 条' in out, out)
+    repo.close()
+    repo = Repo('void f(void)\n{\n\tconst char *a = L_("在表里");\n}\n',
+                [(u'在表里', 'Listed'), (u'%s%s', '%s %s')])
+    repo.freeze()
+    rc, out = repo.run()
+    check('C2: a key without Chinese that no L_() names is an orphan',
+          rc == 1 and u'C2-ORPHAN "%s%s"' in out, out)
+    repo.close()
+
 
 def scenario_baseline():
     repo = Repo('void f(void)\n{\n\tconst char *a = "第一处中文";\n}\n', [])
@@ -392,11 +617,14 @@ def main():
         before = f.read()
     scenario_scanner(mod)
     scenario_clean()
+    scenario_counted()
+    scenario_plural_consistency(mod)
     scenario_key_outside_table()
     scenario_display_point()
     scenario_unwrapped()
     scenario_allowlist(mod)
     scenario_table_key_without_source()
+    scenario_plain_key()
     scenario_baseline()
     with io.open(real, 'rb') as f:
         check('the real baseline is the same bytes before and after',

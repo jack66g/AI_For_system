@@ -13,6 +13,10 @@
  * searchable. Every frame draws hundreds of strings in the en tier;
  * a linear scan would cost tens of thousands of strcmp calls per
  * frame, hence bsearch-by-hand over the sorted range below.
+ *
+ * Counted text (LN_): a row may carry a third string, en_plural, the
+ * form the English takes for every count but one; desktop_lang_get_n
+ * chooses between it and en. See desktop_lang.h.
  */
 #define _POSIX_C_SOURCE 200809L
 
@@ -44,6 +48,41 @@ const char *desktop_lang_get(const char *zh)
 
 		if (cmp == 0)
 			return L_TAB[mid].en;
+		if (cmp < 0)
+			lo = mid + 1;
+		else
+			hi = mid;
+	}
+	return zh;		/* miss: honest zh fallback (visible) */
+}
+
+/*
+ * The counted form of a key (LN_): the zh tier returns the input; the
+ * en tier takes the singular (en) for exactly one, the plural
+ * (en_plural) for every other count, and en again when the row has no
+ * plural. The lookup is a second copy of the one above on purpose:
+ * desktop_lang_get is on the path of every string of every frame and
+ * stays as it was.
+ */
+const char *desktop_lang_get_n(const char *zh, long n)
+{
+	size_t lo, hi;
+
+	if (!zh)
+		return NULL;
+	if (!g_en)
+		return zh;
+	lo = 0;
+	hi = sizeof(L_TAB) / sizeof(L_TAB[0]);
+	while (lo < hi) {
+		size_t mid = lo + (hi - lo) / 2;
+		int cmp = strcmp(L_TAB[mid].zh, zh);
+
+		if (cmp == 0) {
+			if (n == 1 || !L_TAB[mid].en_plural)
+				return L_TAB[mid].en;
+			return L_TAB[mid].en_plural;
+		}
 		if (cmp < 0)
 			lo = mid + 1;
 		else

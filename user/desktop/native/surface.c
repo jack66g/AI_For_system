@@ -121,9 +121,148 @@ static wchar_t visible_rune(wchar_t rune)
 	return rune;
 }
 
+/* The glyphs of length bytes at *pen on one row, as far as before right;
+ * on the last row, when more of the text is left that this row cannot
+ * hold (more), the room of an ellipsis (a glyph of the size) stays free
+ * behind them. The bytes drawn. */
+static size_t draw_run(struct surface *s, int *pen, int baseline, int right, int size,
+		       int last, int more, uint32_t color, const char *text, size_t length)
+{
+	mbstate_t state = {0};
+	const char *cursor = text;
+	size_t remaining = length;
+
+	while (remaining) {
+		const char *at = cursor;
+		wchar_t rune = visible_rune(read_rune(&cursor, &remaining, &state));
+		int advance;
+
+		if (FT_Load_Char(s->face, (FT_ULong)rune, FT_LOAD_RENDER))
+			continue;
+		advance = (int)(s->face->glyph->advance.x >> 6);
+		if (*pen + advance + (last && more ? size : 0) > right)
+			return (size_t)(at - text);
+		blend_glyph(s, *pen, baseline, color);
+		*pen += advance;
+	}
+	return length;
+}
+
+/* The pixels length bytes take on one row. */
+static int run_advance(FT_Face face, const char *text, size_t length)
+{
+	mbstate_t state = {0};
+	const char *cursor = text;
+	size_t remaining = length;
+	int used = 0;
+
+	while (remaining) {
+		wchar_t rune = visible_rune(read_rune(&cursor, &remaining, &state));
+
+		if (FT_Load_Char(face, (FT_ULong)rune, FT_LOAD_DEFAULT))
+			continue;
+		used += (int)(face->glyph->advance.x >> 6);
+	}
+	return used;
+}
+
+/* label() where the English tier has more than one row to fill: the rows
+ * break after a space and never inside a word; the space a row breaks at
+ * is neither carried to the start of the next row nor lost between two
+ * words of one row. A run wider than a whole row -- a path, an address, a
+ * line of Chinese -- is cut where the row ends, as label() cuts every row
+ * when it does not break at spaces; the last row ends in the ellipsis
+ * when words are left after it. */
+static void label_words(struct surface *s, int x, int y, int width, int size,
+			 int lines, uint32_t color, const char *value)
+{
+	const char *cursor = value;
+	size_t remaining = strlen(value);
+	int pen = x, line = 1, baseline = y + size, space = 0, fresh = 1;
+
+	if (FT_Set_Pixel_Sizes(s->face, 0, (FT_UInt)size))
+		return;
+	if (!FT_Load_Char(s->face, L' ', FT_LOAD_RENDER))
+		space = (int)(s->face->glyph->advance.x >> 6);
+	while (remaining) {
+		size_t length = 0, drawn;
+		int gap = 0, right = x + width, more;
+
+		/* What comes in front of the word: a space is a gap behind the word
+		 * before it on the row and nothing at the start of a row; a line
+		 * feed ends the row while rows are left (on the last it is a space,
+		 * as label() shows it). */
+		while (remaining && (*cursor == ' ' || *cursor == '\n')) {
+			if (*cursor == '\n' && line < lines) {
+				++line;
+				pen = x;
+				baseline += size + 7;
+				fresh = 1;
+			} else if (!fresh) {
+				gap = space;
+			}
+			++cursor;
+			--remaining;
+		}
+		if (!remaining)
+			break;
+		while (length < remaining && cursor[length] != ' ' && cursor[length] != '\n')
+			++length;
+		/* What the word takes on the row: its gap, and on the last row,
+		 * while words are left after it, the room of the ellipsis. */
+		{
+			int used = run_advance(s->face, cursor, length);
+			int takes = (gap ? space : 0) + used;
+			int room = takes + (line == lines && length < remaining ? size : 0);
+
+			/* What this row cannot hold goes on past it, to the next row or
+			 * to the ellipsis: on the last row it keeps the room of one. */
+			more = length < remaining || pen + takes > right;
+
+			/* A word that has a row of its own goes to the next row when it
+			 * does not fit here; with none left it is drawn as far as the room
+			 * goes, as a run wider than a row is. */
+			if (used <= width && pen + room > right && !(line == lines && pen + takes <= right)) {
+				if (line == lines) {
+					if (!FT_Load_Char(s->face, 0x2026, FT_LOAD_RENDER))
+						blend_glyph(s, pen, baseline, color);
+					return;
+				}
+				++line;
+				pen = x;
+				baseline += size + 7;
+				fresh = 1;
+				gap = 0;
+			}
+		}
+		pen += gap;
+		/* A run wider than a row fills this row first, and each row after
+		 * that, until its end has a row to itself. */
+		while (!(drawn = draw_run(s, &pen, baseline, right, size, line == lines,
+					      more, color, cursor, length))) {
+			if (line == lines || pen <= x) {
+				if (!FT_Load_Char(s->face, 0x2026, FT_LOAD_RENDER))
+					blend_glyph(s, pen, baseline, color);
+				return;
+			}
+			++line;
+			pen = x;
+			baseline += size + 7;
+		}
+		cursor += drawn;
+		remaining -= drawn;
+		fresh = 0;
+	}
+}
+
 void label(struct surface *s, int x, int y, int width, int size,
 	   int lines, uint32_t color, const char *value)
 {
+	/* English words break at spaces when there is a row to go on to. */
+	if (lines > 1 && desktop_lang_is_en()) {
+		label_words(s, x, y, width, size, lines, color, value);
+		return;
+	}
 	mbstate_t state = {0};
 	const char *cursor = value;
 	size_t remaining = strlen(value);
@@ -199,6 +338,14 @@ int surface_text_width(struct surface *s, int size, const char *value)
 			needed = pen + room;
 	}
 	return needed;
+}
+
+int surface_text_room(struct surface *s, int size, int room, const char *text)
+{
+	long long need = (long long)surface_text_width(s, size, text) * DESKTOP_WIDTH;
+
+	need = (need + s->width - 1) / s->width;
+	return need > room ? (int)need : room;
 }
 
 /* The panel of a tip above the icon at x, y: as wide as its text needs — the

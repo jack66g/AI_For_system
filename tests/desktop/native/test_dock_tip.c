@@ -145,12 +145,23 @@ int main(int argc, char **argv)
 		assert(!strcmp(notice, "Notifications · 5"));
 		snprintf(tab, sizeof(tab), L_("定时提醒 · %" PRId64), (int64_t)5);
 		assert(!strcmp(tab, "Reminders · 5"));
+		/* The counted sentence of the edge panel (shell.c,
+		 * edge_panel_draw), filled the way it is filled there: one update
+		 * reads in the singular in English, three in the plural. */
+		snprintf(notice, sizeof(notice), LN_("%d 条任务更新 · 打开通知", 1), 1);
+		assert(!strcmp(notice, "1 task update · open notifications"));
+		snprintf(notice, sizeof(notice), LN_("%d 条任务更新 · 打开通知", 3), 3);
+		assert(!strcmp(notice, "3 task updates · open notifications"));
 		assert(desktop_lang_set("zh", NULL, 0) == UI_LANG_OK);
 		assert(!desktop_lang_is_en());
 		surface_notice_label(notice, 5);
 		assert(!strcmp(notice, "通知 · 5"));
 		snprintf(tab, sizeof(tab), L_("定时提醒 · %" PRId64), (int64_t)5);
 		assert(!strcmp(tab, "定时提醒 · 5"));
+		snprintf(notice, sizeof(notice), LN_("%d 条任务更新 · 打开通知", 1), 1);
+		assert(!strcmp(notice, "1 条任务更新 · 打开通知"));
+		snprintf(notice, sizeof(notice), LN_("%d 条任务更新 · 打开通知", 3), 3);
+		assert(!strcmp(notice, "3 条任务更新 · 打开通知"));
 		assert(unlink(conf) == 0);
 	}
 

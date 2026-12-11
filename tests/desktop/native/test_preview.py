@@ -12,6 +12,10 @@ import sys
 import tempfile
 import time
 
+# The language of the desktop under test (AIK_TEST_LANG) is switched by the
+# import of the fixture; this suite starts its previews itself.
+import frame_input
+
 PREVIEW, BRIDGE, FIXTURE, FONT = [Path(value).resolve() for value in sys.argv[1:5]]
 FACE = sys.argv[5]
 PNG_HEADER = b"\x89PNG\r\n\x1a\n"
