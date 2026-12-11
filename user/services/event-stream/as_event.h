@@ -73,7 +73,7 @@ void as_event_mk(struct as_event *ev, int stream_idx, const char *category,
 		 const char *severity, const char *kvfmt, ...)
 	__attribute__((format(printf, 5, 6)));
 
-/* ---- 各流规范化构造（SENSE_REDACT=off（出厂默认）下=纯函数，单测
+/* ---- 各流规范化构造（SENSE_REDACT=off 下=纯函数，单测
  * 冻结 fixture 逐字节比对；soft/strict 下身份/内容字段先过 as_redact
  * 策略表（设计 SENSE-REDACT-DESIGN §2.2）再拼行——行格式（键名/键序）
  * 不变，仅字段值变换；decision_id 恒原样（审计链例外）；ev->pid 列同

@@ -25,7 +25,8 @@
 #include <stdint.h>
 #include <stddef.h>
 
-/* 三态开关（conf SENSE_REDACT；默认 AS_REDACT_OFF=单用户现状） */
+/* 三态开关（conf SENSE_REDACT；配置项缺失时缺省 soft，与出厂配置一致
+ * ——见 as_conf_defaults；显式写的 off/soft/strict 照旧尊重） */
 enum as_redact_level {
 	AS_REDACT_OFF = 0,
 	AS_REDACT_SOFT = 1,

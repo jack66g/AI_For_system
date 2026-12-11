@@ -138,9 +138,10 @@ struct as_conf {
 						 * 默认 "/"——journal 明示） */
 
 	/* ---- SENSE 遥测脱敏（产生侧；设计 SENSE-REDACT-DESIGN §2.2/§5；
-	 * 多用户前提，出厂默认 off=单用户现状零字节变化 ---- */
+	 * 多用户前提，出厂默认 soft（2026-11-22 翻档）；配置项缺失时
+	 * 代码缺省同为 soft（as_conf_defaults），显式值照旧优先 ---- */
 	int sense_redact_level;			/* 0=off 1=soft 2=strict
-							 * （默认 0） */
+							 * （默认 1=soft） */
 	char sense_redact_salt[65];	/* explicit or persistent; never logged */
 
 	/* ---- L1 棒①：价值评分器 + curated promotion（as_value.c；设计

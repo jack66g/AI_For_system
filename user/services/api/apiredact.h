@@ -7,9 +7,12 @@
  * aikapi 重放门/差分向量的前提）。
  *
  * 配置（每次 /sense 请求解析，与 api_effective_token 的 config 读频
- * 同量级）：model.toml `sense_redact = off|soft|strict`（默认 off），
- * env AIK_SENSE_REDACT 覆盖（测试；先例 AIK_DISABLE_URANDOM）；
- * 盐 sense_redact_salt / env AIK_SENSE_REDACT_SALT（默认空）。
+ * 同量级）：model.toml `sense_redact = off|soft|strict`；配置缺项或
+ * 读不到时代码缺省 soft，与出厂配置一致（2026-12-11 起；显式写的值
+ * 照旧尊重），坏值降级 off（既有语义，启动行补 stderr 审计）；
+ * env AIK_SENSE_REDACT 覆盖（测试；先例 AIK_DISABLE_URANDOM，坏 env
+ * 值降级 off）；盐 sense_redact_salt / env AIK_SENSE_REDACT_SALT
+ * （默认空）。
  *
  * 字段表（设计 §2.1）：
  *   telemetry: pid/tgid → hash(hash)；data → trunc(soft 8 hex)/drop
@@ -46,10 +49,18 @@ struct api_redact_stats {
 struct api_redact_stats *api_redact_stats(void);
 
 /*
- * api_sense_redact_level - 解析当前档位（env > model.toml > off）。
- * salt_out 非 NULL 时写入当前盐（容量 saltcap；截断安全）。
+ * api_sense_redact_level - 解析当前档位（env > model.toml；配置缺项/
+ * 读不到时代码缺省 soft，坏值降级 off）。salt_out 非 NULL 时写入
+ * 当前盐（容量 saltcap；截断安全）。
  */
 int api_sense_redact_level(char *salt_out, size_t saltcap);
+
+/*
+ * api_sense_redact_config_bad - 最近一次 model.toml 解析是否坏值
+ * （键在但认不出/非字符串；env 路不动它）。启动行审计用：apimain
+ * 据此在 off 档补一行 stderr，坏值不再无解释静默。
+ */
+int api_sense_redact_config_bad(void);
 
 /*
  * api_sense_redact_text - 按 what 脱敏 procfs 文本。

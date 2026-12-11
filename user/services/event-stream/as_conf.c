@@ -67,9 +67,11 @@ void as_conf_defaults(struct as_conf *c)
 	c->decisions_batch_max = 8192;
 	c->decisions_write_sme = 1;
 	snprintf(c->decisions_mock_root, sizeof(c->decisions_mock_root), "/");
-	/* SENSE 脱敏（多用户前提；默认 off=单用户现状零字节变化——
-	 * 设计 SENSE-REDACT-DESIGN §5 出厂默认建议） */
-	c->sense_redact_level = 0;	/* 0=off 1=soft 2=strict */
+	/* SENSE 脱敏（多用户前提；配置项缺失时缺省 soft，与出厂配置一致
+	 * ——2026-11-22 出厂翻档（435ad37），2026-12-11 起代码缺省对齐，
+	 * 配置文件丢失/被截掉该项时不再静默关闭脱敏；显式写的值照旧优先
+	 * （管理员写 off 就是 off），坏值启动拒绝照旧） */
+	c->sense_redact_level = 1;	/* 0=off 1=soft 2=strict；缺省 soft */
 	c->sense_redact_salt[0] = '\0';
 	/* L1 棒①：价值评分器 + curated promotion（默认见 as_conf.h 宏） */
 	c->value_w[0] = AS_VALUE_W1_DEF;

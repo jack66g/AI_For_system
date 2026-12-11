@@ -398,7 +398,7 @@ int main(int argc, char **argv)
 		       G.conf.sense_redact_level == 2 ? "strict" :
 		       G.conf.sense_redact_level == 1 ? "soft" : "off",
 		       G.conf.sense_redact_level ? "" :
-		       " (factory default; see SENSE-REDACT-DESIGN)",
+		       " (explicit off; factory value is soft)",
 		       G.conf.sense_redact_salt[0] ? "set" :
 		       salt_dir ? "managed-at-start" : "-");
 		printf("value W1..W6=%.2f/%.2f/%.2f/%.2f/%.2f/%.2f "

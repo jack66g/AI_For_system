@@ -12,6 +12,8 @@
  *  6. 盐：同值加盐/不加盐 hash 不同；同盐稳定
  *  7. ev->pid 列（T8 parquet pid 源）：off=原值，hash 档=fnv 派生非零
  *  8. as_stats 渲染 sense_redact.* 段
+ *  9. 缺省生效链：配置项缺失 → 生效值 soft（与出厂配置一致，
+ *     2026-12-11 起）
  *
  * 敏感样例全部虚构（对拍用，非真实数据）。
  */
@@ -214,8 +216,8 @@ static void test_persistent_salt(void)
 
 	as_conf_defaults(&first);
 	CHECK(as_conf_prepare_salt(&first, a, err, sizeof(err)) == 0 &&
-	      strlen(first.sense_redact_salt) == 64 && first.sense_redact_level == AS_REDACT_OFF,
-	      "managed first boot creates a random salt while retaining the OFF policy");
+	      strlen(first.sense_redact_salt) == 64 && first.sense_redact_level == AS_REDACT_SOFT,
+	      "managed first boot creates a random salt while retaining the SOFT policy");
 	CHECK(stat(file, &st) == 0 && (st.st_mode & 07777) == 0600 &&
 	      st.st_uid == geteuid() && st.st_gid == getegid() &&
 	      st.st_nlink == 1 && st.st_size == 65, "private persisted salt metadata");
@@ -481,6 +483,57 @@ int main(void)
 			CHECK(bp && strstr(bp, "sense_redact.unknown_pass=") !=
 			      NULL, "stats sense_redact.unknown_pass");
 			free(bp);
+		}
+	}
+
+	/* ---- 9. 缺省生效链：配置项缺失 → 生效值 soft（与出厂配置一致，
+	 *        2026-12-11 起）；显式值与坏值的解析口径见 test_conf 4b
+	 *        ---- */
+	{
+		struct as_conf c;
+		char err2[256];
+		const char *base = getenv("TMPDIR");
+		char dir[512], path[608], hpid[32], hcomm[32];
+		FILE *f;
+
+		as_conf_defaults(&c);
+		CHECK(c.sense_redact_level == AS_REDACT_SOFT,
+		      "built-in default level = soft");
+		snprintf(dir, sizeof(dir), "%s/as-redact-default-XXXXXX",
+			 base && base[0] ? base : "/tmp");
+		if (!mkdtemp(dir)) {
+			CHECK(0, "create missing-key fixture dir");
+		} else {
+			snprintf(path, sizeof(path), "%s/aistreamd.conf", dir);
+			f = fopen(path, "w");
+			if (!f) {
+				CHECK(0, "write missing-key fixture");
+			} else {
+				/* 最小合法配置，不含 SENSE_REDACT 键
+				 * （=配置文件丢失该项/被截断的形态） */
+				fputs("RATE_PER_MIN=60\n", f);
+				fclose(f);
+				CHECK(as_conf_load(&c, path, err2,
+						   sizeof(err2)) == 0 &&
+				      c.sense_redact_level == AS_REDACT_SOFT,
+				      "conf without the key loads soft");
+				/* 生效链：conf 缺省 → as_redact_set → 引擎 */
+				as_redact_set(c.sense_redact_level,
+					      c.sense_redact_salt);
+				CHECK(as_redact_level() == AS_REDACT_SOFT,
+				      "effective engine level soft");
+				expect_hash(hpid, sizeof(hpid), "4242");
+				expect_hash(hcomm, sizeof(hcomm), S_COMM);
+				as_event_proc_comm(&ev, S_PID, S_COMM);
+				snprintf(buf, sizeof(buf),
+					 "[kern] proc comm pid=%s comm=%s",
+					 hpid, hcomm);
+				CHECK_LINE(&ev, buf);
+				CHECK(ev.pid > 0 && ev.pid != S_PID,
+				      "default soft pid col hashed");
+			}
+			unlink(path);
+			rmdir(dir);
 		}
 	}
 

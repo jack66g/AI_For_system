@@ -74,7 +74,11 @@ size_t api_redact_str(char *out, size_t cap, int strat, const char *salt,
 	}
 }
 
-/* ---------------- 配置解析（env > model.toml > off） ---------------- */
+/* ---------------- 配置解析（env > model.toml；配置缺项/读不到时
+ * 代码缺省 soft，与出厂配置一致〔2026-12-11 起〕；坏值降级 off 照旧） ---------------- */
+
+static int g_cfg_bad;	/* 最近一次 model.toml 解析坏值标记（键在但认不
+			 * 出/非字符串；env 路不动它——启动行审计用） */
 
 static int level_from_str(const char *s, int *out)
 {
@@ -93,7 +97,9 @@ static int level_from_str(const char *s, int *out)
 
 int api_sense_redact_level(char *salt_out, size_t saltcap)
 {
-	int level = API_REDACT_OFF;
+	int level = API_REDACT_SOFT;	/* 配置缺项/读不到时代码缺省 soft
+					 * （与出厂配置一致，2026-12-11 起；
+					 * 显式写的值照旧尊重） */
 	const char *e = getenv("AIK_SENSE_REDACT");
 
 	if (salt_out && saltcap)
@@ -117,17 +123,30 @@ int api_sense_redact_level(char *salt_out, size_t saltcap)
 		aik_json *cfg = api_load_config();
 		const aik_json *v = dt_get(cfg, "sense_redact");
 		const aik_json *sv = dt_get(cfg, "sense_redact_salt");
-		int parsed = 0;
 
-		if (aik_json_str(v))
-			parsed = level_from_str(aik_json_str(v), &level);
-		if (!parsed)
+		g_cfg_bad = 0;
+		if (v && (!aik_json_str(v) ||
+			  !level_from_str(aik_json_str(v), &level))) {
+			/* 值写了但认不出（含非字符串）：降级 off（既有
+			 * 语义，不改）；启动行由 apimain 依
+			 * api_sense_redact_config_bad() 补一行 stderr，
+			 * off 档不再无解释静默 */
+			g_cfg_bad = 1;
 			level = API_REDACT_OFF;
+		}
+		/* 键缺失/配置读不到 → level 保持缺省 soft */
 		if (salt_out && saltcap && aik_json_str(sv))
 			snprintf(salt_out, saltcap, "%s", aik_json_str(sv));
 		aik_json_free(cfg);
 	}
 	return level;
+}
+
+/* 最近一次 model.toml 解析是否坏值（启动行审计用；off 静默红线只限
+ * stdout，坏值说明走 stderr）。 */
+int api_sense_redact_config_bad(void)
+{
+	return g_cfg_bad;
 }
 
 /* ---------------- 行级重写 ---------------- */

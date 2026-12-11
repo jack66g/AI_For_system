@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 /*
- * test_conf.c - conf 解析单测（好值通过、坏值/未知键/重复键拒绝）
+ * test_conf.c - conf 解析单测（好值通过、坏值/未知键/重复键拒绝；
+ * SENSE_REDACT 缺省/显式/坏值口径）
  */
 #define _POSIX_C_SOURCE 200809L
 
@@ -10,6 +11,7 @@
 #include <unistd.h>
 
 #include "as_conf.h"
+#include "as_redact.h"
 
 static int fails;
 
@@ -104,6 +106,32 @@ int main(void)
 		       sizeof(err)) != 0, "duplicate key rejected");
 	CHECK(load_str("RATE_PER_MIN 60\n", &c, err, sizeof(err)) != 0,
 	      "missing = rejected");
+
+	/* ---- 4b) SENSE_REDACT 缺省口径：配置项缺失=soft（与出厂配置
+	 *         一致，2026-12-11 起）；显式 off/soft/strict 照旧尊重；
+	 *         坏值启动拒绝照旧 ---- */
+	as_conf_defaults(&c);
+	CHECK(c.sense_redact_level == AS_REDACT_SOFT,
+	      "built-in default (no conf at all) = soft");
+	CHECK(load_str("# comment only\n\n", &c, err, sizeof(err)) == 0 &&
+	      c.sense_redact_level == AS_REDACT_SOFT,
+	      "conf without SENSE_REDACT key = soft");
+	CHECK(load_str("SENSE_REDACT=off\n", &c, err, sizeof(err)) == 0 &&
+	      c.sense_redact_level == AS_REDACT_OFF,
+	      "explicit off honored");
+	CHECK(load_str("SENSE_REDACT=soft\n", &c, err, sizeof(err)) == 0 &&
+	      c.sense_redact_level == AS_REDACT_SOFT,
+	      "explicit soft honored");
+	CHECK(load_str("SENSE_REDACT=strict\n", &c, err, sizeof(err)) == 0 &&
+	      c.sense_redact_level == AS_REDACT_STRICT,
+	      "explicit strict honored");
+	CHECK(load_str("SENSE_REDACT=bogus\n", &c, err, sizeof(err)) != 0 &&
+	      strstr(err, "bad SENSE_REDACT") != NULL,
+	      "invalid value rejected (unchanged)");
+	CHECK(load_str("SENSE_REDACT=\n", &c, err, sizeof(err)) != 0,
+	      "empty value rejected (unchanged)");
+	CHECK(load_str("SENSE_REDACT=OFF\n", &c, err, sizeof(err)) != 0,
+	      "wrong-case value rejected (unchanged)");
 
 	/* ---- L1 棒②：三层保留 conf 面 ---- */
 	{

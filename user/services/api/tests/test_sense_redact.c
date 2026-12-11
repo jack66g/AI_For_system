@@ -10,7 +10,9 @@
  *  5. decision_id（chains id=）恒原样（审计链例外）
  *  6. 盐：env 盐改变 hash；同盐稳定
  *  7. status 冒号风 + models 行定点替换（前缀/后缀字节保留）
- *  8. 配置源：model.toml [api] sense_redact（g_api.toml_file 指临时文件）
+ *  8. 配置源：model.toml [api] sense_redact（g_api.toml_file 指临时文件）；
+ *     配置缺项/读不到时代码缺省 soft（与出厂配置一致，2026-12-11 起），
+ *     显式 off/soft/strict、坏值降级 off、env 覆盖与坏 env 降级照旧
  *
  * 与 aistreamd tests/test_sense_redact.c 共用敏感样例集（虚构）——两侧
  * 引擎同公式由 hash 期望值交叉锁定。
@@ -348,6 +350,108 @@ int main(void)
 				      "bad toml value degrades to off");
 				free(o);
 			}
+			CHECK(api_sense_redact_config_bad() == 1,
+			      "bad toml flagged for startup audit");
+			unlink(path);
+			g_api.toml_file[0] = '\0';
+		}
+	}
+	/* ---- 10. 缺省口径：配置缺项/读不到 → soft（与出厂配置一致，
+	 *         2026-12-11 起）；显式值、坏值、env 覆盖各自照旧 ---- */
+	unsetenv("AIK_SENSE_REDACT");
+	{
+		char path[] = "/tmp/aik-redact-test3-XXXXXX";
+		int fd = mkstemp(path);
+
+		CHECK(fd >= 0, "mkstemp missing-key fixture");
+		if (fd >= 0) {
+			FILE *f = fdopen(fd, "w");
+
+			fprintf(f, "[api]\ntoken = \"fixture-not-a-key\"\n");
+			fclose(f);
+			snprintf(g_api.toml_file, sizeof(g_api.toml_file),
+				 "%s", path);
+			CHECK(api_sense_redact_level(NULL, 0) ==
+			      API_REDACT_SOFT,
+			      "toml without sense_redact key = soft");
+			CHECK(api_sense_redact_config_bad() == 0,
+			      "missing key not flagged as bad");
+			{
+				char *o = api_sense_redact_text(
+					"telemetry", TELEM_IN,
+					strlen(TELEM_IN), NULL);
+
+				CHECK(o && strstr(o, hp) != NULL,
+				      "missing key redacts like soft");
+				free(o);
+			}
+			unlink(path);
+			g_api.toml_file[0] = '\0';
+		}
+	}
+	/* 配置读不到（文件不存在）→ 缺省 soft */
+	{
+		snprintf(g_api.toml_file, sizeof(g_api.toml_file), "%s",
+			 "/nonexistent/aik-redact-test4/model.toml");
+		CHECK(api_sense_redact_level(NULL, 0) == API_REDACT_SOFT,
+		      "unreadable config = soft");
+		g_api.toml_file[0] = '\0';
+	}
+	/* 显式 off/soft/strict 经 toml 各自生效（照旧尊重） */
+	{
+		static const char *const vals[] = { "off", "soft", "strict" };
+		static const int want[] = { API_REDACT_OFF, API_REDACT_SOFT,
+					    API_REDACT_STRICT };
+		int i;
+
+		for (i = 0; i < 3; i++) {
+			char path[] = "/tmp/aik-redact-test5-XXXXXX";
+			int fd = mkstemp(path);
+			char body[64];
+
+			CHECK(fd >= 0, "mkstemp explicit fixture");
+			if (fd < 0)
+				continue;
+			snprintf(body, sizeof(body),
+				 "[api]\nsense_redact = \"%s\"\n", vals[i]);
+			{
+				FILE *f = fdopen(fd, "w");
+
+				fputs(body, f);
+				fclose(f);
+			}
+			snprintf(g_api.toml_file, sizeof(g_api.toml_file),
+				 "%s", path);
+			CHECK(api_sense_redact_level(NULL, 0) == want[i],
+			      "explicit toml value honored");
+			CHECK(api_sense_redact_config_bad() == 0,
+			      "valid explicit value not flagged");
+			unlink(path);
+			g_api.toml_file[0] = '\0';
+		}
+	}
+	/* env 覆盖照旧：env 赢过 toml；坏 env 值仍降级 off */
+	{
+		char path[] = "/tmp/aik-redact-test6-XXXXXX";
+		int fd = mkstemp(path);
+
+		CHECK(fd >= 0, "mkstemp env-override fixture");
+		if (fd >= 0) {
+			FILE *f = fdopen(fd, "w");
+
+			fprintf(f, "[api]\nsense_redact = \"soft\"\n");
+			fclose(f);
+			snprintf(g_api.toml_file, sizeof(g_api.toml_file),
+				 "%s", path);
+			setenv("AIK_SENSE_REDACT", "strict", 1);
+			CHECK(api_sense_redact_level(NULL, 0) ==
+			      API_REDACT_STRICT,
+			      "env overrides toml (unchanged)");
+			setenv("AIK_SENSE_REDACT", "bogus", 1);
+			CHECK(api_sense_redact_level(NULL, 0) ==
+			      API_REDACT_OFF,
+			      "bad env value degrades to off (unchanged)");
+			unsetenv("AIK_SENSE_REDACT");
 			unlink(path);
 			g_api.toml_file[0] = '\0';
 		}
