@@ -19,6 +19,7 @@ first-boot guide and fbterm splash suites are registered as `standalone` rows.
 | The catalog of the models against its snapshot, and the chat catalog test | `make -C tests catalog BUILD_DIR=/absolute/dir` | Linux builder; `BUILD_DIR` outside the tree |
 | The tests of one module | `make -C <module> test` (the entry of each module is in its Makefile) | Linux builder |
 | Factory manifests | `make -C tests packaging` | Linux builder, synthetic factory trees |
+| Per-file image manifest of an ISO and reconciliation with an installed machine | `python3 tests/packaging/image_manifest.py from-iso\|collect\|compare` | Linux builder for the tables; synthetic trees only, no ISO needed |
 | Installer and first boot | `AIK_ISO_INPUT=/absolute/system.iso AIK_BOOT_STATE=/tmp/new-test-state python3 tests/packaging/edition_acceptance.py` | L1 serial QEMU rig and disposable disk, exclusive |
 | Kernel KUnit | `kernel/framework/test/Makefile` and `CONFIG_AIKERNEL_KUNIT_TEST` | Kernel build and guest with the project Kconfig |
 | Tree and factory OCC capabilities | `make check` | Git checkout, no build |
@@ -46,6 +47,33 @@ Use the GUI and X11 targets in sequence when they share a build directory.
 Systemd user-service and framebuffer hardware tests have separate rig entry
 points. Capture the base commit, environment, exact command, status and evidence
 at each migration boundary. Paths in the catalog are repository-relative.
+
+## The image manifest
+
+`tests/packaging/image_manifest.py` keeps a per-file table (path, type, mode,
+uid, gid, link target, size, sha256) of an AIKernel image and reconciles two
+such tables. The output carries no clock value and no machine path, so two
+runs over the same ISO or the same tree are byte-identical. One usage per
+line:
+
+- `python3 tests/packaging/image_manifest.py from-iso <system.iso> --out <table.tsv>`
+  extracts `/rootfs-factory.tar` with `compare_rootfs.extract_iso` and scans it
+  with `compare_rootfs.scan` (the edition-comparison gauge, not a second one).
+- `python3 tests/packaging/image_manifest.py collect --root <dir> --out <table.tsv>`
+  walks a directory tree (a staged root or the mounted disk of a suspended
+  machine) read-only and writes the same columns, sorted by path.
+- `python3 tests/packaging/image_manifest.py compare <a.tsv> <b.tsv> [--expect <rules.tsv>] [--out-txt <file>] [--out-tsv <file>]`
+  reports only-a, only-b, meta (type/mode/uid/gid), content (sha256) and link
+  differences; every difference must match a rule of
+  `tests/packaging/image_manifest_rules.tsv` (read when `--expect` is not
+  given), a difference no rule matches fails with exit 1.
+- `ssh root@machine sh -s -- < tests/packaging/image_collect.sh > image.tsv`
+  collects the machine table in place; the script only uses busybox applets,
+  writes nothing on the machine and prunes every mount that is not the root
+  filesystem. `sh tests/packaging/image_collect.sh --root <dir>` collects a
+  plain tree instead (self-test). Secret files (API token, SSH host keys,
+  console gate credentials, user `.ssh`, password databases) are recorded as
+  path and size only; their sha256 column is `-`.
 
 ## The catalog
 
