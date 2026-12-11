@@ -13,6 +13,9 @@
  *  8. 配置源：model.toml [api] sense_redact（g_api.toml_file 指临时文件）；
  *     配置缺项/读不到时代码缺省 soft（与出厂配置一致，2026-12-11 起），
  *     显式 off/soft/strict、坏值降级 off、env 覆盖与坏 env 降级照旧
+ *  9. 同一配置连续解析 200 遍：档位与逐字段输出逐遍稳定——/sense 每请求
+ *     都重读配置，解析过程的临时串不得随遍数累积（本程序在带泄漏检测
+ *     的消毒剂下跑，解析器的泄漏会在此暴露）
  *
  * 与 aistreamd tests/test_sense_redact.c 共用敏感样例集（虚构）——两侧
  * 引擎同公式由 hash 期望值交叉锁定。
@@ -27,6 +30,7 @@
 #include "apic/api.h"
 #include "../apiredact.h"
 #include "desktop/dtcore.h"
+#include "desktop/dtjson.h"
 
 static int fails;
 
@@ -452,6 +456,63 @@ int main(void)
 			      API_REDACT_OFF,
 			      "bad env value degrades to off (unchanged)");
 			unsetenv("AIK_SENSE_REDACT");
+			unlink(path);
+			g_api.toml_file[0] = '\0';
+		}
+	}
+
+	/* ---- 11. 同一配置连续解析 200 遍：档位每遍 soft、解析结果逐字段
+	 *         每遍一致（键序=出现序）。/sense 每请求都重读配置，解析
+	 *         临时串随遍数累积的活，在带泄漏检测的消毒剂下这里必然
+	 *         报出——本节兼作该行为的回归钉。 ---- */
+	unsetenv("AIK_SENSE_REDACT");
+	{
+		char path[] = "/tmp/aik-redact-loop-XXXXXX";
+		int fd = mkstemp(path);
+
+		CHECK(fd >= 0, "mkstemp parse-loop fixture");
+		if (fd >= 0) {
+			/* 夹具与黄金 dump：字符串/十六进制整数/布尔/裸串
+			 * （降级按字符串）/空串/注释/[api] 外段落，各路径
+			 * 一行不漏；黄金串与既有 toml 向量同口径手算 */
+			static const char BODY[] =
+				"# fixture\n"
+				"[api]\n"
+				"token = \"fixture-not-a-key\"\n"
+				"sense_redact = \"soft\"\n"
+				"port = 0x2450\n"
+				"tls = true\n"
+				"bad = xx\n"
+				"empty = \"\"\n"
+				"[other]\n"
+				"x = 1\n";
+			static const char GOLDEN[] =
+				"{\"token\": \"fixture-not-a-key\", "
+				"\"sense_redact\": \"soft\", \"port\": 9296, "
+				"\"tls\": true, \"bad\": \"xx\", "
+				"\"empty\": \"\"}";
+			int i;
+
+			{
+				FILE *f = fdopen(fd, "w");
+
+				fputs(BODY, f);
+				fclose(f);
+			}
+			snprintf(g_api.toml_file, sizeof(g_api.toml_file),
+				 "%s", path);
+			for (i = 0; i < 200; i++) {
+				aik_json *o = api_parse_toml_section(BODY);
+				char *dump = dt_json_dump_default(o);
+
+				CHECK(dump && strcmp(dump, GOLDEN) == 0,
+				      "parse dump identical every pass");
+				free(dump);
+				aik_json_free(o);
+				CHECK(api_sense_redact_level(NULL, 0) ==
+				      API_REDACT_SOFT,
+				      "level stays soft every pass");
+			}
 			unlink(path);
 			g_api.toml_file[0] = '\0';
 		}

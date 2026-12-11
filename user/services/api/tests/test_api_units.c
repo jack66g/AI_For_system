@@ -125,7 +125,10 @@ static void test_utf8(void)
 	size_t n = 0;
 	char msg[256];
 
-	api_utf8_decode_replace("\xff\xfeok\xe6\xb5\x8b\n", 10, &out, &n);
+	/* 长度 = 字面量的数据字节数（8，不含结尾 NUL）；旧值 10 越过
+	 * 字面量存储，sanitize 下是越界读（期望串不变——多出的 2 字节
+	 * 本就该是 NUL 之后的越界读，从未参与期望比对） */
+	api_utf8_decode_replace("\xff\xfeok\xe6\xb5\x8b\n", 8, &out, &n);
 	CHECK_STR(out, "\xef\xbf\xbd\xef\xbf\xbdok\xe6\xb5\x8b\n");
 	free(out);
 	api_utf8_decode_replace("abc", 3, &out, &n);
@@ -138,8 +141,17 @@ static void test_utf8(void)
 	CHECK_STR(msg, "'utf-8' codec can't decode byte 0xff in position 2: "
 			"invalid start byte");
 	CHECK(dt_utf8_cplen("汉字a", strlen("汉字a")) == 3);
-	CHECK_STR(dt_utf8_head("汉字abc测试", 3), "汉字a");
-	CHECK_STR(dt_utf8_tail("汉字abc测试", 2), "测试");
+	{
+		/* head/tail 各返回新串，断言后释放（原写法直接把返回值
+		 * 传进宏，串无人释放） */
+		char *h = dt_utf8_head("汉字abc测试", 3);
+		char *tl = dt_utf8_tail("汉字abc测试", 2);
+
+		CHECK_STR(h, "汉字a");
+		CHECK_STR(tl, "测试");
+		free(h);
+		free(tl);
+	}
 }
 
 static void test_toml(void)
@@ -613,9 +625,16 @@ static void test_pending_and_selection(void)
 			0600);
 	st = api_read_pending("cq-sel", &doc);
 	CHECK(st == API_PENDING_OK && doc != NULL);
-	sel = dt_parse("[\"1\"]", 5);
-	CHECK(api_normalize_selection(doc, sel, NULL, &sel, &other,
-				      &errc) == 0);
+	{
+		/* normalize 只把新数组写进 tokens_out（入口先置 NULL，从不
+		 * 收编入参），selection 入参自持、用完即释——原写法把入参
+		 * 指针传给 &sel 被覆盖，数组本身无人释放 */
+		aik_json *pick = dt_parse("[\"1\"]", 5);
+
+		CHECK(api_normalize_selection(doc, pick, NULL, &sel, &other,
+					      &errc) == 0);
+		aik_json_free(pick);
+	}
 	{
 		char *dump = dt_json_dump_default(sel);
 
@@ -710,12 +729,18 @@ static void test_pending_and_selection(void)
 			0600);
 	st = api_read_pending("cq-single", &doc);
 	CHECK(st == API_PENDING_OK);
-	sel = dt_parse("[\"a\", \"b\"]", 10);
-	CHECK(api_normalize_selection(doc, sel, NULL, &sel, &other,
-				      &errc) != 0);
-	CHECK_STR(errc, "单选澄清只能选择一个选项");
-	aik_json_free(sel);
-	sel = NULL;
+	{
+		/* 同上：selection 入参自持（错误路径 normalize 也只把
+		 * tokens_out 置空、不接管入参），用完即释 */
+		aik_json *pick = dt_parse("[\"a\", \"b\"]", 10);
+
+		CHECK(api_normalize_selection(doc, pick, NULL, &sel, &other,
+					      &errc) != 0);
+		CHECK_STR(errc, "单选澄清只能选择一个选项");
+		aik_json_free(sel);
+		sel = NULL;
+		aik_json_free(pick);
+	}
 	{
 		aik_json *sel2 = dt_parse("[\"zz\"]", strlen("[\"zz\"]"));
 
@@ -812,6 +837,46 @@ static void test_misc(void)
 	g_api = saved;
 }
 
+/* 分发级 GET /sense（带 query）连续 200 遍：unknown what 恒 404，
+ * 鉴权用的 Bearer 串为夹具假值。/sense 每请求都走 do_GET 的 query
+ * 解析与配置重读，解析临时串与 query 取值串都不得随遍数累积
+ * （本程序在带泄漏检测的消毒剂下跑，泄漏会在此暴露）。404 路径
+ * 不读 /proc、不写审计，机器差异不影响断言。 */
+static void test_dispatch_query(void)
+{
+	char path[] = "/tmp/aik-apiunits-dispatch-XXXXXX";
+	int fd = mkstemp(path);
+	int i;
+
+	CHECK(fd >= 0);
+	if (fd < 0)
+		return;
+	{
+		FILE *f = fdopen(fd, "w");
+
+		fprintf(f, "[api]\ntoken = \"fixture-not-a-key\"\n");
+		fclose(f);
+	}
+	snprintf(g_api.toml_file, sizeof(g_api.toml_file), "%s", path);
+	for (i = 0; i < 200; i++) {
+		struct api_http_req req;
+		struct api_http_resp resp;
+
+		memset(&req, 0, sizeof(req));
+		memset(&resp, 0, sizeof(resp));
+		req.method = "GET";
+		req.target = "/sense?what=bogus&limit=5";
+		req.path = "/sense";
+		req.query = "what=bogus&limit=5";
+		req.authorization = "Bearer fixture-not-a-key";
+		CHECK(api_dispatch(&req, &resp) == 0);
+		CHECK(resp.status == 404);
+		free(resp.body);
+	}
+	unlink(path);
+	g_api.toml_file[0] = '\0';
+}
+
 int main(void)
 {
 	memset(&g_api, 0, sizeof(g_api));
@@ -832,6 +897,7 @@ int main(void)
 	test_pte();
 	test_pending_and_selection();
 	test_misc();
+	test_dispatch_query();
 	printf("test_api_units: %d checks, %d failures\n", g_checks,
 	       g_fails);
 	return g_fails ? 1 : 0;

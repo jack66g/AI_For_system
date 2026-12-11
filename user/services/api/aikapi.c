@@ -306,8 +306,14 @@ aik_json *api_parse_toml_section(const char *text)
 			break;
 		memcpy(line, p, linelen);
 		line[linelen] = '\0';
+		/* dt_strip 每次返回新分配的串（slice_range），t/sec/key/val
+		 * 都由本函数释放：dt_put_str/obj_put 只收键值的拷贝，解析
+		 * 临时串必须在每条路径（空行/注释/节头/不在 [api]/键值入
+		 * 对象）上随走随放，否则随解析次数只涨不落（/sense 每请求
+		 * 都重读配置） */
 		t = dt_strip(line);
 		if (!*t || *t == '#') {
+			free(t);
 			free(line);
 			p = eol ? eol + 1 : NULL;
 			continue;
@@ -322,16 +328,19 @@ aik_json *api_parse_toml_section(const char *text)
 				*close = '\0';
 				sec = dt_strip(t + 1);
 				in_api = strcmp(sec, "api") == 0;
+				free(sec);
 				*close = saved;
 			} else {
 				in_api = 0;
 			}
+			free(t);
 			free(line);
 			p = eol ? eol + 1 : NULL;
 			continue;
 		}
 		eq = strchr(t, '=');
 		if (!in_api || !eq) {
+			free(t);
 			free(line);
 			p = eol ? eol + 1 : NULL;
 			continue;
@@ -366,7 +375,10 @@ aik_json *api_parse_toml_section(const char *text)
 						dt_put_str(out, key, val);
 				}
 			}
+			free(val);
+			free(key);
 		}
+		free(t);
 		free(line);
 		p = eol ? eol + 1 : NULL;
 	}
@@ -821,30 +833,44 @@ static int do_GET(struct api_http_req *req, struct api_http_resp *resp)
 		AUTH_GUARD;
 		return api_do_health(req, resp);
 	}
+	/* api_query_get 命中时返回新分配的串；各 do_* 只读不存，handler
+	 * 一返回就释放——带 query 的 GET 每请求都解析，不释放随请求数
+	 * 只涨不落 */
 	if (strcmp(path, "/tools") == 0) {
 		char *channel;
 		char *risk;
+		int rc;
 
 		AUTH_GUARD;
 		channel = api_query_get(query, "channel");
 		risk = api_query_get(query, "risk");
-		return api_do_tools(req, resp, channel, risk);
+		rc = api_do_tools(req, resp, channel, risk);
+		free(channel);
+		free(risk);
+		return rc;
 	}
 	if (strcmp(path, "/params") == 0) {
 		char *name;
+		int rc;
 
 		AUTH_GUARD;
 		name = api_query_get(query, "name");
-		return api_do_params(req, resp, name);
+		rc = api_do_params(req, resp, name);
+		free(name);
+		return rc;
 	}
 	if (strcmp(path, "/sense") == 0) {
 		char *what;
 		char *limit;
+		int rc;
 
 		AUTH_GUARD;
 		what = api_query_get(query, "what");
 		limit = api_query_get(query, "limit");
-		return api_do_sense(req, resp, what, limit);
+		rc = api_do_sense(req, resp, what, limit);
+		free(what);
+		free(limit);
+		return rc;
 	}
 	{
 		static const char *known[][2] = { { "/ask", "POST" },

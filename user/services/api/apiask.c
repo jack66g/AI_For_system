@@ -677,6 +677,7 @@ char *api_render_clarify_answer(const aik_json *ev, const char *session)
 		char *h = dt_strip(aik_json_str(header));
 
 		dt_sb_printf(&sb, "【%s】", h);
+		free(h);	/* dt_strip 返回新串,格式化进 sbuf 后即释 */
 		dt_sb_putc(&sb, '\n');
 	} else {
 		dt_sb_putstr(&sb, "需要澄清：\n");
