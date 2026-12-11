@@ -42,6 +42,12 @@
 #define AIK_AUDIT_SOCKET_DEFAULT "/run/aik-auditd.sock"
 /* 守护账本出下路径（unit: LogsDirectory=aikernel） */
 #define AIK_AUDIT_LEDGER_DEFAULT "/var/log/aikernel/audit.log"
+/*
+ * 溢出 uid/gid：内核对没有凭据可交的 uid/gid 在用户命名空间里交出的
+ * 显示值（SCM_CREDENTIALS 对没有发送方凭据的数据报交 uid=gid=65534）。
+ * 与 aik_audit_cred_absent 配套。
+ */
+#define AIK_AUDIT_OVERFLOW_ID 65534
 
 /* 字段容量：与 ai_policy_audit_ex 现行 sanitize 各上限一致 */
 #define AIK_AUDIT_TS_CAP	 40
@@ -125,6 +131,26 @@ int aik_audit_payload_encode(char *buf, size_t cap,
 int aik_audit_payload_decode(const char *pkt, size_t len,
 			     char *scratch, size_t scratch_cap,
 			     struct aik_audit_msg *out);
+
+/*
+ * aik_audit_cred_absent - 判「这个数据报没有可信的发送方凭据」。内核只
+ * 在接收套接字当时带着 SO_PASSCRED 时才把发送方凭据附在数据报上；套接
+ * 字由 systemd 先建（socket activation）时，守护起来之前排队的报文没有
+ * 凭据，recvmsg 的 SCM_CREDENTIALS 交出来是 pid=0、uid/gid=溢出值
+ * （AIK_AUDIT_OVERFLOW_ID）——凭据整体不可信，调用方须整行丢弃（身份
+ * 是假的审计行比丢一行更坏）。两种照收的区分：真实 nobody 进程 uid 虽
+ * 是溢出值但 pid 真实非 0；别的 PID 命名空间里进程的 pid 交上来也是 0
+ * 但 uid 是真实数值。cr==NULL（recvmsg 完全没有控制消息）同判「没有
+ * 凭据」，守护两条路径合一个出口。返回 1=没有可信凭据；0=凭据可信。
+ */
+/*
+ * 形参类型前置声明：glibc 要 _GNU_SOURCE 才由 <sys/socket.h> 交出
+ * struct ucred 的定义；这里只声明名字（不完整类型足够做形参），包含方
+ * 不必为此先定义 _GNU_SOURCE。需要取 cr->pid 等字段的调用方（守护、
+ * audit_line.c、测试）在自己的编译单元里定义 _GNU_SOURCE 拿到定义。
+ */
+struct ucred;
+int aik_audit_cred_absent(const struct ucred *cr);
 
 /*
  * aik_audit_try_send_to - 发送内容报文到指定 socket 路径（测试夹具用）。

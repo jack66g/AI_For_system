@@ -9,6 +9,14 @@ Description=AIKernel audit datagram socket (CON-02g: aik-auditd socket activatio
 [Socket]
 ListenDatagram=/run/aik-auditd.sock
 SocketMode=0666
+# PassCredentials=yes：systemd 建套接字那一刻就设 SO_PASSCRED
+# （systemd.socket(5)：该选项即控制 SO_PASSCRED socket option，让 AF_UNIX
+# 套接字在 ancillary message 里收到发送方凭据）。内核只在接收套接字
+# 当时带着这个标志时才把发送方凭据附在数据报上；没有它，守护起来之前
+# 排进队列的开机最早几行没有凭据——守护事后交出来的是 pid=0、uid/gid
+# =溢出值，root 的开机动作会被盖成 nobody/restricted。守护自己的
+# setsockopt 只护住它启动之后收的包，补不了启动之前排队的行。
+PassCredentials=yes
 RemoveOnStop=true
 Service=aik-auditd.service
 

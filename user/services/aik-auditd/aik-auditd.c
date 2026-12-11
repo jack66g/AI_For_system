@@ -576,6 +576,10 @@ int main(int argc, char **argv)
 		int one = 1;
 		struct timeval tv = { .tv_sec = 1, .tv_usec = 0 };
 
+		/* 自建 socket（手工/夹具运行）时凭据必须从这里才开始记；
+		 * 套接字激活时单元已带 PassCredentials=yes（建套接字起就
+		 * 记），此处再设同标志幂等无害。守护自己的 setsockopt 补
+		 * 不了启动之前排队的行——那由单元的标志保证。 */
 		if (setsockopt(fd, SOL_SOCKET, SO_PASSCRED, &one,
 			       sizeof(one)) != 0) {
 			dlog("SO_PASSCRED: %s", strerror(errno));
@@ -620,7 +624,18 @@ int main(int argc, char **argv)
 			    cmsg->cmsg_len >= CMSG_LEN(sizeof(*cr)))
 				cr = (struct ucred *)CMSG_DATA(cmsg);
 		}
-		if (!cr) {
+		/*
+		 * 没有可信凭据的行不落账本：完全没有控制消息，或内核交来
+		 * pid=0+溢出 uid/gid（套接字激活的凭据时序——systemd 先建
+		 * 套接字，守护起来之前排队的报文，接收套接字当时没带
+		 * SO_PASSCRED，内核没有附发送方凭据）。权衡：丢行是丢审计，
+		 * 但一行身份是假的审计（root 被记成 nobody/restricted）比
+		 * 没有更坏；单元带 PassCredentials=yes 后开机那一瞬排队的行
+		 * 本来就带凭据，不走这里。判定放共享件（可单独测）：真实
+		 * nobody 进程 pid 非零照收，别的 PID 命名空间 pid=0 但 uid
+		 * 真实也照收。
+		 */
+		if (aik_audit_cred_absent(cr)) {
 			dlog("drop: no peer credentials (%zd bytes)", n);
 			continue;
 		}

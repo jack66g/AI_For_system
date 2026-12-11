@@ -615,6 +615,139 @@ static void test_payload_reject(void)
 	}
 }
 
+/* ---------- 凭据时序：判定函数 + 套接字级内核行为 ---------- */
+
+static void test_cred_absent_unit(void)
+{
+	struct ucred cr;
+
+	/* 内核没有附凭据的形态：pid=0、uid/gid=溢出值。套接字激活的
+	 * 凭据时序——systemd 先建套接字，守护起来之前排队的报文，内核
+	 * 交出这样的「凭据」，守护不得照收盖假身份（root 被记成
+	 * nobody/restricted 就出自这里），必须整行丢弃。 */
+	memset(&cr, 0, sizeof(cr));
+	cr.pid = 0;
+	cr.uid = AIK_AUDIT_OVERFLOW_ID;
+	cr.gid = AIK_AUDIT_OVERFLOW_ID;
+	CHECK(aik_audit_cred_absent(&cr) == 1);
+
+	/* root：pid 非零、uid 0 —— 可信 */
+	cr.pid = 274;
+	cr.uid = 0;
+	cr.gid = 0;
+	CHECK(aik_audit_cred_absent(&cr) == 0);
+
+	/* 真实 nobody 进程（「nobody 弹出被拒」一类行）：pid 非零、
+	 * uid/gid 恰是溢出值 —— 可信，照收 */
+	cr.pid = 900;
+	cr.uid = AIK_AUDIT_OVERFLOW_ID;
+	cr.gid = AIK_AUDIT_OVERFLOW_ID;
+	CHECK(aik_audit_cred_absent(&cr) == 0);
+
+	/* 别的 PID 命名空间里的进程：pid 交上来也是 0，但 uid 真实
+	 * —— 可信，照收 */
+	cr.pid = 0;
+	cr.uid = 1000;
+	cr.gid = 1000;
+	CHECK(aik_audit_cred_absent(&cr) == 0);
+
+	/* 完全没有控制消息：cr==NULL 同判「没有凭据」（守护两条路径
+	 * 合一个出口） */
+	CHECK(aik_audit_cred_absent(NULL) == 1);
+}
+
+/* recvmsg 收一条：交回报文长度、有没有 SCM_CREDENTIALS 及其内容 */
+static void recv_cred_cmsg(int srv, ssize_t *outlen, int *have_cr,
+			   struct ucred *cr)
+{
+	char buf[64];
+	char ctrl[CMSG_SPACE(sizeof(struct ucred))];
+	struct iovec iov = { .iov_base = buf, .iov_len = sizeof(buf) };
+	struct msghdr msg;
+	struct cmsghdr *c;
+
+	memset(&msg, 0, sizeof(msg));
+	msg.msg_iov = &iov;
+	msg.msg_iovlen = 1;
+	msg.msg_control = ctrl;
+	msg.msg_controllen = sizeof(ctrl);
+	*outlen = recvmsg(srv, &msg, 0);
+	*have_cr = 0;
+	for (c = CMSG_FIRSTHDR(&msg); c; c = CMSG_NXTHDR(&msg, c))
+		if (c->cmsg_level == SOL_SOCKET &&
+		    c->cmsg_type == SCM_CREDENTIALS &&
+		    c->cmsg_len >= CMSG_LEN(sizeof(*cr))) {
+			memcpy(cr, CMSG_DATA(c), sizeof(*cr));
+			*have_cr = 1;
+		}
+}
+
+/*
+ * 套接字级内核行为（本测试同时是文档）：内核只在接收套接字当时带着
+ * SO_PASSCRED 时才把发送方凭据附在数据报上。
+ *   a) 先发一条、接收方再设标志、再收——交来的「凭据」是 pid=0、
+ *      uid/gid=溢出值的空壳，判定函数判「没有凭据」（守护据此丢行）。
+ *      这正是开机那一瞬的时序：套接字由 systemd 先建（socket
+ *      activation），守护自己的 setsockopt 只从启动起生效，之前排队的
+ *      行落在这里；单元带 PassCredentials=yes 后 systemd 建套接字时就
+ *      设了标志，排队行落进 b) 的世界。
+ *   b) 对照：标志先在（幂等再设一次示明顺序）、再发、再收——凭据是
+ *      发送方真实的 pid/uid/gid。
+ * 构建机内核与真机内核在这里同形：真机开机时账本里见过这样一行
+ * uid=65534 user=nobody mode=restricted、src_pid=0——root 的开机动作
+ * 被记成了一个受限的 nobody。
+ */
+static void test_cred_socket_timing(void)
+{
+	struct sockaddr_un sun;
+	int srv, cli, one = 1;
+	ssize_t n;
+	int have;
+	struct ucred cr;
+	char path[512];
+
+	snprintf(path, sizeof(path), "%s/cred.sock", g_base);
+	srv = socket(AF_UNIX, SOCK_DGRAM, 0);
+	cli = socket(AF_UNIX, SOCK_DGRAM, 0);
+	CHECK(srv >= 0 && cli >= 0);
+	if (srv < 0 || cli < 0)
+		return;
+	memset(&sun, 0, sizeof(sun));
+	sun.sun_family = AF_UNIX;
+	memcpy(sun.sun_path, path, strlen(path) + 1);
+	CHECK(bind(srv, (struct sockaddr *)&sun, sizeof(sun)) == 0);
+
+	/* a) 先发、后设标志、再收 */
+	CHECK(sendto(cli, "early", 5, 0, (struct sockaddr *)&sun,
+		     sizeof(sun)) == 5);
+	CHECK(setsockopt(srv, SOL_SOCKET, SO_PASSCRED, &one,
+			 sizeof(one)) == 0);
+	recv_cred_cmsg(srv, &n, &have, &cr);
+	CHECK(n == 5);
+	CHECK(have == 1);
+	CHECK(cr.pid == 0);
+	CHECK(cr.uid == (uid_t)AIK_AUDIT_OVERFLOW_ID);
+	CHECK(cr.gid == (gid_t)AIK_AUDIT_OVERFLOW_ID);
+	CHECK(aik_audit_cred_absent(&cr) == 1);
+
+	/* b) 对照：标志先在、再发、再收 */
+	CHECK(setsockopt(srv, SOL_SOCKET, SO_PASSCRED, &one,
+			 sizeof(one)) == 0);
+	CHECK(sendto(cli, "late", 4, 0, (struct sockaddr *)&sun,
+		     sizeof(sun)) == 4);
+	recv_cred_cmsg(srv, &n, &have, &cr);
+	CHECK(n == 4);
+	CHECK(have == 1);
+	CHECK(cr.pid == getpid());
+	CHECK(cr.uid == getuid());
+	CHECK(cr.gid == getgid());
+	CHECK(aik_audit_cred_absent(&cr) == 0);
+
+	close(cli);
+	close(srv);
+	unlink(path);
+}
+
 /* ---------- T3：socket 缺失 → 客户端回退直写（today 格式） ---------- */
 
 static void test_client_fallback_bytes(void)
@@ -1370,6 +1503,8 @@ int main(void)
 	test_sanitize();
 	test_payload_roundtrip();
 	test_payload_reject();
+	test_cred_absent_unit();
+	test_cred_socket_timing();
 	test_client_fallback_bytes();
 	test_daemon_identity_and_shadow();
 	test_daemon_oversize_fallback();

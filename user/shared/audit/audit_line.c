@@ -284,6 +284,28 @@ int aik_audit_payload_decode(const char *pkt, size_t len,
 	return 0;
 }
 
+/* ---- 守护侧凭据判定 ---- */
+
+int aik_audit_cred_absent(const struct ucred *cr)
+{
+	if (!cr)
+		return 1;	/* recvmsg 完全没有控制消息=没有凭据 */
+	/*
+	 * 内核只在接收套接字当时带着 SO_PASSCRED 时才把发送方凭据附在
+	 * 数据报上（SCM_CREDENTIALS 按收包时刻的套接字标志交出，收包
+	 * 套接字没带标志时交的是 pid=0、uid/gid 取溢出值）。套接字激活
+	 * 的套接字由 systemd 先建好，守护起来之前排队的报文正是这样交
+	 * 上来的——凭据整体不可信，调用方（守护）整行丢弃：一行身份是
+	 * 假的审计比没有更坏；套接字单元带 PassCredentials=yes 后，开机
+	 * 那一瞬排队的行本来就带凭据，不会被丢。两种形态不像它：真实
+	 * nobody 进程 pid 非 0（uid 恰是溢出值）；别的 PID 命名空间里
+	 * 的进程 pid 交上来也是 0 但 uid 是真实数值——都照收。
+	 */
+	return cr->pid == 0 &&
+	       (uid_t)cr->uid == (uid_t)AIK_AUDIT_OVERFLOW_ID &&
+	       (gid_t)cr->gid == (gid_t)AIK_AUDIT_OVERFLOW_ID;
+}
+
 /* ---- 客户端发送 ---- */
 
 static int send_packet(const char *path, const char *pkt, size_t len)
