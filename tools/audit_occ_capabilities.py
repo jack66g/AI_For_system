@@ -118,12 +118,12 @@ B4_READ_TOOL_NAMES = (
 )
 
 OCC_TOOLS = [
-    ("read", "R", "宿主", "带行号文本", "任意可读文件；无路径域限制；单文件 ≤4MB、含 NUL 拒读、"
+    ("read", "R", "宿主", "带行号文本", "任意可读文件；凭据与审计类名单、~/.occ 树门前拒并落 DENY/protected 审计（sec2 1.3）；单文件 ≤4MB、含 NUL 拒读、"
      "默认 500 行/次、结果截 8KB", "免确认",
      TC + ":750-815,496-574；occ_tools.h:84-85"),
-    ("glob", "R", "宿主", "路径清单", "任意可读目录；≤200 项、深度 24、无元数据", "免确认",
+    ("glob", "R", "宿主", "路径清单", "任意可读目录；凭据与审计类名单门前拒、走查剪枝（sec2 1.3）；≤200 项、深度 24、无元数据", "免确认",
      TC + ":1159-1161,1234-1347"),
-    ("grep", "R", "宿主", "文件:行号:行", "任意可读文件/目录；朴素字节子串；≤100 行、"
+    ("grep", "R", "宿主", "文件:行号:行", "任意可读文件/目录；凭据与审计类名单门前拒、走查剪枝（sec2 1.3）；朴素字节子串；≤100 行、"
      "单文件 ≤4MB、二进制跳过", "免确认", TC + ":1351-1352,1417-1456"),
     ("bash", "W1/W2", "沙箱", "stdout+stderr 合流 + [exit=N]", "仅沙箱视图；采集 ≤1MB、"
      "截 8KB、默认 60s；一调用一区", "W1 免确认；W2 root 控制台需确认，admin/API 拒绝",
@@ -1207,11 +1207,14 @@ def source_facts(repo):
       {"nft", "kill", "mount", "dd", "reboot"} <= hard)
     if "static int tool_read(" in tc and "/* ---- write ---- */" in tc:
         body = tc[tc.index("static int tool_read("):tc.index("/* ---- write ---- */")]
-        F("F10", "read 工具无路径域守卫，单文件上限 4MB",
-          "occ_write_target_ok(" not in body and "w2_path_safe(" not in body
+        F("F10", "read/grep/glob 门前的只读拒绝面（凭据与审计类一份），单文件上限 4MB",
+          "static int rd_cred_denied(const char *logical)" in tc
+          and "static int occ_read_denied(const char *abs)" in tc
+          and "protected_read_target(&c, name, args_json, &a, &o)" in tc
+          and "occ_write_target_ok(" not in body and "w2_path_safe(" not in body
           and "read_whole(abs, 4 * 1024 * 1024" in body)
     else:
-        F("F10", "read 工具无路径域守卫，单文件上限 4MB", False, "tool_read 函数体定位失败")
+        F("F10", "read/grep/glob 门前的只读拒绝面（凭据与审计类一份），单文件上限 4MB", False, "tool_read 函数体定位失败")
     F("F11", "结果 8KB / glob 200 项 / grep 100 行上限",
       "#define OCC_TOOL_OUT_MAX 8192" in th and "#define GLOB_MAX_RESULTS 200" in tc
       and "#define GREP_MAX_LINES 100" in tc)
@@ -2969,9 +2972,8 @@ def render_markdown(rep):
     for t in OCC_TOOLS:
         L.append("| %s | %s | %s | %s | %s | %s | %s |" % tuple(cell(x) for x in t))
     L.append("")
-    L.append("- `read` 的路径限制现状：**没有路径域限制**（只在 `occ_write_target_ok`/`w2_path_safe` 里管写面）；"
-             "上限是单文件 4MB、含 NUL 拒读、默认 500 行/次、结果截 8KB。root 身份下这意味着 /etc/shadow、"
-             "SSH 私钥、/etc/aikernel/api-token 等凭据文件在结构上都读得到。")
+    L.append("- `read`/`grep`/`glob` 的路径限制现状（sec2 1.3，含复核补充）：凭据与审计类名单（rd_cred_denied——/etc 口令、/etc/aikernel 门面、系统级 API 令牌与 TLS 网关私钥、~/.aikernel 点名含 audit.log 与席位/桥接、私钥基名、~/.occ 会话树、/var/log/aikernel 正式审计账本（含轮转族））在门前拒，"
+             "审计一行 DENY confirm=protected；grep/glob 走查剪枝。/proc、/sys、/dev 与流状态目录只拦 file_hash 不拦这三件（范围只有凭据与审计类）。上限不变：单文件 4MB、含 NUL 拒读、默认 500 行/次、glob 200 项、grep 100 行、结果截 8KB。")
     L.append("- 宿主工具与沙箱看到的是两套文件系统，只有 bash 的工作目录是共享的（`--rw-path`）："
              "`write /tmp/x` 写的是宿主 /tmp，`bash cat /tmp/x` 看的是沙箱里的空 tmpfs。")
     L.append("- `write` 的域含整个 $HOME（`~/.aikernel` 与 `~/.occ` 除外——两棵子树任何档位都拒）："

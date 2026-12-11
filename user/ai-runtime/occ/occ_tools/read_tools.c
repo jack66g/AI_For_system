@@ -1075,83 +1075,9 @@ static void rd_logical_path(const char *path, char *out, size_t cap)
 	snprintf(out, cap, "%s", p ? p : "");
 }
 
-/* 路径是否以 tail 结尾；tail 以 '/' 开头时自带目录边界（不会把
- * "x.aikernel/..." 这类无边界前缀算进来）。 */
-static int rd_path_tail(const char *path, const char *tail)
-{
-	size_t pl = strlen(path), tl = strlen(tail);
-
-	return pl >= tl && !strcmp(path + pl - tl, tail);
-}
-
-/* ssh_host_*_key 显式规则。通用 "_key" 规则已覆盖，这里显式保留，
- * 让拒绝面在审计/测试里一眼可见。 */
-static int rd_ssh_host_key(const char *base)
-{
-	size_t bl = strlen(base);
-
-	return bl > 13 && !strncmp(base, "ssh_host_", 9) &&
-	       !strcmp(base + bl - 4, "_key");
-}
-
-/* file_hash 拒绝面（对逻辑路径；realpath 前后各判一次）。1=命中。 */
-static int rd_path_denied(const char *logical)
-{
-	const char *base;
-	const char *home;
-	size_t bl;
-
-	if (!logical || !logical[0] || occ_private_stream_state_path(logical))
-		return 1;
-	if ((!strncmp(logical, "/proc", 5) &&
-	     (logical[5] == '\0' || logical[5] == '/')) ||
-	    (!strncmp(logical, "/sys", 4) &&
-	     (logical[4] == '\0' || logical[4] == '/')) ||
-	    (!strncmp(logical, "/dev", 4) &&
-	     (logical[4] == '\0' || logical[4] == '/')))
-		return 1;
-	if (!strcmp(logical, "/etc/shadow") ||
-	    !strcmp(logical, "/etc/gshadow"))
-		return 1;
-	if (!strcmp(logical, "/etc/aikernel/console-gate") ||
-	    !strcmp(logical, "/etc/aikernel/aistreamd.conf") ||
-	    !strcmp(logical, "/var/lib/aikernel/console-gate.last") ||
-	    !strcmp(logical, "/var/lib/aikernel/console-gate.last.vga") ||
-	    !strcmp(logical, "/var/lib/aikernel/console-gate.last.serial"))
-		return 1;
-	/*
-	 * 任意用户 home 下的 AI/SSH 凭据：按「目录组件 + 固定文件名」匹配，
-	 * 不依赖 HOME 环境（root 与普通用户一致）。只列点名文件，不扩大到
-	 * 整个 ~/.aikernel 或 ~/.ssh；也刻意不做 .bak/.old/~ 后缀扩张——
-	 * 最小集合优先，扩张会误伤 model.toml.example 一类模板。明文备份
-	 * 副本是否另立规则留给审查定夺。
-	 */
-	if (rd_path_tail(logical, "/.aikernel/model.toml") ||
-	    rd_path_tail(logical, "/.aikernel/provider.toml") ||
-	    rd_path_tail(logical, "/.aikernel/console-gate") ||
-	    rd_path_tail(logical, "/.aikernel/aistreamd.conf") ||
-	    rd_path_tail(logical, "/.ssh/authorized_keys"))
-		return 1;
-	base = strrchr(logical, '/');
-	base = base ? base + 1 : logical;
-	bl = strlen(base);
-	if (!strcmp(base, "id_rsa") || !strcmp(base, "id_ed25519") ||
-	    (bl > 5 && !strcmp(base + bl - 5, "_key")) ||
-	    rd_ssh_host_key(base))
-		return 1;
-	home = getenv("HOME");
-	if (home && home[0]) {
-		char occp[RD_MAX_PATH];
-		size_t ol;
-
-		snprintf(occp, sizeof(occp), "%s/.occ", home);
-		ol = strlen(occp);
-		if (!strncmp(logical, occp, ol) &&
-		    (logical[ol] == '\0' || logical[ol] == '/'))
-			return 1;
-	}
-	return 0;
-}
+/* 只读拒绝面名单已上收 tools.o 的 occ_read_path_denied（sec2 1.3：
+ * read/grep/glob 与 file_hash 共用一份，不另抄）。file_hash 的
+ * 调用点口径不变：去测试前缀后原样调用，realpath 前后各判一次。 */
 
 /* 绝对路径是否仍在（测试前缀 + 指定根）之下（带目录边界）。 */
 static int rd_real_under_roots(const char *real, const char *const *roots)
@@ -5396,7 +5322,7 @@ static int rd_file_hash(rd_env *e, rd_args *a, rd_out *r)
 		char logical[RD_MAX_PATH];
 
 		rd_logical_path(pp, logical, sizeof(logical));
-		if (rd_path_denied(logical))
+		if (occ_read_path_denied(logical))
 			return rd_err(e, "E_ARG",
 				      L_("path 命中禁止面（/proc、/sys、/dev、系统口令、私钥、SSH 授权、AI 凭据配置、~/.occ）"));
 	}
@@ -5417,7 +5343,7 @@ static int rd_file_hash(rd_env *e, rd_args *a, rd_out *r)
 		char logical[RD_MAX_PATH];
 
 		rd_logical_path(real, logical, sizeof(logical));
-		if (rd_path_denied(logical))
+		if (occ_read_path_denied(logical))
 			return rd_err(e, "E_ARG",
 				      L_("path 解析后命中禁止面（符号链接绕行拒绝）"));
 	}

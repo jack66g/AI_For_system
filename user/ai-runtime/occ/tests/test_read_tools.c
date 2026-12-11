@@ -555,6 +555,22 @@ static void build_fixtures(void)
 		    "SECRET-CON03-GATE\n");
 	put_fixture("home/alice/.aikernel/aistreamd.conf",
 		    "SECRET-CON03-STREAM\n");
+	put_fixture("home/alice/.aikernel/audit.log",
+		    "SECRET-CON03-AUDIT\n");
+	put_fixture("home/alice/.aikernel/desktop/token",
+		    "SECRET-CON03-TOKEN\n");
+	put_fixture("home/alice/.aikernel/desktop/url",
+		    "SECRET-CON03-URL\n");
+	put_fixture("home/alice/.aikernel/vm138.conf",
+		    "SECRET-CON03-VMCONF\n");
+	put_fixture("etc/aikernel/api-token",
+		    "SECRET-CON03-APITOKEN\n");
+	put_fixture("etc/aikernel/tls/server.key",
+		    "SECRET-CON03-TLSKEY\n");
+	put_fixture("var/log/aikernel/audit.log",
+		    "SECRET-CON03-SYSAUDIT\n");
+	put_fixture("var/log/aikernel/audit.log.7",
+		    "SECRET-CON03-SYSAUDIT7\n");
 	put_fixture("etc/aikernel/console-gate", "SECRET-CON03-ETCGATE\n");
 	put_fixture("etc/aikernel/aistreamd.conf", "SECRET-CON03-ETCSTREAM\n");
 	put_fixture("var/lib/aikernel-streams/sense-redact.salt",
@@ -2217,6 +2233,20 @@ static void test_file_hash_credentials(void)
 		{ "/home/alice/.aikernel/console-gate", "SECRET-CON03-GATE" },
 		{ "/home/alice/.aikernel/aistreamd.conf",
 		  "SECRET-CON03-STREAM" },
+		{ "/home/alice/.aikernel/audit.log", "SECRET-CON03-AUDIT" },
+		{ "/home/alice/.aikernel/desktop/token",
+		  "SECRET-CON03-TOKEN" },
+		{ "/home/alice/.aikernel/desktop/url",
+		  "SECRET-CON03-URL" },
+		{ "/home/alice/.aikernel/vm138.conf",
+		  "SECRET-CON03-VMCONF" },
+		{ "/etc/aikernel/api-token", "SECRET-CON03-APITOKEN" },
+		{ "/etc/aikernel/tls/server.key",
+		  "SECRET-CON03-TLSKEY" },
+		{ "/var/log/aikernel/audit.log",
+		  "SECRET-CON03-SYSAUDIT" },
+		{ "/var/log/aikernel/audit.log.7",
+		  "SECRET-CON03-SYSAUDIT7" },
 		{ "/etc/aikernel/console-gate", "SECRET-CON03-ETCGATE" },
 		{ "/etc/aikernel/aistreamd.conf", "SECRET-CON03-ETCSTREAM" },
 		{ "/var/lib/aikernel-streams/sense-redact.salt",

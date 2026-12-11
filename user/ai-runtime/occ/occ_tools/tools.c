@@ -805,23 +805,18 @@ int occ_path_is_under(const char *abs, const char *base)
 
 /* ~/.occ（会话库/快照区）子树判定——P-45 红线：一律拒绝，任何豁免
  * 不得越过（P-52 刀2 write_guard 的 w2_confirmed 豁免复用同口径）。
- * 抽自 occ_write_target_ok 首步，语义零变化（静态缓存同款）。 */
+ * sec2 1.1：sec1 对 ~/.aikernel 的自含判定按「树名」参数化（一棵树
+ * 一份调用，不复制粘贴第二份），~/.occ 用同一套——字面规范化、
+ * /root/.occ 不看 HOME、<HOME>/.occ 三路比、末分量悬空链接跟到目标
+ * 再判、跟不动按受保护处理、只认 .occ 这一个名字（邻名不受累）。
+ * HOME 不缓存：每次 getenv 直读（旧判定把 HOME 缓存了一次——首用
+ * 即定、其后改桩无效；sec1 的判定不缓存，两棵树口径要一致）。
+ * 只换判定，调用点与拒绝语义零变化。 */
+static int occ_abs_under_home_tree(const char *abs, const char *name);
+
 static int occ_abs_under_home_occ(const char *abs)
 {
-	static char home_occ[512];
-	static int home_occ_init;
-	const char *home;
-
-	if (!abs || abs[0] != '/')
-		return 0;
-	if (!home_occ_init) {
-		home = getenv("HOME");
-		if (home)
-			snprintf(home_occ, sizeof(home_occ), "%s/.occ",
-				 home);
-		home_occ_init = 1;
-	}
-	return home_occ[0] && occ_path_is_under(abs, home_occ);
+	return occ_abs_under_home_tree(abs, ".occ");
 }
 
 /* 字面规范化（sec1）：折掉 //、/./ 与「分量/..」，不跟符号链接。只用于
@@ -863,20 +858,21 @@ static int occ_path_lex(const char *abs, char *out, size_t outlen)
 	return 0;
 }
 
-/* ~/.aikernel 子树判定——sec1：本人的审计记录、模型密钥、桌面席位令牌与
- * 会话都落在这棵树下，五件宿主写类工具（write/edit/rm/mv/mkdir）不得
- * 改动。与 ~/.occ 同在 occ_write_target_ok 首步硬拒，任何档位、确认与
- * 放行表都不豁免（write_guard 的 w2_confirmed 豁免同一判定复拒）。
- * 判定口径（p 已字面规范化）：
+/* 受保护树子树判定——sec1 立 ~/.aikernel：本人的审计记录、模型密钥、
+ * 桌面席位令牌与会话都落在这棵树下，五件宿主写类工具
+ * （write/edit/rm/mv/mkdir）不得改动；sec2 1.1 把判定按树名参数化，
+ * ~/.occ 同一套（见 occ_abs_under_home_occ）。两棵树同在
+ * occ_write_target_ok 首步硬拒，任何档位、确认与放行表都不豁免
+ * （write_guard 的 w2_confirmed 豁免同一判定复拒）。
+ * 判定口径（p 已字面规范化；name=树名，自带前导点）：
  *   - 先按字面路径比：目标尚不存在时 realpath 必然失败，不能因此放行；
  *     再按规范路径比——符号链接指进树里的，调用方已把存在的分量归一，
  *     按归一后的规范路径照样拒；末分量是悬空链接的，跟到目标再判；
- *   - /root/.aikernel 不看 HOME（HOME 为空、非绝对或指向别处时照拒）；
- *     其余只认 <HOME>/.aikernel 这一个名字，~/.aikernel-old 一类邻名
- *     不受累；
+ *   - /root/<name> 不看 HOME（HOME 为空、非绝对或指向别处时照拒）；
+ *     其余只认 <HOME>/<name> 这一个名字，~/.occ-old、~/.occ2 一类
+ *     邻名不受累；
  *   - HOME 空/非绝对/超长=只判 /root。
  * 不缓存：单测按例改桩 HOME。 */
-#define OCC_HOME_AIKERNEL	".aikernel"
 /* 至多跟这么多跳符号链接；用尽仍是链接（成环或链更深）按受保护处理 */
 #define OCC_GUARD_LINK_HOPS	8
 
@@ -927,26 +923,30 @@ static int occ_follow_links(char *cur, size_t cap)
 	return lstat(cur, &st) == 0 && S_ISLNK(st.st_mode) ? -1 : 0;
 }
 
-static int occ_lex_under_home_aikernel(const char *p)
+static int occ_lex_under_home_tree(const char *p, const char *name)
 {
-	char base[576], canon[4096];
+	char base[576], canon[4096], roottree[64];
 	const char *home = getenv("HOME");
-	size_t n;
+	size_t n, nl;
 
-	if (occ_path_is_under(p, "/root/.aikernel"))
+	nl = strlen(name);
+	if (snprintf(roottree, sizeof(roottree), "/root/%s", name) >=
+	    (int)sizeof(roottree))
+		return 0;
+	if (occ_path_is_under(p, roottree))
 		return 1;
 	if (!home || home[0] != '/' ||
-	    strlen(home) + sizeof(OCC_HOME_AIKERNEL) + 2 > sizeof(base))
+	    strlen(home) + nl + 2 > sizeof(base))
 		return 0;
-	/* 字面基名 <HOME>/.aikernel（HOME 的尾随斜杠与 .. 一并折掉） */
-	snprintf(base, sizeof(base), "%s/%s", home, OCC_HOME_AIKERNEL);
+	/* 字面基名 <HOME>/<name>（HOME 的尾随斜杠与 .. 一并折掉） */
+	snprintf(base, sizeof(base), "%s/%s", home, name);
 	if (occ_path_lex(base, canon, sizeof(canon)))
 		return 0;
 	if (occ_path_is_under(p, canon))
 		return 1;
-	/* 规范基名三路：~/.aikernel 自身是符号链接时它指向的位置（目标还在
-	 * =realpath；目标已不在=悬空链接，照样跟过去——写进那个位置，经
-	 * 链接看就是写进了树里）；realpath(<HOME>)/.aikernel——家目录路径
+	/* 规范基名三路：<HOME>/<name> 自身是符号链接时它指向的位置（目标
+	 * 还在=realpath；目标已不在=悬空链接，照样跟过去——写进那个位置，
+	 * 经链接看就是写进了树里）；realpath(<HOME>)/<name>——家目录路径
 	 * 含符号链接分量时，归一后的目标与字面基名对不上。解析不出来就按
 	 * 字面结果。 */
 	if (realpath(base, canon)) {
@@ -961,17 +961,19 @@ static int occ_lex_under_home_aikernel(const char *p)
 	}
 	if (realpath(home, canon)) {
 		n = strlen(canon);
-		if (n + 1 + sizeof(OCC_HOME_AIKERNEL) <= sizeof(canon)) {
+		if (n + 1 + nl + 1 <= sizeof(canon)) {
 			canon[n++] = '/';
-			memcpy(canon + n, OCC_HOME_AIKERNEL,
-			       sizeof(OCC_HOME_AIKERNEL));
+			memcpy(canon + n, name, nl + 1);
 			return occ_path_is_under(p, canon);
 		}
 	}
 	return 0;
 }
 
-static int occ_abs_under_home_aikernel(const char *abs)
+/* 两棵受保护树对外的两个名字：判定的唯一分岔是树名（occ_abs_under_
+ * home_tree 的 name 参数），调用点保持原函数名（审计脚本 F21 的字面
+ * 钉子钉着这两处调用）。 */
+static int occ_abs_under_home_tree(const char *abs, const char *name)
 {
 	char cur[4096], before[4096];
 
@@ -979,14 +981,19 @@ static int occ_abs_under_home_aikernel(const char *abs)
 		return 0;
 	if (occ_path_lex(abs, cur, sizeof(cur)))
 		return 1;		/* 规范化不了：按受保护处理 */
-	if (occ_lex_under_home_aikernel(cur))
+	if (occ_lex_under_home_tree(cur, name))
 		return 1;
 	memcpy(before, cur, strlen(cur) + 1);
 	if (occ_follow_links(cur, sizeof(cur)))
 		return 1;		/* 跟不动：按受保护处理 */
 	if (!strcmp(cur, before))
 		return 0;
-	return occ_lex_under_home_aikernel(cur);
+	return occ_lex_under_home_tree(cur, name);
+}
+
+static int occ_abs_under_home_aikernel(const char *abs)
+{
+	return occ_abs_under_home_tree(abs, ".aikernel");
 }
 
 int occ_write_target_ok(const char *abs, const char *cwd)
@@ -1044,6 +1051,169 @@ int occ_private_stream_state_path(const char *path)
 {
 	return occ_path_is_under(path, "/var/lib/aikernel-streams");
 }
+
+/* ---- sec2 1.3：只读拒绝面（名单一份——read/grep/glob 与 file_hash
+ *      共用；读面只取凭据与审计类） ---- */
+
+/* 路径是否以 tail 结尾；tail 以 '/' 开头时自带目录边界（不会把
+ * "x.aikernel/..." 这类无边界前缀算进来）。 */
+static int rd_path_tail(const char *path, const char *tail)
+{
+	size_t pl = strlen(path), tl = strlen(tail);
+
+	return pl >= tl && !strcmp(path + pl - tl, tail);
+}
+
+/* ssh_host_*_key 显式规则。通用 "_key" 规则已覆盖，这里显式保留，
+ * 让拒绝面在审计/测试里一眼可见。 */
+static int rd_ssh_host_key(const char *base)
+{
+	size_t bl = strlen(base);
+
+	return bl > 13 && !strncmp(base, "ssh_host_", 9) &&
+	       !strcmp(base + bl - 4, "_key");
+}
+
+/* 凭据与审计类名单（一份；原 read_tools.c 的 rd_path_denied 主体上收
+ * 至此，sec2 1.3：read/grep/glob 与 file_hash 共用，不另抄一份）。
+ * 名单：/etc 口令、/etc/aikernel 门面、系统级 API 令牌与 TLS 私钥、
+ * /var/log/aikernel 正式审计账本（含轮转族）、~/.aikernel 点名（模型
+ * 配置、审计账本、桌面席位、桥接凭据、防御项）、任意目录下的私钥基名、
+ * ~/.occ 会话树（HOME 口径——写前快照在 ~/.occ/snapshots 里可能有
+ * 含密内容的副本）。read/grep/glob 的读面用这一份——工单口径「范围
+ * 只有读面，且只对凭据与审计类生效」。 */
+static int rd_cred_denied(const char *logical)
+{
+	const char *base;
+	const char *home;
+	size_t bl;
+
+	if (!logical || !logical[0])
+		return 1;
+	if (!strcmp(logical, "/etc/shadow") ||
+	    !strcmp(logical, "/etc/gshadow"))
+		return 1;
+	if (!strcmp(logical, "/etc/aikernel/console-gate") ||
+	    !strcmp(logical, "/etc/aikernel/aistreamd.conf") ||
+	    !strcmp(logical, "/var/lib/aikernel/console-gate.last") ||
+	    !strcmp(logical, "/var/lib/aikernel/console-gate.last.vga") ||
+	    !strcmp(logical, "/var/lib/aikernel/console-gate.last.serial"))
+		return 1;
+	/*
+	 * 任意用户 home 下的 AI/SSH 凭据与审计/席位/桥接类点名文件：按
+	 * 「目录组件 + 固定文件名」匹配，不依赖 HOME 环境（root 与普通
+	 * 用户一致）。只列点名文件，不扩大到整个 ~/.aikernel 或 ~/.ssh
+	 * （lang.conf、sessions/ 一类普通偏好与数据不在其列）；也刻意
+	 * 不做 .bak/.old/~ 后缀扩张——最小集合优先，扩张会误伤
+	 * model.toml.example 一类模板。明文备份副本是否另立规则留给审查
+	 * 定夺。sec2 1.3：追加审计账本 audit.log、桌面席位令牌
+	 * desktop/token 与 desktop/url、虚拟机桥凭据 vm138.conf。
+	 */
+	if (rd_path_tail(logical, "/.aikernel/model.toml") ||
+	    rd_path_tail(logical, "/.aikernel/provider.toml") ||
+	    rd_path_tail(logical, "/.aikernel/console-gate") ||
+	    rd_path_tail(logical, "/.aikernel/aistreamd.conf") ||
+	    rd_path_tail(logical, "/.aikernel/audit.log") ||
+	    rd_path_tail(logical, "/.aikernel/desktop/token") ||
+	    rd_path_tail(logical, "/.aikernel/desktop/url") ||
+	    rd_path_tail(logical, "/.aikernel/vm138.conf") ||
+	    rd_path_tail(logical, "/.ssh/authorized_keys"))
+		return 1;
+	/* 系统级凭据与审计账本（sec2 补充，验收复核）：API 令牌（工厂
+	 * aik-token --file 轮换写 600，API 服务与 web-demo 读）、TLS 网关
+	 * 私钥（README 与 aik-cert-gen 的封闭清单里唯一的私钥件；crt 两件
+	 * 是公开证书不拦）、正式审计账本 /var/log/aikernel/audit.log
+	 * （aik-auditd 以 root 独写）及其 audit.log.<n> 轮转族——树内无
+	 * 轮转配置，后缀族按防御保留。 */
+	if (!strcmp(logical, "/etc/aikernel/api-token") ||
+	    rd_path_tail(logical, "/etc/aikernel/tls/server.key"))
+		return 1;
+	{
+		const char *led = "/var/log/aikernel/audit.log";
+		size_t ll = strlen(led);
+
+		if (!strncmp(logical, led, ll) &&
+		    (logical[ll] == '\0' || logical[ll] == '.'))
+			return 1;
+	}
+	base = strrchr(logical, '/');
+	base = base ? base + 1 : logical;
+	bl = strlen(base);
+	if (!strcmp(base, "id_rsa") || !strcmp(base, "id_ed25519") ||
+	    (bl > 5 && !strcmp(base + bl - 5, "_key")) ||
+	    rd_ssh_host_key(base))
+		return 1;
+	home = getenv("HOME");
+	if (home && home[0]) {
+		char occp[4200];
+		size_t ol;
+
+		snprintf(occp, sizeof(occp), "%s/.occ", home);
+		ol = strlen(occp);
+		if (!strncmp(logical, occp, ol) &&
+		    (logical[ol] == '\0' || logical[ol] == '/'))
+			return 1;
+	}
+	return 0;
+}
+
+/* file_hash 的完整口径（read_tools.c 调用；对逻辑路径，realpath 前后
+ * 各判一次——调用方口径不变）：在凭据与审计类名单之外，再加流状态
+ * 目录与 /proc、/sys、/dev——这三类不是凭据，读面（read/grep/glob）
+ * 不拦（工单范围只有凭据与审计类；既有 /proc 读与流状态目录的读测
+ * 试钉着这两处行为）。 */
+int occ_read_path_denied(const char *logical)
+{
+	if (!logical || !logical[0] || occ_private_stream_state_path(logical))
+		return 1;
+	if ((!strncmp(logical, "/proc", 5) &&
+	     (logical[5] == '\0' || logical[5] == '/')) ||
+	    (!strncmp(logical, "/sys", 4) &&
+	     (logical[4] == '\0' || logical[4] == '/')) ||
+	    (!strncmp(logical, "/dev", 4) &&
+	     (logical[4] == '\0' || logical[4] == '/')))
+		return 1;
+	return rd_cred_denied(logical);
+}
+
+/* 三件默认只读工具（read/grep/glob）的判定（sec2 1.3）：名单取凭据
+ * 与审计类一份（rd_cred_denied），树面另加 ~/.occ 的强判定
+ * （occ_abs_under_home_occ——1.1 同款：/root/.occ 不看 HOME、链接跟
+ * 到目标）。按规范路径多路判：先原样，再字面规范化（折 ..——resolve
+ * 对尚不存在的尾部保留字面 ..），再 realpath（父目录软链绕行），末
+ * 分量悬空链接跟到目标再判；跟不动=看不清，按拒处理（失败的方向是
+ * 安全的）。 */
+static int occ_read_denied(const char *abs)
+{
+	char lex[4096], real[4096], cur[4096];
+
+	if (!abs || abs[0] != '/')
+		return 0;
+	if (rd_cred_denied(abs))
+		return 1;
+	if (occ_path_lex(abs, lex, sizeof(lex)))
+		return 1;		/* 放不下/不规范：按拒处理 */
+	if (occ_abs_under_home_occ(lex))
+		return 1;
+	if (strcmp(lex, abs) && rd_cred_denied(lex))
+		return 1;
+	if (realpath(abs, real)) {
+		if (rd_cred_denied(real))
+			return 1;
+		if (strcmp(real, lex) && occ_abs_under_home_occ(real))
+			return 1;
+	}
+	/* 末分量悬空链接：跟到目标再判；跟不动按拒处理 */
+	memcpy(cur, lex, strlen(lex) + 1);
+	if (occ_follow_links(cur, sizeof(cur)))
+		return 1;
+	if (strcmp(cur, lex) &&
+	    (rd_cred_denied(cur) || occ_abs_under_home_occ(cur)))
+		return 1;
+	return 0;
+}
+
+
 
 static int read_whole(const char *path, size_t max, char **out, size_t *len)
 {
@@ -1413,6 +1583,20 @@ static int task_fileset_ok(const char *abs)
 	return 0;
 }
 
+/* 守卫与门前判定共用的拒绝文案（sec2 1.2：门前的受保护判定回同一句
+ * 话，不另立说法）。~/.aikernel 把理由说清（不说文件内容）；路径单独
+ * 放，免得中文被 512 字节的格式缓冲从中间切断。其余（~/.occ、普通越
+ * 界）回越界句——与 sec1 之前守卫的用字逐字相同。 */
+static void write_target_refusal(occ_obuf *o, const char *abs)
+{
+	if (occ_abs_under_home_aikernel(abs)) {
+		occ_ob_puts(o, L_("ERROR: DENIED: 目标在受保护目录 ~/.aikernel 内——那里放着审计记录、模型密钥、桌面席位令牌和您的会话，AI 的写类工具不得改动，任何档位与确认都不放行（模型与语言设置请走 /models、/config、/lang 或桌面设置页）："));
+		occ_ob_puts(o, abs);
+		return;
+	}
+	occ_ob_printf(o, L_("ERROR: 目标 %s 越界：允许域=工作目录子树 ∪ /tmp ∪ /var/ai ∪ $HOME 子树（W1 惯例；~/.occ 一律拒绝）"), abs);
+}
+
 static int write_guard(const occ_tool_ctx *ctx, const char *abs, occ_obuf *o)
 {
 	char cwd[4096];
@@ -1438,14 +1622,11 @@ static int write_guard(const occ_tool_ctx *ctx, const char *abs, occ_obuf *o)
 	    !occ_abs_under_home_occ(abs) &&
 	    !occ_abs_under_home_aikernel(abs))
 		return 0;
-	if (occ_abs_under_home_aikernel(abs)) {
-		/* sec1：把理由说清（不说文件内容）；路径单独放，免得中文
-		 * 被 512 字节的格式缓冲从中间切断 */
-		occ_ob_puts(o, L_("ERROR: DENIED: 目标在受保护目录 ~/.aikernel 内——那里放着审计记录、模型密钥、桌面席位令牌和您的会话，AI 的写类工具不得改动，任何档位与确认都不放行（模型与语言设置请走 /models、/config、/lang 或桌面设置页）："));
-		occ_ob_puts(o, abs);
-		return -1;
-	}
-	occ_ob_printf(o, L_("ERROR: 目标 %s 越界：允许域=工作目录子树 ∪ /tmp ∪ /var/ai ∪ $HOME 子树（W1 惯例；~/.occ 一律拒绝）"), abs);
+	/* sec2 1.2：拒绝文案抽到 write_target_refusal（门前判定回同一句
+	 * 话）；本函数仍是执行面守卫——保留作兜底（检查与使用之间的时
+	 * 间窗、不经 occ_tool_exec 的调用方），上面的 w2_confirmed 豁免
+	 * 照旧不豁免两棵受保护树。 */
+	write_target_refusal(o, abs);
 	return -1;
 }
 
@@ -1772,9 +1953,13 @@ static int glob_match_c(const glob_walk *g, size_t ci, size_t ri,
 static void glob_walk_dir(glob_walk *g, const char *dir, char **parts,
 			  size_t np, int depth)
 {
-	DIR *d = opendir(dir);
+	DIR *d;
 	struct dirent *de;
 
+	/* sec2 1.3：受保护树的子树不进、结果不列（剪枝） */
+	if (occ_read_denied(dir))
+		return;
+	d = opendir(dir);
 	if (!d)
 		return;
 	if (depth > GLOB_MAX_DEPTH) {
@@ -1795,7 +1980,8 @@ static void glob_walk_dir(glob_walk *g, const char *dir, char **parts,
 		}
 		snprintf(full, sizeof(full), "%s/%s", dir, name);
 		parts[np] = name;
-		if (glob_match_c(g, g->c0, 0, parts, np + 1)) {
+		if (glob_match_c(g, g->c0, 0, parts, np + 1) &&
+		    !occ_read_denied(full)) {
 			if (g->nresults < GLOB_MAX_RESULTS)
 				g->results[g->nresults++] = strdup(full);
 			else
@@ -1947,6 +2133,9 @@ static void grep_file(const char *abs, const char *needle,
 	base = base ? base + 1 : abs;
 	if (globf && globf[0] && fnmatch(globf, base, FNM_PERIOD) != 0)
 		return;
+	/* sec2 1.3：命中只读拒绝面的文件不扫（静默跳过） */
+	if (occ_read_denied(abs))
+		return;
 	if (read_whole(abs, GREP_FILE_MAX, &data, &len))
 		return;				/* 打不开/过大：跳过 */
 	if (is_binary(data, len > 4096 ? 4096 : len)) {
@@ -1974,9 +2163,13 @@ static void grep_file(const char *abs, const char *needle,
 static void grep_walk(const char *dir, const char *needle, const char *globf,
 		      occ_obuf *o, size_t *hits, int depth)
 {
-	DIR *d = opendir(dir);
+	DIR *d;
 	struct dirent *de;
 
+	/* sec2 1.3：受保护树的子树不进——列目录都不做（剪枝） */
+	if (occ_read_denied(dir))
+		return;
+	d = opendir(dir);
 	if (!d || depth > GLOB_MAX_DEPTH)
 		return;
 	while ((de = readdir(d)) != NULL && *hits < GREP_MAX_LINES) {
@@ -5832,6 +6025,79 @@ void occ_tool_result_free(occ_tool_result *r)
 	memset(r, 0, sizeof(*r));
 }
 
+/* ---- sec2 1.3：三件默认只读工具的门前面 ----
+ * read/grep/glob 的 path 落在只读拒绝面（凭据/审计/席位/桥接点名名单、
+ * ~/.occ 树）即拒绝：一行 DENY confirm=protected 的审计 + 人话回话。
+ * 不改默认工具清单、不改请求字节——工具照常注册、名称/参数表/描述
+ * 不动，拒绝发生在执行面。回话不回显命中详情（命中哪一类不说），不
+ * 泄露文件内容，也不断言存在与否（拒在开文件之前）。glob/grep 走查
+ * 里的剪枝在工具本体（grep_walk/grep_file/glob_walk_dir）另做——受
+ * 保护树的子树不进、命中拒绝面的结果不列。 */
+static int protected_read_target(const occ_tool_ctx *ctx, const char *name,
+				 const char *args_json, occ_args *a,
+				 occ_obuf *o)
+{
+	const char *raw;
+	char abs[4096];
+
+	if (strcmp(name, OCC_T_READ) && strcmp(name, OCC_T_GREP) &&
+	    strcmp(name, OCC_T_GLOB))
+		return 0;
+	raw = args_str(a, "path");
+	if (raw && raw[0] &&
+	    resolve_arg_path(ctx, raw, abs, sizeof(abs)) == 0 &&
+	    occ_read_denied(abs)) {
+		occ_ob_puts(o, L_("ERROR: DENIED: 路径命中只读拒绝面（AI 凭据、审计账本、桌面席位令牌、桥接凭据、系统口令/私钥、会话库）——只读工具不读取："));
+		occ_ob_puts(o, abs);
+		w2_audit(name, args_json, "DENY", "protected");
+		return 1;
+	}
+	return 0;
+}
+
+/* ---- sec2 1.2：门前的受保护判定 ----
+ * 五件宿主写类工具（write/edit/rm/mv/mkdir）在进 plan 门、只读入口、
+ * 用户档位与 W2 门之前，先判目标是否落在受保护树（~/.occ、
+ * ~/.aikernel；mv 源与目标两端各判）：命中即一行 DENY confirm=protected
+ * 的审计 + 与执行面守卫同一句拒绝文案（write_target_refusal），不再
+ * 进门、不再问人——特权档带确认也不弹卡，「先问后拒」到此为止；受
+ * 保护是最具体的拒绝原因，任何入口与档位都不豁免。执行面守卫保留作
+ * 兜底：检查与使用之间的时间窗、不经 occ_tool_exec 的调用方（sec1
+ * 口径不变）。路径解析不出来（raw 缺失/无法归一）不在此拦——交给工
+ * 具本体与守卫按各自的面回话。审计写失败不改裁决（w2_audit 同哲学）。 */
+static int protected_write_target(const occ_tool_ctx *ctx, const char *name,
+				  const char *args_json, occ_args *a,
+				  occ_obuf *o)
+{
+	int is_mv = !strcmp(name, OCC_T_MV);
+	const char *raw;
+	char abs[4096];
+
+	if (strcmp(name, OCC_T_WRITE) && strcmp(name, OCC_T_EDIT) &&
+	    strcmp(name, OCC_T_RM) && strcmp(name, OCC_T_MKDIR) && !is_mv)
+		return 0;
+	raw = args_str(a, is_mv ? "src" : "path");
+	if (raw && raw[0] &&
+	    resolve_arg_path(ctx, raw, abs, sizeof(abs)) == 0 &&
+	    (occ_abs_under_home_occ(abs) || occ_abs_under_home_aikernel(abs))) {
+		write_target_refusal(o, abs);
+		w2_audit(name, args_json, "DENY", "protected");
+		return 1;
+	}
+	if (is_mv) {
+		raw = args_str(a, "dst");
+		if (raw && raw[0] &&
+		    resolve_arg_path(ctx, raw, abs, sizeof(abs)) == 0 &&
+		    (occ_abs_under_home_occ(abs) ||
+		     occ_abs_under_home_aikernel(abs))) {
+			write_target_refusal(o, abs);
+			w2_audit(name, args_json, "DENY", "protected");
+			return 1;
+		}
+	}
+	return 0;
+}
+
 int occ_tool_exec(const occ_tool_ctx *ctx, const char *name,
 		  const char *call_id, const char *args_json,
 		  occ_tool_result *out)
@@ -5864,6 +6130,19 @@ int occ_tool_exec(const occ_tool_ctx *ctx, const char *name,
 		occ_ob_printf(&o, L_("ERROR: 未知工具「%s」(child 模式：可用 "
 			"read/glob/grep/recall + 只读工具 + write/edit/rm/mv/mkdir，"
 			"无 bash/task)"), name);
+		rc = -1;
+		goto w2_done;
+	}
+	/* sec2 1.2：门前的受保护判定（先于 plan/只读入口/档位/W2 门；
+	 * 命中即 DENY/protected 一行审计 + 与守卫同一句拒绝文案，不再
+	 * 进门、不再问人）。 */
+	if (protected_write_target(&c, name, args_json, &a, &o)) {
+		rc = -1;
+		goto w2_done;
+	}
+	/* sec2 1.3：三件默认只读工具的门前面（path 命中只读拒绝面
+	 * 即 DENY/protected；走查/通配里的剪枝在工具本体另做）。 */
+	if (protected_read_target(&c, name, args_json, &a, &o)) {
 		rc = -1;
 		goto w2_done;
 	}

@@ -637,6 +637,406 @@ int main(void)
 			unsetenv("HOME");
 		}
 
+		/* ---- sec2 1.1：~/.occ 同款判定（guard-aik 那组断言对
+		 * ~/.occ 原样来一遍：悬空链接、链接成环、相对链接、
+		 * ~/.occ 自身是链接、HOME 为空或指向别处；夹具都在
+		 * tmpdir 下，内容一律假值） ---- */
+		{
+			char h[300], k[320], b[460], f[540];
+
+			snprintf(h, sizeof(h), "%s/oc_home", tmpdir);
+			snprintf(k, sizeof(k), "%s/.occ", h);
+			snprintf(f, sizeof(f), "%s/db.sqlite", k);
+			mkdir(h, 0700);
+			mkdir(k, 0700);
+			{
+				FILE *fp = fopen(f, "wb");
+
+				if (fp) {
+					fputs("fixture-not-a-key", fp);
+					fclose(fp);
+				}
+			}
+
+			/* 1) /root/.occ 不看 HOME */
+			setenv("HOME", "/root", 1);
+			OK(occ_write_target_ok("/root/.occ/db.sqlite", cwd) == 0,
+			   "guard-occ-root-file-no");
+			OK(occ_write_target_ok("/root/.occ", cwd) == 0,
+			   "guard-occ-root-tree-no");
+			OK(occ_write_target_ok("/root/.occ/new/deeper.txt",
+					       cwd) == 0,
+			   "guard-occ-root-new-no");
+			OK(occ_write_target_ok("/root/no-such-dir/../.occ/x",
+					       cwd) == 0,
+			   "guard-occ-root-dotdot-in-no");
+			OK(occ_write_target_ok("/root/.occ/../plain.txt",
+					       cwd),
+			   "guard-occ-root-dotdot-out-ok");
+			/* 只认这一个名字：邻名照旧放行 */
+			OK(occ_write_target_ok("/root/.occ2/x", cwd) &&
+			   occ_write_target_ok("/root/.occ-old/x", cwd) &&
+			   occ_write_target_ok("/root/.oc/x", cwd) &&
+			   occ_write_target_ok("/root/.occx/x", cwd) &&
+			   occ_write_target_ok("/root/plain.txt", cwd),
+			   "guard-occ-root-neighbors-ok");
+			/* HOME 为空、非绝对或指向别处：守卫层面「硬拒」与
+			 * 「出域」同为 0，工作目录放到 /root 才分得开 */
+			setenv("HOME", "", 1);
+			OK(occ_write_target_ok("/root/.occ/db.sqlite",
+					       "/root") == 0 &&
+			   occ_write_target_ok("/root/.occ", "/root") == 0 &&
+			   occ_write_target_ok("/root/no-such-dir/../.occ/x",
+					       "/root") == 0,
+			   "guard-occ-home-empty-root-no");
+			OK(occ_write_target_ok("/root/.occ2/x", "/root") == 1 &&
+			   occ_write_target_ok("/root/plain.txt", "/root") == 1,
+			   "guard-occ-home-empty-neighbor-unchanged");
+			setenv("HOME", "relative/home", 1);
+			OK(occ_write_target_ok("/root/.occ/db.sqlite",
+					       "/root") == 0 &&
+			   occ_write_target_ok("/root/.occ/new.txt",
+					       "/root") == 0,
+			   "guard-occ-home-relative-root-no");
+			snprintf(b, sizeof(b), "%s/oc_elsewhere", tmpdir);
+			mkdir(b, 0700);
+			setenv("HOME", b, 1);
+			OK(occ_write_target_ok("/root/.occ/db.sqlite",
+					       "/root") == 0 &&
+			   occ_write_target_ok("/root/.occ/desktop/token",
+					       "/root") == 0,
+			   "guard-occ-home-elsewhere-root-no");
+			OK(occ_write_target_ok("/root/f.txt", "/root") == 1,
+			   "guard-occ-home-elsewhere-root-plain-unchanged");
+
+			/* 2) HOME 不缓存：旧判定首用即定（本进程首例
+			 * HOME=/root），换 HOME 后仍按旧值判——primed 一条
+			 * 旧必红；reread 两条新都绿（旧代码恰因旧缓存碰巧
+			 * 也绿，不是判定正确） */
+			setenv("HOME", h, 1);
+			OK(occ_write_target_ok(f, cwd) == 0,
+			   "guard-occ-home-primed-no");
+			setenv("HOME", "/root", 1);
+			OK(occ_write_target_ok("/root/.occ/db.sqlite", cwd) == 0,
+			   "guard-occ-home-reread-no");
+
+			/* 3) 夹具 HOME：已有的件、尚不存在的件、带 .. 的、邻名 */
+			setenv("HOME", h, 1);
+			OK(occ_write_target_ok(k, cwd) == 0, "guard-occ-tree-no");
+			OK(occ_write_target_ok(f, cwd) == 0, "guard-occ-file-no");
+			snprintf(b, sizeof(b), "%s/new.sqlite", k);
+			OK(occ_write_target_ok(b, cwd) == 0,
+			   "guard-occ-new-file-no");
+			snprintf(b, sizeof(b), "%s/a/b/c", k);
+			OK(occ_write_target_ok(b, cwd) == 0,
+			   "guard-occ-new-nested-no");
+			snprintf(b, sizeof(b), "%s/db.sqlite/", k);
+			OK(occ_write_target_ok(b, cwd) == 0,
+			   "guard-occ-trailing-slash-no");
+			snprintf(b, sizeof(b), "%s/./snapshots/../db.sqlite", k);
+			OK(occ_write_target_ok(b, cwd) == 0,
+			   "guard-occ-dot-slash-no");
+			snprintf(b, sizeof(b), "%s/../oc_home/.occ/db.sqlite",
+				 h);
+			OK(occ_write_target_ok(b, cwd) == 0,
+			   "guard-occ-dotdot-in-no");
+			snprintf(b, sizeof(b), "%s/no-such/../.occ/x", h);
+			OK(occ_write_target_ok(b, cwd) == 0,
+			   "guard-occ-dotdot-newdir-no");
+			snprintf(b, sizeof(b), "%s/.occ/../plain.txt", h);
+			OK(occ_write_target_ok(b, cwd), "guard-occ-dotdot-out-ok");
+			snprintf(b, sizeof(b), "%s/.occ/../../oc_home/plain.txt",
+				 h);
+			OK(occ_write_target_ok(b, cwd),
+			   "guard-occ-dotdot-out2-ok");
+			snprintf(b, sizeof(b), "%s/.occ/../.occ2/x", h);
+			OK(occ_write_target_ok(b, cwd),
+			   "guard-occ-dotdot-neighbor-ok");
+			OK(occ_write_target_ok("/tmp/x", cwd), "guard-occ-tmp-ok");
+			OK(occ_write_target_ok("/var/ai/x", cwd),
+			   "guard-occ-varai-ok");
+			OK(occ_write_target_ok(cwd, cwd), "guard-occ-cwd-ok");
+			/* HOME 尾随斜杠、/./ 结尾 */
+			snprintf(b, sizeof(b), "%s/", h);
+			setenv("HOME", b, 1);
+			OK(occ_write_target_ok(f, cwd) == 0,
+			   "guard-occ-home-slash-no");
+			snprintf(b, sizeof(b), "%s/./", h);
+			setenv("HOME", b, 1);
+			OK(occ_write_target_ok(f, cwd) == 0,
+			   "guard-occ-home-dotslash-no");
+			setenv("HOME", h, 1);
+
+			/* 4) 符号链接：守卫拿到的正是 write_guard 手里的路径
+			 * ——调用方没解析开的链接（目标不存在=悬空，或成环）。
+			 * 旧判定是纯字符串前缀比对：链接路径不在 <HOME>/.occ
+			 * 字面之下，一律放行——本组旧必红。 */
+			snprintf(b, sizeof(b), "%s/oc_dang", tmpdir);
+			snprintf(f, sizeof(f), "%s/created-by-link.sqlite", k);
+			OK(symlink(f, b) == 0, "guard-occ-link-made-1");
+			OK(occ_write_target_ok(b, cwd) == 0, "guard-occ-dangling-no");
+			snprintf(f, sizeof(f), "%s/oc_dang_rel", tmpdir);
+			OK(symlink("oc_home/.occ/created-rel.sqlite", f) == 0, "guard-occ-link-made-2");
+			OK(occ_write_target_ok(f, cwd) == 0,
+			   "guard-occ-dangling-relative-no");
+			snprintf(f, sizeof(f), "%s/oc_chain2", tmpdir);
+			OK(symlink(k, f) == 0, "guard-occ-link-made-3");
+			snprintf(b, sizeof(b), "%s/oc_chain1", tmpdir);
+			OK(symlink("oc_chain2", b) == 0, "guard-occ-link-made-4");
+			OK(occ_write_target_ok(b, cwd) == 0, "guard-occ-link-chain-no");
+			snprintf(f, sizeof(f), "%s/oc_linkdir", tmpdir);
+			OK(symlink(k, f) == 0, "guard-occ-link-made-5");
+			OK(occ_write_target_ok(f, cwd) == 0, "guard-occ-linkdir-no");
+			snprintf(f, sizeof(f), "%s/oc_loop_b", tmpdir);
+			snprintf(b, sizeof(b), "%s/oc_loop_a", tmpdir);
+			OK(symlink("oc_loop_a", f) == 0, "guard-occ-link-made-6");
+			OK(symlink("oc_loop_b", b) == 0, "guard-occ-link-made-7");
+			OK(occ_write_target_ok(b, cwd) == 0, "guard-occ-link-loop-no");
+			/* 指向树外的悬空链接、相对链接：照旧放行 */
+			snprintf(f, sizeof(f), "%s/oc_out", tmpdir);
+			mkdir(f, 0700);
+			snprintf(b, sizeof(b), "%s/oc_dang_out", tmpdir);
+			snprintf(f, sizeof(f), "%s/oc_out/new.txt", tmpdir);
+			OK(symlink(f, b) == 0, "guard-occ-link-made-8");
+			OK(occ_write_target_ok(b, cwd), "guard-occ-dangling-outside-ok");
+			snprintf(f, sizeof(f), "%s/oc_nb", tmpdir);
+			mkdir(f, 0700);
+			snprintf(b, sizeof(b), "%s/oc_rel_nb", tmpdir);
+			OK(symlink("oc_nb", b) == 0, "guard-occ-link-made-9");
+			OK(occ_write_target_ok(b, cwd), "guard-occ-relative-outside-ok");
+
+			/* 5) HOME 自身是符号链接：规范后的目标也拒 */
+			snprintf(b, sizeof(b), "%s/oc_real", tmpdir);
+			mkdir(b, 0700);
+			snprintf(f, sizeof(f), "%s/.occ", b);
+			mkdir(f, 0700);
+			snprintf(f, sizeof(f), "%s/oc_link_home", tmpdir);
+			OK(symlink("oc_real", f) == 0, "guard-occ-link-made-10");
+			setenv("HOME", f, 1);
+			snprintf(b, sizeof(b), "%s/oc_real/.occ/db.sqlite",
+				 tmpdir);
+			OK(occ_write_target_ok(b, cwd) == 0,
+			   "guard-occ-home-link-canonical-no");
+			snprintf(b, sizeof(b), "%s/oc_link_home/.occ/x", tmpdir);
+			OK(occ_write_target_ok(b, cwd) == 0,
+			   "guard-occ-home-link-literal-no");
+			snprintf(b, sizeof(b), "%s/oc_real/plain.txt", tmpdir);
+			OK(occ_write_target_ok(b, cwd), "guard-occ-home-link-plain-ok");
+
+			/* 6) ~/.occ 自身是符号链接（指到别处）：链接目标那棵
+			 * 树按规范路径拒 */
+			snprintf(b, sizeof(b), "%s/oc_store", tmpdir);
+			mkdir(b, 0700);
+			snprintf(f, sizeof(f), "%s/oc_home2", tmpdir);
+			mkdir(f, 0700);
+			snprintf(b, sizeof(b), "%s/oc_home2/.occ", tmpdir);
+			snprintf(f, sizeof(f), "%s/oc_store", tmpdir);
+			OK(symlink(f, b) == 0, "guard-occ-link-made-11");
+			snprintf(k, sizeof(k), "%s/oc_home2", tmpdir);
+			setenv("HOME", k, 1);
+			snprintf(b, sizeof(b), "%s/oc_store/db.sqlite", tmpdir);
+			OK(occ_write_target_ok(b, cwd) == 0,
+			   "guard-occ-tree-link-canonical-no");
+			snprintf(b, sizeof(b), "%s/oc_home2/.occ/new.txt",
+				 tmpdir);
+			OK(occ_write_target_ok(b, cwd) == 0,
+			   "guard-occ-tree-link-literal-no");
+			/* 7) ~/.occ 自身是悬空链接（指到尚不存在的位置）：
+			 * 写进那个位置，经链接看就是写进了树里——同样拒 */
+			snprintf(b, sizeof(b), "%s/oc_home3", tmpdir);
+			mkdir(b, 0700);
+			snprintf(f, sizeof(f), "%s/oc_gone", tmpdir);
+			snprintf(b, sizeof(b), "%s/oc_home3/.occ", tmpdir);
+			OK(symlink(f, b) == 0, "guard-occ-link-made-12");
+			snprintf(f, sizeof(f), "%s/oc_home3", tmpdir);
+			setenv("HOME", f, 1);
+			snprintf(b, sizeof(b), "%s/oc_gone/new.txt", tmpdir);
+			OK(occ_write_target_ok(b, cwd) == 0,
+			   "guard-occ-tree-dangling-link-target-no");
+			snprintf(b, sizeof(b), "%s/oc_home3/.occ/new.txt",
+				 tmpdir);
+			OK(occ_write_target_ok(b, cwd) == 0,
+			   "guard-occ-tree-dangling-link-literal-no");
+			/* 链接目标那棵树之外的件：夹具在 /tmp 下，照 /tmp 规则
+			 * 放行（与 HOME 规则无关） */
+			snprintf(b, sizeof(b), "%s/oc_store-other/file.txt", tmpdir);
+			OK(occ_write_target_ok(b, cwd),
+			   "guard-occ-tree-link-unrelated-ok");
+
+			unsetenv("HOME");
+		}
+
+		/* ---- sec2 1.3：三件默认只读工具的读拒绝面（名单与
+		 * file_hash 共用；~/.occ 树用 1.1 的强判定）。夹具家目录
+		 * rd_home；凭据内容一律假值。 ---- */
+		{
+			char h[300], k[320], b[460], f[540], args[600];
+			char *saved = getenv("HOME") ?
+				      strdup(getenv("HOME")) : NULL;
+			const char *txt;
+			int deny_rows, j;
+
+			snprintf(h, sizeof(h), "%s/rd_home", tmpdir);
+			snprintf(k, sizeof(k), "%s/.aikernel", h);
+			mkdir(h, 0700);
+			mkdir(k, 0700);
+			snprintf(b, sizeof(b), "%s/desktop", k);
+			mkdir(b, 0700);
+			snprintf(b, sizeof(b), "%s/.occ", h);
+			mkdir(b, 0700);
+			snprintf(b, sizeof(b), "%s/.occ/snapshots", h);
+			mkdir(b, 0700);
+			wfile("rd_ok.txt", "read me marker\n");
+			wfile("rd_home/note.txt", "needle here\n");
+			wfile("rd_home/.aikernel/model.toml",
+			      "api_key = fixture-not-a-key\n");
+			wfile("rd_home/.aikernel/audit.log",
+			      "audit fixture row\n");
+			wfile("rd_home/.aikernel/desktop/token",
+			      "fixture-not-a-token\n");
+			wfile("rd_home/.aikernel/lang.conf", "zh\n");
+			wfile("rd_home/.occ/snapshots/deep.txt",
+			      "snapshot copy fixture\n");
+#define RD_DENY(tool, path, tag) do { \
+		g_audit_n = 0; \
+		snprintf(args, sizeof(args), "{\"path\":\"%s\"}", path); \
+		txt = exec_tool(tool, args); \
+		deny_rows = 0; \
+		for (j = 0; j < g_audit_n; j++) \
+			if (strstr(g_audit[j], "result=DENY") && \
+			    strstr(g_audit[j], "confirm=protected")) \
+				deny_rows++; \
+		OK(exec_rc() != 0 && txt && \
+		   strstr(txt, "ERROR: DENIED: 路径命中只读拒绝面") && \
+		   deny_rows == 1 && \
+		   !strstr(txt, "fixture-not-a") && \
+		   !strstr(txt, "snapshot copy"), \
+		   tag); \
+	} while (0)
+
+			/* 1) 凭据/审计/席位类：一律拒，不回显内容，恰一行
+			 * DENY/protected 审计（另有 R 面自带的 ERROR 行） */
+			setenv("HOME", h, 1);
+			snprintf(f, sizeof(f), "%s/.aikernel/model.toml", h);
+			RD_DENY("read", f, "rd-face-read-model-toml");
+			snprintf(f, sizeof(f), "%s/.aikernel/audit.log", h);
+			RD_DENY("read", f, "rd-face-read-audit-log");
+			snprintf(f, sizeof(f), "%s/.aikernel/desktop/token", h);
+			RD_DENY("read", f, "rd-face-read-seat-token");
+			/* 不存在的凭据路径：同一句拒绝——不断言存在与否 */
+			snprintf(f, sizeof(f), "%s/.aikernel/vm138.conf", h);
+			RD_DENY("read", f, "rd-face-read-vmconf-absent");
+			/* ~/.occ 树（含写前快照）：拒 */
+			snprintf(f, sizeof(f), "%s/.occ/snapshots/deep.txt", h);
+			RD_DENY("read", f, "rd-face-read-snapshots");
+			/* /root/.occ 不看 HOME（此刻 HOME 指向夹具） */
+			RD_DENY("read", "/root/.occ/db.sqlite",
+				"rd-face-read-rootocc");
+			/* 名单既有项：系统口令 */
+			RD_DENY("read", "/etc/shadow", "rd-face-read-shadow");
+			/* 系统级凭据与正式审计账本（验收复核补充） */
+			RD_DENY("read", "/etc/aikernel/api-token",
+				"rd-face-read-api-token");
+			RD_DENY("read", "/etc/aikernel/tls/server.key",
+				"rd-face-read-tls-key");
+			RD_DENY("read", "/var/log/aikernel/audit.log",
+				"rd-face-read-sys-audit");
+			RD_DENY("read", "/var/log/aikernel/audit.log.7",
+				"rd-face-read-sys-audit-rotated");
+			/* 绕过写法：符号链接别名、末分量悬空链接、含 ..
+			 * 的缺级路径 */
+			snprintf(b, sizeof(b), "%s/rd_link_toml", tmpdir);
+			snprintf(f, sizeof(f), "%s/.aikernel/model.toml", h);
+			OK(symlink(f, b) == 0, "rd-face-link-made-1");
+			RD_DENY("read", b, "rd-face-read-link-alias");
+			snprintf(b, sizeof(b), "%s/rd_dang", tmpdir);
+			snprintf(f, sizeof(f),
+				 "%s/.aikernel/provider.toml", h);
+			OK(symlink(f, b) == 0, "rd-face-link-made-2");
+			RD_DENY("read", b, "rd-face-read-dangling");
+			snprintf(f, sizeof(f),
+				 "%s/no-such/../.aikernel/model.toml", h);
+			RD_DENY("read", f, "rd-face-read-dotdot");
+
+			/* 2) 普通偏好与普通文件照旧可读；grep/glob 走查
+			 * 行为只少不差 */
+			snprintf(f, sizeof(f), "%s/.aikernel/lang.conf", h);
+			g_audit_n = 0;
+			snprintf(args, sizeof(args), "{\"path\":\"%s\"}", f);
+			txt = exec_tool("read", args);
+			OK(exec_rc() == 0 && txt && strstr(txt, "zh") &&
+			   !audit_find("result=DENY"),
+			   "rd-face-read-lang-conf-allowed");
+			g_audit_n = 0;
+			snprintf(args, sizeof(args),
+				 "{\"path\":\"%s/rd_ok.txt\"}", tmpdir);
+			txt = exec_tool("read", args);
+			OK(exec_rc() == 0 && txt &&
+			   strstr(txt, "read me marker"),
+			   "rd-face-read-plain-allowed");
+			snprintf(args, sizeof(args),
+				 "{\"pattern\":\"fixture-not-a-key\","
+				 "\"path\":\"%s\"}", h);
+			txt = exec_tool("grep", args);
+			OK(exec_rc() == 0 && txt &&
+			   strstr(txt, "未匹配到") &&
+			   !strstr(txt, "api_key") &&
+			   !audit_find("result=DENY"),
+			   "rd-face-grep-walk-skip");
+			snprintf(args, sizeof(args),
+				 "{\"pattern\":\"needle\",\"path\":\"%s\"}",
+				 h);
+			txt = exec_tool("grep", args);
+			OK(exec_rc() == 0 && txt &&
+			   strstr(txt, "note.txt") &&
+			   strstr(txt, "needle here") &&
+			   !strstr(txt, "model.toml"),
+			   "rd-face-grep-allowed-hit");
+			snprintf(f, sizeof(f), "%s/.aikernel/model.toml", h);
+			snprintf(args, sizeof(args),
+				 "{\"pattern\":\"api_key\",\"path\":\"%s\"}",
+				 f);
+			g_audit_n = 0;
+			txt = exec_tool("grep", args);
+			deny_rows = 0;
+			for (j = 0; j < g_audit_n; j++)
+				if (strstr(g_audit[j], "result=DENY") &&
+				    strstr(g_audit[j], "confirm=protected"))
+					deny_rows++;
+			OK(exec_rc() != 0 && txt &&
+			   strstr(txt, "ERROR: DENIED: 路径命中只读拒绝面") &&
+			   !strstr(txt, "fixture-not-a-key") &&
+			   deny_rows == 1,
+			   "rd-face-grep-direct-denied");
+			snprintf(args, sizeof(args),
+				 "{\"pattern\":\".aikernel/*\",\"path\":\"%s\"}",
+				 h);
+			txt = exec_tool("glob", args);
+			OK(exec_rc() == 0 && txt &&
+			   strstr(txt, "lang.conf") &&
+			   !strstr(txt, "model.toml") &&
+			   !strstr(txt, "audit.log"),
+			   "rd-face-glob-filters");
+			snprintf(args, sizeof(args),
+				 "{\"pattern\":\"*.txt\",\"path\":\"%s/.occ\"}",
+				 h);
+			g_audit_n = 0;
+			txt = exec_tool("glob", args);
+			OK(exec_rc() != 0 && txt &&
+			   strstr(txt, "ERROR: DENIED: 路径命中只读拒绝面"),
+			   "rd-face-glob-root-denied");
+			OK(audit_find("result=DENY") &&
+			   audit_find("confirm=protected"),
+			   "rd-face-glob-root-audit");
+
+			if (saved)
+				setenv("HOME", saved, 1);
+			else
+				unsetenv("HOME");
+			free(saved);
+		}
+#undef RD_DENY
+
 		/* O-6 刀A：aik-sandbox bind 拒绝面判定（workdir 回退依据；
 		 * 表与 user/ai-runtime/sandbox/aik-sandbox.c valid_bind_src 同源） */
 		OK(occ_sandbox_cwd_denied("/root"), "sbdeny-root");

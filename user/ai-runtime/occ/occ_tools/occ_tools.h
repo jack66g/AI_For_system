@@ -408,6 +408,11 @@ extern int occ_read_tool_exec(const occ_tool_ctx *ctx, const char *name,
 	__attribute__((weak));
 #endif
 
+/* sec2 1.3：只读拒绝面名单（tools.c 定义一份；file_hash 与
+ * 三件默认只读工具 read/grep/glob 共用）。1=命中。tools.o 恒
+ * 在链接闭包里——普通强声明，无弱引用缺席面。 */
+int occ_read_path_denied(const char *logical);
+
 /* ---- B2 §4.3 路 C：/config 只读快照（人类命令；不做 AI 工具） ----
  * 配置含凭据：本 API 只返回 api_key 的「已配置/未配置 + 长度」，绝不
  * 暴露明文；model.toml 只读解析（occ_provider_load_all），坏文件人话
