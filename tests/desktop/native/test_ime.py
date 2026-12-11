@@ -5,6 +5,7 @@ from pathlib import Path
 import select
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -73,8 +74,19 @@ def run(directory):
         mark = max(mark, read_until(preview, output, "Workspace overview updated."))
         mark = read_until(preview, output, "Graphical frame ready.", mark)
 
+        # The contract of frame_input.Desktop.keys() (frame_input.py:272-285),
+        # for the reason the older test lacked: a terminal may hand one write
+        # over in several parts, and the desktop repaints once per read, so
+        # the frame line alone does not say the write was all processed;
+        # draining the output until it is quiet and then sending a pointer
+        # report that moves nothing -- its answer only comes once everything
+        # before it is painted -- keeps the engine kill of the mixed draft
+        # below from landing between the parts (W7: without these two steps
+        # this test went red on `Englishwo fallback` in about 7% of runs).
+        where = None
+
         def press(keys):
-            nonlocal mark
+            nonlocal mark, where
             while select.select([preview.stdout], [], [], 0)[0]:
                 chunk = os.read(preview.stdout.fileno(), 8192)
                 if not chunk:
@@ -83,6 +95,18 @@ def run(directory):
             mark = len(output)
             os.write(master, keys)
             mark = read_until(preview, output, "Graphical frame ready.", mark)
+            while select.select([preview.stdout], [], [], 0.15)[0]:
+                chunk = os.read(preview.stdout.fileno(), 8192)
+                if not chunk:
+                    raise RuntimeError("Preview exited before receiving keys")
+                output.extend(chunk)
+            mark = len(output)
+            if where is None:
+                with open(screen, "rb") as frame:
+                    width, height = struct.unpack(">II", frame.read(24)[16:24])
+                where = (width // 2, height // 2)	# where the preview starts its pointer
+            os.write(master, b"\x1b[<%d;%d;%dM" % (35, where[0] + 1, where[1] + 1))
+            mark = read_until(preview, output, "Pointer %d,%d:" % where, mark)
             return read_frame(screen)
 
         press(b"\0")
