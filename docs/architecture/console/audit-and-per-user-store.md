@@ -6,6 +6,8 @@ CON-02(g)/(h)，2026-12-05 第五批。两件事：审计行多一份只有 root
 
 `aik-auditd` 以 root 常驻，监听 `/run/aik-auditd.sock`（0666）。用户态的三族写入口（策略判定、netlink 工具、执行器）把审计行发给它。守护只信内核给的凭据（`SO_PASSCRED`），`uid=`、`user=`、`mode=` 三个身份字段由守护重算，报文里出现身份键整包拒收。
 
+审计套接字是套接字激活的（`aik-auditd.socket`），单元设 `PassCredentials=yes`：systemd 建套接字那一刻就设 `SO_PASSCRED`，开机最早排进队列的行也带着发送方凭据（2026-12-11 提交 `b0eaecf`）。守护收到没有凭据的行——报文完全没有控制消息，或凭据是空壳（pid 0 且 uid、gid 都是溢出值，常量钉在 65534）——丢掉这一行并在 stderr 说明（`drop: no peer credentials`），不写进账本。权衡：丢一行是丢审计，但一行身份是假的审计（root 的动作被记成 nobody/restricted）比没有更坏；套接字单元带上该选项之后，开机那一瞬排队的行本来就带凭据；真实的 nobody 进程 pid 非零，照常记录。守护自己启动时的 `setsockopt(SO_PASSCRED)` 保留：手工/夹具运行路径的凭据从它开始记，套接字激活路径上再设一次同值幂等无害。
+
 | 项 | 事实 |
 |---|---|
 | 正式账本 | `/var/log/aikernel/audit.log`，文件 `0600`、目录 `0700`，均属 root |
