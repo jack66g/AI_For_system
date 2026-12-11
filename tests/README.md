@@ -13,6 +13,11 @@ first-boot guide and fbterm splash suites are registered as `standalone` rows.
 | Native GUI in Chinese and in English, and OCC observation | `make -C tests desktop BUILD_DIR=/absolute/empty/dir` | Linux builder with FreeType, PNG, Rime and test font assets |
 | Frames of the desktop in both languages, with the commit that drew them | `make -C tests desktop-frames BUILD_DIR=/absolute/dir FRAMES_OUT=/absolute/new/dir` | Same as the GUI row; `FRAMES_OUT` must be absolute and is never edited by hand |
 | Optional X11 worker | `make -C tests x11 BUILD_DIR=/absolute/dir XVFB=/path/to/Xvfb` | Same as GUI, plus X11/Xtst and the Xvfb fixture |
+| Web desktop pieces: the daemon under the seat, and seven benches on it | `make -C tests web-demo` | Linux builder, an isolated HOME; never the real `~/.occ` |
+| The write side of the netlink command | `make -C tests ai-runtime` | Linux builder; two programs, no AI kernel needed |
+| The act door of the API, closed by default | `make -C tests api-act` | Linux builder; the program is written into `tests/api/` |
+| The catalog of the models against its snapshot, and the chat catalog test | `make -C tests catalog BUILD_DIR=/absolute/dir` | Linux builder; `BUILD_DIR` outside the tree |
+| The tests of one module | `make -C <module> test` (the entry of each module is in its Makefile) | Linux builder |
 | Factory manifests | `make -C tests packaging` | Linux builder, synthetic factory trees |
 | Installer and first boot | `AIK_ISO_INPUT=/absolute/system.iso AIK_BOOT_STATE=/tmp/new-test-state python3 tests/packaging/edition_acceptance.py` | L1 serial QEMU rig and disposable disk, exclusive |
 | Kernel KUnit | `kernel/framework/test/Makefile` and `CONFIG_AIKERNEL_KUNIT_TEST` | Kernel build and guest with the project Kconfig |
@@ -41,3 +46,27 @@ Use the GUI and X11 targets in sequence when they share a build directory.
 Systemd user-service and framebuffer hardware tests have separate rig entry
 points. Capture the base commit, environment, exact command, status and evidence
 at each migration boundary. Paths in the catalog are repository-relative.
+
+## The catalog
+
+`tests/catalog.tsv` has one row for every folder or file that holds tests. Its columns are
+`domain`, `path`, `tracked_items` and `kind`; `make -C tests inventory` prints it.
+
+- `tracked_items` is the number of files git tracks under `path`
+  (`git ls-files -- <path> | wc -l`). A folder row counts every file beneath it, test or
+  fixture; a file row is always 1.
+- Every test-related file -- a test program, a fixture, a bench script, and the three files
+  of this folder -- lies under exactly one row. A folder row covers the file rows beneath
+  it, so those are not listed again.
+- `kind`: `module` is a folder of the tests of one module; `standalone` is a test program,
+  bench or fixture that is not under a folder row -- it has an entry of its own, or its
+  header says how it is run by hand; `selftest` is the `--selftest` of a tool that ships;
+  `legacy` is a test-related file that no entry runs and that stays where it is until the
+  governance task book rules where it goes; `infra` is the three files of this folder.
+- A change that adds, moves or removes a test-related file updates the catalog in the same
+  commit.
+
+No gate counts the catalog yet. Until one does, the one who makes such a change runs the
+inventory generator of the governance inventories (`make_map.py --repo <repo> --rev <commit>
+--out <dir>`, outside the tree) and reads its list of the test-related files that no row
+names; the list has to be empty.
