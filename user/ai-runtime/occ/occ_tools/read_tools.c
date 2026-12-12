@@ -2353,11 +2353,15 @@ static int rd_log_query(rd_env *e, rd_args *a, rd_out *r)
 			while (nheap > 0)
 				free(heap[--nheap]);
 		}
-		if (rd_spawn_fail(e, rc, timed, err, "journalctl"))
+		if (rd_spawn_fail(e, rc, timed, err, "journalctl")) {
+			free(out);
 			return -1;
+		}
 		if (rd_exit_fail(e, exit_code, err, "journalctl",
-				 "Failed to connect to bus"))
+				 "Failed to connect to bus")) {
+			free(out);
 			return -1;
+		}
 		{
 			char *p = out, *line;
 			size_t badn = 0, lc = 0;
@@ -2763,11 +2767,16 @@ static int rd_process_list(rd_env *e, rd_args *a, rd_out *r)
 			return rd_oom(e);
 		rd_join(dir, sizeof(dir), procp, "/");
 	rd_join_int(dir, sizeof(dir), dir, pid, "");
-		if (access(dir, F_OK) != 0)
+		if (access(dir, F_OK) != 0) {
+			aik_json_free(status);
+			aik_json_free(io);
 			return rd_err(e, "E_NOT_FOUND",
 				      L_("找不到 /proc/%lld"), pid);
+		}
 		rd_join(p, sizeof(p), dir, "/status");
 		if (rd_read_text(p, 65536, &buf, &len) != 0) {
+			aik_json_free(status);
+			aik_json_free(io);
 			return rd_err(e, errno == EACCES ? "E_PERM" :
 				      "E_NOT_FOUND",
 				      L_("读取进程状态失败：%.160s"),
@@ -3097,10 +3106,14 @@ static int rd_disk_usage(rd_env *e, rd_args *a, rd_out *r)
 				       OCC_READ_EXEC_MAX, &out, &outlen,
 				       &exit_code, &timed, err, sizeof(err));
 		}
-		if (rd_spawn_fail(e, rc, timed, err, "du"))
+		if (rd_spawn_fail(e, rc, timed, err, "du")) {
+			free(out);
 			return -1;
-		if (rd_exit_fail(e, exit_code, err, "du", NULL))
+		}
+		if (rd_exit_fail(e, exit_code, err, "du", NULL)) {
+			free(out);
 			return -1;
+		}
 		r->arr_key = "entries";
 		p = out;
 		while ((line = rd_next_line(&p)) != NULL) {
@@ -3662,11 +3675,15 @@ static int rd_session_list(rd_env *e, rd_args *a, rd_out *r)
 		rc = read_exec(argv, OCC_READ_TIMEOUT_MS, OCC_READ_EXEC_MAX,
 			       &out, &outlen, &exit_code, &timed, err,
 			       sizeof(err));
-		if (rd_spawn_fail(e, rc, timed, err, "loginctl"))
+		if (rd_spawn_fail(e, rc, timed, err, "loginctl")) {
+			free(out);
 			return -1;
+		}
 		if (rd_exit_fail(e, exit_code, err, "loginctl",
-				 "Failed to connect to bus"))
+				 "Failed to connect to bus")) {
+			free(out);
 			return -1;
+		}
 		r->arr_key = "sessions";
 		p = out;
 		while ((line = rd_next_line(&p)) != NULL) {
@@ -4244,18 +4261,14 @@ static int rd_firewall_status(rd_env *e, rd_args *a, rd_out *r)
 		return rd_err(e, "E_ARG", L_("参数 limit 越界（允许 1..500）"));
 
 	if (!strcmp(action, "persistent")) {
-		aik_json *o = aik_json_new_obj();
 		char hex[OCC_SHA256_HEX + 1];
 		char *buf = NULL;
 		size_t len = 0;
 		struct stat st;
 
-		if (!o)
-			return rd_oom(e);
 		e->source = "host";
 		rd_pref("/etc/nftables.conf", pp, sizeof(pp));
 		if (stat(pp, &st) != 0) {
-			aik_json_free(o);
 			return rd_err(e, errno == EACCES ? "E_PERM" :
 				      "E_NOT_FOUND",
 				      L_("找不到 /etc/nftables.conf"));
@@ -4264,7 +4277,6 @@ static int rd_firewall_status(rd_env *e, rd_args *a, rd_out *r)
 			return rd_err(e, "E_TOO_LARGE",
 				      L_("/etc/nftables.conf 超过 256KB"));
 		if (rd_read_text(pp, 262144, &buf, &len) != 0) {
-			aik_json_free(o);
 			return rd_err(e, errno == EACCES ? "E_PERM" :
 				      "E_NOT_FOUND",
 				      L_("读取 /etc/nftables.conf 失败"));
@@ -4512,11 +4524,15 @@ static int rd_time_status(rd_env *e, rd_args *a, rd_out *r)
 		rc = read_exec(argv, OCC_READ_TIMEOUT_MS, OCC_READ_EXEC_MAX,
 			       &out, &outlen, &exit_code, &timed, err,
 			       sizeof(err));
-		if (rd_spawn_fail(e, rc, timed, err, "timedatectl"))
+		if (rd_spawn_fail(e, rc, timed, err, "timedatectl")) {
+			free(out);
 			return -1;
+		}
 		if (rd_exit_fail(e, exit_code, err, "timedatectl",
-				 "not been booted"))
+				 "not been booted")) {
+			free(out);
 			return -1;
+		}
 		p = out;
 		while ((line = rd_next_line(&p)) != NULL) {
 			char *eq = strchr(line, '=');
@@ -4555,11 +4571,15 @@ static int rd_time_status(rd_env *e, rd_args *a, rd_out *r)
 		rc = read_exec(argv, OCC_READ_TIMEOUT_MS, OCC_READ_EXEC_MAX,
 			       &out, &outlen, &exit_code, &timed, err,
 			       sizeof(err));
-		if (rd_spawn_fail(e, rc, timed, err, "timedatectl"))
+		if (rd_spawn_fail(e, rc, timed, err, "timedatectl")) {
+			free(out);
 			return -1;
+		}
 		if (rd_exit_fail(e, exit_code, err, "timedatectl",
-				 "not been booted"))
+				 "not been booted")) {
+			free(out);
 			return -1;
+		}
 		p = out;
 		while ((line = rd_next_line(&p)) != NULL) {
 			char *colon = strchr(line, ':');
@@ -6014,10 +6034,12 @@ int occ_read_tool_exec(const occ_tool_ctx *ctx, const char *name,
 	else
 		rc = rd_err(&e, "E_ARG", L_("未知只读工具「%.60s」"), name);
 	rd_args_free(&a);
-	if (rc != 0) {
+	/* r.data 只活在序列化期间：dump 进 e.out 后就是死数据——成功与
+	 * 失败两路都要收（成功路此前不收=每次调用漏一棵输出树）。列表
+	 * 项由各 rd_* 的落盘助手自收，失败路的 rd_list_free 是残局兜底。 */
+	if (r.data)
+		aik_json_free(r.data);
+	if (rc != 0)
 		rd_list_free(&r.list);
-		if (r.data)
-			aik_json_free(r.data);
-	}
 	return rc;
 }

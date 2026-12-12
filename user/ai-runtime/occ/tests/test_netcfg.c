@@ -9,12 +9,14 @@
  *   花样、address CIDR、gateway、dns）/remove 两态/show 过滤/未知 action。
  */
 #define _POSIX_C_SOURCE 200809L	/* setenv/unsetenv（c11 严格面藏） */
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include "occ_tools/occ_tools.h"
+#include "policy/ai_user_policy.h"	/* 审计桩签名（强定义压弱引用） */
 
 static int fails;
 
@@ -24,6 +26,42 @@ static int fails;
 } while (0)
 
 #define SB "/tmp/netcfg-test-dir"
+
+/* ---- 审计桩（强定义压过 tools.c 弱引用；截获 DENY/protected 行供断
+ * 言。不记录时审计静默跳过，拒绝格没法对行断言。） ---- */
+static char g_audit[8][700];
+static int g_audit_n;
+
+int ai_policy_audit_ex(uid_t uid, enum ai_policy_mode mode, const char *tool,
+		       const char *args, const char *result,
+		       const char *lease_id, const char *danger,
+		       const char *confirm_source)
+{
+	(void)mode;
+	(void)lease_id;
+	if (g_audit_n < (int)(sizeof(g_audit) / sizeof(g_audit[0]))) {
+		snprintf(g_audit[g_audit_n], sizeof(g_audit[0]),
+			 "uid=%u tool=%s args=%s result=%s danger=%s "
+			 "confirm=%s",
+			 (unsigned)uid, tool ? tool : "(null)",
+			 args ? args : "(null)", result ? result : "(null)",
+			 danger ? danger : "(null)",
+			 confirm_source ? confirm_source : "(null)");
+		g_audit_n++;
+	}
+	return 0;
+}
+
+enum ai_policy_mode ai_policy_mode_for_uid(uid_t uid)
+{
+	(void)uid;
+	return AI_POLICY_MODE_CONFIRMED;
+}
+
+static void audit_reset(void)
+{
+	g_audit_n = 0;
+}
 
 static void run_tool(const char *args, occ_w2_gate *g, occ_tool_result *r)
 {
@@ -242,6 +280,83 @@ int main(void)
 	CK(r.text && strstr(r.text, "70-static-eth0.network") != NULL &&
 	   strstr(r.text, "80-wired.network") == NULL, "show_filter");
 	occ_tool_result_free(&r);
+
+	/* 网配展示的打开后复核（检查与使用之间的时间窗的静态形态）：展示
+	 * 目录里的条目可以是符号链接（或目录分量被换成链接），打开的东
+	 * 西顺着链接落到读面名单的凭据/审计件上。旧码照读照展示（红）；
+	 * 新码打开后按 /proc/self/fd 的真实路径再判一次名单，命中即跳
+	 * 过该件、不展示其内容，一行 DENY/protected 审计（tool=本工具）。
+	 * 名单是凭据与审计类——展示域里的 .network 配置本身不在名单上。
+	 * 夹具密钥一律假值。 */
+	{
+		char home[300], prot[400], tmpl[] = "/tmp/netcfg-deny.XXXXXX";
+		char *d;
+
+		d = mkdtemp(tmpl);
+		CK(d != NULL, "show_deny_fixture_made");
+		if (d) {
+			snprintf(home, sizeof(home), "%s/home", d);
+			mkdir(home, 0700);
+			snprintf(prot, sizeof(prot), "%s/.aikernel", home);
+			mkdir(prot, 0700);
+			snprintf(prot, sizeof(prot),
+				 "%s/.aikernel/audit.log", home);
+			{
+				FILE *f = fopen(prot, "wb");
+
+				if (f) {
+					fputs("Name=PROTECTED-NETCFG-MARKER\n",
+					      f);
+					fclose(f);
+				}
+			}
+			/* 对照的普通配置件放进同一展示目录（show 仍展示它） */
+			snprintf(prot, sizeof(prot), "%s/80-wired.network", d);
+			{
+				FILE *f = fopen(prot, "wb");
+
+				if (f) {
+					fputs("[Match]\nName=en*\n\n[Network]\nDHCP=yes\n",
+					      f);
+					fclose(f);
+				}
+			}
+			snprintf(prot, sizeof(prot), "%s/link.network", d);
+			if (symlink("home/.aikernel/audit.log", prot) != 0)
+				CK(0, "show_deny_link_made");
+			setenv("OCC_NETCFG_DIR", d, 1);
+			audit_reset();
+			run_tool("{\"action\":\"show\"}", &g_open, &r);
+			CK(r.text && strstr(r.text, "80-wired.network") !=
+			   NULL && strstr(r.text, "DHCP=yes") != NULL,
+			   "show_deny_plain_still_shown");
+			CK(r.text && strstr(r.text, "PROTECTED-NETCFG-MARKER") ==
+			   NULL, "show_deny_no_content");
+			{
+				int _deny = 0, _i;
+
+				for (_i = 0; _i < g_audit_n; _i++)
+					if (strstr(g_audit[_i], "result=DENY") &&
+					    strstr(g_audit[_i], "confirm=protected") &&
+					    strstr(g_audit[_i],
+						   "tool=config_write_network"))
+						_deny++;
+				/* 恰一行 DENY/protected（展示的普通件读另有 R 面审计
+				 * 行 confirm=read-tool——只数 DENY 行）。 */
+				CK(_deny == 1, "show_deny_audit");
+			}
+			occ_tool_result_free(&r);
+			setenv("OCC_NETCFG_DIR", SB, 1);
+			{
+				char cmd[300];
+
+				snprintf(cmd, sizeof(cmd), "rm -rf %s", d);
+				if (system(cmd)) {
+					/* 清场失败不影响判定 */
+				}
+			}
+		}
+	}
 	run_tool("{\"action\":\"frobnicate\",\"iface\":\"eth0\"}", &g_open,
 		 &r);
 	CK(r.text && strstr(r.text, "未知 action") != NULL,

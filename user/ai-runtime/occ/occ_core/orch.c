@@ -1369,12 +1369,25 @@ static char *read_stdout_tail(const char *path)
 	 * 来/归一后放不下=读不到——尾窗如实缺席 NULL，不炸回收主路径，
 	 * 绝不截断着读）。 */
 	snprintf(abs, sizeof(abs), "%s", path);
-	if (occ_read_rel_denied("orch", abs, sizeof(abs)))
+	if (occ_read_rel_denied("orch", abs, sizeof(abs), NULL))
 		return NULL;
 	path = abs;
+	/* 时间窗测试钩子（生产 no-op）：门前的判定到这里 open 之间换目录
+	 * 分量的确定性复现（见 tools.c 同名函数注释）。 */
+	occ_test_dir_swap_hook(path);
 	fd = open(path, O_RDONLY);
 	if (fd < 0)
 		return NULL;
+	/* 打开后的复核（时间窗兜底）：门前面判的是路径字串，判完到 open
+	 * 之间路径分量可被换成符号链接。按 /proc/self/fd 取真实路径再判
+	 * 一次名单；命中即关掉、一个字节都不读——尾窗如实缺席 NULL，一
+	 * 行 DENY/protected 审计（tool=orch，与门前同口径），不炸回收主
+	 * 路径。 */
+	if (occ_read_fd_denied(fd)) {
+		close(fd);
+		occ_audit_deny_protected("orch", NULL);
+		return NULL;
+	}
 	sz = lseek(fd, 0, SEEK_END);
 	if (sz < 0) {
 		close(fd);

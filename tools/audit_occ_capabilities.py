@@ -129,18 +129,22 @@ OCC_TOOLS = [
      "截 8KB、默认 60s；一调用一区", "W1 免确认；W2 root 控制台需确认，admin/API 拒绝",
      "occ_tools/sandbox.c:18-22,403-601；occ_tools/" + TC + ":3422-3564,3591-3596,3712-3740"),
     ("write", "W1/W2", "宿主", "一句结果文本", "目标域=工作目录∪/tmp∪/var/ai∪$HOME（越界 W2；"
-     "~/.occ、~/.aikernel 恒拒）；≤512KB；写前快照", "域内免确认；越界同 W2 规则",
+     "~/.occ、~/.aikernel 恒拒）；≤512KB；写前快照（读原文件打开后按 /proc/self/fd 真实路径复核一次名单，"
+     "命中=快照不取、写也不做——快照是为了可撤回，取不到就不能写）", "域内免确认；越界同 W2 规则",
      TC + ":447-471,845-867,869-928"),
     ("edit", "W1/W2", "宿主", "一句结果文本", "同 write 域；oldString 唯一命中或 replaceAll；"
-     "写前快照", "同 write", TC + ":932-1045"),
+     "读（替换定位）与写回打开后各按 /proc/self/fd 真实路径复核一次名单（写回先不带 O_TRUNC 打开、"
+     "复核过才截断；任一头命中=整体拒绝，写回命中一个字节都不写、原文件零触碰）；写前快照同 write",
+     "同 write", TC + ":932-1045"),
     ("rm", "W1/W2", "宿主", "一句结果文本", "同 write 域；仅普通文件与空目录；不落快照",
      "同 write", TC + ":1049-1088"),
     ("mv", "W1/W2", "宿主", "一句结果文本", "两端同 write 域；不覆盖已有目标、跨设备报错",
      "同 write", TC + ":1090-1131"),
     ("mkdir", "W1/W2", "宿主", "一句结果文本", "同 write 域；-p 语义", "同 write",
      TC + ":1133-1155"),
-    ("config_write_network", "R/W2", "宿主", "show=关键行清单；write/remove=结果+生效指引",
-     "固定写 /etc/systemd/network/70-static-<iface>.network；出厂置位才注册",
+    ("config_write_network", "R/W2", "宿主", "show=关键行清单（打开后按 /proc/self/fd 真实路径复核一次名单，"
+     "命中件跳过不展示其内容）；write/remove=结果+生效指引",
+     "固定写 /etc/systemd/network/70-static-<iface>.network（写前快照同 write：复核命中=不写）；出厂置位才注册",
      "show 免确认；write/remove 恒 W2",
      TC + ":253-314,2967-3115,3632-3643；aik-console:155-157,203；aikernel-api.service:12"),
     # ---- B4（2026-11-30）：15 件 typed 只读工具，全部 R；OCC_READ_TOOLS=1 才注册 ----
@@ -1333,6 +1337,7 @@ def source_facts(repo):
     # B5.3（2026-12-01）：task 缺省开放 + 子代理隔离 + plan v2 单源；
     # netlink 人类写面固定面/审计；/act 出厂写面闸；~/.occ 新建 0700/0600。
     orchc = read_text(repo, "user/ai-runtime/occ/occ_core/orch.c")
+    rvc = read_text(repo, "user/ai-runtime/occ/occ_core/review.c")
     orchh = read_text(repo, "user/ai-runtime/occ/occ_core/orch.h")
     loopc = read_text(repo, "user/ai-runtime/occ/occ_core/loop.c")
     apiv2c = read_text(repo, "user/services/api/apiv2.c")
@@ -1368,6 +1373,20 @@ def source_facts(repo):
              "/act 出厂 403 write_disabled 且构建期断言二进制含闸；"
              "~/.occ 新建 0700/0600（含 sessions.db）",
       all(f27.values()), str(sorted(k for k, v in f27.items() if not v)))
+    F("F28", "打开后复核扩面：间接读面（task read_result/review 结果文件与"
+             "md5·contains 证据/编排器 stdout 尾窗/网配展示）与写面（edit 的"
+             "读与写回、write·config_write_network 写前快照）各按 /proc/self/fd"
+             "真实路径再判一次名单；edit 写回先不带 O_TRUNC 打开、复核过才截断；"
+             "快照复核命中=-2 专用码（调用方拒绝写）；read_result 归一失败即拒、"
+             "读门前判过的归一路径",
+      "char *read_file_head(const char *path, size_t max, int *deny)" in tc
+      and "occ_read_fd_denied(wfd)" in tc
+      and "if (errno == EPERM)" in tc and "return -2;" in tc
+      and "read_whole(abs_path, 64 * 1024 * 1024, &data, &len, audit_tool)" in tc
+      and "occ_read_rel_denied(\"review\", buf, cap, hit)" in rvc
+      and "occ_read_fd_denied(fileno(f))" in rvc
+      and "occ_read_fd_denied(fd)" in orchc
+      and "occ_read_fd_denied(fileno(f))" in tc)
     F("F14", "出厂 policy：root=privileged / wheel=confirmed / default=restricted",
       re.search(r"\[root\]\s*\nmode\s*=\s*privileged", pol) is not None
       and re.search(r"\[wheel\]\s*\nmode\s*=\s*confirmed", pol) is not None
@@ -2974,9 +2993,11 @@ def render_markdown(rep):
     for t in OCC_TOOLS:
         L.append("| %s | %s | %s | %s | %s | %s | %s |" % tuple(cell(x) for x in t))
     L.append("")
-    L.append("- `read`/`grep`/`glob` 的路径限制现状（sec2 1.3，含复核补充；打开后复核为后续收口批次所加）：凭据与审计类名单（rd_cred_denied——/etc 口令、/etc/aikernel 门面、系统级 API 令牌与 TLS 网关私钥、~/.aikernel 点名含 audit.log 与席位/桥接、私钥基名、~/.occ 会话树、/var/log/aikernel 正式审计账本（含轮转族））在门前拒，"
+    L.append("- `read`/`grep`/`glob` 的路径限制现状（sec2 1.3，含复核补充；打开后复核为后续收口批次所加，本批次扩到间接读面与写面）：凭据与审计类名单（rd_cred_denied——/etc 口令、/etc/aikernel 门面、系统级 API 令牌与 TLS 网关私钥、~/.aikernel 点名含 audit.log 与席位/桥接、私钥基名、~/.occ 会话树、/var/log/aikernel 正式审计账本（含轮转族））在门前拒，"
              "审计一行 DENY confirm=protected；grep/glob 走查剪枝；read/grep（grep 经 read_whole，read 同）与 file_hash 在打开文件之后、读第一个字节之前按 /proc/self/fd 的真实路径再判一次名单（检查与使用之间的时间窗；解析不出来按拒）。"
-             "间接读面（路径不经模型直接参数：task read_result 的结果文件、review 的结果文件与 md5/contains 证据、编排器的 stdout 尾窗）打开前共用同一份判定 occ_read_denied，相对写法先按进程工作目录归一成绝对路径，解析不出来按读不到处理。"
+             "间接读面（路径不经模型直接参数：task read_result 的结果文件、review 的结果文件与 md5/contains 证据、编排器的 stdout 尾窗、网配展示的每件配置）打开前共用同一份判定 occ_read_denied，相对写法先按进程工作目录归一成绝对路径，解析不出来按读不到处理（拒绝明细分开说：命中名单≠读不到，归一后放不下不冒充命中）。"
+             "task read_result 归一失败=拒绝不再放行，读的就是门前判过的那条归一路径。间接读点打开之后、读第一个字节之前也按 /proc/self/fd 的真实路径再判一次名单：命中即关掉（review 结果文件按「缺失」不通过、证据按不成立、编排器尾窗如实缺席、网配展示跳过该件），一行 DENY/protected 审计。"
+             "写面：edit 的读（替换定位）与写回、write 与 config_write_network 的写前快照读原文件，同样过打开后复核；edit 写回先不带 O_TRUNC 打开、复核过才截断（命中一个字节都不写、原文件零触碰），读或写任何一头命中=这次编辑整体拒绝；快照命中=快照不取、随后的写也不做（快照是为了可撤回，取不到就不能写）。"
              "/proc、/sys、/dev 与流状态目录只拦 file_hash 不拦这三件（范围只有凭据与审计类）。上限不变：单文件 4MB、含 NUL 拒读、默认 500 行/次、glob 200 项、grep 100 行、结果截 8KB。")
     L.append("- bash 的 workdir：显式给出且落在受保护树（~/.aikernel、~/.occ）=门前恒拒（不进沙箱、"
              "一行 DENY confirm=protected、与写工具同一句拒绝文案，任何档位与确认不豁免；执行面 sb_nonroot_workdir 另有同判定兜底）；"

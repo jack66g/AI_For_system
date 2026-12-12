@@ -436,9 +436,11 @@ int occ_read_fd_denied(int fd);
  * 返回 1=不读：buf 为空、归一后放不下、解析不出来（三者都按「读到
  * 不到」处理）或命中名单（命中另落一行 DENY/protected 审计，tool=
  * 调用方给的名字，args 摘要 "-"）。返回 0 时 buf 已是归一后的绝对路
- * 径——调用方用它打开。review 的结果文件/证据、编排器的 stdout 尾窗
- * 共用这一个入口，不另抄。 */
-int occ_read_rel_denied(const char *tool, char *buf, size_t cap);
+ * 径——调用方用它打开。*hit（可 NULL）区分两种「不读」：1=命中名单
+ * （审计已落）、0=读不到——调用方的拒绝明细分开说：放不下就是放不
+ * 下，不冒充命中。review 的结果文件/证据、编排器的 stdout 尾窗共用
+ * 这一个入口，不另抄。 */
+int occ_read_rel_denied(const char *tool, char *buf, size_t cap, int *hit);
 
 /* 两棵受保护树（~/.aikernel、~/.occ）的强判定（sec1/sec2 按树名参数
  * 化的判定，两树各一）：字面、字面规范化、/root/<树> 不看 HOME、链接
@@ -450,13 +452,16 @@ int occ_abs_under_home_protected(const char *abs);
  * 拒绝共用；args 无白名单键时参数摘要为 "-"（与 w2 口径一致）。 */
 void occ_audit_deny_protected(const char *name, const char *args_json);
 
-/* 时间窗测试钩子（读点接两处：tools.c 的 read_whole——read/grep/edit
- * 共用；read_tools.c 的 rd_hash_file——file_hash）。生产实现为空
- * （tools.c 里的弱定义；出货二进制不含任何按环境换路径的行为，也不
- * 引用相应环境变量名）；单测二进制以强定义覆盖——把「门前的判定之
- * 后、open() 之前」这段窗口里换掉路径上一级目录的动作做成确定性的
- * （不靠 sleep 碰运气）。钩子只做调用方本就能做的 rename+symlink，
- * 不提权、不绕过任何判定——打开后的 /proc/self/fd 复核照常把关。 */
+/* 时间窗测试钩子（读点接多处：tools.c 的 read_whole——read/grep/
+ * edit/网配展示/写前快照共用——与 tool_edit 的写回、read_file_head
+ * ——task read_result；read_tools.c 的 rd_hash_file——file_hash；
+ * review.c 的 read_file_cap 与 occ_review_md5_file；orch.c 的
+ * read_stdout_tail）。生产实现为空（tools.c 里的弱定义；出货二进制
+ * 不含任何按环境换路径的行为，也不引用相应环境变量名）；单测二进制
+ * 以强定义覆盖——把「门前的判定之后、open() 之前」这段窗口里换掉路
+ * 径上一级目录的动作做成确定性的（不靠 sleep 碰运气）。钩子只做调
+ * 用方本就能做的 rename+symlink，不提权、不绕过任何判定——打开后的
+ * /proc/self/fd 复核照常把关。 */
 void occ_test_dir_swap_hook(const char *path);
 
 /* ---- B2 §4.3 路 C：/config 只读快照（人类命令；不做 AI 工具） ----
@@ -506,9 +511,12 @@ enum occ_kernel_config_set_rc {
 int occ_kernel_config_set(const char *key, const char *value,
 			  char *out, size_t cap);
 
-/* ---- 快照（write/edit 共用；单测直接调） ----
+/* ---- 快照（write/edit/config_write_network 共用；单测直接调） ----
  * 成功 0（ret 备注路径到 buf）；原文件不存在 → 0 且落 <mangled>.ABSENT。
- * err 文本人话。路径形态：~/.occ/snapshots/<session>/<msg>/<mangled>；
+ * -2=原文件读取被打开后的复核拒绝（audit_tool=调用方工具名，命中落一
+ * 行 DENY/protected 审计）——快照不取、不落墓碑，调用方须就此放弃本
+ * 次写（快照是为了可撤回，取不到就不能写）。其余失败 -1（err/stderr
+ * 文本人话）。路径形态：~/.occ/snapshots/<session>/<msg>/<mangled>；
  * mangled = 百分比编码（'%'→%25、'/'→%2f，单射——b2 修复 b1 的
  * '/'→'_' 碰撞缺陷 /tmp/a_b vs /tmp/a/b，详见 tools.c 头注）。
  * P-50：db 非 NULL 时随快照落 occ_snap manifest 行（DB 外部锚——
@@ -517,7 +525,12 @@ int occ_kernel_config_set(const char *key, const char *value,
  */
 int occ_snapshot_stage(occ_db *db, const char *snaproot,
 		       const char *session_id, const char *msg_id,
-		       const char *abs_path, char *buf, size_t buflen);
+		       const char *abs_path, char *buf, size_t buflen,
+		       const char *audit_tool);
+
+/* API 版本钉：occ_snapshot_stage 带 audit_tool 尾参（打开后复核批次起）
+ * ——单测据此选调用形态，同一份测试文件在变更前后的源码上都可编译。 */
+#define OCC_SNAPSHOT_AUDIT_TOOL_ARG 1
 
 /* b2（revert.c 复用）：mangle 编码（'%','/','.'→%XX，单射）与反解、
  * 快照根解析。unmangle 返回 0 成功 / -1（NULL 或缓冲不足）。 */

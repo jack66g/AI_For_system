@@ -116,6 +116,48 @@ static int audit_find(const char *needle)
 	return 0;
 }
 
+/* 时间窗测试钩子的强定义（压过 tools.c 的弱空实现；生产二进制不含
+ * 这段，也不引用任何环境变量名）：OCC_TEST_SWAP_FROM/OCC_TEST_SWAP_
+ * TO 都设、非空，且 path 落在 FROM 之下时，把 FROM 改名挪走、原位换
+ * 成指向 TO 的符号链接——单测借此在「门前的判定之后、open() 之前」
+ * 确定性地换掉路径上的一级目录（stdout 尾窗的判与读时间窗）。只做
+ * 调用方本就能做的 rename+symlink，不提权、不绕过判定——打开后的
+ * /proc/self/fd 复核照常把关。 */
+void occ_test_dir_swap_hook(const char *path)
+{
+	const char *from = getenv("OCC_TEST_SWAP_FROM");
+	const char *to = getenv("OCC_TEST_SWAP_TO");
+	char bak[4200];
+	size_t fl;
+
+	if (!path || !from || !from[0] || !to || !to[0])
+		return;
+	fl = strlen(from);
+	if (strncmp(path, from, fl) || path[fl] != '/' ||
+	    fl + sizeof(".swapbak") >= sizeof(bak))
+		return;
+	snprintf(bak, sizeof(bak), "%s.swapbak", from);
+	if (rename(from, bak))
+		return;			/* 挪不动（目录没了等）：不换 */
+	/* 原位已是链接等情形建不出：建不出就作罢——打开后的复核与门前
+	 * 的判定不受影响。 */
+	if (symlink(to, from) && errno != EEXIST)
+		return;
+}
+
+/* 换过的目录分量复原（只有换过才需要换回来） */
+static void orch_swap_restore(const char *from)
+{
+	struct stat lst;
+	char bak[4200];
+
+	if (lstat(from, &lst) == 0 && S_ISLNK(lst.st_mode)) {
+		unlink(from);
+		snprintf(bak, sizeof(bak), "%s.swapbak", from);
+		rename(bak, from);
+	}
+}
+
 #define OK(cond, name) do { \
 	if (cond) { n_ok++; printf("ok %s\n", name); } \
 	else { n_fail++; printf("FAIL %s (line %d)\n", name, __LINE__); } \
@@ -615,6 +657,16 @@ static char g_dbpath[192];
 static char g_psid[OCC_ID_LEN];
 static occ_orch *g_o;
 static const char *g_sim_env[2] = { "OCC_ORCH_SIM=1", NULL };
+/* sim:segv 子进程专用 env：子进程自己关掉消毒剂对 SIGSEGV 的接管
+ * （handle_segv=0）。要验证的是编排器对「死于信号」的判级（end=SIGNAL
+ * 且 signal=SIGSEGV）——插桩构建里子进程的消毒剂会接管 SIGSEGV、打报
+ * 告后以 exit(1) 干净退出，waitpid 看到的是退出码 1 而不是信号死亡：
+ * 这是插桩的伪影，不是产品面的行为。handle_segv=0 只作用于这个 sim
+ * 夹具子进程（每进程启动时各读各的 ASAN_OPTIONS），信号按缺省处置真
+ * 正致死——与普通构建里 raise(SIGSEGV) 的收场完全一致；判级断言保持
+ * 原样未放松。普通构建没有消毒剂，这个变量是无操作的。 */
+static const char *g_segv_env[3] = { "OCC_ORCH_SIM=1",
+				     "ASAN_OPTIONS=handle_segv=0", NULL };
 /* 就绪标记探针文件（B/C/D 各 case 的显式 stdout 路径） */
 static const char *g_outa, *g_outb, *g_outi, *g_outc, *g_outc2;
 static const char *g_outd1, *g_outd2;
@@ -1054,13 +1106,27 @@ static int unit_main(void)
 		OK(r.reviewed == 1, "a2-reviewed");
 		occ_orch_result_free(&r);
 	}
-	c = spawn_simple("sim:segv", 0);
-	if (c) {
-		OK(occ_orch_wait(c, &r, err, sizeof(err)) == 0, "a3-wait");
-		OK(r.end == OCC_ORCH_END_SIGNAL && r.signal == SIGSEGV,
-		   "a3-signal-segv");
-		OK(r.reviewed == 1, "a3-reviewed");
-		occ_orch_result_free(&r);
+	/* sim:segv 走 g_segv_env（子进程关掉消毒剂对信号的接管——见其
+	 * 注释）；判级断言本身不动。 */
+	{
+		occ_orch_spawn_opts sopts;
+
+		memset(&sopts, 0, sizeof(sopts));
+		sopts.prompt = "sim:segv";
+		sopts.parent_session = g_psid;
+		sopts.occ_bin = self_bin;
+		sopts.env = g_segv_env;
+		c = NULL;
+		OK(occ_orch_spawn(g_o, &sopts, &c, err,
+				  sizeof(err)) == OCC_ORCH_OK, "a3-spawn");
+		if (c) {
+			OK(occ_orch_wait(c, &r, err, sizeof(err)) == 0,
+			   "a3-wait");
+			OK(r.end == OCC_ORCH_END_SIGNAL &&
+			   r.signal == SIGSEGV, "a3-signal-segv");
+			OK(r.reviewed == 1, "a3-reviewed");
+			occ_orch_result_free(&r);
+		}
 	}
 	/* env 注入：附加项 + OCC_DB 同库自动注入（无任务面轻模式） */
 	{
@@ -1126,6 +1192,72 @@ static int unit_main(void)
 				OK(has, "a5-explicit-stdout-file");
 			}
 		}
+	}
+	/* stdout 尾窗：打开后的复核（检查与使用之间的时间窗）。尾窗路径
+	 * 取普通名（门前判普通件=放行），开文件前钩子把目录分量换成指
+	 * 向受保护树的链接——新码按 /proc/self/fd 真实路径再判一次名单，
+	 * 命中即关掉：一个字节都不读、尾窗如实缺席、一行 DENY/protected
+	 * 审计。红本没有这道复核（也没有钩子缝——换目录注入不进去），
+	 * 尾窗照读、断言恒红。夹具密钥一律假值。 */
+	{
+		occ_orch_spawn_opts so5;
+		occ_orch_child *c5 = NULL;
+		occ_orch_result r5;
+		char th[300], tl[340], tp[400], sopbuf[400];
+
+		snprintf(th, sizeof(th), "%s/toctou-home", tmpdir);
+		snprintf(tl, sizeof(tl), "%s/toctou-out", tmpdir);
+		mkdir(th, 0700);
+		snprintf(tp, sizeof(tp), "%s/.aikernel", th);
+		mkdir(tp, 0700);
+		snprintf(tp, sizeof(tp), "%s/.aikernel/audit.log", th);
+		{
+			FILE *f = fopen(tp, "wb");
+
+			if (f) {
+				fputs("fixture-not-a-key "
+				      "PROTECTED-TAIL-MARKER\n", f);
+				fclose(f);
+			}
+		}
+		mkdir(tl, 0700);
+		memset(&so5, 0, sizeof(so5));
+		so5.prompt = "sim:ok";
+		so5.occ_bin = self_bin;
+		so5.env = g_sim_env;
+		snprintf(sopbuf, sizeof(sopbuf), "%s/audit.log", tl);
+		so5.stdout_path = sopbuf;
+		c5 = NULL;
+		setenv("OCC_TEST_SWAP_FROM", tl, 1);
+		snprintf(tp, sizeof(tp), "%s/.aikernel", th);
+		setenv("OCC_TEST_SWAP_TO", tp, 1);
+		g_audit_n = 0;				/* B5.3：隔离本段审计 */
+		OK(occ_orch_spawn(g_o, &so5, &c5, err,
+				  sizeof(err)) == OCC_ORCH_OK, "a6-toctou-spawn");
+		if (c5) {
+			memset(&r5, 0, sizeof(r5));
+			OK(occ_orch_wait(c5, &r5, err, sizeof(err)) == 0,
+			   "a6-toctou-wait");
+			OK(r5.stdout_tail == NULL, "a6-toctou-tail-deny");
+			OK(!(r5.stdout_tail &&
+			     strstr(r5.stdout_tail, "PROTECTED-TAIL-MARKER")),
+			   "a6-toctou-no-content");
+			{
+				int di, dn = 0;
+
+				for (di = 0; di < g_audit_n; di++)
+					if (strstr(g_audit[di], "tool=orch") &&
+					    strstr(g_audit[di], "result=DENY") &&
+					    strstr(g_audit[di],
+						   "confirm=protected"))
+						dn++;
+				OK(dn == 1, "a6-toctou-audit");
+			}
+			occ_orch_result_free(&r5);
+		}
+		orch_swap_restore(tl);
+		unsetenv("OCC_TEST_SWAP_FROM");
+		unsetenv("OCC_TEST_SWAP_TO");
 	}
 	/* spawn 失败→任务 escalated 审计 */
 	{
@@ -2493,6 +2625,74 @@ static int unit_main(void)
 			OK(strstr(err2, "路径参数过长") != NULL,
 			   "orchf-long-result-err");
 			OK(cp == NULL, "orchf-long-result-no-child");
+
+			/* stderr 路径的边界格（stdout/result 两路已有，这
+			 * 路补齐）：恰等于运行时缓冲上限（95 字符）放行、
+			 * 超出一（96）拒绝——入口三路同判同句文案。 */
+			{
+				occ_orch_spawn_opts so6;
+				occ_orch_child *c6 = NULL;
+				occ_orch_result r6;
+				char p95[100], p96[100];
+				size_t pad;
+
+				pad = 95 - strlen(tmpdir) - 1;
+				OK(pad > 0 && pad < 90, "orchf-se-pad");
+				snprintf(p95, sizeof(p95), "%s/", tmpdir);
+				while (strlen(p95) < 95)
+					snprintf(p95 + strlen(p95),
+						 sizeof(p95) - strlen(p95),
+						 "e");
+				OK(strlen(p95) == 95, "orchf-se-len95");
+				/* 恰 95 的落点先建在场上（spawn 要把子进程
+				 * 的 stderr 重定向到它） */
+				{
+					int fd = open(p95, O_WRONLY | O_CREAT,
+						      0644);
+
+					OK(fd >= 0, "orchf-se-file-made");
+					if (fd >= 0)
+						close(fd);
+				}
+				memset(&so6, 0, sizeof(so6));
+				so6.prompt = "sim:ok";
+				so6.parent_session = g_psid;
+				so6.occ_bin = self_bin;
+				so6.env = g_sim_env;
+				so6.timeout_ms = 15000;
+				so6.stderr_path = p95;
+				c6 = NULL;
+				OK(occ_orch_spawn(g_o, &so6, &c6, err2,
+						  sizeof(err2)) == OCC_ORCH_OK,
+				   "orchf-se-95-allowed");
+				if (c6) {
+					memset(&r6, 0, sizeof(r6));
+					OK(occ_orch_wait(c6, &r6, err2,
+							 sizeof(err2)) == 0,
+					   "orchf-se-95-wait");
+					occ_orch_result_free(&r6);
+				}
+				snprintf(p96, sizeof(p96), "%s/", tmpdir);
+				while (strlen(p96) < 96)
+					snprintf(p96 + strlen(p96),
+						 sizeof(p96) - strlen(p96),
+						 "e");
+				OK(strlen(p96) == 96, "orchf-se-len96");
+				memset(&so6, 0, sizeof(so6));
+				so6.prompt = "sim:ok";
+				so6.parent_session = g_psid;
+				so6.occ_bin = self_bin;
+				so6.env = g_sim_env;
+				so6.timeout_ms = 15000;
+				so6.stderr_path = p96;
+				c6 = NULL;
+				OK(occ_orch_spawn(g_o, &so6, &c6, err2,
+						  sizeof(err2)) != OCC_ORCH_OK,
+				   "orchf-se-96-refused");
+				OK(strstr(err2, "路径参数过长") != NULL,
+				   "orchf-se-96-err");
+				OK(c6 == NULL, "orchf-se-96-no-child");
+			}
 		}
 	}
 

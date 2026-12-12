@@ -26,11 +26,64 @@
 #include "policy/ai_user_policy.h"		/* D3：审计桩签名同源 */
 
 static int fails;
+static int n_skip;
 
 #define CK(cond, name) do { \
 	if (cond) { printf("ok %s\n", name); } \
 	else { printf("FAIL %s\n", name); fails++; } \
 } while (0)
+
+/* ---- 沙箱可用性前置（判据同 occ occ_sandbox_bash_ex 的可用性门：
+ * 二进制定位同 sandbox.c sb_bin()——OCC_SANDBOX_BIN → AIKERNEL_SANDBOX_
+ * BIN → /usr/local/bin/aik-sandbox，可执行；--occ-probe 输出含
+ * --rw-path；非 root 还须含 --userns。不可用时需要沙箱真跑的用例诚
+ * 实跳过（摘要行写明跳过几条与原因），不再报假 FAIL；前置只挡「环境
+ * 里没有可用的沙箱」，不挡「沙箱本身坏了」——探测说可用而 run 失败
+ * 时用例照跑照红。沙箱可用的环境（门禁）一条不跳。 ---- */
+static int sandbox_usable(char *why, size_t whycap)
+{
+	const char *bin;
+	char cmd[1200];
+	static char probe[65536];	/* 采满整段输出再 strstr：occ 自己的
+					 * sb_probe 采到 1MB，旧版沙箱的
+					 * usage 文本超 512B，截断会误报缺
+					 * --rw-path */
+	FILE *p;
+	size_t n;
+
+	bin = getenv("OCC_SANDBOX_BIN");
+	if (!bin || !bin[0])
+		bin = getenv("AIKERNEL_SANDBOX_BIN");
+	if (!bin || !bin[0])
+		bin = "/usr/local/bin/aik-sandbox";
+	if (access(bin, X_OK) != 0) {
+		snprintf(why, whycap, "%s 不存在或不可执行", bin);
+		return 0;
+	}
+	if (strchr(bin, '\'')) {
+		snprintf(why, whycap, "%s 路径含单引号，无法安全探测", bin);
+		return 0;
+	}
+	snprintf(cmd, sizeof(cmd), "'%s' --occ-probe 2>/dev/null", bin);
+	p = popen(cmd, "r");
+	if (!p) {
+		snprintf(why, whycap, "%s --occ-probe 无法启动", bin);
+		return 0;
+	}
+	n = fread(probe, 1, sizeof(probe) - 1, p);
+	pclose(p);
+	probe[n] = '\0';
+	if (!strstr(probe, "--rw-path")) {
+		snprintf(why, whycap, "%s 探测缺 --rw-path（版本过旧）", bin);
+		return 0;
+	}
+	if (geteuid() != 0 && !strstr(probe, "--userns")) {
+		snprintf(why, whycap, "%s 探测缺 --userns（非 root 无特权沙箱）",
+			 bin);
+		return 0;
+	}
+	return 1;
+}
 
 /* ---- P-60/D3 审计桩 ----
  * 强定义压过 tools.c 的弱引用（本二进制不链 policy 对象）。截获
@@ -1513,9 +1566,12 @@ static void sec1_regression(void)
 int main(void)
 {
 	occ_w2_gate g;
+	char sb_why[256];
+	int sb_ok;
 
 	mkdir("/tmp/uxo_w2_trace", 0755);
 	mkdir("/tmp/uxo_w2_snap", 0755);
+	sb_ok = sandbox_usable(sb_why, sizeof(sb_why));
 
 	/* ---- 面1：分类器 ---- */
 	cls_case("write", "{\"path\":\"/etc/passwd\"}", "W2", "cls_write_etc");
@@ -1991,11 +2047,20 @@ int main(void)
 	{
 		occ_tool_result r;
 
-		run_tool("bash", B_ARGS("kill -0 1"), &g, &r);
-		CK(r.rc == 0 && r.text && strstr(r.text, "ERROR: W2") == NULL,
-		   "mx_bash_confirm_exec");
-		printf("  [mx_bash_confirm_exec] rc=%d %.90s\n", r.rc,
-		       r.text ? r.text : "");
+		if (!sb_ok) {
+			/* 需要沙箱真跑的格：环境里没有可用沙箱时诚实跳过
+			 * （探测说可用而跑不起来时照跑照红——不在此列）。 */
+			printf("SKIP mx_bash_confirm_exec（沙箱不可用：%s）\n",
+			       sb_why);
+			n_skip++;
+		} else {
+			run_tool("bash", B_ARGS("kill -0 1"), &g, &r);
+			CK(r.rc == 0 && r.text &&
+			   strstr(r.text, "ERROR: W2") == NULL,
+			   "mx_bash_confirm_exec");
+			printf("  [mx_bash_confirm_exec] rc=%d %.90s\n", r.rc,
+			       r.text ? r.text : "");
+		}
 		occ_tool_result_free(&r);
 	}
 
@@ -2914,6 +2979,12 @@ int main(void)
 		printf("test_w2gate: %d FAIL\n", fails);
 		return 1;
 	}
-	printf("test_w2gate: OK\n");
+	/* 跳过不许静默：有跳过时摘要行写出跳过了几条与原因（沙箱可用时
+	 * 为 0）。 */
+	if (n_skip)
+		printf("test_w2gate: OK（跳过 %d 条需要沙箱真跑的用例：%s）\n",
+		       n_skip, sb_why);
+	else
+		printf("test_w2gate: OK\n");
 	return 0;
 }

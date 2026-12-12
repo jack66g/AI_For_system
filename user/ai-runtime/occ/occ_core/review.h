@@ -158,7 +158,12 @@ int occ_review_run(occ_db *db, const char *task_id,
 int occ_review_prenote(occ_db *db, const char *task_id,
 		       const char *result_path);
 
-/* 文件 md5（小写十六进制 32 位）——机检 R-MD5 底座；0 成功 */
-int occ_review_md5_file(const char *path, char *hex, size_t hexlen);
+/* 文件 md5（小写十六进制 32 位）——机检 R-MD5 底座；0 成功。
+ * *deny（可 NULL）置 1=打开后的复核命中只读拒绝面（未读任何字节、
+ * 一行 DENY/protected 审计已落）——证据按不成立处理。 */
+int occ_review_md5_file(const char *path, char *hex, size_t hexlen, int *deny);
+
+/* API 版本钉：occ_review_md5_file 带 deny 尾参（同上）。 */
+#define OCC_REVIEW_MD5_DENY_ARG 1
 
 #endif /* _OCC_REVIEW_H */

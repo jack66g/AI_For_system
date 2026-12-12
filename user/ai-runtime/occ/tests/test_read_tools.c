@@ -1107,6 +1107,9 @@ static void test_process_list(void)
 	   js(p0, "cpu_pct") && ji(p0, "threads") >= 0, "proc-list-fields");
 	CK(!jo(p0, "cmdline"), "proc-list-no-cmdline-default");
 	audit_one("proc-list", OCC_T_PROCESS_LIST);
+	aik_json_free(j);
+	free(txt);
+	txt = NULL;
 
 	audit_reset();
 	j = run_j(OCC_T_PROCESS_LIST,
@@ -1136,6 +1139,9 @@ static void test_process_list(void)
 	CK(js(d, "cmdline") && strstr(js(d, "cmdline"), "[REDACTED]") &&
 	   !strstr(txt, "hunter2"), "proc-info-cmdline-redacted");
 	audit_one("proc-info", OCC_T_PROCESS_LIST);
+	aik_json_free(j);
+	free(txt);
+	txt = NULL;
 
 	j = run_j(OCC_T_PROCESS_LIST, "{\"action\":\"info\",\"pid\":999999}",
 		  0, &txt, &rc);
@@ -1218,6 +1224,8 @@ static void test_disk_usage(void)
 	   "disk-du-path-prefixed");
 	audit_one("disk-du", OCC_T_DISK_USAGE);
 	aik_json_free(j);
+	free(txt);
+	txt = NULL;
 
 	audit_reset();
 	j = run_j(OCC_T_DISK_USAGE, "{\"action\":\"stat\",\"path\":\"/tmp/h.txt\"}",
@@ -1613,6 +1621,8 @@ static void test_firewall_status(void)
 	   argv_safe() && argv_forbid_write(), "fw-runtime-argv");
 	audit_one("fw-runtime", OCC_T_FIREWALL_STATUS);
 	aik_json_free(j);
+	free(txt);
+	txt = NULL;
 
 	j = run_j(OCC_T_FIREWALL_STATUS,
 		  "{\"action\":\"runtime\",\"family\":\"inet6\"}", 0, NULL,
@@ -1760,6 +1770,8 @@ static void test_time_status(void)
 	CK(argv_has("show") && argv_has("--no-pager"), "time-status-argv");
 	audit_one("time-status", OCC_T_TIME_STATUS);
 	aik_json_free(j);
+	free(txt);
+	txt = NULL;
 
 	hook_reset();
 	g_out = "Server: 1.2.3.4 (ntp.example)\nOffset: +1.234ms\n"
@@ -2019,6 +2031,8 @@ static void test_conntrack_list(void)
 	audit_one("ct-list", OCC_T_CONNTRACK_LIST);
 	CK(audit_find("proto="), "ct-audit-proto");
 	aik_json_free(j);
+	free(txt);
+	txt = NULL;
 
 	j = run_j(OCC_T_CONNTRACK_LIST,
 		  "{\"action\":\"list\",\"proto\":\"tcp\"}", 0, NULL,

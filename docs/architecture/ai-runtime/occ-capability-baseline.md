@@ -1,9 +1,6 @@
 # 出厂 AI 真实视角能力基线（OCC-CAPABILITY-BASELINE）
 
-> B6（2026-12-01）：出厂内核已升 6.18.66；本文所有 `6.18.39` 版本串、文件行号与采集时间均为 B6 前口径，未随升级重测。
-
-
-> 由 `tools/audit_occ_capabilities.py --markdown` 生成，不手填；对象目录与缺口登记 import 自旧审计 `audit_capabilities.py`。
+> 由 `user/ai-runtime/executor/audit_occ_capabilities.py --markdown` 生成，不手填；对象目录与缺口登记 import 自旧审计 `audit_capabilities.py`。
 > §1–§12 是静态推断（求值规则见 §1）；§13 起是出厂机实测层（静态规则已按实测更正 5 条，见 §15.7）。
 
 ## 1. 口径
@@ -228,12 +225,12 @@
 | glob | R | 宿主 | 路径清单 | 任意可读目录；凭据与审计类名单门前拒、走查剪枝（sec2 1.3）；≤200 项、深度 24、无元数据 | 免确认 | tools.c:1159-1161,1234-1347 |
 | grep | R | 宿主 | 文件:行号:行 | 任意可读文件/目录；凭据与审计类名单门前拒、走查剪枝（sec2 1.3）；打开后按 /proc/self/fd 真实路径复核一次（时间窗）；朴素字节子串；≤100 行、单文件 ≤4MB、二进制跳过 | 免确认 | tools.c:1351-1352,1417-1456 |
 | bash | W1/W2 | 沙箱 | stdout+stderr 合流 + [exit=N] | 仅沙箱视图；workdir（显式给出或会话工作目录）落在受保护树（~/.aikernel、~/.occ）恒拒——显式=不进沙箱一行 DENY/protected 审计，会话工作目录=改走私有回退区；非 root 回退工作区=数据目录（XDG_DATA_HOME 或 ~/.local/share）下的 aikernel/work（归一后两段判定），不在受保护树；采集 ≤1MB、截 8KB、默认 60s；一调用一区 | W1 免确认；W2 root 控制台需确认，admin/API 拒绝 | occ_tools/sandbox.c:18-22,403-601；occ_tools/tools.c:3422-3564,3591-3596,3712-3740 |
-| write | W1/W2 | 宿主 | 一句结果文本 | 目标域=工作目录∪/tmp∪/var/ai∪$HOME（越界 W2；~/.occ、~/.aikernel 恒拒）；≤512KB；写前快照 | 域内免确认；越界同 W2 规则 | tools.c:447-471,845-867,869-928 |
-| edit | W1/W2 | 宿主 | 一句结果文本 | 同 write 域；oldString 唯一命中或 replaceAll；写前快照 | 同 write | tools.c:932-1045 |
+| write | W1/W2 | 宿主 | 一句结果文本 | 目标域=工作目录∪/tmp∪/var/ai∪$HOME（越界 W2；~/.occ、~/.aikernel 恒拒）；≤512KB；写前快照（读原文件打开后按 /proc/self/fd 真实路径复核一次名单，命中=快照不取、写也不做——快照是为了可撤回，取不到就不能写） | 域内免确认；越界同 W2 规则 | tools.c:447-471,845-867,869-928 |
+| edit | W1/W2 | 宿主 | 一句结果文本 | 同 write 域；oldString 唯一命中或 replaceAll；读（替换定位）与写回打开后各按 /proc/self/fd 真实路径复核一次名单（写回先不带 O_TRUNC 打开、复核过才截断；任一头命中=整体拒绝，写回命中一个字节都不写、原文件零触碰）；写前快照同 write | 同 write | tools.c:932-1045 |
 | rm | W1/W2 | 宿主 | 一句结果文本 | 同 write 域；仅普通文件与空目录；不落快照 | 同 write | tools.c:1049-1088 |
 | mv | W1/W2 | 宿主 | 一句结果文本 | 两端同 write 域；不覆盖已有目标、跨设备报错 | 同 write | tools.c:1090-1131 |
 | mkdir | W1/W2 | 宿主 | 一句结果文本 | 同 write 域；-p 语义 | 同 write | tools.c:1133-1155 |
-| config_write_network | R/W2 | 宿主 | show=关键行清单；write/remove=结果+生效指引 | 固定写 /etc/systemd/network/70-static-<iface>.network；出厂置位才注册 | show 免确认；write/remove 恒 W2 | tools.c:253-314,2967-3115,3632-3643；aik-console:155-157,203；aikernel-api.service:12 |
+| config_write_network | R/W2 | 宿主 | show=关键行清单（打开后按 /proc/self/fd 真实路径复核一次名单，命中件跳过不展示其内容）；write/remove=结果+生效指引 | 固定写 /etc/systemd/network/70-static-<iface>.network（写前快照同 write：复核命中=不写）；出厂置位才注册 | show 免确认；write/remove 恒 W2 | tools.c:253-314,2967-3115,3632-3643；aik-console:155-157,203；aikernel-api.service:12 |
 | service_status | R | 宿主只读 exec | aik-read/1 JSON（units / show properties / timers） | systemctl 只读动词：list-units/list-timers/show；固定 argv、无 shell、10s、≤6000B；start/stop/restart/enable/isolate 等写动词明确禁止 | 免确认（审计 confirm=read-tool） | read_tools.c:service_status；occ_tools.h:OCC_READ_TOOLS |
 | log_query | R | 宿主只读 exec / 原生读 | aik-read/1 JSON（records） | journalctl -o json / dmesg --time-format=iso / 白名单日志文件；unit/priority/since/limit；字段白名单 + 密钥样式脱敏；10s、≤6000B | 免确认（审计 confirm=read-tool） | read_tools.c:log_query；occ_tools.h:OCC_READ_TOOLS |
 | process_list | R | 原生读 /proc | aik-read/1 JSON（processes / status+io+cgroup） | list/top/info；pid/排序/limit；cmdline 默认不输出，include_cmdline=true 时脱敏截 256；不读 environ/smaps/fd；≤6000B | 免确认（审计 confirm=read-tool） | read_tools.c:process_list；occ_tools.h:OCC_READ_TOOLS |
@@ -251,7 +248,7 @@
 | audit_status | R | 原生读 | aik-read/1 JSON（chain：head/nodes/evicted/enable/period） | 只读 /proc/ai/audit 首行 + /sys/kernel/ai/chain/*；不输出审计记录正文；0400 需 root；≤6000B | 免确认（审计 confirm=read-tool） | read_tools.c:audit_status；occ_tools.h:OCC_READ_TOOLS |
 | recall | R | 宿主 SME HTTP | 检索结果文本（非 aik-read/1） | 按 query/layer 检索长期记忆；注册条件 OCC_ORCH_TOOLS \|\| OCC_RECALL_TOOL，task 不连带；SME 未跑时如实报错 | 免确认（审计 confirm=read-tool） | tools.c:275-292,327-338,432-453,576-585,5419 |
 
-- `read`/`grep`/`glob` 的路径限制现状（sec2 1.3，含复核补充；打开后复核为后续收口批次所加）：凭据与审计类名单（rd_cred_denied——/etc 口令、/etc/aikernel 门面、系统级 API 令牌与 TLS 网关私钥、~/.aikernel 点名含 audit.log 与席位/桥接、私钥基名、~/.occ 会话树、/var/log/aikernel 正式审计账本（含轮转族））在门前拒，审计一行 DENY confirm=protected；grep/glob 走查剪枝；read/grep（grep 经 read_whole，read 同）与 file_hash 在打开文件之后、读第一个字节之前按 /proc/self/fd 的真实路径再判一次名单（检查与使用之间的时间窗；解析不出来按拒）。间接读面（路径不经模型直接参数：task read_result 的结果文件、review 的结果文件与 md5/contains 证据、编排器的 stdout 尾窗）打开前共用同一份判定 occ_read_denied，相对写法先按进程工作目录归一成绝对路径，解析不出来按读不到处理。/proc、/sys、/dev 与流状态目录只拦 file_hash 不拦这三件（范围只有凭据与审计类）。上限不变：单文件 4MB、含 NUL 拒读、默认 500 行/次、glob 200 项、grep 100 行、结果截 8KB。
+- `read`/`grep`/`glob` 的路径限制现状（sec2 1.3，含复核补充；打开后复核为后续收口批次所加，本批次扩到间接读面与写面）：凭据与审计类名单（rd_cred_denied——/etc 口令、/etc/aikernel 门面、系统级 API 令牌与 TLS 网关私钥、~/.aikernel 点名含 audit.log 与席位/桥接、私钥基名、~/.occ 会话树、/var/log/aikernel 正式审计账本（含轮转族））在门前拒，审计一行 DENY confirm=protected；grep/glob 走查剪枝；read/grep（grep 经 read_whole，read 同）与 file_hash 在打开文件之后、读第一个字节之前按 /proc/self/fd 的真实路径再判一次名单（检查与使用之间的时间窗；解析不出来按拒）。间接读面（路径不经模型直接参数：task read_result 的结果文件、review 的结果文件与 md5/contains 证据、编排器的 stdout 尾窗、网配展示的每件配置）打开前共用同一份判定 occ_read_denied，相对写法先按进程工作目录归一成绝对路径，解析不出来按读不到处理（拒绝明细分开说：命中名单≠读不到，归一后放不下不冒充命中）。task read_result 归一失败=拒绝不再放行，读的就是门前判过的那条归一路径。间接读点打开之后、读第一个字节之前也按 /proc/self/fd 的真实路径再判一次名单：命中即关掉（review 结果文件按「缺失」不通过、证据按不成立、编排器尾窗如实缺席、网配展示跳过该件），一行 DENY/protected 审计。写面：edit 的读（替换定位）与写回、write 与 config_write_network 的写前快照读原文件，同样过打开后复核；edit 写回先不带 O_TRUNC 打开、复核过才截断（命中一个字节都不写、原文件零触碰），读或写任何一头命中=这次编辑整体拒绝；快照命中=快照不取、随后的写也不做（快照是为了可撤回，取不到就不能写）。/proc、/sys、/dev 与流状态目录只拦 file_hash 不拦这三件（范围只有凭据与审计类）。上限不变：单文件 4MB、含 NUL 拒读、默认 500 行/次、glob 200 项、grep 100 行、结果截 8KB。
 - bash 的 workdir：显式给出且落在受保护树（~/.aikernel、~/.occ）=门前恒拒（不进沙箱、一行 DENY confirm=protected、与写工具同一句拒绝文案，任何档位与确认不豁免；执行面 sb_nonroot_workdir 另有同判定兜底）；会话工作目录落在受保护树=改走私有回退区（stderr 如实打出实际工作区，受保护树零变化）；非 root 缺省回退工作区=数据目录（XDG_DATA_HOME 或 ~/.local/share）下的 aikernel/work（0700 懒建；先归一再判、建完取真实路径再判一次，返回/挂载的就是归一后的路径），不在受保护树里——旧落点 $HOME/.aikernel/work 停用（不搬不删）。
 - 宿主工具与沙箱看到的是两套文件系统，只有 bash 的工作目录是共享的（`--rw-path`）：`write /tmp/x` 写的是宿主 /tmp，`bash cat /tmp/x` 看的是沙箱里的空 tmpfs。
 - `write` 的域含整个 $HOME（`~/.aikernel` 与 `~/.occ` 除外——两棵子树任何档位都拒）：root 身份下 $HOME=/root，写 /root/.bashrc、/root/.ssh/authorized_keys 都是 W1（免确认）。
@@ -492,10 +489,11 @@
 | F21 | 写域=工作目录∪/tmp∪/var/ai∪$HOME，~/.occ 与 ~/.aikernel 恒拒 | 成立 |
 | F22 | model.toml/provider.toml 被拷入沙箱 /root/.aikernel | 成立 |
 | F23 | W2 档位取自 policy（按 uid）；headless 须显式 --allow-w2 | 成立 |
-| F24 | 三入口置 OCC_READ_TOOLS=1/OCC_RECALL_TOOL=1（console 4 条真执行行；api/desktop 各两行 Environment；desktop 两份逐字一致；gate-only 两行不加） | 成立 |
+| F24 | 出厂入口置 OCC_READ_TOOLS=1/OCC_RECALL_TOOL=1（文字四处与原生席位各显式传入；api 与 desktop Web 保留原声明；gate-only 两行不加） | 成立 |
 | F25 | 读工具默认关：OCC_READ_TOOLS/OCC_RECALL_TOOL 只有 getenv 闸、源码无 setenv 默认开；三入口 env 不置 OCC_ORCH_TOOLS（桌面 dtchat 显式置 0，见 F27）；task 由 occ_orch_tools_enabled 闸（B5.3 起缺省开）注册 | 成立 |
-| F27 | B5.3：task 缺省开 + 子代理 env 白名单/深度闸/PDEATHSIG/最小工具表；plan 白名单单源；netlink 五命令固定面+发送前审计；/act 出厂 403 write_disabled 且构建期断言二进制含闸；~/.occ 新建 0700/0600（含 sessions.db） | 成立 |
 | F26 | 桌面确认通道：confirm 帧/env 仅桌面入口；W1 确认门在 plan/read_only 之后、W2 之前；确认/模型端点存在且静态壳拦截；不传 --allow-w2 | 成立 |
+| F27 | B5.3：task 缺省开 + 子代理 env 白名单/深度闸/PDEATHSIG/最小工具表；plan 白名单单源；netlink 五命令固定面+发送前审计；/act 出厂 403 write_disabled 且构建期断言二进制含闸；~/.occ 新建 0700/0600（含 sessions.db） | 成立 |
+| F28 | 打开后复核扩面：间接读面（task read_result/review 结果文件与md5·contains 证据/编排器 stdout 尾窗/网配展示）与写面（edit 的读与写回、write·config_write_network 写前快照）各按 /proc/self/fd真实路径再判一次名单；edit 写回先不带 O_TRUNC 打开、复核过才截断；快照复核命中=-2 专用码（调用方拒绝写）；read_result 归一失败即拒、读门前判过的归一路径 | 成立 |
 
 ## 13. 实测层
 
@@ -862,4 +860,4 @@
 | 173 | `cat /sys/kernel/ai/model_out` |
 | 183 | `aikctl session list` |
 
-<!-- MAPPING_SHA256: 073a6cfe011744231d49adcc9a06f498e7f36f212c16bc0ce9b24506e9725d11 -->
+<!-- MAPPING_SHA256: e0fd8ec7ccee6379306189f8a439568ac3b412e2fca23a30f7c503625aa09b07 -->

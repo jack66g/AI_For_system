@@ -528,7 +528,11 @@ static int sb_private_workdir(char *buf, size_t len)
 		size_t rl = strlen(real);
 		char *slash;
 
-		if (rl + 2 > sizeof(parent))
+		/* parent 装 real 本体加 NUL 各一：恰好 4095 字符的 real 也
+		 * 容得住（多留 1 字节会把边界落点误拒——量入为出，不裕量）。
+		 * 实践可达性受上一步 mkdir 链的 rl+24<sizeof(comp) 上限约
+		 * 束（rl≤4071），但这里的界按真实需求写，不靠上游巧合。 */
+		if (rl + 1 > sizeof(parent))
 			return -1;
 		memcpy(parent, real, rl + 1);
 		slash = strrchr(parent, '/');

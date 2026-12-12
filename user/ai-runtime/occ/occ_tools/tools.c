@@ -1248,17 +1248,24 @@ int occ_read_fd_denied(int fd)
  * 单两步此前三处三写，收成一份）。空串、归一后放不下、解析不出来=
  * 「读不到」（返回 1，不落审计——不是命中名单）；命中=一行 DENY/
  * protected 审计（tool=调用方名字，args 摘要 "-"，与 w2 口径一致）
- * 并返回 1。返回 0 时 buf 已是归一后的绝对路径，调用方用它打开。 */
-int occ_read_rel_denied(const char *tool, char *buf, size_t cap)
+ * 并返回 1。返回 0 时 buf 已是归一后的绝对路径，调用方用它打开。
+ * *hit（可 NULL）区分两种「不读」：1=命中名单（审计已落）、0=读不到
+ * （空串/解析不出来/归一后放不下）——调用方的拒绝明细要分开说：
+ * 放不下就是放不下，不冒充命中。 */
+int occ_read_rel_denied(const char *tool, char *buf, size_t cap, int *hit)
 {
 	char abs[OCC_RESOLVE_PATH_MAX];
 
+	if (hit)
+		*hit = 0;
 	if (!buf || !buf[0])
 		return 1;
 	if (occ_resolve_path(".", buf, abs, sizeof(abs)))
 		return 1;
 	if (occ_read_denied(abs)) {
 		occ_audit_deny_protected(tool, NULL);
+		if (hit)
+			*hit = 1;
 		return 1;
 	}
 	if (strlen(abs) + 1 > cap)
@@ -1267,13 +1274,16 @@ int occ_read_rel_denied(const char *tool, char *buf, size_t cap)
 	return 0;
 }
 
-/* 时间窗测试钩子（读点接两处：read_whole——read/grep/edit 共用；与
- * read_tools.c 的 rd_hash_file——file_hash）。生产实现为空（本文件这
- * 个弱定义；出货二进制里没有任何按环境换路径的行为），单测以强定义
- * 覆盖：在「门前的判定之后、open() 之前」把路径上的一级目录换成指向
- * 受保护树的符号链接，确定性复现检查与使用之间的时间窗（不靠 sleep
- * 碰运气）。钩子只做调用方本就能做的 rename+symlink，不提权、不绕过
- * 任何判定——打开后的 /proc/self/fd 复核照常把关。 */
+/* 时间窗测试钩子（读点接多处：本文件 read_whole——read/grep/edit/
+ * netcfg 展示/写前快照共用——与 tool_edit 的写回、read_file_head——
+ * task read_result；read_tools.c 的 rd_hash_file——file_hash；review.c
+ * 的 read_file_cap 与 occ_review_md5_file；orch.c 的 read_stdout_tail）。
+ * 生产实现为空（本文件这个弱定义；出货二进制里没有任何按环境换路径
+ * 的行为），单测以强定义覆盖：在「门前的判定之后、open() 之前」把路
+ * 径上的一级目录换成指向受保护树的符号链接，确定性复现检查与使用之
+ * 间的时间窗（不靠 sleep 碰运气）。钩子只做调用方本就能做的
+ * rename+symlink，不提权、不绕过任何判定——打开后的 /proc/self/fd
+ * 复核照常把关。 */
 __attribute__((weak)) void occ_test_dir_swap_hook(const char *path)
 {
 	(void)path;			/* 生产：空实现（见 occ_tools.h） */
@@ -1315,12 +1325,13 @@ static int read_whole(const char *path, size_t max, char **out, size_t *len,
 	/* 打开后的复核（时间窗兜底）：真实路径命中读面名单即关掉拒——
 	 * 一行 DENY/protected 审计（audit_tool=调用方工具名；参数摘要走
 	 * "-"，与 w2 口径一致）；拒绝文案交给调用方的失败路（门前判定
-	 * 已有人话，这里不再重复）。audit_tool=NULL 的调用方不接复核——
-	 * 工单口径只接读面（read/grep；edit 的读是替换定位，写侧有守卫
-	 * 面；快照/网配展示各有自己的域判定，不在此扩）。 */
+	 * 已有人话，这里不再重复）。audit_tool=NULL 的调用方不接复核
+	 * （不接复核的调用方各自另有域判定）。命中一律 errno=EPERM——
+	 * 与 fopen 本身的权限错（EACCES）分开，调用方靠它区分「命中拒」
+	 * 与「普通读失败」（快照的命中拒=连写也不做）。 */
 	if (audit_tool && occ_read_fd_denied(fileno(f))) {
 		fclose(f);
-		errno = EACCES;
+		errno = EPERM;
 		occ_audit_deny_protected(audit_tool ? audit_tool : "read",
 					 NULL);
 		return -1;
@@ -1766,9 +1777,16 @@ static int tool_write(const occ_tool_ctx *ctx, occ_args *a, occ_obuf *o)
 	}
 	if (write_guard(ctx, abs, o))
 		return -1;
-	/* 快照 stage（原文件不存在 → ABSENT 墓碑；/undo 地基，b2 接） */
-	occ_snapshot_stage(ctx->db, ctx->snaproot, ctx->session_id,
-			   ctx->msg_id, abs, snapbuf, sizeof(snapbuf));
+	/* 快照 stage（原文件不存在 → ABSENT 墓碑；/undo 地基，b2 接）。
+	 * 快照读原文件也过打开后的复核（时间窗兜底）：命中=-2，快照不取
+	 * ——快照是为了可撤回，取不到就不能写，这次写整体拒绝。 */
+	if (occ_snapshot_stage(ctx->db, ctx->snaproot, ctx->session_id,
+			       ctx->msg_id, abs, snapbuf, sizeof(snapbuf),
+			       OCC_T_WRITE) == -2) {
+		occ_ob_printf(o, L_("ERROR: %s 写前快照被拒（原文件命中只读拒绝面，快照取不到就不写）：%s"),
+			      OCC_T_WRITE, abs);
+		return -1;
+	}
 	/* 父目录递归建 */
 	{
 		char *slash = strrchr(abs, '/');
@@ -1832,7 +1850,11 @@ static int tool_edit(const occ_tool_ctx *ctx, occ_args *a, occ_obuf *o)
 	}
 	if (write_guard(ctx, abs, o))
 		return -1;
-	if (read_whole(abs, 8 * 1024 * 1024, &data, &len, NULL)) {
+	/* 读（替换定位）也过打开后的复核（audit_tool=edit）：门前守卫判
+	 * 的是归一路径字串，判完到 open 之间一级目录可被换成指向受保护
+	 * 树的链接——命中即关掉拒（读或写任何一头命中，这次编辑整体拒
+	 * 绝），一行 DENY/protected 审计。 */
+	if (read_whole(abs, 8 * 1024 * 1024, &data, &len, OCC_T_EDIT)) {
 		if (errno == EFBIG) {
 			occ_ob_printf(o, L_("ERROR: edit %s 过大（上限 8MB）"), abs);
 		} else {
@@ -1858,9 +1880,17 @@ static int tool_edit(const occ_tool_ctx *ctx, occ_args *a, occ_obuf *o)
 		occ_ob_printf(o, L_("ERROR: edit %s oldString 命中 %zu 处——需改到唯一片段，或 replaceAll=true"), abs, nocc);
 		return -1;
 	}
-	/* 快照 stage（原文件必然存在——上面 read_whole 已证） */
-	occ_snapshot_stage(ctx->db, ctx->snaproot, ctx->session_id,
-			   ctx->msg_id, abs, snapbuf, sizeof(snapbuf));
+	/* 快照 stage（原文件必然存在——上面 read_whole 已证）。快照读原
+	 * 文件也过打开后的复核：命中=-2，快照不取（快照是为了可撤回，
+	 * 取不到就不能写），这次编辑整体拒绝。 */
+	if (occ_snapshot_stage(ctx->db, ctx->snaproot, ctx->session_id,
+			       ctx->msg_id, abs, snapbuf, sizeof(snapbuf),
+			       OCC_T_EDIT) == -2) {
+		free(data);
+		occ_ob_printf(o, L_("ERROR: %s 写前快照被拒（原文件命中只读拒绝面，快照取不到就不写）：%s"),
+			      OCC_T_EDIT, abs);
+		return -1;
+	}
 
 	out = malloc(len + (nnew > nold ? (nnew - nold) * nocc : 0) + 1);
 	if (!out) {
@@ -1895,12 +1925,49 @@ static int tool_edit(const occ_tool_ctx *ctx, occ_args *a, occ_obuf *o)
 		*dst = '\0';
 		olen = (size_t)(dst - out);
 	}
-	f = fopen(abs, "wb");
-	if (!f) {
-		free(data);
-		free(out);
-		occ_ob_printf(o, L_("ERROR: edit 打开 %s 失败：%s"), abs, strerror(errno));
-		return -1;
+	/* 写回面（时间窗兜底）：门前守卫判的是归一路径字串，判完到写回
+	 * 打开之间一级目录可被换成指向受保护树的链接——fopen "wb" 的
+	 * O_TRUNC 会顺着链接把受保护件截断。所以先不带 O_TRUNC 打开，
+	 * 按 /proc/self/fd 的真实路径复核一次名单，命中即关掉：一个字
+	 * 节都不写、原文件（含被换进去的受保护件）零触碰；核过才截断清
+	 * 旧长度再写（读或写任何一头命中，这次编辑整体拒绝；命中一行
+	 * DENY/protected 审计）。 */
+	{
+		int wfd;
+
+		/* 时间窗测试钩子（生产 no-op）：写回打开前的确定性换目录
+		 * 复现（见 occ_test_dir_swap_hook 注释）。 */
+		occ_test_dir_swap_hook(abs);
+		wfd = open(abs, O_WRONLY | O_CREAT, 0666);
+		if (wfd < 0) {
+			free(data);
+			free(out);
+			occ_ob_printf(o, L_("ERROR: edit 打开 %s 失败：%s"), abs, strerror(errno));
+			return -1;
+		}
+		if (occ_read_fd_denied(wfd)) {
+			close(wfd);
+			free(data);
+			free(out);
+			occ_audit_deny_protected(OCC_T_EDIT, NULL);
+			occ_ob_printf(o, L_("ERROR: edit 写回目标命中只读拒绝面——一个字节都不写：%.60s"), abs);
+			return -1;
+		}
+		if (ftruncate(wfd, 0)) {
+			close(wfd);
+			free(data);
+			free(out);
+			occ_ob_printf(o, L_("ERROR: edit %s 写入失败：%s"), abs, strerror(errno));
+			return -1;
+		}
+		f = fdopen(wfd, "wb");
+		if (!f) {
+			close(wfd);
+			free(data);
+			free(out);
+			occ_ob_printf(o, L_("ERROR: edit 打开 %s 失败：%s"), abs, strerror(errno));
+			return -1;
+		}
 	}
 	if (olen && fwrite(out, 1, olen, f) != olen) {
 		fclose(f);
@@ -2446,18 +2513,34 @@ static void sb_free(struct sbuf *b)
 	memset(b, 0, sizeof(*b));
 }
 
-/* 文件头窗读取（read_result 报告摘要；失败 NULL） */
-static char *read_file_head(const char *path, size_t max)
+/* 文件头窗读取（read_result 报告摘要；失败 NULL）。*deny（可 NULL）
+ * 置 1=打开后的复核命中读面名单（未读任何字节、审计由调用方按其拒绝
+ * 口径落）。 */
+static char *read_file_head(const char *path, size_t max, int *deny)
 {
 	int fd;
 	char *buf;
 	ssize_t got;
 
+	if (deny)
+		*deny = 0;
 	if (!path || !path[0])
 		return NULL;
+	/* 时间窗测试钩子（生产 no-op）：门前的判定到这里 open 之间换目录
+	 * 分量的确定性复现（见函数注释）。 */
+	occ_test_dir_swap_hook(path);
 	fd = open(path, O_RDONLY);
 	if (fd < 0)
 		return NULL;
+	/* 打开后的复核（时间窗兜底）：间接读面的门前面判的是路径字串，
+	 * 判完到 open 之间路径分量可被换成符号链接。按 /proc/self/fd 取
+	 * 内核给的真实路径再判一次名单；命中即关掉、一个字节都不读。 */
+	if (occ_read_fd_denied(fd)) {
+		close(fd);
+		if (deny)
+			*deny = 1;
+		return NULL;
+	}
 	buf = malloc(max + 1);
 	if (!buf) {
 		close(fd);
@@ -3451,19 +3534,32 @@ static int task_read_result(const occ_tool_ctx *ctx, occ_args *a,
 	if (rp && rp[0]) {
 		/* 间接读面：结果文件路径来自运行时注册表与任务事件流兜底
 		 * （不经模型直接参数——事件里若有任意路径，这里就是绕过
-		 * 读面名单的读手）。打开前过读面名单，命中即拒：不读文件、
-		 * 回话不带内容，一行 DENY/protected 审计。
-		 * 口径注记：归一按会话工作目录（resolve_arg_path/ctx_cwd
-		 * ——注册表/事件里的路径以派发方视角落地）；与 review/orch
-		 * 的共用入口 occ_read_rel_denied（进程 cwd 口径、「解析不
-		 * 出=不读」）不同——本处「解析不出放行读原文」是既有口径
-		 * （另立尾巴单议），故不经那个入口。缓冲按
+		 * 读面名单的读手）。打开前过读面名单：归一不出来=看不清，
+		 * 与命中一样 fail-closed 拒绝（不再放行读原文——安全相关
+		 * 的默认是拒绝）；命中即拒：不读文件、回话不带内容，一行
+		 * DENY/protected 审计。读的就是归一后的绝对路径——门前判
+		 * 的和打开的是同一路径（相对写法按会话工作目录归一；旧码
+		 * 判归一路、读原串，相对路径在判与读之间落点可以不同）。
+		 * 打开后再按 /proc/self/fd 真实路径复核一次（时间窗兜底，
+		 * 命中同口径拒绝）。归一按会话工作目录（resolve_arg_path/
+		 * ctx_cwd——注册表/事件里的路径以派发方视角落地）；与
+		 * review/orch 的共用入口 occ_read_rel_denied（进程 cwd 口
+		 * 径）不同 base，故不经那个入口。缓冲按
 		 * OCC_RESOLVE_PATH_MAX（occ_resolve_path 对放不下诚实失
 		 * 败，绝不截断）。 */
 		char rabs[OCC_RESOLVE_PATH_MAX];
+		int fd_deny = 0;
 
-		if (resolve_arg_path(ctx, rp, rabs, sizeof(rabs)) == 0 &&
-		    occ_read_denied(rabs)) {
+		if (resolve_arg_path(ctx, rp, rabs, sizeof(rabs)) != 0) {
+			/* 归一不出来=看不清：不读。拒绝明细分开说——放不
+			 * 下/解析不出来不是命中名单，不冒充命中、不落
+			 * DENY/protected 审计（与共用入口的口径一致）。 */
+			occ_task_row_free(&trow);
+			return jerr(o, NULL, "%s%.80s",
+				    L_("read_result 结果文件路径无法归一（解析不出来或归一后放不下）——不读取："),
+				    rp);
+		}
+		if (occ_read_denied(rabs)) {
 			occ_task_row_free(&trow);
 			occ_audit_deny_protected(OCC_T_TASK, NULL);
 			/* 人话回话只报拒绝与路径，不带文件内容（与三件只读
@@ -3472,7 +3568,14 @@ static int task_read_result(const occ_tool_ctx *ctx, occ_args *a,
 				    L_("read_result 结果文件路径命中只读拒绝面（AI 凭据、审计账本、桌面席位令牌、桥接凭据、系统口令/私钥、会话库）——不读取："),
 				    rabs);
 		}
-		report = read_file_head(rp, 4096);
+		report = read_file_head(rabs, 4096, &fd_deny);
+		if (fd_deny) {
+			occ_task_row_free(&trow);
+			occ_audit_deny_protected(OCC_T_TASK, NULL);
+			return jerr(o, NULL, "%s%s",
+				    L_("read_result 结果文件路径命中只读拒绝面（AI 凭据、审计账本、桌面席位令牌、桥接凭据、系统口令/私钥、会话库）——不读取："),
+				    rabs);
+		}
 	}
 	/* 终局 result 事件摘要（E2 collect 落的 end/exit_code/stdout_path）
 	 * + E4 机械预判（occ_review_prenote 落的 machine_verdict 事件） */
@@ -3961,7 +4064,14 @@ static int tool_netcfg(const occ_tool_ctx *ctx, occ_args *a, occ_obuf *o)
 			    !strstr(de->d_name, iface))
 				continue;
 			snprintf(fp, sizeof(fp), "%s/%s", dir, de->d_name);
-			if (read_whole(fp, 8192, &buf, &n, NULL) != 0)
+			/* 网配展示的读也过打开后的复核（audit_tool=本工具）：
+			 * 展示目录里的条目可以是符号链接（或目录分量被换成
+			 * 链接），打开后按 /proc/self/fd 的真实路径再判一次
+			 * 名单，命中即跳过该件、不展示其内容（一行 DENY/
+			 * protected 审计）。名单是凭据与审计类——展示域里的
+			 * .network 配置本身不在名单上，接复核防的是「打开的
+			 * 东西顺着链接落到名单件上」。 */
+			if (read_whole(fp, 8192, &buf, &n, OCC_T_NETCFG) != 0)
 				continue;
 			found++;
 			occ_ob_printf(o, "-- %s --", de->d_name);
@@ -4049,10 +4159,17 @@ static int tool_netcfg(const occ_tool_ctx *ctx, occ_args *a, occ_obuf *o)
 				occ_ob_puts(o, L_("ERROR: dns 非法（逗号分隔 IPv4，如 223.5.5.5,1.1.1.1）"));
 				return -1;
 			}
-			/* 快照 stage（undo 地基；与 write 工具同口径） */
-			occ_snapshot_stage(ctx->db, ctx->snaproot,
-					   ctx->session_id, ctx->msg_id, path,
-					   snapbuf, sizeof(snapbuf));
+			/* 快照 stage（undo 地基；与 write 工具同口径）。命中
+			 * 打开后的复核=-2：快照取不到就不写（可撤回性优先），
+			 * 这次写入整体拒绝。 */
+			if (occ_snapshot_stage(ctx->db, ctx->snaproot,
+					       ctx->session_id, ctx->msg_id,
+					       path, snapbuf, sizeof(snapbuf),
+					       OCC_T_NETCFG) == -2) {
+				occ_ob_printf(o, L_("ERROR: %s 写前快照被拒（原文件命中只读拒绝面，快照取不到就不写）：%s"),
+					      OCC_T_NETCFG, path);
+				return -1;
+			}
 			f = fopen(path, "wb");
 			if (!f) {
 				occ_ob_printf(o, L_("ERROR: 打开 %s 失败：%s"), path, strerror(errno));
@@ -4082,7 +4199,8 @@ static int tool_netcfg(const occ_tool_ctx *ctx, occ_args *a, occ_obuf *o)
 
 int occ_snapshot_stage(occ_db *db, const char *snaproot,
 		       const char *session_id, const char *msg_id,
-		       const char *abs_path, char *buf, size_t buflen)
+		       const char *abs_path, char *buf, size_t buflen,
+		       const char *audit_tool)
 {
 	char dir[4300], dst[12512], mangled[8192];
 	char *data = NULL;
@@ -4126,7 +4244,15 @@ int occ_snapshot_stage(occ_db *db, const char *snaproot,
 		if (!access(probe, F_OK))
 			return 0;
 	}
-	if (read_whole(abs_path, 64 * 1024 * 1024, &data, &len, NULL)) {
+	/* 读原文件也过打开后的复核（audit_tool=调用方工具名）：门前守卫
+	 * 判完到快照 open 之间路径分量可被换成指向受保护树的链接——命中
+	 * 即拒绝并返回 -2，快照不取、也不落墓碑（调用方须就此放弃本次
+	 * 写：快照是为了可撤回，取不到就不能写；更不能把受保护件内容收
+	 * 进快照树）。EPERM 由 read_whole 的复核命中专用，与普通读失败
+	 * （EACCES 等）区分开。 */
+	if (read_whole(abs_path, 64 * 1024 * 1024, &data, &len, audit_tool)) {
+		if (errno == EPERM)
+			return -2;	/* 复核命中：快照不取（调用方拒绝写） */
 		if (errno != ENOENT) {
 			fprintf(stderr, "occ-snap: read %s: %s\n", abs_path,
 				strerror(errno));

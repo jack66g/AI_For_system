@@ -41,6 +41,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <errno.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -97,6 +98,24 @@ static void audit_reset(void)
 	g_audit_n = 0;
 }
 
+/* DENY/protected 行计数（可按 tool 过滤）——工具调用面本身还有 R 面
+ * 与任务面的审计行，数总行数没有意义。 */
+static int audit_deny_count(const char *tool)
+{
+	int i, n = 0;
+	char want[48];
+
+	snprintf(want, sizeof(want), " tool=%s ", tool ? tool : "");
+	for (i = 0; i < g_audit_n; i++)
+		if (strstr(g_audit[i], "result=DENY") &&
+		    strstr(g_audit[i], "confirm=protected")) {
+			if (tool && !strstr(g_audit[i], want))
+				continue;
+			n++;
+		}
+	return n;
+}
+
 /* 恰一行 DENY confirm=protected */
 static int audit_deny_protected_row(void)
 {
@@ -105,7 +124,76 @@ static int audit_deny_protected_row(void)
 	       strstr(g_audit[0], "confirm=protected") != NULL;
 }
 
-static char tmpdir[128];
+/* 时间窗测试钩子的强定义（压过 tools.c 的弱空实现；生产二进制不含
+ * 这段，也不引用任何环境变量名）：OCC_TEST_SWAP_FROM/OCC_TEST_SWAP_
+ * TO 都设、非空，且 path 落在 FROM 之下时，把 FROM 改名挪走、原位换
+ * 成指向 TO 的符号链接——单测借此在「门前的判定之后、open() 之前」
+ * 确定性地换掉路径上的一级目录。只做调用方本就能做的 rename+symlink，
+ * 不提权、不绕过判定（打开后的 /proc/self/fd 复核照常把关）。
+ * OCC_TEST_SWAP_AT=N（可缺省）：只从本程序内第 N 次起才换——一条调
+ * 用链上有多个读点（读、快照、写回各有 open）时用它选准接住哪一跳；
+ * 换值即重计数。 */
+void occ_test_dir_swap_hook(const char *path)
+{
+	const char *from = getenv("OCC_TEST_SWAP_FROM");
+	const char *to = getenv("OCC_TEST_SWAP_TO");
+	const char *at = getenv("OCC_TEST_SWAP_AT");
+	static char last_at[16];
+	static int cnt;
+	char bak[4200];
+	size_t fl;
+	long atn = 0;
+
+	if (!path || !from || !from[0] || !to || !to[0])
+		return;
+	if (at && at[0]) {
+		if (strcmp(at, last_at)) {
+			snprintf(last_at, sizeof(last_at), "%s", at);
+			cnt = 0;
+		}
+		atn = atol(at);
+		if (atn > 0 && ++cnt < (int)atn)
+			return;		/* 未到序号：这一跳不换 */
+	}
+	fl = strlen(from);
+	if (strncmp(path, from, fl) || path[fl] != '/' ||
+	    fl + sizeof(".swapbak") >= sizeof(bak))
+		return;
+	snprintf(bak, sizeof(bak), "%s.swapbak", from);
+	if (rename(from, bak))
+		return;			/* 挪不动（目录没了等）：不换 */
+	/* 原位已是链接等情形建不出：建不出就作罢——打开后的复核与门前
+	 * 的判定不受影响。 */
+	if (symlink(to, from) && errno != EEXIST)
+		return;
+}
+
+/* 换过的目录分量复原（只有换过才需要换回来） */
+static void swap_restore(const char *from)
+{
+	struct stat lst;
+	char bak[4200];
+
+	if (lstat(from, &lst) == 0 && S_ISLNK(lst.st_mode)) {
+		unlink(from);
+		snprintf(bak, sizeof(bak), "%s.swapbak", from);
+		rename(bak, from);
+	}
+}
+
+/* md5 调用垫片：新源码的 occ_review_md5_file 带 deny 尾参（版本钉
+	 * OCC_REVIEW_MD5_DENY_ARG），旧源码没有——同一份测试文件在两边源码
+ * 上都可编译、语义一致（NULL=不取 deny 信号的直调格）。 */
+	static int rv_md5(const char *path, char *hex, size_t hexlen)
+	{
+	#ifdef OCC_REVIEW_MD5_DENY_ARG
+		return occ_review_md5_file(path, hex, hexlen, NULL);
+	#else
+		return occ_review_md5_file(path, hex, hexlen);
+	#endif
+	}
+
+	static char tmpdir[128];
 static char self_bin[420];		/* /proc/self/exe：自 exec 用 */
 
 static occ_db *g_db;
@@ -262,23 +350,23 @@ static void sec_md5(void)
 
 	snprintf(path, sizeof(path), "%s/md5_empty.bin", tmpdir);
 	write_file(path, "");
-	OK(occ_review_md5_file(path, hex, sizeof(hex)) == 0 &&
+	OK(rv_md5(path, hex, sizeof(hex)) == 0 &&
 	   !strcmp(hex, "d41d8cd98f00b204e9800998ecf8427e"),
 	   "a-md5-empty");
 
 	snprintf(path, sizeof(path), "%s/md5_abc.bin", tmpdir);
 	write_file(path, "abc");
-	OK(occ_review_md5_file(path, hex, sizeof(hex)) == 0 &&
+	OK(rv_md5(path, hex, sizeof(hex)) == 0 &&
 	   !strcmp(hex, "900150983cd24fb0d6963f7d28e17f72"),
 	   "a-md5-abc");
 
 	snprintf(path, sizeof(path), "%s/md5_msg.bin", tmpdir);
 	write_file(path, "message digest");
-	OK(occ_review_md5_file(path, hex, sizeof(hex)) == 0 &&
+	OK(rv_md5(path, hex, sizeof(hex)) == 0 &&
 	   !strcmp(hex, "f96b697d7cb7938d525a2f31aaf161d0"),
 	   "a-md5-message-digest");
 
-	OK(occ_review_md5_file("/nonexistent/xx", hex, sizeof(hex)) != 0,
+	OK(rv_md5("/nonexistent/xx", hex, sizeof(hex)) != 0,
 	   "a-md5-missing-file");
 }
 
@@ -340,7 +428,7 @@ static void sec_parse(void)
 	/* 真证据 fixture：OUT 文件 + md5 + 断言行 */
 	snprintf(path, sizeof(path), "%s/out_b.bin", tmpdir);
 	write_file(path, "B-DELIVER\nASSERT-LINE-OK\n");
-	OK(occ_review_md5_file(path, hex, sizeof(hex)) == 0, "b-fixture-md5");
+	OK(rv_md5(path, hex, sizeof(hex)) == 0, "b-fixture-md5");
 
 	/* B6 全真过（acceptance↔行对齐 + 三类令牌） */
 	acc[0] = "exit=0";
@@ -499,7 +587,7 @@ static void sec_loop(void)
 
 	snprintf(out, sizeof(out), "%s/out_d.bin", tmpdir);
 	write_file(out, "D-DELIVER-V2\nASSERT-D-OK\n");
-	OK(occ_review_md5_file(out, hex, sizeof(hex)) == 0, "d-fixture");
+	OK(rv_md5(out, hex, sizeof(hex)) == 0, "d-fixture");
 
 	snprintf(bjson, sizeof(bjson),
 		 "{\"goal\":\"交付 out_d.bin\",\"acceptance\":"
@@ -1148,7 +1236,7 @@ static void sec_e2e(void)
 	snprintf(deliver, sizeof(deliver), "%s/e2e_deliver.txt", tmpdir);
 	snprintf(scratch, sizeof(scratch), "%s/e2e_scratch.txt", tmpdir);
 	write_file(scratch, "RV-E2E-DELIVER-V1\n");
-	OK(occ_review_md5_file(scratch, hex, sizeof(hex)) == 0, "g-md5-pre");
+	OK(rv_md5(scratch, hex, sizeof(hex)) == 0, "g-md5-pre");
 	snprintf(md5acc, sizeof(md5acc), "md5:%s=%s", deliver, hex);
 	snprintf(bjson, sizeof(bjson),
 		 "{\"goal\":\"g\",\"acceptance\":[\"file:%s\",\"%s\"],"
@@ -1368,6 +1456,222 @@ static void sec_hook(void)
 	unsetenv("OCC_ORCH_BIN");
 }
 
+/* ---- 间接读面：打开后的复核（检查与使用之间的时间窗）+ 收口两格 ----
+ * 门前的名单判定与 open() 之间，路径上的一级目录可被换成指向受保护
+ * 树的符号链接（occ_test_dir_swap_hook 确定性复现）。间接读面的读点
+ * （occ_review_run 的结果文件、md5 证据）打开后按 /proc/self/fd 的真
+ * 实路径再判一次名单，命中即关掉：未读任何字节、一行 DENY/protected
+ * 审计、按各处既有拒绝口径收场（结果文件=机械判按缺失不通过、证据=
+ * 证据不成立）。红本没有这道复核（也没有钩子缝——红本里换目录动作
+ * 本身注入不进去），断言恒红。另两格是 task read_result 的收口：相
+ * 对结果文件的「判归一路、读原串」错位（门前判会话工作目录下的普通
+ * 件，原串按进程工作目录落点可以顺着链接读进受保护树——红本实打实
+ * 读到内容）与归一失败不再放行。夹具密钥一律假值。 */
+static void sec_read_face_toctou(void)
+{
+	char chome[300], cswap[300], cd[340], prot[400], rep[400];
+	char tct_to[340];
+	char cwd[600], hex[40];
+	occ_review_verdict v;
+	char brief[OCC_RV_BRIEF_MAX], state[24], tid[OCC_ID_LEN];
+	int rc;
+	char *saved_home = strdup(getenv("HOME") ? getenv("HOME") : "");
+
+	snprintf(chome, sizeof(chome), "%s/toctou-home", tmpdir);
+	snprintf(cswap, sizeof(cswap), "%s/toctou-swap", tmpdir);
+	snprintf(cd, sizeof(cd), "%s/sub", cswap);
+	mkdir(chome, 0700);
+	mkdir(cswap, 0700);
+	mkdir(cd, 0700);
+	snprintf(prot, sizeof(prot), "%s/.aikernel", chome);
+	mkdir(prot, 0700);
+	snprintf(prot, sizeof(prot), "%s/.aikernel/model.toml", chome);
+	write_file(prot, "fixture-not-a-key PROTECTED-TCT-MARKER\n");
+	snprintf(tct_to, sizeof(tct_to), "%s/.aikernel", chome);
+	/* 门前面看见的普通件（与受保护件同基名——判与读之间换目录分量） */
+	snprintf(prot, sizeof(prot), "%s/sub/model.toml", cswap);
+	write_file(prot, "fixture-not-a-key PLAIN-TCT-MARKER\n");
+
+	OK(getcwd(cwd, sizeof(cwd)) != NULL, "tct-cwd");
+
+	/* 1) 结果文件：门前面判普通件，开文件时 sub 已指向受保护树 */
+	OK(task_to_review("{\"goal\":\"交付 out_tct.bin\",\"acceptance\":"
+				  "[\"file:out_tct.bin\"],\"rework_max\":2}",
+				  tid, sizeof(tid)) == 0, "tct-rp-setup");
+	snprintf(rep, sizeof(rep), "%s/out_tct.bin", tmpdir);
+	write_file(rep, "TCT-DELIVER\n");
+	setenv("OCC_TEST_SWAP_FROM", cd, 1);
+	setenv("OCC_TEST_SWAP_TO", tct_to, 1);
+	setenv("OCC_TEST_SWAP_AT", "1", 1);	/* 该链只此一个读点 */
+	audit_reset();
+	rc = run_rv(tid, prot, "抽否定", 1, &v, brief, sizeof(brief), state,
+		    sizeof(state));
+	OK(rc == 0 && has_rule(&v, "R-REPORT") && !v.pass,
+	   "tct-result-file-deny");
+	OK(!strstr(brief, "PROTECTED-TCT-MARKER") &&
+	   !strstr(brief, "PLAIN-TCT-MARKER"), "tct-result-file-no-content");
+	OK(audit_deny_count("review") == 1, "tct-result-file-audit");
+	swap_restore(cd);
+	unsetenv("OCC_TEST_SWAP_AT");
+	unsetenv("OCC_TEST_SWAP_FROM");
+	unsetenv("OCC_TEST_SWAP_TO");
+
+	/* 2) md5 证据：门前面判普通件，md5 打开时已指向受保护树（声称值取
+	 * 普通件的 md5——红本现算普通件=对上、机判过；新码命中拒绝，证据
+	 * 不成立） */
+	{
+		char md5acc[520], outp[400];
+
+		if (rv_md5(prot, hex, sizeof(hex)) != 0)
+			hex[0] = '\0';
+		snprintf(md5acc, sizeof(md5acc), "md5:%s=%s", prot, hex);
+		OK(task_to_review("{\"goal\":\"交付 out_tct2.bin\","
+					  "\"acceptance\":[\"file:out_tct2.bin\",\"%s\"],"
+					  "\"rework_max\":2}",
+					  tid, sizeof(tid)) == 0, "tct-md5-setup");
+		snprintf(outp, sizeof(outp), "%s/out_tct2.bin", tmpdir);
+		write_file(outp, "TCT2-DELIVER\n");
+		snprintf(rep, sizeof(rep), "%s/rep_tct_md5.md", tmpdir);
+		write_file(rep, "# VERDICT\n"
+				"| criterion | result | evidence | self |\n"
+				"| file:out_tct2.bin | pass | file:out_tct2.bin | 在场 |\n");
+		{
+			FILE *f = fopen(rep, "a");
+
+			if (f) {
+				fputs("| ", f);
+				fputs(md5acc, f);
+				fputs(" | pass | ", f);
+				fputs(md5acc, f);
+				fputs(" | 校验一致 |\n", f);
+				fclose(f);
+			}
+		}
+		setenv("OCC_TEST_SWAP_FROM", cd, 1);
+		setenv("OCC_TEST_SWAP_TO", tct_to, 1);
+		setenv("OCC_TEST_SWAP_AT", "2", 1);	/* 第2跳=md5 的 open */
+		audit_reset();
+		rc = run_rv(tid, rep, "抽否定", 1, &v, brief, sizeof(brief),
+			    state, sizeof(state));
+		OK(rc == 0 && !v.pass && has_rule(&v, "R-EVIDENCE") &&
+		   !has_rule(&v, "R-MD5"), "tct-md5-deny");
+		OK(!strstr(brief, "PROTECTED-TCT-MARKER"), "tct-md5-no-content");
+		OK(audit_deny_count("review") == 1, "tct-md5-audit");
+		swap_restore(cd);
+		unsetenv("OCC_TEST_SWAP_AT");
+		unsetenv("OCC_TEST_SWAP_FROM");
+		unsetenv("OCC_TEST_SWAP_TO");
+	}
+
+	/* 3) task read_result：相对结果文件「判归一路、读原串」错位——门
+	 * 前按会话工作目录判普通件，旧码拿原串按进程工作目录打开，落点经
+	 * 链接进了受保护树（红本实打实读到内容；新码读的就是门前判过的那
+	 * 条归一路径） */
+	{
+		char wd2[300], home2[300], rp2[500];
+		occ_tool_ctx tc;
+		occ_tool_result tr;
+		occ_task_row row;
+		char err[192], args[300];
+		int erc;
+
+		snprintf(wd2, sizeof(wd2), "%s/tct-wd", tmpdir);
+		snprintf(home2, sizeof(home2), "%s/tct-home", tmpdir);
+		mkdir(wd2, 0700);
+		mkdir(home2, 0700);
+		snprintf(rp2, sizeof(rp2), "%s/.aikernel", home2);
+		mkdir(rp2, 0700);
+		snprintf(rp2, sizeof(rp2), "%s/.aikernel/model.toml", home2);
+		write_file(rp2, "fixture-not-a-key PROTECTED-RESULT-MARKER\n");
+		snprintf(rp2, sizeof(rp2), "%s/r.txt", home2);
+		(void)unlink(rp2);
+		OK(symlink(".aikernel/model.toml", rp2) == 0, "tct-link-made");
+		snprintf(rp2, sizeof(rp2), "%s/r.txt", wd2);
+		write_file(rp2, "PLAIN-RESULT-MARKER\n");
+
+		OK(occ_task_create(g_db, g_psid, "tct-readresult", "{}", 1,
+				   &row, err, sizeof(err)) == 0, "tct-rr-create");
+		snprintf(tid, sizeof(tid), "%s", row.id);
+		occ_task_row_free(&row);
+		OK(occ_task_note_kind(g_db, tid, OCC_TASK_EV_RESULT_FILE,
+				      "{\"path\":\"r.txt\"}", err,
+				      sizeof(err)) == 0, "tct-rr-event");
+
+		memset(&tc, 0, sizeof(tc));
+		tc.db = g_db;
+		tc.session_id = g_psid;
+		tc.workdir = wd2;
+		tc.orch = g_o;
+		tc.trace_dir = tmpdir;		/* 测试不写 ~/.occ */
+		tc.snaproot = tmpdir;
+		setenv("OCC_ORCH_TOOLS", "1", 1);
+		OK(chdir(home2) == 0, "tct-rr-chdir");
+		snprintf(args, sizeof(args),
+			 "{\"action\":\"read_result\",\"task_id\":\"%s\"}", tid);
+		audit_reset();
+		memset(&tr, 0, sizeof(tr));
+		erc = occ_tool_exec(&tc, "task", "call_tct", args, &tr);
+		OK(erc == 0 && tr.text &&
+		   strstr(tr.text, "PLAIN-RESULT-MARKER") != NULL &&
+		   strstr(tr.text, "PROTECTED-RESULT-MARKER") == NULL,
+		   "tct-readresult-judged-path");
+		OK(audit_deny_count(NULL) == 0, "tct-readresult-no-deny");
+		occ_tool_result_free(&tr);
+		OK(chdir(cwd) == 0, "tct-rr-cwd-restore");
+		unsetenv("OCC_ORCH_TOOLS");
+	}
+
+	/* 4) task read_result：归一失败不再放行（事件流注入面：结果文件路
+	 * 径给 70 层不存在的中间分量——祖先 64 步都解析不出来，归一失败；
+	 * 旧码跳过名单直接去读=放行，新码 fail-closed 拒绝） */
+	{
+		char wd2[300], args[560], pj[420];
+		occ_tool_ctx tc;
+		occ_tool_result tr;
+		occ_task_row row;
+		char err[192];
+		int erc, i;
+
+		snprintf(wd2, sizeof(wd2), "%s/tct-wd", tmpdir);
+		snprintf(pj, sizeof(pj), "{\"path\":\"%s/rva2", tmpdir);
+		for (i = 1; i <= 70 && strlen(pj) < sizeof(pj) - 8; i++)
+			snprintf(pj + strlen(pj), sizeof(pj) - strlen(pj),
+				 "/m%02d", i);
+		snprintf(pj + strlen(pj), sizeof(pj) - strlen(pj), "/f\"}");
+		OK(occ_task_create(g_db, g_psid, "tct-a2", "{}", 1, &row, err,
+				   sizeof(err)) == 0, "tct-a2-create");
+		snprintf(tid, sizeof(tid), "%s", row.id);
+		occ_task_row_free(&row);
+		OK(occ_task_note_kind(g_db, tid, OCC_TASK_EV_RESULT_FILE, pj,
+				      err, sizeof(err)) == 0, "tct-a2-event");
+
+		memset(&tc, 0, sizeof(tc));
+		tc.db = g_db;
+		tc.session_id = g_psid;
+		tc.workdir = wd2;
+		tc.orch = g_o;
+		tc.trace_dir = tmpdir;
+		tc.snaproot = tmpdir;
+		setenv("OCC_ORCH_TOOLS", "1", 1);
+		snprintf(args, sizeof(args),
+			 "{\"action\":\"read_result\",\"task_id\":\"%s\"}", tid);
+		audit_reset();
+		memset(&tr, 0, sizeof(tr));
+		erc = occ_tool_exec(&tc, "task", "call_tct_a2", args, &tr);
+		OK(erc != 0 && tr.text &&
+		   strstr(tr.text, "无法归一") != NULL, "tct-a2-refused");
+		OK(audit_deny_count(NULL) == 0, "tct-a2-no-deny-row");
+		occ_tool_result_free(&tr);
+		unsetenv("OCC_ORCH_TOOLS");
+	}
+
+	if (saved_home[0])
+		setenv("HOME", saved_home, 1);
+	else
+		unsetenv("HOME");
+	free(saved_home);
+}
+
 /* ============ main ============ */
 
 static int unit_main(void)
@@ -1404,6 +1708,7 @@ static int unit_main(void)
 	sec_escalate();
 	sec_judge_reject();
 	sec_read_face_indirect();
+	sec_read_face_toctou();
 	sec_e2e();
 	sec_hook();
 

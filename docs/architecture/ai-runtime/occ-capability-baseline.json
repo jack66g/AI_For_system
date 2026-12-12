@@ -1,6 +1,6 @@
 {
  "schema": "aik-occ-audit/1",
- "generated_at": "2026-12-03T08:35:52+0800",
+ "generated_at": "2026-12-12T14:55:04+0800",
  "core": {
   "params": {
    "admin_sandbox": "no"
@@ -424,7 +424,7 @@
    "conntrack 计数与查询",
    "文件校验和（sha256sum，宿主文件）"
   ],
-  "mapping_sha256": "073a6cfe011744231d49adcc9a06f498e7f36f212c16bc0ce9b24506e9725d11"
+  "mapping_sha256": "e0fd8ec7ccee6379306189f8a439568ac3b412e2fca23a30f7c503625aa09b07"
  },
  "old_view": {
   "objects_total": 97,
@@ -607,9 +607,9 @@
   },
   {
    "id": "F24",
-   "desc": "三入口置 OCC_READ_TOOLS=1/OCC_RECALL_TOOL=1（console 4 条真执行行；api 两行 Environment；desktop 入口在 dtchat.c 子进程 env 置位、unit 两份保留且逐字一致；gate-only 两行不加）",
+   "desc": "出厂入口置 OCC_READ_TOOLS=1/OCC_RECALL_TOOL=1（文字四处与原生席位各显式传入；api 与 desktop Web 保留原声明；gate-only 两行不加）",
    "ok": true,
-   "detail": "console read=4 recall=4 gate=2；api=True；unit=True；dtc=True；unit两份一致=True"
+   "detail": "console read=5 recall=5 gate=2；api=True；unit=True；dtc=True；unit两份一致=True"
   },
   {
    "id": "F25",
@@ -628,6 +628,12 @@
    "desc": "B5.3：task 缺省开 + 子代理 env 白名单/深度闸/PDEATHSIG/最小工具表；plan 白名单单源；netlink 五命令固定面+发送前审计；/act 出厂 403 write_disabled 且构建期断言二进制含闸；~/.occ 新建 0700/0600（含 sessions.db）",
    "ok": true,
    "detail": "[]"
+  },
+  {
+   "id": "F28",
+   "desc": "打开后复核扩面：间接读面（task read_result/review 结果文件与md5·contains 证据/编排器 stdout 尾窗/网配展示）与写面（edit 的读与写回、write·config_write_network 写前快照）各按 /proc/self/fd真实路径再判一次名单；edit 写回先不带 O_TRUNC 打开、复核过才截断；快照复核命中=-2 专用码（调用方拒绝写）；read_result 归一失败即拒、读门前判过的归一路径",
+   "ok": true,
+   "detail": ""
   },
   {
    "id": "F14",

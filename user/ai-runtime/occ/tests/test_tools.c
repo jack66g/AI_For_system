@@ -22,6 +22,7 @@
 #include <string.h>
 #include <pwd.h>				/* P-2：per-user 回退取名 */
 #include <sys/stat.h>
+#include <dirent.h>
 #include <sys/types.h>
 #include <unistd.h>
 
@@ -145,11 +146,27 @@ void occ_test_dir_swap_hook(const char *path)
 {
 	const char *from = getenv("OCC_TEST_SWAP_FROM");
 	const char *to = getenv("OCC_TEST_SWAP_TO");
+	const char *at = getenv("OCC_TEST_SWAP_AT");
+	static char last_at[16];
+	static int cnt;
 	char bak[4200];
 	size_t fl;
+	long atn = 0;
 
 	if (!path || !from || !from[0] || !to || !to[0])
 		return;
+	/* OCC_TEST_SWAP_AT=N（可缺省）：只从本程序内第 N 次起才换——一条
+	 * 调用链上有多个读点（edit 的读/写前快照/写回各有 open）时用它
+	 * 选准接住哪一跳；换值即重计数。 */
+	if (at && at[0]) {
+		if (strcmp(at, last_at)) {
+			snprintf(last_at, sizeof(last_at), "%s", at);
+			cnt = 0;
+		}
+		atn = atol(at);
+		if (atn > 0 && ++cnt < (int)atn)
+			return;		/* 未到序号：这一跳不换 */
+	}
 	fl = strlen(from);
 	if (strncmp(path, from, fl) || path[fl] != '/' ||
 	    fl + sizeof(".swapbak") >= sizeof(bak))
@@ -212,6 +229,230 @@ static const char *exec_tool(const char *name, const char *args)
 static int exec_rc(void)
 {
 	return g_res.rc;
+}
+
+
+/* 快照调用垫片：新源码的 occ_snapshot_stage 带 audit_tool 尾参（版本钉
+ * OCC_SNAPSHOT_AUDIT_TOOL_ARG），旧源码没有——同一份测试文件在两边源
+ * 码上都可编译、语义一致（NULL=不走打开后复核的直调格）。 */
+static int snap_stage(const char *abs, char *buf, size_t buflen)
+{
+#ifdef OCC_SNAPSHOT_AUDIT_TOOL_ARG
+	return occ_snapshot_stage(NULL, tmpdir, "ses_snap", "msg_snap", abs,
+				  buf, buflen, NULL);
+#else
+	return occ_snapshot_stage(NULL, tmpdir, "ses_snap", "msg_snap", abs,
+				  buf, buflen);
+#endif
+}
+
+/* 绝对路径读全文（堆；调用方 free；读不到 NULL）——toctou 等段用 */
+static char *rfile_abs(const char *abs)
+{
+	FILE *f = fopen(abs, "rb");
+	long sz;
+	char *b;
+
+	if (!f)
+		return NULL;
+	if (fseek(f, 0, SEEK_END))
+		sz = -1;
+	else
+		sz = ftell(f);
+	if (sz >= 0)
+		rewind(f);
+	if (sz < 0) {
+		fclose(f);
+		return NULL;
+	}
+	b = malloc((size_t)sz + 1);
+	if (!b) {
+		fclose(f);
+		return NULL;
+	}
+	sz = (long)fread(b, 1, (size_t)sz, f);
+	fclose(f);
+	b[sz] = '\0';
+	return b;
+}
+
+/* 快照目录里有没有快照件（edit/write 拒绝格用：命中即快照不取——目
+ * 录里不该出现新件；目录不存在也算没有） */
+static int dir_has_snap_entry(const char *dir)
+{
+	DIR *d = opendir(dir);
+	struct dirent *de;
+	int n = 0;
+
+	if (!d)
+		return 0;
+	while ((de = readdir(d)) != NULL)
+		if (strcmp(de->d_name, ".") && strcmp(de->d_name, ".."))
+			n++;
+	closedir(d);
+	return n > 0;
+}
+
+/* 换过的目录分量复原（只有换过才需要换回来；edit/write 各格共用） */
+static void tct_restore(const char *from)
+{
+	struct stat lst;
+	char bak[760];
+
+	if (lstat(from, &lst) == 0 && S_ISLNK(lst.st_mode)) {
+		unlink(from);
+		snprintf(bak, sizeof(bak), "%s.swapbak", from);
+		rename(bak, from);
+	}
+}
+
+/* 带会话身份的执行面（快照 stage 需要 session_id/msg_id 才会真的去读
+ * 原文件；exec_tool 不带身份，快照在身份检查处就空转） */
+static const char *exec_tool_snap(const char *name, const char *args,
+				  const char *msg)
+{
+	occ_tool_ctx tc;
+
+	memset(&tc, 0, sizeof(tc));
+	tc.workdir = tmpdir;
+	tc.session_id = "edittoctou-ses";
+	tc.msg_id = msg;
+	tc.snaproot = tmpdir;
+	tc.timeout_ms = 8000;
+	occ_tool_result_free(&g_res);
+	if (occ_tool_exec(&tc, name, "call_test", args, &g_res) < 0)
+		return NULL;
+	return g_res.text;
+}
+
+/* ======== edit 与写前快照：读/写两头的打开后复核 ========
+ * 门前的守卫判的是归一路径字串；判完到 open 之间一级目录被换成指向
+ * 受保护树的链接时：读一头（替换定位）会把受保护件内容读进来，写回
+ * 一头（O_TRUNC）会顺着链接把受保护件截断改写，写前快照还会把受保护
+ * 件内容收进快照树。新码三个读点各按 /proc/self/fd 真实路径复核一次
+ * 名单：读命中=拒绝不读；快照命中=快照不取、随后的写也不做（快照是
+ * 为可撤回，取不到就不能写）；写回先不带 O_TRUNC 打开、复核过才截断
+ * ——命中时一个字节都不写、原文件零触碰。读或写任何一头命中，这次
+ * 编辑整体拒绝；命中一行 DENY/protected 审计（tool=edit/write）。钩
+ * 子序号 OCC_TEST_SWAP_AT 选准接住哪一跳（edit 链：读=1、快照=2、写
+ * 回=3；write 链：快照=1）。红本没有这些复核（写回连钩子缝都没有），
+ * 断言恒红——红本 AT=2 格里写回顺着链接把受保护件截断改写、受保护
+ * 内容进快照树，即写穿面实况。夹具密钥一律假值。 */
+static void edit_writeback_cells(void)
+{
+	char ehome[300], edir[340], eprot[400], esnap1[600], esnap2[600];
+	char jp[1200];
+	char *s3;
+
+	snprintf(ehome, sizeof(ehome), "%s/edittoctou-home", tmpdir);
+	snprintf(edir, sizeof(edir), "%s/edittoctou", tmpdir);
+	mkdir(ehome, 0700);
+	snprintf(eprot, sizeof(eprot), "%s/.aikernel", ehome);
+	mkdir(eprot, 0700);
+	snprintf(eprot, sizeof(eprot), "%s/.aikernel/audit.log", ehome);
+	wfile_abs(eprot, "fixture-not-a-key PROTECTED-EDIT-MARKER EDIT-TARGET\n");
+	mkdir(edir, 0700);
+	snprintf(eprot, sizeof(eprot), "%s/audit.log", edir);
+	wfile_abs(eprot, "PLAIN-EDIT-MARKER EDIT-TARGET\n");
+	/* 快照树断言按产品布局 <snaproot>/<session>/<msg>（exec_tool_snap
+	 * 传的 snaproot=tmpdir，本段不含 snapshots/——那一段只在运行时
+	 * 缺省根 ~/.occ/snapshots 里出现）；两格各查各的消息位。 */
+	snprintf(esnap1, sizeof(esnap1),
+		 "%s/edittoctou-ses/edittoctou-m1", tmpdir);
+	snprintf(esnap2, sizeof(esnap2),
+		 "%s/edittoctou-ses/edittoctou-m2", tmpdir);
+
+	setenv("OCC_TEST_SWAP_FROM", edir, 1);
+	snprintf(eprot, sizeof(eprot), "%s/.aikernel", ehome);
+	setenv("OCC_TEST_SWAP_TO", eprot, 1);
+	snprintf(jp, sizeof(jp),
+		 "{\"path\":\"%s/audit.log\","
+		 "\"oldString\":\"EDIT-TARGET\","
+		 "\"newString\":\"REPLACED\"}", edir);
+
+	/* 1) 读一头命中（默认第 1 跳=替换定位的读）：拒绝，受保护件零触
+	 *    碰、无快照。 */
+	g_audit_n = 0;
+	s3 = (char *)exec_tool_snap("edit", jp, "edittoctou-m1");
+	OK(exec_rc() != 0, "edit-toctou-read-denied");
+	OK(s3 && !strstr(s3, "PROTECTED-EDIT-MARKER"),
+	   "edit-toctou-read-no-content");
+	OK(audit_deny_protected_exact("edit") == 1, "edit-toctou-read-audit");
+	snprintf(eprot, sizeof(eprot), "%s/.aikernel/audit.log", ehome);
+	s3 = rfile_abs(eprot);
+	OK(s3 && strstr(s3, "PROTECTED-EDIT-MARKER") && !strstr(s3, "REPLACED"),
+	   "edit-toctou-read-protected-untouched");
+	free(s3);
+	OK(dir_has_snap_entry(esnap1) == 0, "edit-toctou-read-no-snap");
+	tct_restore(edir);
+
+	/* 2) 写前快照命中（第 2 跳）：快照不取、写也不做。 */
+	setenv("OCC_TEST_SWAP_AT", "2", 1);
+	g_audit_n = 0;
+	s3 = (char *)exec_tool_snap("edit", jp, "edittoctou-m2");
+	OK(exec_rc() != 0 && s3 && strstr(s3, "写前快照被拒") != NULL,
+	   "edit-toctou-snap-denied");
+	OK(audit_deny_protected_exact("edit") == 1, "edit-toctou-snap-audit");
+	snprintf(eprot, sizeof(eprot), "%s/.aikernel/audit.log", ehome);
+	s3 = rfile_abs(eprot);
+	OK(s3 && strstr(s3, "PROTECTED-EDIT-MARKER") && !strstr(s3, "REPLACED"),
+	   "edit-toctou-snap-protected-untouched");
+	free(s3);
+	OK(dir_has_snap_entry(esnap2) == 0, "edit-toctou-snap-no-snap");
+	tct_restore(edir);
+	snprintf(eprot, sizeof(eprot), "%s/audit.log", edir);
+	s3 = rfile_abs(eprot);
+	OK(s3 && strstr(s3, "PLAIN-EDIT-MARKER") && !strstr(s3, "REPLACED"),
+	   "edit-toctou-snap-target-untouched");
+	free(s3);
+
+	/* 3) 写回一头命中（第 3 跳）：读与快照拿的都是普通件，写回打开时
+	 *    目录已指向受保护树——先不带 O_TRUNC 打开、复核命中即关掉：
+	 *    一个字节都不写、受保护件零触碰（旧码这里会顺着链接把受保
+	 *    护件截断）。 */
+	setenv("OCC_TEST_SWAP_AT", "3", 1);
+	g_audit_n = 0;
+	s3 = (char *)exec_tool_snap("edit", jp, "edittoctou-m3");
+	OK(exec_rc() != 0 && s3 && strstr(s3, "一个字节都不写") != NULL,
+	   "edit-toctou-writeback-denied");
+	OK(audit_deny_protected_exact("edit") == 1,
+	   "edit-toctou-writeback-audit");
+	snprintf(eprot, sizeof(eprot), "%s/.aikernel/audit.log", ehome);
+	s3 = rfile_abs(eprot);
+	OK(s3 && strstr(s3, "PROTECTED-EDIT-MARKER") &&
+	   !strstr(s3, "REPLACED") && !strstr(s3, "PLAIN-EDIT-MARKER"),
+	   "edit-toctou-writeback-protected-untouched");
+	free(s3);
+	tct_restore(edir);
+	unsetenv("OCC_TEST_SWAP_AT");
+
+	/* 4) write 工具的写前快照命中（第 1 跳）：快照取不到就不写。 */
+	snprintf(eprot, sizeof(eprot), "%s/audit.log", edir);
+	wfile_abs(eprot, "PLAIN-W-MARKER\n");
+	setenv("OCC_TEST_SWAP_AT", "1", 1);
+	g_audit_n = 0;
+	snprintf(jp, sizeof(jp),
+		 "{\"path\":\"%s/audit.log\","
+		 "\"content\":\"NEW-W-CONTENT\"}", edir);
+	s3 = (char *)exec_tool_snap("write", jp, "write-m1");
+	OK(exec_rc() != 0 && s3 && strstr(s3, "写前快照被拒") != NULL,
+	   "write-toctou-snap-denied");
+	OK(audit_deny_protected_exact("write") == 1, "write-toctou-snap-audit");
+	snprintf(eprot, sizeof(eprot), "%s/.aikernel/audit.log", ehome);
+	s3 = rfile_abs(eprot);
+	OK(s3 && strstr(s3, "PROTECTED-EDIT-MARKER") &&
+	   !strstr(s3, "NEW-W-CONTENT"),
+	   "write-toctou-snap-protected-untouched");
+	free(s3);
+	tct_restore(edir);
+	snprintf(eprot, sizeof(eprot), "%s/audit.log", edir);
+	s3 = rfile_abs(eprot);
+	OK(s3 && strstr(s3, "PLAIN-W-MARKER") && !strstr(s3, "NEW-W-CONTENT"),
+	   "write-toctou-snap-target-untouched");
+	free(s3);
+	unsetenv("OCC_TEST_SWAP_AT");
+	unsetenv("OCC_TEST_SWAP_FROM");
+	unsetenv("OCC_TEST_SWAP_TO");
 }
 
 /* ---- 沙箱 stub ---- */
@@ -1413,8 +1654,7 @@ int main(void)
 
 		wfile("snap.txt", "ORIGINAL");
 		snprintf(p, sizeof(p), "%s/snap.txt", tmpdir);
-		OK(occ_snapshot_stage(NULL, tmpdir, "ses_snap", "msg_snap", p,
-				      snapbuf, sizeof(snapbuf)) == 0,
+		OK(snap_stage(p, snapbuf, sizeof(snapbuf)) == 0,
 		   "snap-stage-rc");
 		OK(!access(snapbuf, R_OK), "snap-stage-file");
 		wfile("snap.txt", "MODIFIED");
@@ -1435,8 +1675,7 @@ int main(void)
 		/* 新文件墓碑 */
 		snprintf(p, sizeof(p), "%s/absent.txt", tmpdir);
 		unlink(p);
-		OK(occ_snapshot_stage(NULL, tmpdir, "ses_snap", "msg_snap2", p,
-				      snapbuf, sizeof(snapbuf)) == 0,
+		OK(snap_stage(p, snapbuf, sizeof(snapbuf)) == 0,
 		   "snap-absent-rc");
 		strcat(snapbuf, ".ABSENT");
 		OK(!stat(snapbuf, &st), "snap-absent-marker");
@@ -2437,6 +2676,72 @@ int main(void)
 			else
 				unsetenv("HOME");
 			free(saved_home2);
+		}
+
+		/* edit 与写前快照的读/写两头（edit_writeback_cells，本文件
+		 * 顶部；读、快照、写回各自的时间窗格） */
+		edit_writeback_cells();
+
+		/* ======== occ_resolve_path 的边界格（长度） ========
+		 * 恰好 4095 字符的真实目录链：out 缓冲 4096 放得下、4095
+		 * 放不下=诚实失败且 out 逐字节不动（绝不截断着用）；短符
+		 * 号链接指向很长真实路径同款两格。 */
+		{
+			char deep[4400], lnk[600], out[4096], out2[4096];
+			size_t S, L;
+			int i, q, r;
+
+			memset(out2, 'A', sizeof(out2) - 1);
+			out2[sizeof(out2) - 1] = '\0';
+			snprintf(deep, sizeof(deep), "%s/rb", tmpdir);
+			mkdir(deep, 0700);
+			S = 4095 - strlen(deep);
+			q = (int)(S / 256);
+			r = (int)(S % 256);
+			L = strlen(deep);
+			for (i = 0; i < q; i++) {
+				snprintf(deep + L, sizeof(deep) - L,
+					 "/%0*d", 255, 0);
+				mkdir(deep, 0700);
+				L = strlen(deep);
+			}
+			if (r == 1 && q > 0) {
+				/* 整除余 1：上一级让 1 字符出来给末级 */
+				snprintf(deep + L - 255,
+					 sizeof(deep) - L + 255,
+					 "/%0*d", 254, 0);
+				L = strlen(deep);
+				snprintf(deep + L, sizeof(deep) - L, "/x");
+				mkdir(deep, 0700);
+				L = strlen(deep);
+			} else if (r > 1) {
+				snprintf(deep + L, sizeof(deep) - L,
+					 "/%0*d", r - 1, 0);
+				mkdir(deep, 0700);
+				L = strlen(deep);
+			}
+			OK(L == 4095, "rslv-boundary-built");
+
+			OK(occ_resolve_path(NULL, deep, out,
+					    sizeof(out)) == 0,
+			   "rslv-4095-fits-4096");
+			OK(strlen(out) == 4095, "rslv-4095-length");
+			OK(occ_resolve_path(NULL, deep, out2, 4095) == -1,
+			   "rslv-4095-refused-4095");
+			OK(out2[0] == 'A' && out2[4094] == 'A',
+			   "rslv-refusal-out-untouched");
+
+			snprintf(lnk, sizeof(lnk), "%s/rblink", tmpdir);
+			(void)unlink(lnk);
+			OK(symlink(deep, lnk) == 0, "rslv-link-made");
+			OK(occ_resolve_path(NULL, lnk, out,
+					    sizeof(out)) == 0 &&
+			   strlen(out) == 4095, "rslv-link-4095-fits");
+			OK(occ_resolve_path(NULL, lnk, out2, 4095) == -1,
+			   "rslv-link-4095-refused");
+			OK(out2[0] == 'A' && out2[4094] == 'A',
+			   "rslv-link-refusal-out-untouched");
+			(void)unlink(lnk);
 		}
 
 		/* B2 超时：SIGKILL 全组 + 人话 */
