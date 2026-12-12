@@ -16,6 +16,18 @@ after that.
     python3 test_en_layout.py AUDIT BRIDGE FIXTURE FONT FACE OCC IME --list OUT.tsv
         the measurement: every cut written to OUT.tsv, exit 0
 
+The walk also holds the labels of the pages of Settings against each other:
+what a page alone draws, no other page draws, and no two of those labels may
+ink over each other. A page can fill every row its labels were given and
+still lay a row over the one under it -- no ellipsis, so the count of cut
+rows sees nothing. Each label of the page is drawn once more with the code
+of the desktop itself (tests/desktop/native/rows_probe.c, built here against
+surface.c) and read back as the rows its ink filled and the box of the ink;
+two labels whose boxes overlap fail the walk. The labels every page draws
+alike -- the frame of the window, the list of the pages, the desktop the
+window stands on -- are left out: they stand behind the window, and a page
+is what it alone draws. AIK_EN_LAYOUT_NO_OVERLAP=1 turns the check off.
+
 A row of the user's own data (a title, the body of a message, a file name) is
 not a label: the words seeded here that may be cut start with DATA and are
 counted apart. With AIK_EN_LAYOUT_PROOF=name of a directory every page is
@@ -32,6 +44,7 @@ makes the audit build write every row down, cut or not.
 """
 from pathlib import Path
 import os
+import shlex
 import signal
 import struct
 import subprocess
@@ -92,6 +105,32 @@ HINT = "a hint under the places of " + WINDOW
 # cut left and none allowed.
 ALLOWED = []
 matched = set()
+
+# The overlaps of a page of Settings that the walk allows, each with its
+# reason: (the page, or the start of its name; the words of one label; the
+# words of the other; why they share their place). A line is to be taken off
+# again when it no longer holds: the walk says so when an entry is drawn on
+# no page any more ("ALLOWED_OVERLAP, but no page draws it any more").
+ALLOWED_OVERLAP = [
+    # The composing candidates of the keyboard page are a floating layer the
+    # page draws after itself ("the strip lies over it") and cover the
+    # read-only badge under the test field on every size; at 1440x900 and
+    # 1920x1080 the rounded ink of the page-number line of the strip and of
+    # the badge under it meet for a pixel or two, which the check reads as
+    # the page drawn over itself. The strip is gone once composing ends and
+    # the badge is whole again, so this is a layer, not a page laid over its
+    # own words. Take this line off when the strip makes room for the badge,
+    # or when the check can tell a floating layer from the page's own ink
+    # (until then the walk keeps asking for the line, as it does for every
+    # entry here that no page draws any more).
+    ("settings-keyboard-composing", "Read-only", "Page ",
+     "the composing candidates float over the page and cover the badge"),
+]
+overlaps_matched = set()
+
+# Where rows_probe.c draws the label it is asked about, so that the walk can
+# move the box of the ink back onto the place of the label in the frame.
+PROBE_PAD = 60
 
 DATA = "DATA:"
 
@@ -217,6 +256,86 @@ def appearance_keeps(walk, label):
     assert not problems, "%s: " % label + "; ".join(problems)
 
 
+def build_rows_probe(audit):
+    """The helper that draws one label of the trace with the code of the
+    desktop itself and answers what its ink covered: the rows it filled and
+    the box of the ink (rows_probe.c, against surface.c of the same tree --
+    the wrapping the walk is to measure is the wrapping the desktop draws
+    with, dock icons of the assembly the build of the audit made among it).
+    Built in a directory of its own under the temporary one."""
+    native = Path(__file__).resolve().parent
+    root = native.parents[2]
+    desktop = root / "user" / "desktop" / "native"
+    binary = Path(tempfile.mkdtemp(prefix="aik-rows-probe-")) / "rows_probe"
+    cflags = shlex.split(subprocess.check_output(["pkg-config", "--cflags", "freetype2 libpng"], text=True))
+    libs = shlex.split(subprocess.check_output(["pkg-config", "--libs", "freetype2 libpng"], text=True))
+    subprocess.check_call(["cc", "-O1", "-std=c11", "-I" + str(desktop),
+                           "-I" + str(root / "user" / "shared" / "include"),
+                           "-o", str(binary), str(native / "rows_probe.c"),
+                           str(desktop / "surface.c"), str(desktop / "desktop_lang.c"),
+                           str(root / "user" / "shared" / "lang" / "ui_lang.c"),
+                           str(audit.resolve().parent / "dock_assets.S")]
+                          + cflags + libs + ["-lm"])
+    return binary
+
+
+def overlap_failures(probe, pages, allowed):
+    """The pages of Settings drawn one label over another. A page is what it
+    alone draws: the labels every page of the window draws alike -- its
+    frame, its list of pages, the desktop standing behind it -- are left out,
+    for they stand behind the window. Each label left is drawn once more by
+    rows_probe.c and held against the others: two whose ink overlaps are a
+    page drawn over itself, allowed only when ALLOWED_OVERLAP owns the pair.
+    The screens are held apart: a label of one screen never meets a label of
+    the other."""
+    at_rest = {}		# screen -> {page: rows of the page on that screen}
+    for label, rows in pages.items():
+        for line in rows:
+            screen = line.split("\t")[1]
+            at_rest.setdefault(screen, {}).setdefault(label, set()).add(line)
+    failures = []
+    total = 0
+    for screen in sorted(at_rest):
+        pages_of_screen = at_rest[screen]
+        common = None
+        for rows in pages_of_screen.values():
+            common = set(rows) if common is None else common & rows
+        for label in sorted(pages_of_screen):
+            rows = sorted(pages_of_screen[label] - (common or set()))
+            queries, labels = [], []
+            for line in rows:
+                what, _where, lang, _kind, x, y, box, size, lines, _need, text = line.split("\t")
+                if what != "all" or int(box) <= 0:
+                    continue
+                queries.append("%s %s %s %s\t%s\n" % (size, lines, box, lang, text))
+                labels.append((text, int(x), int(y)))
+            if not queries:
+                continue
+            answer = subprocess.run([str(probe), str(FONT), FACE], input="".join(queries), capture_output=True,
+                                    text=True, check=True).stdout
+            rects = []
+            for (text, x, y), out in zip(labels, answer.splitlines()):
+                bands, x0, y0, x1, y1 = (int(n) for n in out.split())
+                rects.append((text, bands, (x + x0 - PROBE_PAD, y + y0 - PROBE_PAD,
+                                            x + x1 - PROBE_PAD, y + y1 - PROBE_PAD)))
+            total += 1
+            for i, (a_text, a_bands, a) in enumerate(rects):
+                for b_text, b_bands, b in rects[i + 1:]:
+                    if not (a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]):
+                        continue
+                    for n, (page, one, other, _why) in enumerate(allowed):
+                        if (label.startswith(page) and
+                                ((a_text.startswith(one) and b_text.startswith(other)) or
+                                 (a_text.startswith(other) and b_text.startswith(one)))):
+                            overlaps_matched.add(n)
+                            break
+                    else:
+                        failures.append("%s %s: %r (%d rows, box %s) inks over %r (%d rows, box %s)"
+                                        % (label, screen, a_text, a_bands, a,
+                                           b_text, b_bands, b))
+    return failures, total
+
+
 class Walk:
     """One preview of the audit build, on one screen, and what its pages cut."""
 
@@ -235,6 +354,9 @@ class Walk:
         assert (self.width, self.height) == size, (frame.width, frame.height, size)
         self.ime = "--ime" in args
         self.cuts = {}
+        # The rows the labels of a page of Settings drew, for the walk to hold
+        # them against each other.
+        self.pages = {}
 
     def at(self, x, y):
         """A point of the frame on this screen: the surface scales each axis
@@ -281,6 +403,16 @@ class Walk:
         if os.environ.get("AIK_EN_LAYOUT_DEBUG"):
             print("page %s: %d cut rows, trace %d bytes" % (label, len(kept), self.trace.stat().st_size))
         self.cuts.setdefault(label, []).extend(line + "	%dx%d" % self.size for line in kept)
+        if label.startswith("settings") and kept:
+            # The page at rest, for the labels held against each other: a key
+            # that changes nothing draws the frame again, so the page
+            # contributes the rows of one frame -- not the stack of the
+            # frames the steps before it drew, where a field can carry what
+            # it showed while it was still loading, one row over the text it
+            # shows now.
+            frame = sorted(set(self.act(lambda: self.run(step_of(b".")))))
+            assert frame, "%s: the idle key drew no frame" % label
+            self.pages.setdefault(label, set()).update(frame)
         if PROOF:
             (PROOF / ("%dx%d-%s.png" % (self.size[0], self.size[1], label))).write_bytes(
                 Path(self.screen).read_bytes())
@@ -452,9 +584,13 @@ def run(root):
         "UI_LANG_CONF": str(root / "no-system-language.conf"),
         "UI_LANG_USER_CONF": str(root / "no-user-language.conf"),
         "AIK_IME_SCHEMA": "luna_pinyin",
+        # Every row the labels of the pages of Settings draw is written down
+        # as well: the overlap check needs each label whole, not only the cut.
+        "AIK_LABEL_ALL": "1",
     }
     sid = seed(env, database)
     found = {}		# page -> [cut line + screen]
+    pages = {}		# page of Settings -> the rows its labels drew, for the overlap check
     for size in SCREENS:
         env["AIK_FRAME_SIZE"] = "%dx%d" % size
         env["AIK_LABEL_TRACE"] = str(root / "trace")
@@ -476,7 +612,9 @@ def run(root):
                 walk.desktop.close()
             for label, lines in walk.cuts.items():
                 found.setdefault(label, []).extend(lines)
-    return found
+            for label, lines in walk.pages.items():
+                pages.setdefault(label, set()).update(lines)
+    return found, pages
 
 
 def is_data(text):
@@ -493,7 +631,7 @@ def allowed(label, text):
 
 def main():
     with tempfile.TemporaryDirectory(prefix="aik-en-layout-") as name:
-        found = run(Path(name))
+        found, pages = run(Path(name))
     # (page, screen, what, language, x, y, box, size, lines, need, text) per row of
     # the trace: what is cut (a row ended in an ellipsis), raw (a word of the
     # table drawn untranslated) or all (every row, when AIK_LABEL_ALL is set;
@@ -529,13 +667,28 @@ def main():
     spare = [(page, row, why) for n, (page, row, why) in enumerate(ALLOWED) if n not in matched]
     for page, row, why in spare:
         print("ALLOWED, but cut on no page any more (take it off the list): %s* | %s | %s" % (page, row, why))
+    # The pages of Settings drawn one label over another: what the count of
+    # the cut rows cannot see.
+    inked = []
+    held = 0
+    if pages and not os.environ.get("AIK_EN_LAYOUT_NO_OVERLAP"):
+        inked, held = overlap_failures(build_rows_probe(AUDIT), pages, ALLOWED_OVERLAP)
+        for failure in inked:
+            print("OVERLAP %s" % failure)
+    spare_overlaps = [(page, one, other, why) for n, (page, one, other, why) in enumerate(ALLOWED_OVERLAP)
+                      if n not in overlaps_matched]
+    for page, one, other, why in spare_overlaps:
+        print("ALLOWED_OVERLAP, but no page draws it any more (take it off the list): %s* | %s | %s | %s"
+              % (page, one, other, why))
     cuts = sum(1 for row in rows if row[2] == "cut")
     raw = sum(1 for row in rows if row[2] == "raw")
     print("English layout: %d pages screen at 1440x900 and at 1024x768; %d rows cut and %d drawn "
           "untranslated: %d of the data of the walk, %d allowed with their reason, %d not allowed; "
-          "%d of %d allowed entries not drawn any more"
-          % (len(found), cuts, raw, data, owned, len(bad), len(spare), len(ALLOWED)))
-    return 1 if bad or spare else 0
+          "%d of %d allowed entries not drawn any more; %d page screens held for overlap, %d drawn one "
+          "label over another"
+          % (len(found), cuts, raw, data, owned, len(bad), len(spare), len(ALLOWED),
+             held, len(inked)))
+    return 1 if bad or spare or inked or spare_overlaps else 0
 
 
 if __name__ == "__main__":

@@ -3220,40 +3220,228 @@ static void settings_memory(struct workspace *w, struct surface *s)
 		    L_("待本席位长期记忆授权通道就绪后，可在此统一管理记忆检索、清理与权限策略。"));
 }
 
+/* A rune the way label() sees it: what it draws for the control runes is a
+ * space. Keep this the same as visible_rune() of surface.c. */
+static wchar_t settings_visible_rune(wchar_t rune)
+{
+	if (rune < 0x20 || (rune >= 0x7f && rune <= 0x9f) ||
+	    (rune >= 0x2028 && rune <= 0x202e) || (rune >= 0x2066 && rune <= 0x2069))
+		return L' ';
+	return rune;
+}
+
+/* The advances of the glyphs of length bytes at the pixel size the face has:
+ * what a run of one row takes. Keep this the same as run_advance() of
+ * surface.c. */
+static int settings_run_advance(struct surface *s, const char *text, size_t length)
+{
+	mbstate_t state = {0};
+	const char *cursor = text;
+	size_t remaining = length;
+	int used = 0;
+
+	while (remaining) {
+		wchar_t rune;
+		size_t count = mbrtowc(&rune, cursor, remaining, &state);
+
+		if (!count || count == (size_t)-1 || count == (size_t)-2) {
+			count = 1;
+			rune = L'?';
+			state = (mbstate_t){0};
+		}
+		cursor += count;
+		remaining -= count;
+		if (FT_Load_Char(s->face, (FT_ULong)settings_visible_rune(rune), FT_LOAD_DEFAULT))
+			continue;
+		used += (int)(s->face->glyph->advance.x >> 6);
+	}
+	return used;
+}
+
+/* How many bytes of a run fit on the row at *pen, and how far the pen moves
+ * with them: what draw_run() of surface.c draws, as a measurement. */
+static size_t settings_drawn_run(struct surface *s, const char *text, size_t length,
+				 int *pen, int right, int pixels, int last, int more)
+{
+	mbstate_t state = {0};
+	const char *cursor = text;
+	size_t remaining = length;
+
+	while (remaining) {
+		const char *at = cursor;
+		wchar_t rune;
+		size_t count = mbrtowc(&rune, cursor, remaining, &state);
+		int advance;
+
+		if (!count || count == (size_t)-1 || count == (size_t)-2) {
+			count = 1;
+			rune = L'?';
+			state = (mbstate_t){0};
+		}
+		cursor += count;
+		remaining -= count;
+		if (FT_Load_Char(s->face, (FT_ULong)settings_visible_rune(rune), FT_LOAD_DEFAULT))
+			continue;
+		advance = (int)(s->face->glyph->advance.x >> 6);
+		if (*pen + advance + (last && more ? pixels : 0) > right)
+			return (size_t)(at - text);
+		*pen += advance;
+	}
+	return length;
+}
+
+/* The rows label() fills with a paragraph of this page at this width: what
+ * it wraps, measured with the face that draws it -- the Chinese tier and a
+ * single row take the runes one behind another, the English tier with a row
+ * to go on to breaks after a space and never inside a word. The rows under a
+ * paragraph follow this count instead of a guess about the language: English
+ * fills a row more than Chinese, a wider screen a row less, and the guess
+ * let the third row of the ring paragraph land on the row under it. Keep the
+ * counting the same as label() and label_words() of surface.c: when the
+ * wrapping there changes, change it here. */
+static int settings_paragraph_rows(struct surface *s, int width, int size,
+				   int lines, const char *text)
+{
+	mbstate_t state = {0};
+	const char *cursor = text;
+	size_t remaining = text ? strlen(text) : 0;
+	int pixels = (size * s->width + FRAME_WIDTH / 2) / FRAME_WIDTH;
+	int right = width * s->width / FRAME_WIDTH;
+	int pen = 0, line = 1;
+
+	if (pixels < 1)
+		pixels = 1;
+	if (right < 1)
+		right = 1;
+	if (FT_Set_Pixel_Sizes(s->face, 0, (FT_UInt)pixels))
+		return 1;
+	if (lines > 1 && desktop_lang_is_en()) {
+		int space = 0, fresh = 1;
+
+		if (!FT_Load_Char(s->face, L' ', FT_LOAD_DEFAULT))
+			space = (int)(s->face->glyph->advance.x >> 6);
+		while (remaining) {
+			size_t length = 0, drawn = 0;
+			int gap = 0, more, used, takes, room;
+
+			while (remaining && (*cursor == ' ' || *cursor == '\n')) {
+				if (*cursor == '\n' && line < lines) {
+					++line;
+					pen = 0;
+					fresh = 1;
+				} else if (!fresh) {
+					gap = space;
+				}
+				++cursor;
+				--remaining;
+			}
+			if (!remaining)
+				break;
+			while (length < remaining && cursor[length] != ' ' && cursor[length] != '\n')
+				++length;
+			used = settings_run_advance(s, cursor, length);
+			takes = (gap ? space : 0) + used;
+			room = takes + (line == lines && length < remaining ? pixels : 0);
+			more = length < remaining || pen + takes > right;
+			if (used <= right && pen + room > right &&
+			    !(line == lines && pen + takes <= right)) {
+				if (line == lines)
+					return line;
+				++line;
+				pen = 0;
+				fresh = 1;
+				gap = 0;
+			}
+			pen += gap;
+			while (!(drawn = settings_drawn_run(s, cursor, length, &pen, right, pixels,
+							    line == lines, more))) {
+				if (line == lines || pen <= 0)
+					return line;
+				++line;
+				pen = 0;
+			}
+			cursor += drawn;
+			remaining -= drawn;
+			fresh = 0;
+		}
+		return line;
+	}
+	while (remaining) {
+		wchar_t rune;
+		size_t count = mbrtowc(&rune, cursor, remaining, &state);
+		int advance, reserve;
+
+		if (!count || count == (size_t)-1 || count == (size_t)-2) {
+			count = 1;
+			rune = L'?';
+			state = (mbstate_t){0};
+		}
+		cursor += count;
+		remaining -= count;
+		if (rune == L'\n' && line < lines) {
+			++line;
+			pen = 0;
+			continue;
+		}
+		if (FT_Load_Char(s->face, (FT_ULong)settings_visible_rune(rune), FT_LOAD_DEFAULT))
+			continue;
+		advance = (int)(s->face->glyph->advance.x >> 6);
+		reserve = line == lines && remaining ? pixels : 0;
+		if (pen + advance + reserve > right) {
+			if (line == lines)
+				return line;
+			++line;
+			pen = 0;
+			if (advance + (line == lines && remaining ? pixels : 0) > right)
+				return line;
+		}
+		pen += advance;
+	}
+	return line;
+}
+
 /* AI · 对话输入: which key sends, and what the context ring is showing. */
 static void settings_chat(struct workspace *w, struct surface *s)
 {
 	const int x = SETTINGS_CONTENT_X, width = SETTINGS_CONTENT_W;
 	char headline[112], source[160], desc[512];
-	/* The two paragraphs need a third row in English; the rows under them
-	 * take the room of it. */
-	int drop = desktop_lang_is_en() ? 22 : 0;
+	int lines = desktop_lang_is_en() ? 3 : 2, rows, drop, base;
 
 	context_sync(w);
-	paint_box(s, x, 212, width, 150 + drop, 10, SOFT);
-	paint_label(s, x + 18, 226, 300, 18, 1, INK, L_("发送按键  F"));
 	snprintf(desc, sizeof(desc), L_("%s%s"),
 		 L_("输入框支持多行。中文输入法选字时，Enter 先把候选词上屏，两个选项都保留这一规则。"),
 		 L_("Ctrl+Enter 在终端里与 Ctrl+J 是同一个键；其余界面里 Enter 与 Ctrl+Enter 仍然等效。"));
-	paint_label(s, x + 18, 254, width - 36, 15, drop ? 3 : 2, MUTED, desc);
+	rows = settings_paragraph_rows(s, width - 36, 15, lines, desc);
+	drop = rows > 2 ? 22 * (rows - 2) : 0;
+	paint_box(s, x, 212, width, 150 + drop, 10, SOFT);
+	paint_label(s, x + 18, 226, 300, 18, 1, INK, L_("发送按键  F"));
+	paint_label(s, x + 18, 254, width - 36, 15, lines, MUTED, desc);
 	const char *send = L_("Ctrl+Enter 发送 · Enter 换行");
 
 	button_sized(w, s, x + 18, 298 + drop, button_room(s, 16, 330, send), 44, 16, send, WORK_SETTINGS_SEND_KEY, 0,
 		     w->send_on_enter ? 0 : 1);
 	button_sized(w, s, x + 32 + button_room(s, 16, 330, send), 298 + drop, 180, 44, 16, L_("Enter 发送"), WORK_SETTINGS_SEND_KEY, 1, w->send_on_enter);
 
-	paint_box(s, x, 382 + drop, width, 230 + drop, 10, SOFT);
-	paint_label(s, x + 18, 396 + drop, 300, 18, 1, INK, L_("上下文用量圆环"));
 	snprintf(desc, sizeof(desc), L_("%s%s"),
 		 L_("输入框右侧的圆环显示当前会话占模型上下文窗口的比例：低于 70% 为青色，70% 起为琥珀色，90% 起为红色。"),
 		 L_("用量取自后端会话账本：估算值标「约」，模型上限没有记录时显示「上限未知」。"));
-	paint_label(s, x + 18, 424 + drop, width - 36, 15, drop ? 3 : 2, MUTED, desc);
+	rows = settings_paragraph_rows(s, width - 36, 15, lines, desc);
+	/* The rows of the ring follow the paragraph: 22 a row, as label() draws
+	 * it, plus the gap the page has always had; the base is where the row
+	 * under the paragraph starts, and the panel keeps 140 past it -- the
+	 * last row of the page and the room under it the Chinese page has
+	 * always kept. The Chinese paragraph measures two rows, so the Chinese
+	 * page draws as it always drew. */
+	base = 424 + drop + 22 * rows + 4;
+	paint_box(s, x, 382 + drop, width, base + 140 - (382 + drop), 10, SOFT);
+	paint_label(s, x + 18, 396 + drop, 300, 18, 1, INK, L_("上下文用量圆环"));
+	paint_label(s, x + 18, 424 + drop, width - 36, 15, lines, MUTED, desc);
 	context_headline(&w->usage, headline, sizeof(headline));
-	paint_label(s, x + 18, 472 + drop, 160, 15, 1, MUTED, L_("当前会话"));
-	paint_label(s, x + 184, 470 + drop, width - 202, 17, 1, INK, headline);
+	paint_label(s, x + 18, base, 160, 15, 1, MUTED, L_("当前会话"));
+	paint_label(s, x + 184, base - 2, width - 202, 17, 1, INK, headline);
 	context_source(w, source, sizeof(source));
-	paint_label(s, x + 18, 500 + drop, width - 36, 14, 1, MUTED, source);
-	paint_label(s, x + 18, 530 + drop, width - 36, 14, 1, MUTED, L_("点击圆环展开分项：消息、系统提示、工具与附件。"));
+	paint_label(s, x + 18, base + 28, width - 36, 14, 1, MUTED, source);
+	paint_label(s, x + 18, base + 58, width - 36, 14, 1, MUTED, L_("点击圆环展开分项：消息、系统提示、工具与附件。"));
 }
 
 /* The language row of the Settings window: the interface language of the
