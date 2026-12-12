@@ -43,6 +43,17 @@ static int n_ok;
 	else { n_fail++; printf("FAIL %s (line %d)\n", name, __LINE__); } \
 } while (0)
 
+/* 行内 heap 字段（brief_json/verdict_json）只放行、标量保留：t2.id
+ * 还要再当查询键用，整行释放（连 id 一起清）交给 occ_task_row_free。
+ * 回填前不放手，上一轮的指针就被覆盖成泄漏（消毒剂逐处点得到）。 */
+static void row_drop_heap(occ_task_row *r)
+{
+	free(r->brief_json);
+	free(r->verdict_json);
+	r->brief_json = NULL;
+	r->verdict_json = NULL;
+}
+
 static char tmpdir[128];
 
 /* ---- 独立连接观察者（路径相对 tmpdir） ---- */
@@ -265,6 +276,7 @@ int main(void)
 	/* 派发：pending→dispatched；child_session 填；事件 dispatch */
 	OK(occ_task_dispatch(db, t.id, s2.id, err, sizeof(err)) == 0,
 	   "dispatch-ok");
+	row_drop_heap(&t2);		/* 放掉建任务读回那轮的行内 heap */
 	OK(occ_task_get(db, t.id, &t2, err, sizeof(err)) == 1 &&
 	   !strcmp(t2.status, OCC_TASK_ST_DISPATCHED) &&
 	   !strcmp(t2.child_session, s2.id), "dispatch-state-child");
@@ -280,6 +292,7 @@ int main(void)
 	/* 回炉环（rework_max=2 缺省）：一拒一改一拒→第三次超限升级 */
 	OK(occ_task_review(db, t.id, "报告v1", err, sizeof(err)) == 0,
 	   "review-1");
+	row_drop_heap(&t2);
 	OK(occ_task_get(db, t.id, &t2, err, sizeof(err)) == 1 &&
 	   !strcmp(t2.status, OCC_TASK_ST_IN_REVIEW), "review-state");
 	/* in_review 起 dispatch 拒 */
@@ -288,7 +301,8 @@ int main(void)
 	   strstr(err, "非法迁移") != NULL, "illegal-inreview-dispatch");
 	/* 失败 #1：0+1=1 ≤ 2 → rework */
 	OK(occ_task_verdict(db, t.id, 0, "{\"gap\":\"少自检输出\"}", err,
-			    sizeof(err)) == 0, "verdict-fail-1");
+			   sizeof(err)) == 0, "verdict-fail-1");
+	row_drop_heap(&t2);
 	OK(occ_task_get(db, t.id, &t2, err, sizeof(err)) == 1 &&
 	   !strcmp(t2.status, OCC_TASK_ST_REWORK) &&
 	   t2.rework_count == 1 && t2.verdict_json &&
@@ -297,13 +311,15 @@ int main(void)
 	/* 回炉再派：rework→dispatched；child 不传=沿用 */
 	OK(occ_task_dispatch(db, t.id, NULL, err, sizeof(err)) == 0,
 	   "redispatch-ok");
+	row_drop_heap(&t2);
 	OK(occ_task_get(db, t.id, &t2, err, sizeof(err)) == 1 &&
 	   !strcmp(t2.status, OCC_TASK_ST_DISPATCHED) &&
 	   !strcmp(t2.child_session, s2.id), "redispatch-child-kept");
 	/* 失败 #2：1+1=2 ≤ 2 → rework（最后一次机会） */
 	OK(occ_task_review(db, t.id, "报告v2", err, sizeof(err)) == 0 &&
 	   occ_task_verdict(db, t.id, 0, "{\"gap\":\"仍差证据\"}", err,
-			    sizeof(err)) == 0, "verdict-fail-2");
+			   sizeof(err)) == 0, "verdict-fail-2");
+	row_drop_heap(&t2);
 	OK(occ_task_get(db, t.id, &t2, err, sizeof(err)) == 1 &&
 	   !strcmp(t2.status, OCC_TASK_ST_REWORK) &&
 	   t2.rework_count == 2, "rework-state-count2");
@@ -311,7 +327,8 @@ int main(void)
 	OK(occ_task_dispatch(db, t.id, NULL, err, sizeof(err)) == 0 &&
 	   occ_task_review(db, t.id, "报告v3", err, sizeof(err)) == 0 &&
 	   occ_task_verdict(db, t.id, 0, "{\"gap\":\"超限\"}", err,
-			    sizeof(err)) == 0, "verdict-fail-3");
+			   sizeof(err)) == 0, "verdict-fail-3");
+	row_drop_heap(&t2);
 	OK(occ_task_get(db, t.id, &t2, err, sizeof(err)) == 1 &&
 	   !strcmp(t2.status, OCC_TASK_ST_ESCALATED) &&
 	   t2.rework_count == 3, "escalated-auto");
@@ -361,6 +378,7 @@ int main(void)
 	evs = NULL;
 
 	/* 一过路径 + distill（B） */
+	row_drop_heap(&t2);
 	OK(occ_task_create(db, s.id, "文档任务",
 			   "{\"goal\":\"写 README 片段\"}", 1, &t2,
 			   err, sizeof(err)) == 0 && t2.rework_max == 1,
@@ -368,7 +386,8 @@ int main(void)
 	OK(occ_task_dispatch(db, t2.id, s2.id, err, sizeof(err)) == 0 &&
 	   occ_task_review(db, t2.id, "报告ok", err, sizeof(err)) == 0 &&
 	   occ_task_verdict(db, t2.id, 1, "{\"pass\":true}", err,
-			    sizeof(err)) == 0, "task2-once-pass");
+		   sizeof(err)) == 0, "task2-once-pass");
+	row_drop_heap(&t2);		/* 建任务回填的 brief 放掉；t2.id 留作键 */
 	OK(occ_task_get(db, t2.id, &t2, err, sizeof(err)) == 1 &&
 	   !strcmp(t2.status, OCC_TASK_ST_DONE) &&
 	   t2.rework_count == 0 && t2.verdict_json &&
@@ -381,7 +400,8 @@ int main(void)
 	OK(occ_task_escalate(db, t2.id, NULL, err, sizeof(err)) == -1,
 	   "illegal-done-escalate");
 	OK(occ_task_distill(db, t2.id, "返回摘要：3 行", err,
-			    sizeof(err)) == 0, "distill-after-done");
+			   sizeof(err)) == 0, "distill-after-done");
+	row_drop_heap(&t2);
 	OK(occ_task_get(db, t2.id, &t2, err, sizeof(err)) == 1 &&
 	   !strcmp(t2.status, OCC_TASK_ST_DONE), "distill-keeps-done");
 	OK(occ_task_events(db, t2.id, &evs, &n, err, sizeof(err)) == 0 &&
@@ -394,13 +414,15 @@ int main(void)
 	evs = NULL;
 
 	/* 手动上抛：dispatched → escalated（裁判可主动放弃） */
+	row_drop_heap(&t2);
 	OK(occ_task_create(db, s.id, "放弃任务", "{}", 0, &t2,
 			   err, sizeof(err)) == 0 &&
 	   occ_task_dispatch(db, t2.id, NULL, err, sizeof(err)) == 0,
 	   "task3-create-dispatch");
 	OK(occ_task_escalate(db, t2.id, "{\"why\":\"子进程崩溃\"}", err,
 			    sizeof(err)) == 0 &&
-	   occ_task_get(db, t2.id, &t2, err, sizeof(err)) == 1 &&
+	   (row_drop_heap(&t2),
+	    occ_task_get(db, t2.id, &t2, err, sizeof(err)) == 1) &&
 	   !strcmp(t2.status, OCC_TASK_ST_ESCALATED), "escalate-manual");
 
 	/* 列表（B） */
@@ -485,6 +507,7 @@ int main(void)
 		int nbud = 0;
 
 		err[0] = '\0';
+		row_drop_heap(&t);	/* 放掉首个建任务回填的 brief */
 		OK(occ_task_create(db, s.id, "记账任务", "{\"goal\":\"E7\"}",
 				   0, &t, err, sizeof(err)) == 0,
 		   "budget-task-create");
@@ -493,6 +516,7 @@ int main(void)
 		OK(occ_task_budget_baseline(db, t.id, 5000, err,
 					    sizeof(err)) == 0,
 		   "budget-baseline-ok");
+		row_drop_heap(&t2);
 		OK(occ_task_get(db, t.id, &t2, err, sizeof(err)) == 1 &&
 		   t2.budget_in == 0 && t2.budget_out == 0,
 		   "budget-baseline-cols-zero");
@@ -509,6 +533,7 @@ int main(void)
 		err[0] = '\0';
 		OK(occ_task_budget_add(db, t.id, 50, 0, 1, err,
 				       sizeof(err)) == 0, "budget-add-2-ok");
+		row_drop_heap(&t2);
 		OK(occ_task_get(db, t.id, &t2, err, sizeof(err)) == 1 &&
 		   t2.budget_in == 150 && t2.budget_out == 200,
 		   "budget-add-accum-150-200");
@@ -516,7 +541,8 @@ int main(void)
 		err[0] = '\0';
 		OK(occ_task_budget_add(db, t.id, -999, -1, 0, err,
 				       sizeof(err)) == 0 &&
-		   occ_task_get(db, t.id, &t2, err, sizeof(err)) == 1 &&
+		   (row_drop_heap(&t2),
+		    occ_task_get(db, t.id, &t2, err, sizeof(err)) == 1) &&
 		   t2.budget_in == 150 && t2.budget_out == 200,
 		   "budget-add-negative-clamped");
 		/* 审计：kind='budget' 三行（1 基线+2 记账），src 标注对齐 */
@@ -616,10 +642,12 @@ int main(void)
 		   !strcmp(kb, "main"), "v2-migrate-kind-main");
 	}
 	/* 迁移后老库上任务面可用 */
+	row_drop_heap(&t);		/* 记账任务回填的 brief 放掉 */
 	OK(occ_task_create(db, "ses_v2old", "迁移后任务", "{}", 0, &t,
 			   err, sizeof(err)) == 0 &&
 	   occ_task_dispatch(db, t.id, NULL, err, sizeof(err)) == 0,
 	   "v2-migrate-task-usable");
+	row_drop_heap(&t);		/* 收尾：迁移任务的 brief 不留到退出 */
 
 	/* ---- A) v3 重复打开幂等（零副作用） ---- */
 	{

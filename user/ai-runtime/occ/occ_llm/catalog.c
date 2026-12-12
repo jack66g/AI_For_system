@@ -19,6 +19,13 @@
 
 #include "store/store_json.h"
 
+/* 目录快照 JSON 也是小文本：上界 64MB（同 occ_llm/provider.c 与
+ * occ_core/revert.c rv_read 口径）。ftell 对目录桩会给出天文数字
+ * （ext4 上实测返回 LONG_MAX），稀疏文件也能报出任意大的表观体量
+ * ——拿它直接分配等于把本机文件的表观大小当真。超界/负数一律按
+ * 不可读处理，调用方按「快照不可读=降级」收场（既有语义）。 */
+#define OCC_READ_FILE_MAX (64L * 1024 * 1024)
+
 static char *read_file(const char *path, size_t *outlen)
 {
 	FILE *f = fopen(path, "rb");
@@ -28,7 +35,7 @@ static char *read_file(const char *path, size_t *outlen)
 	if (!f)
 		return NULL;
 	if (fseek(f, 0, SEEK_END) || (n = ftell(f)) < 0 ||
-	    fseek(f, 0, SEEK_SET)) {
+	    n > OCC_READ_FILE_MAX || fseek(f, 0, SEEK_SET)) {
 		fclose(f);
 		return NULL;
 	}

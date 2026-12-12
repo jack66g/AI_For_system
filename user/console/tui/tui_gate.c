@@ -482,11 +482,13 @@ static void gate_last_read(char out[GATE_USER_MAX])
 
 	f = fopen(gate_last_path(), "r");
 	if (f && fgets(line, sizeof(line), f)) {
+		size_t len;
 		char *end = line + strlen(line);
 
 		while (end > line && (end[-1] == '\n' || end[-1] == '\r'))
 			*--end = '\0';
-		if (line[0] == '\0' || strlen(line) >= GATE_USER_MAX)
+		len = (size_t)(end - line);
+		if (len == 0 || len >= GATE_USER_MAX)
 			ok = 0;
 		for (i = 0; ok && line[i]; i++) {
 			char c = line[i];
@@ -497,8 +499,12 @@ static void gate_last_read(char out[GATE_USER_MAX])
 			      c == '.' || c == '_' || c == '-'))
 				ok = 0;
 		}
-		if (ok)
-			snprintf(out, GATE_USER_MAX, "%s", line);
+		if (ok) {
+			/* len < GATE_USER_MAX 已由上面的守卫钉住：整行带
+			 * NUL 拷入不可能截断（snprintf 那一版消毒剂下
+			 * 证明不了，-Werror=format-truncation 拦构建） */
+			memcpy(out, line, len + 1);
+		}
 	} else {
 		ok = 0;
 	}

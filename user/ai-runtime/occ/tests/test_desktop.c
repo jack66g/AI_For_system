@@ -21,12 +21,14 @@
  * （走生产 API occ_session_create + occ_msg_add_assistant_ex interim）。
  */
 #define _POSIX_C_SOURCE 200809L
+#include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "occ_core/occ_loop.h"
@@ -630,22 +632,44 @@ static int send_frame(int fd, char opcode, const char *payload, size_t len)
 }
 
 /* R1-D4：跑一个非会话子命令（真 occ 二进制：occ theme default），
- * stderr 落 errpath、stdout 丢弃；返回退出码（-1=fork/exec 失败）。
- * 子进程清掉桌面/档位通道变量，HOME 等继承测试进程（tmp 树）。 */
-static int run_occ_subcmd(const char *errpath)
+ * stderr 落 errpath、stdout 落 outpath；返回退出码（-1=fork/exec
+ * 失败/信号死）。失败路径都在 stderr 说真话（exec 失败原因、哪个
+ * 信号）：「退出码非 0 且 stderr 空」无从排查，是测试自己的盲区。
+ * 子进程清掉桌面/档位通道变量，HOME 等继承测试进程（tmp 树）。
+ *
+ * 子进程只对这一个 spawn 关掉泄漏检查（ASAN_OPTIONS 里 detect_leaks=0
+ * 前置、其余选项原样保留）：occ 的 theme/zoom 这类早退子命令不关
+ * db 句柄（occ.c:6509 打开、6532/6556 分支直接 return，产品缺陷已
+ * 单独立案）；桌面面钉死 OCC_ORCH_TOOLS=0，平时兜住这张引用图的
+ * orch 全局不在，句柄在 LSan 眼里不可达 → 报泄漏并把退出码翻成
+ * ASAN exitcode=1、stdout 缓冲不刷——被翻掉的退出码不是本用例要
+ * 钉的面（stderr 无恢复提示、审计无 RESTORE 行）。测试进程自身的
+ * 泄漏检查不受影响（ASAN 启动时已读走父进程的选项）。 */
+static int run_occ_subcmd(const char *errpath, const char *outpath)
 {
 	char exe[512];
+	char aobuf[512];
+	const char *ao = getenv("ASAN_OPTIONS");
 	pid_t pid;
 	int st = -1;
 
-	if (occ_binary_path(exe, sizeof(exe)))
+	if (occ_binary_path(exe, sizeof(exe))) {
+		fprintf(stderr,
+			"run_occ_subcmd: occ binary unusable (errno=%s)\n",
+			strerror(errno));
 		return -1;
+	}
+	if (ao && ao[0])
+		snprintf(aobuf, sizeof(aobuf), "detect_leaks=0:%s", ao);
+	else
+		snprintf(aobuf, sizeof(aobuf), "detect_leaks=0");
+	setenv("ASAN_OPTIONS", aobuf, 1);
 	pid = fork();
-	if (pid < 0)
-		return -1;
 	if (pid == 0) {
 		int ef = open(errpath, O_WRONLY | O_CREAT | O_TRUNC, 0600);
-		int nf = open("/dev/null", O_WRONLY);
+		int nf = outpath ? open(outpath, O_WRONLY | O_CREAT | O_TRUNC,
+					0600)
+				 : open("/dev/null", O_WRONLY);
 
 		if (nf >= 0) {
 			dup2(nf, STDOUT_FILENO);
@@ -660,11 +684,25 @@ static int run_occ_subcmd(const char *errpath)
 		unsetenv("OCC_DESKTOP_PERMS");
 		unsetenv("OCC_DESKTOP_SES_ALLOW");
 		execl(exe, exe, "theme", "default", (char *)NULL);
+		fprintf(stderr, "exec %s failed: %s\n", exe,
+			strerror(errno));
 		_exit(127);
 	}
+	if (ao && ao[0])
+		setenv("ASAN_OPTIONS", ao, 1);
+	else
+		unsetenv("ASAN_OPTIONS");
+	if (pid < 0)
+		return -1;
 	if (waitpid(pid, &st, 0) < 0)
 		return -1;
-	return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+	if (!WIFEXITED(st)) {
+		fprintf(stderr,
+			"run_occ_subcmd: child died by signal %d\n",
+			WIFSIGNALED(st) ? WTERMSIG(st) : 0);
+		return -1;
+	}
+	return WEXITSTATUS(st);
 }
 
 static int turn_start(struct turn_child *t, const char *db, const char *sid,
@@ -2172,7 +2210,9 @@ int main(int argc, char **argv)
 				 *    钉住）。 */
 				{
 					char errpath[600];
+					char outpath[600];
 					char stderrbuf[4096];
+					char stdoutbuf[512];
 					FILE *ef;
 
 					write_file(setpath,
@@ -2184,8 +2224,10 @@ int main(int argc, char **argv)
 					snprintf(errpath, sizeof(errpath),
 						 "%s/perm8-theme.err",
 						 tmpdir);
-					rc2 = run_occ_subcmd(errpath);
-					OK(rc2 == 0, "perm8-theme-rc");
+					snprintf(outpath, sizeof(outpath),
+						 "%s/perm8-theme.out",
+						 tmpdir);
+					rc2 = run_occ_subcmd(errpath, outpath);
 					stderrbuf[0] = '\0';
 					ef = fopen(errpath, "rb");
 					if (ef) {
@@ -2196,6 +2238,26 @@ int main(int argc, char **argv)
 						stderrbuf[k] = '\0';
 						fclose(ef);
 					}
+					stdoutbuf[0] = '\0';
+					ef = fopen(outpath, "rb");
+					if (ef) {
+						size_t k = fread(stdoutbuf,
+								 1, sizeof(stdoutbuf) - 1,
+								 ef);
+
+						stdoutbuf[k] = '\0';
+						fclose(ef);
+					}
+					/* 失败就把退出码与子进程两路输出
+					 * 说出来：静默的红无从排查（先读
+					 * 后判，断言面不变） */
+					if (rc2 != 0)
+						fprintf(stderr,
+							"perm8: occ theme rc=%d "
+							"stderr=[%s] stdout=[%s]\n",
+							rc2, stderrbuf,
+							stdoutbuf);
+					OK(rc2 == 0, "perm8-theme-rc");
 					OK(strstr(stderrbuf,
 						  "已恢复完全访问档") == NULL,
 					   "perm8-theme-no-restore-stderr");
@@ -2205,6 +2267,7 @@ int main(int argc, char **argv)
 						   "result=RESTORE") == 0,
 					   "perm8-theme-no-restore-audit");
 					unlink(errpath);
+					unlink(outpath);
 				}
 				g_child_perms = 0;
 			}

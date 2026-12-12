@@ -30,7 +30,10 @@ static int g_mem = 1;
 static char g_perm[16] = OCC_SETTINGS_PERM_AUTO;	/* LD-01 档位；
 			 * 缺省 auto（新装默认）；坏文件路径显式落
 			 * readonly（最窄，见 occ_settings.h 头注） */
-static char g_load_err[256];
+/* 错误文案要装得下「固定话 + 整条路径 + errno 句」：g_path/g_dir 最长
+ * 1023 字节，256 字节缓冲在长路径下会把报错截到没头没尾（路径本身
+ * 是最有用的部分）。放到 2*SET_PATH_MAX，任何一条都装得下。 */
+static char g_load_err[2 * SET_PATH_MAX];
 static char g_path[SET_PATH_MAX];
 static char g_dir[SET_PATH_MAX];
 

@@ -332,6 +332,99 @@ int main(void)
 		}
 	}
 
+	/* ---- T10：表观体量异常的层被诚实跳过（不炸进程）----
+	 * 稀疏文件能让 ftell 报出远超实际的尺寸（目录桩在 ext4 上更是
+	 * 直接 LONG_MAX，由 T5 的 30-bad 目录桩盖住）——读文件的一侧
+	 * 必须对表观大小设上界，拒绝超出者（按层不可读=跳过收场），
+	 * 而不是照单全收去分配。这里用 16GB 稀疏文件：远超读侧上界
+	 * （64MB），又在 ext4 单文件上限之内，任何盘上都建得出来。 */
+	{
+		char huge[400];
+		FILE *hf;
+
+		snprintf(huge, sizeof(huge), "%s/40-huge.toml", sysd);
+		hf = fopen(huge, "w");		/* truncate() 不建新文件 */
+		if (hf)
+			fclose(hf);
+		if (!hf || truncate(huge, (off_t)16 << 30) != 0) {
+			printf("FAIL %s:%d sparse setup\n", __FILE__,
+			       __LINE__);
+			fails++;
+		}
+		occ_provider_config_init(&cfg);
+		CHECK(occ_provider_load_user_system(&cfg, NULL, user_toml,
+			    sysd, NULL) == 0);
+		/* 到这里 10-a 已是 provider 段（T7 覆写）：链上健在的是
+		 * 用户层 usr1 与 20-b 的 sys2/shared；huge 层必须缺席 */
+		CHECK(find_slot(&cfg, "sys2"));
+		CHECK(find_slot(&cfg, "usr1"));
+		CHECK(!find_slot(&cfg, "huge"));
+		occ_provider_config_free(&cfg);
+		unlink(huge);
+	}
+
+	/* ---- T11：写路径在「文件在而读不了」时不得覆写原文件 ----
+	 * 读侧对表观体量设上界之后，写侧的段替换不能把「读不了」误当
+	 * 「文件不存在」收场：后者=新建，前者若照新建处理会把原配置
+	 * 整份重写成只剩新段。这里造一个表观 65MB（超上界）的 model
+	 * 配置，往里加槽位：必须如实失败，且原文件体量与开头字节一个
+	 * 都不动。本文件链接的是同一 provider 模块；写面专测在
+	 * test_provider.c（不在本测试的文件清单内），回归段先记在此。 */
+	{
+		char big[400];
+		char prefix[64];
+		struct stat st_before, st_after;
+		FILE *bf;
+		occ_model_slot slot;
+
+		snprintf(big, sizeof(big), "%s/user-big.toml", dir);
+		bf = fopen(big, "w");
+		if (!bf) {
+			printf("FAIL %s:%d big setup\n", __FILE__, __LINE__);
+			fails++;
+			goto t11_done;
+		}
+		fputs("[models.keep]\nprovider_type = \"openai_compatible\"\n"
+		      "model_name = \"m-keep\"\n"
+		      "base_url = \"http://keep/v1\"\n", bf);
+		fclose(bf);
+		if (truncate(big, (off_t)65 << 20) != 0 ||
+		    stat(big, &st_before) != 0) {
+			printf("FAIL %s:%d big setup\n", __FILE__, __LINE__);
+			fails++;
+			goto t11_done;
+		}
+		snprintf(prefix, sizeof(prefix),
+			 "[models.keep]\nprovider_type = ");
+		memset(&slot, 0, sizeof(slot));
+		snprintf(slot.id, sizeof(slot.id), "bigslot");
+		slot.proto = OCC_PROTO_OPENAI_COMPAT;
+		snprintf(slot.model, sizeof(slot.model), "m-big");
+		snprintf(slot.base_url, sizeof(slot.base_url),
+			 "http://big/v1");
+		slot.api_key = strdup("fixture-not-a-key");
+		CHECK(occ_provider_toml_add_slot(big, &slot) == -1);
+		free(slot.api_key);
+		CHECK(stat(big, &st_after) == 0 &&
+		      st_after.st_size == st_before.st_size);
+		{
+			char head[128];
+			FILE *rf = fopen(big, "rb");
+
+			CHECK(rf != NULL);
+			if (rf) {
+				size_t got = fread(head, 1, sizeof(head), rf);
+
+				fclose(rf);
+				CHECK(got == sizeof(head) &&
+				      memcmp(head, prefix, strlen(prefix)) == 0 &&
+				      memcmp(head, "[models.keep]", 13) == 0);
+			}
+		}
+t11_done:
+		unlink(big);
+	}
+
 	/* 清场 */
 	{
 		char cmd[340];
@@ -344,6 +437,6 @@ int main(void)
 		printf("test_models_chain: %d FAIL\n", fails);
 		return 1;
 	}
-	printf("test_models_chain: all ok (9 sections)\n");
+	printf("test_models_chain: all ok (11 sections)\n");
 	return 0;
 }

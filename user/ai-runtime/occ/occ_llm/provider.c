@@ -117,6 +117,14 @@ char *occ_build_request(const occ_llm_req *req, size_t *outlen)
 	return body;
 }
 
+/* 模型 toml / provider 段这类输入都是小文本：上界 64MB（同
+ * occ_core/revert.c rv_read 口径）。ftell 对目录桩会给出天文数字
+ * （ext4 上实测返回 LONG_MAX），稀疏文件也能报出任意大的表观体量
+ * ——拿它直接分配等于把本机文件的表观大小当真：消毒剂构建会因
+ * 分配尺寸被中止，普通构建小体量时侥幸 NULL、大体量时真吃内存。
+ * 超界/负数一律按不可读处理，调用方按「层不可读=跳过」收场。 */
+#define OCC_READ_FILE_MAX (64L * 1024 * 1024)
+
 static char *read_file(const char *path, size_t *outlen)
 {
 	FILE *f = fopen(path, "rb");
@@ -126,7 +134,7 @@ static char *read_file(const char *path, size_t *outlen)
 	if (!f)
 		return NULL;
 	if (fseek(f, 0, SEEK_END) || (n = ftell(f)) < 0 ||
-	    fseek(f, 0, SEEK_SET)) {
+	    n > OCC_READ_FILE_MAX || fseek(f, 0, SEEK_SET)) {
 		fclose(f);
 		return NULL;
 	}
@@ -1196,9 +1204,12 @@ static int def_values_safe(const occ_provider_def *d)
 }
 
 /*
- * 段替换核心：读原文件（可不存在=新建）→ 同名段整段替换（无则文件尾
+ * 段替换核心：读原文件（不存在=新建）→ 同名段整段替换（无则文件尾
  * 追加）→ 0600 临时文件写入并刷盘 → rename。section_text 为完整
  * 段文本（"[name]\n" + 键值行，行尾 \n）。
+ * 「在而读不了」（体量超界/权限错/读半途失败）与「不存在」是两回事：
+ * 前者如实失败、原文件一个字节不动——把 NULL 一律当不存在会把原有
+ * 配置静默重写成只剩新段。
  */
 static int toml_replace_section_unlocked(const char *toml_path, const char *sec_name,
 				const char *section_text)
@@ -1215,6 +1226,8 @@ static int toml_replace_section_unlocked(const char *toml_path, const char *sec_
 	int replaced = 0;
 
 	txt = read_file(toml_path, &txtlen);
+	if (!txt && access(toml_path, F_OK) == 0)
+		return -1;		/* 在而读不了：如实失败，不动原文件 */
 	if (txt) {
 		nsecs = toml_split_sections(txt, secs, TOML_MAX_SECS);
 		if (nsecs > TOML_MAX_SECS) {

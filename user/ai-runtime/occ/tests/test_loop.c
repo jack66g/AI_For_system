@@ -749,6 +749,10 @@ int main(void)
 			   "loop4z-no-phantom-call");
 			occ_loop_result_free(&res);
 			p.proto = OCC_PROTO_OPENAI_COMPAT;
+			/* wd2 是本块栈对象：workdir 指针出块前清掉，
+			 * 后面的用例不再带着出作用域的指针跑（消毒剂
+			 * 抓 stack-use-after-scope，普通构建是读陈旧栈） */
+			opts.workdir = NULL;
 		}
 
 		/* ---- 用例 5：坏流（负向）→ ELLM + status=error ---- */

@@ -521,6 +521,9 @@ int main(void)
 	   "s1-note-content");
 
 	/* redo：文件/消息/注记/stage 全还原 */
+	/* 上一轮 undo 的结果还在 r 里（user_text/files 都是 heap）：
+	 * 先按约定释放，再清零——直接 memset 会把指针抹丢成泄漏 */
+	occ_undo_result_free(&r);
 	memset(&r, 0, sizeof(r));
 	OK(occ_redo(db, sid1, NULL, &r, err, sizeof(err)) == 0, "s1-redo-rc");
 	OK(!strcmp(rfile(f1), "V2"), "s1-redo-restored-v2");

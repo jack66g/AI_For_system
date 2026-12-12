@@ -1046,6 +1046,23 @@ static const char *resolve_root(const char *snaproot, char *buf,
 
 /* ---- occ_undo ---- */
 
+/* 注记清单的封顶追加：放得下多少放多少（空间不足截断来源，语义同
+ * 上一版 strncat 写法）。显式钳位 + memcpy 让编译器能证明不越界
+ * 不意外截断——strncat 那一版在消毒剂 -O2 的 -Werror=stringop-
+ * truncation 下证明不了（来源是任意长的路径），即使行为本来就
+ * 是「封顶截断」也被当成疑点拦住构建。 */
+static void filelist_append(char *dst, size_t cap, const char *src)
+{
+	size_t used = strlen(dst);
+	size_t room = used + 1 < cap ? cap - used - 1 : 0;
+	size_t len = strlen(src);
+
+	if (len > room)
+		len = room;		/* 封顶：截断（「…」由调用方补） */
+	memcpy(dst + used, src, len);
+	dst[used + len] = '\0';
+}
+
 int occ_undo(occ_db *db, const char *session_id, int steps,
 	     const char *snaproot, occ_undo_result *out, char *err,
 	     size_t errlen)
@@ -1497,13 +1514,11 @@ int occ_undo(occ_db *db, const char *session_id, int steps,
 	for (i = 0; i < ev.n && strlen(filelist) + 80 <
 	     sizeof(filelist); i++) {
 		if (i)
-			strncat(filelist, L_("、"), sizeof(filelist) -
-				strlen(filelist) - 1);
-		strncat(filelist, ev.v[i].path, sizeof(filelist) -
-			strlen(filelist) - 1);
+			filelist_append(filelist, sizeof(filelist), L_("、"));
+		filelist_append(filelist, sizeof(filelist), ev.v[i].path);
 	}
 	if (ev.n && strlen(filelist) + 4 < sizeof(filelist))
-		strncat(filelist, "…", sizeof(filelist) - strlen(filelist) - 1);
+		filelist_append(filelist, sizeof(filelist), "…");
 	snprintf(note, sizeof(note),
 		 L_("[occ 注记] 已撤销最近 %d 步：%zu 条消息不再进上下文，"
 		   "%zu 个文件回滚到改动前（%s）。无快照不回滚项 %zu 处"
