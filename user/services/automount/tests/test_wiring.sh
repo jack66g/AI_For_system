@@ -17,6 +17,9 @@
 #     出厂件 stdout 恒一行 ASCII 码且与退出码相符（非 root 才实测）；
 #     eject 码表与桌面侧 file_eject_result_text 一一对应（桌面没有这个
 #     函数的基线上 SKIP）；
+#   - 光驱弹出后的「允许取出介质」（LOCKDOOR 0、不吐盘、解锁失败不进
+#     审计字段）与挂载点所有权标记、watch 启动扫 /media 的开机收口：
+#     常量、八处「先摘标记再删目录」的统一入口、注入面三件都在位；
 #   - systemd-analyze verify（有这条命令才做）：模板单元零告警。
 #     udev 规则的语法检查在 udevadm 249 上没有不装也能跑的入口
 #     （无 verify 子命令、test 要 root），留给真机验收脚本第 4 节。
@@ -190,12 +193,40 @@ if [ -f "$CSRC" ]; then
 	else
 		bad "源码：am_chdir_root() 调用应为 3 处（mount/watch/clean）"
 	fi
+	# 光驱弹出后的舱门解锁与关机残留的开机收口：目录建好先放标记；一切删
+	# 目录的路径先摘标记；watch 启动扫一遍 /media；光驱只解锁不吐盘
+	has "$CSRC" 'AM_MOUNT_MARKER' "源码：挂载点所有权标记常量在用（建、摘、开机收口认它）"
+	if [ "$(command grep -c 'am_mp_rollback(mpath);' "$CSRC")" -eq 8 ]; then
+		ok "源码：mount 流程八处收口（七处回滚 + 标记写不进那处）走同一个先摘标记再删目录的入口"
+	else
+		bad "源码：am_mp_rollback(mpath) 调用应为 8 处（七处回滚 + 标记写不进那处），实得 $(command grep -c 'am_mp_rollback(mpath);' "$CSRC")"
+	fi
+	# 删挂载点目录的系统调用入口数（数的是行数）：直接 rmdir 恰 3 处——
+	# 回滚入口 am_mp_rollback 内部 2 处（主路径 + 路径组不出来时的纯删兜
+	# 底）+ 开机收口 mp_sweep_entry 1 处；带 AT_REMOVEDIR 的 unlinkat 恰
+	# 1 处（父目录 fd 面 am_mp_remove，eject/拔盘/陈旧收口共用）。这几处
+	# 都有「摘标记、删失败补回」的保护；出现第 4 处 rmdir 或第 2 处
+	# AT_REMOVEDIR 删目录 = 有人加了绕开统一入口的新删目录路径，必须进
+	# 同款保护或在此登记理由，否则静默放过。
+	if [ "$(command grep -c 'am_sys->rmdir(' "$CSRC")" -eq 3 ] &&
+	   [ "$(command grep -c 'am_sys->unlinkat(' "$CSRC")" -eq 1 ]; then
+		ok "源码：删目录的系统调用入口恰 3+1 处（rmdir 全在回滚/收口两个受保护入口；AT_REMOVEDIR 的 unlinkat 恰父目录 fd 面 1 处）"
+	else
+		bad "源码：删目录入口数变了（rmdir 实得 $(command grep -c 'am_sys->rmdir(' "$CSRC")、AT_REMOVEDIR 的 unlinkat 实得 $(command grep -c 'am_sys->unlinkat(' "$CSRC")）——新删目录路径必须进「先摘标记、删失败补回」的保护并在本钉登记"
+	fi
+	has "$CSRC" 'am_media_sweep_boot' "源码：watch 启动扫一遍 /media（开机收口，每个看守进程一次）"
+	has "$CSRC" 'CDROM_LOCKDOOR' "源码：光驱弹出成功后发「允许取出介质」（LOCKDOOR 置 0）"
+	lacks "$CSRC" 'CDROMEJECT' "源码：不吐盘（只解锁，不发吐盘命令）"
+	lacks "$CSRC" 'unlock-failed' "源码：解锁失败不进审计字段（只写 stderr 人话）"
 fi
 if [ -f "$HSRC" ]; then
 	has "$HSRC" 'int (*open_dir)' "注入面：open_dir"
 	has "$HSRC" 'int (*fstatat)' "注入面：fstatat"
 	has "$HSRC" 'int (*unlinkat)' "注入面：unlinkat"
 	has "$HSRC" 'int (*close)' "注入面：close"
+	has "$HSRC" 'int (*create_file)' "注入面：create_file（所有权标记）"
+	has "$HSRC" 'int (*dev_unlock)' "注入面：dev_unlock（允许取出介质）"
+	has "$HSRC" 'int (*list_dir)' "注入面：list_dir（开机收口列目录）"
 	lacks "$HSRC" '写影子副本前降权回真实 uid' "头文件：删掉与代码不符的「降权写」描述"
 fi
 

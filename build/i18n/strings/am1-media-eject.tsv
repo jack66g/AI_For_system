@@ -6,6 +6,7 @@
 # 开头注释；术语依 design/i18n/glossary-en.tsv（设备=device、席位=seat、
 # 文件夹=folder），文风依 en-style.md（不写 please、句末标点镜像）。
 已安全弹出，可拔出设备。	Safely ejected. You can unplug the device now.
+已安全弹出，可以取出光盘了。	Safely ejected. You can take the disc out now.
 设备正在使用，请先关闭其中打开的文件再弹出。	The device is in use. Close its open files, then eject it.
 这个设备不是为当前席位挂载的，不能弹出。	This device was not mounted for the current seat and cannot be ejected.
 弹出参数无效。	Invalid eject argument.

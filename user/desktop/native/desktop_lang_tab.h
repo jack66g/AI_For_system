@@ -371,6 +371,7 @@ static const struct {
 	{ "已取消重命名。", "Rename canceled.", NULL },
 	{ "已取消，没有新建文件夹。", "Canceled; no folder was created.", NULL },
 	{ "已复制 %zu 项。", "Copied %zu item.", "Copied %zu items." },
+	{ "已安全弹出，可以取出光盘了。", "Safely ejected. You can take the disc out now.", NULL },
 	{ "已安全弹出，可拔出设备。", "Safely ejected. You can unplug the device now.", NULL },
 	{ "已完成", "Done", NULL },
 	{ "已就绪 · 当前为中文拼音", "Ready · Chinese Pinyin active", NULL },

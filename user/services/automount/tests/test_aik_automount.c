@@ -164,6 +164,22 @@ struct am_log {
 	int probe_rc;		/* 席位探测桩：0=找到 / -1=未找到 */
 	unsigned int probe_uid, probe_gid;
 	uid_t fake_uid, fake_euid;
+	int fake_own_root;	/* lstat 桩把 media 夹具下的属主报成 root（开机收口用） */
+	/* ---- 光驱解锁 / 所有权标记 / 开机收口 ---- */
+	int n_create_file, n_unlock, n_list_dir;
+	int unlock_force;	/* 非 0 = dev_unlock 桩按 unlock_force_rc 强制 */
+	int unlock_force_rc;
+	int list_dir_force;	/* 非 0 = list_dir 桩按打不开处理 */
+	int rmdir_force;	/* 非 0 = rmdir 桩按 rmdir_errno 强制失败 */
+	int rmdir_errno;
+	int rmdir_force_swap;	/* 失败注入的同时把目录换成新 inode 的同名目录 */
+	int unlinkat_force;	/* 非 0 = AT_REMOVEDIR 的 unlinkat 按下值强制失败 */
+	int unlinkat_errno;
+	int unlinkat_force_swap; /* 失败注入的同时把目录换成新 inode 的同名目录 */
+	char last_unlock_node[4096];
+	char last_create_file[4096];
+	int seq;		/* 桩调用的事件序（谁先谁后） */
+	int seq_mount, seq_umount, seq_create, seq_unlock;
 };
 
 static struct am_log g_log;
@@ -177,6 +193,7 @@ static void log_reset(void)
 	g_log.probe_uid = 1000;
 	g_log.probe_gid = 1000;
 	g_log.umount_errno = EPERM;
+	/* 开机收口的「属主 root」判据与解锁/列目录的强制旋钮默认都关 */
 }
 
 static void as_root(void)
@@ -468,6 +485,7 @@ static int log_mount(const char *src, const char *tgt, const char *fs,
 	char mm[32] = "";
 
 	g_log.n_mount++;
+	g_log.seq_mount = ++g_log.seq;
 	snprintf(g_log.last_mount_src, sizeof(g_log.last_mount_src),
 		 "%.255s", src);
 	snprintf(g_log.last_mount_tgt, sizeof(g_log.last_mount_tgt),
@@ -508,6 +526,7 @@ static int log_umount2(const char *tgt, int flags)
 	char mm[32];
 
 	g_log.n_umount++;
+	g_log.seq_umount = ++g_log.seq;
 	snprintf(g_log.last_umount_tgt, sizeof(g_log.last_umount_tgt),
 		 "%.4095s", tgt);
 	g_log.last_umount_flags = flags;
@@ -536,14 +555,24 @@ static int log_umount2(const char *tgt, int flags)
 		return -1;
 	}
 	if (g_log.swap_on_umount) {
-		/* 卸载成功的瞬间有人把目录换了（新 inode）：另建一个再 rename
-		 * 顶上去。两个目录同时存在过，inode 必然不同——ext4 会立刻
-		 * 复用刚释放的 inode 号，单纯 rmdir+mkdir 不保证「换了」 */
-		char alt[4096];
+		/* 卸载成功的瞬间有人把目录换了（新 inode）：原目录挪走、另建
+		 * 一个顶上去。两个目录同时存在过，inode 必然不同——ext4 会立刻
+		 * 复用刚释放的 inode 号，单纯 rmdir+mkdir 不保证「换了」。原
+		 * 目录带着所有权标记（非空），rename 盖不上去，先挪走再收。 */
+		char alt[4096], old[4100];
 
 		snprintf(alt, sizeof(alt), "%.4000s.swapped", tgt);
+		snprintf(old, sizeof(old), "%.4000s.replaced", tgt);
 		OK(mkdir(alt, 0755) == 0);
+		OK(rename(tgt, old) == 0);
 		OK(rename(alt, tgt) == 0);
+		{
+			char mk[4200];
+
+			snprintf(mk, sizeof(mk), "%s/%s", old, AM_MOUNT_MARKER);
+			OK(unlink(mk) == 0 || errno == ENOENT);
+		}
+		OK(rmdir(old) == 0);
 	}
 	return 0;
 }
@@ -578,6 +607,62 @@ static int log_sleep_ms(unsigned ms)
 	return 0;
 }
 
+/* ---- 光驱解锁 / 所有权标记 / 开机收口（注入面三件） ---- */
+static int log_create_file(const char *path, mode_t mode)
+{
+	int fd;
+
+	g_log.n_create_file++;
+	g_log.seq_create = ++g_log.seq;
+	snprintf(g_log.last_create_file, sizeof(g_log.last_create_file),
+		 "%.4095s", path);
+	fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW,
+		  mode);
+	if (fd < 0)
+		return -1;
+	close(fd);
+	return 0;
+}
+
+/* 不真开设备：桩按成功算；要「解锁失败」的场景用 unlock_force 旋钮 */
+static int log_dev_unlock(const char *devnode)
+{
+	g_log.n_unlock++;
+	g_log.seq_unlock = ++g_log.seq;
+	snprintf(g_log.last_unlock_node, sizeof(g_log.last_unlock_node),
+		 "%.4095s", devnode);
+	if (g_log.unlock_force) {
+		errno = EIO;
+		return g_log.unlock_force_rc;
+	}
+	return 0;
+}
+
+/* 真 readdir（夹具是真 tmpfs 目录）；list_dir_force 模拟打不开 */
+static int log_list_dir(const char *path, int (*cb)(const char *name,
+						    void *ud), void *ud)
+{
+	DIR *d;
+	struct dirent *de;
+
+	g_log.n_list_dir++;
+	if (g_log.list_dir_force) {
+		errno = EACCES;
+		return -1;
+	}
+	d = opendir(path);
+	if (!d)
+		return -1;
+	while ((de = readdir(d)) != NULL) {
+		if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0)
+			continue;
+		if (cb(de->d_name, ud) != 0)
+			break;
+	}
+	closedir(d);
+	return 0;
+}
+
 static int log_mkdir(const char *path, mode_t mode)
 {
 	g_log.n_mkdir++;
@@ -587,6 +672,20 @@ static int log_mkdir(const char *path, mode_t mode)
 static int log_rmdir(const char *path)
 {
 	g_log.n_rmdir++;
+	if (g_log.rmdir_force) {
+		/* 失败注入可带「目录被换」：同名路径顶上一个新 inode 的目录，
+		 * 「补回标记前先确认还是同一个目录」的判定就靠它摆出来 */
+		if (g_log.rmdir_force_swap) {
+			char old[4200];
+
+			snprintf(old, sizeof(old), "%.4000s.replaced", path);
+			OK(rename(path, old) == 0);
+			OK(mkdir(path, 0755) == 0);
+			OK(rmdir(old) == 0);
+		}
+		errno = g_log.rmdir_errno;
+		return -1;
+	}
 	return rmdir(path);
 }
 
@@ -596,9 +695,17 @@ static int log_unlink(const char *path)
 	return unlink(path);
 }
 
+/* 夹具目录在单测里归执行者（uid 1000）所有；开机收口的「属主 root」判据
+ * 在生产里恒真（那些目录是 root 的 mount 流程建的），单测用这个旋钮模拟。
+ * 只对 media 夹具下的路径生效。 */
 static int log_lstat(const char *path, struct stat *st)
 {
-	return lstat(path, st);
+	int rc = lstat(path, st);
+
+	if (rc == 0 && g_log.fake_own_root &&
+	    strncmp(path, g_media, strlen(g_media)) == 0)
+		st->st_uid = 0;
+	return rc;
 }
 
 static int log_stat(const char *path, struct stat *st)
@@ -686,7 +793,9 @@ static int log_unlinkat(int dirfd, const char *path, int flags)
 	g_log.n_unlinkat++;
 	snprintf(g_log.last_unlinkat, sizeof(g_log.last_unlinkat), "%.63s",
 		 path);
-	OK(flags == AT_REMOVEDIR);	/* 只用「删空目录」这一种 */
+	/* 删挂载点目录用 AT_REMOVEDIR；摘所有权标记用 0（只许对着标记名） */
+	OK(flags == AT_REMOVEDIR ||
+	   (flags == 0 && strcmp(path, AM_MOUNT_MARKER) == 0));
 	OK(path[0] != '\0' && strchr(path, '/') == NULL);
 	if (kern_join(full, sizeof(full), dir, sizeof(dir), dirfd, path) != 0) {
 		errno = EBADF;
@@ -695,6 +804,19 @@ static int log_unlinkat(int dirfd, const char *path, int flags)
 	OK(strcmp(dir, g_media) == 0);
 	if (kern_top(full, NULL) == 0) {
 		errno = EBUSY;		/* 内核：挂载点上的 rmdir → EBUSY */
+		return -1;
+	}
+	if (g_log.unlinkat_force && flags == AT_REMOVEDIR) {
+		/* 失败注入可带「目录被换」：同名路径顶上新 inode 的目录 */
+		if (g_log.unlinkat_force_swap) {
+			char old[4200];
+
+			snprintf(old, sizeof(old), "%.4000s.replaced", full);
+			OK(rename(full, old) == 0);
+			OK(mkdir(full, 0755) == 0);
+			OK(rmdir(old) == 0);
+		}
+		errno = g_log.unlinkat_errno;
 		return -1;
 	}
 	return unlinkat(dirfd, path, flags);
@@ -729,6 +851,9 @@ static const struct am_syscalls test_syscalls = {
 	.seat_probe = log_seat_probe,
 	.chdir = log_chdir,
 	.sleep_ms = log_sleep_ms,
+	.create_file = log_create_file,
+	.dev_unlock = log_dev_unlock,
+	.list_dir = log_list_dir,
 };
 
 /* =========================================================================
@@ -963,6 +1088,17 @@ static int path_is_dir(const char *path)
 	struct stat st;
 
 	return lstat(path, &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+/* 测试侧收拾 mount 流程建出来的目录：先摘所有权标记再删目录（生产的每
+ * 条删目录路径都这么做；标记不在也不碍事）。 */
+static void mp_take(const char *tgt)
+{
+	char mkp[4200];
+
+	snprintf(mkp, sizeof(mkp), "%s/%s", tgt, AM_MOUNT_MARKER);
+	OK(unlink(mkp) == 0 || errno == ENOENT);
+	OK(rmdir(tgt) == 0);
 }
 
 /* 手写一条记录；at 非空时把该目录的真实身份一并记下（与 mount 流程同款） */
@@ -1890,7 +2026,7 @@ static void test_r1_kernel_busy(void)
 
 	/* (d) 父目录 fd 路径下的身份对账与删除
 	 * d1 身份相符 → unlinkat(AT_REMOVEDIR) 删目录（(a) 已证） */
-	OK(rmdir(tgt) == 0);			/* 清掉上一段留下的目录与记录 */
+	mp_take(tgt);				/* 清掉上一段留下的目录与记录 */
 	snprintf(p, sizeof(p), "%.240s/%.63s.rec", g_reg, name);
 	OK(unlink(p) == 0);
 	/* d2 卸载窗口内目录被换：卸载照做，换进来的目录保留，陈旧记录清理 */
@@ -1912,11 +2048,11 @@ static void test_r1_kernel_busy(void)
 	OK(kern_top(tgt, NULL) != 0);		/* 确实卸掉了 */
 	OK(strstr(msg, "卸载窗口内挂载点被更换") != NULL);
 	OK(ledger_line_has(a, "reason=identity-changed", "result=fail"));
-	OK(rmdir(tgt) == 0);
+	mp_take(tgt);
 	/* d3 挂载点目录已不在：不卸载，清记录 */
 	mount_sdb1(tgt, name);
 	OK(kern_unmount(tgt) == 0);
-	OK(rmdir(tgt) == 0);
+	mp_take(tgt);
 	log_reset();
 	as_seat();
 	OK(t_eject(&g_c, name) == AM_EXIT_ERROR);
@@ -1931,7 +2067,7 @@ static void test_r1_kernel_busy(void)
 	mount_sdb1(tgt, name);
 	snprintf(a, sizeof(a), "eject name=%.63s", name);
 	OK(kern_unmount(tgt) == 0);
-	OK(rmdir(tgt) == 0);
+	mp_take(tgt);
 	OK(symlink(victim, tgt) == 0);
 	log_reset();
 	as_seat();
@@ -1982,7 +2118,7 @@ static void test_r1_kernel_busy(void)
 	OK(!rec_exists(name));
 	OK(ledger_line_has("remove dev=sdb1", "reason=identity-changed",
 			   "result=fail"));
-	OK(rmdir(tgt) == 0);
+	mp_take(tgt);
 	/* e3 底层目录非空：卸载照做，目录与记录都保留，退 1 */
 	fixture_dev("sdb1", 8, 49, 1, UDEV_VFAT_MYDISK);
 	mount_sdb1(tgt, name);
@@ -2110,7 +2246,7 @@ static void test_r2_stale_dir(void)
 	snprintf(t1, sizeof(t1), "%.4095s", g_log.last_mount_tgt);
 	base_of(t1, n1);
 	OK(kern_unmount(t1) == 0);
-	OK(rmdir(t1) == 0);
+	mp_take(t1);
 	log_reset();
 	as_root();
 	OK(t_mount(&g_c, "zzz") == AM_EXIT_OK);
@@ -2181,11 +2317,21 @@ static void test_r2_stale_dir(void)
 	snprintf(t1, sizeof(t1), "%.4095s", g_log.last_mount_tgt);
 	base_of(t1, n1);
 	OK(kern_unmount(t1) == 0);
-	/* 同名、新 inode：另建再 rename 顶上去（rmdir+mkdir 在 ext4 上会
-	 * 立刻复用 inode 号，冒充不出「换了目录」） */
+	/* 同名、新 inode：另建再顶上去（rmdir+mkdir 在 ext4 上会立刻复用
+	 * inode 号，冒充不出「换了目录」）。原目录带着所有权标记（非空），
+	 * rename 盖不上去：先挪走收掉，再顶新的。 */
 	snprintf(alt, sizeof(alt), "%.4000s.swapped", t1);
+	snprintf(p, sizeof(p), "%.4000s.replaced", t1);
 	OK(mkdir(alt, 0755) == 0);
+	OK(rename(t1, p) == 0);
 	OK(rename(alt, t1) == 0);
+	{
+		char mk[4200];
+
+		snprintf(mk, sizeof(mk), "%s/%s", p, AM_MOUNT_MARKER);
+		OK(unlink(mk) == 0 || errno == ENOENT);
+	}
+	OK(rmdir(p) == 0);
 	log_reset();
 	as_root();
 	cap_begin();
@@ -2196,7 +2342,7 @@ static void test_r2_stale_dir(void)
 	OK(path_is_dir(t1));
 	OK(!rec_exists(n1));
 	OK(strstr(msg, "身份不符") != NULL);
-	OK(rmdir(t1) == 0);
+	mp_take(t1);
 }
 
 /* =========================================================================
@@ -2462,6 +2608,507 @@ static void test_r9_audit_no_home_shadow(void)
 	OK(ledger_line_has("args=mount dev=sdb1", "result=ok", NULL));
 	OK(lstat(g_ledger, &st) == 0);
 	OK(unsetenv("HOME") == 0);
+}
+
+/* =========================================================================
+ * 光驱弹出后的「允许取出介质」与挂载点所有权标记、开机收口（行为面）
+ *
+ * 三件事各管各的证据：
+ *   光驱判定以 sysfs 的设备类型为准（<sys_block>/<dev>/device/type = 5，
+ *   SCSI 外设类型 5 = CD/DVD），不只看名字；解锁是尽力而为——失败不回滚
+ *   卸载、码与审计不变，只多一行 stderr 人话；
+ *   挂载点目录建好之后、mount(2) 之前放空标记文件 .aik-mount（0644），
+ *   一切删挂载点目录的路径先摘标记再删（否则标记把目录占成非空）；
+ *   watch 启动扫一遍 /media，六条全中（带标记、除标记为空、root 属主、
+ *   不在挂载表、注册表无同名记录、名字合本产品命名规则）才收口，有一条
+ *   不中就不碰。
+ * ========================================================================= */
+
+/* 给夹具设备补 sysfs 设备类型（真机在 /sys/class/block/<dev>/device/type） */
+static void fixture_dev_type(const char *dev, const char *type)
+{
+	char p[4096], mid[512];
+
+	snprintf(mid, sizeof(mid), "%s/devices/fake/%.200s/device", g_tmp, dev);
+	OK(mkdir(mid, 0755) == 0 || errno == EEXIST);
+	snprintf(p, sizeof(p), "%s/type", mid);
+	write_file(p, type);
+}
+
+/* 光驱夹具：sr0（11:0，iso9660，sysfs 设备类型 5） */
+static void fixture_optical(void)
+{
+	fixture_dev("sr0", 11, 0, 1, UDEV_ISO);
+	fixture_dev_type("sr0", "5\n");
+	write_file(g_c.conf_path, GOOD_CONF);
+}
+
+/* 在 /media 夹具下栽一个带所有权标记的目录 */
+static void sweep_plant_marked(const char *name)
+{
+	char p[4096], mkp[4200];
+
+	media_path(p, sizeof(p), name);
+	OK(mkdir(p, 0755) == 0);
+	snprintf(mkp, sizeof(mkp), "%s/.aik-mount", p);
+	OK(close(open(mkp, O_WRONLY | O_CREAT | O_EXCL, 0644)) == 0);
+}
+
+static void test_x1_eject_unlock(void)
+{
+	char cap[4096], devnode[4096];
+	char name[AM_NAME_MAX];
+
+	fixture_reset();
+	fixture_optical();
+	snprintf(devnode, sizeof(devnode), "%s/sr0", g_c.dev_dir);
+
+	/* 光驱弹出成功：恰解锁一次、在卸载之后，节点就是这台光驱 */
+	as_root();
+	OK(t_mount(&g_c, "sr0") == AM_EXIT_OK);
+	CODE_IS("OK");
+	rec_sole_name(name);
+	log_reset();
+	as_seat();
+	cap_begin();
+	OK(t_eject(&g_c, name) == AM_EXIT_OK);
+	cap_end(cap, sizeof(cap));
+	CODE_IS("OK");
+	OK(g_log.n_unlock == 1);
+	OK(strcmp(g_log.last_unlock_node, devnode) == 0);
+	OK(g_log.seq_unlock > g_log.seq_umount);
+	/* journal 的话按型别：光驱说「可以取出光盘了」；解锁桩成功，没有失败句 */
+	OK(strstr(cap, "可以取出光盘了") != NULL);
+	OK(strstr(cap, "可拔出设备") == NULL);
+	OK(strstr(cap, "解锁没成功") == NULL);
+
+	/* 解锁桩失败：弹出照旧 OK、审计照旧 ok、目录照收，退出码不变，
+	 * 只多一句人话进 journal */
+	{
+		struct stat st;
+		char mp[4096];
+
+		as_root();
+		log_reset();
+		OK(t_mount(&g_c, "sr0") == AM_EXIT_OK);
+		CODE_IS("OK");
+		rec_sole_name(name);
+		media_path(mp, sizeof(mp), name);
+		log_reset();
+		as_seat();
+		g_log.unlock_force = 1;
+		g_log.unlock_force_rc = -1;
+		cap_begin();
+		OK(t_eject(&g_c, name) == AM_EXIT_OK);
+		cap_end(cap, sizeof(cap));
+		g_log.unlock_force = 0;
+		CODE_IS("OK");
+		OK(g_log.n_unlock == 1);
+		OK(strstr(cap, "解锁没成功") != NULL);
+		OK(strstr(cap, "可以取出光盘了") != NULL);
+		OK(ledger_line_has("tool=automount args=eject name=", "result=ok", NULL));
+		OK(lstat(mp, &st) != 0);	/* 目录照收 */
+	}
+
+	/* 普通盘（sdb1，没有 device/type 夹具）：零次解锁，文案不变 */
+	{
+		char name2[AM_NAME_MAX], cap2[4096];
+
+		fixture_dev("sdb1", 8, 49, 1, UDEV_VFAT_MYDISK);
+		as_root();
+		log_reset();
+		OK(t_mount(&g_c, "sdb1") == AM_EXIT_OK);
+		CODE_IS("OK");
+		rec_sole_name(name2);
+		log_reset();
+		as_seat();
+		cap_begin();
+		OK(t_eject(&g_c, name2) == AM_EXIT_OK);
+		cap_end(cap2, sizeof(cap2));
+		CODE_IS("OK");
+		OK(g_log.n_unlock == 0);
+		OK(strstr(cap2, "可拔出设备") != NULL);
+		OK(strstr(cap2, "可以取出光盘了") == NULL);
+		OK(strstr(cap2, "解锁没成功") == NULL);
+	}
+
+	/* 名字叫 sr7 但 sysfs 设备类型是 0（SCSI 盘）：不是光盘，零次解锁
+	 * ——判定看设备类型，不只看名字 */
+	{
+		char name3[AM_NAME_MAX], cap3[4096];
+
+		fixture_dev("sr7", 11, 7, 1, UDEV_ISO);
+		fixture_dev_type("sr7", "0\n");
+		as_root();
+		log_reset();
+		OK(t_mount(&g_c, "sr7") == AM_EXIT_OK);
+		CODE_IS("OK");
+		rec_sole_name(name3);
+		log_reset();
+		as_seat();
+		cap_begin();
+		OK(t_eject(&g_c, name3) == AM_EXIT_OK);
+		cap_end(cap3, sizeof(cap3));
+		CODE_IS("OK");
+		OK(g_log.n_unlock == 0);
+		OK(strstr(cap3, "可拔出设备") != NULL);
+		OK(strstr(cap3, "可以取出光盘了") == NULL);
+	}
+}
+
+static void test_x1_marker(void)
+{
+	char mp[4096], mkp[4200];
+	struct stat st;
+	char name[AM_NAME_MAX];
+
+	fixture_reset();
+	fixture_dev("sdb1", 8, 49, 1, UDEV_VFAT_MYDISK);
+	write_file(g_c.conf_path, GOOD_CONF);
+
+	/* 挂载成功：挂载点目录里有空标记文件 .aik-mount（0644）；经注入面
+	 * 建的、恰一次、在 mount(2) 之前 */
+	as_root();
+	OK(t_mount(&g_c, "sdb1") == AM_EXIT_OK);
+	CODE_IS("OK");
+	media_path(mp, sizeof(mp), "我的U盘");
+	snprintf(mkp, sizeof(mkp), "%s/%s", mp, AM_MOUNT_MARKER);
+	OK(g_log.n_create_file == 1);
+	OK(strcmp(g_log.last_create_file, mkp) == 0);
+	OK(g_log.seq_create > 0 && g_log.seq_create < g_log.seq_mount);
+	OK(lstat(mkp, &st) == 0 && S_ISREG(st.st_mode));
+	OK((st.st_mode & 07777) == 0644);
+	OK(st.st_size == 0);
+
+	/* 弹出：目录连同标记一起收走（标记不挡卸载链；先摘标记再删目录） */
+	rec_sole_name(name);
+	log_reset();
+	as_seat();
+	OK(t_eject(&g_c, name) == AM_EXIT_OK);
+	CODE_IS("OK");
+	OK(g_log.n_unlinkat == 1);	/* 删目录一次（父目录 fd） */
+	OK(g_log.n_unlink == 2);	/* 摘标记一次 + 删注册记录一次 */
+	OK(lstat(mp, &st) != 0);
+
+	/* 手摆一个带标记的挂载点目录（记录带真实身份）：弹出成功、目录收走 */
+	media_path(mp, sizeof(mp), "UDisk");
+	OK(mkdir(mp, 0755) == 0);
+	snprintf(mkp, sizeof(mkp), "%s/.aik-mount", mp);
+	OK(close(open(mkp, O_WRONLY | O_CREAT | O_EXCL, 0644)) == 0);
+	write_rec("UDisk", "sdb1", "8:49", 1000, mp);
+	kern_mount(mp, "8:49");
+	log_reset();
+	as_seat();
+	OK(t_eject(&g_c, "UDisk") == AM_EXIT_OK);
+	CODE_IS("OK");
+	OK(g_log.n_unlinkat == 1);	/* 目录 */
+	OK(g_log.n_unlink == 2);	/* 标记 + 注册记录 */
+	OK(lstat(mp, &st) != 0);
+
+	/* mount(2) 失败回滚：目录连标记一起撤掉（先摘标记再删目录） */
+	log_reset();
+	as_root();
+	fixture_dev("sdc1", 8, 50, 1, UDEV_VFAT_DISKB);
+	g_log.mount_rc = -1;
+	OK(t_mount(&g_c, "sdc1") == AM_EXIT_ERROR);
+	CODE_IS("E_MOUNT_FAILED");
+	OK(g_log.n_rmdir == 1);
+	OK(g_log.n_unlink == 1);	/* 回滚摘标记 */
+	OK(g_log.n_create_file == 1);
+	{
+		char q[4160];
+
+		media_path(q, sizeof(q), "DiskB");
+		OK(lstat(q, &st) != 0);			/* 目录已回滚 */
+		snprintf(mkp, sizeof(mkp), "%s/.aik-mount", q);
+		OK(lstat(mkp, &st) != 0);		/* 标记没有留下 */
+	}
+	g_log.mount_rc = 0;
+
+	/* 回滚删目录失败（EIO/EBUSY/ENOTEMPTY）：目录留下，标记必须补回——
+	 * 不补的话下次开机的收口就不认它，成了永久残留。补回前确认「还是
+	 * 同一个目录」（inode 未变）；窗口内被换成新 inode 的目录就不盖。 */
+	{
+		char q[4160];
+		int try;
+
+		for (try = 0; try < 3; try++) {
+			log_reset();
+			as_root();
+			g_log.mount_rc = -1;
+			g_log.rmdir_force = 1;
+			g_log.rmdir_errno = try == 0 ? EIO :
+					     (try == 1 ? EBUSY : ENOTEMPTY);
+			OK(t_mount(&g_c, "sdc1") == AM_EXIT_ERROR);
+			CODE_IS("E_MOUNT_FAILED");
+			OK(g_log.n_rmdir == 1);
+			g_log.mount_rc = 0;
+			g_log.rmdir_force = 0;
+			media_path(q, sizeof(q), "DiskB");
+			OK(lstat(q, &st) == 0 && S_ISDIR(st.st_mode));
+			snprintf(mkp, sizeof(mkp), "%s/%s", q, AM_MOUNT_MARKER);
+			OK(lstat(mkp, &st) == 0 && S_ISREG(st.st_mode));
+			OK((st.st_mode & 07777) == 0644);	/* 标记已补回 */
+			OK(st.st_size == 0);
+			/* 测试侧清场，下一轮换一种 errno */
+			OK(unlink(mkp) == 0);
+			OK(rmdir(q) == 0);
+		}
+		/* 同一个失败但目录被换（新 inode 顶同名路径）：不补——
+		 * 不给不是本流程建的那个目录盖章 */
+		log_reset();
+		as_root();
+		g_log.mount_rc = -1;
+		g_log.rmdir_force = 1;
+		g_log.rmdir_errno = EIO;
+		g_log.rmdir_force_swap = 1;
+		OK(t_mount(&g_c, "sdc1") == AM_EXIT_ERROR);
+		CODE_IS("E_MOUNT_FAILED");
+		g_log.mount_rc = 0;
+		g_log.rmdir_force = 0;
+		g_log.rmdir_force_swap = 0;
+		media_path(q, sizeof(q), "DiskB");
+		OK(lstat(q, &st) == 0 && S_ISDIR(st.st_mode));
+		snprintf(mkp, sizeof(mkp), "%s/%s", q, AM_MOUNT_MARKER);
+		OK(lstat(mkp, &st) != 0);
+		/* 清场（目录是新摆的空目录，记录不存在） */
+		OK(rmdir(q) == 0);
+	}
+
+	/* 弹出删目录失败（EIO/EBUSY/ENOTEMPTY）：目录与记录保留
+	 * （E_DIR_STUCK），标记补回——下次弹出/清扫还认得它。 */
+	{
+		char name2[AM_NAME_MAX];
+		int try;
+
+		fixture_dev("sdd1", 8, 51, 1, UDEV_VFAT_MYDISK);
+		for (try = 0; try < 3; try++) {
+			log_reset();
+			as_root();
+			OK(t_mount(&g_c, "sdd1") == AM_EXIT_OK);
+			CODE_IS("OK");
+			rec_sole_name(name2);
+			media_path(mp, sizeof(mp), name2);
+			log_reset();
+			as_seat();
+			g_log.unlinkat_force = 1;
+			g_log.unlinkat_errno = try == 0 ? EIO :
+					       (try == 1 ? EBUSY : ENOTEMPTY);
+			OK(t_eject(&g_c, name2) == AM_EXIT_ERROR);
+			CODE_IS("E_DIR_STUCK");
+			g_log.unlinkat_force = 0;
+			OK(lstat(mp, &st) == 0 && S_ISDIR(st.st_mode));
+			snprintf(mkp, sizeof(mkp), "%s/%s", mp, AM_MOUNT_MARKER);
+			OK(lstat(mkp, &st) == 0 && S_ISREG(st.st_mode));
+			OK((st.st_mode & 07777) == 0644);	/* 标记已补回 */
+			OK(rec_exists(name2));			/* 记录保留 */
+			/* 清场：旋钮已关；此刻挂载已被上一回卸掉，再弹走的是
+			 * 「已不在挂载态」的陈旧收口（目录与记录一并清掉） */
+			log_reset();
+			as_seat();
+			OK(t_eject(&g_c, name2) == AM_EXIT_ERROR);
+			CODE_IS("E_NOT_MOUNTED");
+			OK(lstat(mp, &st) != 0);
+			OK(!rec_exists(name2));
+		}
+		/* 弹出删目录失败且目录被换（新 inode）：不补——下一轮弹这个
+		 * 名字会走「身份不符」，记录清、目录原样保留 */
+		log_reset();
+		as_root();
+		OK(t_mount(&g_c, "sdd1") == AM_EXIT_OK);
+		CODE_IS("OK");
+		rec_sole_name(name2);
+		media_path(mp, sizeof(mp), name2);
+		log_reset();
+		as_seat();
+		g_log.unlinkat_force = 1;
+		g_log.unlinkat_errno = EIO;
+		g_log.unlinkat_force_swap = 1;
+		OK(t_eject(&g_c, name2) == AM_EXIT_ERROR);
+		CODE_IS("E_DIR_STUCK");
+		g_log.unlinkat_force = 0;
+		g_log.unlinkat_force_swap = 0;
+		OK(lstat(mp, &st) == 0 && S_ISDIR(st.st_mode));
+		snprintf(mkp, sizeof(mkp), "%s/%s", mp, AM_MOUNT_MARKER);
+		OK(lstat(mkp, &st) != 0);		/* 没有给新目录盖章 */
+		OK(rec_exists(name2));
+		/* 清场：挂载已被上一回卸掉，再弹走的是陈旧收口；换进来的新目录
+		 * 身份不符、原样保留，测试侧手动收掉 */
+		log_reset();
+		as_seat();
+		OK(t_eject(&g_c, name2) == AM_EXIT_ERROR);
+		CODE_IS("E_NOT_MOUNTED");
+		OK(!rec_exists(name2));
+		OK(lstat(mp, &st) == 0 && S_ISDIR(st.st_mode));
+		OK(unlink(mkp) == 0 || errno == ENOENT);
+		OK(rmdir(mp) == 0);
+	}
+}
+
+static void test_x1_sweep(void)
+{
+	char mp[4096], cap[8192], mkp[4200];
+	struct am_watch_opts o;
+	struct am_watch_stat wst;
+	struct stat st;
+	int n_list0;
+
+	fixture_reset();
+	g_log.fake_own_root = 1;	/* 夹具目录单测里归 uid 1000；生产归 root */
+
+	/* 六条全中：带标记、空、root 属主、不在挂载表、无记录、名字合规则 */
+	sweep_plant_marked("ResidueMark");
+	/* 少标记（换版前留下的旧残留）：不碰 */
+	media_path(mp, sizeof(mp), "ResidueBare");
+	OK(mkdir(mp, 0755) == 0);
+	/* 带标记但非空：不碰（盘里的内容一个字节都不动） */
+	sweep_plant_marked("ResidueFull");
+	{
+		char f[4160];
+
+		media_path(f, sizeof(f), "ResidueFull/keep.txt");
+		write_file(f, "keep\n");
+	}
+	/* 带标记但还挂在挂载表里：不碰 */
+	sweep_plant_marked("ResidueMounted");
+	{
+		char q[4096];
+
+		media_path(q, sizeof(q), "ResidueMounted");
+		kern_mount(q, "8:97");
+	}
+	/* 带标记但注册表里有同名记录：不碰 */
+	sweep_plant_marked("ResidueWithRec");
+	write_rec("ResidueWithRec", "sdb1", "8:49", 1000, NULL);
+	/* 后缀形态 -(2) 也是本产品的名字：收口 */
+	sweep_plant_marked("UDisk-(2)");
+	/* 名字不合命名规则：不碰（前导点；后缀越界 -(100)；后缀 -(1) 不在
+	 * 冲突后缀的范围里） */
+	sweep_plant_marked(".hidden");
+	sweep_plant_marked("X-(100)");
+	sweep_plant_marked("X-(1)");
+
+	memset(&o, 0, sizeof(o));
+	o.max_ticks = 2;
+	o.busy_ms = 1;
+	o.idle_ms = 1;
+	o.gone_ms = 5;
+	o.flags = AM_WATCH_INLINE;
+	/* 只扫一次：跑两轮，列目录的次数 = 1 次 /media + 5 个过了前四条
+	 * 判据（名字/目录/属主/标记）的候选各一次空判据——ResidueBare（无
+	 * 标记）与名字不合的 .hidden、X-(1)、X-(100) 在更早的判据就被拒，
+	 * 不列。每轮都扫的话这个数会翻倍以上。 */
+	n_list0 = g_log.n_list_dir;
+	cap_begin();
+	OK(am_watch_run(&g_c, "sda1", &o, &wst) == AM_EXIT_OK);
+	cap_end(cap, sizeof(cap));
+	OK(g_log.n_list_dir - n_list0 == 6);
+
+	media_path(mp, sizeof(mp), "ResidueMark");
+	OK(lstat(mp, &st) != 0);			/* 全中：收口 */
+	media_path(mp, sizeof(mp), "UDisk-(2)");
+	OK(lstat(mp, &st) != 0);			/* 后缀形态：收口 */
+	media_path(mp, sizeof(mp), "ResidueBare");
+	OK(lstat(mp, &st) == 0 && S_ISDIR(st.st_mode));	/* 无标记：留 */
+	media_path(mp, sizeof(mp), "ResidueFull");
+	OK(lstat(mp, &st) == 0 && S_ISDIR(st.st_mode));	/* 非空：留 */
+	{
+		char f[4160];
+
+		media_path(f, sizeof(f), "ResidueFull/keep.txt");
+		OK(lstat(f, &st) == 0);			/* 内容原样 */
+	}
+	media_path(mp, sizeof(mp), "ResidueMounted");
+	OK(lstat(mp, &st) == 0 && S_ISDIR(st.st_mode));	/* 挂着：留 */
+	media_path(mp, sizeof(mp), "ResidueWithRec");
+	OK(lstat(mp, &st) == 0 && S_ISDIR(st.st_mode));	/* 有记录：留 */
+	media_path(mp, sizeof(mp), ".hidden");
+	OK(lstat(mp, &st) == 0 && S_ISDIR(st.st_mode));	/* 名字不合：留 */
+	media_path(mp, sizeof(mp), "X-(100)");
+	OK(lstat(mp, &st) == 0 && S_ISDIR(st.st_mode));
+	media_path(mp, sizeof(mp), "X-(1)");
+	OK(lstat(mp, &st) == 0 && S_ISDIR(st.st_mode));
+	OK(rec_exists("ResidueWithRec"));	/* 记录原样 */
+	/* journal：收了哪个、为什么留（一行一个，不含目录里的内容） */
+	OK(strstr(cap, "开机收口：清掉残留挂载点目录 ResidueMark") != NULL);
+	OK(strstr(cap, "ResidueBare 不碰") != NULL);
+	OK(strstr(cap, "ResidueFull 不碰") != NULL);
+	OK(strstr(cap, "ResidueMounted 不碰") != NULL);
+	OK(strstr(cap, "ResidueWithRec 不碰") != NULL);
+	OK(strstr(cap, "X-(100) 不碰") != NULL);
+
+	/* 属主不是 root（旋钮关掉，夹具目录真实属主是执行者）：不碰 */
+	g_log.fake_own_root = 0;
+	sweep_plant_marked("ResidueMine");
+	memset(&o, 0, sizeof(o));
+	o.max_ticks = 1;
+	o.busy_ms = 1;
+	o.idle_ms = 1;
+	o.gone_ms = 5;
+	o.flags = AM_WATCH_INLINE;
+	n_list0 = g_log.n_list_dir;
+	cap_begin();
+	OK(am_watch_run(&g_c, "sda1", &o, &wst) == AM_EXIT_OK);
+	cap_end(cap, sizeof(cap));
+	/* 属主判据先于列目录：只列了 /media 本身一层 */
+	OK(g_log.n_list_dir - n_list0 == 1);
+	media_path(mp, sizeof(mp), "ResidueMine");
+	OK(lstat(mp, &st) == 0 && S_ISDIR(st.st_mode));
+	OK(strstr(cap, "ResidueMine 不碰") != NULL);
+
+	/* /media 列不出来（挂载表之外系统故障那一族）：整轮跳过，什么都不碰 */
+	g_log.fake_own_root = 1;
+	g_log.list_dir_force = 1;
+	sweep_plant_marked("ResidueForce");
+	memset(&o, 0, sizeof(o));
+	o.max_ticks = 1;
+	o.busy_ms = 1;
+	o.idle_ms = 1;
+	o.gone_ms = 5;
+	o.flags = AM_WATCH_INLINE;
+	cap_begin();
+	OK(am_watch_run(&g_c, "sda1", &o, &wst) == AM_EXIT_OK);
+	cap_end(cap, sizeof(cap));
+	g_log.list_dir_force = 0;
+	media_path(mp, sizeof(mp), "ResidueForce");
+	OK(lstat(mp, &st) == 0 && S_ISDIR(st.st_mode));
+	OK(strstr(cap, "开机收口") != NULL && strstr(cap, "列不出来") != NULL);
+
+	/* 收口删目录失败（EIO）：目录与标记都留着（journal 说明收口失败），
+	 * 不是「标记摘了目录留下」的永久残留形态；旋钮关掉后的下一轮收掉 */
+	g_log.fake_own_root = 1;
+	g_log.rmdir_force = 1;
+	g_log.rmdir_errno = EIO;
+	sweep_plant_marked("ResidueStuck");
+	memset(&o, 0, sizeof(o));
+	o.max_ticks = 1;
+	o.busy_ms = 1;
+	o.idle_ms = 1;
+	o.gone_ms = 5;
+	o.flags = AM_WATCH_INLINE;
+	cap_begin();
+	OK(am_watch_run(&g_c, "sda1", &o, &wst) == AM_EXIT_OK);
+	cap_end(cap, sizeof(cap));
+	g_log.rmdir_force = 0;
+	media_path(mp, sizeof(mp), "ResidueStuck");
+	OK(lstat(mp, &st) == 0 && S_ISDIR(st.st_mode));
+	snprintf(mkp, sizeof(mkp), "%s/%s", mp, AM_MOUNT_MARKER);
+	OK(lstat(mkp, &st) == 0 && S_ISREG(st.st_mode));	/* 标记补回了 */
+	OK(strstr(cap, "ResidueStuck 收口失败") != NULL);
+	/* 下一轮：失败不再发生，收掉 */
+	memset(&o, 0, sizeof(o));
+	o.max_ticks = 1;
+	o.busy_ms = 1;
+	o.idle_ms = 1;
+	o.gone_ms = 5;
+	o.flags = AM_WATCH_INLINE;
+	cap_begin();
+	OK(am_watch_run(&g_c, "sda1", &o, &wst) == AM_EXIT_OK);
+	cap_end(cap, sizeof(cap));
+	OK(lstat(mp, &st) != 0);
+	media_path(mp, sizeof(mp), "ResidueForce");
+	OK(lstat(mp, &st) != 0);	/* 上一段留下的也一并收掉 */
+	g_log.fake_own_root = 0;
 }
 
 /* =========================================================================
@@ -3815,6 +4462,9 @@ static const struct group groups[] = {
 	{ "v3watch", test_v3_watch },
 	{ "v3clean", test_v3_clean },
 	{ "v3ej", test_v3_eject_rules },
+	{ "x1ej", test_x1_eject_unlock },
+	{ "x1mk", test_x1_marker },
+	{ "x1sw", test_x1_sweep },
 	{ "codes", test_codes_contract },
 };
 

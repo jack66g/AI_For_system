@@ -6973,7 +6973,12 @@ const char *file_browser_last_error_path(const struct file_browser *b)
  * here, through L_(), so it follows the desktop's language switch. The set of
  * codes below (16, one line each) is kept equal to the helper's table by
  * user/services/automount/tests/test_wiring.sh; every sentence is registered
- * in build/i18n/strings/am1-media-eject.tsv. */
+ * in build/i18n/strings/am1-media-eject.tsv.
+ *
+ * One sentence splits by the kind of device: for code OK the helper (and the
+ * desktop) tell a disc drive "take the disc out", not "unplug the device" —
+ * a tray has nothing to unplug. file_eject_result_text_for() picks that one;
+ * the caller knows the kind from the device it ejected. */
 
 const char *file_eject_result_text(const char *code)
 {
@@ -7012,4 +7017,14 @@ const char *file_eject_result_text(const char *code)
 	if (strcmp(code, "E_INTERNAL") == 0)
 		return L_("弹出失败。");
 	return L_("弹出失败。");
+}
+
+const char *file_eject_result_text_for(const char *code, int optical)
+{
+	/* A disc drive takes the disc out; nothing to unplug. Every other
+	 * outcome (and every non-optical device) reads exactly like the
+	 * table above. */
+	if (optical && code && strcmp(code, "OK") == 0)
+		return L_("已安全弹出，可以取出光盘了。");
+	return file_eject_result_text(code);
 }

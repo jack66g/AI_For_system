@@ -75,6 +75,11 @@
 #define AM_SYS_BLOCK		"/sys/class/block"
 #define AM_DEV_DIR		"/dev"
 #define AM_MNTINFO		"/proc/self/mountinfo"
+/* 挂载点目录的所有权标记（空文件，0644 root）：mount 流程在 mkdir 之后、
+ * mount(2) 之前放进本程序建的目录里。挂载期间被盘上文件系统盖住不可见，
+ * 卸载/重启后重新可见——开机收口只认带标记的目录（注册表在内存盘上，
+ * 重启即空；没有标记就认不出「这是本程序建的」，残留永远没人收）。 */
+#define AM_MOUNT_MARKER		".aik-mount"
 /* root 回退审计账本（aik-auditd 不可达时；与守护账本同文件 0600） */
 #define AM_AUDIT_LEDGER		"/var/log/aikernel/audit.log"
 #define AM_AUDIT_LEDGER_DIR	"/var/log/aikernel"
@@ -310,6 +315,18 @@ struct am_syscalls {
 	/* 改当前目录 / 睡一会儿（上机返工三版）。留 NULL = 用 libc 的。 */
 	int (*chdir)(const char *path);
 	int (*sleep_ms)(unsigned ms);
+	/* 建空标记文件（挂载点目录的所有权凭据，AM_MOUNT_MARKER）：O_CREAT|
+	 * O_EXCL，mode 0644；0=建好 / -1=失败。留 NULL = 用 libc 的。 */
+	int (*create_file)(const char *path, mode_t mode);
+	/* 设备解锁（光驱弹出成功后的「允许取出介质」，不吐盘）：以不锁门的
+	 * 方式（O_NONBLOCK 只读）打开 devnode，发 CDROM_LOCKDOOR 置 0，关闭。
+	 * 0=已发 / -1=失败。尽力而为，失败不影响调用方的动作。留 NULL =
+	 * 用 libc 的。 */
+	int (*dev_unlock)(const char *devnode);
+	/* 列目录深度 1（开机收口扫 /media 用）：逐项名字（不含 "." ".."）
+	 * 回调 cb；cb 非 0 提前停；0=列完 / -1=打不开。留 NULL = 用 libc 的。 */
+	int (*list_dir)(const char *path, int (*cb)(const char *name, void *ud),
+			void *ud);
 };
 
 extern const struct am_syscalls am_libc_syscalls;	/* 生产默认 */

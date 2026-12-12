@@ -75,11 +75,24 @@
  * am_removable_ok；凭空 uevent 打不进这条链。
  *
  * 可注入面（§5.1）：mount/umount2/open_dir/fstatat/unlinkat/close/
- * mkdir/rmdir/unlink/lstat/stat/flock/读小文件/getuid/geteuid/席位探测
- * 收进 struct am_syscalls（am_sys 全局指针，生产默认 = libc；单测注入
- * 记录器，umount2 桩按注入表跟踪的 open/close 模拟内核忙判定——
- * 严格卸载 flags==0 时本进程还有打开在该挂载点上的 fd 即 EBUSY。
- * 先例：as_hotplug TEST ONLY hooks）。
+ * mkdir/rmdir/unlink/lstat/stat/flock/读小文件/getuid/geteuid/席位探测/
+ * 建标记文件/设备解锁/列目录收进 struct am_syscalls（am_sys 全局指针，
+ * 生产默认 = libc；单测注入记录器，umount2 桩按注入表跟踪的 open/close
+ * 模拟内核忙判定——严格卸载 flags==0 时本进程还有打开在该挂载点上的
+ * fd 即 EBUSY。先例：as_hotplug TEST ONLY hooks）。
+ *
+ * 两件收尾（弹出与残留的验收带出来的）：
+ *   光驱弹出成功后补一条「允许取出介质」（CDROM_LOCKDOOR 0，NDELAY 打开，
+ *   不吐盘）：光驱的 PREVENT 位在有人以普通方式打开设备期间是置位的，
+ *   物理键与宿主软件都会被挡；盘已安全卸载，解锁是尽力而为——失败不回
+ *   滚、不进审计字段（码表不动），只在 stderr 写一句人话，退出码不变；
+ *   成功文案按设备型别区分（光驱说「可以取出光盘了」，不是「可拔出设
+ *   备」）。判定以 sysfs 设备类型为准（device/type = 5），不只看名字。
+ *   挂载点目录带所有权标记（.aik-mount，mkdir 之后、mount(2) 之前放入，
+ *   所有删目录的路径先摘标记再删）；watch 启动扫一遍 /media，把「本程序
+ *   建的、空、root 属主、没有挂载、没有注册记录」的关机残留收掉（关机
+ *   时 systemd 只卸载、注册表随内存盘消失，残留原本永远没人收，同名盘
+ *   的名字逐轮 -(2)、-(3) 漂移）。清扫只写 journal、不发审计行。
  *
  * 构建：make -C user/services/automount（静态链接，setuid 生产件）；
  *       make -C user/services/automount test（普通构建单测；
@@ -98,6 +111,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
+#include <sys/ioctl.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
@@ -105,6 +119,7 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#include <linux/cdrom.h>		/* CDROM_LOCKDOOR：光驱弹出后允许取出 */
 
 #include "aik_automount.h"
 #include "audit/audit_line.h"
@@ -201,6 +216,55 @@ static int libc_open_dir(const char *path, int flags)
 	return open(path, flags);
 }
 
+/* 建空文件（挂载点所有权标记）：O_EXCL——目录是刚 mkdir 出来的，标记
+ * 已在就是有人抢在前面动过，按失败处理 */
+static int libc_create_file(const char *path, mode_t mode)
+{
+	int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC |
+		      O_NOFOLLOW, mode);
+
+	if (fd < 0)
+		return -1;
+	if (close(fd) != 0)
+		return -1;
+	return 0;
+}
+
+/* 光驱「允许取出介质」：NDELAY 打开不发 PREVENT（内核对不带 O_NONBLOCK
+ * 的打开会先锁门），CDROM_LOCKDOOR 0 清 keeplocked 并发 ALLOW，关闭时
+ * release 再发一次 ALLOW（无害）。不吐盘。 */
+static int libc_dev_unlock(const char *devnode)
+{
+	int fd, rc;
+
+	fd = open(devnode, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+	if (fd < 0)
+		return -1;
+	rc = ioctl(fd, CDROM_LOCKDOOR, 0);
+	close(fd);
+	return rc == 0 ? 0 : -1;
+}
+
+/* 列目录深度 1：逐项名字回调（. .. 不回调） */
+static int libc_list_dir(const char *path, int (*cb)(const char *name,
+						     void *ud), void *ud)
+{
+	DIR *d = opendir(path);
+	struct dirent *de;
+
+	if (!d)
+		return -1;
+	while ((de = readdir(d)) != NULL) {
+		if (strcmp(de->d_name, ".") == 0 ||
+		    strcmp(de->d_name, "..") == 0)
+			continue;
+		if (cb(de->d_name, ud) != 0)
+			break;
+	}
+	closedir(d);
+	return 0;
+}
+
 const struct am_syscalls am_libc_syscalls = {
 	.mount		= mount,
 	.umount2	= umount2,
@@ -220,7 +284,33 @@ const struct am_syscalls am_libc_syscalls = {
 	.seat_probe	= libc_seat_probe,
 	.chdir		= libc_chdir,
 	.sleep_ms	= libc_sleep_ms,
+	.create_file	= libc_create_file,
+	.dev_unlock	= libc_dev_unlock,
+	.list_dir	= libc_list_dir,
 };
+
+/* 新钩子留 NULL 时用 libc 的（外部移植件的旧注入表也能跑） */
+static int am_create_file(const char *path, mode_t mode)
+{
+	if (am_sys->create_file)
+		return am_sys->create_file(path, mode);
+	return libc_create_file(path, mode);
+}
+
+static int am_dev_unlock(const char *devnode)
+{
+	if (am_sys->dev_unlock)
+		return am_sys->dev_unlock(devnode);
+	return libc_dev_unlock(devnode);
+}
+
+static int am_list_dir(const char *path, int (*cb)(const char *name,
+						   void *ud), void *ud)
+{
+	if (am_sys->list_dir)
+		return am_sys->list_dir(path, cb, ud);
+	return libc_list_dir(path, cb, ud);
+}
 
 const struct am_syscalls *am_sys = &am_libc_syscalls;
 
@@ -774,6 +864,27 @@ int am_removable_ok(const struct am_ctx *c, const char *dev,
 			break;
 	}
 	return 0;
+}
+
+/* 光盘类设备？以 sysfs 的设备类型为准（/sys/class/block/<dev>/device/type，
+ * SCSI 外设类型 5 = CD/DVD/BD），不只看名字——名字只决定读哪台设备的
+ * 属性。读不到或不是 5 都按不是光盘处理：解锁是尽力而为，宁可少发一条
+ * 也不对普通盘发。设备名先过白名单，不新增攻击面。 */
+static int am_dev_is_optical(const struct am_ctx *c, const char *dev)
+{
+	char p[4096], buf[32];
+	unsigned long t;
+
+	if (!am_devname_ok(dev))
+		return 0;
+	if (am_path(p, sizeof(p), c->sys_block, dev) != 0 ||
+	    strlen(p) + 13 >= sizeof(p))
+		return 0;
+	strcat(p, "/device/type");
+	if (am_sys->read_file(p, buf, sizeof(buf)) != 0)
+		return 0;
+	t = strtoul(buf, NULL, 10);
+	return t == 5;
 }
 
 /* =========================================================================
@@ -2024,6 +2135,9 @@ static int am_lock_reg(const struct am_ctx *c)
 struct am_mph {
 	int pfd;			/* 父目录 fd；<0 = 未打开 */
 	char name[AM_NAME_MAX];		/* 挂载点名（净化名，单层，不含 '/') */
+	char mkp[4200];			/* 挂载点里所有权标记的完整路径（删除
+					 * 目录前先摘它；空串 = 路径没组出来，
+					 * 当没有标记处理） */
 };
 
 /* 打开父目录 fd；0=ok / -1（errno 保留） */
@@ -2036,6 +2150,14 @@ static int am_mp_open(struct am_mph *h, const struct am_ctx *c,
 		return -1;
 	}
 	snprintf(h->name, sizeof(h->name), "%s", name);
+	h->mkp[0] = '\0';
+	{
+		char t[4200];
+
+		if (am_path(t, sizeof(t), c->media_dir, name) != 0 ||
+		    am_path(h->mkp, sizeof(h->mkp), t, AM_MOUNT_MARKER) != 0)
+			h->mkp[0] = '\0';	/* 组不出来：当没有标记处理 */
+	}
 	h->pfd = am_sys->open_dir(c->media_dir,
 				  O_RDONLY | O_DIRECTORY | O_NOFOLLOW |
 				  O_CLOEXEC);
@@ -2061,10 +2183,16 @@ static int am_mp_stat(const struct am_mph *h, struct stat *st)
  * 非空 / ENOTDIR 不是目录 / EBUSY 它还是挂载点 / 其他系统错误）；
  * -2=身份不符（该目录不是本程序登记的那一个），目录不动。
  * 记录未带身份（mp_ino==0，换版前留下的旧记录）时只按「真目录且为
- * 空」弱对账，避免升级后留下再没人认领的空目录。 */
+ * 空」弱对账，避免升级后留下再没人认领的空目录。
+ * 删之前先摘所有权标记（标记会把目录占成非空，AT_REMOVEDIR 收不掉）；
+ * 标记不在（换版前留下的目录、手摆的夹具）就不必摘。删失败（EIO、EBUSY、
+ * 竞争写入的 ENOTEMPTY）时把标记补回去——目录还在而标记没了，下次开机的
+ * 收口就不认它，成了永久残留；补回以摘标记前的目录身份（inode）为准，
+ * 窗口内被人换掉就不盖别人的章。 */
 static int am_mp_remove(const struct am_mph *h, const struct am_rec *rec)
 {
-	struct stat st;
+	struct stat st, st0;
+	int rc;
 
 	if (am_mp_stat(h, &st) != 0)
 		return -1;
@@ -2076,7 +2204,69 @@ static int am_mp_remove(const struct am_mph *h, const struct am_rec *rec)
 	    (st.st_ino != (ino_t)rec->mp_ino ||
 	     st.st_dev != (dev_t)rec->mp_dev))
 		return -2;
-	return am_sys->unlinkat(h->pfd, h->name, AT_REMOVEDIR);
+	/* 先摘所有权标记再删目录（标记会把目录占成非空）。父目录 fd 够不着
+	 * 「挂载点目录里的标记」，按完整路径摘——与回滚同一手法，不在挂载
+	 * 点上持任何描述符；标记不在（换版前的旧目录、手摆的夹具）照样过。
+	 * 删失败（EIO、EBUSY、竞争写入的 ENOTEMPTY）时目录留下了：把标记补
+	 * 回去——否则这个目录下次开机的收口就不认它，成了永久残留。补回前
+	 * 重新对账：还是目录、inode 未变（以摘标记前那次 stat 为基准）才补，
+	 * 窗口内被人换掉就不盖别人的章；目录已不在（ENOENT）自然无可补。
+	 * 补回按完整路径建，不持挂载点描述符；补回本身失败（系统盘 I/O
+	 * 异常）只能作罢——尽力而为，stderr 点名请人工补。 */
+	st0 = st;
+	if (h->mkp[0])
+		am_sys->unlink(h->mkp);
+	rc = am_sys->unlinkat(h->pfd, h->name, AT_REMOVEDIR);
+	if (rc != 0 && errno != ENOENT && h->mkp[0]) {
+		int e = errno;
+
+		if (am_mp_stat(h, &st) == 0 && S_ISDIR(st.st_mode) &&
+		    st.st_ino == st0.st_ino && st.st_dev == st0.st_dev) {
+			if (am_create_file(h->mkp, 0644) != 0)
+				fprintf(stderr,
+					"aik-automount: 目录 %s 删不掉，所有权标记也补不回（%s）——请人工补一个空的 .aik-mount，否则下次开机不会收它\n",
+					h->name, strerror(errno));
+		}
+		errno = e;		/* 调用方拿原 errno 报 E_DIR_STUCK 等人话 */
+	}
+	return rc;
+}
+
+/* mount 失败回滚：收走本次刚建的挂载点目录——先摘所有权标记再删目录
+ * （标记会把目录占成非空）。标记不在（竞态窗口）也照删目录。删失败
+ * （EIO、EBUSY、竞争写入的 ENOTEMPTY）时目录留下了：把标记补回去——否则
+ * 这个目录下次开机的收口就不认它，成了永久残留。摘标记前先记下目录身份，
+ * 补回前重新对账（还是目录、inode 未变）才补：窗口内被人换掉就不盖别人
+ * 的章；目录已不在（ENOENT）自然无可补。补回走既有注入面；补回本身失败
+ * （系统盘 I/O 异常）只能作罢——尽力而为，stderr 点名请人工补。 */
+static void am_mp_rollback(const char *mpath)
+{
+	char mkp[4200];
+	struct stat st0, st;
+
+	if (am_path(mkp, sizeof(mkp), mpath, AM_MOUNT_MARKER) != 0) {
+		am_sys->rmdir(mpath);	/* 路径组不出来（实际到不了）：退回纯删 */
+		return;
+	}
+	if (am_sys->lstat(mpath, &st0) != 0 || !S_ISDIR(st0.st_mode)) {
+		am_sys->unlink(mkp);
+		return;
+	}
+	am_sys->unlink(mkp);
+	if (am_sys->rmdir(mpath) == 0)
+		return;
+	if (errno != ENOENT) {
+		int e = errno;
+
+		if (am_sys->lstat(mpath, &st) == 0 && S_ISDIR(st.st_mode) &&
+		    st.st_ino == st0.st_ino && st.st_dev == st0.st_dev) {
+			if (am_create_file(mkp, 0644) != 0)
+				fprintf(stderr,
+					"aik-automount: 目录 %s 删不掉，所有权标记也补不回（%s）——请人工补一个空的 .aik-mount，否则下次开机不会收它\n",
+					mpath, strerror(errno));
+		}
+		errno = e;		/* 调用方的失败人话拿的是这个 errno */
+	}
 }
 
 /* 卸载前对账（评审 F5）：挂在 mpath 上的每一个文件系统都必须就是记录
@@ -2663,6 +2853,25 @@ int am_cmd_mount(const struct am_ctx *c, const char *dev)
 				return am_result(AM_EXIT_ERROR, "E_MOUNT_FAILED");
 			}
 			created = 1;
+			/* 所有权标记：目录是本程序建的，卸载/重启之后开机收口
+			 * 靠它认领。建好之后、mount(2) 之前放（挂载期间被盘上
+			 * 文件系统盖住，卸载后重新可见）。建不进就不挂——没有
+			 * 标记的目录以后没人收，宁可不挂。 */
+			{
+				char mkp[4200];
+
+				if (am_path(mkp, sizeof(mkp), mpath,
+					    AM_MOUNT_MARKER) != 0 ||
+				    am_create_file(mkp, 0644) != 0) {
+					fprintf(stderr,
+						"aik-automount: 所有权标记写不进 %s（%s），不挂\n",
+						mpath, strerror(errno));
+					am_mp_rollback(mpath);
+					close(lock_fd);
+					return am_result(AM_EXIT_ERROR,
+							 "E_MOUNT_FAILED");
+				}
+			}
 		} else if (!S_ISDIR(st.st_mode)) {
 			fprintf(stderr,
 				"aik-automount: %s 已存在且不是目录，拒挂\n",
@@ -2681,7 +2890,7 @@ int am_cmd_mount(const struct am_ctx *c, const char *dev)
 			fprintf(stderr, "aik-automount: 打开 %s 失败：%s\n",
 				c->media_dir, strerror(errno));
 			if (created)
-				am_sys->rmdir(mpath);
+				am_mp_rollback(mpath);
 			close(lock_fd);
 			return am_result(AM_EXIT_ERROR, "E_MOUNT_FAILED");
 		}
@@ -2691,7 +2900,7 @@ int am_cmd_mount(const struct am_ctx *c, const char *dev)
 				mpath, strerror(errno));
 			am_mp_close(&mp);
 			if (created)
-				am_sys->rmdir(mpath);
+				am_mp_rollback(mpath);
 			close(lock_fd);
 			return am_result(AM_EXIT_ERROR, "E_MOUNT_FAILED");
 		}
@@ -2706,7 +2915,7 @@ int am_cmd_mount(const struct am_ctx *c, const char *dev)
 			am_audit_emit(c, 0, aargs, "deny", "auto");
 			am_mp_close(&mp);
 			if (created)
-				am_sys->rmdir(mpath);
+				am_mp_rollback(mpath);
 			close(lock_fd);
 			return am_result(AM_EXIT_DENY, "E_DEST_NOT_DIR");
 		}
@@ -2717,13 +2926,13 @@ int am_cmd_mount(const struct am_ctx *c, const char *dev)
 				  sizeof(opts), &mflags) != 0) {
 			fprintf(stderr, "aik-automount: 选项表异常\n");
 			if (created)
-				am_sys->rmdir(mpath);
+				am_mp_rollback(mpath);
 			close(lock_fd);
 			return am_result(AM_EXIT_ERROR, "E_INTERNAL");
 		}
 		if (am_path(src, sizeof(src), c->dev_dir, dev) != 0) {
 			if (created)
-				am_sys->rmdir(mpath);
+				am_mp_rollback(mpath);
 			close(lock_fd);
 			return am_result(AM_EXIT_ERROR, "E_INTERNAL");
 		}
@@ -2737,7 +2946,7 @@ int am_cmd_mount(const struct am_ctx *c, const char *dev)
 				"aik-automount: 挂载 %s → %s 失败：%s\n",
 				src, mpath, strerror(e));
 			if (created)
-				am_sys->rmdir(mpath);
+				am_mp_rollback(mpath);
 			snprintf(aargs, sizeof(aargs),
 				 "mount dev=%.32s majmin=%.32s fs=%.32s dest=%.110s reason=mount-fail",
 				 dev, majmin, fs.type, mpath);
@@ -2762,7 +2971,7 @@ int am_cmd_mount(const struct am_ctx *c, const char *dev)
 				mpath);
 			am_sys->umount2(mpath, MNT_DETACH);
 			if (created)
-				am_sys->rmdir(mpath);
+				am_mp_rollback(mpath);
 			snprintf(aargs, sizeof(aargs),
 				 "mount dev=%.32s dest=%.110s reason=rec-write-fail",
 				 dev, mpath);
@@ -2807,7 +3016,7 @@ int am_cmd_eject(const struct am_ctx *c, const char *name)
 	uid_t ruid;
 	const char *rule;
 	char aargs[256];
-	int rc, e;
+	int rc, e, optical, unlock_ok;
 
 	am_result_reset();
 
@@ -3002,8 +3211,34 @@ int am_cmd_eject(const struct am_ctx *c, const char *name)
 	snprintf(aargs, sizeof(aargs), "eject name=%.63s dest=%.110s fs=%.15s rule=%.5s",
 		 name, mpath, rec.fstype, rule);
 	am_audit_emit(c, ruid, aargs, "ok", "user");
-	fprintf(stderr, "aik-automount: 已安全弹出 %s，可拔出设备；取走或换一张之前不会再自动挂上\n",
-		mpath);
+	/* 光驱：补一条「允许取出介质」（不吐盘）。目录与记录已收口，此刻
+	 * 本程序不持任何设备描述符；setuid-root 有 CAP_SYS_ADMIN，内核的
+	 * LOCKDOOR 不受持有者计数限制。尽力而为：失败不回滚卸载、不进
+	 * 审计字段（码表不动）——盘已经安全卸载了，退出码仍是成功，只在
+	 * stderr 写一句人话进 journal。 */
+	optical = am_dev_is_optical(c, rec.dev);
+	unlock_ok = 1;
+	if (optical) {
+		char devnode[4096];
+
+		if (am_path(devnode, sizeof(devnode), c->dev_dir, rec.dev) != 0)
+			unlock_ok = 0;
+		else
+			unlock_ok = (am_dev_unlock(devnode) == 0);
+		if (!unlock_ok)
+			fprintf(stderr,
+				"aik-automount: 光驱舱门解锁没成功（%s）；盘已安全卸载，可用机身按键取出或稍后再试\n",
+				rec.dev);
+	}
+	/* 文案按设备型别区分：盘式光驱「拔出」字面不成立，说「取出光盘」。 */
+	if (optical)
+		fprintf(stderr,
+			"aik-automount: 已安全弹出 %s，可以取出光盘了；取走或换一张之前不会再自动挂上\n",
+			mpath);
+	else
+		fprintf(stderr,
+			"aik-automount: 已安全弹出 %s，可拔出设备；取走或换一张之前不会再自动挂上\n",
+			mpath);
 	am_mp_close(&mp);
 	close(lock_fd);
 	return am_result(AM_EXIT_OK, "OK");
@@ -3708,6 +3943,188 @@ static int watch_tick(const struct am_ctx *c, const char *dev,
 	return 0;
 }
 
+/* =========================================================================
+ * 开机收口：上一轮关机时盘还挂着，clean 按约定「不挂也不卸」、systemd 只
+ * 卸挂载不删目录、注册表在内存盘上随断电消失——挂载点目录从此没人认领
+ * （本程序每条删目录的路都以注册记录为门票），同名盘的名字逐轮 -(2)、
+ * -(3) 往上漂。watch 启动时（接上现场那一步，每个看守进程一次，不进轮询）
+ * 扫一遍 /media 深度 1，六条全中才收口：
+ *   带所有权标记（AM_MOUNT_MARKER）、除标记外为空、root 属主、不在挂载
+ *   表里、注册表无同名记录、名字合本产品的命名规则；
+ * 有一条不中就不碰，journal 一行说明为什么（不含目录里的内容）。只认带
+ * 标记的目录——第三版之前留下的无标记残留留给人工清理。收口的目录没有
+ * 注册记录，不触发 remove 审计的约定：不发审计行，只写 journal。
+ * 全程持注册表锁：mount 流程在锁内 mkdir→放标记→mount(2)，锁把
+ * 「标记已放、还没挂上」的窗口挡住，扫的不会是正在建的挂载点。
+ * ========================================================================= */
+/* 本产品给挂载点起的名字形态（am_name_resolve 的输出）：净化名本体，
+ * 或「本体-(2..99)」（冲突后缀；本体本身允许含 "-("，认最后一个后缀）。 */
+static int mp_sweep_name_ours(const char *name)
+{
+	const char *suf = NULL, *p = name;
+	size_t body, k;
+	int n;
+
+	if (!am_name_ok(name))
+		return 0;
+	while ((p = strstr(p, "-(")) != NULL) {
+		suf = p;
+		p += 2;
+	}
+	if (!suf)
+		return 1;			/* 净化名本体（含 udisk-xxxx） */
+	body = (size_t)(suf - name);
+	if (body == 0 || name[body + 2] == '\0' || name[body + 2] == '0')
+		return 0;
+	n = 0;
+	k = body + 2;
+	while (name[k] >= '0' && name[k] <= '9') {
+		n = n * 10 + (name[k] - '0');
+		if (n > 99)
+			return 0;
+		k++;
+	}
+	if (n < 2 || name[k] != ')' || name[k + 1] != '\0')
+		return 0;
+	return 1;
+}
+
+/* 空判据的回调：见到标记以外的名字就把 foreign 置 1 并提前停 */
+static int mp_sweep_empty_cb(const char *name, void *ud)
+{
+	if (strcmp(name, AM_MOUNT_MARKER) != 0) {
+		*(int *)ud = 1;
+		return 1;
+	}
+	return 0;
+}
+
+/* 六条判据逐条评；why 回填第一条不中的（journal 用），全中回 NULL */
+static void mp_sweep_check(const struct am_ctx *c, const char *name,
+			   const char **why)
+{
+	char mpath[4200], mkp[4220];
+	struct stat st;
+	struct am_rec sink;
+
+	*why = NULL;
+	if (!mp_sweep_name_ours(name)) {
+		*why = "名字不合本产品的挂载点命名规则";
+		return;
+	}
+	if (am_path(mpath, sizeof(mpath), c->media_dir, name) != 0) {
+		*why = "路径无解";
+		return;
+	}
+	if (am_sys->lstat(mpath, &st) != 0 || !S_ISDIR(st.st_mode)) {
+		*why = "不是普通目录";
+		return;
+	}
+	if (st.st_uid != 0) {
+		*why = "属主不是 root";
+		return;
+	}
+	if (am_path(mkp, sizeof(mkp), mpath, AM_MOUNT_MARKER) != 0 ||
+	    am_sys->lstat(mkp, &st) != 0 || !S_ISREG(st.st_mode)) {
+		*why = "没有本产品的所有权标记";
+		return;
+	}
+	{
+		int foreign = 0;
+
+		if (am_list_dir(mpath, mp_sweep_empty_cb, &foreign) != 0) {
+			*why = "目录列不出来";
+			return;
+		}
+		if (foreign) {
+			*why = "目录里有别的东西（非空）";
+			return;
+		}
+	}
+	{
+		struct am_mi_entry hit;
+
+		if (am_mi_find(c, "", mpath, &hit) != 0) {
+			*why = "还挂在挂载表里（或挂载表读不到）";
+			return;
+		}
+	}
+	if (am_rec_read(c, name, &sink) == 0) {
+		*why = "注册表里还有它的记录";
+		return;
+	}
+}
+
+struct mp_sweep_ud {
+	const struct am_ctx *c;
+	int cleaned;
+};
+
+static int mp_sweep_entry(const char *name, void *ud)
+{
+	struct mp_sweep_ud *u = ud;
+	char mpath[4200], mkp[4220];
+	struct stat st0, st;
+	const char *why;
+
+	mp_sweep_check(u->c, name, &why);
+	if (why) {
+		w_log("开机收口：%s 不碰（%s）", name, why);
+		return 0;
+	}
+	if (am_path(mpath, sizeof(mpath), u->c->media_dir, name) == 0 &&
+	    am_path(mkp, sizeof(mkp), mpath, AM_MOUNT_MARKER) == 0) {
+		/* 摘标记前记下目录身份：删失败要把标记补回去——否则这个目录
+		 * 下次开机的收口就不认它，成了永久残留。补回前重新对账（还是
+		 * 目录、inode 未变）才补；目录已不在（ENOENT）自然无可补。 */
+		if (am_sys->lstat(mpath, &st0) != 0)
+			return 0;
+		am_sys->unlink(mkp);	/* 标记不在了照样删目录 */
+		if (am_sys->rmdir(mpath) == 0) {
+			u->cleaned++;
+			w_log("开机收口：清掉残留挂载点目录 %s", name);
+			return 0;
+		}
+		if (errno != ENOENT) {
+			int e = errno;
+			int back;
+
+			if (am_sys->lstat(mpath, &st) == 0 && S_ISDIR(st.st_mode) &&
+			    st.st_ino == st0.st_ino && st.st_dev == st0.st_dev)
+				back = am_create_file(mkp, 0644);
+			else
+				back = 1;
+			w_log("开机收口：%s 收口失败（%s）%s", name,
+			      strerror(e),
+			      back == 0 ? "，标记已补回，下个开机周期再试"
+					: "，标记也没补回（请人工补一个空的 .aik-mount）");
+		}
+		return 0;
+	}
+	return 0;
+}
+
+static void am_media_sweep_boot(const struct am_ctx *c)
+{
+	struct mp_sweep_ud u;
+	int lock_fd;
+
+	lock_fd = am_lock_reg(c);
+	if (lock_fd < 0) {
+		fprintf(stderr,
+			"aik-automount: [watch] 开机收口跳过：注册表不可用（%s）\n",
+			c->reg_dir);
+		return;
+	}
+	memset(&u, 0, sizeof(u));
+	u.c = c;
+	if (am_list_dir(c->media_dir, mp_sweep_entry, &u) != 0)
+		fprintf(stderr,
+			"aik-automount: [watch] 开机收口：%s 列不出来（%s），跳过\n",
+			c->media_dir, strerror(errno));
+	close(lock_fd);
+}
+
 int am_watch_run(const struct am_ctx *c, const char *dev,
 		 const struct am_watch_opts *opts,
 		 struct am_watch_stat *stat)
@@ -3717,6 +4134,10 @@ int am_watch_run(const struct am_ctx *c, const char *dev,
 	struct am_watch_ws ws;
 	unsigned ms;
 	int rc = 0;
+
+	/* 接上现场（三版）：挂载与记录的现场由第一轮 watch_tick 接；这里是
+	 * 开机收口——上一轮关机留下的目录，趁注册表/挂载表还没动先扫一遍。 */
+	am_media_sweep_boot(c);
 
 	if (opts)
 		o = *opts;

@@ -317,6 +317,13 @@ int file_browser_restore_file_on_folder(const struct file_browser *, const char 
  * code. The eject call itself is not in the tree yet (design P3). */
 const char *file_eject_result_text(const char *code);
 
+/* The same sentences, but for code "OK" the kind of device decides the
+ * words: an optical drive (a tray) takes the disc out - "可以取出光盘了" -
+ * while anything else says the device can be unplugged. optical != 0 picks
+ * the disc sentence for "OK" only; every other code, and every sentence on
+ * optical == 0, is exactly file_eject_result_text(code). */
+const char *file_eject_result_text_for(const char *code, int optical);
+
 /* Detailed error reporting */
 int file_browser_last_errno(const struct file_browser *);
 const char *file_browser_last_error(const struct file_browser *);

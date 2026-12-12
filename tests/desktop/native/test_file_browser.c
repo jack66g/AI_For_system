@@ -145,6 +145,7 @@ int main(int argc, char **argv)
 		static char zh[N_EJECT][240];
 		char err[512];
 		size_t i, j;
+		const unsigned char *p;
 
 		assert(sizeof(english) == sizeof(codes));
 		/* an isolated language setting: no env override, no real user or
@@ -190,8 +191,31 @@ int main(int argc, char **argv)
 		/* and back */
 		assert(desktop_lang_set("zh", err, sizeof(err)) == 0);
 		assert(!strcmp(file_eject_result_text("OK"), "已安全弹出，可拔出设备。"));
+		/* the kind of device splits the success sentence: a disc drive
+		 * takes the disc out (nothing to unplug); every other code, and
+		 * every non-optical device, reads exactly like the table above */
+		assert(!strcmp(file_eject_result_text_for("OK", 1), "已安全弹出，可以取出光盘了。"));
+		assert(!strcmp(file_eject_result_text_for("OK", 0), "已安全弹出，可拔出设备。"));
+		assert(!strcmp(file_eject_result_text_for("E_BUSY", 1),
+			       "设备正在使用，请先关闭其中打开的文件再弹出。"));
+		assert(!strcmp(file_eject_result_text_for("E_NO_SUCH_CODE", 1), "弹出失败。"));
+		assert(!strcmp(file_eject_result_text_for(NULL, 1), "弹出失败。"));
+		/* the disc sentence translates too */
+		assert(desktop_lang_set("en", err, sizeof(err)) == 0);
+		assert(!strcmp(file_eject_result_text_for("OK", 1),
+			       "Safely ejected. You can take the disc out now."));
+		assert(!strcmp(file_eject_result_text_for("OK", 0),
+			       "Safely ejected. You can unplug the device now."));
+		assert(!strcmp(file_eject_result_text_for("E_BUSY", 1),
+			       "The device is in use. Close its open files, then eject it."));
+		assert(!strcmp(file_eject_result_text_for(NULL, 1), "Eject failed."));
+		for (p = (const unsigned char *)file_eject_result_text_for("OK", 1); *p; ++p)
+			assert(*p < 0x80);   /* no Chinese on the English desktop */
+		/* and back again */
+		assert(desktop_lang_set("zh", err, sizeof(err)) == 0);
+		assert(!strcmp(file_eject_result_text_for("OK", 1), "已安全弹出，可以取出光盘了。"));
 	}
-	puts("Eject result text: the helper's codes become Chinese or English sentences (15 codes + fallback); no raw code, and no Chinese on the English desktop.");
+	puts("Eject result text: the helper's codes become Chinese or English sentences (15 codes + fallback); no raw code, and no Chinese on the English desktop. The success sentence follows the kind of device: a disc drive takes the disc out.");
 
 	puts("File browser: metadata, keyboard paging, ancestor navigation, focus restoration and symlink replacement passed.");
 	return 0;
