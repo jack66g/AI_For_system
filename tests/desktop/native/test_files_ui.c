@@ -2615,6 +2615,64 @@ static void test_counted(void)
 	CHECK(desktop_lang_set("zh", err, sizeof(err)) == UI_LANG_OK, "back to the zh tier");
 }
 
+/* The sidebar hints at the small screen: all nine of them draw at
+ * 1024x768, in either tier, and none of them runs past the bottom of the
+ * sidebar. The rows are found by the window's own hand: the hints sit in
+ * one column at one size, below the places and above the status line. */
+static void test_sidebar_hints(void)
+{
+	char err[512];
+	static struct surface small;
+	int hints_drawn = 0, lowest = 0;
+	const int hint_x = (12 + 14) * 1024 / 1440;
+	const int hint_size = 13 * 1024 / 1440;
+	const int hint_top = (180 + 5 * 44 + 14 + 12) * 768 / 900;
+	const int bottom = (152 + 30 + 12 * 40) * 768 / 900;
+
+	printf("== sidebar hints at the small screen\n");
+	view = files_ui_open(home, 0);
+	CHECK(view != NULL, "the window opens for the hint pass");
+	if (!view)
+		return;
+	CHECK(desktop_lang_set("en", err, sizeof(err)) == UI_LANG_OK, "the en tier is switched to");
+	small.width = 1024;
+	small.height = 768;
+	draw_box_count = draw_label_count = 0;
+	draw_capture = 1;
+	files_ui_draw(view, &small, 0, 0, "");
+	draw_capture = 0;
+	hints_drawn = 0;
+	lowest = 0;
+	for (size_t i = 0; i < draw_label_count; ++i)
+		if (draw_labels[i].x == hint_x &&
+		    draw_labels[i].y >= hint_top && draw_labels[i].y <= bottom) {
+			++hints_drawn;
+			if (draw_labels[i].y > lowest)
+				lowest = draw_labels[i].y;
+		}
+	CHECK_I(hints_drawn, 9, "all nine hints draw at the small screen");
+	CHECK(lowest + hint_size <= bottom + 1, "and none of them runs past the bottom of the sidebar");
+
+	/* the zh tier: the rows keep their step and draw the same way */
+	CHECK(desktop_lang_set("zh", err, sizeof(err)) == UI_LANG_OK, "the zh tier is switched to");
+	draw_box_count = draw_label_count = 0;
+	draw_capture = 1;
+	files_ui_draw(view, &small, 0, 0, "");
+	draw_capture = 0;
+	hints_drawn = 0;
+	lowest = 0;
+	for (size_t i = 0; i < draw_label_count; ++i)
+		if (draw_labels[i].x == hint_x &&
+		    draw_labels[i].y >= hint_top && draw_labels[i].y <= bottom) {
+			++hints_drawn;
+			if (draw_labels[i].y > lowest)
+				lowest = draw_labels[i].y;
+		}
+	CHECK_I(hints_drawn, 9, "nine of them in the zh tier as well");
+	CHECK(lowest + hint_size <= bottom + 1, "and none of them runs past the bottom either");
+	files_ui_close(view);
+}
+
 /* For whoever wants to see the guards work. A decoy (a file that is not the
  * test's) is put beside the tree of the test. "--leave up" takes the window up
  * out of the tree with the engine's own going up (which changes nothing).
@@ -2730,6 +2788,7 @@ int main(int argc, char **argv)
 		return leave(argv[2]);
 	test_text_boxes();
 	test_window();
+	test_sidebar_hints();
 	test_counted();
 	printf("test_files_ui: %d checks, %d passed, %d failed, %d skipped\n", checks, checks - failed - skipped, failed,
 	       skipped);

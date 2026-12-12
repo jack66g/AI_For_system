@@ -3722,16 +3722,15 @@ static void test_copy_merge(void)
 	file_browser_close(&b);
 }
 /* -------------------------------------------------------------------------
- * The round-2 review's cases for the merging copy: a folder landing on a
- * plain entry takes the answer the way a merging move does (跳过 leaves
- * both sides, 自动重命名 finds the folder a fresh name and the plain entry
- * keeps the name it had); a multi-entry paste continues in front of the
- * entry its question is about instead of copying the batch again; a name
- * that got taken between the pre-scan and the pour stops the pour for a
- * question instead of being replaced in silence; the staged copy of a
- * failed replace answers for its own hook; and a staged copy holding
- * read-only folders goes back down whole, its removal bits given back
- * first.
+ * Merging-copy cases, answered: a folder landing on a plain entry takes
+ * the answer the way a merging move does (跳过 leaves both sides,
+ * 自动重命名 finds the folder a fresh name and the plain entry keeps the
+ * name it had); a multi-entry paste continues in front of the entry its
+ * question is about instead of copying the batch again; a name that got
+ * taken between the pre-scan and the pour stops the pour for a question
+ * instead of being replaced in silence; the staged copy of a failed
+ * replace answers for its own hook; and a staged copy holding read-only
+ * folders goes back down whole, its removal bits given back first.
  * ------------------------------------------------------------------------- */
 static void test_copy_merge_answers(void)
 {
@@ -3849,8 +3848,8 @@ static void test_copy_merge_answers(void)
 	/* --- B-3: a name that got taken between the pre-scan and the pour
 	 * stops the undecided pour for a question, the way a merging move's
 	 * walk does, instead of being replaced in silence. The hook plants
-	 * the twin the race would plant; against the old engine this test
-	 * replaces it without asking, and ran red there. --- */
+	 * the twin the race would plant, at the name the next entry would
+	 * have taken. --- */
 	join(srcdir, s.dir, "竞源");
 	make_dir(srcdir, 0755);
 	join(dst, srcdir, "竞");
@@ -3955,7 +3954,7 @@ static void test_copy_merge_answers(void)
 	debris = debris_count(join(p, s.work, "no-such"), s.work);
 	CHECK_I(debris, 0, "and the staged copy went back down, read-only folder and all");
 	if (debris != 0) {
-		/* the red run leaves the tree behind; give it its bits and
+		/* a leftover tree keeps its read-only bits; give them back and
 		 * clear it, so the sandbox can go away */
 		struct name_list l;
 
