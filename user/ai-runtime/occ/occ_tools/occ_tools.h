@@ -27,7 +27,9 @@
  *
  * O-17 文件管理三件 rm/mv/mkdir（write 同款宿主面——不经沙箱）：
  *   write 走宿主、bash 走沙箱两视图——AI 建得了删不掉（演示残留
- *   dome.txt 无法自清）。守卫与 write_guard 同构（occ_write_target_ok
+ *   dome.txt 无法自清；沙箱回退工作区此后挪到数据目录
+ *   ${XDG_DATA_HOME:-$HOME/.local/share}/aikernel/work，不再落在受保
+ *   护的 ~/.aikernel 树里）。守卫与 write_guard 同构（occ_write_target_ok
  *   域 + w2_confirmed 豁免；mv 两端各查；~/.occ 与 ~/.aikernel 两棵
  *   子树不豁免）；v1 诚实限制：rm 仅普通
  *   文件与空目录（非空报错建议逐个删）、mv 跨设备报错（不做
@@ -412,6 +414,50 @@ extern int occ_read_tool_exec(const occ_tool_ctx *ctx, const char *name,
  * 三件默认只读工具 read/grep/glob 共用）。1=命中。tools.o 恒
  * 在链接闭包里——普通强声明，无弱引用缺席面。 */
 int occ_read_path_denied(const char *logical);
+
+/* 只读拒绝面的判定与打开后复核（tools.c 定义一份；间接读面——task
+ * read_result 的结果文件、review 的结果文件与 md5/contains 证据、编排
+ * 器的 stdout 尾窗——与读工具打开后的时间窗复核共用这一份，不另抄名
+ * 单）。occ_read_denied 判绝对路径（原样→字面规范化→realpath→末分量
+ * 悬空链接跟到目标，跟不动按拒）；occ_read_fd_denied 按已打开 fd 的
+ * /proc/self/fd 真实路径判（解析不出来按拒——失败的方向安全）。
+ * 1=命中。 */
+int occ_read_denied(const char *abs);
+int occ_read_fd_denied(int fd);
+
+/* 归一化路径缓冲的统一尺寸：occ_resolve_path 对「归一后放不下」诚实
+ * 失败、绝不截断着用（截断路径可能指到另一个真实存在的文件，判与读
+ * 都会落到错的对象上）——调用方给 out 的缓冲一律用这个常量。 */
+#define OCC_RESOLVE_PATH_MAX 4096
+
+/* 相对/绝对路径的间接读面收口（tools.c 定义一份）：buf 里的路径先按
+ * 进程工作目录归一成绝对路径（occ_resolve_path 的相对分支要求显式工
+ * 作目录，"." 即进程工作目录），再过读面名单（occ_read_denied）。
+ * 返回 1=不读：buf 为空、归一后放不下、解析不出来（三者都按「读到
+ * 不到」处理）或命中名单（命中另落一行 DENY/protected 审计，tool=
+ * 调用方给的名字，args 摘要 "-"）。返回 0 时 buf 已是归一后的绝对路
+ * 径——调用方用它打开。review 的结果文件/证据、编排器的 stdout 尾窗
+ * 共用这一个入口，不另抄。 */
+int occ_read_rel_denied(const char *tool, char *buf, size_t cap);
+
+/* 两棵受保护树（~/.aikernel、~/.occ）的强判定（sec1/sec2 按树名参数
+ * 化的判定，两树各一）：字面、字面规范化、/root/<树> 不看 HOME、链接
+ * 跟到目标、跟不动按拒。bash 显式 workdir 的门前与执行面共用。 */
+int occ_abs_under_home_protected(const char *abs);
+
+/* 受保护目标拒绝的一行审计（DENY confirm=protected；tools.c 的
+ * w2_audit 薄包装——审计写失败不改裁决）。间接读面与沙箱 workdir 的
+ * 拒绝共用；args 无白名单键时参数摘要为 "-"（与 w2 口径一致）。 */
+void occ_audit_deny_protected(const char *name, const char *args_json);
+
+/* 时间窗测试钩子（读点接两处：tools.c 的 read_whole——read/grep/edit
+ * 共用；read_tools.c 的 rd_hash_file——file_hash）。生产实现为空
+ * （tools.c 里的弱定义；出货二进制不含任何按环境换路径的行为，也不
+ * 引用相应环境变量名）；单测二进制以强定义覆盖——把「门前的判定之
+ * 后、open() 之前」这段窗口里换掉路径上一级目录的动作做成确定性的
+ * （不靠 sleep 碰运气）。钩子只做调用方本就能做的 rename+symlink，
+ * 不提权、不绕过任何判定——打开后的 /proc/self/fd 复核照常把关。 */
+void occ_test_dir_swap_hook(const char *path);
 
 /* ---- B2 §4.3 路 C：/config 只读快照（人类命令；不做 AI 工具） ----
  * 配置含凭据：本 API 只返回 api_key 的「已配置/未配置 + 长度」，绝不

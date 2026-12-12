@@ -56,6 +56,10 @@
 #include "review.h"			/* E4：终局机械预判挂点 */
 #include "occ_tokens.h"			/* E7：估算兜底 len/4 */
 #include "occ_core/occ_lang.h"		/* O-20 A2：语档文案面 */
+#include "occ_tools/occ_tools.h"	/* 间接读面：occ_read_denied 与
+					 * DENY/protected 审计（tools.o
+					 * 恒在本文件测试/主程序的链接闭
+					 * 包里，普通强声明） */
 
 #include <sqlite3.h>			/* E7：子会话 usage 汇总直查 */
 
@@ -855,6 +859,19 @@ int occ_orch_spawn(occ_orch *o, const occ_orch_spawn_opts *opts,
 			L_("occ_orch_spawn: 参数不合法（prompt 必填）"));
 		return OCC_ORCH_EARGS;
 	}
+	/* 路径参数的长度在本口如实拒绝（超长会静默截断——截断后的路径
+	 * 可能指到另一个真实存在的文件，尾窗/结果文件的判与读都会落到
+	 * 错的对象上；绝不截断着用）。 */
+	if ((opts->result_path && strlen(opts->result_path) >=
+					   sizeof(rpath)) ||
+	    (opts->stdout_path && strlen(opts->stdout_path) >=
+					  sizeof(sop)) ||
+	    (opts->stderr_path && strlen(opts->stderr_path) >=
+					  sizeof(sep))) {
+		set_err(err, errlen, "%s",
+			L_("occ_orch_spawn: 路径参数过长（result/stdout/stderr 超出运行时缓冲）"));
+		return OCC_ORCH_EARGS;
+	}
 	*out = NULL;
 
 	/* ---- B5.3 §4.2 S2：深度闸——只有父代理（depth=0）可派发 ---- */
@@ -1341,9 +1358,20 @@ static char *read_stdout_tail(const char *path)
 	int fd;
 	ssize_t got;
 	size_t want;
+	char abs[OCC_RESOLVE_PATH_MAX];
 
 	if (!path)
 		return NULL;
+	/* 间接读面：stdout 文件路径来自 spawn 参数（opts->stdout_path 由
+	 * 调用方给，可指任意路径，也可能是相对写法；不经模型直接参数）。
+	 * 归一成绝对路径 + 过读面名单两步收口在 occ_read_rel_denied 一
+	 * 处（与 review 共用；命中落一行 DENY/protected 审计，解析不出
+	 * 来/归一后放不下=读不到——尾窗如实缺席 NULL，不炸回收主路径，
+	 * 绝不截断着读）。 */
+	snprintf(abs, sizeof(abs), "%s", path);
+	if (occ_read_rel_denied("orch", abs, sizeof(abs)))
+		return NULL;
+	path = abs;
 	fd = open(path, O_RDONLY);
 	if (fd < 0)
 		return NULL;

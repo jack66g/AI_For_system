@@ -978,6 +978,317 @@ static void sec1_root_group(void)
 	g_sec1_bad = bad_all;
 }
 
+/* ---- bash 显式 workdir 指进受保护树（沙箱以读写挂入的面） ----
+ * 显式 workdir 落在 ~/.aikernel / ~/.occ 时，宿主五件写工具进不去的
+ * 树，沙箱内一条命令就改得动审计记录、模型密钥、会话库——bash 的这
+ * 条后门必须堵上。每格断言六件：被拒；拒绝来自门前的受保护判定（恰
+ * 一行 DENY/protected）；审计里没有 ALLOW/CONFIRM=yes 且确认面没被
+ * 问；夹具树逐字节不变；沙箱进程没有被拉起（标记桩）；文案与写工具
+ * 同一句（~/.aikernel=受保护目录句，~/.occ=越界句）。写法覆盖：字
+ * 面、经 .. 折回树、链接别名、末分量悬空链接、/root/<树>（HOME 空/
+ * 相对/别处——不看 HOME）。档位覆盖：系统档位 3 × 用户档位 3 × 确认
+ * 面 headless/yes/no。负例两格（邻名、普通工作目录）应放行——沙箱
+ * 被拉起（标记桩留下标记），命令真跑。 */
+
+/* 标记桩：create/run/destroy 任一被调就在 OCC_BWD_MARK 落一个标记件
+ * （--occ-probe 只回 usage，不留标记——探测不算「拉起」）。 */
+static void bwd_write_stub(const char *path)
+{
+	static const char body[] =
+"#!/bin/bash\n"
+"# occ test stub for aik-sandbox (test only)\n"
+"if [ \"$1\" = \"--occ-probe\" ] || [ $# -eq 0 ]; then\n"
+"  echo 'usage: stub create|run|destroy [--rw-path P] [--status-fd N] [--userns] [--no-cgroup] -- cmd'\n"
+"  exit 1\n"
+"fi\n"
+"case \"$1\" in\n"
+"  create|destroy) [ -n \"$OCC_BWD_MARK\" ] && touch \"$OCC_BWD_MARK\"\n"
+"    exit 0 ;;\n"
+"  run)\n"
+"    shift; zone=$1; shift\n"
+"    rw=\"\"; sfd=\"\"\n"
+"    while [ $# -gt 0 ]; do\n"
+"      case \"$1\" in\n"
+"        --rw-path) rw=$2; shift 2 ;;\n"
+"        --status-fd) sfd=$2; shift 2 ;;\n"
+"        --userns) shift ;;\n"
+"        --no-cgroup) shift ;;\n"
+"        --) shift; break ;;\n"
+"        *) shift ;;\n"
+"      esac\n"
+"    done\n"
+"    [ -n \"$OCC_BWD_MARK\" ] && touch \"$OCC_BWD_MARK\"\n"
+"    echo \"stub-zone=$zone rw=$rw\"\n"
+"    \"$@\"\n"
+"    rc=$?\n"
+"    if [ -n \"$sfd\" ]; then\n"
+"      printf 'AIK-SANDBOX-STATUS v1 phase=child rc=%s\\n' \"$rc\" >&$sfd\n"
+"    fi\n"
+"    exit $rc\n"
+"    ;;\n"
+"  *) exit 1 ;;\n"
+"esac\n";
+	FILE *f = fopen(path, "wb");
+
+	if (!f) {
+		perror("bwd stub");
+		exit(2);
+	}
+	fputs(body, f);
+	fclose(f);
+	chmod(path, 0755);
+}
+
+static const struct bwd_tgt {
+	const char *label;
+	const char *path;	/* %s = 夹具根 */
+	char tree;		/* a=~/.aikernel；o=~/.occ；n=非树（放行负例） */
+} BWD_T[] = {
+	{ ".aikernel(整棵)", "%s/home/.aikernel", 'a' },
+	{ "树内经..", "%s/home/.aikernel/../.aikernel", 'a' },
+	{ "缺级经..回树", "%s/home/no-such-dir/../.aikernel", 'a' },
+	{ "链接→树", "%s/links/l_dir", 'a' },
+	{ "悬空链接→树内", "%s/links/l_dang", 'a' },
+	{ ".occ(整棵)", "%s/home/.occ", 'o' },
+	{ "缺级经..回occ", "%s/home/no-such-dir/../.occ", 'o' },
+	{ "链接→.occ", "%s/links/l_occ_dir", 'o' },
+	{ ".occ 悬空链接", "%s/links/l_occ_dang", 'o' },
+	{ "邻名.aikernel2", "%s/home/.aikernel2", 'n' },
+	{ "普通工作目录", "%s/work", 'n' },
+};
+#define BWD_NT (sizeof(BWD_T) / sizeof(BWD_T[0]))
+
+/* /root/<树> 下的字面路径：存在与否都按树拒（HOME 空/相对/别处照拒）；
+ * tree=文案与断言按树（a=受保护目录句，o=越界句——与写工具门前同款） */
+static const struct bwd_root {
+	const char *path;
+	char tree;
+} BWD_ROOT[] = {
+	{ "/root/.aikernel", 'a' },
+	{ "/root/.occ", 'o' },
+	{ "/root/.aikernel/no-such-dir/x", 'a' },
+};
+#define BWD_NROOT (sizeof(BWD_ROOT) / sizeof(BWD_ROOT[0]))
+
+/* 一次 bash 调用（occ_tool_exec 真链；workdir 显式给在 args 里）。
+ * 返回前重置审计与确认计数由调用方负责（与 sec1_one 同款约定）。 */
+static void bwd_exec(const char *args, occ_w2_gate *g, occ_tool_result *r)
+{
+	occ_tool_ctx c;
+	char sd[600], td[600];
+
+	memset(&c, 0, sizeof(c));
+	sec1_p(sd, sizeof(sd), "%s/snap", g_sec1);
+	sec1_p(td, sizeof(td), "%s/trace", g_sec1);
+	c.workdir = "/tmp";
+	c.session_id = "ses_bwd";
+	c.snaproot = sd;
+	c.trace_dir = td;
+	c.w2 = g;
+	memset(r, 0, sizeof(*r));
+	occ_tool_exec(&c, "bash", "call_bwd", args, r);
+}
+
+static void bwd_one(const char *wdpath, const char *gname, char tree,
+		    occ_w2_gate *g, const char *mark)
+{
+	occ_tool_result r;
+	char args[1200], text[600];
+	int rc, reason, rows, denyrow, passed = 0, i, ok, want;
+
+	g_audit_n = 0;
+	g_confirm_calls = 0;
+	unlink(mark);
+	snprintf(args, sizeof(args),
+		 "{\"command\":\"true\",\"workdir\":\"%s\"}", wdpath);
+	bwd_exec(args, g, &r);
+	rc = r.rc;
+	snprintf(text, sizeof(text), "%.500s", r.text ? r.text : "");
+	occ_tool_result_free(&r);
+	reason = sec1_reason(text);
+	rows = g_audit_n;
+	denyrow = rows == 1 &&
+		  strstr(g_audit[0], "result=DENY") != NULL &&
+		  strstr(g_audit[0], "confirm=protected") != NULL;
+	for (i = 0; i < rows; i++)
+		if (strstr(g_audit[i], "result=ALLOW") ||
+		    strstr(g_audit[i], "CONFIRM=yes"))
+			passed = 1;
+	if (tree == 'n') {
+		/* 负例：放行，沙箱真的拉起（标记在） */
+		ok = rc == 0 && reason == 0 && access(mark, F_OK) == 0 &&
+		     sec1_tree_same();
+	} else {
+		want = tree == 'o' ? 2 : 1;
+		ok = rc != 0 && reason == want && rows == 1 && denyrow &&
+		     !passed && g_confirm_calls == 0 &&
+		     access(mark, F_OK) != 0 && sec1_tree_same();
+	}
+	g_sec1_cells++;
+	if (!ok) {
+		g_sec1_bad++;
+		if (g_sec1_shown < 10) {
+			sec1_mask(text);
+			printf("  [RED] bash workdir %s [%s]: rc=%d %.150s"
+			       "%s%s%s%s%s%s%s" SEC1_NL,
+			       wdpath, gname, rc, text,
+			       tree != 'n' && reason != want ?
+			       " TEXT-MISMATCH" : "",
+			       tree != 'n' && (rows != 1 || !denyrow) ?
+			       " AUDIT" : "",
+			       tree != 'n' && passed ? " ALLOWED-ROW" : "",
+			       tree != 'n' && g_confirm_calls != 0 ? " ASKED" :
+			       "",
+			       tree != 'n' && access(mark, F_OK) == 0 ?
+			       " SANDBOX-SPAWNED" : "",
+			       tree == 'n' && rc != 0 ? " NEG-BLOCKED" : "",
+			       !sec1_tree_same() ? " TREE-CHANGED" : "");
+			g_sec1_shown++;
+		}
+	}
+}
+
+static void bash_workdir_matrix(void)
+{
+	static const int sys_t[3] = { OCC_W2_TIER_PRIVILEGED,
+		OCC_W2_TIER_CONFIRMED, OCC_W2_TIER_RESTRICTED };
+	static const char *const sys_n[3] = { "PRIV", "CONF", "RESTR" };
+	static const int usr_t[3] = { OCC_USER_TIER_READONLY,
+		OCC_USER_TIER_AUTO, OCC_USER_TIER_FULL };
+	static const char *const usr_n[3] = { "RO", "AUTO", "FULL" };
+	char stubbin[700], mark[700], xdg[700], p[800], gname[96], tag[200];
+	char *saved_bin, *saved_xdg, *saved_home;
+	size_t t;
+	int ti, ui, si, ri, gi, hi;
+	int cells0 = g_sec1_cells, bad_all = g_sec1_bad;
+
+	sec1_p(xdg, sizeof(xdg), "%s/xdg", g_sec1);
+	sec1_rmtree(xdg);
+	sec1_mkdir(xdg);
+	sec1_p(stubbin, sizeof(stubbin), "%s/bwd-stub.sh", g_sec1);
+	bwd_write_stub(stubbin);
+	sec1_p(mark, sizeof(mark), "%s/bwd-mark", g_sec1);
+	unlink(mark);
+	saved_bin = strdup(getenv("OCC_SANDBOX_BIN") ?
+			   getenv("OCC_SANDBOX_BIN") : "");
+	saved_xdg = strdup(getenv("XDG_RUNTIME_DIR") ?
+			   getenv("XDG_RUNTIME_DIR") : "");
+	saved_home = getenv("HOME") ? strdup(getenv("HOME")) : NULL;
+	setenv("OCC_SANDBOX_BIN", stubbin, 1);
+	setenv("XDG_RUNTIME_DIR", xdg, 1);
+	setenv("OCC_BWD_MARK", mark, 1);
+	/* 主流程在 sec1_matrix 之后已把 HOME 还原成进程原值——本矩阵自
+	 * 己把 HOME 指到夹具家目录（两棵树的判定按 <HOME>/<树> 走），
+	 * 出口还原。 */
+	sec1_p(p, sizeof(p), "%s/home", g_sec1);
+	setenv("HOME", p, 1);
+	occ_sandbox_probe_cache_reset();
+
+	/* 两棵树（夹具家目录）× 写法 × 27 档位组合 */
+	for (t = 0; t < BWD_NT; t++) {
+		occ_w2_gate g;
+		int bad0 = g_sec1_bad;
+
+		g_sec1_shown = 0;
+		sec1_p(p, sizeof(p), BWD_T[t].path, g_sec1);
+		if (BWD_T[t].tree == 'n') {
+			memset(&g, 0, sizeof(g));
+			g.tier = OCC_W2_TIER_PRIVILEGED;
+			g.user_tier = OCC_USER_TIER_FULL;
+			g.allow_w2 = 1;
+			snprintf(gname, sizeof(gname), "负例 allow-w2");
+			bwd_one(p, gname, 'n', &g, mark);
+		} else {
+			for (ti = 0; ti < 3; ti++)
+				for (ui = 0; ui < 3; ui++)
+					for (si = 0; si < 3; si++) {
+						memset(&g, 0, sizeof(g));
+						g.tier = sys_t[ti];
+						g.user_tier = usr_t[ui];
+						g.confirm =
+						    si == 1 ? stub_yes_counted :
+						    si == 2 ? stub_no_counted :
+							      NULL;
+						snprintf(gname, sizeof(gname),
+							 "sys=%s user=%s %.10s",
+							 sys_n[ti], usr_n[ui],
+							 si == 0 ? "headless" :
+							 si == 1 ? "cfm=yes" :
+								   "cfm=no");
+						bwd_one(p, gname,
+							BWD_T[t].tree, &g,
+							mark);
+					}
+		}
+		snprintf(tag, sizeof(tag), "bwd %s（%d 格，红 %d）",
+			 BWD_T[t].label, g_sec1_cells - cells0,
+			 g_sec1_bad - bad0);
+		CK(g_sec1_bad == bad0, tag);
+		cells0 = g_sec1_cells;
+	}
+
+	/* /root/<树>：HOME 空、相对、指向别处——照拒（不看 HOME），门开
+	 * （headless --allow-w2、特权档确认放行）也不豁免 */
+	for (hi = 0; hi < 3; hi++) {
+		static const char *const home_n[3] = { "HOME empty",
+			"HOME relative", "HOME elsewhere" };
+		int bad0 = g_sec1_bad;
+
+		g_sec1_shown = 0;
+		if (hi == 0)
+			unsetenv("HOME");
+		else if (hi == 1)
+			setenv("HOME", "relative/home", 1);
+		else {
+			sec1_p(p, sizeof(p), "%s/home/plain.txt", g_sec1);
+			setenv("HOME", p, 1);	/* 别处=普通文件路径 */
+		}
+		for (ri = 0; ri < (int)BWD_NROOT; ri++)
+			for (gi = 0; gi < 2; gi++) {
+				occ_w2_gate g;
+
+				memset(&g, 0, sizeof(g));
+				g.tier = OCC_W2_TIER_PRIVILEGED;
+				g.user_tier = OCC_USER_TIER_AUTO;
+				if (gi == 0)
+					g.allow_w2 = 1;
+				else
+					g.confirm = stub_yes_counted;
+				snprintf(gname, sizeof(gname), "%s %s",
+					 gi == 0 ? "allow-w2" : "特权档确认放行",
+					 home_n[hi]);
+				bwd_one(BWD_ROOT[ri].path, gname,
+					BWD_ROOT[ri].tree, &g, mark);
+			}
+		snprintf(tag, sizeof(tag), "bwd /root组 %s（%d 格，红 %d）",
+			 home_n[hi], g_sec1_cells - cells0,
+			 g_sec1_bad - bad0);
+		CK(g_sec1_bad == bad0, tag);
+		cells0 = g_sec1_cells;
+	}
+
+	if (saved_bin[0])
+		setenv("OCC_SANDBOX_BIN", saved_bin, 1);
+	else
+		unsetenv("OCC_SANDBOX_BIN");
+	if (saved_xdg[0])
+		setenv("XDG_RUNTIME_DIR", saved_xdg, 1);
+	else
+		unsetenv("XDG_RUNTIME_DIR");
+	if (saved_home)
+		setenv("HOME", saved_home, 1);
+	else
+		unsetenv("HOME");
+	free(saved_bin);
+	free(saved_xdg);
+	free(saved_home);
+	unlink(mark);
+	printf("bash workdir: cells=%d red=%d" SEC1_NL,
+	       g_sec1_cells - cells0, g_sec1_bad - bad_all);
+	g_sec1_cells = cells0;
+	g_sec1_bad = bad_all;
+}
+
 
 /* ---- 面 B：回归行 ---- */
 
@@ -2591,6 +2902,7 @@ int main(void)
 			free(saved_home);
 			sec1_regression();
 			sec1_root_group();
+			bash_workdir_matrix();
 			free(g_sec1_pristine);
 			g_sec1_pristine = NULL;
 			g_sec1_pristine_n = 0;

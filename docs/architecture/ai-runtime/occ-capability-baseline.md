@@ -224,10 +224,10 @@
 
 | 工具 | 风险 | 执行面 | 输出 | 能触达什么 | 确认门 | 依据 |
 |---|---|---|---|---|---|---|
-| read | R | 宿主 | 带行号文本 | 任意可读文件；凭据与审计类名单、~/.occ 树门前拒并落 DENY/protected 审计（sec2 1.3）；单文件 ≤4MB、含 NUL 拒读、默认 500 行/次、结果截 8KB | 免确认 | tools.c:750-815,496-574；occ_tools.h:84-85 |
+| read | R | 宿主 | 带行号文本 | 任意可读文件；凭据与审计类名单、~/.occ 树门前拒并落 DENY/protected 审计（sec2 1.3）；打开后按 /proc/self/fd 真实路径复核一次（检查与使用之间的时间窗）；单文件 ≤4MB、含 NUL 拒读、默认 500 行/次、结果截 8KB | 免确认 | tools.c:750-815,496-574；occ_tools.h:84-85 |
 | glob | R | 宿主 | 路径清单 | 任意可读目录；凭据与审计类名单门前拒、走查剪枝（sec2 1.3）；≤200 项、深度 24、无元数据 | 免确认 | tools.c:1159-1161,1234-1347 |
-| grep | R | 宿主 | 文件:行号:行 | 任意可读文件/目录；凭据与审计类名单门前拒、走查剪枝（sec2 1.3）；朴素字节子串；≤100 行、单文件 ≤4MB、二进制跳过 | 免确认 | tools.c:1351-1352,1417-1456 |
-| bash | W1/W2 | 沙箱 | stdout+stderr 合流 + [exit=N] | 仅沙箱视图；采集 ≤1MB、截 8KB、默认 60s；一调用一区 | W1 免确认；W2 root 控制台需确认，admin/API 拒绝 | occ_tools/sandbox.c:18-22,403-601；occ_tools/tools.c:3422-3564,3591-3596,3712-3740 |
+| grep | R | 宿主 | 文件:行号:行 | 任意可读文件/目录；凭据与审计类名单门前拒、走查剪枝（sec2 1.3）；打开后按 /proc/self/fd 真实路径复核一次（时间窗）；朴素字节子串；≤100 行、单文件 ≤4MB、二进制跳过 | 免确认 | tools.c:1351-1352,1417-1456 |
+| bash | W1/W2 | 沙箱 | stdout+stderr 合流 + [exit=N] | 仅沙箱视图；workdir（显式给出或会话工作目录）落在受保护树（~/.aikernel、~/.occ）恒拒——显式=不进沙箱一行 DENY/protected 审计，会话工作目录=改走私有回退区；非 root 回退工作区=数据目录（XDG_DATA_HOME 或 ~/.local/share）下的 aikernel/work（归一后两段判定），不在受保护树；采集 ≤1MB、截 8KB、默认 60s；一调用一区 | W1 免确认；W2 root 控制台需确认，admin/API 拒绝 | occ_tools/sandbox.c:18-22,403-601；occ_tools/tools.c:3422-3564,3591-3596,3712-3740 |
 | write | W1/W2 | 宿主 | 一句结果文本 | 目标域=工作目录∪/tmp∪/var/ai∪$HOME（越界 W2；~/.occ、~/.aikernel 恒拒）；≤512KB；写前快照 | 域内免确认；越界同 W2 规则 | tools.c:447-471,845-867,869-928 |
 | edit | W1/W2 | 宿主 | 一句结果文本 | 同 write 域；oldString 唯一命中或 replaceAll；写前快照 | 同 write | tools.c:932-1045 |
 | rm | W1/W2 | 宿主 | 一句结果文本 | 同 write 域；仅普通文件与空目录；不落快照 | 同 write | tools.c:1049-1088 |
@@ -246,12 +246,13 @@
 | cgroup_status | R | 原生读 /sys/fs/cgroup | aik-read/1 JSON（cgroups：memory/cpu/pids） | tree/usage/limits；path 限定 /sys/fs/cgroup 前缀且 realpath 校验；不写限额；≤6000B | 免确认（审计 confirm=read-tool） | read_tools.c:cgroup_status；occ_tools.h:OCC_READ_TOOLS |
 | upgrade_status | R | 宿主只读 exec / 原生读 | aik-read/1 JSON（status / slots / log_tail） | aik-upgrade status（只读 verb）、/boot 槽状态、升级日志尾；禁止 install/boot/commit；≤6000B | 免确认（审计 confirm=read-tool） | read_tools.c:upgrade_status；occ_tools.h:OCC_READ_TOOLS |
 | conntrack_list | R | 原生读 /proc | aik-read/1 JSON（entries / count / total） | /proc/net/nf_conntrack 解析（可选 conntrack -L 只读回退）；proto/src/dst 过滤；模块缺失 E_UNAVAILABLE；≤6000B | 免确认（审计 confirm=read-tool） | read_tools.c:conntrack_list；occ_tools.h:OCC_READ_TOOLS |
-| file_hash | R | 原生读 | aik-read/1 JSON（path/algo/hash/bytes/mtime） | sha256 流式读；默认 256MiB/最大 1GiB；拒 ~/.occ、/proc、/sys、/dev、私钥与 shadow；O_NOFOLLOW；≤6000B | 免确认（审计 confirm=read-tool） | read_tools.c:file_hash；occ_tools.h:OCC_READ_TOOLS |
+| file_hash | R | 原生读 | aik-read/1 JSON（path/algo/hash/bytes/mtime） | sha256 流式读；默认 256MiB/最大 1GiB；拒 ~/.occ、/proc、/sys、/dev、私钥与 shadow；打开后按 /proc/self/fd 真实路径复核一次（时间窗）；O_NOFOLLOW；≤6000B | 免确认（审计 confirm=read-tool） | read_tools.c:file_hash；occ_tools.h:OCC_READ_TOOLS |
 | policy_status | R | 宿主只读 exec | aik-read/1 JSON（modes/users/warnings） | aikctl policy get --json（只读）；删除 unparsed[].raw；不输出 sudoers/passwd 全文；root 读 0600 策略文件；≤6000B | 免确认（审计 confirm=read-tool） | read_tools.c:policy_status；occ_tools.h:OCC_READ_TOOLS |
 | audit_status | R | 原生读 | aik-read/1 JSON（chain：head/nodes/evicted/enable/period） | 只读 /proc/ai/audit 首行 + /sys/kernel/ai/chain/*；不输出审计记录正文；0400 需 root；≤6000B | 免确认（审计 confirm=read-tool） | read_tools.c:audit_status；occ_tools.h:OCC_READ_TOOLS |
 | recall | R | 宿主 SME HTTP | 检索结果文本（非 aik-read/1） | 按 query/layer 检索长期记忆；注册条件 OCC_ORCH_TOOLS \|\| OCC_RECALL_TOOL，task 不连带；SME 未跑时如实报错 | 免确认（审计 confirm=read-tool） | tools.c:275-292,327-338,432-453,576-585,5419 |
 
-- `read`/`grep`/`glob` 的路径限制现状（sec2 1.3，含复核补充）：凭据与审计类名单（rd_cred_denied——/etc 口令、/etc/aikernel 门面、系统级 API 令牌与 TLS 网关私钥、~/.aikernel 点名含 audit.log 与席位/桥接、私钥基名、~/.occ 会话树、/var/log/aikernel 正式审计账本（含轮转族））在门前拒，审计一行 DENY confirm=protected；grep/glob 走查剪枝。/proc、/sys、/dev 与流状态目录只拦 file_hash 不拦这三件（范围只有凭据与审计类）。上限不变：单文件 4MB、含 NUL 拒读、默认 500 行/次、glob 200 项、grep 100 行、结果截 8KB。
+- `read`/`grep`/`glob` 的路径限制现状（sec2 1.3，含复核补充；打开后复核为后续收口批次所加）：凭据与审计类名单（rd_cred_denied——/etc 口令、/etc/aikernel 门面、系统级 API 令牌与 TLS 网关私钥、~/.aikernel 点名含 audit.log 与席位/桥接、私钥基名、~/.occ 会话树、/var/log/aikernel 正式审计账本（含轮转族））在门前拒，审计一行 DENY confirm=protected；grep/glob 走查剪枝；read/grep（grep 经 read_whole，read 同）与 file_hash 在打开文件之后、读第一个字节之前按 /proc/self/fd 的真实路径再判一次名单（检查与使用之间的时间窗；解析不出来按拒）。间接读面（路径不经模型直接参数：task read_result 的结果文件、review 的结果文件与 md5/contains 证据、编排器的 stdout 尾窗）打开前共用同一份判定 occ_read_denied，相对写法先按进程工作目录归一成绝对路径，解析不出来按读不到处理。/proc、/sys、/dev 与流状态目录只拦 file_hash 不拦这三件（范围只有凭据与审计类）。上限不变：单文件 4MB、含 NUL 拒读、默认 500 行/次、glob 200 项、grep 100 行、结果截 8KB。
+- bash 的 workdir：显式给出且落在受保护树（~/.aikernel、~/.occ）=门前恒拒（不进沙箱、一行 DENY confirm=protected、与写工具同一句拒绝文案，任何档位与确认不豁免；执行面 sb_nonroot_workdir 另有同判定兜底）；会话工作目录落在受保护树=改走私有回退区（stderr 如实打出实际工作区，受保护树零变化）；非 root 缺省回退工作区=数据目录（XDG_DATA_HOME 或 ~/.local/share）下的 aikernel/work（0700 懒建；先归一再判、建完取真实路径再判一次，返回/挂载的就是归一后的路径），不在受保护树里——旧落点 $HOME/.aikernel/work 停用（不搬不删）。
 - 宿主工具与沙箱看到的是两套文件系统，只有 bash 的工作目录是共享的（`--rw-path`）：`write /tmp/x` 写的是宿主 /tmp，`bash cat /tmp/x` 看的是沙箱里的空 tmpfs。
 - `write` 的域含整个 $HOME（`~/.aikernel` 与 `~/.occ` 除外——两棵子树任何档位都拒）：root 身份下 $HOME=/root，写 /root/.bashrc、/root/.ssh/authorized_keys 都是 W1（免确认）。
 - `bash` 的退出码歧义（AIF-09 夹具确认）：aik-sandbox 把沙箱内命令的退出码原样透传（aik-sandbox.c:107-108），而 occ 把 exit=1/2 一律当成「bash 沙箱执行失败」并把工具 rc 置 -1（occ_tools/sandbox.c:570-575）——`grep` 无匹配、`systemctl`、`ss` 等一切返回 1 的命令都会被记成工具错误；两条路径在 occ 侧无法区分。
@@ -478,7 +479,7 @@
 | F07 | 根骨架含 tmp/home/var/opt/srv，且不含 /run | 成立 |
 | F08 | occ 默认工具恰 9 件 | 成立 |
 | F09 | W2 硬表含 nft/kill/mount/dd/reboot | 成立 |
-| F10 | read/grep/glob 门前的只读拒绝面（凭据与审计类一份），单文件上限 4MB | 成立 |
+| F10 | read/grep/glob 门前的只读拒绝面（凭据与审计类一份），打开后按 /proc/self/fd 复核，单文件上限 4MB | 成立 |
 | F11 | 结果 8KB / glob 200 项 / grep 100 行上限 | 成立 |
 | F12 | occ bash = create → run --rw-path <workdir> -- /bin/sh -c → destroy | 成立 |
 | F13 | W2 门：非 PRIVILEGED 档一律拒绝 | 成立 |
@@ -861,4 +862,4 @@
 | 173 | `cat /sys/kernel/ai/model_out` |
 | 183 | `aikctl session list` |
 
-<!-- MAPPING_SHA256: d11e8566446bc68939f5288e84e9692c2e4a74f03584e887f32df8f4e7183be2 -->
+<!-- MAPPING_SHA256: 073a6cfe011744231d49adcc9a06f498e7f36f212c16bc0ce9b24506e9725d11 -->

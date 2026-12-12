@@ -62,6 +62,10 @@
 #include "store/store_json.h"
 
 #include "occ_core/occ_lang.h"		/* O-20 A2：语档文案面 */
+#include "occ_tools/occ_tools.h"	/* 间接读面：occ_read_denied 与
+					 * DENY/protected 审计（tools.o
+					 * 恒在本文件测试/主程序的链接闭
+					 * 包里，普通强声明） */
 
 /* ============ MD5（RFC 1321；R-MD5「md5sum 对照」底座，零第三方） ============ */
 
@@ -396,6 +400,16 @@ static int file_exists(const char *path)
 	return path && path[0] && stat(path, &st) == 0 ? 1 : 0;
 }
 
+/* 间接读面的门（打开文件之前）：归一成绝对路径（相对按进程工作目
+ * 录）再过名单——两步收口在 occ_read_rel_denied 一处（tools.c），本
+ * 文件只是把调用方的工具名定成 "review"。返回 1=不读：命中（helper
+ * 内已落一行 DENY/protected 审计）、解析不出来或归一后放不下（都按
+ * 读不到处理）。返回 0 时 buf 已是归一后的绝对路径——用它打开。 */
+static int rv_read_denied(char *buf, size_t cap)
+{
+	return occ_read_rel_denied("review", buf, cap);
+}
+
 /*
  * 单行证据机检（§4「文件存在」「md5sum 对照」；§8 E4 实现要点
  * 「自检命令输出/断言行」）。返回：0=过；1=R-EVIDENCE；2=R-MD5；
@@ -445,6 +459,18 @@ static int check_evidence(const char *ev, const char *base_dir,
 			return 2;
 		}
 		resolve_ev_path(tmp, base_dir, path, sizeof(path));
+		/* 间接读面：md5 证据路径来自子智能体报告的 VERDICT 表——
+		 * 子智能体能在证据里写任意路径（含相对写法），机械判就成
+		 * 了绕过读面名单的读手（md5 全文喂）。打开前过
+		 * rv_read_denied（归一成绝对路径再判名单），命中或解析不
+		 * 出来即按证据不成立处理：不读文件、明细不带内容，命中另
+		 * 落一行 DENY/protected 审计。 */
+		if (rv_read_denied(path, sizeof(path))) {
+			snprintf(detail, dlen,
+				 L_("md5 证据目标命中只读拒绝面——不读取：%.80s"),
+				 path);
+			return 1;
+		}
 		if (stat(path, &st) != 0) {
 			snprintf(detail, dlen, L_("md5 目标文件不存在：%.80s"),
 				 path);
@@ -476,6 +502,16 @@ static int check_evidence(const char *ev, const char *base_dir,
 		memcpy(tmp, p, (size_t)(colon - p));
 		tmp[colon - p] = '\0';
 		resolve_ev_path(tmp, base_dir, path, sizeof(path));
+		/* 间接读面（同 md5 分支）：contains 证据路径来自子智能体
+		 * 报告（含相对写法）。打开前过 rv_read_denied，命中或解析
+		 * 不出来即按证据不成立处理——不读文件、明细不带内容，命
+		 * 中另落一行 DENY/protected 审计。 */
+		if (rv_read_denied(path, sizeof(path))) {
+			snprintf(detail, dlen,
+				 L_("断言目标命中只读拒绝面——不读取：%.80s"),
+				 path);
+			return 1;
+		}
 		if (!file_exists(path)) {
 			snprintf(detail, dlen, L_("断言目标文件不存在：%.80s"),
 				 path);
@@ -1016,8 +1052,18 @@ int occ_review_run(occ_db *db, const char *task_id,
 
 	/* 机械判输入三件：终局事件 + 结果文件 + brief 验收标准 */
 	last_result_event(db, task_id, &lre);
-	if (result_path && result_path[0])
-		report = read_file_cap(result_path, 128 * 1024);
+	if (result_path && result_path[0]) {
+		/* 间接读面：结果文件路径来自运行时注册表与任务事件流兜底
+		 * （不经模型直接参数；可能是相对写法）。打开前过
+		 * rv_read_denied（归一成绝对路径再判名单）；不读即
+		 * report 保持 NULL——机械判按「结果文件缺失」不通过（方
+		 * 向安全），命中另落一行 DENY/protected 审计。 */
+		char rabs[OCC_RESOLVE_PATH_MAX];
+
+		snprintf(rabs, sizeof(rabs), "%s", result_path);
+		if (!rv_read_denied(rabs, sizeof(rabs)))
+			report = read_file_cap(rabs, 128 * 1024);
+	}
 	n_acc = brief_acceptance(row.brief_json, &acc);
 
 	occ_review_verdict_init(&v);
@@ -1097,8 +1143,17 @@ int occ_review_prenote(occ_db *db, const char *task_id,
 	if (occ_task_get(db, task_id, &row, e, sizeof(e)) != 1)
 		return -1;
 	last_result_event(db, task_id, &lre);
-	if (result_path && result_path[0])
-		report = read_file_cap(result_path, 128 * 1024);
+	if (result_path && result_path[0]) {
+		/* 间接读面（同 occ_review_run）：路径来自注册表/事件流，
+		 * 可能是相对写法。打开前过 rv_read_denied；不读即
+		 * report=NULL——prenote 按「结果文件缺失」给不通过，命中
+		 * 另落一行 DENY/protected 审计。 */
+		char rabs[OCC_RESOLVE_PATH_MAX];
+
+		snprintf(rabs, sizeof(rabs), "%s", result_path);
+		if (!rv_read_denied(rabs, sizeof(rabs)))
+			report = read_file_cap(rabs, 128 * 1024);
+	}
 	n_acc = brief_acceptance(row.brief_json, &acc);
 	occ_review_verdict_init(&v);
 	occ_review_parse(report, lre, NULL, (const char *const *)acc,

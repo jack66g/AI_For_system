@@ -1176,14 +1176,17 @@ int occ_read_path_denied(const char *logical)
 	return rd_cred_denied(logical);
 }
 
-/* 三件默认只读工具（read/grep/glob）的判定（sec2 1.3）：名单取凭据
- * 与审计类一份（rd_cred_denied），树面另加 ~/.occ 的强判定
- * （occ_abs_under_home_occ——1.1 同款：/root/.occ 不看 HOME、链接跟
- * 到目标）。按规范路径多路判：先原样，再字面规范化（折 ..——resolve
- * 对尚不存在的尾部保留字面 ..），再 realpath（父目录软链绕行），末
- * 分量悬空链接跟到目标再判；跟不动=看不清，按拒处理（失败的方向是
- * 安全的）。 */
-static int occ_read_denied(const char *abs)
+/* 只读拒绝面的判定（sec2 1.3 立，原为三件默认只读工具 internal；此后
+ * 升格为共用入口）：名单取凭据与审计类一份（rd_cred_denied），树面
+ * 另加 ~/.occ 的强判定（occ_abs_under_home_occ——1.1 同款：/root/.occ
+ * 不看 HOME、链接跟到目标）。按规范路径多路判：先原样，再字面规范化
+ * （折 ..——resolve 对尚不存在的尾部保留字面 ..），再 realpath（父目
+ * 录软链绕行），末分量悬空链接跟到目标再判；跟不动=看不清，按拒处
+ * 理（失败的方向是安全的）。间接读面（task read_result 的结果文件、
+ * review 的结果文件与 md5/contains 证据、编排器的 stdout 尾窗——路
+ * 径来自注册表/事件流/子智能体报告，不经模型直接参数）在打开文件前
+ * 共用本判定，不另抄名单。 */
+int occ_read_denied(const char *abs)
 {
 	char lex[4096], real[4096], cur[4096];
 
@@ -1213,9 +1216,73 @@ static int occ_read_denied(const char *abs)
 	return 0;
 }
 
+/* 打开后的复核（检查与使用之间的时间窗）：读面的判定在门前做，都是
+ * 对路径字串判；判完到 open() 之间，路径上的某个分量可以被换成符号
+ * 链接。所以打开之后、读第一个字节之前，按 /proc/self/fd/<fd> 取内
+ * 核给的真实路径再判一次名单。解析不出来（无 procfs/权限）按拒——
+ * 看不清=不读，失败的方向安全；readlink 结果带「 (deleted)」尾注的
+ * 先剥掉再判（fd 还读得出内容，真实路径按剥掉后的算）。1=命中（调
+ * 用方须关掉拒），0=未命中。 */
+int occ_read_fd_denied(int fd)
+{
+	char fd_path[64], opened[4096], cut[4096];
+	ssize_t n;
+	size_t l;
+
+	if (fd < 0)
+		return 1;
+	snprintf(fd_path, sizeof(fd_path), "/proc/self/fd/%d", fd);
+	n = readlink(fd_path, opened, sizeof(opened) - 1);
+	if (n < 0 || (size_t)n >= sizeof(opened))
+		return 1;
+	opened[n] = '\0';
+	snprintf(cut, sizeof(cut), "%s", opened);
+	l = strlen(cut);
+	if (l > 10 && !strcmp(cut + l - 10, " (deleted)"))
+		cut[l - 10] = '\0';
+	return occ_read_denied(cut);
+}
+
+/* 相对/绝对路径的间接读面收口（occ_tools.h 声明；review 的结果文件与
+ * md5/contains 证据、编排器的 stdout 尾窗共用这一个入口——归一与判名
+ * 单两步此前三处三写，收成一份）。空串、归一后放不下、解析不出来=
+ * 「读不到」（返回 1，不落审计——不是命中名单）；命中=一行 DENY/
+ * protected 审计（tool=调用方名字，args 摘要 "-"，与 w2 口径一致）
+ * 并返回 1。返回 0 时 buf 已是归一后的绝对路径，调用方用它打开。 */
+int occ_read_rel_denied(const char *tool, char *buf, size_t cap)
+{
+	char abs[OCC_RESOLVE_PATH_MAX];
+
+	if (!buf || !buf[0])
+		return 1;
+	if (occ_resolve_path(".", buf, abs, sizeof(abs)))
+		return 1;
+	if (occ_read_denied(abs)) {
+		occ_audit_deny_protected(tool, NULL);
+		return 1;
+	}
+	if (strlen(abs) + 1 > cap)
+		return 1;		/* 归一后放不下：不读，绝不截断 */
+	memcpy(buf, abs, strlen(abs) + 1);
+	return 0;
+}
+
+/* 时间窗测试钩子（读点接两处：read_whole——read/grep/edit 共用；与
+ * read_tools.c 的 rd_hash_file——file_hash）。生产实现为空（本文件这
+ * 个弱定义；出货二进制里没有任何按环境换路径的行为），单测以强定义
+ * 覆盖：在「门前的判定之后、open() 之前」把路径上的一级目录换成指向
+ * 受保护树的符号链接，确定性复现检查与使用之间的时间窗（不靠 sleep
+ * 碰运气）。钩子只做调用方本就能做的 rename+symlink，不提权、不绕过
+ * 任何判定——打开后的 /proc/self/fd 复核照常把关。 */
+__attribute__((weak)) void occ_test_dir_swap_hook(const char *path)
+{
+	(void)path;			/* 生产：空实现（见 occ_tools.h） */
+}
 
 
-static int read_whole(const char *path, size_t max, char **out, size_t *len)
+
+static int read_whole(const char *path, size_t max, char **out, size_t *len,
+		      const char *audit_tool)
 {
 	FILE *f;
 	char *buf;
@@ -1227,6 +1294,9 @@ static int read_whole(const char *path, size_t max, char **out, size_t *len)
 		errno = EACCES;
 		return -1;
 	}
+	/* 时间窗测试钩子（生产 no-op）：门前的判定到这里 open 之间换目录
+	 * 分量的确定性复现（见函数注释）。 */
+	occ_test_dir_swap_hook(path);
 	f = fopen(path, "rb");
 	if (!f)
 		return -1;
@@ -1241,6 +1311,19 @@ static int read_whole(const char *path, size_t max, char **out, size_t *len)
 			errno = EACCES;
 			return -1;
 		}
+	}
+	/* 打开后的复核（时间窗兜底）：真实路径命中读面名单即关掉拒——
+	 * 一行 DENY/protected 审计（audit_tool=调用方工具名；参数摘要走
+	 * "-"，与 w2 口径一致）；拒绝文案交给调用方的失败路（门前判定
+	 * 已有人话，这里不再重复）。audit_tool=NULL 的调用方不接复核——
+	 * 工单口径只接读面（read/grep；edit 的读是替换定位，写侧有守卫
+	 * 面；快照/网配展示各有自己的域判定，不在此扩）。 */
+	if (audit_tool && occ_read_fd_denied(fileno(f))) {
+		fclose(f);
+		errno = EACCES;
+		occ_audit_deny_protected(audit_tool ? audit_tool : "read",
+					 NULL);
+		return -1;
 	}
 	if (fseek(f, 0, SEEK_END)) {
 		fclose(f);
@@ -1424,11 +1507,17 @@ static const char *ctx_cwd(const occ_tool_ctx *ctx, char *buf, size_t buflen)
 /* 路径参数 → 绝对路径（相对按工作目录；存在则 realpath 归一，
  * 不存在则父目录归一 + 基名拼接——write 新文件路径）。
  * b2：主体抽出为 occ_resolve_path（revert.c undo 以 session.workdir
- * 同口径解析历史 toolcall 的 file_path）。 */
+ * 同口径解析历史 toolcall 的 file_path）。
+ * realpath 的输出长度由实现按 PATH_MAX 写、不看调用方的 outlen——
+ * 成功分支先落在本函数的 PATH_MAX 缓冲里，再按 outlen 有界拷回；
+ * 放不下=失败（绝不截断着用：截断路径可能指到另一个真实存在的
+ * 文件，判与读都会落到错的对象上）。调用方给 out 的缓冲统一用
+ * OCC_RESOLVE_PATH_MAX（occ_tools.h）。 */
 int occ_resolve_path(const char *workdir, const char *raw,
 		     char *out, size_t outlen)
 {
 	char trial[4200];
+	char full[4200];	/* realpath 按 PATH_MAX 写；4200 容得住 */
 
 	if (!raw || !raw[0])
 		return -1;
@@ -1439,8 +1528,14 @@ int occ_resolve_path(const char *workdir, const char *raw,
 			return -1;
 		snprintf(trial, sizeof(trial), "%s/%s", workdir, raw);
 	}
-	if (realpath(trial, out))
+	if (realpath(trial, full)) {
+		size_t fl = strlen(full);
+
+		if (fl + 1 > outlen)
+			return -1;	/* 放不下：诚实失败，不截断 */
+		memcpy(out, full, fl + 1);
 		return 0;
+	}
 	{
 		/*
 		 * 目标不存在（write 新文件等）：向上找最近的现存祖先
@@ -1506,7 +1601,7 @@ static int tool_read(const occ_tool_ctx *ctx, occ_args *a, occ_obuf *o)
 		occ_ob_printf(o, L_("ERROR: read 路径无法解析：%s"), path);
 		return -1;
 	}
-	if (read_whole(abs, 4 * 1024 * 1024, &data, &len)) {
+	if (read_whole(abs, 4 * 1024 * 1024, &data, &len, OCC_T_READ)) {
 		if (errno == EFBIG) {
 			occ_ob_printf(o, L_("ERROR: read %s 过大（上限 4MB）"), abs);
 		} else {
@@ -1595,6 +1690,24 @@ static void write_target_refusal(occ_obuf *o, const char *abs)
 		return;
 	}
 	occ_ob_printf(o, L_("ERROR: 目标 %s 越界：允许域=工作目录子树 ∪ /tmp ∪ /var/ai ∪ $HOME 子树（W1 惯例；~/.occ 一律拒绝）"), abs);
+}
+
+/* 两棵受保护树（~/.aikernel、~/.occ）的强判定——沙箱 bash 的显式
+ * workdir 门前与执行面共用（occ_tools.h 声明）。判定本体就是 sec1/
+ * sec2 按树名参数化的那一份（字面、字面规范化、/root/<树> 不看 HOME、
+ * 链接跟到目标、跟不动按拒），不另抄。 */
+int occ_abs_under_home_protected(const char *abs)
+{
+	return occ_abs_under_home_occ(abs) ||
+	       occ_abs_under_home_aikernel(abs);
+}
+
+/* 受保护目标的拒绝文案——bash 显式 workdir 的执行面拒绝与五件写工具
+ * 门前同一句（occ_tools_priv.h 声明；write_target_refusal 薄包装，
+ * 不另立说法）。 */
+void occ_write_target_refusal(occ_obuf *o, const char *abs)
+{
+	write_target_refusal(o, abs);
 }
 
 static int write_guard(const occ_tool_ctx *ctx, const char *abs, occ_obuf *o)
@@ -1719,7 +1832,7 @@ static int tool_edit(const occ_tool_ctx *ctx, occ_args *a, occ_obuf *o)
 	}
 	if (write_guard(ctx, abs, o))
 		return -1;
-	if (read_whole(abs, 8 * 1024 * 1024, &data, &len)) {
+	if (read_whole(abs, 8 * 1024 * 1024, &data, &len, NULL)) {
 		if (errno == EFBIG) {
 			occ_ob_printf(o, L_("ERROR: edit %s 过大（上限 8MB）"), abs);
 		} else {
@@ -2136,7 +2249,7 @@ static void grep_file(const char *abs, const char *needle,
 	/* sec2 1.3：命中只读拒绝面的文件不扫（静默跳过） */
 	if (occ_read_denied(abs))
 		return;
-	if (read_whole(abs, GREP_FILE_MAX, &data, &len))
+	if (read_whole(abs, GREP_FILE_MAX, &data, &len, OCC_T_GREP))
 		return;				/* 打不开/过大：跳过 */
 	if (is_binary(data, len > 4096 ? 4096 : len)) {
 		free(data);
@@ -3335,8 +3448,32 @@ static int task_read_result(const occ_tool_ctx *ctx, occ_args *a,
 	rbuf[0] = '\0';
 	rp = result_path_resolve((occ_orch *)ctx->orch, ctx->db, tid,
 				 rbuf, sizeof(rbuf));
-	if (rp && rp[0])
+	if (rp && rp[0]) {
+		/* 间接读面：结果文件路径来自运行时注册表与任务事件流兜底
+		 * （不经模型直接参数——事件里若有任意路径，这里就是绕过
+		 * 读面名单的读手）。打开前过读面名单，命中即拒：不读文件、
+		 * 回话不带内容，一行 DENY/protected 审计。
+		 * 口径注记：归一按会话工作目录（resolve_arg_path/ctx_cwd
+		 * ——注册表/事件里的路径以派发方视角落地）；与 review/orch
+		 * 的共用入口 occ_read_rel_denied（进程 cwd 口径、「解析不
+		 * 出=不读」）不同——本处「解析不出放行读原文」是既有口径
+		 * （另立尾巴单议），故不经那个入口。缓冲按
+		 * OCC_RESOLVE_PATH_MAX（occ_resolve_path 对放不下诚实失
+		 * 败，绝不截断）。 */
+		char rabs[OCC_RESOLVE_PATH_MAX];
+
+		if (resolve_arg_path(ctx, rp, rabs, sizeof(rabs)) == 0 &&
+		    occ_read_denied(rabs)) {
+			occ_task_row_free(&trow);
+			occ_audit_deny_protected(OCC_T_TASK, NULL);
+			/* 人话回话只报拒绝与路径，不带文件内容（与三件只读
+			 * 工具的门前面同口径）。 */
+			return jerr(o, NULL, "%s%s",
+				    L_("read_result 结果文件路径命中只读拒绝面（AI 凭据、审计账本、桌面席位令牌、桥接凭据、系统口令/私钥、会话库）——不读取："),
+				    rabs);
+		}
 		report = read_file_head(rp, 4096);
+	}
 	/* 终局 result 事件摘要（E2 collect 落的 end/exit_code/stdout_path）
 	 * + E4 机械预判（occ_review_prenote 落的 machine_verdict 事件） */
 	if (occ_task_events(ctx->db, tid, &evs, &nevs, NULL, 0) == 0) {
@@ -3824,7 +3961,7 @@ static int tool_netcfg(const occ_tool_ctx *ctx, occ_args *a, occ_obuf *o)
 			    !strstr(de->d_name, iface))
 				continue;
 			snprintf(fp, sizeof(fp), "%s/%s", dir, de->d_name);
-			if (read_whole(fp, 8192, &buf, &n) != 0)
+			if (read_whole(fp, 8192, &buf, &n, NULL) != 0)
 				continue;
 			found++;
 			occ_ob_printf(o, "-- %s --", de->d_name);
@@ -3989,7 +4126,7 @@ int occ_snapshot_stage(occ_db *db, const char *snaproot,
 		if (!access(probe, F_OK))
 			return 0;
 	}
-	if (read_whole(abs_path, 64 * 1024 * 1024, &data, &len)) {
+	if (read_whole(abs_path, 64 * 1024 * 1024, &data, &len, NULL)) {
 		if (errno != ENOENT) {
 			fprintf(stderr, "occ-snap: read %s: %s\n", abs_path,
 				strerror(errno));
@@ -5311,6 +5448,16 @@ static void w2_audit(const char *name, const char *args_json,
 				 confirm);
 }
 
+/* 受保护目标拒绝的一行审计（occ_tools.h 声明）——间接读面（task
+ * read_result、review、编排器 stdout 尾窗）与 bash 显式 workdir 的
+ * 门前面共用：tool=<调用方给的名字>、args=白名单摘要（间接读面传
+ * NULL——摘要 "-"，不落路径原文）、result=DENY、confirm=protected。
+ * 审计写失败不改裁决（w2_audit 同哲学）。 */
+void occ_audit_deny_protected(const char *name, const char *args_json)
+{
+	w2_audit(name, args_json, "DENY", "protected");
+}
+
 /* ---- B5.3 §4.4：task 派发/收口审计 ----
  * spawn/return 各一行 ai_policy_audit_ex：tool=task|task-return、
  * danger=W1、confirm=orch、lease=NULL（policy 层记 "-"）、mode=当前档位。
@@ -5625,6 +5772,31 @@ int occ_console_bash(const occ_tool_ctx *ctx, const char *command,
 		snprintf(out->msg, sizeof(out->msg), "%s",
 			 L_("安全策略未接入（W2 门缺失），/~ 拒绝执行"));
 		return 0;
+	}
+	/* bash 显式 workdir 指进受保护树（~/.aikernel、~/.occ）——沙箱会把
+	 * 它读写挂入；与工具面同一道门前面板：不进沙箱、一行 DENY/
+	 * protected 审计（args 走脱敏摘要——人手命令可能含令牌）、与写
+	 * 工具同一句拒绝文案。先于 plan/W2——受保护最具体。 */
+	{
+		char wabs[4096];
+
+		if (workdir && workdir[0] &&
+		    resolve_arg_path(&c, workdir, wabs, sizeof(wabs)) == 0 &&
+		    occ_abs_under_home_protected(wabs)) {
+			char *red = console_redacted_args_json(command,
+							       workdir);
+			occ_obuf ob;
+
+			memset(&ob, 0, sizeof(ob));
+			write_target_refusal(&ob, wabs);
+			w2_audit(OCC_T_BASH, red ? red : "{}", "DENY",
+				 "protected");
+			free(red);
+			free(args_json);
+			out->denied = 1;
+			snprintf(out->msg, sizeof(out->msg), "%.300s", ob.buf);
+			return 0;
+		}
 	}
 	/* B2 §4.3 / B5.3 §4.3：plan 只读门——与 occ_tool_exec 同一判定函数
 	 * occ_tool_plan_allows（bash 恒非 R → 全拒；child 面先过最小表）。
@@ -6098,6 +6270,41 @@ static int protected_write_target(const occ_tool_ctx *ctx, const char *name,
 	return 0;
 }
 
+/* ---- bash 显式 workdir 的门前面 ----
+ * bash 的 workdir 显式给出且落在受保护树（~/.aikernel、~/.occ）时，
+ * 沙箱会把它以读写挂进沙箱——宿主五件写工具进不去的树，bash 从这个
+ * 后门进得去（沙箱内一条命令就能改审计记录、模型密钥、会话库）。门
+ * 前与写工具同款：显式 workdir 命中两棵树的强判定
+ * （occ_abs_under_home_protected——字面、字面规范化、/root/<树> 不看
+ * HOME、链接跟到目标、跟不动按拒）即拒绝——不进沙箱、一行 DENY
+ * confirm=protected 审计、与写工具同一句拒绝文案；任何档位与确认都
+ * 不豁免，确认面不被问。路径按 bash 执行面同款解析（相对按工作目录，
+ * 存在则 realpath 归一；不存在的目标走「最近现存祖先+缺失后缀」同
+ * 口径），判定的是真源路径。解析不出来不在此拦——交给执行面按
+ * 「workdir 不存在/不可用」诚实拒绝。执行面（sb_nonroot_workdir 显式
+ * 分支）另有同判定兜底：不经 occ_tool_exec 的调用方（控制台 /~——它
+ * 在 occ_console_bash 里有自己的门前判定）与判后到挂载之间的时间窗。 */
+static int protected_bash_workdir(const occ_tool_ctx *ctx, const char *name,
+				  const char *args_json, occ_args *a,
+				  occ_obuf *o)
+{
+	const char *raw;
+	char abs[4096];
+
+	if (strcmp(name, OCC_T_BASH))
+		return 0;
+	raw = args_str(a, "workdir");
+	if (!raw || !raw[0])
+		return 0;
+	if (resolve_arg_path(ctx, raw, abs, sizeof(abs)))
+		return 0;
+	if (!occ_abs_under_home_protected(abs))
+		return 0;
+	write_target_refusal(o, abs);
+	w2_audit(name, args_json, "DENY", "protected");
+	return 1;
+}
+
 int occ_tool_exec(const occ_tool_ctx *ctx, const char *name,
 		  const char *call_id, const char *args_json,
 		  occ_tool_result *out)
@@ -6143,6 +6350,12 @@ int occ_tool_exec(const occ_tool_ctx *ctx, const char *name,
 	/* sec2 1.3：三件默认只读工具的门前面（path 命中只读拒绝面
 	 * 即 DENY/protected；走查/通配里的剪枝在工具本体另做）。 */
 	if (protected_read_target(&c, name, args_json, &a, &o)) {
+		rc = -1;
+		goto w2_done;
+	}
+	/* bash 显式 workdir 指进受保护树的门前面（命中即 DENY/protected，
+	 * 先于 plan/只读入口/档位/W2 门——确认面不被问，沙箱不拉起）。 */
+	if (protected_bash_workdir(&c, name, args_json, &a, &o)) {
 		rc = -1;
 		goto w2_done;
 	}

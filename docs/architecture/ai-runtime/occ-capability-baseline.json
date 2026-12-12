@@ -424,7 +424,7 @@
    "conntrack 计数与查询",
    "文件校验和（sha256sum，宿主文件）"
   ],
-  "mapping_sha256": "d11e8566446bc68939f5288e84e9692c2e4a74f03584e887f32df8f4e7183be2"
+  "mapping_sha256": "073a6cfe011744231d49adcc9a06f498e7f36f212c16bc0ce9b24506e9725d11"
  },
  "old_view": {
   "objects_total": 97,
@@ -571,7 +571,7 @@
   },
   {
    "id": "F10",
-   "desc": "read/grep/glob 门前的只读拒绝面（凭据与审计类一份），单文件上限 4MB",
+   "desc": "read/grep/glob 门前的只读拒绝面（凭据与审计类一份），打开后按 /proc/self/fd 复核，单文件上限 4MB",
    "ok": true,
    "detail": ""
   },

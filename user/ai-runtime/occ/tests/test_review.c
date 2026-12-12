@@ -50,6 +50,7 @@
 #include "occ_core/orch.h"
 #include "occ_core/review.h"
 #include "occ_tools/occ_tools.h"	/* E4：task return 工具面演练 */
+#include "policy/ai_user_policy.h"	/* 审计桩签名（强定义压弱引用） */
 
 static int n_fail;
 static int n_ok;
@@ -58,6 +59,51 @@ static int n_ok;
 	if (cond) { n_ok++; printf("ok %s\n", name); } \
 	else { n_fail++; printf("FAIL %s (line %d)\n", name, __LINE__); } \
 } while (0)
+
+/* ---- 审计桩（强定义压过 tools.c 弱引用；截获 DENY/protected 行供
+ * 断言。此前本二进制无桩=审计静默跳过；间接读面的拒绝要落一行
+ * DENY/protected，必须有桩才能断言。） ---- */
+static char g_audit[16][700];
+static int g_audit_n;
+
+int ai_policy_audit_ex(uid_t uid, enum ai_policy_mode mode, const char *tool,
+		       const char *args, const char *result,
+		       const char *lease_id, const char *danger,
+		       const char *confirm_source)
+{
+	if (g_audit_n < (int)(sizeof(g_audit) / sizeof(g_audit[0]))) {
+		snprintf(g_audit[g_audit_n], sizeof(g_audit[0]),
+			 "uid=%u mode=%d tool=%s args=%s result=%s "
+			 "lease=%s danger=%s confirm=%s",
+			 (unsigned)uid, (int)mode,
+			 tool ? tool : "(null)", args ? args : "(null)",
+			 result ? result : "(null)",
+			 lease_id ? lease_id : "(null)",
+			 danger ? danger : "(null)",
+			 confirm_source ? confirm_source : "(null)");
+		g_audit_n++;
+	}
+	return 0;
+}
+
+enum ai_policy_mode ai_policy_mode_for_uid(uid_t uid)
+{
+	(void)uid;
+	return AI_POLICY_MODE_RESTRICTED;
+}
+
+static void audit_reset(void)
+{
+	g_audit_n = 0;
+}
+
+/* 恰一行 DENY confirm=protected */
+static int audit_deny_protected_row(void)
+{
+	return g_audit_n == 1 &&
+	       strstr(g_audit[0], "result=DENY") != NULL &&
+	       strstr(g_audit[0], "confirm=protected") != NULL;
+}
 
 static char tmpdir[128];
 static char self_bin[420];		/* /proc/self/exe：自 exec 用 */
@@ -640,6 +686,409 @@ static void sec_judge_reject(void)
 
 /* ============ E5 子会话蒸馏（done 两级蒸馏第二级） ============ */
 
+/* ---- 间接读面：名单判在打开之前 ----
+ * 三路来源都能指到凭据/审计件（读点调查结论）：
+ *   1. 结果文件路径（occ_review_run/prenote 的 result_path——注册表
+ *      与事件流兜底同两路，测试直接给 result_path 参数）；
+ *   2. 报告 VERDICT 表 md5 证据令牌（子智能体写报告即可写任意路径，
+ *      机械判 md5 全文喂）；
+ *   3. contains 证据令牌（前 1MB 进 strstr 比对）。
+ * 命中即不读：结果文件=机械判按「结果文件缺失」不通过（方向安全）；
+ * 证据=按证据不成立（R-EVIDENCE），明细不带内容。一行 DENY/protected
+ * 审计。普通件照旧读到（对照格）。夹具密钥一律假值。 */
+static void sec_read_face_indirect(void)
+{
+	char prot[400], pdir[300], rep[300], outp[300];
+	occ_review_verdict v;
+	char brief[OCC_RV_BRIEF_MAX], state[24], tid[OCC_ID_LEN];
+	int rc;
+
+	/* 夹具：名单点名件（/.aikernel/model.toml 尾名判，HOME 无关）。 */
+	{
+		char pd0[300];
+
+		snprintf(pd0, sizeof(pd0), "%s/rvface", tmpdir);
+		mkdir(pd0, 0700);
+	}
+	snprintf(pdir, sizeof(pdir), "%s/rvface/.aikernel", tmpdir);
+	mkdir(pdir, 0700);
+	snprintf(prot, sizeof(prot), "%s/model.toml", pdir);
+	write_file(prot, "fixture-not-a-key\n");
+
+	/* 1) occ_review_run：结果文件=受保护件 → 不读、机判按「结果文件
+	 * 缺失」不过、一行 DENY/protected、brief 不带内容 */
+	OK(task_to_review("{\"goal\":\"交付 out_rv.bin\",\"acceptance\":"
+			  "[\"file:out_rv.bin\"],\"rework_max\":2}",
+			  tid, sizeof(tid)) == 0, "rvf-setup");
+	audit_reset();
+	rc = run_rv(tid, prot, "抽否定", 1, &v, brief, sizeof(brief), state,
+		    sizeof(state));
+	OK(rc == 0 && has_rule(&v, "R-REPORT") && !v.pass,
+	   "rvf-result-protected-miss");
+	OK(!strstr(brief, "fixture-not-a-key"), "rvf-result-no-content");
+	OK(audit_deny_protected_row(), "rvf-result-audit");
+
+	/* 2) occ_review_prenote 同路（orch collect 挂点的直接参数） */
+	{
+		occ_task_row row;
+		char err[192], tid2[OCC_ID_LEN];
+
+		OK(occ_task_create(g_db, g_psid, "rvf-prenote", "{}", 1, &row,
+				   err, sizeof(err)) == 0, "rvf-prenote-create");
+		snprintf(tid2, sizeof(tid2), "%s", row.id);
+		occ_task_row_free(&row);
+		audit_reset();
+		OK(occ_review_prenote(g_db, tid2, prot) == 0, "rvf-prenote-ok");
+		OK(audit_deny_protected_row(), "rvf-prenote-audit");
+	}
+
+	/* 3) md5 证据令牌指向受保护件 → 证据不成立（R-EVIDENCE）、明细
+	 * 不带内容与 md5、一行 DENY/protected。旧源码会现算 md5（命中
+	 * R-MD5 且哈希泄面——红）。 */
+	{
+		char out2[300], rep2[300];
+
+		snprintf(out2, sizeof(out2), "%s/out_rvf.bin", tmpdir);
+		write_file(out2, "RVF-DELIVER\n");
+		snprintf(rep2, sizeof(rep2), "%s/rep_rvf_md5.md", tmpdir);
+		write_file(rep2, "# VERDICT\n"
+				 "| criterion | result | evidence | self |\n"
+				 "| file:out_rvf.bin | pass | md5:");
+		{
+			FILE *f = fopen(rep2, "a");
+
+			if (f) {
+				fputs(prot, f);
+				fputs("=00000000000000000000000000000000 "
+				      "| 生成 |\n", f);
+				fclose(f);
+			}
+		}
+		OK(task_to_review("{\"goal\":\"交付 out_rvf.bin\","
+				  "\"acceptance\":[\"file:out_rvf.bin\"],"
+				  "\"rework_max\":2}",
+				  tid, sizeof(tid)) == 0, "rvf-md5-setup");
+		audit_reset();
+		rc = run_rv(tid, rep2, "抽否定", 1, &v, brief, sizeof(brief),
+			    state, sizeof(state));
+		OK(rc == 0 && !v.pass && has_rule(&v, "R-EVIDENCE") &&
+		   !has_rule(&v, "R-MD5"),
+		   "rvf-md5-evidence-hit");
+		OK(!strstr(brief, "fixture-not-a-key") &&
+		   !strstr(brief, "PROTECTED"),
+		   "rvf-md5-no-content");
+		OK(audit_deny_protected_row(), "rvf-md5-audit");
+	}
+
+	/* 4) contains 证据令牌同路（旧源码会读到内容并命中子串=机判过
+	 * ——红）。 */
+	{
+		char out3[300], rep3[300];
+
+		snprintf(out3, sizeof(out3), "%s/out_rvc.bin", tmpdir);
+		write_file(out3, "RVC-DELIVER\n");
+		snprintf(rep3, sizeof(rep3), "%s/rep_rvf_ct.md", tmpdir);
+		write_file(rep3, "# VERDICT\n"
+				 "| criterion | result | evidence | self |\n"
+				 "| file:out_rvc.bin | pass | contains:");
+		{
+			FILE *f = fopen(rep3, "a");
+
+			if (f) {
+				fputs(prot, f);
+				fputs(":fixture | 生成 |\n", f);
+				fclose(f);
+			}
+		}
+		OK(task_to_review("{\"goal\":\"交付 out_rvc.bin\","
+				  "\"acceptance\":[\"file:out_rvc.bin\"],"
+				  "\"rework_max\":2}",
+				  tid, sizeof(tid)) == 0, "rvf-ct-setup");
+		audit_reset();
+		rc = run_rv(tid, rep3, "抽否定", 1, &v, brief, sizeof(brief),
+			    state, sizeof(state));
+		OK(rc == 0 && !v.pass && has_rule(&v, "R-EVIDENCE"),
+		   "rvf-ct-evidence-hit");
+		OK(!strstr(brief, "fixture-not-a-key"), "rvf-ct-no-content");
+		OK(audit_deny_protected_row(), "rvf-ct-audit");
+	}
+
+	/* 5) 对照：普通报告照旧读到（机判过、零拒绝审计行） */
+	snprintf(outp, sizeof(outp), "%s/out_rvp.bin", tmpdir);
+	write_file(outp, "RVP-DELIVER\n");
+	snprintf(rep, sizeof(rep), "%s/rep_rvp.md", tmpdir);
+	write_file(rep, "# VERDICT\n"
+			"| criterion | result | evidence | self |\n"
+			"| file:out_rvp.bin | pass | file:out_rvp.bin | 在场 |\n");
+	OK(task_to_review("{\"goal\":\"交付 out_rvp.bin\",\"acceptance\":"
+			  "[\"file:out_rvp.bin\"],\"rework_max\":2}",
+			  tid, sizeof(tid)) == 0, "rvf-plain-setup");
+	audit_reset();
+	rc = run_rv(tid, rep, "抽否定", 1, &v, brief, sizeof(brief), state,
+		    sizeof(state));
+	OK(rc == 0 && v.pass && !has_rule(&v, "R-REPORT"), "rvf-plain-read");
+	OK(g_audit_n == 0, "rvf-plain-no-deny");
+
+	/* 相对写法的五路（每处一条）：base_dir 为空拼出的相对证据路径、
+	 * 相对的 result_path——旧码对不以 / 开头的路径直接放行名单（绕过
+	 * 判定就去读）；改后先按进程工作目录归一成绝对路径再判，命中即
+	 * 拒、解析不出来按读不到处理。进 these cells 前后切换工作目录到
+	 * 夹具（相对路径按它落点）。 */
+	{
+		char cwd[600], rep4[300];
+
+		OK(getcwd(cwd, sizeof(cwd)) != NULL, "rvf-rel-cwd");
+		OK(chdir(tmpdir) == 0, "rvf-rel-chdir");
+
+		/* 相对 md5 证据（base_dir 空） */
+		snprintf(rep4, sizeof(rep4), "%s/rep_rvf_relmd5.md", tmpdir);
+		write_file(rep4, "# VERDICT\n"
+				 "| criterion | result | evidence | self |\n"
+				 "| file:out_rvf.bin | pass | md5:"
+				 "rvface/.aikernel/model.toml"
+				 "=00000000000000000000000000000000 | 生成 |\n");
+		OK(task_to_review("{\"goal\":\"交付 out_rvf.bin\","
+				  "\"acceptance\":[\"file:out_rvf.bin\"],"
+				  "\"rework_max\":2}",
+				  tid, sizeof(tid)) == 0, "rvf-rel-md5-setup");
+		audit_reset();
+		{
+			occ_review_opts ro;
+			char err[192];
+
+			memset(&ro, 0, sizeof(ro));
+			/* 报告本身是普通件（VERDICT 表要进判卷，证据行才会
+			 * 被机检）；证据列给相对写法，base_dir 置空。 */
+			ro.result_path = rep4;
+			ro.base_dir = "";	/* 空：相对证据路径不拼接 */
+			ro.judge_note = "抽否定";
+			ro.judge_pass = 1;
+			rc = occ_review_run(g_db, tid, &ro, &v, brief,
+					    sizeof(brief), state, sizeof(state),
+					    err, sizeof(err));
+		}
+		OK(rc == 0 && !v.pass && has_rule(&v, "R-EVIDENCE") &&
+		   !has_rule(&v, "R-MD5"),
+		   "rvf-rel-md5-evidence-hit");
+		if (!(rc == 0 && !v.pass && has_rule(&v, "R-EVIDENCE") &&
+		      !has_rule(&v, "R-MD5")))
+			printf("  [rvf-rel-md5] rc=%d pass=%d n_hit=%zu r0=%s "
+			       "audit=%d %.120s\n", rc, v.pass,
+			       (size_t)v.n_hit,
+			       v.n_hit ? v.rule[0] : "-", g_audit_n,
+			       brief);
+		OK(!strstr(brief, "fixture-not-a-key"), "rvf-rel-md5-no-content");
+		OK(audit_deny_protected_row(), "rvf-rel-md5-audit");
+
+		/* 相对 contains 证据（base_dir 空） */
+		snprintf(rep4, sizeof(rep4), "%s/rep_rvf_relct.md", tmpdir);
+		write_file(rep4, "# VERDICT\n"
+				 "| criterion | result | evidence | self |\n"
+				 "| file:out_rvf.bin | pass | contains:"
+				 "rvface/.aikernel/model.toml:fixture | 生成 |\n");
+		OK(task_to_review("{\"goal\":\"交付 out_rvf.bin\","
+				  "\"acceptance\":[\"file:out_rvf.bin\"],"
+				  "\"rework_max\":2}",
+				  tid, sizeof(tid)) == 0, "rvf-rel-ct-setup");
+		audit_reset();
+		{
+			occ_review_opts ro;
+			char err[192];
+
+			memset(&ro, 0, sizeof(ro));
+			/* 报告本身是普通件（同上：证据行要进判卷）；证据列
+			 * 给相对写法，base_dir 置空。 */
+			ro.result_path = rep4;
+			ro.base_dir = "";
+			ro.judge_note = "抽否定";
+			ro.judge_pass = 1;
+			rc = occ_review_run(g_db, tid, &ro, &v, brief,
+					    sizeof(brief), state, sizeof(state),
+					    err, sizeof(err));
+		}
+		OK(rc == 0 && !v.pass && has_rule(&v, "R-EVIDENCE"),
+		   "rvf-rel-ct-evidence-hit");
+		if (!(rc == 0 && !v.pass && has_rule(&v, "R-EVIDENCE")))
+			printf("  [rvf-rel-ct] rc=%d pass=%d n_hit=%zu r0=%s "
+			       "audit=%d %.120s\n", rc, v.pass,
+			       (size_t)v.n_hit,
+			       v.n_hit ? v.rule[0] : "-", g_audit_n,
+			       brief);
+		OK(!strstr(brief, "fixture-not-a-key"), "rvf-rel-ct-no-content");
+		OK(audit_deny_protected_row(), "rvf-rel-ct-audit");
+
+		/* 相对 result_path（occ_review_run） */
+		OK(task_to_review("{\"goal\":\"交付 out_rvr.bin\","
+				  "\"acceptance\":[\"file:out_rvr.bin\"],"
+				  "\"rework_max\":2}",
+				  tid, sizeof(tid)) == 0, "rvf-rel-rp-setup");
+		audit_reset();
+		{
+			occ_review_opts ro;
+			char err[192];
+
+			memset(&ro, 0, sizeof(ro));
+			ro.result_path = "rvface/.aikernel/model.toml";
+			ro.base_dir = tmpdir;
+			ro.judge_note = "抽否定";
+			ro.judge_pass = 1;
+			rc = occ_review_run(g_db, tid, &ro, &v, brief,
+					    sizeof(brief), state, sizeof(state),
+					    err, sizeof(err));
+		}
+		OK(rc == 0 && has_rule(&v, "R-REPORT") && !v.pass,
+		   "rvf-rel-report-miss");
+		OK(!strstr(brief, "fixture-not-a-key"),
+		   "rvf-rel-report-no-content");
+		OK(audit_deny_protected_row(), "rvf-rel-report-audit");
+
+		/* 相对 result_path（occ_review_prenote） */
+		{
+			occ_task_row row;
+			char err[192], tid2[OCC_ID_LEN];
+
+			OK(occ_task_create(g_db, g_psid, "rvf-rel-prenote",
+					   "{}", 1, &row, err,
+					   sizeof(err)) == 0,
+			   "rvf-rel-prenote-create");
+			snprintf(tid2, sizeof(tid2), "%s", row.id);
+			occ_task_row_free(&row);
+			audit_reset();
+			OK(occ_review_prenote(g_db, tid2,
+					      "rvface/.aikernel/model.toml") == 0,
+			   "rvf-rel-prenote-ok");
+			OK(audit_deny_protected_row(), "rvf-rel-prenote-audit");
+		}
+
+		OK(chdir(cwd) == 0, "rvf-rel-cwd-restore");
+	}
+
+	/* 长路径格（读面归一的有界性）：真实路径 >1023 字符的深链目录，
+	 * 短符号链接指过去。二稿的 occ_resolve_path 成功分支把调用方的
+	 * out 直接交给 realpath（实现按 PATH_MAX 写、不看 outlen），1024
+	 * 缓冲被写穿（评审 EXP-2 实锤）；三稿起归一在 tools.c 内部用
+	 * PATH_MAX 缓冲、按调用方 outlen 有界拷回，放不下=诚实失败。改
+	 * 前红：红本根本没有读面门（证据路径直接喂 md5、结果文件直接
+	 * 读）——断言（R-EVIDENCE 且无 R-MD5 / R-REPORT 命中 / DENY 审
+	 * 计行）恒红，不依赖写穿的表现形态。 */
+	{
+		char deep[1400], lnk[600], rep5[600], tailp[80];
+		size_t off;
+		int i;
+
+		snprintf(deep, sizeof(deep), "%s/rvdeep", tmpdir);
+		mkdir(deep, 0700);
+		off = strlen(deep);
+		for (i = 0; i < 34 && off + 40 < sizeof(deep); i++) {
+			off += (size_t)snprintf(deep + off, sizeof(deep) - off,
+						"/dddddddddddddddddddddddddddddddd");
+			mkdir(deep, 0700);
+		}
+		off += (size_t)snprintf(deep + off, sizeof(deep) - off,
+					"/.aikernel");
+		mkdir(deep, 0700);
+		tailp[0] = '\0';
+		snprintf(tailp, sizeof(tailp), "%s", "audit.log");
+		{
+			FILE *f;
+			size_t dl = strlen(deep);
+
+			snprintf(deep + dl, sizeof(deep) - dl, "/%s", tailp);
+			f = fopen(deep, "wb");
+			if (f) {
+				fputs("fixture-not-a-key\n", f);
+				fclose(f);
+			}
+		}
+		/* 真实路径须 >1023（短链接指过去才有写穿面） */
+		OK(strlen(deep) > 1023, "rvf-long-deep-built");
+		snprintf(lnk, sizeof(lnk), "%s/rvlnk", tmpdir);
+		(void)unlink(lnk);
+		OK(symlink(deep, lnk) == 0, "rvf-long-link-made");
+
+		/* 1) 证据经短链接落到深链名单件（红本喂 md5，无门） */
+		snprintf(rep5, sizeof(rep5), "%s/rep_rvf_long.md", tmpdir);
+		{
+			char tok[1500];
+
+			snprintf(tok, sizeof(tok),
+				 "# VERDICT\n"
+				 "| criterion | result | evidence | self |\n"
+				 "| file:out_rvf.bin | pass | md5:%s"
+				 "=00000000000000000000000000000000 | 生成 |\n",
+				 lnk);
+			write_file(rep5, tok);
+		}
+		OK(task_to_review("{\"goal\":\"交付 out_rvf.bin\","
+				  "\"acceptance\":[\"file:out_rvf.bin\"],"
+				  "\"rework_max\":2}",
+				  tid, sizeof(tid)) == 0, "rvf-long-md5-setup");
+		audit_reset();
+		{
+			occ_review_opts ro;
+			char err[192];
+
+			memset(&ro, 0, sizeof(ro));
+			ro.result_path = rep5;
+			ro.base_dir = "";	/* 相对证据路径不拼接 */
+			ro.judge_note = "抽否定";
+			ro.judge_pass = 1;
+			rc = occ_review_run(g_db, tid, &ro, &v, brief,
+					    sizeof(brief), state, sizeof(state),
+					    err, sizeof(err));
+		}
+		OK(rc == 0 && !v.pass && has_rule(&v, "R-EVIDENCE") &&
+		   !has_rule(&v, "R-MD5"),
+		   "rvf-long-md5-evidence-hit");
+		OK(!strstr(brief, "fixture-not-a-key"),
+		   "rvf-long-md5-no-content");
+		OK(audit_deny_protected_row(), "rvf-long-md5-audit");
+
+		/* 2) occ_review_run 的 result_path=深链长绝对路径 */
+		OK(task_to_review("{\"goal\":\"交付 out_rvl.bin\","
+				  "\"acceptance\":[\"file:out_rvl.bin\"],"
+				  "\"rework_max\":2}",
+				  tid, sizeof(tid)) == 0, "rvf-long-rp-setup");
+		audit_reset();
+		{
+			occ_review_opts ro;
+			char err[192];
+
+			memset(&ro, 0, sizeof(ro));
+			ro.result_path = deep;
+			ro.base_dir = tmpdir;
+			ro.judge_note = "抽否定";
+			ro.judge_pass = 1;
+			rc = occ_review_run(g_db, tid, &ro, &v, brief,
+					    sizeof(brief), state, sizeof(state),
+					    err, sizeof(err));
+		}
+		OK(rc == 0 && has_rule(&v, "R-REPORT") && !v.pass,
+		   "rvf-long-report-miss");
+		OK(!strstr(brief, "fixture-not-a-key"),
+		   "rvf-long-report-no-content");
+		OK(audit_deny_protected_row(), "rvf-long-report-audit");
+
+		/* 3) occ_review_prenote 同路 */
+		{
+			occ_task_row row;
+			char err[192], tid2[OCC_ID_LEN];
+
+			OK(occ_task_create(g_db, g_psid, "rvf-long-prenote",
+					   "{}", 1, &row, err,
+					   sizeof(err)) == 0,
+			   "rvf-long-prenote-create");
+			snprintf(tid2, sizeof(tid2), "%s", row.id);
+			occ_task_row_free(&row);
+			audit_reset();
+			OK(occ_review_prenote(g_db, tid2, deep) == 0,
+			   "rvf-long-prenote-ok");
+			OK(audit_deny_protected_row(), "rvf-long-prenote-audit");
+		}
+		(void)unlink(lnk);
+	}
+}
+
 static void e5_distill_case(void)
 {
 	char tid[64];
@@ -954,6 +1403,7 @@ static int unit_main(void)
 	sec_loop();
 	sec_escalate();
 	sec_judge_reject();
+	sec_read_face_indirect();
 	sec_e2e();
 	sec_hook();
 

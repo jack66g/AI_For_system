@@ -1795,10 +1795,23 @@ static int rd_hash_file(const char *path, long long max_bytes,
 	struct stat st;
 
 	*errkind = 0;
+	/* 时间窗测试钩子（生产 no-op；见 tools.c 同名函数）：门前拒绝面
+	 * 判定与这里 open() 之间换目录分量的确定性复现。 */
+	occ_test_dir_swap_hook(path);
 	fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
 	if (fd < 0) {
 		*errkind = errno == EACCES || errno == EPERM ? EPERM :
 			   errno == ENOENT ? ENOENT : EIO;
+		return -1;
+	}
+	/* 打开后的复核（检查与使用之间的时间窗）：门前两判都是对路径字
+	 * 串，判完到 open 之间路径分量可被换成符号链接。按 /proc/self/fd
+	 * 取真实路径再判一次读面名单；命中即关掉拒（E_PERM 口径），一行
+	 * DENY/protected 审计。 */
+	if (occ_read_fd_denied(fd)) {
+		close(fd);
+		*errkind = EPERM;
+		occ_audit_deny_protected("file_hash", NULL);
 		return -1;
 	}
 	if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {

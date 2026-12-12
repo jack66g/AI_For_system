@@ -29,6 +29,7 @@
 
 #include "occ_core/occ_session.h"
 #include "occ_tools/occ_tools.h"
+#include "occ_tools/occ_tools_priv.h"	/* occ_obuf：沙箱执行面直调断言 */
 #include "occ_utf8.h"		/* E10②：UTF-8 校验/净化共用件单测 */
 #include "policy/ai_user_policy.h"	/* B5.3 §4.4：task 审计桩签名 */
 
@@ -71,6 +72,26 @@ static int audit_find(const char *needle)
 	return 0;
 }
 
+/* 恰一行 DENY confirm=protected（且 tool= 名字相符）；其余行不计——
+ * 读类工具被拒时 R 面自带一行 ERROR/read-tool（sec2 裁决第 3 项保持
+ * 两行不并），打开后复核的拒绝格断言按 DENY 行数数。返回：1=恰一行；
+ * 0=没有；-1=有但 tool 名不对；>1=多行。 */
+static int audit_deny_protected_exact(const char *tool)
+{
+	char want[48];
+	int i, n = 0;
+
+	snprintf(want, sizeof(want), " tool=%s ", tool);
+	for (i = 0; i < g_audit_n; i++)
+		if (strstr(g_audit[i], "result=DENY") &&
+		    strstr(g_audit[i], "confirm=protected")) {
+			n++;
+			if (!strstr(g_audit[i], want))
+				return -1;
+		}
+	return n;
+}
+
 #define OK(cond, name) do { \
 	if (cond) { n_ok++; printf("ok %s\n", name); } \
 	else { n_fail++; printf("FAIL %s (line %d)\n", name, __LINE__); } \
@@ -95,6 +116,51 @@ static void wfile_n(const char *rel, const void *content, size_t n)
 static void wfile(const char *rel, const char *content)
 {
 	wfile_n(rel, content, strlen(content));
+}
+
+/* 绝对路径版（夹具不在 tmpdir 直下时用；toctou 等段） */
+static void wfile_abs(const char *abs, const char *content)
+{
+	FILE *f = fopen(abs, "wb");
+
+	if (f) {
+		fputs(content, f);
+		fclose(f);
+	}
+}
+
+/* 沙箱执行面直调（sandbox.c 定义；occ_tools.h 未声明——tools.c 以相
+ * 同的本地声明使用）。 */
+int occ_sandbox_bash(const occ_tool_ctx *ctx, const char *command,
+		     const char *workdir, long long timeout_ms, void *obuf);
+
+/* 时间窗测试钩子的强定义（压过 tools.c 的弱空实现；生产二进制不含
+ * 这段，也不引用任何环境变量名）：OCC_TEST_SWAP_FROM/OCC_TEST_SWAP_
+ * TO 都设、非空，且 path 落在 FROM 之下时，把 FROM 改名挪走、原位换
+ * 成指向 TO 的符号链接——单测借此在「门前的判定之后、open() 之前」
+ * 确定性地换掉路径上的一级目录。只做调用方本就能做的 rename+symlink，
+ * 不提权、不绕过判定（打开后的 /proc/self/fd 复核照常把关）。
+ * test_read_tools.c 另持一份同款强定义（各自程序里恰一个）。 */
+void occ_test_dir_swap_hook(const char *path)
+{
+	const char *from = getenv("OCC_TEST_SWAP_FROM");
+	const char *to = getenv("OCC_TEST_SWAP_TO");
+	char bak[4200];
+	size_t fl;
+
+	if (!path || !from || !from[0] || !to || !to[0])
+		return;
+	fl = strlen(from);
+	if (strncmp(path, from, fl) || path[fl] != '/' ||
+	    fl + sizeof(".swapbak") >= sizeof(bak))
+		return;
+	snprintf(bak, sizeof(bak), "%s.swapbak", from);
+	if (rename(from, bak))
+		return;			/* 挪不动（目录没了等）：不换 */
+	/* 原位已是链接等情形建不出：建不出就作罢——打开后的复核与门前
+	 * 的判定不受影响。 */
+	if (symlink(to, from) && errno != EEXIST)
+		return;
 }
 
 static char *rfile(const char *rel)
@@ -313,6 +379,56 @@ static void write_stub_fail_create(const char *path)
 	      "fi\n"
 	      "echo 'usage: stub create|run|destroy --rw-path P --userns -- cmd'\n"
 	      "exit 1\n", f);
+	fclose(f);
+	chmod(path, 0755);
+}
+
+/* 标记 stub：create/run/destroy 任一被调就在 OCC_SBX_MARK 落一个标记
+ * 件（--occ-probe 只回 usage，不留标记——探测不算「拉起」）。run 按
+ * 契约真跑命令。拒绝路径的「沙箱没有被拉起」断言用它。 */
+static void write_stub_mark(const char *path)
+{
+	static const char body[] =
+"#!/bin/bash\n"
+"# occ test stub for aik-sandbox (test only)\n"
+"if [ \"$1\" = \"--occ-probe\" ] || [ $# -eq 0 ]; then\n"
+"  echo 'usage: stub create|run|destroy [--rw-path P] [--status-fd N] [--userns] [--no-cgroup] -- cmd'\n"
+"  exit 1\n"
+"fi\n"
+"case \"$1\" in\n"
+"  create|destroy) [ -n \"$OCC_SBX_MARK\" ] && touch \"$OCC_SBX_MARK\"\n"
+"    exit 0 ;;\n"
+"  run)\n"
+"    shift; zone=$1; shift\n"
+"    rw=\"\"; sfd=\"\"\n"
+"    while [ $# -gt 0 ]; do\n"
+"      case \"$1\" in\n"
+"        --rw-path) rw=$2; shift 2 ;;\n"
+"        --status-fd) sfd=$2; shift 2 ;;\n"
+"        --userns) shift ;;\n"
+"        --no-cgroup) shift ;;\n"
+"        --) shift; break ;;\n"
+"        *) shift ;;\n"
+"      esac\n"
+"    done\n"
+"    [ -n \"$OCC_SBX_MARK\" ] && touch \"$OCC_SBX_MARK\"\n"
+"    echo \"stub-zone=$zone rw=$rw\"\n"
+"    \"$@\"\n"
+"    rc=$?\n"
+"    if [ -n \"$sfd\" ]; then\n"
+"      printf 'AIK-SANDBOX-STATUS v1 phase=child rc=%s\\n' \"$rc\" >&$sfd\n"
+"    fi\n"
+"    exit $rc\n"
+"    ;;\n"
+"  *) exit 1 ;;\n"
+"esac\n";
+	FILE *f = fopen(path, "wb");
+
+	if (!f) {
+		perror("stub-mark");
+		exit(2);
+	}
+	fputs(body, f);
 	fclose(f);
 	chmod(path, 0755);
 }
@@ -1386,6 +1502,7 @@ int main(void)
 	/* ======== bash：沙箱契约 ======== */
 	{
 		char stub[512], stub_old[512], stub_fc[512], stub_legacy[512];
+		char stubmk[512], sbxmark[600];
 		char shim[520];
 		char xdg[600], hdir[600], mark[600];
 		char *saved_path, *saved_home, *saved_xdg;
@@ -1395,11 +1512,15 @@ int main(void)
 		snprintf(stub_fc, sizeof(stub_fc), "%s/stub-fc.sh", tmpdir);
 		snprintf(stub_legacy, sizeof(stub_legacy), "%s/stub-legacy.sh",
 			 tmpdir);
+		snprintf(stubmk, sizeof(stubmk), "%s/stub-mark.sh", tmpdir);
+		snprintf(sbxmark, sizeof(sbxmark), "%s/sbx-mark", tmpdir);
 		snprintf(shim, sizeof(shim), "%s/shim", tmpdir);
 		write_stub_ok(stub);
 		write_stub_old(stub_old);
 		write_stub_fail_create(stub_fc);
 		write_stub_legacy(stub_legacy);
+		write_stub_mark(stubmk);
+		unlink(sbxmark);
 		/* AIF-09：状态通道走 fd 3；真 sudo 会关掉它——测试用 shim
 		 * 保住 fd（生产非 root 路径走「来源未定」，见 sandbox.c）。 */
 		mkdir(shim, 0700);
@@ -1453,8 +1574,10 @@ int main(void)
 		/* B1b CON-02(d)：共享回退路径 per-user 化接线。root：
 		 * uid==0 不重定向，rw 精确=共享路径（兼容现役）。非 root：
 		 * /var/ai/work 不可写 → /var/ai/work/<user>（可写才用）→
-		 * $HOME/.aikernel/work（0700 懒建）；绝不 bind 共享根或
-		 * 整个家目录。 */
+		 * 数据目录（XDG_DATA_HOME 或 ~/.local/share）下的
+		 * aikernel/work（0700 懒建）；绝不 bind 共享根或整个家目
+		 * 录；回退区绝不落在受保护树（~/.aikernel）里——旧落点
+		 * $HOME/.aikernel/work 停用：不建、不搬、不删。 */
 		{
 			occ_tool_ctx tc;
 			char rwexp[64];
@@ -1472,10 +1595,11 @@ int main(void)
 				   "bash1b-root-shared-rw");
 			} else {
 				/* CON-02(d)：共享 /var/ai/work → 两级私有回退
-				 * （/var/ai/work/<user> 可写则用它，否则
-				 * $HOME/.aikernel/work 0700 懒建）；绝不把
-				 * 共享根或整个家目录 bind 进沙箱。 */
-				char wd[700];
+				 * （/var/ai/work/<user> 可写则用它，否则数
+				 * 据目录下的 aikernel/work 0700 懒建）；绝不
+				 * 把共享根、整个家目录或受保护树 bind 进沙
+				 * 箱。 */
+				char wd[700], oldwd[700];
 				struct stat wst;
 				int home_ok = 0;
 				int udir_ok = g_res.text &&
@@ -1483,7 +1607,8 @@ int main(void)
 						     "rw=/var/ai/work/");
 
 				snprintf(wd, sizeof(wd),
-					 "%s/home/.aikernel/work", tmpdir);
+					 "%s/home/.local/share/aikernel/work",
+					 tmpdir);
 				home_ok = g_res.text && strstr(g_res.text, wd);
 				OK(g_res.rc == 0 && g_res.text &&
 				   (home_ok || udir_ok),
@@ -1491,6 +1616,15 @@ int main(void)
 				OK(!(g_res.text &&
 				     strstr(g_res.text, "rw=/var/ai/work\n")),
 				   "bash1b-nonroot-not-shared");
+				/* 回退区不在受保护树：rw 路径不带 .aikernel/
+				 * 分量；旧落点没有被建出来（不建不搬不删）。 */
+				OK(g_res.text &&
+				   !strstr(g_res.text, ".aikernel/"),
+				   "bash1b-nonroot-workdir-not-protected");
+				snprintf(oldwd, sizeof(oldwd),
+					 "%s/home/.aikernel/work", tmpdir);
+				OK(access(oldwd, F_OK) != 0,
+				   "bash1b-nonroot-old-workdir-untouched");
 				if (home_ok)
 					OK(stat(wd, &wst) == 0 &&
 					   S_ISDIR(wst.st_mode) &&
@@ -1511,6 +1645,798 @@ int main(void)
 			   "bash1b-normal-workdir-unaffected");
 			occ_tool_result_free(&g_res);
 			g_res.text = NULL;
+			/* 回退落点的 XDG_DATA_HOME 口径（非 root）：设了落
+			 * 它下面；相对路径按未设（缺省 ~/.local/share）；指
+			 * 到不可写目录=诚实拒绝（不再退别处）；指进受保护
+			 * 树=断言钉住，拒绝执行。 */
+			if (geteuid() != 0) {
+				char xdgdata[700], rodir[700], wd[700];
+				char *saved_xdgdata =
+					strdup(getenv("XDG_DATA_HOME") ?
+					       getenv("XDG_DATA_HOME") : "");
+				struct stat wst;
+
+				snprintf(xdgdata, sizeof(xdgdata),
+					 "%s/xdgdata", tmpdir);
+				mkdir(xdgdata, 0700);
+				setenv("XDG_DATA_HOME", xdgdata, 1);
+				memset(&tc, 0, sizeof(tc));
+				tc.workdir = "/var/ai/work";
+				tc.timeout_ms = 30000;
+				occ_tool_result_free(&g_res);
+				occ_tool_exec(&tc, "bash", "call_td1",
+					      "{\"command\":\"true\"}",
+					      &g_res);
+				snprintf(wd, sizeof(wd),
+					 "%s/xdgdata/aikernel/work", tmpdir);
+				OK(g_res.rc == 0 && g_res.text &&
+				   strstr(g_res.text, wd) &&
+				   stat(wd, &wst) == 0 &&
+				   S_ISDIR(wst.st_mode) &&
+				   (wst.st_mode & 0777) == 0700,
+				   "bash1b-nonroot-workdir-xdgdata");
+				occ_tool_result_free(&g_res);
+				g_res.text = NULL;
+				/* 相对路径的 XDG_DATA_HOME 按 spec 无效 →
+				 * 缺省 ~/.local/share */
+				setenv("XDG_DATA_HOME", "relative/data", 1);
+				occ_tool_exec(&tc, "bash", "call_td2",
+					      "{\"command\":\"true\"}",
+					      &g_res);
+				snprintf(wd, sizeof(wd),
+					 "%s/home/.local/share/aikernel/work",
+					 tmpdir);
+				OK(g_res.rc == 0 && g_res.text &&
+				   strstr(g_res.text, wd) &&
+				   !strstr(g_res.text, "relative/data"),
+				   "bash1b-nonroot-workdir-xdg-relative-ignored");
+				occ_tool_result_free(&g_res);
+				g_res.text = NULL;
+				/* 不可写的数据目录=诚实拒绝（不降级、不再退
+				 * 别处、沙箱不拉起——标记桩断言）。 */
+				snprintf(rodir, sizeof(rodir), "%s/ro-data",
+					 tmpdir);
+				mkdir(rodir, 0700);
+				chmod(rodir, 0555);
+				setenv("XDG_DATA_HOME", rodir, 1);
+				setenv("OCC_SANDBOX_BIN", stubmk, 1);
+				setenv("OCC_SBX_MARK", sbxmark, 1);
+				occ_sandbox_probe_cache_reset();
+				unlink(sbxmark);
+				occ_tool_exec(&tc, "bash", "call_td3",
+					      "{\"command\":\"true\"}",
+					      &g_res);
+				OK(g_res.rc != 0 && g_res.text &&
+				   strstr(g_res.text, "工作区不可用"),
+				   "bash1b-nonroot-workdir-xdg-unwritable-refused");
+				OK(access(sbxmark, F_OK) != 0,
+				   "bash1b-nonroot-workdir-xdg-unwritable-no-sandbox");
+				occ_tool_result_free(&g_res);
+				g_res.text = NULL;
+				/* XDG_DATA_HOME 指进受保护树：断言钉住——
+				 * 回退区算出来落树里即拒绝（fail-closed），
+				 * 绝不把受保护树当工作区挂进沙箱。 */
+				snprintf(wd, sizeof(wd),
+					 "%s/home/.aikernel", tmpdir);
+				setenv("XDG_DATA_HOME", wd, 1);
+				unlink(sbxmark);
+				occ_tool_exec(&tc, "bash", "call_td4",
+					      "{\"command\":\"true\"}",
+					      &g_res);
+				OK(g_res.rc != 0,
+				   "bash1b-nonroot-workdir-xdg-protected-refused");
+				OK(access(sbxmark, F_OK) != 0,
+				   "bash1b-nonroot-workdir-xdg-protected-no-sandbox");
+				occ_tool_result_free(&g_res);
+				g_res.text = NULL;
+				/* 恢复契约 stub（后续 bash 用例用） */
+				setenv("OCC_SANDBOX_BIN", stub, 1);
+				unsetenv("OCC_SBX_MARK");
+				occ_sandbox_probe_cache_reset();
+				chmod(rodir, 0700);
+				if (saved_xdgdata[0])
+					setenv("XDG_DATA_HOME", saved_xdgdata,
+					       1);
+				else
+					unsetenv("XDG_DATA_HOME");
+				free(saved_xdgdata);
+			}
+		}
+
+		/* 回退区落点的链接分量错配（非 root）：字面拼出来的回退路
+		 * 径先归一再判、建完再取真实路径再判一次。两类错配各一格：
+		 * <base>/aikernel 预置为指向夹具 ~/.aikernel 的链接；
+		 * XDG_DATA_HOME 本身是这种链接——命中即拒：不建、不挂、沙
+		 * 箱不拉起、夹具树零变化。对照：指向普通目录的链接=放行，
+		 * 返回的是归一后的真实路径。改前红：旧码按字面判，顺着链接
+		 * 在夹具树里建出目录并把它挂进沙箱。 */
+		if (geteuid() != 0) {
+			occ_tool_ctx tc;
+			char xl[700], xreal[700], xlink[700], pk[760];
+			char *saved_xdgdata2 =
+				strdup(getenv("XDG_DATA_HOME") ?
+				       getenv("XDG_DATA_HOME") : "");
+
+			snprintf(xreal, sizeof(xreal), "%s/spw-real", tmpdir);
+			snprintf(xl, sizeof(xl), "%s/spw-data", tmpdir);
+			snprintf(xlink, sizeof(xlink), "%s/spw-link", tmpdir);
+			mkdir(xreal, 0700);
+			mkdir(xl, 0700);
+			memset(&tc, 0, sizeof(tc));
+			tc.workdir = "/var/ai/work";
+			tc.timeout_ms = 30000;
+			/* 标记桩：拒绝格断言「沙箱没有被拉起」 */
+			setenv("OCC_SANDBOX_BIN", stubmk, 1);
+			setenv("OCC_SBX_MARK", sbxmark, 1);
+			occ_sandbox_probe_cache_reset();
+
+			/* 格1：<base>/aikernel → 夹具 ~/.aikernel */
+			snprintf(pk, sizeof(pk), "%s/home/.aikernel", tmpdir);
+			{
+				char lk[760];
+
+				snprintf(lk, sizeof(lk), "%s/aikernel", xl);
+				(void)unlink(lk);
+				OK(symlink(pk, lk) == 0, "spw-link1-made");
+			}
+			setenv("XDG_DATA_HOME", xl, 1);
+			unlink(sbxmark);
+			occ_tool_result_free(&g_res);
+			occ_tool_exec(&tc, "bash", "call_spw1",
+				      "{\"command\":\"true\"}", &g_res);
+			OK(g_res.rc != 0,
+			   "bash1b-nonroot-workdir-linkbase-refused");
+			snprintf(pk, sizeof(pk),
+				 "%s/home/.aikernel/work", tmpdir);
+			OK(access(pk, F_OK) != 0,
+			   "bash1b-nonroot-workdir-linkbase-tree-untouched");
+			OK(access(sbxmark, F_OK) != 0,
+			   "bash1b-nonroot-workdir-linkbase-no-sandbox");
+			occ_tool_result_free(&g_res);
+			g_res.text = NULL;
+			(void)rmdir(pk);	/* 红本若建出（空目录），清掉再跑下一格 */
+
+			/* 格2：XDG_DATA_HOME 本身 → 夹具 ~/.aikernel */
+			snprintf(pk, sizeof(pk), "%s/home/.aikernel", tmpdir);
+			(void)unlink(xlink);
+			OK(symlink(pk, xlink) == 0, "spw-link2-made");
+			setenv("XDG_DATA_HOME", xlink, 1);
+			unlink(sbxmark);
+			occ_tool_exec(&tc, "bash", "call_spw2",
+				      "{\"command\":\"true\"}", &g_res);
+			OK(g_res.rc != 0,
+			   "bash1b-nonroot-workdir-linkxdg-refused");
+			snprintf(pk, sizeof(pk),
+				 "%s/home/.aikernel/aikernel", tmpdir);
+			OK(access(pk, F_OK) != 0,
+			   "bash1b-nonroot-workdir-linkxdg-tree-untouched");
+			OK(access(sbxmark, F_OK) != 0,
+			   "bash1b-nonroot-workdir-linkxdg-no-sandbox");
+			occ_tool_result_free(&g_res);
+			g_res.text = NULL;
+			/* 红本若建出（work 在里头），逐个清掉再跑下一格 */
+			snprintf(pk, sizeof(pk),
+				 "%s/home/.aikernel/aikernel/work", tmpdir);
+			(void)rmdir(pk);
+			snprintf(pk, sizeof(pk),
+				 "%s/home/.aikernel/aikernel", tmpdir);
+			(void)rmdir(pk);
+
+			/* 格3（对照）：<base>/aikernel → 普通目录：放行，返
+			 * 回的是归一后的真实路径（链接已折掉）。 */
+			{
+				char lk[760];
+
+				snprintf(lk, sizeof(lk), "%s/aikernel", xl);
+				(void)unlink(lk);
+				OK(symlink(xreal, lk) == 0, "spw-link3-made");
+			}
+			/* 契约 stub：这一格真要跑沙箱；base 用回 <xl>（格2 的
+			 * XDG 还指着 <xlink>，那里是错配位） */
+			setenv("XDG_DATA_HOME", xl, 1);
+			setenv("OCC_SANDBOX_BIN", stub, 1);
+			unsetenv("OCC_SBX_MARK");
+			occ_sandbox_probe_cache_reset();
+			occ_tool_exec(&tc, "bash", "call_spw3",
+				      "{\"command\":\"true\"}", &g_res);
+			snprintf(pk, sizeof(pk), "%s/work", xreal);
+			OK(g_res.rc == 0 && g_res.text &&
+			   strstr(g_res.text, pk),
+			   "bash1b-nonroot-workdir-linkbase-plain-resolved");
+			if (!(g_res.rc == 0 && g_res.text &&
+			      strstr(g_res.text, pk)))
+				printf("  [spw3] rc=%d %.200s\n", g_res.rc,
+				       g_res.text ? g_res.text : "(null)");
+			occ_tool_result_free(&g_res);
+			g_res.text = NULL;
+			/* 恢复契约 stub 与环境（后续 bash 用例用） */
+			setenv("OCC_SANDBOX_BIN", stub, 1);
+			unsetenv("OCC_SBX_MARK");
+			occ_sandbox_probe_cache_reset();
+			if (saved_xdgdata2[0])
+				setenv("XDG_DATA_HOME", saved_xdgdata2, 1);
+			else
+				unsetenv("XDG_DATA_HOME");
+			free(saved_xdgdata2);
+			{
+				char lk[760];
+
+				snprintf(lk, sizeof(lk), "%s/aikernel", xl);
+				(void)unlink(lk);
+			}
+			(void)unlink(xlink);
+		}
+
+		/* 会话工作目录（非显式 workdir）落在受保护树：与共享目录、
+		 * 家目录根同款——改走私有回退区（stderr 那行如实打出实际
+		 * 用的区），受保护树零变化、沙箱碰不到它。显式 workdir 的
+		 * 门前拒（w2gate 矩阵）与执行面 -2（上面 bashface 格）都碰
+		 * 不到这条路——非显式分支自己的判定在这里压。改前红：旧码
+		 * 只看属主与可写，把树里的目录当工作区挂进沙箱。 */
+		if (geteuid() != 0) {
+			occ_tool_ctx tc;
+			char sub[700], ko[700], wfb[760];
+
+			snprintf(ko, sizeof(ko), "%s/home/.occ", tmpdir);
+			mkdir(ko, 0700);
+			snprintf(sub, sizeof(sub), "%s/home/.aikernel/workdir",
+				 tmpdir);
+			mkdir(sub, 0700);
+			memset(&tc, 0, sizeof(tc));
+			tc.workdir = sub;	/* 会话工作目录=树里的目录 */
+			tc.timeout_ms = 30000;
+			setenv("OCC_SANDBOX_BIN", stubmk, 1);
+			setenv("OCC_SBX_MARK", sbxmark, 1);
+			occ_sandbox_probe_cache_reset();
+			/* 沙箱跑起来（rc=0），但挂的是回退区 */
+			unlink(sbxmark);
+			occ_tool_result_free(&g_res);
+			occ_tool_exec(&tc, "bash", "call_swd1",
+				      "{\"command\":\"true\"}", &g_res);
+			snprintf(wfb, sizeof(wfb),
+				 "%s/home/.local/share/aikernel/work", tmpdir);
+			OK(g_res.rc == 0 && g_res.text &&
+			   strstr(g_res.text, wfb),
+			   "bash1b-nonroot-sessionworkdir-aikernel-fallback");
+			OK(g_res.text &&
+			   !strstr(g_res.text, ".aikernel/"),
+			   "bash1b-nonroot-sessionworkdir-aikernel-not-mounted");
+			OK(access(sbxmark, F_OK) == 0,
+			   "bash1b-nonroot-sessionworkdir-sandbox-ran");
+			occ_tool_result_free(&g_res);
+			g_res.text = NULL;
+			/* .occ 同款 */
+			memset(&tc, 0, sizeof(tc));
+			tc.workdir = ko;
+			tc.timeout_ms = 30000;
+			unlink(sbxmark);
+			occ_tool_exec(&tc, "bash", "call_swd2",
+				      "{\"command\":\"true\"}", &g_res);
+			OK(g_res.rc == 0 && g_res.text &&
+			   strstr(g_res.text, wfb),
+			   "bash1b-nonroot-sessionworkdir-occ-fallback");
+			OK(g_res.text &&
+			   !strstr(g_res.text, ".occ"),
+			   "bash1b-nonroot-sessionworkdir-occ-not-mounted");
+			OK(access(sbxmark, F_OK) == 0,
+			   "bash1b-nonroot-sessionworkdir-occ-sandbox-ran");
+			occ_tool_result_free(&g_res);
+			g_res.text = NULL;
+			/* 对照：普通会话工作目录照旧原样挂（同一环境口径） */
+			memset(&tc, 0, sizeof(tc));
+			tc.workdir = tmpdir;
+			tc.timeout_ms = 30000;
+			unlink(sbxmark);
+			occ_tool_exec(&tc, "bash", "call_swd3",
+				      "{\"command\":\"true\"}", &g_res);
+			OK(g_res.rc == 0 && g_res.text &&
+			   strstr(g_res.text, tmpdir),
+			   "bash1b-nonroot-sessionworkdir-plain-unchanged");
+			occ_tool_result_free(&g_res);
+			g_res.text = NULL;
+			/* 恢复契约 stub（后续 bash 用例用） */
+			setenv("OCC_SANDBOX_BIN", stub, 1);
+			unsetenv("OCC_SBX_MARK");
+			occ_sandbox_probe_cache_reset();
+			(void)unlink(sub);
+			(void)rmdir(sub);
+		}
+
+		/* 会话工作目录经中间分量符号链接落进受保护树（.local/
+		 * linktree → ~/.aikernel，wd 经链接建在树里）：判「未解析
+		 * 的原串」时中链直穿——受保护子树整棵挂进沙箱。改后两个
+		 * 入口的默认分支都先按内核解析的样子归一再判（判的就是挂
+		 * 的）。断言：沙箱跑起来，但 rw= 的真实路径不在两棵树里。
+		 * 改前红：rw= 的原串 realpath 落进 ~/.aikernel。第二格压
+		 * /~ 的默认路（入口 2，不给 workdir）。 */
+		if (geteuid() != 0) {
+			occ_tool_ctx tc;
+			char lt[700], wd[760], norm[4096], pk[760];
+
+			snprintf(pk, sizeof(pk), "%s/home/.aikernel", tmpdir);
+			mkdir(pk, 0700);
+			{
+				char pd[760];
+
+				snprintf(pd, sizeof(pd), "%s/home/.local",
+					 tmpdir);
+				mkdir(pd, 0700);
+			}
+			snprintf(lt, sizeof(lt), "%s/home/.local/linktree",
+				 tmpdir);
+			(void)unlink(lt);
+			OK(symlink(pk, lt) == 0, "midlink-made");
+			snprintf(wd, sizeof(wd), "%s/wd", lt);
+			mkdir(wd, 0700);	/* 经链接建在树里 */
+			memset(&tc, 0, sizeof(tc));
+			tc.workdir = wd;	/* 会话工作目录（非显式） */
+			tc.timeout_ms = 30000;
+			occ_tool_result_free(&g_res);
+			occ_tool_exec(&tc, "bash", "call_mid1",
+				      "{\"command\":\"true\"}", &g_res);
+			OK(g_res.rc == 0, "midlink-entry1-ran");
+			{
+				char *rwp = g_res.text ?
+					    strstr(g_res.text, "rw=") : NULL;
+				char rbuf[900];
+				size_t n2;
+				char *e;
+
+				OK(rwp != NULL, "midlink-entry1-rw-shown");
+				if (rwp) {
+					/* rw= 的值到空白为止（stub 一行里还
+					 * 有 userns/base 等别的字段） */
+					e = strchr(rwp + 3, '\n');
+					{
+						char *sp = strchr(rwp + 3,
+								  ' ');
+
+						if (sp && (!e || sp < e))
+							e = sp;
+					}
+					n2 = e ? (size_t)(e - (rwp + 3)) :
+						strlen(rwp + 3);
+					if (n2 >= sizeof(rbuf))
+						n2 = sizeof(rbuf) - 1;
+					memcpy(rbuf, rwp + 3, n2);
+					rbuf[n2] = '\0';
+					if (realpath(rbuf, norm) == NULL ||
+					    strstr(norm, "/.aikernel/") !=
+						NULL ||
+					    strstr(norm, "/.occ/") != NULL) {
+						OK(0,
+						   "midlink-entry1-real-not-protected");
+						printf("  [midlink1] rw=%.200s "
+						       "real=%.200s\n",
+						       rbuf, norm);
+					} else {
+						OK(1,
+						   "midlink-entry1-real-not-protected");
+					}
+				} else {
+					OK(0, "midlink-entry1-real-not-protected");
+				}
+			}
+			occ_tool_result_free(&g_res);
+			g_res.text = NULL;
+			/* 入口 2（/~ 同款默认路：不给 workdir） */
+			{
+				occ_sandbox_exec ex;
+
+				memset(&ex, 0, sizeof(ex));
+				OK(occ_sandbox_bash_ex(&tc, "true", NULL,
+						       30000, &ex) == 0,
+				   "midlink-entry2-ran");
+				{
+					char *rwp = ex.out ?
+						    strstr(ex.out, "rw=") :
+						    NULL;
+					char rbuf[900];
+					size_t n2;
+					char *e;
+
+					OK(rwp != NULL,
+					   "midlink-entry2-rw-shown");
+					if (rwp) {
+						/* rw= 的值到空白为止（同上） */
+						e = strchr(rwp + 3, '\n');
+						{
+							char *sp = strchr(
+								rwp + 3, ' ');
+
+							if (sp && (!e || sp < e))
+								e = sp;
+						}
+						n2 = e ? (size_t)(e - (rwp + 3)) :
+							strlen(rwp + 3);
+						if (n2 >= sizeof(rbuf))
+							n2 = sizeof(rbuf) - 1;
+						memcpy(rbuf, rwp + 3, n2);
+						rbuf[n2] = '\0';
+						if (realpath(rbuf, norm) ==
+						    NULL ||
+						    strstr(norm,
+							   "/.aikernel/") !=
+							NULL ||
+						    strstr(norm, "/.occ/") !=
+							NULL) {
+							OK(0,
+							   "midlink-entry2-real-not-protected");
+							printf("  [midlink2] "
+							       "rw=%.200s real="
+							       "%.200s\n",
+							       rbuf, norm);
+						} else {
+							OK(1,
+							   "midlink-entry2-real-not-protected");
+						}
+					} else {
+						OK(0,
+						   "midlink-entry2-real-not-protected");
+					}
+				}
+				occ_sandbox_exec_free(&ex);
+			}
+			/* 清理：经链接删掉树里的 wd，摘链接 */
+			(void)rmdir(wd);
+			{
+				char wd2[760];
+
+				snprintf(wd2, sizeof(wd2),
+					 "%s/home/.aikernel/wd", tmpdir);
+				(void)rmdir(wd2);
+			}
+			(void)unlink(lt);
+		}
+
+		/* 私有回退区父级严查（基线两级口径的恢复）：落点上一级
+		 * （…/aikernel）与落点各查「目录、属主=本人、0700 收敛」。
+		 * 父级是普通文件=诚实拒绝；父级权限过宽（0777）=收敛 0700
+		 * 后放行——红本（无父级检查）放行但权限仍是 0777，红。父
+		 * 级属主是他人（要 root 才造得出）未验，如实记录。 */
+		if (geteuid() != 0) {
+			occ_tool_ctx tc;
+			char xdg2[700], pf[760];
+			char *saved_xdg3 =
+				strdup(getenv("XDG_DATA_HOME") ?
+					       getenv("XDG_DATA_HOME") : "");
+			struct stat st2;
+
+			snprintf(xdg2, sizeof(xdg2), "%s/spw-p", tmpdir);
+			mkdir(xdg2, 0700);
+			memset(&tc, 0, sizeof(tc));
+			tc.workdir = "/var/ai/work";
+			tc.timeout_ms = 30000;
+			/* 格4：父级是普通文件 */
+			snprintf(pf, sizeof(pf), "%s/aikernel", xdg2);
+			wfile_abs(pf, "x");
+			setenv("XDG_DATA_HOME", xdg2, 1);
+			setenv("OCC_SANDBOX_BIN", stubmk, 1);
+			setenv("OCC_SBX_MARK", sbxmark, 1);
+			occ_sandbox_probe_cache_reset();
+			unlink(sbxmark);
+			occ_tool_result_free(&g_res);
+			occ_tool_exec(&tc, "bash", "call_spw4",
+				      "{\"command\":\"true\"}", &g_res);
+			OK(g_res.rc != 0,
+			   "bash1b-nonroot-workdir-parentfile-refused");
+			OK(access(sbxmark, F_OK) != 0,
+			   "bash1b-nonroot-workdir-parentfile-no-sandbox");
+			occ_tool_result_free(&g_res);
+			g_res.text = NULL;
+			/* 格5：父级 0777 → 收敛 0700 后放行 */
+			(void)unlink(pf);
+			mkdir(pf, 0777);
+			setenv("OCC_SANDBOX_BIN", stub, 1);
+			unsetenv("OCC_SBX_MARK");
+			occ_sandbox_probe_cache_reset();
+			occ_tool_exec(&tc, "bash", "call_spw5",
+				      "{\"command\":\"true\"}", &g_res);
+			OK(g_res.rc == 0,
+			   "bash1b-nonroot-workdir-parentloose-allows");
+			OK(stat(pf, &st2) == 0 &&
+			   (st2.st_mode & 0777) == 0700,
+			   "bash1b-nonroot-workdir-parentloose-converged");
+			occ_tool_result_free(&g_res);
+			g_res.text = NULL;
+			chmod(pf, 0700);
+			if (saved_xdg3[0])
+				setenv("XDG_DATA_HOME", saved_xdg3, 1);
+			else
+				unsetenv("XDG_DATA_HOME");
+			free(saved_xdg3);
+		}
+
+		/* 两类链接错配补格（代码已诚实拒，这里落钉子）：
+		 *   ~/.local/share 本身是链接指向 ~/.aikernel（XDG 未设）
+		 *     → 归一后命中 → 拒，树零变化；
+		 *   <base>/aikernel 悬空链接指树内 → 解析不出/父级查不到
+		 *     → 拒，树零变化。
+		 * 改前红：旧回退不吃 XDG（直接用 HOME/.aikernel/work，已
+		 * 在场）→ rc=0，断言「拒绝」恒不成立。 */
+		if (geteuid() != 0) {
+			occ_tool_ctx tc;
+			char xdg4[700], pf2[760], pk[760];
+			char *saved_xdg4 =
+				strdup(getenv("XDG_DATA_HOME") ?
+				       getenv("XDG_DATA_HOME") : "");
+
+			memset(&tc, 0, sizeof(tc));
+			tc.workdir = "/var/ai/work";
+			tc.timeout_ms = 30000;
+			setenv("OCC_SANDBOX_BIN", stubmk, 1);
+			setenv("OCC_SBX_MARK", sbxmark, 1);
+			occ_sandbox_probe_cache_reset();
+			/* 格6：HOME 的 .local/share 是链接指树（XDG 未设）。
+			 * 先把本进程早前建的真实 <HOME>/.local/share 链清空
+			 * （work/aikernel/share 逐个 rmdir），才能换成链接。 */
+			snprintf(pk, sizeof(pk),
+				 "%s/home/.local/share/aikernel/work",
+				 tmpdir);
+			(void)rmdir(pk);
+			snprintf(pk, sizeof(pk),
+				 "%s/home/.local/share/aikernel", tmpdir);
+			(void)rmdir(pk);
+			snprintf(pk, sizeof(pk), "%s/home/.local/share",
+				 tmpdir);
+			(void)rmdir(pk);
+			{
+				char aik[760];
+
+				snprintf(aik, sizeof(aik),
+					 "%s/home/.aikernel", tmpdir);
+				(void)unlink(pk);
+				OK(symlink(aik, pk) == 0, "sharelink-made");
+			}
+			unsetenv("XDG_DATA_HOME");
+			unlink(sbxmark);
+			occ_tool_result_free(&g_res);
+			occ_tool_exec(&tc, "bash", "call_spw6",
+				      "{\"command\":\"true\"}", &g_res);
+			OK(g_res.rc != 0,
+			   "bash1b-nonroot-workdir-sharelink-refused");
+			snprintf(pf2, sizeof(pf2),
+				 "%s/home/.aikernel/aikernel", tmpdir);
+			OK(access(pf2, F_OK) != 0,
+			   "bash1b-nonroot-workdir-sharelink-tree-untouched");
+			OK(access(sbxmark, F_OK) != 0,
+			   "bash1b-nonroot-workdir-sharelink-no-sandbox");
+			occ_tool_result_free(&g_res);
+			g_res.text = NULL;
+			(void)unlink(pk);
+			mkdir(pk, 0700);	/* 还原真实 <HOME>/.local/share */
+			{
+				char aik[760];
+
+				snprintf(aik, sizeof(aik),
+					 "%s/home/.local/share/aikernel",
+					 tmpdir);
+				mkdir(aik, 0700);
+			}
+			/* 格7：<base>/aikernel 悬空链接指树内 */
+			snprintf(xdg4, sizeof(xdg4), "%s/spw-dangle", tmpdir);
+			mkdir(xdg4, 0700);
+			snprintf(pf2, sizeof(pf2), "%s/aikernel", xdg4);
+			{
+				char tgt[760];
+
+				snprintf(tgt, sizeof(tgt),
+					 "%s/home/.aikernel/deeper", tmpdir);
+				(void)unlink(pf2);
+				OK(symlink(tgt, pf2) == 0, "dangle-link-made");
+			}
+			setenv("XDG_DATA_HOME", xdg4, 1);
+			unlink(sbxmark);
+			occ_tool_exec(&tc, "bash", "call_spw7",
+				      "{\"command\":\"true\"}", &g_res);
+			OK(g_res.rc != 0,
+			   "bash1b-nonroot-workdir-dangle-refused");
+			snprintf(pf2, sizeof(pf2),
+				 "%s/home/.aikernel/deeper", tmpdir);
+			OK(access(pf2, F_OK) != 0,
+			   "bash1b-nonroot-workdir-dangle-tree-untouched");
+			OK(access(sbxmark, F_OK) != 0,
+			   "bash1b-nonroot-workdir-dangle-no-sandbox");
+			occ_tool_result_free(&g_res);
+			g_res.text = NULL;
+			setenv("OCC_SANDBOX_BIN", stub, 1);
+			unsetenv("OCC_SBX_MARK");
+			occ_sandbox_probe_cache_reset();
+			if (saved_xdg4[0])
+				setenv("XDG_DATA_HOME", saved_xdg4, 1);
+			else
+				unsetenv("XDG_DATA_HOME");
+			free(saved_xdg4);
+		}
+
+		/* bash 执行面：显式 workdir 指进受保护树（~/.aikernel、
+		 * ~/.occ）=拒绝执行，沙箱进程不拉起；文案与写工具同一句
+		 * （直调 occ_sandbox_bash——门前判定在 occ_tool_exec，由
+		 * test_w2gate 的矩阵压；这里压执行面兜底：不经 occ_tool_
+		 * exec 的调用方与判后到挂载之间的换链）。/root/<树> 字面
+		 * 格在执行面表现为「不存在或不是目录」的诚实拒绝（本机非
+		 * root，realpath 解不开 /root 下的目标）——受保护理由的
+		 * 拒绝由门前判定给出（w2gate /root 组）。夹具密钥一律假
+		 * 值。 */
+		if (geteuid() != 0) {
+			occ_tool_ctx tc;
+			occ_obuf ob;
+			char ka[700], ko[700], nb[700], alias[700];
+			char text[1000];
+
+			snprintf(ka, sizeof(ka), "%s/home/.aikernel", tmpdir);
+			snprintf(ko, sizeof(ko), "%s/home/.occ", tmpdir);
+			snprintf(nb, sizeof(nb), "%s/home/.aikernel2", tmpdir);
+			snprintf(alias, sizeof(alias), "%s/bface-alias",
+				 tmpdir);
+			mkdir(ka, 0700);
+			mkdir(ko, 0700);
+			mkdir(nb, 0700);
+			{
+				char arel[160];
+
+				snprintf(arel, sizeof(arel),
+					 "home/.aikernel/audit.log");
+				wfile(arel, "fixture-not-a-key\n");
+			}
+			OK(symlink(ka, alias) == 0, "bashface-alias-made");
+			memset(&tc, 0, sizeof(tc));
+			tc.workdir = tmpdir;
+			tc.timeout_ms = 30000;
+			/* 标记桩：拒绝格断言「沙箱没有被拉起」 */
+			setenv("OCC_SANDBOX_BIN", stubmk, 1);
+			setenv("OCC_SBX_MARK", sbxmark, 1);
+			occ_sandbox_probe_cache_reset();
+			unlink(sbxmark);
+			memset(&ob, 0, sizeof(ob));
+			OK(occ_sandbox_bash(&tc, "true", ka, 30000, &ob) != 0,
+			   "bashface-aikernel-refused");
+			snprintf(text, sizeof(text), "%.900s", ob.buf);
+			OK(strstr(text, "受保护目录"),
+			   "bashface-aikernel-text");
+			OK(access(sbxmark, F_OK) != 0,
+			   "bashface-aikernel-no-sandbox");
+			memset(&ob, 0, sizeof(ob));
+			OK(occ_sandbox_bash(&tc, "true", ko, 30000, &ob) != 0,
+			   "bashface-occ-refused");
+			snprintf(text, sizeof(text), "%.900s", ob.buf);
+			OK(strstr(text, "越界"), "bashface-occ-text");
+			OK(access(sbxmark, F_OK) != 0, "bashface-occ-no-sandbox");
+			memset(&ob, 0, sizeof(ob));
+			OK(occ_sandbox_bash(&tc, "true", alias, 30000,
+					    &ob) != 0,
+			   "bashface-link-alias-refused");
+			OK(access(sbxmark, F_OK) != 0,
+			   "bashface-link-alias-no-sandbox");
+			/* 负例：邻名目录照常放行（沙箱拉起，命令真跑） */
+			memset(&ob, 0, sizeof(ob));
+			OK(occ_sandbox_bash(&tc, "true", nb, 30000, &ob) == 0 &&
+			   access(sbxmark, F_OK) == 0,
+			   "bashface-neighbor-allowed");
+			/* 恢复契约 stub（后续 bash 用例用） */
+			setenv("OCC_SANDBOX_BIN", stub, 1);
+			unsetenv("OCC_SBX_MARK");
+			occ_sandbox_probe_cache_reset();
+			unlink(alias);
+		}
+
+		/* ======== 打开后的复核（检查与使用之间的时间窗） ========
+		 * 门前的判定与 open() 之间，路径上的一级目录被换成指向受
+		 * 保护树的符号链接（occ_test_dir_swap_hook——环境变量驱动
+		 * 的确定性钩子，不靠 sleep 碰运气）。旧源码读得到受保护件
+		 * 的内容；新源码在 /proc/self/fd 的真实路径上再判一次名
+		 * 单，关掉拒绝并落一行 DENY/protected。受保护件取名单上
+		 * 的点名件（~/.aikernel/audit.log；读面只拦凭据与审计类
+		 * ——sec2 口径），夹具密钥一律假值。 */
+		{
+			char chome[300], cswap[300], cd[340], prot[400];
+			char *saved_home2 =
+				strdup(getenv("HOME") ? getenv("HOME") : "");
+			char *s2;
+
+			snprintf(chome, sizeof(chome), "%s/toctou-home",
+				 tmpdir);
+			snprintf(cswap, sizeof(cswap), "%s/toctou-swap",
+				 tmpdir);
+			snprintf(cd, sizeof(cd), "%s/d", cswap);
+			mkdir(chome, 0700);
+			mkdir(cswap, 0700);
+			mkdir(cd, 0700);
+			snprintf(prot, sizeof(prot), "%s/.aikernel", chome);
+			mkdir(prot, 0700);
+			snprintf(prot, sizeof(prot),
+				 "%s/.aikernel/audit.log", chome);
+			wfile_abs(prot,
+				  "fixture-not-a-key PROTECTED-AUDIT-MARKER\n");
+			snprintf(prot, sizeof(prot), "%s/audit.log", cd);
+			wfile_abs(prot, "PLAIN-AUDIT-MARKER\n");
+			setenv("HOME", chome, 1);
+			setenv("OCC_TEST_SWAP_FROM", cd, 1);
+			/* 交换目标=受保护树本身（换完后 <cd>/<基名> 就落到
+			 * <HOME>/.aikernel/audit.log——名单上的点名件） */
+			snprintf(prot, sizeof(prot), "%s/.aikernel", chome);
+			setenv("OCC_TEST_SWAP_TO", prot, 1);
+			/* read：门前面看的是真目录，open 时 d 已指向树 */
+			g_audit_n = 0;
+			{
+				char jp[1200];
+
+				snprintf(jp, sizeof(jp),
+					 "{\"path\":\"%s/audit.log\"}", cd);
+				s2 = (char *)exec_tool("read", jp);
+			}
+			OK(exec_rc() != 0, "toctou-read-denied");
+			OK(s2 && !strstr(s2, "PROTECTED-AUDIT-MARKER"),
+			   "toctou-read-no-content");
+			OK(audit_deny_protected_exact("read") == 1,
+			   "toctou-read-audit");
+			/* 复原目录分量（换没换过都无妨——只有换过才需要换
+			 * 回来；红本没换，删了就找不回） */
+			{
+				struct stat lst;
+
+				if (lstat(cd, &lst) == 0 &&
+				    S_ISLNK(lst.st_mode)) {
+					char bak[760];
+
+					unlink(cd);
+					snprintf(bak, sizeof(bak),
+						 "%s.swapbak", cd);
+					rename(bak, cd);
+				}
+			}
+			/* grep：走查入口看的是真目录，开文件时已指向树 */
+			g_audit_n = 0;
+			{
+				char jp[1200];
+
+				snprintf(jp, sizeof(jp),
+					 "{\"pattern\":\"PROTECTED-AUDIT\","
+					 "\"path\":\"%s\"}", cd);
+				s2 = (char *)exec_tool("grep", jp);
+			}
+			OK(s2 && !strstr(s2, "PROTECTED-AUDIT-MARKER"),
+			   "toctou-grep-no-content");
+			OK(s2 && !strstr(s2, "audit.log:1:"),
+			   "toctou-grep-no-hit");
+			OK(audit_deny_protected_exact("grep") == 1,
+			   "toctou-grep-audit");
+			/* 复原目录分量（同上：只有换过才需要换回来） */
+			{
+				struct stat lst;
+
+				if (lstat(cd, &lst) == 0 &&
+				    S_ISLNK(lst.st_mode)) {
+					char bak[760];
+
+					unlink(cd);
+					snprintf(bak, sizeof(bak),
+						 "%s.swapbak", cd);
+					rename(bak, cd);
+				}
+			}
+			/* 钩子缺席（生产路径）：真目录照旧可读（读工具自带的
+			 * R 面审计行不计——只断言没有 DENY/protected 行） */
+			unsetenv("OCC_TEST_SWAP_FROM");
+			unsetenv("OCC_TEST_SWAP_TO");
+			g_audit_n = 0;
+			{
+				char jp[1200];
+
+				snprintf(jp, sizeof(jp),
+					 "{\"path\":\"%s/audit.log\"}", cd);
+				s2 = (char *)exec_tool("read", jp);
+			}
+			OK(exec_rc() == 0 && s2 &&
+			   strstr(s2, "PLAIN-AUDIT-MARKER"),
+			   "toctou-read-normal-unchanged");
+			OK(audit_deny_protected_exact("read") == 0,
+			   "toctou-read-normal-no-deny");
+			if (saved_home2[0])
+				setenv("HOME", saved_home2, 1);
+			else
+				unsetenv("HOME");
+			free(saved_home2);
 		}
 
 		/* B2 超时：SIGKILL 全组 + 人话 */

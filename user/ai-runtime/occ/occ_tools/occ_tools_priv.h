@@ -22,4 +22,10 @@ void occ_ob_put(occ_obuf *o, const char *s, size_t n);
 void occ_ob_puts(occ_obuf *o, const char *s);
 void occ_ob_printf(occ_obuf *o, const char *fmt, ...);
 
+/* 受保护目标的拒绝文案（tools.c 定义；write_target_refusal 薄包装）：
+ * bash 显式 workdir 落进 ~/.aikernel / ~/.occ 时，执行面的拒绝与五件
+ * 写工具门前同一句——不另立说法（~/.aikernel 用「受保护目录」句，
+ * ~/.occ 用越界句）。 */
+void occ_write_target_refusal(occ_obuf *o, const char *abs);
+
 #endif /* _OCC_TOOLS_PRIV_H */

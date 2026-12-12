@@ -86,6 +86,35 @@ enum ai_policy_mode ai_policy_mode_for_uid(uid_t uid)
 	return AI_POLICY_MODE_RESTRICTED;
 }
 
+/* 时间窗测试钩子的强定义（压过 tools.c 的弱空实现；生产二进制不含
+ * 这段，也不引用任何环境变量名）：OCC_TEST_SWAP_FROM/OCC_TEST_SWAP_
+ * TO 都设、非空，且 path 落在 FROM 之下时，把 FROM 改名挪走、原位换
+ * 成指向 TO 的符号链接——file_hash 的换目录复现走这里。只做调用方
+ * 本就能做的 rename+symlink，不提权、不绕过判定（打开后的 /proc/
+ * self/fd 复核照常把关）。test_tools.c 另持一份同款强定义（各自程
+ * 序里恰一个）。 */
+void occ_test_dir_swap_hook(const char *path)
+{
+	const char *from = getenv("OCC_TEST_SWAP_FROM");
+	const char *to = getenv("OCC_TEST_SWAP_TO");
+	char bak[4200];
+	size_t fl;
+
+	if (!path || !from || !from[0] || !to || !to[0])
+		return;
+	fl = strlen(from);
+	if (strncmp(path, from, fl) || path[fl] != '/' ||
+	    fl + sizeof(".swapbak") >= sizeof(bak))
+		return;
+	snprintf(bak, sizeof(bak), "%s.swapbak", from);
+	if (rename(from, bak))
+		return;			/* 挪不动（目录没了等）：不换 */
+	/* 原位已是链接等情形建不出：建不出就作罢——打开后的复核与门前
+	 * 的判定不受影响。 */
+	if (symlink(to, from) && errno != EEXIST)
+		return;
+}
+
 static void audit_reset(void)
 {
 	memset(g_audit, 0, sizeof(g_audit));
@@ -2218,6 +2247,64 @@ static void test_file_hash(void)
 	}
 }
 
+/* 打开后的复核（检查与使用之间的时间窗）：门前的逻辑路径与 realpath
+ * 两判都过之后、哈希 open() 之前，把文件所在的一级目录换成指向凭据
+ * 夹具的符号链接（occ_test_dir_swap_hook——环境变量驱动的确定性钩
+ * 子，不靠 sleep 碰运气）。旧源码算得出凭据件的哈希（红）；新源码按
+ * /proc/self/fd 的真实路径再判一次名单，关掉拒（E_PERM 口径）并落一
+ * 行 DENY/protected（绿）。钩子缺席时明文件照旧可哈希。夹具密钥一
+ * 律假值。 */
+static void test_file_hash_toctou(void)
+{
+	char linkdir[512], realdir[512], bak[600];
+	char *txt = NULL;
+	aik_json *j;
+	int rc;
+
+	put_fixture("fhome/.aikernel/model.toml", "fixture-not-a-key\n");
+	put_fixture("tmp/toctou/d/model.toml", "PLAIN-NOT-A-KEY\n");
+	fixture_path(realdir, sizeof(realdir), "fhome/.aikernel");
+	fixture_path(linkdir, sizeof(linkdir), "tmp/toctou/d");
+	fixture_path(bak, sizeof(bak), "tmp/toctou/d.swapbak");
+	setenv("OCC_TEST_SWAP_FROM", linkdir, 1);
+	setenv("OCC_TEST_SWAP_TO", realdir, 1);
+	audit_reset();
+	/* file_hash 的调用方路径按逻辑绝对路径口径（访问时加测试根前缀
+	 * ——rd_pref）；真源文件在 <root>/tmp/toctou/d 下。 */
+	j = run_j(OCC_T_FILE_HASH,
+		  "{\"path\":\"/tmp/toctou/d/model.toml\"}", 0, &txt, &rc);
+	ck_err("hash-toctou-denied", j, OCC_T_FILE_HASH, "E_PERM", txt, NULL);
+	CK(!(txt && strstr(txt, "fixture-not-a-key")),
+	   "hash-toctou-no-digest");
+	CK(audit_find("tool=file_hash") && audit_find("result=DENY") &&
+	   audit_find("confirm=protected"),
+	   "hash-toctou-audit");
+	aik_json_free(j);
+	free(txt);
+	txt = NULL;
+	/* 复原目录分量（换没换过都无妨——只有换过才需要换回来；红本没
+	 * 换，删了就找不回） */
+	{
+		struct stat lst;
+
+		if (lstat(linkdir, &lst) == 0 && S_ISLNK(lst.st_mode)) {
+			(void)unlink(linkdir);
+			(void)rename(bak, linkdir);
+		}
+	}
+	unsetenv("OCC_TEST_SWAP_FROM");
+	unsetenv("OCC_TEST_SWAP_TO");
+	audit_reset();
+	j = run_j(OCC_T_FILE_HASH,
+		  "{\"path\":\"/tmp/toctou/d/model.toml\"}", 0, &txt, &rc);
+	CK(rc == 0 && txt && !strstr(txt, "fixture-not-a-key"),
+	   "hash-toctou-normal-unchanged");
+	CK(!audit_find("confirm=protected"), "hash-toctou-normal-no-deny");
+	aik_json_free(j);
+	free(txt);
+	txt = NULL;
+}
+
 /* CON-03：AI 读文件工具的凭据面。每个新点名路径至少 1 条拒绝；
  * 相似但允许的模板放行 1 条；父目录软链绕行 1 条（logical 合法、
  * realpath 落回凭据面）。 */
@@ -2731,6 +2818,7 @@ int main(void)
 	test_conntrack_list();
 	test_file_hash();
 	test_file_hash_credentials();
+	test_file_hash_toctou();
 	test_policy_status();
 	test_audit_status();
 	test_plan_and_audit_failure();

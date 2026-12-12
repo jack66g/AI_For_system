@@ -118,14 +118,14 @@ B4_READ_TOOL_NAMES = (
 )
 
 OCC_TOOLS = [
-    ("read", "R", "宿主", "带行号文本", "任意可读文件；凭据与审计类名单、~/.occ 树门前拒并落 DENY/protected 审计（sec2 1.3）；单文件 ≤4MB、含 NUL 拒读、"
+    ("read", "R", "宿主", "带行号文本", "任意可读文件；凭据与审计类名单、~/.occ 树门前拒并落 DENY/protected 审计（sec2 1.3）；打开后按 /proc/self/fd 真实路径复核一次（检查与使用之间的时间窗）；单文件 ≤4MB、含 NUL 拒读、"
      "默认 500 行/次、结果截 8KB", "免确认",
      TC + ":750-815,496-574；occ_tools.h:84-85"),
     ("glob", "R", "宿主", "路径清单", "任意可读目录；凭据与审计类名单门前拒、走查剪枝（sec2 1.3）；≤200 项、深度 24、无元数据", "免确认",
      TC + ":1159-1161,1234-1347"),
-    ("grep", "R", "宿主", "文件:行号:行", "任意可读文件/目录；凭据与审计类名单门前拒、走查剪枝（sec2 1.3）；朴素字节子串；≤100 行、"
+    ("grep", "R", "宿主", "文件:行号:行", "任意可读文件/目录；凭据与审计类名单门前拒、走查剪枝（sec2 1.3）；打开后按 /proc/self/fd 真实路径复核一次（时间窗）；朴素字节子串；≤100 行、"
      "单文件 ≤4MB、二进制跳过", "免确认", TC + ":1351-1352,1417-1456"),
-    ("bash", "W1/W2", "沙箱", "stdout+stderr 合流 + [exit=N]", "仅沙箱视图；采集 ≤1MB、"
+    ("bash", "W1/W2", "沙箱", "stdout+stderr 合流 + [exit=N]", "仅沙箱视图；workdir（显式给出或会话工作目录）落在受保护树（~/.aikernel、~/.occ）恒拒——显式=不进沙箱一行 DENY/protected 审计，会话工作目录=改走私有回退区；非 root 回退工作区=数据目录（XDG_DATA_HOME 或 ~/.local/share）下的 aikernel/work（归一后两段判定），不在受保护树；采集 ≤1MB、"
      "截 8KB、默认 60s；一调用一区", "W1 免确认；W2 root 控制台需确认，admin/API 拒绝",
      "occ_tools/sandbox.c:18-22,403-601；occ_tools/" + TC + ":3422-3564,3591-3596,3712-3740"),
     ("write", "W1/W2", "宿主", "一句结果文本", "目标域=工作目录∪/tmp∪/var/ai∪$HOME（越界 W2；"
@@ -214,7 +214,7 @@ OCC_TOOLS = [
      "read_tools.c:conntrack_list；occ_tools.h:OCC_READ_TOOLS"),
     ("file_hash", "R", "原生读",
      "aik-read/1 JSON（path/algo/hash/bytes/mtime）",
-     "sha256 流式读；默认 256MiB/最大 1GiB；拒 ~/.occ、/proc、/sys、/dev、私钥与 shadow；"
+     "sha256 流式读；默认 256MiB/最大 1GiB；拒 ~/.occ、/proc、/sys、/dev、私钥与 shadow；打开后按 /proc/self/fd 真实路径复核一次（时间窗）；"
      "O_NOFOLLOW；≤6000B",
      "免确认（审计 confirm=read-tool）",
      "read_tools.c:file_hash；occ_tools.h:OCC_READ_TOOLS"),
@@ -1207,14 +1207,16 @@ def source_facts(repo):
       {"nft", "kill", "mount", "dd", "reboot"} <= hard)
     if "static int tool_read(" in tc and "/* ---- write ---- */" in tc:
         body = tc[tc.index("static int tool_read("):tc.index("/* ---- write ---- */")]
-        F("F10", "read/grep/glob 门前的只读拒绝面（凭据与审计类一份），单文件上限 4MB",
+        F("F10", "read/grep/glob 门前的只读拒绝面（凭据与审计类一份），打开后按 /proc/self/fd 复核，单文件上限 4MB",
           "static int rd_cred_denied(const char *logical)" in tc
-          and "static int occ_read_denied(const char *abs)" in tc
+          and "int occ_read_denied(const char *abs)" in tc
+          and "int occ_read_fd_denied(int fd)" in tc
           and "protected_read_target(&c, name, args_json, &a, &o)" in tc
+          and "protected_bash_workdir(&c, name, args_json, &a, &o)" in tc
           and "occ_write_target_ok(" not in body and "w2_path_safe(" not in body
-          and "read_whole(abs, 4 * 1024 * 1024" in body)
+          and "read_whole(abs, 4 * 1024 * 1024, &data, &len, OCC_T_READ)" in body)
     else:
-        F("F10", "read/grep/glob 门前的只读拒绝面（凭据与审计类一份），单文件上限 4MB", False, "tool_read 函数体定位失败")
+        F("F10", "read/grep/glob 门前的只读拒绝面（凭据与审计类一份），打开后按 /proc/self/fd 复核，单文件上限 4MB", False, "tool_read 函数体定位失败")
     F("F11", "结果 8KB / glob 200 项 / grep 100 行上限",
       "#define OCC_TOOL_OUT_MAX 8192" in th and "#define GLOB_MAX_RESULTS 200" in tc
       and "#define GREP_MAX_LINES 100" in tc)
@@ -2972,8 +2974,15 @@ def render_markdown(rep):
     for t in OCC_TOOLS:
         L.append("| %s | %s | %s | %s | %s | %s | %s |" % tuple(cell(x) for x in t))
     L.append("")
-    L.append("- `read`/`grep`/`glob` 的路径限制现状（sec2 1.3，含复核补充）：凭据与审计类名单（rd_cred_denied——/etc 口令、/etc/aikernel 门面、系统级 API 令牌与 TLS 网关私钥、~/.aikernel 点名含 audit.log 与席位/桥接、私钥基名、~/.occ 会话树、/var/log/aikernel 正式审计账本（含轮转族））在门前拒，"
-             "审计一行 DENY confirm=protected；grep/glob 走查剪枝。/proc、/sys、/dev 与流状态目录只拦 file_hash 不拦这三件（范围只有凭据与审计类）。上限不变：单文件 4MB、含 NUL 拒读、默认 500 行/次、glob 200 项、grep 100 行、结果截 8KB。")
+    L.append("- `read`/`grep`/`glob` 的路径限制现状（sec2 1.3，含复核补充；打开后复核为后续收口批次所加）：凭据与审计类名单（rd_cred_denied——/etc 口令、/etc/aikernel 门面、系统级 API 令牌与 TLS 网关私钥、~/.aikernel 点名含 audit.log 与席位/桥接、私钥基名、~/.occ 会话树、/var/log/aikernel 正式审计账本（含轮转族））在门前拒，"
+             "审计一行 DENY confirm=protected；grep/glob 走查剪枝；read/grep（grep 经 read_whole，read 同）与 file_hash 在打开文件之后、读第一个字节之前按 /proc/self/fd 的真实路径再判一次名单（检查与使用之间的时间窗；解析不出来按拒）。"
+             "间接读面（路径不经模型直接参数：task read_result 的结果文件、review 的结果文件与 md5/contains 证据、编排器的 stdout 尾窗）打开前共用同一份判定 occ_read_denied，相对写法先按进程工作目录归一成绝对路径，解析不出来按读不到处理。"
+             "/proc、/sys、/dev 与流状态目录只拦 file_hash 不拦这三件（范围只有凭据与审计类）。上限不变：单文件 4MB、含 NUL 拒读、默认 500 行/次、glob 200 项、grep 100 行、结果截 8KB。")
+    L.append("- bash 的 workdir：显式给出且落在受保护树（~/.aikernel、~/.occ）=门前恒拒（不进沙箱、"
+             "一行 DENY confirm=protected、与写工具同一句拒绝文案，任何档位与确认不豁免；执行面 sb_nonroot_workdir 另有同判定兜底）；"
+             "会话工作目录落在受保护树=改走私有回退区（stderr 如实打出实际工作区，受保护树零变化）；"
+             "非 root 缺省回退工作区=数据目录（XDG_DATA_HOME 或 ~/.local/share）下的 aikernel/work（0700 懒建；先归一再判、"
+             "建完取真实路径再判一次，返回/挂载的就是归一后的路径），不在受保护树里——旧落点 $HOME/.aikernel/work 停用（不搬不删）。")
     L.append("- 宿主工具与沙箱看到的是两套文件系统，只有 bash 的工作目录是共享的（`--rw-path`）："
              "`write /tmp/x` 写的是宿主 /tmp，`bash cat /tmp/x` 看的是沙箱里的空 tmpfs。")
     L.append("- `write` 的域含整个 $HOME（`~/.aikernel` 与 `~/.occ` 除外——两棵子树任何档位都拒）："

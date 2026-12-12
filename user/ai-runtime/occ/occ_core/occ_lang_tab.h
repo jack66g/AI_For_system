@@ -692,6 +692,12 @@ static const struct {
 	{ "memory: 写回=%s · 检索/注入=始终开启 · 服务=%s · 本会话写回配额=%s · 最近写回=%s", "memory: writeback=%s · retrieval/injection=always on · service=%s · session writeback quota=%s · last writeback=%s" },
 	{ "ERROR: DENIED: 目标在受保护目录 ~/.aikernel 内——那里放着审计记录、模型密钥、桌面席位令牌和您的会话，AI 的写类工具不得改动，任何档位与确认都不放行（模型与语言设置请走 /models、/config、/lang 或桌面设置页）：", "ERROR: DENIED: the target is inside the protected directory ~/.aikernel: it holds the audit trail, model keys, the desktop seat token and your sessions; the AI's write tools may not change it at any tier or with any confirmation (for model and language settings use /models, /config, /lang or the desktop settings page):" },
 	{ "ERROR: DENIED: 路径命中只读拒绝面（AI 凭据、审计账本、桌面席位令牌、桥接凭据、系统口令/私钥、会话库）——只读工具不读取：", "ERROR: DENIED: the path hits the read-only denial list (AI credentials, audit ledger, desktop seat tokens, bridge credentials, system passwords and private keys, the session library) — read-only tools do not read it:" },
+	{ "read_result 结果文件路径命中只读拒绝面（AI 凭据、审计账本、桌面席位令牌、桥接凭据、系统口令/私钥、会话库）——不读取：", "read_result: the result file path hits the read-only denial list (AI credentials, audit ledger, desktop seat tokens, bridge credentials, system passwords and private keys, the session library) -- not reading:" },
+	{ "md5 证据目标命中只读拒绝面——不读取：%.80s", "the md5 evidence target hits the read-only denial list -- not reading: %.80s" },
+	{ "断言目标命中只读拒绝面——不读取：%.80s", "the contains-evidence target hits the read-only denial list -- not reading: %.80s" },
+	{ "ERROR: bash 工具不可用：非 root 工作区不可用（需属主=调用者的可写目录，或 /var/ai/work/<user> / 数据目录（XDG_DATA_HOME 或 ~/.local/share）下的 aikernel/work 可写）。拒绝执行（不降级裸跑）。", "ERROR: the bash tool is unavailable: the non-root workspace is unavailable (needs a writable directory owned by the caller, or /var/ai/work/<user> / aikernel/work under the data directory (XDG_DATA_HOME or ~/.local/share) writable). Refusing to run (no bare fallback)." },
+	{ "非 root 工作区不可用（需属主=调用者的可写目录，或 /var/ai/work/<user> / 数据目录（XDG_DATA_HOME 或 ~/.local/share）下的 aikernel/work 可写）；/~ 拒绝执行（不降级裸跑）", "the non-root workspace is unavailable (needs a writable directory owned by the caller, or /var/ai/work/<user> / aikernel/work under the data directory (XDG_DATA_HOME or ~/.local/share) writable); /~ refuses to run (no bare fallback)" },
+	{ "occ_orch_spawn: 路径参数过长（result/stdout/stderr 超出运行时缓冲）", "occ_orch_spawn: a path argument is too long (result/stdout/stderr exceed the runtime buffers)" },
 };
 
 #endif /* _TUI_LANG_TAB_H */

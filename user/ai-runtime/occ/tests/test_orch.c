@@ -2284,6 +2284,218 @@ static int unit_main(void)
 		}
 	}
 
+	/* ===== 间接读面：名单判在打开之前 =====
+	 * 两路可指到凭据/审计件（读点调查结论）：task read_result 的结
+	 * 果文件路径（注册表 miss 时任务事件流 kind='result_file' 兜底
+	 * ——事件可经 occ_task_note_kind 的白名单面或同 uid 直改库写入
+	 * 任意 path）；编排器 stdout 尾窗（spawn 参数 stdout_path 由调
+	 * 用方给，可指任意路径）。命中即不读：read_result 回话不带内
+	 * 容、stdout 尾窗如实缺席；各落一行 DENY/protected 审计。夹具
+	 * 密钥一律假值。 */
+	{
+		char prot[400], pdir[300], args[700], err2[256];
+		char tid2[OCC_ID_LEN];
+		occ_orch *o2;
+		occ_tool_ctx tc2;
+		occ_tool_result tr2;
+		occ_task_row trow2;
+
+		snprintf(pdir, sizeof(pdir), "%s/orchface/.aikernel", tmpdir);
+		{
+			char pd0[300];
+
+			snprintf(pd0, sizeof(pd0), "%s/orchface", tmpdir);
+			mkdir(pd0, 0700);
+		}
+		mkdir(pdir, 0700);
+		snprintf(prot, sizeof(prot), "%s/model.toml", pdir);
+		{
+			FILE *pf = fopen(prot, "w");
+
+			if (pf) {
+				fputs("fixture-not-a-key\n", pf);
+				fclose(pf);
+			}
+		}
+
+		/* read_result：事件流兜底路（新 orch 运行时=注册表空）。
+		 * 旧源码把受保护件头 4096 字节读进回话（红）；新源码回话
+		 * 只报拒绝（绿）。 */
+		OK(occ_task_create(g_db, g_psid, "orchface-read", "{}", 2,
+				   &trow2, err2, sizeof(err2)) == 0,
+		   "orchf-create");
+		snprintf(tid2, sizeof(tid2), "%s", trow2.id);
+		occ_task_row_free(&trow2);
+		{
+			char pj[600];
+
+			snprintf(pj, sizeof(pj), "{\"path\":\"%.256s\"}",
+				 prot);
+			OK(occ_task_note_kind(g_db, tid2,
+					      OCC_TASK_EV_RESULT_FILE, pj,
+					      err2, sizeof(err2)) == 0,
+			   "orchf-note-result-file");
+		}
+		o2 = occ_orch_new(g_db);
+		OK(o2 != NULL, "orchf-new-runtime");
+		if (o2) {
+			memset(&tc2, 0, sizeof(tc2));
+			tc2.workdir = tmpdir;
+			tc2.session_id = g_psid;
+			tc2.orch = o2;
+			tc2.db = g_db;
+			tc2.timeout_ms = 15000;
+			g_audit_n = 0;
+			snprintf(args, sizeof(args),
+				 "{\"action\":\"read_result\","
+				 "\"task_id\":\"%s\"}", tid2);
+			memset(&tr2, 0, sizeof(tr2));
+			occ_tool_exec(&tc2, "task", "call_orchf_rr", args,
+				      &tr2);
+			OK(tr2.text &&
+			   strstr(tr2.text, "命中只读拒绝面") &&
+			   !strstr(tr2.text, "fixture-not-a-key"),
+			   "orchf-read-result-denied");
+			OK(audit_find("tool=task") &&
+			   audit_find("result=DENY") &&
+			   audit_find("confirm=protected"),
+			   "orchf-read-result-audit");
+			occ_tool_result_free(&tr2);
+		}
+		occ_orch_free(o2);
+
+		/* stdout 尾窗：spawn 参数路（调用方可指任意路径）。旧源码
+		 * 把 stdout 文件尾部读回结果（红）；新源码尾窗如实缺席
+		 * （绿）。子进程的 stdout 落盘走它自己的写面，与本读面无
+		 * 关——夹具内容被截断不影响按路径判的断言。 */
+		{
+			occ_orch_spawn_opts so2;
+			occ_orch_child *cp = NULL;
+			occ_orch_result r2;
+
+			memset(&so2, 0, sizeof(so2));
+			so2.prompt = "sim:ok";
+			so2.parent_session = g_psid;
+			so2.occ_bin = self_bin;
+			so2.env = g_sim_env;
+			so2.timeout_ms = 15000;
+			so2.stdout_path = prot;
+			g_audit_n = 0;
+			OK(occ_orch_spawn(g_o, &so2, &cp, err2,
+					  sizeof(err2)) == OCC_ORCH_OK,
+			   "orchf-stdout-spawn");
+			if (cp) {
+				memset(&r2, 0, sizeof(r2));
+				OK(occ_orch_wait(cp, &r2, err2,
+						 sizeof(err2)) == 0,
+				   "orchf-stdout-wait");
+				OK(r2.stdout_tail == NULL,
+				   "orchf-stdout-tail-absent");
+				OK(audit_find("tool=orch") &&
+				   audit_find("result=DENY") &&
+				   audit_find("confirm=protected"),
+				   "orchf-stdout-audit");
+				occ_orch_result_free(&r2);
+			}
+		}
+
+		/* stdout 尾窗（相对写法）：相对路径按进程工作目录归一后再
+		 * 判——旧码对不以 / 开头的路径直接放行（绕过判定就去
+		 * open，读回子进程写进受保护件的内容，红）；新码归一后命
+		 * 中名单，尾窗如实缺席（绿）。子进程继承同一工作目录，写
+		 * 面照旧。 */
+		{
+			occ_orch_spawn_opts so3;
+			occ_orch_child *cp = NULL;
+			occ_orch_result r2;
+			char cwd3[600];
+
+			OK(getcwd(cwd3, sizeof(cwd3)) != NULL,
+			   "orchf-rel-cwd");
+			OK(chdir(tmpdir) == 0, "orchf-rel-chdir");
+			memset(&so3, 0, sizeof(so3));
+			so3.prompt = "sim:ok";
+			so3.parent_session = g_psid;
+			so3.occ_bin = self_bin;
+			so3.env = g_sim_env;
+			so3.timeout_ms = 15000;
+			so3.stdout_path = "orchface/.aikernel/model.toml";
+			g_audit_n = 0;
+			OK(occ_orch_spawn(g_o, &so3, &cp, err2,
+					  sizeof(err2)) == OCC_ORCH_OK,
+			   "orchf-rel-spawn");
+			if (cp) {
+				memset(&r2, 0, sizeof(r2));
+				OK(occ_orch_wait(cp, &r2, err2,
+						 sizeof(err2)) == 0,
+				   "orchf-rel-wait");
+				OK(r2.stdout_tail == NULL,
+				   "orchf-rel-tail-absent");
+				OK(r2.stdout_tail == NULL ||
+				   strstr(r2.stdout_tail,
+					  "fixture-not-a-key") == NULL,
+				   "orchf-rel-tail-no-content");
+				OK(audit_find("tool=orch") &&
+				   audit_find("result=DENY") &&
+				   audit_find("confirm=protected"),
+				   "orchf-rel-audit");
+				occ_orch_result_free(&r2);
+			}
+			OK(chdir(cwd3) == 0, "orchf-rel-cwd-restore");
+		}
+
+		/* 路径参数超长：运行时缓冲按现状如实拒绝（旧码 snprintf 静
+		 * 默截断——截断后的路径可能指到另一个真实存在的文件，尾窗
+		 * /结果文件的判与读都会落到错的对象上）。改前红：旧码放行
+		 * （rc=OCC_ORCH_OK），断言「拒绝」恒不成立。 */
+		{
+			occ_orch_spawn_opts so4;
+			occ_orch_child *cp = NULL;
+			char longp[1400];
+			size_t off;
+			int i;
+
+			snprintf(longp, sizeof(longp), "%s/orchdeep", tmpdir);
+			mkdir(longp, 0700);
+			off = strlen(longp);
+			for (i = 0; i < 34 && off + 40 < sizeof(longp); i++) {
+				off += (size_t)snprintf(
+					longp + off, sizeof(longp) - off,
+					"/oooooooooooooooooooooooooooooooo");
+				mkdir(longp, 0700);
+			}
+			OK(strlen(longp) > 200, "orchf-longpath-built");
+
+			memset(&so4, 0, sizeof(so4));
+			so4.prompt = "sim:ok";
+			so4.parent_session = g_psid;
+			so4.occ_bin = self_bin;
+			so4.env = g_sim_env;
+			so4.timeout_ms = 15000;
+			so4.stdout_path = longp;
+			OK(occ_orch_spawn(g_o, &so4, &cp, err2,
+					  sizeof(err2)) != OCC_ORCH_OK,
+			   "orchf-long-stdout-refused");
+			OK(strstr(err2, "路径参数过长") != NULL,
+			   "orchf-long-stdout-err");
+			OK(cp == NULL, "orchf-long-stdout-no-child");
+
+			memset(&so4, 0, sizeof(so4));
+			so4.prompt = "sim:ok";
+			so4.parent_session = g_psid;
+			so4.occ_bin = self_bin;
+			so4.env = g_sim_env;
+			so4.timeout_ms = 15000;
+			so4.result_path = longp;
+			OK(occ_orch_spawn(g_o, &so4, &cp, err2,
+					  sizeof(err2)) != OCC_ORCH_OK,
+			   "orchf-long-result-refused");
+			OK(strstr(err2, "路径参数过长") != NULL,
+			   "orchf-long-result-err");
+			OK(cp == NULL, "orchf-long-result-no-child");
+		}
+	}
+
 	occ_orch_free(g_o);
 	occ_db_close(g_db);
 	/* OCC_ORCH_KEEP=1：保留夹具目录（压测诊断用；正常跑清理） */

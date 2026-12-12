@@ -436,14 +436,27 @@ static int sb_home_path(char *buf, size_t len)
 }
 
 /* 非 root 工作区两级回退：/var/ai/work/<user>（控制台登录预建，可写
- * 且属主=调用者才用）→ $HOME/.aikernel/work（0700 懒建）。两者都不
- * 可用=诚实拒绝（调用方 fail-closed）。 */
+ * 且属主=调用者才用）→ ${XDG_DATA_HOME:-$HOME/.local/share}/aikernel/
+ * work（0700 懒建）。两者都不可用=诚实拒绝（调用方 fail-closed）。
+ * 回退落点不在受保护树里（~/.aikernel 是审计/密钥/会话的树，沙箱工
+ * 作区不与它同住一棵树；XDG 的数据位=持久、不被清理工具扫——工作文
+ * 件要留得住）。旧落点 $HOME/.aikernel/work 自此停用：不搬内容、不
+ * 删目录、不做迁移开关，旧目录留在原地（用户资产零触碰）。XDG_DATA_
+ * HOME 按 spec 只认绝对路径，未设/空/相对/含 .. 一律按未设走缺省。
+ * 拼出来的路径先归一（base 里可能带链接分量——被指进受保护树是同一
+ * 类环境错配），断言、建目录、属主/可写校验都按归一路径走；建完再取
+ * 一次真实路径并再判一次，返回给调用方挂载的就是这个最终真实路径
+ * （判的就是挂的）。两处判定任一命中受保护树 → fail-closed 拒绝，
+ * 绝不把受保护树当工作区挂进沙箱。 */
 static int sb_private_workdir(char *buf, size_t len)
 {
 	char udir[256];
 	char home[PATH_MAX];
+	char base[PATH_MAX];
 	char wdir[PATH_MAX];
+	char real[PATH_MAX];
 	struct stat st;
+	const char *xdg;
 	int n;
 
 	if (occ_sandbox_user_workdir_for(geteuid(), udir, sizeof(udir)) == 0) {
@@ -464,25 +477,82 @@ static int sb_private_workdir(char *buf, size_t len)
 	}
 	if (sb_home_path(home, sizeof(home)))
 		return -1;
-	n = snprintf(wdir, sizeof(wdir), "%s/.aikernel", home);
+	xdg = getenv("XDG_DATA_HOME");
+	if (xdg && xdg[0] && xdg[0] == '/' && !strstr(xdg, "..") &&
+	    strlen(xdg) + 24 < sizeof(base)) {
+		n = snprintf(base, sizeof(base), "%s", xdg);
+	} else {
+		n = snprintf(base, sizeof(base), "%s/.local/share", home);
+	}
+	if (n < 0 || (size_t)n >= sizeof(base))
+		return -1;
+	n = snprintf(wdir, sizeof(wdir), "%s/aikernel/work", base);
 	if (n < 0 || (size_t)n >= sizeof(wdir))
 		return -1;
-	if (mkdir(wdir, 0700) && errno != EEXIST)
+	/* 字面拼出来的路径先归一：base 里可能带链接分量（XDG_DATA_HOME
+	 * 或 ~/.local/share 本身被指到别处、<base>/aikernel 预置为链接都
+	 * 是同一类环境错配），断言与建目录都按归一后的走；解析不出来=
+	 * 看不清，按拒处理（不建）。 */
+	if (occ_resolve_path(NULL, wdir, real, sizeof(real)))
 		return -1;
-	if (stat(wdir, &st) || !S_ISDIR(st.st_mode) ||
-	    st.st_uid != geteuid())
+	/* 回退区不得落在受保护树（断言；判的是归一路径。环境错配时诚实
+	 * 拒绝，不另找地方——fail-closed）。 */
+	if (occ_abs_under_home_protected(real))
 		return -1;
-	if ((st.st_mode & 077) && chmod(wdir, 0700))
+	/* 逐级补齐 real 的父链（缺哪级建哪级，0700；已存在的照过——数据
+	 * 目录的归属本就归用户）。落点与其上一级（…/aikernel）按基线口
+	 * 径两级各严查一遍：目录、属主=调用者、权限位收敛 0700——父级
+	 * 归外来用户时（非常规 XDG 指到世界可写目录等），外来者可预置/
+	 * 换走工作区，父级不查就是给人留门。哪一级建不了/属主不对/不可
+	 * 写=诚实拒绝，不再退到别处。 */
+	{
+		char comp[PATH_MAX];
+		size_t rl = strlen(real);
+		size_t i;
+		char save;
+
+		if (rl + 24 >= sizeof(comp))
+			return -1;
+		memcpy(comp, real, rl + 1);
+		for (i = 1; i <= rl; i++) {
+			if (comp[i] != '/' && comp[i] != '\0')
+				continue;
+			save = comp[i];
+			comp[i] = '\0';
+			mkdir(comp, 0700);	/* EEXIST 照过 */
+			comp[i] = save;
+		}
+	}
+	{
+		char parent[PATH_MAX];
+		size_t rl = strlen(real);
+		char *slash;
+
+		if (rl + 2 > sizeof(parent))
+			return -1;
+		memcpy(parent, real, rl + 1);
+		slash = strrchr(parent, '/');
+		if (!slash || slash == parent)
+			return -1;
+		*slash = '\0';
+		if (stat(parent, &st) || !S_ISDIR(st.st_mode) ||
+		    st.st_uid != geteuid())
+			return -1;
+		if ((st.st_mode & 077) && chmod(parent, 0700))
+			return -1;
+	}
+	if (mkdir(real, 0700) && errno != EEXIST)
 		return -1;
-	n = snprintf(wdir, sizeof(wdir), "%s/.aikernel/work", home);
-	if (n < 0 || (size_t)n >= sizeof(wdir))
+	if (stat(real, &st) || !S_ISDIR(st.st_mode) ||
+	    st.st_uid != geteuid() || access(real, W_OK | X_OK))
 		return -1;
-	if (mkdir(wdir, 0700) && errno != EEXIST)
+	if ((st.st_mode & 077) && chmod(real, 0700))
 		return -1;
-	if (stat(wdir, &st) || !S_ISDIR(st.st_mode) ||
-	    st.st_uid != geteuid() || access(wdir, W_OK | X_OK))
+	/* 建完再取一次真实路径并再判一次——挂载用的就是它（判的就是挂
+	 * 的）。取不到=看不清，按拒处理。 */
+	if (!realpath(real, wdir))
 		return -1;
-	if ((st.st_mode & 077) && chmod(wdir, 0700))
+	if (occ_abs_under_home_protected(wdir))
 		return -1;
 	snprintf(buf, len, "%s", wdir);
 	return 0;
@@ -490,9 +560,13 @@ static int sb_private_workdir(char *buf, size_t len)
 
 /*
  * 非 root workdir 收口。显式 workdir：属主必须是调用者且可写，且不
- * 能是整个家目录//home//（只 bind 该目录本身，绝不 bind 整个家目录）。
- * 默认 workdir：调用者拥有的可写具体目录可用；共享 /var/ai/work、
- * 系统目录、家目录根、不可写目录一律改走两级私有回退。
+ * 能是整个家目录//home//（只 bind 该目录本身，绝不 bind 整个家目录）；
+ * 也不能是受保护树（~/.aikernel、~/.occ）——沙箱把它们读写挂入的话，
+ * 沙箱内一条命令就能改审计记录、模型密钥、会话库；命中=返回 -2（调
+ * 用方回与写工具同一句拒绝文案），区别于 -1（不可用=诚实拒绝）。
+ * 默认 workdir（会话工作目录）：调用者拥有的可写具体目录可用；落在
+ * 受保护树的（在那里启动等）与共享 /var/ai/work、系统目录、家目录根、
+ * 不可写目录一律改走私有回退区——用的哪个工作区由 stderr 如实打出。
  */
 static int sb_nonroot_workdir(const occ_tool_ctx *ctx,
 			      const char *workdir_arg, char *workdir,
@@ -503,6 +577,12 @@ static int sb_nonroot_workdir(const occ_tool_ctx *ctx,
 	char home[PATH_MAX];
 
 	if (explicit_wd) {
+		/* 受保护树强判定（与写工具门前同一份：字面、字面规范化、
+		 * /root/<树> 不看 HOME、链接跟到目标、跟不动按拒）。workdir
+		 * 已由调用方 realpath 归一，这里再判一遍——判定的是挂载
+		 * 用的真源路径，门后到挂载之间的换链在这里被抓住。 */
+		if (occ_abs_under_home_protected(workdir))
+			return -2;
 		if (stat(workdir, &st) || !S_ISDIR(st.st_mode) ||
 		    st.st_uid != geteuid() || access(workdir, W_OK | X_OK))
 			return -1;
@@ -523,6 +603,23 @@ static int sb_nonroot_workdir(const occ_tool_ctx *ctx,
 		if (!private_needed && sb_home_path(home, sizeof(home)) == 0 &&
 		    strcmp(workdir, home) == 0)
 			private_needed = 1;
+		/* 会话工作目录落在受保护树（比如在 ~/.aikernel 或 ~/.occ 里
+		 * 启动）＝读写挂进去就是把审计记录、模型密钥、会话交给沙箱
+		 * 里的命令——与家目录根、共享目录同款：改走私有回退区（用
+		 * 的哪个工作区，下面 stderr 那行会如实打出，不是静默换）。
+		 * 判之前先按内核解析的样子归一——两个入口的默认分支已归一，
+		 * 这里再归一一遍作兜底：中间分量的符号链接只有归一才看得见
+		 * （occ_abs_under_home_protected 只跟末分量的链接）。归一出
+		 * 不来按看不清处理：改走私有回退区（回退区自己另有归一两段
+		 * 判定兜底）。 */
+		if (!private_needed) {
+			char norm[PATH_MAX];
+
+			if (occ_resolve_path(".", workdir, norm,
+					     sizeof(norm)) != 0 ||
+			    occ_abs_under_home_protected(norm))
+				private_needed = 1;
+		}
 		if (!private_needed)
 			return 0;
 		if (sb_private_workdir(workdir, len))
@@ -783,10 +880,22 @@ int occ_sandbox_bash(const occ_tool_ctx *ctx, const char *command,
 			return -1;
 		}
 	} else {
-		if (ctx->workdir && ctx->workdir[0])
+		if (ctx->workdir && ctx->workdir[0]) {
 			snprintf(workdir, sizeof(workdir), "%s",
 				 ctx->workdir);
-		else if (!getcwd(workdir, sizeof(workdir))) {
+			/* 会话工作目录按内核解析的样子归一（相对折到进程
+			 * 工作目录、存在的链接分量折掉）——下面的受保护判
+			 * 定与 --rw-path 挂载吃的就是这个；归一不出来（目录
+			 * 不存在等）留给上面的 stat 按现状处理。 */
+			{
+				char norm[PATH_MAX];
+
+				if (occ_resolve_path(".", workdir, norm,
+						     sizeof(norm)) == 0)
+					snprintf(workdir, sizeof(workdir),
+						 "%s", norm);
+			}
+		} else if (!getcwd(workdir, sizeof(workdir))) {
 			occ_ob_puts(o, L_("ERROR: bash 无法确定工作目录"));
 			return -1;
 		}
@@ -801,15 +910,26 @@ int occ_sandbox_bash(const occ_tool_ctx *ctx, const char *command,
 	}
 
 	/* 1b) CON-02(d)：非 root 工作区收口——显式 workdir 须属主=调用
-	 * 者且可写；默认 workdir 为共享 /var/ai/work、系统目录、家目录根
-	 * 或不可写目录时，回退 /var/ai/work/<user>（可写才用）→
-	 * $HOME/.aikernel/work（0700 懒建）。root（euid==0）不进入本块，
-	 * 共享路径语义不变；两级回退都不可用=诚实拒绝（不降级裸跑）。 */
-	if (geteuid() != 0 &&
-	    sb_nonroot_workdir(ctx, workdir_arg, workdir,
-			       sizeof(workdir))) {
-		occ_ob_puts(o, L_("ERROR: bash 工具不可用：非 root 工作区不可用（需属主=调用者的可写目录，或 /var/ai/work/<user> / $HOME/.aikernel/work 可写）。拒绝执行（不降级裸跑）。"));
-		return -1;
+	 * 者且可写、不得是受保护树（-2：与写工具门前同一句拒绝文案，一
+	 * 行 DENY/protected 审计——门前判定在不经 occ_tool_exec 的调用方
+	 * 那里缺席，执行面是兜底）；默认 workdir 为共享 /var/ai/work、系
+	 * 统目录、家目录根或不可写目录时，回退 /var/ai/work/<user>（可写
+	 * 才用）→ 数据目录（XDG_DATA_HOME 或 ~/.local/share）下的
+	 * aikernel/work（0700 懒建）。root（euid==0）不进入本块，共享路
+	 * 径语义不变；两级回退都不可用=诚实拒绝（不降级裸跑）。 */
+	if (geteuid() != 0) {
+		int swd = sb_nonroot_workdir(ctx, workdir_arg, workdir,
+					     sizeof(workdir));
+
+		if (swd == -2) {
+			occ_audit_deny_protected(OCC_T_BASH, NULL);
+			occ_write_target_refusal(o, workdir);
+			return -1;
+		}
+		if (swd) {
+			occ_ob_puts(o, L_("ERROR: bash 工具不可用：非 root 工作区不可用（需属主=调用者的可写目录，或 /var/ai/work/<user> / 数据目录（XDG_DATA_HOME 或 ~/.local/share）下的 aikernel/work 可写）。拒绝执行（不降级裸跑）。"));
+			return -1;
+		}
 	}
 
 	/* 2) 区名（一调用一区） */
@@ -1176,10 +1296,22 @@ int occ_sandbox_bash_ex(const occ_tool_ctx *ctx, const char *command,
 			return 0;
 		}
 	} else {
-		if (ctx->workdir && ctx->workdir[0])
+		if (ctx->workdir && ctx->workdir[0]) {
 			snprintf(workdir, sizeof(workdir), "%s",
 				 ctx->workdir);
-		else if (!getcwd(workdir, sizeof(workdir))) {
+			/* 会话工作目录按内核解析的样子归一（相对折到进程
+			 * 工作目录、存在的链接分量折掉）——受保护判定与
+			 * --rw-path 挂载吃的就是这个；归一不出来（目录不存
+			 * 在等）留给上面的 stat 按现状处理。 */
+			{
+				char norm[PATH_MAX];
+
+				if (occ_resolve_path(".", workdir, norm,
+						     sizeof(norm)) == 0)
+					snprintf(workdir, sizeof(workdir),
+						 "%s", norm);
+			}
+		} else if (!getcwd(workdir, sizeof(workdir))) {
 			snprintf(res->err, sizeof(res->err), "%s",
 				 L_("无法确定工作目录"));
 			res->rc = -1;
@@ -1196,14 +1328,30 @@ int occ_sandbox_bash_ex(const occ_tool_ctx *ctx, const char *command,
 		}
 	}
 
-	/* 1b) CON-02(d)：非 root 工作区两级回退（同旧入口；都不可用=拒） */
-	if (geteuid() != 0 &&
-	    sb_nonroot_workdir(ctx, workdir_arg, workdir,
-			       sizeof(workdir))) {
-		snprintf(res->err, sizeof(res->err), "%s",
-			 L_("非 root 工作区不可用（需属主=调用者的可写目录，或 /var/ai/work/<user> / $HOME/.aikernel/work 可写）；/~ 拒绝执行（不降级裸跑）"));
-		res->rc = -1;
-		return 0;
+	/* 1b) CON-02(d)：非 root 工作区两级回退（同旧入口；显式 workdir
+	 * 指进受保护树=-2：与写工具门前同一句拒绝文案 + 一行 DENY/
+	 * protected 审计；都不可用=诚实拒绝） */
+	if (geteuid() != 0) {
+		int swd = sb_nonroot_workdir(ctx, workdir_arg, workdir,
+					     sizeof(workdir));
+
+		if (swd == -2) {
+			occ_obuf ob;
+
+			memset(&ob, 0, sizeof(ob));
+			occ_audit_deny_protected(OCC_T_BASH, NULL);
+			occ_write_target_refusal(&ob, workdir);
+			snprintf(res->err, sizeof(res->err), "%.450s",
+				 ob.buf);
+			res->rc = -1;
+			return 0;
+		}
+		if (swd) {
+			snprintf(res->err, sizeof(res->err), "%s",
+				 L_("非 root 工作区不可用（需属主=调用者的可写目录，或 /var/ai/work/<user> / 数据目录（XDG_DATA_HOME 或 ~/.local/share）下的 aikernel/work 可写）；/~ 拒绝执行（不降级裸跑）"));
+			res->rc = -1;
+			return 0;
+		}
 	}
 
 	/* 2) 区名（一调用一区） */
