@@ -233,6 +233,40 @@ ENTRIES = [
          recipe=None, postprocess="none", mode="0755",
          installer="refresh", commit_paths=["factory/usr/local/libexec/aikernel/desktop-extra-component"],
          note="B7-1 desktop Web/X11 runtime component transaction helper"),
+    # --- the seat interface face and its shipped license files ---------
+    dict(path="/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+         kind="asset",
+         src="factory/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+         recipe=None, postprocess="none", mode="0644", installer="refresh",
+         commit_paths=["factory/usr/share/fonts/opentype/noto/"
+                       "NotoSansCJK-Regular.ttc"],
+         note="the interface face desktop-seat and the native desktop "
+              "tests both name (face index 2 = Noto Sans CJK SC); without "
+              "this entry the seat silently fell back to the wqy-microhei "
+              "face, so shipped machines drew with a font the build-machine "
+              "gates never measured; upstream fonts-noto-cjk "
+              "1:20220127+repack1-1 (Sans 2.004), OFL 1.1 (copyright "
+              "2014-2021 Adobe per the name table), full text shipped at "
+              "/usr/share/doc/fonts-noto-cjk/LICENSE, same upstream drop "
+              "as the locked NotoSansMonoCJKsc-Regular.otf"),
+    dict(path="/usr/share/doc/fonts-noto-cjk/LICENSE",
+         kind="asset",
+         src="factory/usr/share/doc/fonts-noto-cjk/LICENSE",
+         recipe=None, postprocess="none", mode="0644", installer="refresh",
+         commit_paths=["factory/usr/share/doc/fonts-noto-cjk/LICENSE"],
+         note="copyright notice and the full OFL 1.1 text shipped with "
+              "the seat face fonts; the upstream LICENSE file starts "
+              "directly with the license declaration, so this copy "
+              "prepends the name-table copyright notice and keeps the "
+              "upstream text verbatim (commit 523d033d6cb47f4a80c58a35753646f5c3608a78, "
+              "git blob d952d62c065f3f35fb83a173496e90b21525aef3)"),
+    dict(path="/usr/local/share/aikernel/fonts/LICENSE",
+         kind="asset",
+         src="factory/usr/local/share/aikernel/fonts/LICENSE",
+         recipe=None, postprocess="none", mode="0644", installer="refresh",
+         commit_paths=["factory/usr/local/share/aikernel/fonts/LICENSE"],
+         note="the same license file shipped next to the mono face "
+              "installed by stage_noto_font.py"),
     dict(path="/usr/local/sbin/aik-backup", kind="script",
          src="factory/usr/local/sbin/aik-backup",
          recipe=None, postprocess="none", mode="0755",
@@ -535,6 +569,23 @@ def snapshot_ref(root):
 
 def factory_path(root, rel):
     return os.path.join(root, rel.lstrip("/"))
+
+
+def missing_refresh_artifacts(repo):
+    """Refresh-installed pieces whose repo artifact does not exist.
+
+    The refresh script calls this before the install loop so a build
+    stops up front with the full list; a checkout missing one file
+    (say, a newly tracked font) must fail honestly instead of dropping
+    that file from the image silently.
+    """
+    out = []
+    for e in ENTRIES:
+        if e["installer"] != "refresh" or not e.get("src"):
+            continue
+        if not os.path.isfile(os.path.join(repo, e["src"])):
+            out.append((e["path"], e["src"], e.get("recipe")))
+    return out
 
 
 # ---------------------------------------------------------------------------

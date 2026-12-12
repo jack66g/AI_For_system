@@ -83,6 +83,10 @@ B7-2（17.15.0）起：`usr/local/bin/fbterm` 是本目录的底座包装器（�
 
 B7-3（17.15.0）起：会话阶段（无 `AIK_CONSOLE_GATE_ONLY`）的包装器先播 ≤0.6s ASCII 动画，首次会话再打印 `etc/aikernel/first-boot-guide.txt` 一屏（任意键跳过，最多 1.2s），清屏后 `exec /usr/bin/fbterm`；门分支与串口席位不变。指南由 `build/gen_first_boot_guide.py` 从 `docs/architecture/ai-runtime/occ-capability-baseline.md` 的 26 件运行时口径生成（不用 tools.json 的 237 件注册表），漂移由 `tests/packaging/test_first_boot_guide.py` 拦截。`/root/README.md` 与指南随 refresh 安装，README 的 `@VERSION@` 由 refresh 的版本串循环替换。
 
+## 席位界面字体
+
+`usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc` 自本批起随出厂清单走：refresh 按 `packaging/factory/factory_manifest.py` 的条目从本目录安装（0644，root:root；落点目录由 refresh 预建），**两版 ISO 都带**。`desktop-seat` 指名它（第 2 张脸 = Noto Sans CJK SC），读不到才退回 `/usr/share/fonts/truetype/wqy/wqy-microhei.ttc`（第 0 张脸）——清单缺它时，构建机像素门禁量的是 Noto、装出来的机器画的却是文泉驿，实拍与量测对不上。来源 Ubuntu 22.04 包 `fonts-noto-cjk 1:20220127+repack1-1`（上游 noto-cjk Sans 2.004 投放），19,484,784 字节，sha256 `b76b0433203017ca80401b2ee0dd69350349871c4b19d504c34dbdd80541690a`；许可证 SIL OFL 1.1，随厂带全文两份（同一字节）：`/usr/share/doc/fonts-noto-cjk/LICENSE`（席位面）与 `/usr/local/share/aikernel/fonts/LICENSE`（等宽面旁）。文件头部是字体名表的版权署名（© 2014-2021 Adobe），正文为上游 noto-cjk 仓库 `523d033d…` 提交的 LICENSE 逐字全文（git blob `d952d62c…`，与锁内等宽条目引用一致；上游原文件不含版权行，合成时保留其逐字内容）。清单条目照字体本体同款（asset、refresh、0644），落点目录由 refresh 预建。与锁内的 `NotoSansMonoCJKsc-Regular.otf` 同一上游投放。测试：`tests/packaging/test_factory_seat_font.py`（条目形状、字节钉死、两版 tar 卫生不排除它、镜像对账口径覆盖、缺件诚实失败）。
+
 ## 秘密与安全
 
 - 本目录不含 `model.toml`、API token、SSH host key 或任何私钥。`aik-token` 在安装/运维时生成。

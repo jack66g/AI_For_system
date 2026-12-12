@@ -142,6 +142,19 @@ if KERNEL_MANIFEST:
 #    单一清单=packaging/factory/factory_manifest.py；这里只装 installer=="refresh" 的件。
 #    每件装后立刻断言 md5 == 后处理后的仓内件；strip 只在临时副本上做，
 #    绝不改仓内产物（旧 build-rootfs.sh 的就地 strip 不再沿用）。
+# 席位界面字体的落点目录：install_file 不建父目录，出厂基础镜像只有
+# truetype/wqy 一棵字体树，没有 opentype/noto。
+ensure_dir("/usr/share/fonts/opentype/noto", 0o755)
+# 随厂许可证文件的落点目录：出厂树没有上游字体包的 doc 子目录。
+ensure_dir("/usr/share/doc/fonts-noto-cjk", 0o755)
+# 先清点缺件再动手：缺任何一件（含新入库的字体面）都在开工前报全
+# 名单并中止，绝不静默少装一个文件。
+_missing = FM.missing_refresh_artifacts(REPO)
+assert not _missing, (
+    "ENG-14: %d refresh-installed pieces lack their repo artifact\n%s"
+    % (len(_missing),
+       "\n".join("  %s <- %s (build it first: %s)"
+                 % (p, s, r or "(no recipe)") for p, s, r in _missing)))
 ensure_dir("/usr/local/libexec/aikernel", 0o755)
 _n_inst = 0
 for _e in FM.ENTRIES:
@@ -340,6 +353,12 @@ upg = open(ROOT + "/usr/local/sbin/aik-upgrade",
 assert "userland" in upg, "aik-upgrade lacks W-7 userland channel"
 fonts = open(ROOT + "/etc/fonts/fonts.conf", encoding="utf-8").read()
 assert "Noto Sans Mono CJK SC" in fonts, "P-34 CJK prefer missing"
+# 席位界面字体锚：desktop-seat 指名的 Noto 面（face 2）必须在出厂树；
+# 缺了它会静默退回文泉驿面——装出来的机器和构建机量测的就不是一套字。
+_seat_font = ROOT + "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"
+assert os.path.isfile(_seat_font), "seat interface font missing: " + _seat_font
+print("seat font: %s (%d bytes)"
+      % (_seat_font, os.path.getsize(_seat_font)))
 quiet = open(ROOT + "/etc/sysctl.d/50-aik-console-quiet.conf",
              encoding="utf-8").read()
 assert "kernel.printk" in quiet, "P-38 printk quiet missing"

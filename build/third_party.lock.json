@@ -564,19 +564,48 @@
    }
   },
   {
+   "distribution": "Noto Sans CJK Sans2.004 上游提交 523d033d6cb47f4a80c58a35753646f5c3608a78 的比例字 TTC（含十张区域面，face 2 = 简体中文），字节取自 Ubuntu 22.04 包 fonts-noto-cjk 1:20220127+repack1-1 的原文件。",
+   "factory_paths": [
+    "/usr/share/doc/fonts-noto-cjk/LICENSE",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"
+   ],
+   "license": [
+    "OFL-1.1"
+   ],
+   "license_evidence": "字体名表 license 项（nid13/14）与随厂 LICENSE 文件 /usr/share/doc/fonts-noto-cjk/LICENSE（版权署名 © 2014-2021 Adobe 取自名表 nid0，正文为上游逐字全文）；上游 https://github.com/notofonts/noto-cjk/blob/523d033d6cb47f4a80c58a35753646f5c3608a78/LICENSE，Git blob d952d62c065f3f35fb83a173496e90b21525aef3（取回字节核对一致）。",
+   "links": {},
+   "name": "noto-sans-cjk-sc",
+   "notes": "出厂席位界面字体（desktop-seat 指名 face 2 = Noto Sans CJK SC）；本体与许可证文件入库随 factory/ 树。",
+   "recipe": "本体与许可证文件入库随 factory/ 树；refresh 按 packaging/factory/factory_manifest.py 条目安装。",
+   "repo_paths": [
+    "factory/usr/share/doc/fonts-noto-cjk/LICENSE",
+    "factory/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"
+   ],
+   "sha256": {
+    "/usr/share/doc/fonts-noto-cjk/LICENSE": "534c4a9998d0e662bf88258a826c9c0fae57e2be86df74e17c658fd6378db24c",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc": "b76b0433203017ca80401b2ee0dd69350349871c4b19d504c34dbdd80541690a"
+   },
+   "status": "tracked-in-repo",
+   "upstream": "https://github.com/notofonts/noto-cjk/tree/523d033d6cb47f4a80c58a35753646f5c3608a78",
+   "version": "2.004",
+   "version_evidence": "face 2 名表 Version 2.004；与锁内 noto-sans-mono-cjk-sc 条目同一上游投放（Sans2.004）。"
+  },
+  {
    "distribution": "Noto Sans CJK Sans2.004 上游提交 523d033d6cb47f4a80c58a35753646f5c3608a78 的简体中文等宽 OTF。",
    "factory_paths": [
+    "/usr/local/share/aikernel/fonts/LICENSE",
     "/usr/local/share/aikernel/fonts/NotoSansMonoCJKsc-Regular.otf"
    ],
    "license": [
     "OFL-1.1"
    ],
-   "license_evidence": "字体名表记录 OFL-1.1；上游全文 https://github.com/notofonts/noto-cjk/blob/523d033d6cb47f4a80c58a35753646f5c3608a78/LICENSE，Git blob d952d62c065f3f35fb83a173496e90b21525aef3。",
+   "license_evidence": "字体名表记录 OFL-1.1；随厂许可证文件 /usr/local/share/aikernel/fonts/LICENSE（正文为上游逐字全文）；上游 https://github.com/notofonts/noto-cjk/blob/523d033d6cb47f4a80c58a35753646f5c3608a78/LICENSE，Git blob d952d62c065f3f35fb83a173496e90b21525aef3（取回字节核对一致）。",
    "links": {},
    "name": "noto-sans-mono-cjk-sc",
    "notes": "出厂 fbterm 的等宽中文字体；离线配方保留锁定字体内容和权限。",
    "recipe": "packaging/factory/stage_noto_font.py 校验固定上游字体的大小与 SHA-256 后回放到出厂路径。",
    "sha256": {
+    "/usr/local/share/aikernel/fonts/LICENSE": "534c4a9998d0e662bf88258a826c9c0fae57e2be86df74e17c658fd6378db24c",
     "/usr/local/share/aikernel/fonts/NotoSansMonoCJKsc-Regular.otf": "ec04cc376b34887cedbdf84074e2e226ed2761eeabdcb9173fc1dd7bfd153ef7"
    },
    "status": "copied-by-recipe",

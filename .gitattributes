@@ -10,6 +10,7 @@
 *.woff binary
 *.woff2 binary
 *.ttf binary
+*.ttc binary
 *.otf binary
 *.pdf binary
 *.zip binary

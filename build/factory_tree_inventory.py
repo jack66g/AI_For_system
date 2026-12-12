@@ -179,7 +179,22 @@ E("/usr/share/smartmontools/drivedb.h", 3, "smartmontools",
 E("/usr/local/share/aikernel/fonts/NotoSansMonoCJKsc-Regular.otf", 3,
   "noto-sans-mono-cjk-sc", "copied in; no in-tree installer", "-",
   "referenced by factory/etc/fonts/fonts.conf; name table: Version 2.004, "
-  "license field names the SIL Open Font License 1.1")
+  "license fields name the SIL Open Font License 1.1; the license file "
+  "ships next to it at /usr/local/share/aikernel/fonts/LICENSE")
+E("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", 3,
+  "noto-sans-cjk-sc", "tracked in the repo", "-",
+  "seat interface face (desktop-seat names face 2 = Noto Sans CJK SC); "
+  "Ubuntu 22.04 package fonts-noto-cjk 1:20220127+repack1-1; name table: "
+  "Version 2.004, license fields name the SIL Open Font License 1.1 and "
+  "the license file ships at /usr/share/doc/fonts-noto-cjk/LICENSE")
+E("/usr/share/doc/fonts-noto-cjk/LICENSE", 3, "noto-sans-cjk-sc",
+  "tracked in the repo", "-",
+  "copyright notice (name-table line) + upstream LICENSE verbatim; "
+  "upstream commit 523d033d6cb47f4a80c58a35753646f5c3608a78")
+E("/usr/local/share/aikernel/fonts/LICENSE", 3, "noto-sans-mono-cjk-sc",
+  "tracked in the repo", "-",
+  "same license file shipped next to the mono face; upstream commit "
+  "523d033d6cb47f4a80c58a35753646f5c3608a78")
 E("/usr/local/bin/ollama", 3, "ollama", "copied from the build host",
   "agent/ai/build-rootfs.sh:303 (copies the host binary; no lock)")
 U("/usr/local/lib/ollama/", 3, "ollama", "copied from the build host")
