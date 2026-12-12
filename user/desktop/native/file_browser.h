@@ -307,6 +307,16 @@ int file_browser_restore_conflict(const struct file_browser *, const char *trash
  * 替换), 0 when it would not, and -1 when it cannot be told. */
 int file_browser_restore_file_on_folder(const struct file_browser *, const char *trash_name);
 
+/* The sentence for one result of the eject helper (aik-automount), in the
+ * language of the desktop. The helper runs as root and answers its caller
+ * with one stable ASCII code on stdout - never a sentence - because the
+ * language setting it can read is root's, not the user's; the words the user
+ * reads are chosen here, through L_(). `code` is the helper's code ("OK",
+ * "E_BUSY", ...). A code that is not known, an empty string and NULL all get
+ * the plain "eject failed" sentence, so a newer helper never shows a raw
+ * code. The eject call itself is not in the tree yet (design P3). */
+const char *file_eject_result_text(const char *code);
+
 /* Detailed error reporting */
 int file_browser_last_errno(const struct file_browser *);
 const char *file_browser_last_error(const struct file_browser *);

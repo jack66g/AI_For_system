@@ -133,6 +133,16 @@ ENTRIES = [
                        "user/services/event-stream/as_parquet.c"],
          note="untracked build artifact (P-27 parquet IO)"),
     # --- /usr/local/sbin --------------------------------------------------
+    dict(path="/usr/local/bin/aik-automount", kind="elf",
+         src="user/services/automount/aik-automount",
+         recipe="make -C user/services/automount",
+         postprocess="none", mode="4750", gid=942, installer="refresh",
+         commit_paths=["user/services/automount"],
+         note="AM-1 removable-media automount helper; first setuid piece "
+              "in this manifest (no prior privileged-file precedent) - "
+              "installed owner root, group aik-gate (gid 942, the seat "
+              "group every seat account joins), mode 4750; static-linked "
+              "in the Makefile (see W82 acceptance report)"),
     dict(path="/usr/local/sbin/aistreamd", kind="elf",
          src="user/services/event-stream/aistreamd",
          recipe="make -C user/services/event-stream",
@@ -596,9 +606,10 @@ def audit_one(entry, root, repo, rev):
         if got_mode != want_mode:
             detail.append("mode=%04o (expected %04o)"
                           % (got_mode, want_mode))
-        if (st.st_uid, st.st_gid) != (0, 0):
-            detail.append("owner=%d:%d (expected 0:0)"
-                          % (st.st_uid, st.st_gid))
+        want_gid = int(entry.get("gid", 0))
+        if (st.st_uid, st.st_gid) != (0, want_gid):
+            detail.append("owner=%d:%d (expected 0:%d)"
+                          % (st.st_uid, st.st_gid, want_gid))
     if entry["installer"] == "none":
         row["status"] = "NO_RECIPE"
         detail.append("no install step in the current chain")
@@ -762,6 +773,8 @@ def write_manifest(path, root, repo):
         lines.append("installer=%s" % e["installer"])
         lines.append("postprocess=%s" % e["postprocess"])
         lines.append("mode=%s" % e["mode"])
+        if e.get("gid"):
+            lines.append("gid=%d" % e["gid"])
         lines.append("src=%s" % (e.get("src") or "-"))
         lines.append("recipe=%s" % (e.get("recipe") or "-"))
         lines.append("src_last_commit=%s"

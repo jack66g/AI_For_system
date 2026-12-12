@@ -6961,3 +6961,55 @@ const char *file_browser_last_error_path(const struct file_browser *b)
 {
 	return b ? b->last_error_path : "";
 }
+
+/* -------------------------------------------------------------------------
+ * Eject results: the helper answers with a code, the desktop has the words
+ * -------------------------------------------------------------------------
+ * aik-automount runs as root (the mount unit, and eject as setuid-root), so
+ * the language setting it could read is root's, not the user's. It never
+ * answers with a sentence: stdout is one stable ASCII code
+ * (AM_RESULT_CODES_EJECT in user/services/automount/aik_automount.h) and its
+ * stderr is a log for the journal. The sentence the user reads is picked
+ * here, through L_(), so it follows the desktop's language switch. The set of
+ * codes below (16, one line each) is kept equal to the helper's table by
+ * user/services/automount/tests/test_wiring.sh; every sentence is registered
+ * in build/i18n/strings/am1-media-eject.tsv. */
+
+const char *file_eject_result_text(const char *code)
+{
+	if (!code)
+		return L_("弹出失败。");
+	if (strcmp(code, "OK") == 0)
+		return L_("已安全弹出，可拔出设备。");
+	if (strcmp(code, "E_BUSY") == 0)
+		return L_("设备正在使用，请先关闭其中打开的文件再弹出。");
+	if (strcmp(code, "E_UID_MISMATCH") == 0)
+		return L_("这个设备不是为当前席位挂载的，不能弹出。");
+	if (strcmp(code, "E_USAGE") == 0)
+		return L_("弹出参数无效。");
+	if (strcmp(code, "E_NOT_SETUID") == 0)
+		return L_("弹出组件没有按管理员权限安装，请联系管理员。");
+	if (strcmp(code, "E_REGISTRY") == 0)
+		return L_("可移动介质注册表不可用，没有弹出。");
+	if (strcmp(code, "E_NO_RECORD") == 0)
+		return L_("这不是本系统自动挂载的设备，不能弹出。");
+	if (strcmp(code, "E_MEDIA_DIR") == 0)
+		return L_("打不开介质目录，没有弹出。");
+	if (strcmp(code, "E_NO_MOUNTPOINT") == 0)
+		return L_("挂载点已经不在，注册记录已清理。");
+	if (strcmp(code, "E_NOT_DIR") == 0)
+		return L_("挂载点不是文件夹，已拒绝弹出。");
+	if (strcmp(code, "E_DEVICE_MISMATCH") == 0)
+		return L_("挂在该位置的不是登记的设备，已拒绝弹出。");
+	if (strcmp(code, "E_NOT_MOUNTED") == 0)
+		return L_("设备已经不在挂载状态，无需弹出。");
+	if (strcmp(code, "E_UMOUNT_FAILED") == 0)
+		return L_("卸载失败，设备仍在挂载状态。");
+	if (strcmp(code, "E_DIR_STUCK") == 0)
+		return L_("设备已卸载，但挂载点文件夹没有删掉。");
+	if (strcmp(code, "E_IDENTITY_CHANGED") == 0)
+		return L_("设备已卸载；挂载点文件夹已被更换，原样保留。");
+	if (strcmp(code, "E_INTERNAL") == 0)
+		return L_("弹出失败。");
+	return L_("弹出失败。");
+}

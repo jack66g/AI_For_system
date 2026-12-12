@@ -1,0 +1,51 @@
+[Unit]
+Description=AIKernel removable-media automount (%i)
+Documentation=file:/etc/aikernel/automount.conf
+After=systemd-udevd.service
+# 设备单元是本单元的命脉：设备消失（拔盘、真删）→ dev-<dev>.device 单元
+# 没了 → 绑定它的本单元被停 → 下面的 ExecStop=clean 跑起来（拔盘清理链，
+# 设计 §3.3 第三版）。
+BindsTo=dev-%i.device
+After=dev-%i.device
+ConditionPathExists=/etc/aikernel/automount.conf
+
+[Service]
+Type=simple
+# 主进程是辅助程序的 watch 子命令：每台设备一个看守，不退出（上机返工三
+# 版）。systemd 249 只在设备单元第一次 active 时处理 SYSTEMD_WANTS（手册
+# systemd.device(7)），一直在位的设备换了介质 ExecStart 不会重跑——换盘
+# 由 watch 等；本单元的 ExecStart 一次到位，之后常驻。
+ExecStart=/usr/local/bin/aik-automount watch %i
+# 设备消失时跑的是这一条：设备不在才清理并补审计；设备还在（弹出后盘留
+# 在机里、手工 stop）就什么都不做、也不挂——第二版的 ExecStop=mount %i 会
+# 把弹出的盘重新挂上，上机返工三版 D5b F 改掉。用 ExecStop 而不用
+# ExecStopPost：后者在「启动失败」之后也会跑。
+ExecStop=/usr/local/bin/aik-automount clean %i
+# 主进程自己退出（崩溃）时 ExecStop 不跑（手册 systemd.service(5)：正常停
+# 止序列才执行 ExecStop），注册记录不会被误清；systemd 按下面两项把单元
+# 拉起来，watch 启动时接上现场——注册表里已有本设备的在位挂载就接着看，
+# 不重挂、不清记录。
+Restart=on-failure
+RestartSec=2s
+# 主进程起来就算启动成功（挂载在 watch 里做，每次尝试另有 30 秒上限——
+# 子进程超时被杀，不拖单元）。
+TimeoutStartSec=30
+TimeoutStopSec=30
+# 必须真 root（setuid 二进制内部再验 getuid()==0）。
+# 上机返工三版（D4；2026-12-11 实测，候选机 systemd 249.11 / 内核 6.18.66，
+# 见 design.md §3.3）：不得带任何会建私有挂载命名空间的选项——
+# ProtectSystem / ProtectHome / PrivateTmp / PrivateMounts / PrivateDevices
+# 等一旦在，命名空间里所有挂载点被改成 MS_SLAVE，本程序做的 mount(2) 传
+# 不到宿主，文件窗口看不到挂载（第二版带着 ProtectSystem=full +
+# ProtectHome=true 上机实测就是「单元日志说挂上了、挂载表里没有」）；
+# MountFlags=shared 也救不回来（systemd.exec(5)：其它文件系统命名空间设置
+# 会先把传播改成 slave，再设 shared 不恢复传播）。实测只带下面两项时挂载
+# 宿主可见，宿主的 /home、/root、/usr 未被波及。要再加沙箱选项，先上机
+# 验过再写进来。
+# PrivateNetwork 的前提：watch 只轮询 sysfs 与 /run/udev/data——内核 uevent
+# 按网络名字空间投递，私有网络里收不到 libudev monitor 的套接字；哪天把
+# watch 改成 monitor，先把这个选项一起改掉。
+NoNewPrivileges=false
+PrivateNetwork=true
+RestrictAddressFamilies=AF_UNIX
+# 不静态 enable：udev 按事件拉起 → factory-service-wants.tsv 零改动。

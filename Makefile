@@ -51,6 +51,7 @@ WORLD_ARTIFACTS := \
 	user/ai-runtime/context/autocondense-mcp \
 	user/ai-runtime/context/autocondense-hook \
 	$(SERVICES)/aikctl/aikctl \
+	$(SERVICES)/automount/aik-automount \
 	user/console/session/aik-seat-audio \
 	user/console/session/aik-seat-display
 
@@ -98,6 +99,8 @@ world:
 	$(MAKE) -C $(AI_RUNTIME) -j1 aik-sandbox aik-compat aik-gcm
 	@echo "== [world] 4/7 aistreamd（含 ai_inject / pq_dump 测试驱动与 aik-pqdump）=="
 	$(MAKE) -C $(SERVICES)/event-stream -j1 all
+	@echo "== [world] 4b/7 可移动介质自动挂载辅助（AM-1，静态 setuid 件）=="
+	$(MAKE) -C $(SERVICES)/automount -j1 all
 	@echo "== [world] 5/7 occ（occ_tui 对象编入同一二进制）=="
 	$(MAKE) -C $(AI_RUNTIME)/occ -j1 all
 	$(MAKE) -C user/console/session -j1 all

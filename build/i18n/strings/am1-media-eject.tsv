@@ -1,0 +1,23 @@
+# am1-media-eject.tsv — 可移动介质弹出结果的文案（AM-1，x1r2 语言口径）。
+# 辅助程序 aik-automount 以 root 运行，对调用方只回一行 ASCII 结果码，不回句子
+# （它读到的语言设置是 root 的那一份）；用户读到的句子在桌面侧
+# user/desktop/native/file_browser.c 的 file_eject_result_text 里按码经 L_() 取。
+# 本文件只收 base.tsv 尚未有的键；格式与转义约定见 build/i18n/gen_desktop_lang.py
+# 开头注释；术语依 design/i18n/glossary-en.tsv（设备=device、席位=seat、
+# 文件夹=folder），文风依 en-style.md（不写 please、句末标点镜像）。
+已安全弹出，可拔出设备。	Safely ejected. You can unplug the device now.
+设备正在使用，请先关闭其中打开的文件再弹出。	The device is in use. Close its open files, then eject it.
+这个设备不是为当前席位挂载的，不能弹出。	This device was not mounted for the current seat and cannot be ejected.
+弹出参数无效。	Invalid eject argument.
+弹出组件没有按管理员权限安装，请联系管理员。	The eject helper is not installed with administrator rights. Contact the administrator.
+可移动介质注册表不可用，没有弹出。	The removable-media registry is unavailable; nothing was ejected.
+这不是本系统自动挂载的设备，不能弹出。	This is not a device the system mounted, so it cannot be ejected.
+打不开介质目录，没有弹出。	The media folder cannot be opened; nothing was ejected.
+挂载点已经不在，注册记录已清理。	The mount folder is already gone; its record was cleaned up.
+挂载点不是文件夹，已拒绝弹出。	The mount point is not a folder; eject was refused.
+挂在该位置的不是登记的设备，已拒绝弹出。	The device mounted there is not the one on record; eject was refused.
+设备已经不在挂载状态，无需弹出。	The device is no longer mounted, so there is nothing to eject.
+卸载失败，设备仍在挂载状态。	The unmount failed and the device is still mounted.
+设备已卸载，但挂载点文件夹没有删掉。	The device was unmounted, but its mount folder could not be removed.
+设备已卸载；挂载点文件夹已被更换，原样保留。	The device was unmounted; its mount folder had been replaced and was left as is.
+弹出失败。	Eject failed.

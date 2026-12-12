@@ -89,6 +89,7 @@ __pycache__/
 /user/desktop/web-demo/desktopd
 /user/sme/service/smehttp
 /user/services/event-stream/aik-pqdump
+/user/services/automount/aik-automount
 /user/ai-runtime/context/autocondensed
 /user/ai-runtime/context/autocondense-mcp
 /user/ai-runtime/context/autocondense-hook

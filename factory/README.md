@@ -2,7 +2,7 @@
 
 本目录对应 guest rootfs 的绝对路径：`factory/etc/...` ↔ `/etc/...`，`factory/usr/...` ↔ `/usr/...`。只收编**项目自有**资产，不包含发行版文件、运行时密钥或 rootfs 镜像。
 
-## systemd 单元（20 件：15 service + 5 timer）
+## systemd 单元（23 件：18 service + 5 timer，AM-1 起）
 
 | 文件 | 作用 |
 |---|---|
@@ -23,6 +23,7 @@
 | `aik-desktop.service` | Web 桌面 demo（127.0.0.1:8091；B7-1 起随 `aik-desktop-web` 组件包安装，不由出厂种子复制） |
 | `ollama.service` | 本地模型引擎（127.0.0.1:11434；出厂不预装模型，按需 `aik model install`） |
 | `ssh-keygen.service` | 开机补齐缺失 SSH host key |
+| `aik-automount@.service` | 可移动介质自动挂载（AM-1）`Type=simple` 模板，主进程是辅助程序的 `watch` 子命令（常驻看守：等席位、等换介质；上机返工三版）。udev 规则只对 add/change 事件置 `SYSTEMD_WANTS` 并翻转 `SYSTEMD_READY`（介质来去让设备单元 inactive/active，249 才会重放 WANTS），不静态 enable（wants 表零改动）。拔盘清理：`BindsTo=dev-%i.device`，设备单元消失即本单元被停，`ExecStop=clean`（设备不在才清理并补审计；设备还在就不挂不卸）；主进程崩溃 `Restart=on-failure` 拉起，watch 接上现场不重挂 |
 
 树内没有 `sme-seed.service`：种子由 `aikernel-memory.service` 启动时的 `--import-seed /usr/local/share/aikernel/sme-seed.jsonl` 幂等导入；`aik-reset --wipe-sme` 仍会 `systemctl start sme-seed.service || true`，属兼容引用。
 
@@ -63,7 +64,14 @@
 
 ## /etc 配置
 
-`motd`、`nftables.conf`、`default/locale`、`apt/apt.conf.d/51-aik-upgrade-policy`、`systemd/journald.conf`、`systemd/timesyncd.conf`、`systemd/network/80-wired.network`、`ssh/sshd_config`（纯净基线）+ `ssh/sshd_config.d/50-aik-hardening.conf`（硬化，C-P1a）、`aikernel/policy.conf`。
+`motd`、`nftables.conf`、`default/locale`、`apt/apt.conf.d/51-aik-upgrade-policy`、`systemd/journald.conf`、`systemd/timesyncd.conf`、`systemd/network/80-wired.network`、`ssh/sshd_config`（纯净基线）+ `ssh/sshd_config.d/50-aik-hardening.conf`（硬化，C-P1a）、`aikernel/policy.conf`；AM-1 起：`udev/rules.d/81-aik-automount.rules`（可移动介质白名单规则，blkid 探测 + `SYSTEMD_WANTS`）、`systemd/system/aik-automount@.service`、`aikernel/automount.conf`（旗控：enabled/noexec/ro/seat_uid/allow_extra；安全三件 nosuid,nodev 恒不可关）、`tmpfiles.d/aikernel-runtime.conf` 追加 `/run/aikernel/automount`（运行时注册表目录）。
+
+## 可移动介质自动挂载（AM-1）
+
+二进制 `/usr/local/bin/aik-automount`（setuid 4750 root:aik-gate）由 `user/services/automount/` 构建，`refresh.py` 按清单安装并每次重设属主与权限。两点发布注意：
+
+- 从清单摘除本条目时须同时删除已安装的 4750 二进制（`refresh.py` 没有卸载面，`--check-installed` 只会把它标成未托管件）。
+- 二进制按仓惯例不入库，工厂组装机须先 `make world` 再跑 refresh（refresh 有在位断言兜底）。
 
 ## 桌面
 

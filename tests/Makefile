@@ -8,9 +8,16 @@ CC ?= cc
 AI_SUITE := $(ROOT)/tests/ai-runtime/suite
 STORAGE_LIB := $(ROOT)/user/shared/storage/libaikstore.a
 
-.PHONY: inventory console desktop web-demo x11 packaging ai-runtime api-act catalog
+.PHONY: inventory automount console desktop web-demo x11 packaging ai-runtime api-act catalog
 inventory:
 	@cat "$(ROOT)/tests/catalog.tsv"
+
+automount:
+# AM-1: 可移动介质自动挂载（先编出厂件——接线检查跑的就是它，对着旧的出厂件
+# 查不出东西；P1.5 单测：普通构建 + ASAN/UBSAN 两轮；规则/单元/源码的接线静态核对）
+	$(MAKE) -C "$(ROOT)/user/services/automount" -j1 all test
+	$(MAKE) -C "$(ROOT)/user/services/automount" -j1 test-asan
+	$(MAKE) -C "$(ROOT)/user/services/automount" -j1 test-wiring
 
 console:
 	$(MAKE) -C "$(ROOT)/user/ai-runtime/occ" -j1 test
@@ -24,6 +31,7 @@ console:
 # The greeter shows the language of the system file; its binary is
 # tracked, so the test needs no build.
 	python3 "$(ROOT)/tests/console/test_aik_greeter.py"
+	python3 "$(ROOT)/user/services/aikctl/tests/test_media_list.py"
 
 # BE-1: the model catalog queries of the text UI and the desktop, pinned
 # byte-for-byte against each other on the committed snapshot. Needs a

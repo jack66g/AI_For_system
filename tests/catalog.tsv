@@ -8,7 +8,7 @@ ai-runtime	user/ai-runtime/sandbox/qemu/w42-build-initramfs.sh	1	standalone
 ai-runtime	user/ai-runtime/sandbox/qemu/w42-qemu-drill.sh	1	standalone
 ai-runtime	user/ai-runtime/sandbox/w42-sandbox-live-test.sh	1	standalone
 ai-runtime/console	user/ai-runtime/occ/tests	60	module
-console	user/services/aikctl/tests	9	module
+console	user/services/aikctl/tests	10	module
 console	tests/console/tui	39	module
 console	tests/console/test_aik_greeter.py	1	standalone
 console	tests/console/test_aik_seat_display.c	1	standalone
@@ -36,6 +36,7 @@ packaging	build/factory_tree_inventory.py	1	selftest
 packaging	packaging/factory/factory_manifest.py	1	selftest
 packaging	tests/packaging	21	module
 services	user/services/aipd/tests	11	module
+services	user/services/automount/tests	2	module
 services	user/services/event-stream/tests	20	module
 services	user/services/api/tests	3	module
 services	user/services/tls-gateway/tests	3	module

@@ -162,6 +162,18 @@ for _e in FM.ENTRIES:
     _n_inst += 1
 print("ENG-14 manifest install: %d pieces md5-asserted" % _n_inst)
 
+# 1a) AM-1: aik-automount setuid 面（出厂首个特权件，无既有先例——
+#     依据：属主 root、组=席位组 aik-gate（gid 942，§1c 同源断言）、
+#     模式 4750（仅席位组成员可执行；清单 mode 已 4750，此处补组属主）。
+#     刷新前先按清单核对本件（清单审计 --check 亦覆盖，双保险）。
+_am = ROOT + "/usr/local/bin/aik-automount"
+assert os.path.isfile(_am), "AM-1: aik-automount missing (build it: make -C user/services/automount)"
+assert md5(_am) == FM.md5_file(os.path.join(REPO, "user/services/automount/aik-automount")), (
+    "AM-1: installed aik-automount drifted from repo artifact")
+os.chown(_am, 0, 942)   # aik-gate（gid 942 在 §1c 断言在位）
+os.chmod(_am, 0o4750)
+print("AM-1 setuid install: aik-automount mode=4750 owner=root group=aik-gate(942)")
+
 # 1b) P-2 Phase C：conf 双面（产生侧 soft）
 install_file("/etc/aikernel/aistreamd.conf",
              F + "/etc/aikernel/aistreamd.conf", 0o644)
@@ -170,6 +182,17 @@ install_file("/etc/systemd/system/aikernel-streams.service",
 # P-2 Phase B：policy.conf（[user:名] 注释示例段随厂）
 install_file("/etc/aikernel/policy.conf",
              F + "/etc/aikernel/policy.conf", 0o644)
+
+# 1b-1) AM-1: 可移动介质自动挂载三件（规则/模板单元/conf；tmpfiles 行
+#       随 §1 的 factory/etc/tmpfiles.d/aikernel-runtime.conf 仓内版本一并装）
+install_file("/etc/udev/rules.d/81-aik-automount.rules",
+             F + "/etc/udev/rules.d/81-aik-automount.rules", 0o644)
+install_file("/etc/systemd/system/aik-automount@.service",
+             F + "/etc/systemd/system/aik-automount@.service", 0o644)
+install_file("/etc/aikernel/automount.conf",
+             F + "/etc/aikernel/automount.conf", 0o644)
+install_file("/etc/tmpfiles.d/aikernel-runtime.conf",
+             F + "/etc/tmpfiles.d/aikernel-runtime.conf", 0o644)
 
 # 1b-2) B7-3：首启一屏指南与 /root/README（仓内单源；版本串由 §10 统一替换）
 install_file("/root/README.md", F + "/root/README.md", 0o644)
@@ -396,6 +419,33 @@ assert b"allow-w2" in occbin and b"tier-deny" in occbin, \
 print("17.11.1 anchors: gate DENIED screen / aik-console v11+v12 / W2 audit")
 print("17.11 anchors: P-2 全量（console v9/v10+aikctl 五族+occ 四面）"
       "+ SENSE 双面 soft + 预建三目录")
+# AM-1 锚（7 系既有面字符串锚的 AM-1 增量）
+amb = open(ROOT + "/usr/local/bin/aik-automount", "rb").read()
+assert b"automount.conf" in amb and b"aik-automount" in amb, "AM-1 anchor"
+amst = os.stat(ROOT + "/usr/local/bin/aik-automount")
+assert amst.st_mode & 0o7777 == 0o4750, "AM-1 mode anchor"
+assert (amst.st_uid, amst.st_gid) == (0, 942), "AM-1 owner anchor"
+amc = open(ROOT + "/etc/aikernel/automount.conf", encoding="utf-8").read()
+assert "enabled = 1" in amc and "noexec = 1" in amc and "seat_uid = 0" in amc
+# AM-1（上机返工二版 D1）：上面这条子串锚证明不了配置可用。出厂配置每个值后面
+#     带行尾注释，第一版的解析器把注释当成值的一部分——"enabled = 1" in amc
+#     照样成立，装出来的机器却对每一回挂载回 E_CONF（候选机 2026-12-11 实跑
+#     38 过 / 24 败）。所以让装进 ROOT 的辅助程序自己解析 ROOT 里的配置：
+#     --check-conf 走的就是 mount 用的那条解析路径；chroot 进去读的是目标根
+#     里的默认路径，与单元日后读的是同一个文件。
+_amcc = subprocess.run(
+    ["chroot", ROOT, "/usr/local/bin/aik-automount", "--check-conf"],
+    capture_output=True, text=True)
+assert _amcc.returncode == 0 and _amcc.stdout.strip() == "OK", (
+    "AM-1: installed automount.conf rejected by aik-automount "
+    "(rc=%d): %s" % (_amcc.returncode, (_amcc.stderr or "").strip()[:400]))
+assert os.path.isfile(ROOT + "/etc/udev/rules.d/81-aik-automount.rules")
+assert os.path.isfile(ROOT + "/etc/systemd/system/aik-automount@.service")
+amtf = open(ROOT + "/etc/tmpfiles.d/aikernel-runtime.conf",
+            encoding="utf-8").read()
+assert "/run/aikernel/automount" in amtf, "AM-1 tmpfiles anchor"
+print("AM-1 anchors: setuid 4750 root:aik-gate + rules/unit/conf/tmpfiles")
+print("AM-1 conf check: aik-automount --check-conf OK in ROOT")
 
 # 8) 沿用面在位断言（只验不装）
 hard = open(ROOT + "/etc/ssh/sshd_config.d/50-aik-hardening.conf",

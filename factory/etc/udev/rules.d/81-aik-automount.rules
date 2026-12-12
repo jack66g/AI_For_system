@@ -1,0 +1,45 @@
+# AIKernel 可移动介质自动挂载（AM-1；设计稿 removable-media/design.md §3.3
+# 「第三版设计，待上机验收」）
+# 挂载动作不在 udev worker 里做：只置 SYSTEMD_WANTS，由 systemd 拉起
+# aik-automount@<dev>.service（Type=simple，主进程是辅助程序的 watch 子命令，
+# 常驻；上机返工三版）。超时护栏在单元里（TimeoutStartSec/TimeoutStopSec；
+# 规则这边不做超时）。
+# 只管 add|change，remove 事件不在这里拉单元：设备已消失时 blkid 探不到
+# 文件系统、ID_FS_USAGE 为空；systemd 249 的 PID 1 对 remove 也只做设备
+# 单元消失，不处理 SYSTEMD_WANTS。拔盘清理走另一条链——模板单元
+# BindsTo=dev-<dev>.device，设备单元消失 → 本单元被停 → ExecStop=clean
+# （设备不在才清理并补审计；上机返工三版 D5b/D6）。
+# SYSTEMD_READY（上机返工三版 D5b）：systemd 249 只在设备单元第一次 active
+# 时处理 SYSTEMD_WANTS（systemd.device(7) 原文「systemd will only act on
+# Wants= dependencies when a device first becomes active」），一直在位的
+# 设备（光驱里的介质来去）只有 change 事件，WANTS 不会重放。所以对白名单
+# 设备翻转 SYSTEMD_READY：介质不在 → 0（设备单元 inactive）；文件系统在
+# → 1（重新 active → WANTS 重新处理 → 单元被拉起；开机空光驱里插第一张
+# 盘也靠这一下）。这一条只写给本来就认的设备——下面三条白名单（光驱、
+# 可移动整盘、可移动盘分区）之外绝不置 SYSTEMD_READY，否则 LVM 成员、
+# 加密盘、交换分区、普通硬盘分区的 device 单元会被置成 inactive。
+# 辅助程序以 sysfs 四步校验链为准，不信任 uevent 报文内容（设计 §4.4）。
+SUBSYSTEM!="block", GOTO="aik_end"
+ACTION!="add|change", GOTO="aik_end"
+IMPORT{builtin}="blkid"
+
+# 光驱（含整盘 iso9660）
+KERNEL=="sr[0-9]*", GOTO="aik_fs"
+
+# 可移动盘：整盘或分区（removable 只在盘级，分区用 ATTRS 上溯）
+KERNEL=="sd[a-z]",  ATTR{removable}=="1", GOTO="aik_fs"
+KERNEL=="sd[a-z]*[0-9]", ATTRS{removable}=="1", GOTO="aik_fs"
+GOTO="aik_end"
+
+LABEL="aik_fs"
+# 文件系统面才挂；LUKS/swap/LVM/RAID 在辅助程序里再拦一道（人话+审计）。
+# 走到这里的只有上面三条白名单——SYSTEMD_READY 不会落到别的设备上。
+ENV{ID_FS_USAGE}!="filesystem", GOTO="aik_ready0"
+ENV{ID_FS_USAGE}=="filesystem", TAG+="systemd", ENV{SYSTEMD_READY}="1", ENV{SYSTEMD_WANTS}+="aik-automount@%k.service"
+GOTO="aik_end"
+
+LABEL="aik_ready0"
+# 白名单设备、但介质不在（空光驱、取走了的盘位）：设备单元先收进
+# inactive，等介质到来（change 事件）时上面那条把它翻回 active。
+TAG+="systemd", ENV{SYSTEMD_READY}="0"
+LABEL="aik_end"

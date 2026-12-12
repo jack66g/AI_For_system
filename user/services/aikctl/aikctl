@@ -5694,6 +5694,100 @@ def _to_int(v):
         return None
 
 
+
+# ---------------------------------------------------------------------------
+# AM-1：可移动介质清单（只读面；AI 工具可直调，人在 aikctl 同样可看）。
+# 数据源 = /proc/self/mountinfo（/media 下深度 1 的挂载）+ automount 注册表
+# /run/aikernel/automount/<净化名>.rec（卷标/文件系统与挂载事实互证）。
+# 测试可用 AIK_MOUNTINFO / AIK_AUTOMOUNT_REG 覆盖数据源（工厂测试惯例）。
+# ---------------------------------------------------------------------------
+
+AUTOMOUNT_REG_DEFAULT = '/run/aikernel/automount'
+MOUNTINFO_DEFAULT = '/proc/self/mountinfo'
+
+
+def _media_mi_parse(line):
+    """mountinfo 单行 → (majmin, target, ro, fstype)；不合法返回 None。
+    target 的 \040 等八进制转义按内核约定还原。"""
+    f = line.split(' ')
+    if len(f) < 7:
+        return None
+    majmin, target, opts = f[2], f[4], f[5]
+    # 还原八进制转义（\040 空格 \011 制表 \012 换行 \134 反斜杠）
+    out = []
+    i = 0
+    while i < len(target):
+        if (target[i] == '\\' and i + 3 < len(target) + 1
+                and all(c in '01234567' for c in target[i + 1:i + 4])
+                and len(target) - i >= 4):
+            out.append(chr(int(target[i + 1:i + 4], 8)))
+            i += 4
+        else:
+            out.append(target[i])
+            i += 1
+    target = ''.join(out)
+    ro = any(t == 'ro' for t in opts.split(','))
+    fstype = ''
+    if ' - ' in line:
+        tail = line.split(' - ', 1)[1].split(' ')
+        if len(tail) >= 1:
+            fstype = tail[0]
+    if ':' not in majmin:
+        return None
+    return majmin, target, ro, fstype
+
+
+def cmd_media_list(args):
+    """aikctl media list——/media 下已挂载的可移动介质逐台一行（只读）。"""
+    mi_path = os.environ.get('AIK_MOUNTINFO', MOUNTINFO_DEFAULT)
+    reg_dir = os.environ.get('AIK_AUTOMOUNT_REG', AUTOMOUNT_REG_DEFAULT)
+    media_root = '/media/'
+    rows = []
+    try:
+        with open(mi_path, encoding='utf-8', errors='replace') as fh:
+            lines = fh.read().split('\n')
+    except OSError as exc:
+        print('拒绝：读不到 mountinfo（%s）：%s' % (mi_path, exc),
+              file=sys.stderr)
+        return 1
+    for ln in lines:
+        parsed = _media_mi_parse(ln)
+        if not parsed:
+            continue
+        majmin, target, ro, fstype = parsed
+        if not target.startswith(media_root):
+            continue
+        name = target[len(media_root):]
+        if not name or '/' in name:
+            continue        # 只认 /media 一层（§7 拍板 6）
+        label, reg_fs = name, ''
+        rec = os.path.join(reg_dir, name + '.rec')
+        try:
+            with open(rec, encoding='utf-8', errors='replace') as fh:
+                for kv in fh:
+                    if kv.startswith('fstype='):
+                        reg_fs = kv.strip().split('=', 1)[1]
+                    elif kv.startswith('name='):
+                        label = kv.strip().split('=', 1)[1] or name
+        except OSError:
+            pass            # 非本辅助挂的（如手工 mount）：按 mountinfo 如实列
+        fs = reg_fs or fstype or '?'
+        rows.append((label, target, fs, ro))
+    if args.json:
+        import json
+        print(json.dumps([{'label': l, 'mount': m, 'fstype': f, 'ro': ro}
+                          for (l, m, f, ro) in rows],
+                         ensure_ascii=False))
+        return 0
+    print('卷标\t挂载点\t文件系统\t读写（共 %d 台；数据源 %s 与 %s）'
+          % (len(rows), mi_path, reg_dir), file=sys.stderr)
+    for (l, m, f, ro) in rows:
+        print('%s\t%s\t%s\t%s' % (l, m, f, 'ro' if ro else 'rw'))
+    if not rows:
+        print('（当前没有挂载在 /media 下的可移动介质）', file=sys.stderr)
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(
         prog='aikctl', description='AIKernel K8 审计链用户面 CLI（纯 stdlib）')
@@ -6101,6 +6195,14 @@ def main(argv=None):
     p_ls.add_argument('value', metavar='zh|en',
                       help='zh|en（不分大小写，归一成小写）')
     p_ls.set_defaults(func=cmd_lang_set)
+
+    p_med = sub.add_parser('media', help='可移动介质清单（AM-1 只读面）')
+    medsub = p_med.add_subparsers(dest='media_cmd', required=True)
+    p_ml = medsub.add_parser('list', help='/media 下已挂载设备逐台一行：'
+                             '卷标/挂载点/文件系统/只读（--json 结构化）')
+    p_ml.add_argument('--json', action='store_true',
+                      help='结构化 JSON 输出（G 系口径）')
+    p_ml.set_defaults(func=cmd_media_list)
 
     args = ap.parse_args(argv)
     return args.func(args)
