@@ -2,8 +2,9 @@
 #
 # 在仓根执行（细节与前置条件见 BUILD.md 第 0 节）：
 #   make world   构建全部一方用户态件（依赖序串行；任一步失败即停）
-#   make test    聚合测试：tests/run_all.sh + 六套记忆门禁 + 出厂能力审计，
-#                给统一汇总；任一项红即退出非零并逐项列出失败名
+#   make test    聚合测试：tests/run_all.sh + 六套记忆门禁 + 出厂能力审计
+#                + world 产物核对下限的单元测试，给统一汇总；任一项红即退出
+#                非零并逐项列出失败名
 #   make check   轻量门（不构建）：树宪章 check_tree + 出厂能力审计
 #   make iso     打版出 ISO：root + build/VERSION + 出厂树可写 前置检查通过后，
 #                依次跑 packaging/factory/refresh.py、packaging/iso/build.sh
@@ -33,9 +34,11 @@ ISO_SCRIPT     ?= packaging/iso/build.sh
 # ---- aik-ime 的条件依赖：librime 静态库在位才建（不在位明示 SKIP）------
 AIK_IME_RIME_LIB ?= $(HOME)/p55-poc/librime/build/lib/librime.a
 
-# ---- world 产物清单（逐件在位核对用；aikctl 是 Python，无构建步）--------
+# ---- world 产物清单（收尾逐件核对用：在位、可执行、非空、头可辨认）------
 # B2：$(AI_RUNTIME)/aikernel-shell 与 $(AI_RUNTIME)/ai 已退役，不进 world/出厂；
-# 清单只列产品面产物（共 14 项），shell 源码与显式目标保留供源码级开发构建。
+# 清单只列产品面产物（共 17 项），shell 源码与显式目标保留供源码级开发构建。
+# 16 件是编译出的 ELF；aikctl 是入库的 python3 脚本（git 模式 100755，无构建步）
+# ——收尾核对按 ELF 魔数 / shebang 分别判头，见 tools/check_world_artifacts.sh。
 WORLD_ARTIFACTS := \
 	$(AI_RUNTIME)/occ/occ \
 	$(SERVICES)/event-stream/aistreamd \
@@ -67,7 +70,7 @@ help:
 	@echo ""
 	@echo "  make world   构建全部一方用户态件（干净树一条命令；失败即停）"
 	@echo "               B2：aikernel-shell/ai 已退役，不进 world/出厂"
-	@echo "  make test    跑全部测试并给统一汇总（run_all + 六套记忆门禁 + 能力审计）"
+	@echo "  make test    跑全部测试并给统一汇总（run_all + 六套记忆门禁 + 能力审计 + world 产物核对单测）"
 	@echo "  make check   轻量门：树宪章 + 出厂能力审计（不构建）"
 	@echo "  make iso     打版出 ISO（仅打版机 root；前置检查不过即退出非零）"
 	@echo "  make clean   清构建产物（不删仓内跟踪二进制/资产，不碰出厂树）"
@@ -117,27 +120,24 @@ world:
 		echo "SKIP  aik-ime：未找到 librime 静态库 $(AIK_IME_RIME_LIB)"; \
 		echo "SKIP  aik-ime：装好勘探基座（或 make world AIK_IME_RIME_LIB=<路径>）后重跑 world"; \
 	fi
-	@echo "== [world] 产物核对（逐件在位；缺任一件即非零退出）=="
-	@miss=0; \
-	for f in $(WORLD_ARTIFACTS); do \
-		if [ -x "$$f" ]; then printf 'OK    %s\n' "$$f"; \
-		else printf 'MISS  %s\n' "$$f"; miss=$$((miss+1)); fi; \
-	done; \
-	if [ -f "$(AIK_IME_RIME_LIB)" ]; then \
-		if [ -x "$(INPUT_METHOD)/aikime/aik-ime" ]; then printf 'OK    %s\n' "$(INPUT_METHOD)/aikime/aik-ime"; \
-		else printf 'MISS  %s\n' "$(INPUT_METHOD)/aikime/aik-ime"; miss=$$((miss+1)); fi; \
+	@echo "== [world] 产物核对（逐件在位、可执行、非空、头可辨认；任一不合格即非零退出）=="
+	@sh tools/check_world_artifacts.sh $(WORLD_ARTIFACTS) || { echo "world: 产物核对未过，见上方 BAD 行"; exit 1; }
+	@if [ -f "$(AIK_IME_RIME_LIB)" ]; then \
+		sh tools/check_world_artifacts.sh $(INPUT_METHOD)/aikime/aik-ime || { echo "world: aik-ime 产物核对未过，见上方 BAD 行"; exit 1; }; \
 	else \
 		echo "SKIP  $(INPUT_METHOD)/aikime/aik-ime（librime 不在位，按约定跳过）"; \
 	fi; \
-	if [ "$$miss" -ne 0 ]; then echo "world: $$miss 件产物缺失，见上方 MISS 行"; exit 1; fi; \
 	echo "world: 全部一方用户态件在位"
 
 # ===========================================================================
 # make test —— 聚合全部测试，统一汇总；任一红即非零
-#   顺序：run_all -> 六套记忆门禁 -> 出厂能力审计（audit_occ_capabilities）
+#   顺序：run_all -> 六套记忆门禁 -> 出厂能力审计 -> world 产物核对单测
 #   注：run_all 自 7126c14 起内含同一个 audit_occ_capabilities --check 门；
 #       顶层按其任务书列为独立项再跑一次（1 秒静态检查），便于单看该项判定。
 #   不重复的：六套记忆门禁各跑一次（engine 只链接 store 等库，不重跑其测试）。
+#   world 产物核对单测（tools/test_check_world_artifacts.sh）测的是 world 收尾
+#       调用的 tools/check_world_artifacts.sh 的判定合同：临时目录自管（设
+#       TMPDIR 沿用，未设在当前目录自建私有目录、结束即删），不碰真产物。
 # ===========================================================================
 test:
 	@set -u; pass=0; fail=0; failed=""; \
@@ -152,6 +152,7 @@ test:
 		run "mem-$${d%%:*}" $(MAKE) -C "$${d#*:}" -j1 test; \
 	done; \
 	run audit-occ-capabilities python3 tools/audit_occ_capabilities.py --check; \
+	run world-artifacts-check sh tools/test_check_world_artifacts.sh; \
 	printf '\nSUMMARY: pass=%d fail=%d\n' "$$pass" "$$fail"; \
 	if [ "$$fail" -ne 0 ]; then printf 'FAILED:%s\n' "$$failed"; exit 1; fi; \
 	echo "ALL PASS"
