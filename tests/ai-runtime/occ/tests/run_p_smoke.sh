@@ -10,7 +10,7 @@
 #    历史（历史组装生效）+ system prompt 进请求
 # 5) 库断言：2 轮 = 4 条消息、tokens_total 累计、状态 active
 set -u
-cd "$(dirname "$0")/.." || exit 1          # occ/ 目录
+cd "$(dirname "$0")/.." || exit 1          # 测试树 occ 域目录（tests/ai-runtime/occ）
 
 T=$(mktemp -d /tmp/occ_psmoke.XXXXXX)
 PORT=$(( 20000 + RANDOM % 20000 ))
@@ -48,7 +48,7 @@ export OCC_MODEL_TOML="$T/model.toml"
 export OCC_DB="$T/sessions.db"
 
 # ---- 第一轮 ----
-OUT1=$(./occ -p "第一句：请记住暗号 abc123" 2>"$T/err1")
+OUT1=$(../../../user/ai-runtime/occ/occ -p "第一句：请记住暗号 abc123" 2>"$T/err1")
 RC1=$?
 [ "$RC1" -eq 0 ] && ok "p-smoke-turn1-rc0" || bad "p-smoke-turn1-rc=$RC1"
 echo "$OUT1" | grep -q "冒烟 mock 助手" && ok "p-smoke-turn1-reply" \
@@ -65,7 +65,7 @@ EOF
 [ -n "$SID" ] && ok "p-smoke-session-id=$SID" || bad "p-smoke-no-session"
 
 # ---- 第二轮（续接） ----
-OUT2=$(./occ -p "第二句：暗号是什么" --session "$SID" 2>"$T/err2")
+OUT2=$(../../../user/ai-runtime/occ/occ -p "第二句：暗号是什么" --session "$SID" 2>"$T/err2")
 RC2=$?
 [ "$RC2" -eq 0 ] && ok "p-smoke-turn2-rc0" || bad "p-smoke-turn2-rc=$RC2"
 
@@ -102,7 +102,7 @@ sys.exit(0 if (tok == 100 and st == "active") else 1)
 EOF
 
 # ---- sessions 子命令 ----
-./occ sessions > "$T/list" 2>&1 && grep -q "$SID" "$T/list" \
+../../../user/ai-runtime/occ/occ sessions > "$T/list" 2>&1 && grep -q "$SID" "$T/list" \
     && ok "p-smoke-sessions-cmd" || bad "p-smoke-sessions-cmd"
 
 say "p-smoke: $((10 - FAIL)) ok assertions / FAIL=$FAIL"

@@ -18,9 +18,9 @@
 # 需要先 make（./occ 与 tests/test_desktop）。HOME 全隔离到临时树，
 # 不触网、不碰用户资产。
 set -u
-cd "$(dirname "$0")/.." || exit 1          # occ/ 目录
+cd "$(dirname "$0")/.." || exit 1          # 测试树 occ 域目录（tests/ai-runtime/occ）
 
-OCC=./occ
+OCC=../../../user/ai-runtime/occ/occ
 T=$(mktemp -d /tmp/occ_desktop.XXXXXX)
 PORT=$(( 20000 + RANDOM % 20000 ))
 MOCK_PID=

@@ -26,7 +26,7 @@
  *      I5 spawn 前检查点（已超限任务再派→EBUDGET 拒绝）。
  *   D) 并发闸：上限 2 第三路立即拒绝（ELIMIT）+30s 退避窗（EBACKOFF；
  *      窗内槽位空也拒；窗满自动复位——测试用短窗 400ms 覆写）。
- *   E) B2 并发写库压测（两腿，报告落 tests/orch_b2_report.txt）：
+ *   E) B2 并发写库压测（两腿，报告落 tests/ai-runtime/occ/tests/orch_b2_report.txt）：
  *      腿1 生产路径：4 进程（自 exec）并发 occ_db_open 同库+各 25 事务
  *      （occ_msg_add_user/occ_task_create/occ_task_dispatch——INSERT+
  *      UPDATE 混合，含并发首开建库竞态面）→ 零失败断言。
@@ -989,7 +989,7 @@ static void b2_stress(void)
 
 static void b2_report(void)
 {
-	const char *path = "tests/orch_b2_report.txt";
+	const char *path = "../../../tests/ai-runtime/occ/tests/orch_b2_report.txt";
 	FILE *f;
 
 	/* cwd=occ/（make test 约定）；其它 cwd 只跳过报告不失败 */
@@ -2812,7 +2812,7 @@ static int conc_drill_main(int argc, char **argv)
 	slash = strrchr(occroot, '/');
 	if (slash)
 		*slash = '\0';			/* occroot=…/occ/tests */
-	snprintf(absocc, sizeof(absocc), "%.400s/../occ", occroot);
+	snprintf(absocc, sizeof(absocc), "%.400s/../../../../user/ai-runtime/occ/occ", occroot);
 	slash = strrchr(occroot, '/');
 	if (slash)
 		*slash = '\0';			/* occroot=…/occ */
@@ -2969,7 +2969,7 @@ static int conc_drill_main(int argc, char **argv)
 
 	/* 演练腿追加进 B2 报告 */
 	{
-		FILE *rf = fopen("tests/orch_b2_report.txt", "a");
+		FILE *rf = fopen("../../../tests/ai-runtime/occ/tests/orch_b2_report.txt", "a");
 
 		if (rf) {
 			fprintf(rf,

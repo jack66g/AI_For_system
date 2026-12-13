@@ -49,7 +49,7 @@
  * 本测试链接集：tui_view_notice 用抓取桩接住交出的句子，其余 tui_*
  * 外部符号给空桩（仅满足链接，受测路径不达）。 */
 #define main occ_main_under_test
-#include "../occ.c"
+#include "../../../user/ai-runtime/occ/occ.c"
 #undef main
 
 /* 抓取桩：记录最后一次交给显示面的句子 */

@@ -13,7 +13,7 @@
 # forwarder→direct 兜底触真网。bash 工具经 aik-sandbox（sudo -n 组装）。
 set -u
 cd "$(dirname "$0")/.." || exit 1
-OCCDIR=$(pwd)
+OCCDIR=$(pwd)/../../../user/ai-runtime/occ
 
 ROOT=/tmp/occ-b2-drills/recover
 FAIL=0

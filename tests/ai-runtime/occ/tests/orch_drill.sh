@@ -24,10 +24,10 @@
 # 断言：SQLite 直查（p-smoke python 模式）+ mock 日志（roles.log/
 # ac_routes.log）+ 产物/报告文件；失败退非零；清理自身临时物。
 set -u
-cd "$(dirname "$0")/.." || exit 1          # occ/ 目录
+cd "$(dirname "$0")/.." || exit 1          # 测试树 occ 域目录（tests/ai-runtime/occ）
 
 OCCROOT=$PWD
-OCCBIN=$OCCROOT/occ
+OCCBIN=$OCCROOT/../../../user/ai-runtime/occ/occ
 TESTORCH=$OCCROOT/tests/test_orch
 [ -x "$OCCBIN" ] || { echo "FAIL occ 未构建（先 make）"; exit 1; }
 [ -x "$TESTORCH" ] || { echo "FAIL tests/test_orch 未构建（先 make）"; exit 1; }

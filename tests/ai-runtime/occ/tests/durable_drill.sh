@@ -10,7 +10,7 @@
 # 窗口）——occ 二进制走全真代码路径（SQLite 落库/流式消费/recover），
 # 仅模型端点为 mock（真调用预算 5 次已耗尽，如实标注）。
 set -u
-cd "$(dirname "$0")/.." || exit 1          # occ/ 目录
+cd "$(dirname "$0")/.." || exit 1          # 测试树 occ 域目录（tests/ai-runtime/occ）
 
 T=$(mktemp -d /tmp/occ_dur.XXXXXX)
 PORT=$(( 20000 + RANDOM % 20000 ))
@@ -57,7 +57,7 @@ EOF
 }
 
 # ---- 1) 流式中途 kill -9 ----
-./occ -p "durable 演练：这条消息的回复会被中途 kill" > "$T/out" 2>"$T/err" &
+../../../user/ai-runtime/occ/occ -p "durable 演练：这条消息的回复会被中途 kill" > "$T/out" 2>"$T/err" &
 OCC_PID=$!
 sleep 1.5          # mock 已发出 2 块（1.2s），occ 处于流式中途
 kill -9 "$OCC_PID" 2>/dev/null
@@ -79,7 +79,7 @@ N=$(dbq "SELECT COUNT(*) FROM occ_message WHERE session_id='$SID'")
 say "  (partial stdout bytes: $(wc -c < "$T/out"))"
 
 # ---- 3) occ --recover 重放续跑 ----
-./occ --recover "$SID" > "$T/out2" 2>"$T/err2"
+../../../user/ai-runtime/occ/occ --recover "$SID" > "$T/out2" 2>"$T/err2"
 RC=$?
 [ "$RC" -eq 0 ] && ok "recover rc=0" || { bad "recover rc=$RC"; cat "$T/err2"; }
 grep -q "冒烟 mock 助手" "$T/out2" && ok "recover-reply-complete" || bad "recover-reply"

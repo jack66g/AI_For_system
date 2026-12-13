@@ -37,8 +37,11 @@
 /tests/services/event-stream/tests/ai_inject
 /tests/services/event-stream/tests/pq_dump
 /user/ai-runtime/occ/tests/occ_reqbuild
+/tests/ai-runtime/occ/tests/occ_reqbuild
 /user/ai-runtime/occ/tests/occ_smoke
+/tests/ai-runtime/occ/tests/occ_smoke
 /user/ai-runtime/occ/tests/occ_ssereplay
+/tests/ai-runtime/occ/tests/occ_ssereplay
 /user/ai-runtime/sandbox/tests/aik-sandbox
 # 测试运行落盘的差异文件（带扩展名，需点名）
 /tests/sme/engine/tests/engine.actual.json
@@ -110,6 +113,7 @@ __pycache__/
 # ---------------------------------------------------------------------------
 /user/ai-runtime/executor/tools_report.txt
 /user/ai-runtime/occ/tests/orch_b2_report.txt
+/tests/ai-runtime/occ/tests/orch_b2_report.txt
 
 # ---------------------------------------------------------------------------
 # 七、镜像与打包产物

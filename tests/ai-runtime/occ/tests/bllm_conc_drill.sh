@@ -23,7 +23,7 @@
 # stdout 末行（供 BLLM-REPORT §7 引数）。
 set -u
 cd "$(dirname "$0")/.." || exit 1
-OCCDIR=$(pwd)
+OCCDIR=$(pwd)/../../../user/ai-runtime/occ
 
 ROOT=/tmp/occ-bllm-conc
 FAIL=0

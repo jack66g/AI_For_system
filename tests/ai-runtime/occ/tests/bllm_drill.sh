@@ -22,7 +22,7 @@
 # forwarder→direct 兜底触真网；retry_drill.sh 同惯例）。
 set -u
 cd "$(dirname "$0")/.." || exit 1
-OCCDIR=$(pwd)
+OCCDIR=$(pwd)/../../../user/ai-runtime/occ
 
 ROOT=/tmp/occ-bllm-drills
 FAIL=0

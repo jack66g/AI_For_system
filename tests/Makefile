@@ -71,8 +71,10 @@ $(CHAT_CATALOG_TEST): $(ROOT)/tests/desktop/native/test_chat_catalog.c \
 .PHONY: catalog
 catalog: $(CHAT_CATALOG_TEST) $(STORE_LIB)
 	$(MAKE) -C "$(ROOT)/user/ai-runtime/occ" -j1 tests/test_catalog
+	$(MAKE) -C "$(ROOT)/user/ai-runtime/occ" -j1 ../../../tests/ai-runtime/occ/tests/test_catalog
 	OCC_SNAPSHOT="$(ROOT)/user/ai-runtime/occ/models.dev.snapshot.json" \
 		"$(ROOT)/user/ai-runtime/occ/tests/test_catalog"
+		"$(ROOT)/tests/ai-runtime/occ/tests/test_catalog"
 	"$(CHAT_CATALOG_TEST)" "$(ROOT)/user/ai-runtime/occ/models.dev.snapshot.json"
 
 # The desktop's words in both languages. Chinese: the row as it always ran,

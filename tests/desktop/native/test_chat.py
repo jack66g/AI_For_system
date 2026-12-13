@@ -254,7 +254,7 @@ def run_confirmation(directory):
         "AIKERNEL_POLICY": str(policy), "OCC_AC": "off", "OCC_ORCH_TOOLS": "0",
         "OCC_DB": str(database),
     }
-    mock = Path(__file__).resolve().parents[3] / "user/ai-runtime/occ/tests/mock_desktop_llm.py"
+    mock = Path(__file__).resolve().parents[3] / "tests/ai-runtime/occ/tests/mock_desktop_llm.py"
     model = subprocess.Popen((sys.executable, mock, str(port), request_dir, control))
     master, slave = os.openpty()
     preview = bridge = None
