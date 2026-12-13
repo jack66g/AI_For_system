@@ -74,7 +74,7 @@ AI 运行时是会话、任务、模型和工具控制的入口。内核、系�
 2. **依赖只许向下。** 共享库 ← 运行时核心 ← 各入口（桌面、文字终端、服务）。核心不依赖桌面——这一条要有机器检查。
 3. **动手之前先写一行「落位」。** 归哪个模块、依赖谁、测试放哪、进哪张语言表。写进工单或提交说明里。
 4. **代码与测试同一个提交**；测试登记进 `tests/catalog.tsv`。
-5. **过大的源文件不再加新代码。** 新代码写进新文件；阈值定为 2,000 行，口径是 `user/` 下的 `.c` 与 `.h`。达到阈值的文件在[冻结名单](frozen-large-files.tsv)里，名单只减不增：名单上的文件可以修缺陷、可以搬动、可以把代码移出去，新功能写进新文件；没上榜的文件长到阈值即红；豁免要带到期日。
+5. **过大的源文件不再加新代码。** 新代码写进新文件；阈值定为 2,000 行，口径是 `user/` 下的 `.c` 与 `.h`。达到阈值的文件在[冻结名单](../architecture/engineering/frozen-large-files.tsv)里，名单只减不增：名单上的文件可以修缺陷、可以搬动、可以把代码移出去，新功能写进新文件；没上榜的文件长到阈值即红；豁免要带到期日。
 6. **治理期间不为好看去重构旧代码。** 治理只搬不改；规矩对新写的和动到的代码生效；整模块重构另立任务。
 7. **注释不写工单代号与路线名**，写清是哪一件事、为什么；要引用就引用设计文档的节号或提交号。
 
@@ -82,34 +82,24 @@ AI 运行时是会话、任务、模型和工具控制的入口。内核、系�
 
 ## 5. 双 ISO 规则
 
-纯控制台和带桌面的两个发行介质使用同一版本、内核和 OCC。`packaging/iso/build-editions.sh` 在打版机上用隔离目录刷新出厂树，运行配方审计并生成两个 ISO。纯控制台版保留文字入口和完整 AI 底座。桌面版通过同一 OCC 哈希绑定的 W-7 包预装可卸载原生桌面组件（`aik-desktop-graphics`，经 `occ --desktop-chat` 使用同一 OCC）及独立的 X11 兼容组件，并保留回环 Web 桌面。B5 第一项起 web 桌面改为**席位进程**：`aik-console` 认证后以席位用户身份拉起 `/opt/aikdesktop/desktopd`，`/api/chat` 以同一用户 spawn `occ --desktop-chat`（同一会话库/trace/审计/只读工具面，模型配置仍只在用户自己的 `model.toml`）；系统 `aik-desktop.service` 桌面版不再 enable，手工启用只是静态壳。原生桌面组件按需手动打开，不是默认服务。三入口能力口径见 [occ 协议 §8](../ai-runtime/occ-protocol-v0.md)。X11 使用台架实际跑过的运行件和依赖清单，包含应用列表通过 `dlopen` 加载的 GIO。正式图形席位能力以 DSK 对应验收为准。B7-2（17.15.0）起桌面版 VGA 门阶段先走图形登录卡；B7-3 起认证后的会话阶段先播 ≤0.6s 动画、首次会话打印首启指南一屏再进 fbterm；卸载 Web 组件即回文字门。
+纯控制台和带桌面的两个发行介质使用同一版本、内核和 OCC。`packaging/iso/build-editions.sh` 在打版机上用隔离目录刷新出厂树，运行配方审计并生成两个 ISO。纯控制台版保留文字入口和完整 AI 底座。桌面版通过同一 OCC 哈希绑定的 W-7 包预装可卸载原生桌面组件（`aik-desktop-graphics`，经 `occ --desktop-chat` 使用同一 OCC）及独立的 X11 兼容组件，并保留回环 Web 桌面。B5 第一项起 web 桌面改为**席位进程**：`aik-console` 认证后以席位用户身份拉起 `/opt/aikdesktop/desktopd`，`/api/chat` 以同一用户 spawn `occ --desktop-chat`（同一会话库/trace/审计/只读工具面，模型配置仍只在用户自己的 `model.toml`）；系统 `aik-desktop.service` 桌面版不再 enable，手工启用只是静态壳。原生桌面组件按需手动打开，不是默认服务。三入口能力口径见 [occ 协议 §8](../architecture/ai-runtime/occ-protocol-v0.md)。X11 使用台架实际跑过的运行件和依赖清单，包含应用列表通过 `dlopen` 加载的 GIO。正式图形席位能力以 DSK 对应验收为准。B7-2（17.15.0）起桌面版 VGA 门阶段先走图形登录卡；B7-3 起认证后的会话阶段先播 ≤0.6s 动画、首次会话打印首启指南一屏再进 fbterm；卸载 Web 组件即回文字门。
 
-B7 双 ISO 验收（17.15.0 v5，已完成）：console 67 PASS / desktop 114 PASS，两版 `EDITION_BOOT_PASS`，共享底座门 diffs=0、console_only=0、unexpected=0，桌面前端可卸（卸后回文字控制台、原会话续接）。B5 后控制台/桌面/headless 三入口能力一致，差异只来自人授权档位；`EDITION_BOOT_PASS` 覆盖启动、组件装卸与卸载/重装回退。Web 桌面自有聊天与存储的协议记录见[occ 服务协议 v0 §6](../ai-runtime/occ-protocol-v0.md)（该缺口是 B5 第一项的直接对象）；三前端共核口径见[画布协议 v0](../desktop/canvas-protocol-v0.md)首行。
+B7 双 ISO 验收（17.15.0 v5，已完成）：console 67 PASS / desktop 114 PASS，两版 `EDITION_BOOT_PASS`，共享底座门 diffs=0、console_only=0、unexpected=0，桌面前端可卸（卸后回文字控制台、原会话续接）。B5 后控制台/桌面/headless 三入口能力一致，差异只来自人授权档位；`EDITION_BOOT_PASS` 覆盖启动、组件装卸与卸载/重装回退。Web 桌面自有聊天与存储的协议记录见[occ 服务协议 v0 §6](../architecture/ai-runtime/occ-protocol-v0.md)（B5 起桌面聊天已走同一 OCC，该节为历史口径）；三前端共核口径见[画布协议 v0](../architecture/desktop/canvas-protocol-v0.md)首行。
 
 准备 `make world` 及与当前 OCC 匹配的原生桌面包。打版前按源码仓的 `BUILD.md` 设定 `AIK_BUILD_HOME` 和依赖，指定实际工件与输出目录。ISO 同时保存 SHA-256SUMS、源码提交、出厂清单、内核哈希和每个版本的启动证据。旧候选按发布版本保留。
 
 ISO、QEMU 和 NBD 由主会话在打版机串行操作。每个版本使用独立临时盘和证据目录。实际部署及日常维护沿现行设备授权。
+## 5a. include 拓扑四条约定（include-topology §4.1 仍成立条款，2026-12-13 核后补进）
 
-## 6. L1 与宿主镜像同步
+2026-11 的 [include 拓扑侦察稿](../archive/architecture/include-topology.md)（已归档）§4.1 的四条规则经对现树核对仍然成立（公共面现址为 `user/shared/include/`，`user/sme` 与 `user/ai-runtime` 的模块 Makefile 已按 `-I../shared` 族形态引用；occ 自 `user/shared/` 编复用对象有先例）。沿用为仓内约定：
 
-源码在 L1 主仓提交。宿主 `AIKernel/` 接收已核的 Git 历史，使用已有提交做快进锚点。同步前检查宿主已跟踪文件和分支关系，完成后逐一核对 HEAD、Git 树和工作区已跟踪文件。宿主工作区的每日台账、工程计划和制品各保留在惯例目录。ISO 传输后按本次 `SHA256SUMS` 复算。
+1. **唯一公共面 = `user/shared/include/`**。quote-include 只允许两种形态：同目录裸名（模块私有）与 `<模块>/<名>.h`（公共树）；`../` 穿模块形态禁止（tests/ 台架豁免）。
+2. **模块 Makefile -I 白名单**：`-I.` + 指向 `user/shared/include/` 的条目；vendored 源显式单列；其余 `-I` 一律入例外登记册（带消费者清单与撤销条件）。
+3. **跨模块引用一律走公共面**：要引未公开头，就在该棒内提升进 `user/shared/include/`（纯移动+改引用，不改内容），或登记例外。
+4. **事实分层显式化**：`ai_types`/`ai_json_util`/`store_json` 标为 L0 基础件；其余模块头 L1；公共头互引只允许向下（L1→L0）。
 
-## 7. 2026-11-30 归位对照
+## 6. L1 与宿主镜像同步（已删，留指针）
 
-| 旧路径 | 新路径或去向 |
-| --- | --- |
-| `agent/ai/occ/` | `user/ai-runtime/occ/` |
-| `agent/ai/{runtime,provider,local,cloud,config,trace,policy,shell,sandbox,i18n}/` | `user/ai-runtime/` 同名目录 |
-| `agent/ai/tools/`（执行器与注册表） | `user/ai-runtime/executor/` |
-| `agent/ai/tools/`（门禁与审计） | `tools/` |
-| `agent/ai/include/` | `user/shared/include/` |
-| `agent/ai/third_party/`、`agent/ai/third_party_ui/linenoise/` | `third_party/` |
-| `agent/ai/aistreamd/` | `user/services/event-stream/` |
-| `agent/ai/{aipd,apic,tlsgw,aikctl}/` | `user/services/{aipd,api,tls-gateway,aikctl}/` |
-| `agent/ai/aikime/` | `user/input-method/aikime/` |
-| `agent/ai/tests/` | `tests/ai-runtime/suite/` |
-| `desktop/`、`agent/ai/desktop/` | `user/desktop/web-demo/` |
-| `agent/ai/aikd/`（退役 Python 遥测）、`agent/ai/build-rootfs.sh`、W48 说明与旧 runner | 宿主 `~/archive/repo-retired-2026-11-30/`（含 SHA256SUMS） |
-| `w6i-tools/`、`build/w17*/`、`build/w73*`、`build/w76*`、`build/w77*`、`build/w78*`、`build/deploy/`、`build/monitor/` | 宿主 `~/archive/repo-retired-2026-11-30/`（含 SHA256SUMS） |
+本节原描述「源码在 L1 主仓提交、宿主镜像快进同步」的布局与同步规则；该职责已被治理任务书 §4.7 接管（R06-9，2026-12-13 删去留指针）。任务书进仓后见 `docs/tasks/governance/task-book.md` §4.7；治理任务书收口归档时，§4.7 的布局规则要挪进一份长期规范（R06-9 补句），届时本节更新为新指针。
 
-旧路径的活文档引用已在本轮改正；历史台账、历史原卷和 `docs/misc/archive/` 保留当时口径。
+> 本手册 §7（2026-11-30 归位对照）为一次性记录，已归档：[source-tree-handbook-part7.md](../archive/architecture/source-tree-handbook-part7.md)（R06-9）。
