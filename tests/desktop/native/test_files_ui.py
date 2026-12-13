@@ -52,16 +52,25 @@ THUMB = (0x9F, 0xB5, 0xAE)
 SELECTED = (0x1B, 0x6E, 0x5D)
 ROWS = 12
 TASKS = (160, 848, 988, 900)		# the task area of the dock
-# The toolbar lays its buttons out by the room their words take, so the
-# English tier (a wider word takes a wider button) sits further along: the
-# Delete and Sort buttons move (the rest keep a place the fixed clicks hit).
+# The toolbar lays its buttons out by the room their words take, and the
+# eject tool stands in the row whether a removable device is there or not
+# (grey, but taking its room), so the English tier - whose wider words take
+# wider buttons - sits further along than the Chinese one. Measured on the
+# merged tree at 1440x900: Copy [488,553], Delete en [702,777] / zh
+# [667,722], the search box up to the sort button, Sort en [1015,1076]
+# (centre 1045: the old fixed 1010 fell 5 px short of the button's left
+# edge) / zh [1031,1090], Hidden files [1171,1265] with its right end at
+# the window edge. The clicks below hit their buttons in both tiers.
 import os as _os
 _EN = _os.environ.get("AIK_TEST_LANG") == "en"
-BACK, FORWARD, DELETE, SORT, HIDDEN = 201, 249, 740 if _EN else 695, 1010 if _EN else 1061, 1206
+BACK, FORWARD, DELETE, SORT, HIDDEN = 201, 249, 740 if _EN else 695, 1045 if _EN else 1061, 1206
 COPY = 503				# the Copy button: Ctrl+C is SIGINT on the way in, never a key
 TOOLS_Y = 175
-# The sort menu is pinned under its toolbar button (its corner at 866 local,
-# kept inside the window at 844), not where the button was clicked.
+# The sort menu is pinned under its toolbar button and kept inside the
+# window: either tier's button left edge (866 local in Chinese, 850 in
+# English) plus the menu's 248 runs past the window edge, so the corner is
+# clamped to (844, 102) local - (1009, 199) global - in either language,
+# not where the button was clicked.
 SORT_MENU = (1009, 199)
 STATUS = (465, 764, 1005, 790)		# the message of the status line
 BUTTONS = {4: [517, 649, 781, 913], 2: [649, 781]}	# 覆盖, 跳过, 自动重命名, 取消 / the first one, 取消
@@ -181,8 +190,12 @@ def name_box(view):
 
 
 def search_ring(view):
-    """Whether the search box has its focus ring."""
-    return view.pixel(881, 157) == ACCENT and view.pixel(881, 159) == BLANK
+    """Whether the search box has its focus ring. The box sits between the
+    eject tool and the sort button, so the English tier's wider words start
+    it further right: its top edge is probed at 965 en / 881 zh, measured
+    on the merged tree (en ring x 930..1000, y 157..192)."""
+    x = 965 if _EN else 881
+    return view.pixel(x, 157) == ACCENT and view.pixel(x, 159) == BLANK
 
 
 # The row of the trash in the sidebar (place_rect of files_ui.c), ink included.
