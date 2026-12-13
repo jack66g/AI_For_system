@@ -388,7 +388,7 @@ sudo python3 build/distro_base.py rebuild "$cache_dir" "$base_dir"
 通过 `debootstrap` 从空树安装基座。L1 的离线回放安装了与身份锁逐项一致的 154 个包，
 `dpkg --audit` 无输出。包清单路径和 conffile 的对账结果见成分盘点。完整出厂树还需
 对账项目覆盖层、维护脚本产物和清理规则。双版打包与启动验收按相应制品记录。
-[出厂成分与重建缺口](docs/architecture/factory/factory-tree-components.md)
+[出厂成分与重建缺口](docs/build/factory-tree-components.md)
 
 #### 可选出厂基座 profile
 
@@ -648,7 +648,7 @@ K17 仅记录本次版本的说明，重跑只保留同版本一条记录。升�
 
 - `packaging/factory/factory_manifest.py` 维护一方件出厂清单。17.13.2 刷新（历史）按清单装 29 项：
   `MATCH=16`、`SCRIPT=11`、`NO_RECIPE=2`。打包前 `--audit` 拒绝漂移和缺件，
-  `--check-installed` 报告非白名单的清单外一方件。[出厂对账说明](build/FACTORY-PROVENANCE.md)
+  `--check-installed` 报告非白名单的清单外一方件。[出厂对账说明](docs/build/FACTORY-PROVENANCE.md)
 - `tests/packaging/edition_acceptance.py` 验证真实首启、root 电池、管理员二次开机和存量机；
   `--edition console|desktop` 必填并断言 `/etc/aikernel/edition`，桌面版另需
   `--desktop-web-package`。桌面版还跑主机侧完整卸载/恢复章：native、X11、X11 运行时、
@@ -740,4 +740,4 @@ console 版不带该文件与任何 Web 桌面运行件。桌面版通过 W-7 �
 最后从挂载盘重装并验 `default-mode.conf`=`desktop` 与用户状态不变。
 先在观察模块的构建目录生成 `test_occ_database`，作为装机后的隔离测试夹具。
 测试目录保留独立装机盘、串口和结果。工程规则见
-[工程文件树手册](docs/architecture/engineering/source-tree-handbook.md)。
+[工程文件树手册](docs/standards/source-tree-handbook.md)。

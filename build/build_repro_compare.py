@@ -38,7 +38,7 @@ every differing debug section, a few strings that exist on one side only.
 Exit code: 0 when the chosen criterion holds for every artifact, 1 when it
 does not, 2 on a usage or input error.  --criterion identical is the default;
 alloc accepts IDENTICAL and ALLOC-IDENTICAL.  Nothing is written anywhere.
-Facts and the release options are in docs/architecture/engineering/build-reproducibility.md.
+Facts and the release options are in docs/build/build-reproducibility.md.
 """
 import argparse
 import os
@@ -537,13 +537,13 @@ def selftest():
         verify("criterion identical still fails on debug-only differences",
                run(["--paths", keep_file])[0] == 1)
 
-        sample = ("VERSION = 1\nAGENT_AI := user/services\nWORLD_ARTIFACTS := \\\n\tuser/ai-runtime/aikernel-shell \\\n"
+        sample = ("VERSION = 1\nAGENT_AI := agent/ai\nWORLD_ARTIFACTS := \\\n\tuser/ai-runtime/aikernel-shell \\\n"
                   "\tuser/ai-runtime/occ/occ \\\n\t$(AGENT_AI)/aipd/aipd\n\nworld:\n\t@echo hi\n")
         expanded = ["user/ai-runtime/aikernel-shell", "user/ai-runtime/occ/occ", "user/services/aipd/aipd"]
         verify("WORLD_ARTIFACTS is read from a Makefile and its $(NAME) is expanded",
                paths_from_makefile(sample) == expanded, paths_from_makefile(sample))
         verify("a reference the Makefile does not define is left visible",
-               paths_from_makefile(sample.replace("AGENT_AI := user/services\n", ""))
+               paths_from_makefile(sample.replace("AGENT_AI := agent/ai\n", ""))
                == ["user/ai-runtime/aikernel-shell", "user/ai-runtime/occ/occ", "$(AGENT_AI)/aipd/aipd"])
         verify("a Makefile without the list yields no paths", paths_from_makefile("all:\n") == [])
         verify("--paths files understand comments and blank lines",
