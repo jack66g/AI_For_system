@@ -155,15 +155,15 @@
 - `occ`：出厂件 == `b436d06` 的 blob；HEAD 已因 CON-10（`bf0113f`）更新，
   故对 HEAD 报 DRIFT。刷新后会一致。
 - `aistreamd` / `aipd` / `aikctl` / `aik-console` / `aik-pqdump` /
-  `aik-ime` / 8 个维护脚本：与出厂件一致。
+  `aik-ime` / 维护脚本：与出厂件一致（2026-11-25 实测时点，当时为 8 个）；现清单 `kind=script` 且 `src=factory/` 的维护脚本为 16 件（逐名见清单模块 ENTRIES），逐件状态以清单 `--check` 为准。
 - `autocondensed` / `autocondense-mcp` / `autocondense-hook` /
   `aik-tls-gateway`：出厂件是旧链 strip 的结果；在仓根路径重编并 strip 后
   与出厂件逐字节相同（前三者）；`aik-tls-gateway` 在仓内**尚未构建**
   （对账报 MISSING，刷新前须 `make -C user/services/tls-gateway -j1 all`）。
-- `aikernel-api`：仓内配方产 `aikerneld-api`，无安装步；出厂件是 11-12
-  构建（早于 `c79638a` 把 K3 agent 自报 0→`AI_AGENT_APIC(4)`），对 HEAD
-  反汇编可看到这一常量差异。受 #82 内核冻结约束（B6 已解除），**当时不随刷新换装**，
-  记 NO_RECIPE。
+- `aikernel-api`：仓内配方产 `aikerneld-api`；清单已把该件列为 `refresh` 从仓装
+  （src=`user/services/api/aikerneld-api`，recipe 在；"无安装步 / NO_RECIPE" 是 2026-11-25
+  时点的旧表述）。出厂件是 11-12 构建（早于 `c79638a` 把 K3 agent 自报 0→`AI_AGENT_APIC(4)`），
+  对 HEAD 反汇编可看到这一常量差异。受 #82 内核冻结约束（B6 已解除），**当时不随刷新换装**。
 - `/usr/local/share/aikd/static/{app.css,app.js,index.html}`：aikd 的
   `--static-dir` 页面资产。出厂件与仓根**工作区**逐件 md5 相同
   （`a492757b...` / `878759d0...` / `40aeac33...`）；注意仓内 blob 是 LF、
@@ -210,7 +210,7 @@
    数字。差异只来自调试信息里的编译目录和随之变化的 build-id；编译标志加上
    `-ffile-prefix-map=<检出根>=.` 之后两个路径的产物逐字节相同（已实验；2026-12-13 起标志已落进顶层 Makefile）。原因、实验与放行口径的备选见
    `docs/architecture/engineering/build-reproducibility.md`，对拍工具是 `build/build_repro_compare.py`。
-   一次性哈希变更登记（2026-12-13，GOV-02 一次性刷新）：构建与路径无关的映射
+   一次性哈希变更登记（2026-12-13，可复现构建整改）：构建与路径无关的映射
    标志落进顶层 Makefile（指向 docs/architecture/engineering/build-reproducibility.md
    §6）之后，带调试信息出厂的四件经全量重编，与顶层清单对应行同一笔刷新。
    新旧 sha256（旧=入库旧字节，新=本次重编字节）：
