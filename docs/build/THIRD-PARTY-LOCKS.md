@@ -4,7 +4,7 @@
 > **清单**：`build/third_party.lock.json`（机器读，唯一真值）。
 > **校验器**：`build/third_party_lock.py`（`--check` 零写入，漂移即非零退出）。
 > **口径**：2026-11-25 实测。对象是 17.12 候选出厂树。逐件的核对脚本与原始输出在 `<证据目录>`。
-> **相关**：成分盘点 `docs/architecture/factory/factory-tree-components.md`；一方件清单 `build/FACTORY-PROVENANCE.md`；
+> **相关**：成分盘点 [factory-tree-components.md](factory-tree-components.md)（同目录，docs/build/）；一方件清单 [FACTORY-PROVENANCE.md](FACTORY-PROVENANCE.md)（同目录）；
 > DEC-03 的方案在本文 §6，本棒只写方案，没有移走、改名或删除任何入库二进制。
 
 ## 0. 结论
@@ -131,15 +131,15 @@ python3 build/third_party_lock.py --selftest
 | 旧一个安全修订 | libfreetype6（0.3 对 0.4）、libpng16-16（0.6 对 0.7） | 相对构建机上的同名包。此前没有任何机制能发现这种落后，现在锁定至少能钉住它 |
 | 没有 dpkg 登记 | 20 个组件全部 | 它们不在任何包清单里，apt 与 dpkg 都看不见，升级与漏洞扫描都覆盖不到 |
 
-Python 运行时已补 [离线回放配方](../BUILD.md#出厂一方件与共享运行时回放)。2026-12-04 实测
+Python 运行时已补 [离线回放配方](../../BUILD.md#出厂一方件与共享运行时回放)。2026-12-04 实测
 三个 Jammy 包档的 578 个非缓存文件和重新生成的 526 个字节码均与锁一致，3 条链接也一致。
 正式 v5 双版安装树同样逐项通过对账。底层 fbterm 和四个依赖库从五份经签名索引验证的精确包档回放，
 与锁内 24 个文件和 3 条链接一致。qemu-user-static 的两件也由经签名索引验证的包档回放，
 与权威树及正式 v5 双版文件的 SHA-256 和权限一致。smartmontools 的程序与数据库同样通过包档、权威树和双版归档核对。
 文泉驿微米黑的六文件及一链接也从签名包档逐项回放，并与正式 v5 双版对账。
 BusyBox 同样使用签名包档和第三方锁重现程序及 109 条链接。
-这六个运行时使用同一[离线入口](../BUILD.md#出厂一方件与共享运行时回放)。
-2026-12-05 在新建基座上合装这些运行时、Noto、Ollama 以及[输入法库和字典](../BUILD.md#输入法库和字典装配)。
+这六个运行时使用同一[离线入口](../../BUILD.md#出厂一方件与共享运行时回放)。
+2026-12-05 在新建基座上合装这些运行时、Noto、Ollama 以及[输入法库和字典](../../BUILD.md#输入法库和字典装配)。
 锁内 1203 个文件、135 条链接与两套正式 v5 归档的字节、链接目标、权限和所有权逐项一致。
 预编 Rime 数据与源码依赖的上游出处仍按本节缺口登记。
 
@@ -176,7 +176,7 @@ DEC-03 的拍板是「新增二进制不进树、改制品库；不重写历史�
 | 刷新脚本 | `packaging/factory/refresh.py` | 按清单从仓装；rime 数据与 aik-ime 运行库整目录拷 |
 | 打 ISO 脚本 | `packaging/iso/build.sh`（单版）/ `packaging/iso/build-editions.sh`（双版） | 先跑清单审计，再断言一批必备件在位 |
 | 树宪章门 | `tools/check_tree.sh` 的 `ELF_ALLOW`（14 项）与 `MUST_TRACK` 哨兵 | 被跟踪的 ELF 只许在这 14 项内 |
-| 树宪章 | `docs/architecture/engineering/tree-charter.md` 1.2 | 写着同源锚例外 |
+| 树宪章 | `docs/standards/tree-charter.md` 1.2 | 写着同源锚例外 |
 | 本清单 | `build/third_party.lock.json` | 9 个 `tracked-in-repo` 组件的 `repo_paths` 与 `repo_map` |
 
 ### 6.2 方案
@@ -203,7 +203,7 @@ DEC-03 的拍板是「新增二进制不进树、改制品库；不重写历史�
 | `packaging/factory/refresh.py` | 「仓内件不存在即停」扩成「制品目录缺件或哈希不符即停」；整目录拷改为按锁定清单取件 |
 | `packaging/iso/build-editions.sh` | 必备件断言之前加 `third_party_lock.py --check` |
 | `tools/check_tree.sh` | `ELF_ALLOW` 分两步减到 0；`MUST_TRACK` 哨兵里的入库二进制改成必须被忽略；最终门是「被跟踪的 ELF 为 0」 |
-| `docs/architecture/engineering/tree-charter.md` | 删 1.2 的同源锚例外；1.5 的出处在「锁定清单」之外加上「制品库」 |
+| `docs/standards/tree-charter.md` | 删 1.2 的同源锚例外；1.5 的出处在「锁定清单」之外加上「制品库」 |
 | `build/third_party.lock.json` | 9 个 `tracked-in-repo` 组件的仓内路径改成制品引用；校验器的仓内检查换成制品目录检查 |
 
 ### 6.3 迁移步骤
@@ -240,7 +240,7 @@ DEC-03 的拍板是「新增二进制不进树、改制品库；不重写历史�
 ## 7. 本棒没有动的
 
 - 没有移走、改名或删除任何入库二进制。
-- 没有改 `Makefile`、当时的旧打版脚本、`packaging/factory/factory_manifest.py`、`tools/check_tree.sh`、`docs/architecture/engineering/tree-charter.md`
+- 没有改 `Makefile`、当时的旧打版脚本、`packaging/factory/factory_manifest.py`、`tools/check_tree.sh`、`docs/standards/tree-charter.md`
   （旧脚本已归档；本节为历史记录）。
   §5 第 3 点与 §6 里涉及它们的改法都只是方案。
 - 没有补任何缺失的许可文本，也没有去核 rime 数据与 ollama 的版本。

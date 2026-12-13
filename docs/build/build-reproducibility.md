@@ -4,8 +4,8 @@
 > **对象**：顶层 `make world` 的用户态产物，源码为提交 `adecab3`（用户态源码与基点 `6175dbb` 相同）。
 > **工具**：`build/build_repro_compare.py`（只读对拍；带 `--selftest`）。
 > **口径**：2026-11-26 实测，同一台打版机。原始日志、产物副本与逐节证据在 `<实验目录>`。
-> **相关**：一方件清单与它的「构建路径敏感」限制见 `build/FACTORY-PROVENANCE.md` §2、§7；入库 ELF 的处理见
-> `build/THIRD-PARTY-LOCKS.md` §6 的 DEC-03 方案。
+> **相关**：一方件清单与它的「构建路径敏感」限制见 `docs/build/FACTORY-PROVENANCE.md` §2、§7；入库 ELF 的处理见
+> `docs/build/THIRD-PARTY-LOCKS.md` §6 的 DEC-03 方案。
 >
 > **B2 口径（2026-11-30）**：本文件的测量数据全部产生于 `aikernel-shell`/`ai` 退役之前，
 > 按退役前的 17 项产物（16 项 `WORLD_ARTIFACTS` 加条件件 `aik-ime`）记录，保留原样不重算。

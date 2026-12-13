@@ -195,11 +195,11 @@
 `--check-installed` 的显式白名单，理由写在清单模块的 `WHITELIST` 里。
 
 出厂树的整体成分（四类各多少、未归因件的七类落位、未决项）见
-`docs/architecture/factory/factory-tree-components.md`，盘点工具是 `build/factory_tree_inventory.py`
+`docs/build/factory-tree-components.md`，盘点工具是 `build/factory_tree_inventory.py`
 （只读，`--selftest`）。清单外的一方件共 132 件，明细在该文档 §5.4。
 
 第三方件的来源、版本、哈希与许可在 `build/third_party.lock.json`，说明见
-`build/THIRD-PARTY-LOCKS.md`；校验器是 `build/third_party_lock.py --check --root <出厂树> --repo <仓根>`
+`docs/build/THIRD-PARTY-LOCKS.md`；校验器是 `build/third_party_lock.py --check --root <出厂树> --repo <仓根>`
 （零写入，漂移即非零退出）。上面白名单里的 busybox、aik-ime 运行库、ollama 都在清单里。
 
 ## 7. 已知限制
@@ -209,9 +209,9 @@
    逐字节意义；换路径跑出的 DRIFT 请看"code-identical"注记，不要据此改
    数字。差异只来自调试信息里的编译目录和随之变化的 build-id；编译标志加上
    `-ffile-prefix-map=<检出根>=.` 之后两个路径的产物逐字节相同（已实验；2026-12-13 起标志已落进顶层 Makefile）。原因、实验与放行口径的备选见
-   `docs/architecture/engineering/build-reproducibility.md`，对拍工具是 `build/build_repro_compare.py`。
+   `docs/build/build-reproducibility.md`，对拍工具是 `build/build_repro_compare.py`。
    一次性哈希变更登记（2026-12-13，可复现构建整改）：构建与路径无关的映射
-   标志落进顶层 Makefile（指向 docs/architecture/engineering/build-reproducibility.md
+   标志落进顶层 Makefile（指向 docs/build/build-reproducibility.md
    §6）之后，带调试信息出厂的四件经全量重编，与顶层清单对应行同一笔刷新。
    新旧 sha256（旧=入库旧字节，新=本次重编字节）：
    - user/ai-runtime/occ/occ：旧 c4e67c5d43350472b8fa837ec30cd3dff8cc506d72b82c917e9268e9e878fddd，
@@ -248,7 +248,7 @@ ELF 装载节对账，排除 build-id 后一致。它的安装仍待纳入覆盖
 同为清单的 `none` 项。
 
 空树缺 `/etc/motd` 和部分安装目标父目录。试验只复用了清单的输入、后处理和核对逻辑。
-2026-12-04 已将布置步骤接入 [stage_manifest.py](../packaging/factory/stage_manifest.py)。
+2026-12-04 已将布置步骤接入 [stage_manifest.py](../../packaging/factory/stage_manifest.py)。
 该入口从干净基座创建缺失父目录，装入现行 30 项并支持重复执行和零写入检查。
 共享 Python 和底层 fbterm 已另有配方。API 安装与项目服务运行继续对账。
 

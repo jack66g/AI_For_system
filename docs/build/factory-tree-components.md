@@ -4,8 +4,10 @@
 > **对象**：17.12 候选出厂树（树内快照自述 `version=0.1.0-alpha.17.12-w82-20261125`）。
 > **工具**：`build/factory_tree_inventory.py`（只读；`--root`、`--repo` 必填；带 `--selftest`）。
 > **口径**：2026-11-25 实测。本文数字全部由该工具对出厂树跑出；逐路径明细、原始日志与核对脚本在 `<证据目录>`。
-> **上位文件**：树宪章 `docs/architecture/engineering/tree-charter.md` 1.5「每个字节都有出处」；一方件清单模型 `build/FACTORY-PROVENANCE.md`；
-> 第三方锁定清单 `build/THIRD-PARTY-LOCKS.md`。
+> **上位文件**：树宪章 `docs/standards/tree-charter.md` 1.5「每个字节都有出处」；一方件清单模型 [FACTORY-PROVENANCE.md](FACTORY-PROVENANCE.md)（同目录，docs/build/）；
+> 第三方锁定清单 [THIRD-PARTY-LOCKS.md](THIRD-PARTY-LOCKS.md)（同目录）。
+>
+> **盘点记录声明（2026-12-13 迁 docs/build/ 时补，K-3/R06-1）**：本件盘的是**仓外的 17.12 候选出厂树**（`version=0.1.0-alpha.17.12-w82-20261125`，不在本仓内）；下文数字为 2026-11-25 盘点时点数据，**不再更新**——GOV-09 按第 0 关基线重盘后另出新版。
 >
 > **路径注记（2026-11-30）**：本文对象是 17.12 候选树；文中 `w6i-tools/*` 是已归档历史脚本的引用，现役入口见 `packaging/`。
 
@@ -207,52 +209,9 @@ python3，而盘点时的树里 python3 不在 dpkg 库里。`/etc/apt/sources.l
 
 dpkg 状态库里有 154 个包，154 份 `.list`，154 份 `.md5sums`（4,891 条）。三部分：
 
-**(a) dpkg 登记的包文件**（3,405 件 / 129,705,061 字节 / 351 链接）。来源证据是路径登记加 md5 记录，全部原样。
+2026-12-03，ENG-05 完成发行版基座的制锁与回放。方法（发行版底座包清单 `build/distro-base.lock.tsv` 与包体锁 `build/distro-base.artifacts.tsv` 的取数与校验、debootstrap 离线回放、`--factory-profile` 与 `--resolver-conf` 的用法）**只留 [BUILD.md](../../BUILD.md) 一处**——见其「发行版基座离线重建（ENG-05）」与「可选出厂基座 profile」两节（R06-1/K-3，2026-12-13 迁 docs/build/ 时把本节压缩为结论）。
 
-2026-12-03，ENG-05 从权威出厂树只读导出[发行版底座包清单](../../../build/distro-base.lock.tsv)。
-`LC_ALL=C dpkg-query --admindir <出厂树>/var/lib/dpkg` 查询包状态、名称、架构和版本，
-筛选 `installed`，按 `package`、`architecture`、`version` 三列依次排序。TSV 含 154 项，
-架构为 `all` 和 `amd64`。独立解析同一棵树的 `var/lib/dpkg/status`，逐项结果一致。
-
-```sh
-: "${factory_seed:?set factory_seed to the path of the factory tree}"
-export LC_ALL=C
-{
-    printf 'package\tarchitecture\tversion\n'
-    dpkg-query --admindir="$factory_seed/var/lib/dpkg" \
-        --showformat='${db:Status-Status}\t${Package}\t${Architecture}\t${Version}\n' -W |
-        awk -F '\t' '$1 == "installed" && NF == 4 {printf "%s\t%s\t%s\n", $2, $3, $4}' |
-        sort
-} > distro-base.lock.tsv
-```
-
-同日按 Ubuntu 官方签名索引补齐[包体锁](../../../build/distro-base.artifacts.tsv)。
-从 `archive.ubuntu.com` 的 `jammy/main` 取得 140 个包，从 `snapshot.ubuntu.com`
-的 `jammy-updates` 快照 `20260915T120000Z` 和 `20261103T160000Z` 各取得 7 个包。
-合计 154 个精确版本的 `.deb`，包体共 42,611,692 字节。
-核对顺序为 Ubuntu `InRelease` 签名、`Packages.xz` 的 SHA-256、索引中对应
-`.deb` 的大小与 SHA-256，再读取 `.deb` 控制字段核对包名、架构和版本。
-
-L1 在私有挂载、网络与 PID 命名空间中，从本地 `file:` 仓库通过 `debootstrap`
-离线回放。空树安装并配置的 154 项与包身份锁逐项一致，`dpkg --audit` 无输出。
-使用方法见 [BUILD.md 的离线重建小节](../../../BUILD.md#发行版基座离线重建eng-05)。
-
-按 `.md5sums` 列出的 4,891 个路径逐文件比对 SHA-256，3,299 个与出厂树一致，
-1,592 个在出厂树缺席。其中 man 页 1,582 个，其余为 apport 5 个、GCC 4 个、
-GDB 1 个。另核对 109 个 conffile，104 个一致、5 个有差异。该对账覆盖发行版
-包登记文件与 conffile，完整出厂树的差异归因见 §8 的待办。
-
-权威树复核确认 `usr/share/man`、`usr/share/apport`、`usr/share/gcc` 和
-`usr/share/gdb` 均整棵缺席。`--factory-profile` 将这四棵目录从重建输出树移除。
-`man` 有刷新和 ISO 打包的 C-P2c 双门，另外三棵按本次对账结果重放缺席状态。
-该 profile 应用仓内 `factory/etc/nftables.conf`、`factory/etc/systemd/journald.conf`
-和 `factory/etc/systemd/timesyncd.conf`，并按历史设置补上
-`RuntimeWatchdogSec=15s` 与 `RebootWatchdogSec=10min`。纯基座重建保持默认。
-
-可选 `--resolver-conf` 从外部文件 `[Resolve]` 段只读 `DNS` 和 `FallbackDNS`，
-地址只进入输出树。省略该参数则沿用发行版默认值。配置与操作见
-[BUILD.md](../../../BUILD.md#可选出厂基座-profile)。
-
+本节保留结论：154 项包身份锁、154 个精确版本 `.deb` 包体锁与出厂树逐项一致，`dpkg --audit` 无输出；`.md5sums` 列出的 4,891 个路径逐文件比对 SHA-256 为 3,299 一致、1,592 缺席（man 页 1,582，apport 5、GCC 4、GDB 1）；109 个 conffile 中 104 一致、5 有差异。该对账覆盖发行版包登记文件与 conffile，完整出厂树的差异归因见 §8 的待办。
 **(b) dpkg 数据库**（774 件 / 3,446,215 字节）。随 (a) 产生。
 
 **(c) 维护脚本生成的件**（68 件 / 11,946,028 字节 / 360 链接）。逐个生成者都在树内的维护脚本里找到了出处：
@@ -299,15 +258,15 @@ GDB 1 个。另核对 109 个 conffile，104 个一致、5 个有差异。该对
 
 | 组件 | 件 | 字节 | 链接 | 版本与证据 | 来源 | 树内取用步骤 | 随附许可文本 |
 |---|---:|---:|---:|---|---|---|---|
-| ollama | 36 | 59,878,690 | 11 | 0.34.4 | 官方 Linux amd64 发布包与权威树逐件一致 | [运行件装配](../../../BUILD.md#ollama-运行件装配) | 有 11 份依赖的许可和声明 |
+| ollama | 36 | 59,878,690 | 11 | 0.34.4 | 官方 Linux amd64 发布包与权威树逐件一致 | [运行件装配](../../BUILD.md#ollama-运行件装配) | 有 11 份依赖的许可和声明 |
 | aik-ime 运行库 | 9 | 36,816,488 | 8 | ICU 70、boost regex 1.74、leveldb、marisa、opencc、snappy、yaml-cpp | 构建宿主的系统库 | `build/p55_factory_stage.sh:38-43` | 未见 |
 | Python 运行时 | 1,104 | 26,207,278 | 3 | 二进制串 `3.10.12`、`[GCC 11.4.0]` | Ubuntu 22.04 的 python3.10 包，**不在 dpkg 库** | 无。仓内只有性能台架的注入命令 `AIKernel/test/perf/k9_perf.py:51-53`，注释写明「不动 factory 装机面」 | 有：`/usr/lib/python3.10/LICENSE.txt` 随标准库出厂 |
 | rime 数据 | 18 | 20,165,260 | 0 | luna-pinyin、essay 与预编译字典 | 仓外目录 | `build/p55_factory_stage.sh:46-48` | 只有来源说明 `SOURCE-NOTES.txt` |
-| Noto Sans Mono CJK SC | 1 | 16,393,784 | 0 | 2.004，上游文件与权威树及正式双版一致 | Noto Sans CJK 固定标签 Sans2.004 | [离线装配](../../../BUILD.md#默认等宽中文字体装配) | 许可证全文已从上游取证 |
-| qemu-user-static | 2 | 10,020,416 | 0 | 6.2.0（包 1:6.2+dfsg-2ubuntu6.31），正式 v5 双版和权威树均与签名包档内容一致 | Ubuntu Jammy Updates 签名索引 | [离线装配](../../../BUILD.md#出厂一方件与共享运行时回放) | 未见 |
-| 文泉驿微米黑 | 6 | 5,237,421 | 1 | 0.2.0-beta-3.1，权威树及正式 v5 双版与包档一致 | Ubuntu Jammy Universe 签名索引 | [离线装配](../../../BUILD.md#出厂一方件与共享运行时回放) | 有 |
-| busybox | 1 | 2,193,272 | 109 | BusyBox 1.30.1（包 1:1.30.1-7ubuntu3.1），二进制与正式双版、权威树和仓内锚一致 | Ubuntu Jammy Updates 签名索引 | [离线装配](../../../BUILD.md#出厂一方件与共享运行时回放) | 未见 |
-| smartmontools | 2 | 1,073,738 | 0 | 7.2（包 7.2-1ubuntu0.1），程序和硬盘数据库与正式 v5 双版、权威树一致 | Ubuntu Jammy Updates 签名索引 | [离线装配](../../../BUILD.md#出厂一方件与共享运行时回放) | 未见 |
+| Noto Sans Mono CJK SC | 1 | 16,393,784 | 0 | 2.004，上游文件与权威树及正式双版一致 | Noto Sans CJK 固定标签 Sans2.004 | [离线装配](../../BUILD.md#默认等宽中文字体装配) | 许可证全文已从上游取证 |
+| qemu-user-static | 2 | 10,020,416 | 0 | 6.2.0（包 1:6.2+dfsg-2ubuntu6.31），正式 v5 双版和权威树均与签名包档内容一致 | Ubuntu Jammy Updates 签名索引 | [离线装配](../../BUILD.md#出厂一方件与共享运行时回放) | 未见 |
+| 文泉驿微米黑 | 6 | 5,237,421 | 1 | 0.2.0-beta-3.1，权威树及正式 v5 双版与包档一致 | Ubuntu Jammy Universe 签名索引 | [离线装配](../../BUILD.md#出厂一方件与共享运行时回放) | 有 |
+| busybox | 1 | 2,193,272 | 109 | BusyBox 1.30.1（包 1:1.30.1-7ubuntu3.1），二进制与正式双版、权威树和仓内锚一致 | Ubuntu Jammy Updates 签名索引 | [离线装配](../../BUILD.md#出厂一方件与共享运行时回放) | 未见 |
+| smartmontools | 2 | 1,073,738 | 0 | 7.2（包 7.2-1ubuntu0.1），程序和硬盘数据库与正式 v5 双版、权威树一致 | Ubuntu Jammy Updates 签名索引 | [离线装配](../../BUILD.md#出厂一方件与共享运行时回放) | 未见 |
 | libfreetype6 | 4 | 844,497 | 1 | changelog `2.11.1+dfsg-1ubuntu0.3` | 同文泉驿 | 同文泉驿 | 有 |
 | libpng16-16 | 8 | 329,601 | 1 | changelog `1.6.37-3ubuntu0.6` | 同上 | 同上 | 有 |
 | libfontconfig1 | 3 | 301,150 | 1 | changelog `2.13.1-4.2ubuntu5` | 同上 | 同上 | 有 |
@@ -318,14 +277,14 @@ GDB 1 个。另核对 109 个 conffile，104 个一致、5 个有差异。该对
   `build/p55_factory_stage.sh:38-48`、`（已退役入宿主档案）:303`）；6 个只有旧脚本里的一行注释
   （`w6i-tools/build-iso.sh:47-49`）；Python 运行时、Noto 字体、busybox、smartmontools 4 个什么都没有。
 - 锁定：14 个组件由 `build/third_party.lock.json` 锁定，共 1,203 个文件与 135 个链接；对出厂树
-  `build/third_party_lock.py --check` 的结果是 CLEAN（`build/THIRD-PARTY-LOCKS.md`）。
+  `build/third_party_lock.py --check` 的结果是 CLEAN（[THIRD-PARTY-LOCKS.md](THIRD-PARTY-LOCKS.md)）。
   其中 fbterm、文泉驿、Python 运行时、qemu、fbterm 的 4 个依赖库、smartmontools 都不在 dpkg 库里，
   树内无从校验它们是不是发行版的原件。本棒做过一次性的交叉核对
   （与构建宿主已装包的 md5 记录比对，结果在 `<证据目录>`）：Python 运行时 578 个非 `.pyc` 文件全部命中，
   qemu 两件命中，aik-ime 的 9 个运行库全部命中，
   `libfreetype` 与 `libpng` 的库本体**没有**命中宿主的当前版本，树里是各旧一个安全修订的版本。
 - Python 运行时供 `aikctl` 和两个桌面组件工具使用，控制台与桌面均随附。1,104 件里 526 件是字节码缓存，
-  其余是解释器、46 个扩展模块和标准库。12-04 已按[签名包档配方](../../../BUILD.md#出厂一方件与共享运行时回放)
+  其余是解释器、46 个扩展模块和标准库。12-04 已按[签名包档配方](../../BUILD.md#出厂一方件与共享运行时回放)
   重现 1,104 件和 3 条链接，并与正式 v5 两版逐件对账。它的出厂文件仍无 dpkg 登记。
 - `/usr/local/bin/aik-ime` 是一方件（清单内），但静态链接了 librime 1.11.2；清单内其余 ELF 也静态链接了
   vendored 的 mbedTLS。这些是「一方件里的第三方成分」，在锁定清单里单独登记。
@@ -429,7 +388,7 @@ GDB 1 个。另核对 109 个 conffile，104 个一致、5 个有差异。该对
 12. 桌面包图标的署名与许可（44 个来自 Ubuntu Yaru 等主题包）。并入 ENG-07 或桌面线。
 13. 73 个悬垂链接，以及指向未安装单元的启用链接。低优先。
 14. `aiuser` 账号去留（ENG-01 待用户）。
-15. rime 数据的版本与上游许可待核，缺什么证据记在 `build/THIRD-PARTY-LOCKS.md` §4。
+15. rime 数据的版本与上游许可待核，缺什么证据记在 `docs/build/THIRD-PARTY-LOCKS.md` §4。
     并入 ENG-07。
 
 ## 7. 复跑
@@ -459,18 +418,18 @@ TSV 每行一个节点，列定义与标记含义见脚本头部注释。
   纳入重建后的对账范围，完整出厂树与双版制品另行验收。
 - **服务启用链接**：从权威树只读登记 `multi-user.target.wants` 的 15 条原始链接，含
   `remote-fs.target`。干净的出厂基座 profile 已有 4 条，装入七个项目 unit 文件后按
-  [独立配方](../../../BUILD.md#出厂服务启用链接回放)补齐其余 11 条，链接文本 15/15 一致。
+  [独立配方](../../BUILD.md#出厂服务文件和启用链接回放)补齐其余 11 条，链接文本 15/15 一致。
   `dbus.service` 无 `[Install]`，`nftables.service`、`systemd-timesyncd.service` 的包默认
   安装目标为 `sysinit.target`。权威树另有它们的 multi-user 链接，旧记录证实其中部分存在，
   原始创建动作待考。独立离线 QEMU 证明三者可启动，项目服务的运行要等完整覆盖层。
 - **一方件构建产出**：清单内 28 件已机制化；清单外 132 件是缺口，其中 112 件以仓内 blob 为源，
   真正没有源的是 10 件（§5.4）。
-- **第三方件锁定清单**：14 个组件，见 `build/THIRD-PARTY-LOCKS.md`；DEC-03 的迁移方案也在那里（§6）。
+- **第三方件锁定清单**：14 个组件，见 `docs/build/THIRD-PARTY-LOCKS.md`；DEC-03 的迁移方案也在那里（§6）。
 
 2026-12-05 的合装根已通过第三方锁内 1203 个文件及 135 条链接对账。
 逐项对比正式 v5 归档得到控制台 178 个、桌面 1192 个普通文件或链接路径尚未装入。
 这些原始差集包括服务配置、维护状态、历史残留和桌面专属资产，后续逐项归因。
-[合装日账](../../ledger/daily/2026/2026-12-05.md#plan-2-e-1--eng-05-输入法资产与第三方运行件合装)
+[合装日账](../ledger/daily/2026/2026-12-05.md#plan-2-e-1--eng-05-输入法资产与第三方运行件合装)
 
 重建后的对账可以直接用本工具：对重建树与权威树各跑一遍，比两份 TSV 的 `path`、`type`、`sha256` 三列。
 构建过程生成件与疑似残留应当在重建里不出现，而不是被复现。
