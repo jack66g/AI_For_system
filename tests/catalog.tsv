@@ -12,7 +12,7 @@ console	user/services/aikctl/tests	10	module
 console	tests/console/tui	39	module
 console	tests/console/test_aik_greeter.py	1	standalone
 console	tests/console/test_aik_seat_display.c	1	standalone
-desktop	tests/desktop/web-demo	8	module
+desktop	tests/desktop/web-demo	11	module
 desktop	tests/desktop/native	43	module
 desktop	user/desktop/web-demo/tests	3	module
 desktop	user/desktop/web-demo/static/screenshot.py	1	legacy
