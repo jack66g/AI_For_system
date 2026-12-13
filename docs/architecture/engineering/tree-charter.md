@@ -5,6 +5,7 @@
 > 已挂进 `tests/ai-runtime/suite/run_all.sh`，门名 `tree-charter`。
 > **口径**：出厂运行时全 C；开发 / 测试 / 构建工具链允许 Python。
 > **初版**：2026-11-24（ENG-01 / ENG-02）；**2026-12-02 更新**：按 2026-12-02 最终文档树的 `git ls-files` 重测第 3 节（含 B7-2/B7-3 文档两件），并按 ENG-10 退役 `SOURCE-MANIFEST.json`。第 3、5 节的数字均为当日实测；改动树之后请连同实测数字一起更新。
+> **2026-12-13 更新**：§1.1 加「写代码的规矩」的指针；§2 改 `docs/`、`tests/`、`tools/` 三行（`tests/` 行为目标态）、表后补「伴随做法」；§3 数字按当日实测刷新（同日并入 1 件新测试，加上本宪章同一批新增的 2 份文档：合计为重测值加 3，`tests/` 加 1、`docs/` 加 2）；§6 增「明示豁免」登记。
 
 ## 0. 一句话
 
@@ -23,6 +24,8 @@
 | 文档 | 设计、口径、操作说明 | `docs/architecture/system/system-architecture.md`、`docs/` |
 | 测试 | 测试源码、夹具、台架 | `user/ai-runtime/**/tests/test_*.c`、`*.py` |
 | 开发机工具的正式版 | 有维护主、输出确定、被文档或门禁引用 | `tools/gen_registry.py`、`audit_capabilities.py` |
+
+写代码的规矩是「怎么写」的规矩，不是准入规则，收录在 [工程文件树手册 §4a「写代码的规矩」](source-tree-handbook.md)，本宪章不重复。
 
 ### 1.2 不进树
 
@@ -80,13 +83,15 @@
 | `packaging/` | `packaging/` | 出厂刷新、ISO 双版、initramfs 与桌面组件配方 |
 | `build/` | `build/` | 版本号、发布说明、锁定清单与现役工程工具；历史世代已归档 |
 | `third_party/` | `third_party/` | vendored 源码与第三方锁定清单 |
-| `tools/` | `tools/` | 开发机工具 |
-| `tests/` | `tests/` | 聚合回归与域入口 |
-| `docs/` | `docs/` | 架构、台账、计划、归档索引 |
+| `tools/` | `tools/` | 开发机工具。**保留，不并入 `build/`**：它们是开发期与门禁用的，不是构建机制；树宪章的路径写死在门禁哨兵里，挪只有风险（S1 裁决第 2 条）。运维材料（监测机脚本、维护窗报告及其测试）之后挪到本地工程目录、不进 git（S1 裁决第 2 条，出树在 GOV-06） |
+| `tests/` | `tests/` | 全部测试，独立一棵树：`tests/<源码路径，去掉 user/ 前缀>/` 照抄源码树，`harness/` 与 `packaging/` 保留；测试程序清单 `tests/catalog.tsv` 是门禁依据，类型记在 `kind` 列；产品代码不引用 `tests/` 下的任何东西，打包配方与出厂清单不得引用 `tests/`（明示豁免除外，见 §6 的明示豁免登记） |
+| `docs/` | `docs/` | 全部文档：仓库顶层一个文件夹，里面按类分目录（分类工作稿见治理任务书 §4.6）；文档之间只引用、不复制；打包输入集不含 `docs/`，由门禁证明 |
 
-## 3. 当前真实布局的目录职责表（2026-12-02 实测）
+**伴随做法**（治理任务书 §7 GOV-01，2026-12-13 登记）：之后改构建、打包、源码目录或测试的任务，可以顺手减少重复入口、理顺依赖、改成更贴切的名称；整体搬迁与批量改名另行评估。
 
-合计 1,986 个被跟踪文件（`git ls-files`，2026-12-02）。下表按顶层目录和 `user/` 分域统计；逐目录归属见 [工程文件树手册](source-tree-handbook.md)。
+## 3. 当前真实布局的目录职责表（2026-12-13 实测）
+
+合计 2,191 个被跟踪文件（`git ls-files`，2026-12-13 实测 2,188，加同日并入的 1 件新测试与本批新增的 2 份文档）。下表按顶层目录和 `user/` 分域统计；逐目录归属见 [工程文件树手册](source-tree-handbook.md)。
 
 ### 3.1 根文件与顶层目录
 
@@ -99,25 +104,25 @@
 | `LICENSE` | 1 | GPL-2.0 | 合规 |
 | `MANIFEST.sha256` | 1 | 顶层哈希清单：2026-12-01 B6/B1–B4/C1/B7-1 收口由 `git ls-files` 重新生成，2026-12-02 文档更新后 1,970 条逐件校验通过（B5 第一项新增 8 件；B5.2 新增 2 件；B5.3 新增 tests/ai-runtime/suite/test_netlink_audit.c、tests/api/test_act_closed.c、tests/packaging/test_factory_wants.sh、user/ai-runtime/occ/tests/test_perms.c 4 件；B7-1 新增 factory/usr/local/libexec/aikernel/desktop-extra-component、tests/packaging/test_desktop_extra_component.py、tests/desktop/web-demo/test_mode_file.py 3 件；B7-2/B7-3 新增 docs/architecture/console/console-entry.md、docs/architecture/console/install-boot-flow.md 2 件） | 合规（ENG-10 收口） |
 | `kernel/` | 511 | 框架 135、overlay 171、补丁 194、linux-agent 6、配置 4、接入脚本 1 | 合规；overlay 与补丁已按 vanilla 6.18.66 重生成（--check-only 门在位） |
-| `user/` | 693 | 运行时 252、桌面 120、服务 118、共享 106、SME 55、控制台 31、输入法 11 | 合规 |
-| `factory/` | 101 | 出厂配置源：etc 41、usr 57、root 2、README 1 | 部分不合规：预编译件与字典 ENG-07；配置多份 ENG-04 |
-| `packaging/` | 8 | factory 刷新与清单、ISO 双版、initramfs、桌面组件配方 | 合规（ENG-03 收口） |
-| `build/` | 13 | 版本号、发布说明、第三方锁定、出厂溯源、现役工程工具 | 合规（历史世代已归档） |
+| `user/` | 752 | 运行时 253、桌面 157、服务 128、共享 112、SME 55、控制台 36、输入法 11 | 合规 |
+| `factory/` | 128 | 出厂配置源：etc 57、usr 67、root 3、README 1 | 部分不合规：预编译件与字典 ENG-07；配置多份 ENG-04 |
+| `packaging/` | 26 | factory 刷新与清单、ISO 双版、initramfs、桌面组件配方 | 合规（ENG-03 收口） |
+| `build/` | 44 | 版本号、发布说明、第三方锁定、出厂溯源、现役工程工具 | 合规（历史世代已归档） |
 | `third_party/` | 421 | mbedtls、sqlite3、linenoise 上游原样源码与生成文件 | 合规 |
-| `tools/` | 8 | 树宪章门、能力审计、注册表生成器、可达性探针、mock 模型 | 合规 |
-| `tests/` | 184 | 跨模块回归、控制台/桌面/打包域入口、目录清单 | 合规 |
-| `docs/` | 39 | 架构、台账、计划、归档索引 | 合规 |
+| `tools/` | 16 | 树宪章门、能力审计、注册表生成器、可达性探针、mock 模型 | 合规 |
+| `tests/` | 238 | 跨模块回归、控制台/桌面/打包域入口、目录清单（含 2026-12-13 并入的 1 件新测试） | 合规 |
+| `docs/` | 47 | 架构、台账、计划、归档索引（含 2026-12-13 新增的大文件冻结名单与治理欠账清单 2 件） | 合规 |
 
-### 3.2 `user/` 分域（693 件）
+### 3.2 `user/` 分域（752 件）
 
 | 路径 | 文件数 | 职责 |
 |---|---:|---|
-| `ai-runtime/` | 252 | OCC、运行时、provider、上下文压缩、观察桥与旧 shell |
-| `desktop/` | 120 | 原生操作台、超级画布、Web demo 与桌面工具 |
-| `services/` | 118 | aistreamd、aipd、apic、TLS 网关与 aikctl |
-| `shared/` | 106 | 公共头文件与 JSON/SQLite/快照存储 |
+| `ai-runtime/` | 253 | OCC、运行时、provider、上下文压缩、观察桥与旧 shell |
+| `desktop/` | 157 | 原生操作台、超级画布、Web demo 与桌面工具 |
+| `services/` | 128 | aistreamd、aipd、apic、TLS 网关与 aikctl |
+| `shared/` | 112 | 公共头文件与 JSON/SQLite/快照存储 |
 | `sme/` | 55 | C 长期记忆服务、客户端、配置、引擎、检索与空间 |
-| `console/` | 31 | VGA/串口启动、登录席位与 TUI 夹具 |
+| `console/` | 36 | VGA/串口启动、登录席位与 TUI 夹具 |
 | `input-method/` | 11 | aik-ime 输入法引擎与调用契约 |
 
 ## 4. 提交前检查清单
@@ -182,3 +187,30 @@
 | `NESTED_GITIGNORE_OK` | 允许存在的嵌套 `.gitignore`（8 件） | 只减不增 |
 | `MUST_IGNORE` / `MUST_TRACK` | 忽略规则哨兵（56 / 27 条） | 新增一类产物时两边各加哨兵 |
 | `RUN_REPORTS` | 不得被跟踪的运行报告（2 件） | 判定为运行报告的才加；冻结基线不加 |
+
+### 6.1 明示豁免（产品里带着测试代码的现存情形）
+
+登记册按测试树约束的豁免条款建立（2026-12-13）。`kernel/framework/test/` 现有 19 个被跟踪文件：13 件 KUnit 套件（W01–W13）与 6 个伴随件（W14–W19）一并豁免、同批处置，不拆散台架（2026-12-13 裁定）；另有产品源码里的测试钩子一行（W20）。豁免只减不增；到期点一到按「到期后处置」列办，不留死豁免。
+
+| # | 文件 | 是什么测试代码 | 为什么现在豁免 | 到期点 | 到期后处置 |
+|---|---|---|---|---|---|
+| W01 | `kernel/framework/test/ai_agent_test.c` | KUnit 套件源码，随出厂内核编入 bzImage（`CONFIG_AIKERNEL_KUNIT_TEST=y`，`kernel/configs/aikernel_factory.config:13`；全部启动路径以 `kunit.enable=0` 关闭，grub 配置四处与安装器三条内核命令行已逐项核过） | 内核配置与二进制冻结期不动（DEC-04）；断言宏嵌 `__FILE__`，搬动会改 bzImage 字节（13 件共 1,123 处断言） | 下一次内核重编（DEC-04 解冻），或本来就要重编内核的那一批 | 搬进测试树；出厂配置去留（改 `=n` 或保留并写理由）一并定；进内核批次的立项清单 |
+| W02 | `kernel/framework/test/ai_causal_test.c` | 同 W01（KUnit 套件） | 同 W01 | 同 W01 | 同 W01 |
+| W03 | `kernel/framework/test/ai_chain_test.c` | 同 W01（KUnit 套件） | 同 W01 | 同 W01 | 同 W01 |
+| W04 | `kernel/framework/test/ai_control_test.c` | 同 W01（KUnit 套件） | 同 W01 | 同 W01 | 同 W01 |
+| W05 | `kernel/framework/test/ai_decision_test.c` | 同 W01（KUnit 套件） | 同 W01 | 同 W01 | 同 W01 |
+| W06 | `kernel/framework/test/ai_effect_test.c` | 同 W01（KUnit 套件） | 同 W01 | 同 W01 | 同 W01 |
+| W07 | `kernel/framework/test/ai_hooks_test.c` | 同 W01（KUnit 套件） | 同 W01 | 同 W01 | 同 W01 |
+| W08 | `kernel/framework/test/ai_mlp_test.c` | 同 W01（KUnit 套件） | 同 W01 | 同 W01 | 同 W01 |
+| W09 | `kernel/framework/test/ai_netlink_test.c` | 同 W01（KUnit 套件） | 同 W01 | 同 W01 | 同 W01 |
+| W10 | `kernel/framework/test/ai_perf_test.c` | 同 W01（KUnit 套件） | 同 W01 | 同 W01 | 同 W01 |
+| W11 | `kernel/framework/test/ai_policy_test.c` | 同 W01（KUnit 套件） | 同 W01 | 同 W01 | 同 W01 |
+| W12 | `kernel/framework/test/ai_runtime_test.c` | 同 W01（KUnit 套件） | 同 W01 | 同 W01 | 同 W01 |
+| W13 | `kernel/framework/test/ai_telemetry_test.c` | 同 W01（KUnit 套件） | 同 W01 | 同 W01 | 同 W01 |
+| W14 | `kernel/framework/test/Makefile` | W01–W13 的构建清单（Kbuild 编入出厂内核） | 编译期输入，与 13 件同批冻结；单独搬动同样要内核重编才生效 | 与 W01–W13 同批 | 同 W01 |
+| W15 | `kernel/framework/test/ai_test_env.h` | W01–W13 共用的测试环境头（编译期 include） | 同 W14 | 同 W01 | 同 W01 |
+| W16 | `kernel/framework/test/perf/budgets.json` | W01–W13 的性能台架金标数据（不编进 bzImage） | 只服务 `kernel/framework/test/` 的套件；与套件同批处置，不拆散台架 | 同 W01 | 同 W01 |
+| W17 | `kernel/framework/test/perf/k9_perf.py` | 同 W16（性能台架脚本） | 同 W16 | 同 W01 | 同 W01 |
+| W18 | `kernel/framework/test/perf/k10_matrix.py` | 同 W16（性能台架脚本） | 同 W16 | 同 W01 | 同 W01 |
+| W19 | `kernel/framework/test/perf/k11_golden.py` | 同 W16（性能台架脚本） | 同 W16 | 同 W01 | 同 W01 |
+| W20 | `user/desktop/native/file_browser.c` | 产品源码内的测试专用故障注入：（行号按 2026-12-13 合并后的树）文件开头第 13 行起在 `AIK_FILE_BROWSER_TEST` 下 include `tests/desktop/native/file_browser_test.h`（第 14 行），第 2708–2738 行在测试宏内实现钩子 `file_browser_test_arm_fault` 与 `file_test_take_fault`；出厂构建走 `#else` 分支，只有空桩 `file_test_take_fault`（第 25 行）与枚举副本，出厂二进制不带 include 也不带钩子实现 | 破坏性路径（树删除半途失败、rename 被拒）无法在健康文件系统上安排，单元测试需要故障注入（`tests/desktop/native/file_browser_test.h` 头注原文）；生产不装任何故障，未装故障只花一次数组读 | 头文件搬到源码旁边（`user/desktop/native/`），随桌面原生那一批，排在文件窗口的施工之后 | 产品源码不再引用 `tests/`；登记为欠账 D05（`docs/ledger/governance-debts.tsv`） |
