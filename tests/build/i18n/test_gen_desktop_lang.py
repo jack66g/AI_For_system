@@ -3,7 +3,7 @@
 """test_gen_desktop_lang.py - 双语表生成器的自测（构建期专用）.
 
 用法:
-    python3 build/i18n/test_gen_desktop_lang.py
+    python3 tests/build/i18n/test_gen_desktop_lang.py
 
 生成器是入库表的唯一来源：它错了，--check 拿来比对的就是一份同样错的
 输出（错得一致也算通过），或者重跑一次就丢键、丢复数列。这里先按接缝
@@ -24,9 +24,11 @@ import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SCRIPT = os.path.join(HERE, 'gen_desktop_lang.py')
-REAL_TAB = os.path.normpath(os.path.join(HERE, '..', '..', 'user', 'desktop',
-                                         'native', 'desktop_lang_tab.h'))
+SCRIPT = os.path.join(HERE, '..', '..', '..', 'build', 'i18n',
+                      'gen_desktop_lang.py')
+REAL_TAB = os.path.normpath(os.path.join(HERE, '..', '..', '..', 'user',
+                                         'desktop', 'native',
+                                         'desktop_lang_tab.h'))
 PATHS = ('STRINGS_DIR', 'TAB_PATH')
 
 fails = 0
@@ -125,11 +127,13 @@ class Quiet(object):
 def scenario_paths():
     """不设接缝时，路径与加接缝之前逐个相同（接缝不挪真仓库的任何路径）。"""
     mod = load_default()
-    repo = os.path.dirname(os.path.dirname(HERE))
+    repo = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
     check('paths: without the seam the repo is the one around the script',
           mod.REPO == repo, mod.REPO)
     check('paths: without the seam the strings are the ones next to it',
-          mod.STRINGS_DIR == os.path.join(HERE, 'strings'), mod.STRINGS_DIR)
+          mod.STRINGS_DIR == os.path.normpath(os.path.join(
+              HERE, '..', '..', '..', 'build', 'i18n', 'strings')),
+          mod.STRINGS_DIR)
     check('paths: without the seam the table is the one in the sources',
           mod.TAB_PATH == os.path.join(repo, 'user/desktop/native/desktop_lang_tab.h')
           and os.path.normcase(os.path.normpath(mod.TAB_PATH)) == os.path.normcase(REAL_TAB),

@@ -10,7 +10,7 @@
 set -euo pipefail
 
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-watcher=${1:-$here/../console-watch.sh}
+watcher=${1:-$here/../../../tools/console-watch.sh}
 if [[ ! -f $watcher ]]; then
     printf 'FAIL watcher not found: %s\n' "$watcher" >&2
     exit 1

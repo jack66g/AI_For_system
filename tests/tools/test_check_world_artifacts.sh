@@ -7,14 +7,14 @@
 # 建的私有临时目录里，不读不写任何真实产物；夹具内容都是不像密钥的假字节。
 # 临时目录自管：设了 TMPDIR 就沿用调用方的；没设就在当前目录自建一个私有
 # 目录（mktemp 0700）、结束即删——两条路都绝不把夹具写进共享 /tmp：
-#   TMPDIR=<私有目录> sh tools/test_check_world_artifacts.sh   # 不设直接跑也行
+#   TMPDIR=<私有目录> sh tests/tools/test_check_world_artifacts.sh   # 不设直接跑也行
 #
 # 「改之前红」的对照件：只判 [ -x ] 的旧收尾语义（旧 world 循环的等价物），
 # 对本测试的 empty / text / noexec / missing / multi 各例必红——见交付报告。
 set -u
 
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 2
-wc="$here/check_world_artifacts.sh"
+wc="$here/../../tools/check_world_artifacts.sh"
 [ -f "$wc" ] || { echo "test: checker not found: $wc" >&2; exit 2; }
 
 td=$(mktemp -d "${TMPDIR:-.}/aik-wc-test.XXXXXX") || { echo "test: mktemp failed (set TMPDIR to a private dir)" >&2; exit 2; }

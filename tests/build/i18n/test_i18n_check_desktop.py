@@ -3,7 +3,7 @@
 """test_i18n_check_desktop.py - 机械检查脚本的自测（构建期专用）.
 
 用法:
-    python3 build/i18n/test_i18n_check_desktop.py
+    python3 tests/build/i18n/test_i18n_check_desktop.py
 
 检查脚本是多语言施工的门：它自己错了，漏译就会静默放行（对抗性复查
 抓到过 C3 恒为假——包了但不在表里的键一个都报不出来）。这里先直接调
@@ -21,7 +21,8 @@ import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SCRIPT = os.path.join(HERE, 'i18n_check_desktop.py')
+SCRIPT = os.path.join(HERE, '..', '..', '..', 'build', 'i18n',
+                      'i18n_check_desktop.py')
 
 fails = 0
 checks = 0
@@ -612,7 +613,8 @@ def main():
               'write into the real tree (nothing was run)' % why)
         return 2
     # 真仓库的基线：场景前后必须是同一串字节（接缝之外的最后一道栏）
-    real = os.path.join(HERE, 'cjk_strings_baseline.txt')
+    real = os.path.join(HERE, '..', '..', '..', 'build', 'i18n',
+                            'cjk_strings_baseline.txt')
     with io.open(real, 'rb') as f:
         before = f.read()
     scenario_scanner(mod)

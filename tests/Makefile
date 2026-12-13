@@ -116,7 +116,8 @@ desktop: desktop-zh desktop-en
 desktop-zh:
 	$(MAKE) -C "$(ROOT)/user/ai-runtime/observation" BUILD_DIR="$(BUILD_DIR)" -j1 test
 	AIK_TEST_LANG=zh $(MAKE) -C "$(NATIVE)" BUILD_DIR="$(BUILD_DIR)" -j1 $(DESKTOP_TESTS)
-	python3 "$(ROOT)/build/i18n/test_i18n_check_desktop.py"
+	python3 "$(ROOT)/tests/build/i18n/test_i18n_check_desktop.py"
+note: desktop-zh target entry of the moved test; :115/:116 name gen_desktop_lang.py and i18n_check_desktop.py which do not move and stay untouched; apply by content (anchor verbatim above), not by line number
 	python3 "$(ROOT)/build/i18n/gen_desktop_lang.py" --check
 	python3 "$(ROOT)/build/i18n/i18n_check_desktop.py" --strict
 

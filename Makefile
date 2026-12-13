@@ -138,7 +138,8 @@ world:
 #   注：run_all 自 7126c14 起内含同一个 audit_occ_capabilities --check 门；
 #       顶层按其任务书列为独立项再跑一次（1 秒静态检查），便于单看该项判定。
 #   不重复的：六套记忆门禁各跑一次（engine 只链接 store 等库，不重跑其测试）。
-#   world 产物核对单测（tools/test_check_world_artifacts.sh）测的是 world 收尾
+#   world 产物核对单测（tests/tools/test_check_world_artifacts.sh）测的是 world 收尾
+note: comment only; the next comment line names tools/check_world_artifacts.sh which does not move; apply by content
 #       调用的 tools/check_world_artifacts.sh 的判定合同：临时目录自管（设
 #       TMPDIR 沿用，未设在当前目录自建私有目录、结束即删），不碰真产物。
 # ===========================================================================
@@ -157,7 +158,8 @@ test:
 	run audit-occ-capabilities python3 tools/audit_occ_capabilities.py --check; \
 	run third-party-lock-selftest python3 build/third_party_lock.py --selftest; \
 	run build-repro-compare-selftest python3 build/build_repro_compare.py --selftest; \
-	run world-artifacts-check sh tools/test_check_world_artifacts.sh; \
+	run world-artifacts-check sh tests/tools/test_check_world_artifacts.sh; \
+note: sole invocation of the moved test (gov07-00 section 5 F5); apply by content
 	printf '\nSUMMARY: pass=%d fail=%d\n' "$$pass" "$$fail"; \
 	if [ "$$fail" -ne 0 ]; then printf 'FAILED:%s\n' "$$failed"; exit 1; fi; \
 	echo "ALL PASS"
