@@ -27,6 +27,92 @@
 #include <sys/types.h>
 #include <unistd.h>
 
+/* ---- 分配计数：证明「超上界时一次大分配都没有发生」----
+ * 只看返回值不够：内存够大时按表观体量真分配也会成功。测量窗口内
+ * 任何一次超过文件上界的分配都要被看见。普通构建以同名强符号覆盖
+ * libc 的 malloc/calloc/realloc/free（转发 __libc_*）；消毒剂构建
+ * 的分配入口在运行时手里，改挂 sanitizer 的分配钩子。接口相同：
+ * alloc_mark() 开窗，alloc_peak() 关窗给窗口内最大单次分配字节数。 */
+#ifndef __has_feature
+#define __has_feature(x) 0
+#endif
+#if defined(__SANITIZE_ADDRESS__) || __has_feature(address_sanitizer)
+extern int __sanitizer_install_malloc_and_free_hooks(
+	void (*malloc_hook)(const volatile void *, size_t),
+	void (*free_hook)(const volatile void *));
+static volatile size_t g_alloc_peak;
+static volatile int g_alloc_on;
+
+static void alloc_mhook(const volatile void *p, size_t n)
+{
+	(void)p;
+	if (g_alloc_on && n > g_alloc_peak)
+		g_alloc_peak = n;
+}
+
+static void alloc_fhook(const volatile void *p)
+{
+	(void)p;
+}
+
+static void alloc_init(void)
+{
+	__sanitizer_install_malloc_and_free_hooks(alloc_mhook, alloc_fhook);
+}
+#else
+extern void *__libc_malloc(size_t);
+extern void __libc_free(void *);
+extern void *__libc_realloc(void *, size_t);
+extern void *__libc_calloc(size_t, size_t);
+
+static volatile size_t g_alloc_peak;
+static volatile int g_alloc_on;
+
+void *malloc(size_t n)
+{
+	if (g_alloc_on && n > g_alloc_peak)
+		g_alloc_peak = n;
+	return __libc_malloc(n);
+}
+
+void *calloc(size_t n, size_t s)
+{
+	size_t t = n * s;
+
+	if (g_alloc_on && t > g_alloc_peak)
+		g_alloc_peak = t;
+	return __libc_calloc(n, s);
+}
+
+void *realloc(void *p, size_t n)
+{
+	if (g_alloc_on && n > g_alloc_peak)
+		g_alloc_peak = n;
+	return __libc_realloc(p, n);
+}
+
+void free(void *p)
+{
+	__libc_free(p);
+}
+
+static void alloc_init(void)
+{
+}
+#endif
+
+static void alloc_mark(void)
+{
+	g_alloc_peak = 0;
+	g_alloc_on = 1;
+}
+
+static size_t alloc_peak(void)
+{
+	g_alloc_on = 0;
+	return g_alloc_peak;
+}
+
 /* 紧凑 dump 相等比较（计入 checks）*/
 static void dump_eq(const aik_json *got, const aik_json *want, const char *name)
 {
@@ -277,7 +363,10 @@ static char *aligned_snap_dir(const aik_json *cases)
 
 int main(void)
 {
-	aik_json *units = ac_load_vector("ac/units.vectors.json");
+	aik_json *units;
+
+	alloc_init();
+	units = ac_load_vector("ac/units.vectors.json");
 
 	if (!units)
 		return 2;
@@ -529,6 +618,107 @@ int main(void)
 			free(pass);
 		}
 		free(dir);
+	}
+
+	/* ---- restore 的读入上界：超界不分配、按「读不了=空文本」收场
+	 * ---- digest/合并快照的表观体量超过 4MB 时，读它的 read_text
+	 * 要在按体量分配之前收场（payload 的 text 为空）。返回值不够
+	 * 当证据——内存够大时按荒唐体量分配也能读完——所以同时测
+	 * 「这次调用有没有超过上界的分配」。文件自身一个字节不动；
+	 * 恰好等于上界的文件仍要读得下。 */
+	{
+		char *dir = ac_mkdtemp("/tmp/ac-dig-");
+
+		if (!dir) {
+			g_ac_checks++;
+			ac_fail("digest-bound mkdtemp");
+		} else {
+			char big[512];
+			struct stat before, after;
+			size_t peak;
+			FILE *bf;
+			static const char HEAD[] = "# 恢复快照\nNEEDLE-digest-9q4x 正文\n";
+			static const char NEEDLE[] = "NEEDLE-digest-9q4x";
+
+			snprintf(big, sizeof(big), "%s/snap_huge.md", dir);
+			bf = fopen(big, "wb");
+			if (bf) {
+				fwrite(HEAD, 1, strlen(HEAD), bf);
+				fclose(bf);
+			}
+			if (bf && truncate(big, 4L * 1024 * 1024 + 1) == 0 &&
+			    stat(big, &before) == 0) {
+				const char *files1[1];
+				aik_json *got;
+
+				files1[0] = big;
+				alloc_mark();
+				got = ac_build_restore_payload(files1, 1,
+							       1 << 20, 0, 0,
+							       0, NULL);
+				{
+					const char *text = got ?
+						aik_json_str(aik_json_get(got, "text")) :
+						NULL;
+
+					g_ac_checks++;
+					if (!got || !text || text[0] ||
+					    strstr(text, NEEDLE))
+						ac_fail("restore huge should"
+							" degrade to empty text");
+				}
+				aik_json_free(got);
+				peak = alloc_peak();
+				g_ac_checks++;
+				if (peak > 4L * 1024 * 1024)
+					ac_fail("restore huge allocated %zu"
+						" bytes (bound 4MB)", peak);
+				g_ac_checks++;
+				if (stat(big, &after) != 0 ||
+				    before.st_size != after.st_size)
+					ac_fail("restore huge must not touch"
+						" file");
+			} else {
+				g_ac_checks++;
+				ac_fail("restore huge fixture");
+			}
+			unlink(big);
+
+			/* 边界：恰好等于上界（4MB）的快照读得下 */
+			snprintf(big, sizeof(big), "%s/snap_edge.md", dir);
+			bf = fopen(big, "wb");
+			if (bf) {
+				fwrite(HEAD, 1, strlen(HEAD), bf);
+				fclose(bf);
+			}
+			if (bf && truncate(big, 4L * 1024 * 1024) == 0) {
+				const char *files1[1];
+				aik_json *got;
+
+				files1[0] = big;
+				got = ac_build_restore_payload(files1, 1,
+							       1 << 20, 0, 0,
+							       0, NULL);
+				{
+					const char *text = got ?
+						aik_json_str(aik_json_get(got, "text")) :
+						NULL;
+
+					g_ac_checks++;
+					if (!got || !text || !text[0] ||
+					    !strstr(text, "恢复快照"))
+						ac_fail("restore edge (exactly"
+							" 4MB) should read");
+				}
+				aik_json_free(got);
+			} else {
+				g_ac_checks++;
+				ac_fail("restore edge fixture");
+			}
+			unlink(big);
+			rmdir(dir);
+			free(dir);
+		}
 	}
 
 	ac_summary("test_acdigest");

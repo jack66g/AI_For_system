@@ -29,6 +29,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <sys/types.h>
 
 struct seed_ctx {
 	aik_json **items;	/* 每行解析出的对象（移交进 batch 的置 NULL） */
@@ -51,6 +53,11 @@ static int seed_push(struct seed_ctx *c, aik_json *v)
 	return 0;
 }
 
+/* 种子文件的读入上界：出厂种子 sme-seed.jsonl 实测 370,563 字节，
+ * 16MB 是它 40 倍以上的余量；超出即是被做大的表观体量，不再按它
+ * 分配（--import-seed 的既有失败收场：写 err 返回 -1，服务不启动）。 */
+#define SEED_READ_MAX (16L * 1024 * 1024)
+
 static int seed_load(const char *path, struct seed_ctx *c, char *err,
 		     size_t errlen)
 {
@@ -59,14 +66,28 @@ static int seed_load(const char *path, struct seed_ctx *c, char *err,
 	long sz;
 	size_t len, pos = 0;
 	size_t lineno = 0;
+	struct stat sb;
 
 	if (!f) {
 		snprintf(err, errlen, "open %s failed", path);
 		return -1;
 	}
+	/* 只读普通文件：目录/FIFO 的定位与体量不可信，在这里先拒 */
+	if (stat(path, &sb) != 0 || !S_ISREG(sb.st_mode) || sb.st_size < 0) {
+		snprintf(err, errlen, "stat %s failed", path);
+		fclose(f);
+		return -1;
+	}
 	if (fseek(f, 0, SEEK_END) != 0 || (sz = ftell(f)) < 0 ||
 	    fseek(f, 0, SEEK_SET) != 0) {
 		snprintf(err, errlen, "stat %s failed", path);
+		fclose(f);
+		return -1;
+	}
+	if (sz > SEED_READ_MAX) {
+		snprintf(err, errlen,
+			 "seed 文件太大 %s: %ld 字节（上界 %ld 字节）",
+			 path, sz, SEED_READ_MAX);
 		fclose(f);
 		return -1;
 	}

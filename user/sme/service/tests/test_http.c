@@ -79,7 +79,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
+#include <time.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -3726,6 +3729,229 @@ static void test_mem02a_blocked(const char *tmpdir)
 /* ------------------------------------------------------------------ */
 /* main                                                               */
 /* ------------------------------------------------------------------ */
+/* 在 path 处造一个表观 size 字节的稀疏文件（写一个字节、fseek 到
+ * size-1 再写一个字节）；ext4 与 tmpfs 都把越末尾写入读回为稀疏洞，
+ * 造超大表观体量不必真占盘。 */
+static int make_sparse_seed(const char *path, long long size)
+{
+	FILE *f = fopen(path, "wb");
+
+	if (!f)
+		return -1;
+	if (fputc('x', f) == EOF ||
+	    fseek(f, size - 1, SEEK_SET) != 0 || fputc('x', f) == EOF) {
+		fclose(f);
+		return -1;
+	}
+	fclose(f);
+	return 0;
+}
+
+/* 起一次 smehttp --import-seed：子进程 stderr 进 errfile、cwd 换到
+ * 私有 tmp；rlimit_as>0 时先把子进程地址空间压到那个字节数。返回
+ * >=0 = 子进程退出码；-1 = 十秒不退（import 成功、服务器起来了，
+ * 已 SIGKILL）；-2 = 起手就失败（配置写不出/fork 失败）。 */
+static int run_seed_import(const char *tmpdir, const char *seed_path,
+			   long rlimit_as, const char *errfile)
+{
+	char cfg[512], db[512], bin[1024];
+	pid_t pid;
+	int i, st = -1;
+
+	if (server_bin_abs(bin, sizeof(bin)) != 0)
+		return -2;
+	snprintf(cfg, sizeof(cfg), "%s/sme-seedbound.json", tmpdir);
+	snprintf(db, sizeof(db), "%s/engine-seedbound.json.gz", tmpdir);
+	if (write_config_ex(cfg, db, "", 0) != 0)
+		return -2;
+	pid = fork();
+	if (pid < 0)
+		return -2;
+	if (pid == 0) {
+		FILE *ef;
+
+		if (chdir(tmpdir) != 0)
+			_exit(127);
+		ef = freopen(errfile, "w", stderr);
+		if (!ef)
+			_exit(127);
+		if (rlimit_as > 0) {
+			struct rlimit rl;
+
+			rl.rlim_cur = rlimit_as;
+			rl.rlim_max = rlimit_as;
+			setrlimit(RLIMIT_AS, &rl);
+		}
+		execl(bin, "smehttp", "--config", cfg, "--import-seed",
+		      seed_path, "--host", "127.0.0.1", "--port", "0",
+		      (char *)NULL);
+		_exit(127);
+	}
+	for (i = 0; i < 100; i++) {
+		pid_t w = waitpid(pid, &st, WNOHANG);
+
+		if (w == pid)
+			return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+		if (w < 0)
+			break;
+		do {
+		struct timespec ts100 = { 0, 100 * 1000 * 1000 };
+		nanosleep(&ts100, NULL);
+	} while (0);
+	}
+	kill(pid, SIGKILL);
+	waitpid(pid, NULL, 0);
+	return -1;
+}
+
+/* T7a --import-seed 的读入上界：表观体量超过 16MB 的种子文件要在
+ * 按体量分配之前拒绝——退出非 0 且 stderr 说「太大」（这句文案是
+ * 上界拒绝专属；分配失败的收场是 "out of memory"），种子文件一个
+ * 字节不动。光看退出码不够（两条失败路都非 0），所以断言文案；
+ * 再在地址空间压到上界之下的子进程里复测一遍：若代码真去按体量
+ * 分配，会先以 oom 死掉而不是「太大」。消毒剂构建的运行时映射不
+ * 吃 RLIMIT_AS 这一套（子进程起不来），先用「种子缺失」这条必败
+ * 命令探子进程能否普通启动，探不出来就跳过这一格。 */
+static void test_seed_bound(const char *tmpdir)
+{
+	char big[512], errfile[512], probe[512];
+	struct stat before, after;
+	const char *line = "{\"text\":\"seed-bound 行\"}\n";
+
+	snprintf(big, sizeof(big), "%s/seed-huge.jsonl", tmpdir);
+	snprintf(errfile, sizeof(errfile), "%s/seed-err.txt", tmpdir);
+
+	{
+		FILE *bf = fopen(big, "wb");
+
+		check_true(bf != NULL, "seedbound: open fixture");
+		if (!bf)
+			return;
+		fputs(line, bf);
+		fclose(bf);
+	}
+	check_true(truncate(big, 16L * 1024 * 1024 + 1) == 0,
+		   "seedbound: extend fixture");
+	check_true(stat(big, &before) == 0, "seedbound: stat fixture");
+	{
+		int rc = run_seed_import(tmpdir, big, 0, errfile);
+		char *txt;
+	size_t tlen;
+	
+	txt = read_file_all(errfile, &tlen);
+
+		check_true(rc != 0, "seedbound: import must fail");
+		check_true(txt && strstr(txt, "太大") != NULL,
+			   "seedbound: stderr must say too big");
+		free(txt);
+		check_true(stat(big, &after) == 0 &&
+				   before.st_size == after.st_size,
+			   "seedbound: file untouched");
+	}
+	unlink(big);
+	unlink(errfile);
+
+	/* 边界：恰好等于上界（16MB）的种子要能导入。合法行 + 纯空白行
+	 * 补到恰好 16MB（解析器跳过纯空白行），import 成功、服务器起来
+	 * （run_seed_import 十秒不退），stderr 里没有「太大」。拒绝比
+	 * 较若收紧一格（改成 >=），这一格就落到拒绝侧：import 即败、
+	 * stderr 说出「太大」。稀疏洞在这里不成立——洞读回是 0 字节而
+	 * 不是空白行，会进解析器——所以用真字节补齐。 */
+	{
+		char edge[512];
+		char pad[4096];
+		struct stat before, after;
+		FILE *ef;
+		long written = 0;
+		int rc;
+		char *txt;
+		size_t tlen;
+
+		snprintf(edge, sizeof(edge), "%s/seed-edge.jsonl", tmpdir);
+		memset(pad, '\n', sizeof(pad));
+		ef = fopen(edge, "wb");
+		check_true(ef != NULL, "seedbound-edge: open fixture");
+		if (ef) {
+			size_t w = fwrite(line, 1, strlen(line), ef);
+
+			written = (long)w;
+			while (written < 16L * 1024 * 1024) {
+				long rest = 16L * 1024 * 1024 - written;
+				size_t chunk = rest > (long)sizeof(pad)
+						   ? sizeof(pad)
+						   : (size_t)rest;
+
+				w = fwrite(pad, 1, chunk, ef);
+				if (w != chunk)
+					break;
+				written += (long)w;
+			}
+			fclose(ef);
+		}
+		check_true(written == 16L * 1024 * 1024 &&
+				   stat(edge, &before) == 0 &&
+				   before.st_size == 16L * 1024 * 1024,
+			   "seedbound-edge: fixture exactly 16MB");
+		rc = run_seed_import(tmpdir, edge, 0, errfile);
+		txt = read_file_all(errfile, &tlen);
+		check_true(rc == -1,
+			   "seedbound-edge: import must succeed (rc %d)", rc);
+		check_true(txt && strstr(txt, "太大") == NULL,
+			   "seedbound-edge: stderr must not say too big");
+		free(txt);
+		check_true(stat(edge, &after) == 0 &&
+				   before.st_size == after.st_size,
+			   "seedbound-edge: file untouched");
+		unlink(edge);
+	}
+
+	{
+		long cap = 12L * 1024 * 1024;
+		char *txt;
+		size_t tlen;
+
+		snprintf(probe, sizeof(probe), "%s/probe-err.txt", tmpdir);
+		(void)run_seed_import(tmpdir, "/nonexistent-seed.jsonl",
+				      cap, probe);
+		txt = read_file_all(probe, &tlen);
+		if (txt && strstr(txt, "open ") != NULL) {
+			FILE *bf;
+
+			free(txt);
+			snprintf(big, sizeof(big), "%s/seed-huge2.jsonl",
+				 tmpdir);
+			bf = fopen(big, "wb");
+			if (bf) {
+				fputs(line, bf);
+				fclose(bf);
+			}
+			check_true(make_sparse_seed(big,
+					16L * 1024 * 1024 + 1) == 0,
+				   "seedbound-rl: fixture");
+			{
+				int rc = run_seed_import(tmpdir, big, cap,
+							 errfile);
+
+				txt = read_file_all(errfile, &tlen);
+				check_true(rc != 0,
+					   "seedbound-rl: import must fail");
+				check_true(txt &&
+					   strstr(txt, "太大") != NULL &&
+					   !strstr(txt, "out of memory"),
+					   "seedbound-rl: stderr must say too"
+					   " big, not oom");
+				free(txt);
+			}
+			unlink(big);
+		} else {
+			free(txt);
+			printf("SKIP seedbound-rl: RLIMIT_AS probe did not"
+			       " behave plain (sanitizer build?)\n");
+		}
+		unlink(probe);
+		unlink(errfile);
+	}
+}
 int main(void)
 {
 	char tmpdir[] = "/tmp/smehttp-test-XXXXXX";
@@ -3820,6 +4046,9 @@ int main(void)
 	test_mem02b_import(srv.port);
 	check_true(stop_server(&srv) == 0,
 		   "m02b server did not exit 0 on SIGTERM");
+
+	/* --import-seed 的读入上界（独立子进程，不动前面用例的记忆集） */
+	test_seed_bound(tmpdir);
 
 	/* 快照、NPZ sidecar、WAL 文件、默认配置服务器的 data/ 都在这个目录里 */
 	rm_rf(tmpdir);

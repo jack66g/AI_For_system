@@ -25,6 +25,8 @@
  *
  * 本文件零第三方依赖，C11，构建串行（见 Makefile）。
  */
+#define _POSIX_C_SOURCE 200809L
+
 #include "smeconfig/config.h"
 
 #include "config_default.h"
@@ -34,6 +36,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+
+/* aik_config_load 的读入上界（见函数内说明）。 */
+#define CONFIG_READ_MAX (4L * 1024 * 1024)
 
 /* ------------------------------------------------------------------ */
 /* 已知 section / key 白名单（= dataclass 字段序，便于与 Python 对照）  */
@@ -338,11 +345,17 @@ aik_config *aik_config_load(const char *path, char *err, size_t errlen)
 	size_t got;
 	long len;
 	FILE *f;
+	struct stat sb;
 
 	if (err && errlen)
 		err[0] = '\0';
 	if (!path || !*path) {
 		set_err(err, errlen, "config: 路径为空");
+		return NULL;
+	}
+	/* 只读普通文件：目录/FIFO 的定位与体量不可信，在这里先拒 */
+	if (stat(path, &sb) != 0 || !S_ISREG(sb.st_mode) || sb.st_size < 0) {
+		set_err(err, errlen, "config: 无法打开 %s", path);
 		return NULL;
 	}
 	f = fopen(path, "rb");
@@ -354,6 +367,16 @@ aik_config *aik_config_load(const char *path, char *err, size_t errlen)
 	if (fseek(f, 0, SEEK_END) != 0 || (len = ftell(f)) < 0 ||
 	    fseek(f, 0, SEEK_SET) != 0) {
 		set_err(err, errlen, "config: 无法读取 %s", path);
+		fclose(f);
+		return NULL;
+	}
+	/* 配置文件现实至多数十 KB（出厂 sme-factory.json 281B；26 节
+	 * 137 键的手写覆盖再大也有限）——4MB 是百倍余量；超出即是被
+	 * 做大的表观体量，在按它分配之前拒掉。 */
+	if (len > CONFIG_READ_MAX) {
+		set_err(err, errlen,
+			"config: 文件太大 %s: %ld 字节（上界 %ld 字节）",
+			path, len, CONFIG_READ_MAX);
 		fclose(f);
 		return NULL;
 	}

@@ -21,6 +21,92 @@
 
 #define FROZEN_EPOCH 1775000000.0
 
+/* ---- 分配计数：证明「超上界时一次大分配都没有发生」----
+ * 只看返回值不够：内存够大时按表观体量真分配也会成功。测量窗口内
+ * 任何一次超过文件上界的分配都要被看见。普通构建以同名强符号覆盖
+ * libc 的 malloc/calloc/realloc/free（转发 __libc_*）；消毒剂构建
+ * 的分配入口在运行时手里，改挂 sanitizer 的分配钩子。接口相同：
+ * alloc_mark() 开窗，alloc_peak() 关窗给窗口内最大单次分配字节数。 */
+#ifndef __has_feature
+#define __has_feature(x) 0
+#endif
+#if defined(__SANITIZE_ADDRESS__) || __has_feature(address_sanitizer)
+extern int __sanitizer_install_malloc_and_free_hooks(
+	void (*malloc_hook)(const volatile void *, size_t),
+	void (*free_hook)(const volatile void *));
+static volatile size_t g_alloc_peak;
+static volatile int g_alloc_on;
+
+static void alloc_mhook(const volatile void *p, size_t n)
+{
+	(void)p;
+	if (g_alloc_on && n > g_alloc_peak)
+		g_alloc_peak = n;
+}
+
+static void alloc_fhook(const volatile void *p)
+{
+	(void)p;
+}
+
+static void alloc_init(void)
+{
+	__sanitizer_install_malloc_and_free_hooks(alloc_mhook, alloc_fhook);
+}
+#else
+extern void *__libc_malloc(size_t);
+extern void __libc_free(void *);
+extern void *__libc_realloc(void *, size_t);
+extern void *__libc_calloc(size_t, size_t);
+
+static volatile size_t g_alloc_peak;
+static volatile int g_alloc_on;
+
+void *malloc(size_t n)
+{
+	if (g_alloc_on && n > g_alloc_peak)
+		g_alloc_peak = n;
+	return __libc_malloc(n);
+}
+
+void *calloc(size_t n, size_t s)
+{
+	size_t t = n * s;
+
+	if (g_alloc_on && t > g_alloc_peak)
+		g_alloc_peak = t;
+	return __libc_calloc(n, s);
+}
+
+void *realloc(void *p, size_t n)
+{
+	if (g_alloc_on && n > g_alloc_peak)
+		g_alloc_peak = n;
+	return __libc_realloc(p, n);
+}
+
+void free(void *p)
+{
+	__libc_free(p);
+}
+
+static void alloc_init(void)
+{
+}
+#endif
+
+static void alloc_mark(void)
+{
+	g_alloc_peak = 0;
+	g_alloc_on = 1;
+}
+
+static size_t alloc_peak(void)
+{
+	g_alloc_on = 0;
+	return g_alloc_peak;
+}
+
 static const char *TR_FIXTURE =
 	"{\"role\":\"user\",\"content\":\"hello world of tokens\"}\n"
 	"{\"role\":\"assistant\",\"content\":\"你好世界，中文回答\"}\n";
@@ -39,7 +125,10 @@ static aik_json *parse_text(const char *text, const char *what)
 
 int main(void)
 {
-	aik_json *vec = ac_load_vector("ac/units.vectors.json");
+	aik_json *vec;
+
+	alloc_init();
+	vec = ac_load_vector("ac/units.vectors.json");
 
 	if (!vec)
 		return 2;
@@ -91,6 +180,70 @@ int main(void)
 		g_ac_checks++;
 		if (mhas)
 			ac_fail("estimate NULL path should be None");
+	}
+
+	/* ---- estimate 的读入上界：超界不分配、按「无估算」收场 ----
+	 * transcript 表观体量超过 64MB 时，函数要在按体量分配之前就
+	 * 收场（has=0，token 来源照 ac_collect 的一级降级回 reported）。
+	 * 返回值不够当证据——内存够大时按荒唐体量分配也能读完——所以
+	 * 同时测「这次调用有没有超过上界的分配」。文件自身一个字节
+	 * 不动；恰好等于上界的 transcript 仍要估得出来。 */
+	{
+		char big[512];
+		struct stat before, after;
+		size_t peak;
+		int has = -1;
+		long long out = -1;
+		FILE *bf;
+
+		snprintf(big, sizeof(big), "%s/tr_huge.jsonl", tmp);
+		bf = fopen(big, "wb");
+		if (bf) {
+			fwrite(TR_FIXTURE, 1, strlen(TR_FIXTURE), bf);
+			fclose(bf);
+		}
+		if (bf && truncate(big, 64L * 1024 * 1024 + 1) == 0 &&
+		    stat(big, &before) == 0) {
+			alloc_mark();
+			ac_estimate_transcript_tokens(big, &has, &out);
+			g_ac_checks++;
+			if (has)
+				ac_fail("estimate huge should be None");
+			peak = alloc_peak();
+			g_ac_checks++;
+			if (peak > 64L * 1024 * 1024)
+				ac_fail("estimate huge allocated %zu bytes"
+					" (bound 64MB)", peak);
+			g_ac_checks++;
+			if (stat(big, &after) != 0 ||
+			    before.st_size != after.st_size)
+				ac_fail("estimate huge must not touch file");
+		} else {
+			g_ac_checks++;
+			ac_fail("estimate huge fixture");
+		}
+		unlink(big);
+
+		/* 边界：恰好等于上界（64MB）的 transcript 估得出来 */
+		snprintf(big, sizeof(big), "%s/tr_edge.jsonl", tmp);
+		bf = fopen(big, "wb");
+		if (bf) {
+			fwrite(TR_FIXTURE, 1, strlen(TR_FIXTURE), bf);
+			fclose(bf);
+		}
+		if (bf && truncate(big, 64L * 1024 * 1024) == 0) {
+			has = -1;
+			out = -1;
+			ac_estimate_transcript_tokens(big, &has, &out);
+			g_ac_checks++;
+			if (!has || out <= 0)
+				ac_fail("estimate edge (exactly 64MB) should"
+					" estimate, has=%d out=%lld", has, out);
+		} else {
+			g_ac_checks++;
+			ac_fail("estimate edge fixture");
+		}
+		unlink(big);
 	}
 
 	/* ---- urgency 8 ---- */

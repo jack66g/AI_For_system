@@ -38,6 +38,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
+#include <sys/stat.h>
+#include <sys/types.h>
 
 #include "aistreamd/as_parquet.h"
 #include "aistreamd/as_snappy.h"
@@ -452,16 +454,37 @@ static void parse_footer(const uint8_t *b, size_t n, struct pqmeta *m)
 
 /* ---------------- 页解码 ---------------- */
 
-static uint8_t *read_all(FILE *f, size_t *n)
+/* 整读上界：本读者只认自家写入器的产物（as_parquet/aipd），落盘是
+ * 分批 flush 的（默认 128 行/文件，见 as_pq_sink），单文件现实几百 KB
+ * 到几 MB——64MB 留出十倍以上余量；超出即是被做大的表观体量，不再
+ * 按它分配。 */
+#define PQ_READ_MAX (64L * 1024 * 1024)
+
+/* 读全文件（定位→量体量→一次分配）；失败返回 NULL，*why 给出人话
+ * 原因（why 可为 NULL；「<12 字节」的既有收场保持）。普通文件校验
+ * （stat）在 main 打开之前做。 */
+static uint8_t *read_all(FILE *f, size_t *n, const char **why)
 {
 	long sz;
 	uint8_t *b;
+	static char big[96];
 
+	if (why)
+		*why = NULL;
 	if (fseek(f, 0, SEEK_END) != 0)
 		return NULL;
 	sz = ftell(f);
 	if (sz < 12)
 		return NULL;
+	if (sz > PQ_READ_MAX) {
+		if (why) {
+			snprintf(big, sizeof(big),
+				 "文件太大（%ld 字节，上界 %ld 字节）", sz,
+				 PQ_READ_MAX);
+			*why = big;
+		}
+		return NULL;
+	}
 	rewind(f);
 	b = malloc((size_t)sz);
 	if (!b)
@@ -1306,6 +1329,7 @@ static void do_write(const char *in_path, const char *out_path,
 int main(int argc, char **argv)
 {
 	const char *path = NULL, *out_path = NULL, *schema_spec = NULL;
+	const char *why = NULL;
 	int want_schema = 0, bycol = 0, want_write = 0;
 	long limit = -1;
 	FILE *f;
@@ -1354,13 +1378,21 @@ int main(int argc, char **argv)
 	if (!path)
 		die("用法: aik-pqdump [--schema|--bycol] [--limit N] <file.parquet>", NULL);
 
+	{
+		/* 只读普通文件：目录/FIFO 的定位与体量不可信，在这里先拒 */
+		struct stat sb;
+
+		if (stat(path, &sb) != 0 || !S_ISREG(sb.st_mode) ||
+		    sb.st_size < 0)
+			die("不是可读的普通文件", path);
+	}
 	f = fopen(path, "rb");
 	if (!f)
 		die("打不开文件", path);
-	fb = read_all(f, &fn);
+	fb = read_all(f, &fn, &why);
 	fclose(f);
 	if (!fb)
-		die("读取失败（<12 字节？）", path);
+		die(why ? why : "读取失败（<12 字节？）", path);
 
 	if (memcmp(fb, "PAR1", 4) != 0)
 		die("非 parquet（缺 PAR1 头）", path);

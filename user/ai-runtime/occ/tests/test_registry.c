@@ -25,6 +25,114 @@ static int fails;
 	else { printf("FAIL %s (%s:%d)\n", name, __FILE__, __LINE__); fails++; } \
 } while (0)
 
+/* ---- 分配计数：证明「超上界时一次大分配都没有发生」----
+ * 只看返回值不够：机器内存够大，按表观体量真分配也会成功。这里在
+ * 测试进程内记录「测量窗口内最大单次分配」，窗口内任何一次超过
+ * 文件上界的分配都会被看见。两条实现路径：
+ *  - 普通构建：以同名强符号 malloc/calloc/realloc/free 覆盖 libc
+ *    入口，转发 glibc 的 __libc_* 并记录；
+ *  - 消毒剂构建：malloc 入口在运行时手里，改挂 sanitizer 的分配
+ *    钩子记录。
+ * 两路给测试的接口相同：alloc_mark() 开窗，alloc_peak() 关窗并给
+ * 窗口内最大单次分配字节数。 */
+#ifndef __has_feature
+#define __has_feature(x) 0
+#endif
+#if defined(__SANITIZE_ADDRESS__) || __has_feature(address_sanitizer)
+extern int __sanitizer_install_malloc_and_free_hooks(
+	void (*malloc_hook)(const volatile void *, size_t),
+	void (*free_hook)(const volatile void *));
+static volatile size_t g_alloc_peak;
+static volatile int g_alloc_on;
+
+static void alloc_mhook(const volatile void *p, size_t n)
+{
+	(void)p;
+	if (g_alloc_on && n > g_alloc_peak)
+		g_alloc_peak = n;
+}
+
+static void alloc_fhook(const volatile void *p)
+{
+	(void)p;
+}
+
+static void alloc_init(void)
+{
+	__sanitizer_install_malloc_and_free_hooks(alloc_mhook, alloc_fhook);
+}
+#else
+extern void *__libc_malloc(size_t);
+extern void __libc_free(void *);
+extern void *__libc_realloc(void *, size_t);
+extern void *__libc_calloc(size_t, size_t);
+
+static volatile size_t g_alloc_peak;
+static volatile int g_alloc_on;
+
+void *malloc(size_t n)
+{
+	if (g_alloc_on && n > g_alloc_peak)
+		g_alloc_peak = n;
+	return __libc_malloc(n);
+}
+
+void *calloc(size_t n, size_t s)
+{
+	size_t t = n * s;
+
+	if (g_alloc_on && t > g_alloc_peak)
+		g_alloc_peak = t;
+	return __libc_calloc(n, s);
+}
+
+void *realloc(void *p, size_t n)
+{
+	if (g_alloc_on && n > g_alloc_peak)
+		g_alloc_peak = n;
+	return __libc_realloc(p, n);
+}
+
+void free(void *p)
+{
+	__libc_free(p);
+}
+
+static void alloc_init(void)
+{
+}
+#endif
+
+static void alloc_mark(void)
+{
+	g_alloc_peak = 0;
+	g_alloc_on = 1;
+}
+
+static size_t alloc_peak(void)
+{
+	g_alloc_on = 0;
+	return g_alloc_peak;
+}
+
+/* 在 path 处造一个表观 size 字节的稀疏文件（真实占盘极小）：写一个
+ * 字节，fseek 到 size-1 再写一个字节。ext4 与 tmpfs 都把 fseek 越过
+ * 末尾的写入读回为稀疏洞，所以「造超大表观体量」不必真占盘。 */
+static int make_sparse(const char *path, long long size)
+{
+	FILE *f = fopen(path, "wb");
+
+	if (!f)
+		return -1;
+	if (fputc('x', f) == EOF ||
+	    fseek(f, size - 1, SEEK_SET) != 0 || fputc('x', f) == EOF) {
+		fclose(f);
+		return -1;
+	}
+	fclose(f);
+	return 0;
+}
+
 static char tmpdir[64];
 
 static void rmtree(const char *p)
@@ -470,6 +578,80 @@ static void test_state_json(void)
 		OK(occ_state_last_model(path, k, sizeof(k)) == -1,
 		   "state-last-model-missing-rejected");
 	}
+
+	/* 表观体量超过读入上界（1MB）的 state 文件：在按体量分配之前
+	 * 就要拒掉。返回值本身不够当证据——内存够大时按荒唐体量分配
+	 * 也会成功、解析失败同样返回 -1——所以同时测量「这次调用里
+	 * 有没有超过上界的分配发生」。超上界时一次都没有；文件自身
+	 * 一个字节不动；恰好等于上界的文件仍要读得下。 */
+	{
+		char big[128];
+		struct stat before, after;
+		size_t peak;
+
+		snprintf(big, sizeof(big), "%s/state-huge.json", tmpdir);
+		if (make_sparse(big, 1024L * 1024 * 1024 * 1024) == 0 &&
+		    stat(big, &before) == 0) {
+			alloc_mark();
+			OK(occ_state_load(&reg2, big) == -1,
+			   "state-huge-rejected");
+			peak = alloc_peak();
+			OK(peak <= 1024L * 1024,
+			   "state-huge-no-oversize-alloc");
+			OK(stat(big, &after) == 0 &&
+				   before.st_size == after.st_size,
+			   "state-huge-file-untouched");
+		} else {
+			OK(0, "state-huge-fixture");
+		}
+		unlink(big);
+
+		/* 边界：恰好等于上界（1MB）的合法 state 文件读得下。
+		 * JSON 尾部空白合法，用空白补到恰好上界。 */
+		{
+			char *pad;
+			size_t want = 1024L * 1024, head, i;
+			FILE *f;
+			const char *body =
+				"{\"recent\":[\"a/b\"],\"favorites\":[],"
+				"\"last_model\":\"a/b\"}";
+
+			snprintf(big, sizeof(big), "%s/state-edge.json",
+				 tmpdir);
+			f = fopen(big, "wb");
+			head = strlen(body);
+			pad = malloc(want - head);
+			if (f && pad) {
+				/* 用新的注册表装边界文件：occ_state_load 对
+				 * 已有记录是追加不是覆盖，reg2 里还留着本
+				 * 用例前面的数据 */
+				occ_registry reg3;
+
+				for (i = 0; i < want - head; i++)
+					pad[i] = ' ';
+				fwrite(body, 1, head, f);
+				fwrite(pad, 1, want - head, f);
+				fclose(f);
+				if (occ_registry_init(&reg3) == 0) {
+					OK(occ_state_load(&reg3, big) == 0,
+					   "state-edge-ok");
+					OK(reg3.nrecents == 1 &&
+						   !strcmp(reg3.recents[0],
+							   "a/b"),
+					   "state-edge-content");
+					occ_registry_free(&reg3);
+				} else {
+					OK(0, "state-edge-init");
+				}
+			} else {
+				if (f)
+					fclose(f);
+				OK(0, "state-edge-fixture");
+			}
+			free(pad);
+			unlink(big);
+		}
+	}
 	occ_registry_free(&reg);
 	occ_registry_free(&reg2);
 }
@@ -662,6 +844,7 @@ static void test_malformed_diag(void)
 
 int main(void)
 {
+	alloc_init();
 	snprintf(tmpdir, sizeof(tmpdir), "/tmp/occ-reg-test-XXXXXX");
 	if (!mkdtemp(tmpdir)) {
 		printf("test_registry: FAIL(tmpdir)\n");

@@ -15,12 +15,100 @@
 
 #include "autocondense/acconfig.h"
 
+#include "autocondense/acstate.h"
+
 #include "ac_vec.h"
 
 #include <sys/stat.h>
 #include <unistd.h>
 
 #define FROZEN_EPOCH 1775000000.0
+
+/* ---- 分配计数：证明「超上界时一次大分配都没有发生」----
+ * 只看返回值不够：内存够大时按表观体量真分配也会成功。测量窗口内
+ * 任何一次超过文件上界的分配都要被看见。普通构建以同名强符号覆盖
+ * libc 的 malloc/calloc/realloc/free（转发 __libc_*）；消毒剂构建
+ * 的分配入口在运行时手里，改挂 sanitizer 的分配钩子。接口相同：
+ * alloc_mark() 开窗，alloc_peak() 关窗给窗口内最大单次分配字节数。 */
+#ifndef __has_feature
+#define __has_feature(x) 0
+#endif
+#if defined(__SANITIZE_ADDRESS__) || __has_feature(address_sanitizer)
+extern int __sanitizer_install_malloc_and_free_hooks(
+	void (*malloc_hook)(const volatile void *, size_t),
+	void (*free_hook)(const volatile void *));
+static volatile size_t g_alloc_peak;
+static volatile int g_alloc_on;
+
+static void alloc_mhook(const volatile void *p, size_t n)
+{
+	(void)p;
+	if (g_alloc_on && n > g_alloc_peak)
+		g_alloc_peak = n;
+}
+
+static void alloc_fhook(const volatile void *p)
+{
+	(void)p;
+}
+
+static void alloc_init(void)
+{
+	__sanitizer_install_malloc_and_free_hooks(alloc_mhook, alloc_fhook);
+}
+#else
+extern void *__libc_malloc(size_t);
+extern void __libc_free(void *);
+extern void *__libc_realloc(void *, size_t);
+extern void *__libc_calloc(size_t, size_t);
+
+static volatile size_t g_alloc_peak;
+static volatile int g_alloc_on;
+
+void *malloc(size_t n)
+{
+	if (g_alloc_on && n > g_alloc_peak)
+		g_alloc_peak = n;
+	return __libc_malloc(n);
+}
+
+void *calloc(size_t n, size_t s)
+{
+	size_t t = n * s;
+
+	if (g_alloc_on && t > g_alloc_peak)
+		g_alloc_peak = t;
+	return __libc_calloc(n, s);
+}
+
+void *realloc(void *p, size_t n)
+{
+	if (g_alloc_on && n > g_alloc_peak)
+		g_alloc_peak = n;
+	return __libc_realloc(p, n);
+}
+
+void free(void *p)
+{
+	__libc_free(p);
+}
+
+static void alloc_init(void)
+{
+}
+#endif
+
+static void alloc_mark(void)
+{
+	g_alloc_peak = 0;
+	g_alloc_on = 1;
+}
+
+static size_t alloc_peak(void)
+{
+	g_alloc_on = 0;
+	return g_alloc_peak;
+}
 
 static aik_json *parse_text(const char *text, const char *what)
 {
@@ -101,7 +189,10 @@ static void validate_case(const char *input, const char *want_errors,
 
 int main(void)
 {
-	aik_json *units = ac_load_vector("ac/units.vectors.json");
+	aik_json *units;
+
+	alloc_init();
+	units = ac_load_vector("ac/units.vectors.json");
 
 	if (!units)
 		return 2;
@@ -409,6 +500,239 @@ int main(void)
 		free(pe);
 		free(dir);
 		aik_json_free(life);
+	}
+
+	/* ---- ac_read_file 的读入上界：超界不分配、按「读不了=NULL」
+	 * 收场 ---- store 状态族的表观体量超过 64MB 时，ac_read_file
+	 * 要在按体量分配之前收场。返回值不够当证据——内存够大时按
+	 * 荒唐体量分配也能「成功」——所以同时测「这次调用有没有超
+	 * 过上界的分配」。文件自身一个字节不动；恰好等于上界的文件
+	 * 仍要读得下。 */
+	{
+		char *dir3 = ac_mkdtemp("/tmp/ac-cfg-");
+
+		if (!dir3) {
+			g_ac_checks++;
+			ac_fail("read-bound mkdtemp");
+		} else {
+			char big[512];
+			struct stat before, after;
+			size_t peak;
+			FILE *bf;
+
+			snprintf(big, sizeof(big), "%s/huge.json", dir3);
+			bf = fopen(big, "wb");
+			if (bf) {
+				fputs("{\"pid\":1}", bf);
+				fclose(bf);
+			}
+			if (bf && truncate(big, 64L * 1024 * 1024 + 1) == 0 &&
+			    stat(big, &before) == 0) {
+				char *text;
+				size_t tlen = 0;
+
+				alloc_mark();
+				text = ac_read_file(big, &tlen);
+				g_ac_checks++;
+				if (text)
+					ac_fail("read huge should fail (got"
+						" %zu bytes)", tlen);
+				free(text);
+				peak = alloc_peak();
+				g_ac_checks++;
+				if (peak > 64L * 1024 * 1024)
+					ac_fail("read huge allocated %zu"
+						" bytes (bound 64MB)", peak);
+				g_ac_checks++;
+				if (stat(big, &after) != 0 ||
+				    before.st_size != after.st_size)
+					ac_fail("read huge must not touch"
+						" file");
+			} else {
+				g_ac_checks++;
+				ac_fail("read huge fixture");
+			}
+			unlink(big);
+
+			/* 边界：恰好等于上界（64MB）的文件读得下 */
+			snprintf(big, sizeof(big), "%s/edge.json", dir3);
+			bf = fopen(big, "wb");
+			if (bf) {
+				fputs("{\"pid\":1}", bf);
+				fclose(bf);
+			}
+			if (bf && truncate(big, 64L * 1024 * 1024) == 0) {
+				char *text = ac_read_file(big, NULL);
+
+				g_ac_checks++;
+				if (!text)
+					ac_fail("read edge (exactly 64MB)"
+						" should read");
+				free(text);
+			} else {
+				g_ac_checks++;
+				ac_fail("read edge fixture");
+			}
+			unlink(big);
+
+			/* 事件流水要跟得上日志自身的增长：sessions.jsonl
+			 * 只追加、没有轮转（跨项目共享一个文件），体量随使
+			 * 用单调增长——上界若卡在早期量级（16MB），越过之
+			 * 后 /status 的近期事件就永远读不到（每次轮询按
+			 * 「读不了」收场、打一行 stderr，文件还在长）。这
+			 * 一格走取数口 ac_store_recent_events 量行为：超过
+			 * 早期量级、仍在上界（64MB）之内的日志，尾部 20 条
+			 * 照常取得到、最新一条可解、文件一个字节不动。体量
+			 * 用大行顶上去（20 行 x ~850KB），行数恰等于取数窗
+			 * 口——解析件多于窗口时取数口会把窗口外的件丢在地
+			 * 上（acstate.c 既有行为，与上界无关），夹具不去踩
+			 * 它。 */
+			{
+				char *dir4 = ac_mkdtemp("/tmp/ac-cfg-");
+
+				g_ac_checks++;
+				if (!dir4) {
+					ac_fail("read events mkdtemp");
+				} else {
+					char ev[512];
+					struct stat before, after;
+					ac_store *st;
+					long written = 0, nlines = 0;
+					int ok = 0;
+
+					memset(ev, 0, sizeof(ev));
+					st = ac_store_open(dir4, NULL);
+					g_ac_checks++;
+					if (!st) {
+						ac_fail("read events store"
+							" open");
+					} else {
+						char pre[160], pad[8192];
+						FILE *ef;
+
+						memset(pad, 'p', sizeof(pad));
+						snprintf(ev, sizeof(ev),
+							 "%s/sessions.jsonl",
+							 dir4);
+						ef = fopen(ev, "wb");
+						while (ef && nlines < 20) {
+							int plen = snprintf(
+								pre,
+								sizeof(pre),
+								"{\"ts\":\"2026-01-01T00:00:00Z\",\"event\":\"custom\",\"session_id\":\"s1\",\"cwd\":\"/tmp/ac-cfg-proj\",\"data\":{\"seq\":%ld,\"pad\":\"",
+								nlines);
+							size_t w, k;
+
+							if (plen <= 0)
+								break;
+							w = fwrite(pre, 1,
+								   (size_t)plen,
+								   ef);
+							if (w != (size_t)plen)
+								break;
+							written += (long)w;
+							for (k = 0; k < 104;
+							     k++) {
+								w = fwrite(
+									pad, 1,
+									sizeof(pad),
+									ef);
+								if (w !=
+								    sizeof(pad))
+									break;
+							}
+							written += 104L *
+								   (long)sizeof(
+									   pad);
+							w = fwrite("\"}}\n",
+								   1, 4, ef);
+							if (w != 4)
+								break;
+							written += 4;
+							nlines++;
+						}
+						if (ef)
+							fclose(ef);
+						g_ac_checks++;
+						ok = ef &&
+						     written >
+							     16L * 1024 *
+								     1024 &&
+						     written <=
+							     64L * 1024 *
+								     1024 &&
+						     stat(ev, &before) == 0 &&
+						     before.st_size ==
+							     written;
+						if (!ok)
+							ac_fail("read events"
+								" fixture");
+					}
+					if (ok) {
+						aik_json *recent =
+							ac_store_recent_events(
+								st, 20, 0);
+						const aik_json *last, *data,
+								*seq;
+
+						last = NULL;
+						data = NULL;
+						seq = NULL;
+						if (recent &&
+						    aik_json_count(recent) ==
+							    20) {
+							last = aik_json_at(
+								recent, 19);
+							data = last ?
+								       aik_json_get(
+									       last,
+									       "data") :
+								       NULL;
+							seq = data ?
+								      aik_json_get(
+									      data,
+									      "seq") :
+								      NULL;
+						}
+						g_ac_checks++;
+						if (!recent ||
+						    aik_json_count(recent) !=
+							    20)
+							ac_fail("read events:"
+								" expected"
+								" recent 20");
+						g_ac_checks++;
+						if (!seq ||
+						    aik_json_int(seq) !=
+							    nlines - 1)
+							ac_fail("read events:"
+								" newest line"
+								" missing (want"
+								" seq %ld, got"
+								" %lld)",
+								nlines - 1,
+								seq ? aik_json_int(
+									      seq) :
+								      -1LL);
+						g_ac_checks++;
+						if (stat(ev, &after) != 0 ||
+						    before.st_size !=
+							    after.st_size)
+							ac_fail("read events"
+								" must not"
+								" touch file");
+						aik_json_free(recent);
+					}
+					ac_store_close(st);
+					if (ev[0])
+						unlink(ev);
+					rmdir(dir4);
+					free(dir4);
+				}
+			}
+			rmdir(dir3);
+			free(dir3);
+		}
 	}
 
 	aik_json_free(units);

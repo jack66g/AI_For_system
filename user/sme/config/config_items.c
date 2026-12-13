@@ -969,18 +969,39 @@ int aik_config_complete(aik_json *cfg)
 /* ------------------------------------------------------------------ */
 /* 文件读                                                             */
 /* ------------------------------------------------------------------ */
-static char *read_file_all(const char *path, size_t *len)
+/* 文件配置面的读入上界：输入与 aik_config_load 同族（JSON 配置文件，
+ * 现实至多数十 KB）——4MB 是百倍余量；超出即是被做大的表观体量，
+ * 不再按它分配（沿用「读不了=回默认配置」的收场，原因经 toobig
+ * 带给调用方）。 */
+#define CONFIG_ITEM_READ_MAX (4L * 1024 * 1024)
+
+static char *read_file_all(const char *path, size_t *len, char *toobig,
+			   size_t toobigcap)
 {
 	FILE *f;
 	char *buf;
 	long n;
 	size_t got;
+	struct stat sb;
 
 	f = fopen(path, "rb");
 	if (!f)
 		return NULL;
+	/* 只读普通文件：目录/FIFO 的定位与体量不可信，在这里先拒 */
+	if (stat(path, &sb) != 0 || !S_ISREG(sb.st_mode) || sb.st_size < 0) {
+		fclose(f);
+		return NULL;
+	}
 	if (fseek(f, 0, SEEK_END) != 0 || (n = ftell(f)) < 0 ||
 	    fseek(f, 0, SEEK_SET) != 0) {
+		fclose(f);
+		return NULL;
+	}
+	if (n > CONFIG_ITEM_READ_MAX) {
+		if (toobig && toobigcap)
+			snprintf(toobig, toobigcap,
+				 "文件太大 %s: %ld 字节（上界 %ld 字节）",
+				 path, n, CONFIG_ITEM_READ_MAX);
 		fclose(f);
 		return NULL;
 	}
@@ -1005,15 +1026,25 @@ aik_json *aik_config_load_file(const char *path, char *err, size_t errlen)
 	aik_json *dom = NULL;
 	char *buf;
 	size_t len = 0, off = 0;
+	char toobig[256];
 
 	if (err && errlen)
 		err[0] = '\0';
 	/* 文件不存在 / 路径为空 -> defaults_config()（参考 load_config） */
 	if (!path || !*path)
 		return aik_config_defaults_build();
-	buf = read_file_all(path, &len);
-	if (!buf)
+	toobig[0] = '\0';
+	buf = read_file_all(path, &len, toobig, sizeof(toobig));
+	if (!buf) {
+		if (toobig[0]) {
+			fprintf(stderr, "config: %s（使用默认配置）\n",
+				toobig);
+			if (err && errlen)
+				snprintf(err, errlen,
+					 "config: %s（使用默认配置）", toobig);
+		}
 		return aik_config_defaults_build();
+	}
 	/* encoding="utf-8-sig"：允许起始 BOM */
 	if (len >= 3 && (unsigned char)buf[0] == 0xEF &&
 	    (unsigned char)buf[1] == 0xBB && (unsigned char)buf[2] == 0xBF)

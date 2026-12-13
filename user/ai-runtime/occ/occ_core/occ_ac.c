@@ -726,6 +726,11 @@ static size_t ac_session_material(occ_ac_turn *t, char *out, size_t cap,
 
 /* ---- /begin → 摘要 → /commit ---- */
 
+/* 快照是 ac /commit 落盘的摘要 md，正文受 restore_max_chars（默认 8000
+ * 字符）预算约束，现实至多数百 KB——16MB 上界留出百倍余量；超出即是
+ * 被做大的表观体量，在按它分配之前拒掉。 */
+#define SNAP_READ_MAX (16L * 1024 * 1024)
+
 /* E5 原子闸：/commit 落盘快照读回校验——文件在、可读、体量非平凡
  * （>=64B）；原始 md 存储（含换行）时摘要正文必须确实在场。JSON
  * 单行存储退化为体量校验（字节级等值需服务端回显=登记尾账）。 */
@@ -748,6 +753,15 @@ int occ_ac_snapshot_verify(const char *path, const char *digest,
 		snprintf(err, errlen, "%s", L_("快照路径缺失"));
 		return -1;
 	}
+	{
+		struct stat sb;
+
+		if (stat(path, &sb) != 0 || !S_ISREG(sb.st_mode) ||
+		    sb.st_size < 0) {
+			snprintf(err, errlen, L_("快照 %s 不可读"), path);
+			return -1;
+		}
+	}
 	f = fopen(path, "rb");
 	if (!f) {
 		snprintf(err, errlen, L_("快照 %s 不可读"), path);
@@ -762,6 +776,13 @@ int occ_ac_snapshot_verify(const char *path, const char *digest,
 	if (sz < 64) {
 		fclose(f);
 		snprintf(err, errlen, L_("快照 %s 体量异常（%ldB）"), path, sz);
+		return -1;
+	}
+	if (sz > SNAP_READ_MAX) {
+		fclose(f);
+		snprintf(err, errlen,
+			 L_("快照 %s 太大（%ld 字节，上界 %ld 字节）"), path,
+			 sz, SNAP_READ_MAX);
 		return -1;
 	}
 	buf = malloc((size_t)sz + 1);

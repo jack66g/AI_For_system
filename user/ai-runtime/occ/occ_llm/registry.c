@@ -6,6 +6,8 @@
  * 加权）+ 子序列（连续段越长分越高，间隔惩罚）——对齐 fuzzysort
  * 「连续命中优先」观感，不逐位复刻。
  */
+#define _POSIX_C_SOURCE 200809L
+
 #include "occ_registry.h"
 
 #include <stdio.h>
@@ -542,18 +544,38 @@ fail:
 	return -1;
 }
 
+/* state.json 的读入上界。这文件只有 occ_state_save 写得出来：recent
+ * ≤ OCC_REG_RECENT_MAX(32) + favorites ≤ OCC_REG_FAV_MAX(64) + last_model，
+ * 每条至多 OCC_REG_KEY_MAX(194) 字节，生成器上限约 20KB——1MB 是它
+ * 50 倍的余量；超出即是被做大的表观体量，不再按它分配。 */
+#define STATE_READ_MAX (1024L * 1024)
+
 static char *read_file(const char *path, size_t *outlen)
 {
 	FILE *f = fopen(path, "rb");
 	char *buf;
 	long n;
+	struct stat sb;
 
 	if (!f)
 		return NULL;
+	/* 只读普通文件：目录/FIFO 一类在定位之前就拒掉（stat 与 fopen
+	 * 之间文件被换是既有的窄竞态面，体量仍以下面 ftell 为准）。 */
+	if (stat(path, &sb) != 0 || !S_ISREG(sb.st_mode) || sb.st_size < 0) {
+		fclose(f);
+		return NULL;
+	}
 	if (fseek(f, 0, SEEK_END) || (n = ftell(f)) < 0 ||
 	    fseek(f, 0, SEEK_SET)) {
 		fclose(f);
 		return NULL;
+	}
+	if (n > STATE_READ_MAX) {
+		fprintf(stderr,
+			"registry: state 文件太大（%ld 字节，上界 %ld 字节），忽略：%s\n",
+			n, STATE_READ_MAX, path);
+		fclose(f);
+		return NULL;	/* 与「无状态文件」同收场：调用方重建 */
 	}
 	buf = malloc((size_t)n + 1);
 	if (!buf) {

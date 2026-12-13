@@ -74,6 +74,10 @@ static size_t next_cp(const unsigned char *buf, size_t len, size_t i,
 	return need;
 }
 
+/* transcript 估算的读入上界：会话 JSONL 长会话现实可到数十 MB，64MB
+ * 之外不再按表观体量分配（超出按「无估算」降级，见函数内注释）。 */
+#define TRANSCRIPT_EST_MAX (64L * 1024 * 1024)
+
 int ac_estimate_transcript_tokens(const char *path, int *has, long long *out)
 {
 	if (has)
@@ -84,7 +88,7 @@ int ac_estimate_transcript_tokens(const char *path, int *has, long long *out)
 		return 0;
 	struct stat sb;
 
-	if (stat(path, &sb) != 0 || !S_ISREG(sb.st_mode))
+	if (stat(path, &sb) != 0 || !S_ISREG(sb.st_mode) || sb.st_size < 0)
 		return 0;	/* 无文件 → None */
 	FILE *f = fopen(path, "rb");
 
@@ -97,6 +101,16 @@ int ac_estimate_transcript_tokens(const char *path, int *has, long long *out)
 	long sz = ftell(f);
 
 	if (sz < 0 || fseek(f, 0, SEEK_SET) != 0) {
+		fclose(f);
+		return 0;
+	}
+	/* transcript 是会话 JSONL，长会话现实可到数十 MB；这里只做字符
+	 * 统计，超过 64MB 就不再按表观体量分配——按「无估算」收场，
+	 * token 来源退回 reported（ac_collect 的既有一级降级）。 */
+	if (sz > TRANSCRIPT_EST_MAX) {
+		fprintf(stderr,
+			"acsignals: transcript 太大（%ld 字节，上界 %ld 字节），跳过估算：%s\n",
+			sz, TRANSCRIPT_EST_MAX, path);
 		fclose(f);
 		return 0;
 	}

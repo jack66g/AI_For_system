@@ -47,6 +47,93 @@ static int n_ok;
 	else { n_fail++; printf("FAIL %s (line %d)\n", name, __LINE__); } \
 } while (0)
 
+/* ---- 分配计数：证明「超上界时一次大分配都没有发生」----
+ * 只看返回值不够：机器内存够大，按表观体量真分配也会成功。测量窗
+ * 口内任何一次超过文件上界的分配都要被看见。普通构建以同名强符号
+ * 覆盖 libc 的 malloc/calloc/realloc/free（转发 __libc_*）；消毒剂
+ * 构建的分配入口在运行时手里，改挂 sanitizer 的分配钩子。两路给
+ * 测试的接口相同：alloc_mark() 开窗，alloc_peak() 关窗给窗口内最
+ * 大单次分配字节数。 */
+#ifndef __has_feature
+#define __has_feature(x) 0
+#endif
+#if defined(__SANITIZE_ADDRESS__) || __has_feature(address_sanitizer)
+extern int __sanitizer_install_malloc_and_free_hooks(
+	void (*malloc_hook)(const volatile void *, size_t),
+	void (*free_hook)(const volatile void *));
+static volatile size_t g_alloc_peak;
+static volatile int g_alloc_on;
+
+static void alloc_mhook(const volatile void *p, size_t n)
+{
+	(void)p;
+	if (g_alloc_on && n > g_alloc_peak)
+		g_alloc_peak = n;
+}
+
+static void alloc_fhook(const volatile void *p)
+{
+	(void)p;
+}
+
+static void alloc_init(void)
+{
+	__sanitizer_install_malloc_and_free_hooks(alloc_mhook, alloc_fhook);
+}
+#else
+extern void *__libc_malloc(size_t);
+extern void __libc_free(void *);
+extern void *__libc_realloc(void *, size_t);
+extern void *__libc_calloc(size_t, size_t);
+
+static volatile size_t g_alloc_peak;
+static volatile int g_alloc_on;
+
+void *malloc(size_t n)
+{
+	if (g_alloc_on && n > g_alloc_peak)
+		g_alloc_peak = n;
+	return __libc_malloc(n);
+}
+
+void *calloc(size_t n, size_t s)
+{
+	size_t t = n * s;
+
+	if (g_alloc_on && t > g_alloc_peak)
+		g_alloc_peak = t;
+	return __libc_calloc(n, s);
+}
+
+void *realloc(void *p, size_t n)
+{
+	if (g_alloc_on && n > g_alloc_peak)
+		g_alloc_peak = n;
+	return __libc_realloc(p, n);
+}
+
+void free(void *p)
+{
+	__libc_free(p);
+}
+
+static void alloc_init(void)
+{
+}
+#endif
+
+static void alloc_mark(void)
+{
+	g_alloc_peak = 0;
+	g_alloc_on = 1;
+}
+
+static size_t alloc_peak(void)
+{
+	g_alloc_on = 0;
+	return g_alloc_peak;
+}
+
 /* ---- mock ac HTTP 服务 ---- */
 
 static int g_srv = -1;
@@ -367,6 +454,7 @@ int main(void)
 	int compacted = 0;
 	int rc;
 
+	alloc_init();
 	snprintf(tmpdir, sizeof(tmpdir), "/tmp/occ_ac_t_%d", (int)getpid());
 	{
 		char cmd[320];
@@ -788,6 +876,64 @@ int main(void)
 		OK(occ_ac_snapshot_verify(snap2, "NEEDLE-7x9-OK", err2,
 					  sizeof(err2)) != 0,
 		   "e5-verify-mismatch");
+
+		/* 表观体量超过读入上界（16MB）的快照：在按体量分配之前
+		 * 就要拒掉、文案说「太大」。返回值不够当证据（内存够
+		 * 大时按荒唐体量分配也能走完校验），同时测「这次调用
+		 * 有没有超过上界的分配」。文件自身一个字节不动；恰好
+		 * 等于上界的快照仍要校验得过。 */
+		{
+			char big[512];
+			struct stat before, after;
+			size_t peak;
+			FILE *bf;
+
+			snprintf(big, sizeof(big), "%s/snap_huge.md", tmpdir);
+			bf = fopen(big, "wb");
+			if (bf) {
+				fputs("## 目标\nNEEDLE-7x9-OK 0123456789"
+				      "0123456789012345678901234567890\n", bf);
+				fclose(bf);
+			}
+			if (truncate(big, 16L * 1024 * 1024 + 1) == 0 &&
+			    stat(big, &before) == 0) {
+				alloc_mark();
+				OK(occ_ac_snapshot_verify(big,
+							  "NEEDLE-7x9-OK",
+							  err2,
+							  sizeof(err2)) == -1,
+				   "e5-verify-huge-rejected");
+				OK(strstr(err2, "太大") != NULL,
+				   "e5-verify-huge-says-toobig");
+				peak = alloc_peak();
+				OK(peak <= 16L * 1024 * 1024,
+				   "e5-verify-huge-no-oversize-alloc");
+				OK(stat(big, &after) == 0 &&
+					   before.st_size == after.st_size,
+				   "e5-verify-huge-file-untouched");
+			} else {
+				OK(0, "e5-verify-huge-fixture");
+			}
+			unlink(big);
+
+			/* 边界：恰好等于上界（16MB）的快照校验得过 */
+			snprintf(big, sizeof(big), "%s/snap_edge.md", tmpdir);
+			bf = fopen(big, "wb");
+			if (bf) {
+				fputs("## 目标\nNEEDLE-7x9-OK 0123456789"
+				      "0123456789012345678901234567890\n", bf);
+				fclose(bf);
+			}
+			if (truncate(big, 16L * 1024 * 1024) == 0) {
+				OK(occ_ac_snapshot_verify(big, "NEEDLE-7x9-OK",
+							  err2,
+							  sizeof(err2)) == 0,
+				   "e5-verify-edge-ok");
+			} else {
+				OK(0, "e5-verify-edge-fixture");
+			}
+			unlink(big);
+		}
 
 		/* 原子闸负路：commit 响应缺 snapshot_path → 拒换窗 */
 		setenv("AC_MOCK_SNAP", "miss", 1);

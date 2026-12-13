@@ -573,12 +573,28 @@ char *ac_quarantine_corrupt(const char *path)
 	return target;
 }
 
+/* ac_read_file 的读入上界：输入是 store 状态族（sessions-state.json、
+ * events、delta 状态、pid 文件、快照 md）。其余现实至多数 MB；events
+ * （sessions.jsonl）例外——它是跨项目共享的全局事件流水，只追加、没
+ * 有轮转，体量随使用单调增长：上界卡在早期量级（16MB）的话，重度使
+ * 用一两年就会越过，越过后每次状态查询都把它当「读不了」，近期事件
+ * 永远取不到而文件还在长。64MB 与会话 transcript 估算的读入上界
+ * （acsignals.c）对齐；越过它的表观体量仍然是被做大的，不再按它分配。 */
+#define AC_READ_MAX (64L * 1024 * 1024)
+
 char *ac_read_file(const char *path, size_t *len)
 {
 	FILE *f = fopen(path, "rb");
 
 	if (!f)
 		return NULL;
+	/* 只读普通文件：目录/FIFO 在定位之前拒掉（读不了=NULL 收场） */
+	struct stat sb;
+
+	if (stat(path, &sb) != 0 || !S_ISREG(sb.st_mode) || sb.st_size < 0) {
+		fclose(f);
+		return NULL;
+	}
 	if (fseek(f, 0, SEEK_END) != 0) {
 		fclose(f);
 		return NULL;
@@ -586,6 +602,15 @@ char *ac_read_file(const char *path, size_t *len)
 	long sz = ftell(f);
 
 	if (sz < 0 || fseek(f, 0, SEEK_SET) != 0) {
+		fclose(f);
+		return NULL;
+	}
+	/* 输入是 store 状态族（sessions-state.json/events/delta 状态/pid/
+	 * 快照 md）；上界之外不再按表观体量分配。 */
+	if (sz > AC_READ_MAX) {
+		fprintf(stderr,
+			"acconfig: 文件太大（%ld 字节，上界 %ld 字节），按读不了收场：%s\n",
+			sz, AC_READ_MAX, path);
 		fclose(f);
 		return NULL;
 	}

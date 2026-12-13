@@ -102,6 +102,62 @@ def main():
             ck(r.returncode == 1 and b'aik-pqdump:' in r.stderr,
                'fuzz %s → 人话 rc=1' % tag)
 
+        # 5) 整读上界：表观体量超过 64MB 的文件要在按体量分配之前拒绝
+        #    ——rc=1 且 stderr 说「文件太大」。光看 rc 不够（坏魔数等
+        #    一切坏文件也是 rc=1），这句文案是上界拒绝专属：没有上界
+        #    时同一个文件会被整读进来、死在「缺 PAR1 尾」。稀疏文件
+        #    （ftruncate 越末尾）造超大表观体量，不必真占盘；读它不
+        #    应改变文件本身。再在地址空间压到上界之下的子进程里复测：
+        #    若代码真去按体量分配，会先死在分配失败而不是「太大」；
+        #    消毒剂构建的运行时映射不吃 RLIMIT_AS（子进程起不来），
+        #    先用必败参数探子进程能否普通启动，探不出来就跳过。
+        def run(argv, rlimit=None):
+            if rlimit is None:
+                return subprocess.run(argv, capture_output=True)
+            import resource
+
+            def cap():
+                resource.setrlimit(resource.RLIMIT_AS, (rlimit, rlimit))
+            return subprocess.run(argv, capture_output=True, preexec_fn=cap)
+
+        huge = os.path.join(tmp, 'huge.parquet')
+        with open(huge, 'wb') as f:
+            f.write(b'PAR1')
+            f.flush()
+            os.ftruncate(f.fileno(), 64 * 1024 * 1024 + 1)
+        sz0 = os.path.getsize(huge)
+        r = run([DUMP, huge])
+        ck(r.returncode == 1 and '文件太大'.encode() in r.stderr,
+           '超上界(64MB+1) → rc=1 且 stderr 说「文件太大」（got %r）'
+           % r.stderr[:80])
+        ck(os.path.getsize(huge) == sz0, '超上界：文件字节不动')
+
+        cap = 32 * 1024 * 1024
+        probe = run([DUMP, '--nope'], rlimit=cap)
+        if '未知参数'.encode() in probe.stderr:
+            r = run([DUMP, huge], rlimit=cap)
+            ck(r.returncode == 1 and '文件太大'.encode() in r.stderr,
+               '地址空间压到上界之下 → 仍是上界拒绝文案（got %r）'
+               % r.stderr[:80])
+        else:
+            print('  skip  setrlimit 格：RLIMIT_AS 下子进程不是普通行为'
+                  '（消毒剂构建？）')
+
+        # 6) 边界：恰好等于上界（64MB）的文件，整读层要读得下——不触发
+        #    上界拒绝。形态：合法 fixture 复制后 ftruncate 到恰好 64MB
+        #    （尾部成 \0，footer 校验会以别的文案失败——那是 footer 解析
+        #    层的事，不在整读层的职责内；这里断言的只是上界比较没有把
+        #    「恰好等于上界」的体量误判成超界）。
+        edge = os.path.join(tmp, 'edge.parquet')
+        want = 64 * 1024 * 1024
+        shutil.copyfile(path, edge)
+        with open(edge, 'r+b') as f:
+            f.truncate(want)
+        ck(os.path.getsize(edge) == want, '边界文件恰好 64MB')
+        r = subprocess.run([DUMP, edge], capture_output=True)
+        ck('文件太大'.encode() not in r.stderr,
+           '边界：恰好上界的文件不触发上界拒绝（got %r）' % r.stderr[:80])
+
         print('test_pqdump: pass=%d fail=%d => %s'
               % (P, F, 'PASS' if F == 0 else 'FAIL'))
         return 1 if F else 0

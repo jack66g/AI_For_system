@@ -47,10 +47,97 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 static size_t checks;
 static size_t mismatches;
+
+/* ---- 分配计数：证明「超上界时一次大分配都没有发生」----
+ * 只看返回值不够：内存够大时按表观体量真分配也会成功。测量窗口内
+ * 任何一次超过文件上界的分配都要被看见。普通构建以同名强符号覆盖
+ * libc 的 malloc/calloc/realloc/free（转发 __libc_*）；消毒剂构建
+ * 的分配入口在运行时手里，改挂 sanitizer 的分配钩子。接口相同：
+ * alloc_mark() 开窗，alloc_peak() 关窗给窗口内最大单次分配字节数。 */
+#ifndef __has_feature
+#define __has_feature(x) 0
+#endif
+#if defined(__SANITIZE_ADDRESS__) || __has_feature(address_sanitizer)
+extern int __sanitizer_install_malloc_and_free_hooks(
+	void (*malloc_hook)(const volatile void *, size_t),
+	void (*free_hook)(const volatile void *));
+static volatile size_t g_alloc_peak;
+static volatile int g_alloc_on;
+
+static void alloc_mhook(const volatile void *p, size_t n)
+{
+	(void)p;
+	if (g_alloc_on && n > g_alloc_peak)
+		g_alloc_peak = n;
+}
+
+static void alloc_fhook(const volatile void *p)
+{
+	(void)p;
+}
+
+static void alloc_init(void)
+{
+	__sanitizer_install_malloc_and_free_hooks(alloc_mhook, alloc_fhook);
+}
+#else
+extern void *__libc_malloc(size_t);
+extern void __libc_free(void *);
+extern void *__libc_realloc(void *, size_t);
+extern void *__libc_calloc(size_t, size_t);
+
+static volatile size_t g_alloc_peak;
+static volatile int g_alloc_on;
+
+void *malloc(size_t n)
+{
+	if (g_alloc_on && n > g_alloc_peak)
+		g_alloc_peak = n;
+	return __libc_malloc(n);
+}
+
+void *calloc(size_t n, size_t s)
+{
+	size_t t = n * s;
+
+	if (g_alloc_on && t > g_alloc_peak)
+		g_alloc_peak = t;
+	return __libc_calloc(n, s);
+}
+
+void *realloc(void *p, size_t n)
+{
+	if (g_alloc_on && n > g_alloc_peak)
+		g_alloc_peak = n;
+	return __libc_realloc(p, n);
+}
+
+void free(void *p)
+{
+	__libc_free(p);
+}
+
+static void alloc_init(void)
+{
+}
+#endif
+
+static void alloc_mark(void)
+{
+	g_alloc_peak = 0;
+	g_alloc_on = 1;
+}
+
+static size_t alloc_peak(void)
+{
+	g_alloc_on = 0;
+	return g_alloc_peak;
+}
 
 /* ------------------------------------------------------------------ */
 /* 断言                                                               */
@@ -1112,6 +1199,75 @@ static void test_load(void)
 	check(aik_config_load(NULL, err, sizeof(err)) == NULL,
 	      "load: NULL path must fail");
 	check(err[0] != '\0', "load: NULL path must set err");
+
+	/* ---- 读入上界：表观体量超过 4MB 的配置文件，在按体量分配之
+	 * 前就要拒掉、err 说「太大」。返回值不够当证据（内存够大时
+	 * 按荒唐体量分配也能「成功」走到解析失败），所以同时测「这
+	 * 次调用有没有超过上界的分配」。文件自身一个字节不动；恰好
+	 * 等于上界（JSON 尾部空白补齐）的文件仍要加载得动。 ---- */
+	{
+		char big[256];
+		struct stat before, after;
+		size_t peak;
+		const char *body =
+			"{\"sme\":{\"seed\":7},"
+			"\"retrieval\":{\"fusion\":\"weighted\"}}";
+		size_t head = strlen(body);
+		char *pad = malloc(4L * 1024 * 1024 - head);
+		FILE *bf;
+
+		snprintf(big, sizeof(big), "/tmp/aik-config-huge-%ld.json",
+			 (long)getpid());
+		check(pad != NULL, "load-bound: pad oom");
+		if (pad) {
+			memset(pad, ' ', 4L * 1024 * 1024 - head);
+			check(write_file(big, body) == 0,
+			      "load-bound: cannot write %s", big);
+			check(truncate(big, 4L * 1024 * 1024 + 1) == 0,
+			      "load-bound: cannot extend %s", big);
+			if (stat(big, &before) == 0) {
+				alloc_mark();
+				err[0] = '\0';
+				check(aik_config_load(big, err,
+						      sizeof(err)) == NULL,
+				      "load: huge file must fail");
+				check(strstr(err, "太大") != NULL,
+				      "load: huge file err must say too big"
+				      " (got: %s)", err);
+				peak = alloc_peak();
+				check(peak <= 4L * 1024 * 1024,
+				      "load: huge file allocated %zu bytes"
+				      " (bound 4MB)", peak);
+				check(stat(big, &after) == 0 &&
+				      before.st_size == after.st_size,
+				      "load: huge file must not be touched");
+			} else {
+				check(0, "load-bound: stat %s failed", big);
+			}
+			unlink(big);
+
+			/* 边界：恰好等于上界（4MB）的合法配置加载得动 */
+			bf = fopen(big, "wb");
+			check(bf != NULL, "load-edge: cannot open %s", big);
+			if (bf) {
+				fwrite(body, 1, head, bf);
+				fwrite(pad, 1, 4L * 1024 * 1024 - head, bf);
+				fclose(bf);
+				err[0] = '\0';
+				c = aik_config_load(big, err, sizeof(err));
+				check(c != NULL,
+				      "load: edge (exactly 4MB) must load: %s",
+				      err);
+				if (c) {
+					expect_i64("load-edge: seed", c,
+						   "seed", 7);
+					aik_config_free(c);
+				}
+			}
+			unlink(big);
+			free(pad);
+		}
+	}
 }
 
 /* ------------------------------------------------------------------ */
@@ -1176,6 +1332,7 @@ int main(void)
 	char err[256];
 	aik_config *cdef;
 
+	alloc_init();
 	err[0] = '\0';
 	cdef = aik_config_defaults(err, sizeof(err));
 	if (!cdef) {

@@ -1546,15 +1546,27 @@ static char *pack_restore(const char *md, long long max_chars,
 /* ------------------------------------------------------------------ */
 
 /* Path.read_text(encoding="utf-8", errors="ignore") + universal newlines */
+/* 摘要文件的读入上界：digest/合并快照是 autocondense 的摘要产物，
+ * 正文受 restore_max_chars（默认 8000 字符）预算约束，现实至多数百
+ * KB——4MB 是它十倍以上的余量；超出即是被做大的表观体量，不再按
+ * 它分配（本函数要读三次缓冲，超界代价按体量放大）。 */
+#define DIGEST_READ_MAX (4L * 1024 * 1024)
+
 static char *read_text_safe(const char *path)
 {
 	FILE *f = fopen(path, "rb");
 	long sz;
 	char *buf, *clean, *out;
 	size_t o = 0, i = 0, len;
+	struct stat sb;
 
 	if (!f)
 		return xstrdup("");
+	/* 只读普通文件：目录/FIFO 在定位之前拒掉（读不了=空串收场） */
+	if (stat(path, &sb) != 0 || !S_ISREG(sb.st_mode) || sb.st_size < 0) {
+		fclose(f);
+		return xstrdup("");
+	}
 	if (fseek(f, 0, SEEK_END) != 0) {
 		fclose(f);
 		return xstrdup("");
@@ -1563,6 +1575,13 @@ static char *read_text_safe(const char *path)
 	if (sz < 0 || fseek(f, 0, SEEK_SET) != 0) {
 		fclose(f);
 		return xstrdup("");
+	}
+	if (sz > DIGEST_READ_MAX) {
+		fprintf(stderr,
+			"acdigest: 摘要文件太大（%ld 字节，上界 %ld 字节），按空处理：%s\n",
+			sz, DIGEST_READ_MAX, path);
+		fclose(f);
+		return xstrdup("");	/* 与「读不了」同收场 */
 	}
 	buf = malloc((size_t)sz + 1);
 	if (!buf || (sz > 0 && fread(buf, 1, (size_t)sz, f) != (size_t)sz)) {
