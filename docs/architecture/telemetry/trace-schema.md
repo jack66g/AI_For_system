@@ -1,7 +1,9 @@
 # AIKernel AI 全轨迹日志（W48B）
 
+> 现状说明（2026-12-13 补，R06）：本文 schema 的轮次/模型事件**主要写入方是已退役的旧 shell**（`aikernel-shell`，B2 后不再进出厂）；出厂入口 occ 的工具执行仍写本 schema 的 `tool_exec` 类事件与策略审计（口径见 [occ 服务协议](../ai-runtime/occ-protocol-v0.md) §8.4），`/trace` 只读查看。第 7 节的 `trace stats|dump|export` 是旧 shell 的内置命令，出厂 occ 里经 `/trace` 查看对应列表。
+
 状态：W48B 交付（2026-10-12 起实施，2026-10-19 验收）
-模块：`user/ai-runtime/trace/ai_trace.c`、`user/ai-runtime/include/ai_trace.h`
+模块：`user/ai-runtime/trace/ai_trace.c`、`user/shared/include/ai_trace.h`（头文件路径 2026-12-13 按现树改）
 命令：`trace stats|dump|export`（历史 `ai` / `aikernel-shell` 内置；出厂入口用 occ 的 `/trace`）
 单测：`tests/ai-runtime/suite/test_trace.c`
 
@@ -142,7 +144,7 @@ max_payload_kb = 64            # 单字段载荷上限（默认 64 KB）
 `reason`（`policy_allow`/`user_refused`/`policy_tier`/
 `needs_confirmation_no_tty`/`plan_read_only`—PLAN 由 executor 记录）,
 `tool`, `confirm_source`（`auto`/`interactive`/`assume_yes`/`none`）,
-`args`, `uid`。W1/W2 判定在 `policy/ai_user_policy.c` 统一记录。
+`args`, `uid`。W1/W2 判定在 `user/ai-runtime/policy/ai_user_policy.c` 统一记录（路径 2026-12-13 写全）。
   W74 起扩展可选字段：`lease_id`、`danger`（D0-D4）、`confirmation`
   （none/interactive/ephemeral/lease/approved_file）、`pending_nonce`、
   `lease_source`；`tool_call` 亦新增 `danger` 与 `lease_id`。
@@ -156,7 +158,7 @@ max_payload_kb = 64            # 单字段载荷上限（默认 64 KB）
 
 W77 起模型路由决策写独立文件 `$AIKERNEL_TRACE_DIR/route.jsonl`
 （`route_decision`/`route_switch`/`route_offline` 事件；0600、>8MB 轮转；
-不写 base_url/api_key），见 `docs/W77-OFFLINE.md` §6。
+不写 base_url/api_key），见 `docs/archive/w77-offline-design.md` §6（归档落点按 §20 总则 3，2026-12-13 改）。
 
 ## 6. 脱敏规则
 
@@ -171,11 +173,13 @@ W77 起模型路由决策写独立文件 `$AIKERNEL_TRACE_DIR/route.jsonl`
 | `password` / `passwd` / `secret` / `authorization` 同上 | `***` |
 
 规则是"键 + 分隔符 + 值"的窄匹配，普通英文单词（如 `token budget`）
-不会被误伤。测试 `tests/test_trace.c` 注入 6 类假密钥并断言原文不落盘。
+不会被误伤。测试 `tests/ai-runtime/suite/test_trace.c` 注入 6 类假密钥并断言原文不落盘（路径 2026-12-13 按现树改）。
 
 非法 UTF-8 字节在写入前替换为 U+FFFD，保证每行是合法 UTF-8/JSON。
 
 ## 7. 查询与训练导出
+
+> 本节的 `trace stats|dump|export` 是**已退役旧 shell** 的内置命令；出厂 occ 用 `/trace` 查看（见文首现状说明）。命令面保留作历史口径与离线分析工具的参考。
 
 ```bash
 # 统计（会话/事件/工具分布/token）
