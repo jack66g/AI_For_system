@@ -42,7 +42,7 @@
 /tests/ai-runtime/occ/tests/occ_smoke
 /user/ai-runtime/occ/tests/occ_ssereplay
 /tests/ai-runtime/occ/tests/occ_ssereplay
-/user/ai-runtime/sandbox/tests/aik-sandbox
+/tests/ai-runtime/sandbox/tests/aik-sandbox
 # 测试运行落盘的差异文件（带扩展名，需点名）
 /tests/sme/engine/tests/engine.actual.json
 /tests/ai-runtime/suite/engine.actual.json

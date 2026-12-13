@@ -72,7 +72,7 @@ MUST_IGNORE=(     # 构建产物：必须被忽略
     tests/ai-runtime/suite/netlink_probe tests/ai-runtime/suite/w10b_tls_probe tests/ai-runtime/suite/w10b_tls_probe_asan
     tests/services/event-stream/tests/ai_inject tests/services/event-stream/tests/pq_dump
     user/ai-runtime/occ/tests/occ_smoke user/ai-runtime/sandbox/tests/aik-sandbox
-    tests/ai-runtime/occ/tests/occ_smoke user/ai-runtime/sandbox/tests/aik-sandbox
+    tests/ai-runtime/occ/tests/occ_smoke tests/ai-runtime/sandbox/tests/aik-sandbox
     user/input-method/aikime/tests/mock_fbterm
     user/ai-runtime/aik-compat user/ai-runtime/aik-gcm user/services/event-stream/aik-pqdump user/services/api/aikerneld-api
     user/sme/service/smehttp user/ai-runtime/context/autocondensed user/ai-runtime/aikernel-shell
