@@ -91,7 +91,8 @@ def main():
         "[api]\ntoken = \"%s\"\n" % TOKEN, encoding="utf-8")
     os.environ["HOME"] = str(home)
 
-    api_path = Path(__file__).resolve().parent.parent / "api" / "aikernel-api"
+    api_path = (Path(__file__).resolve().parents[3] / "user" /
+                "services" / "api" / "aikernel-api")
     api = load_api(api_path)
     api.AUDIT_LOG = str(base / "audit.log")
     api.TOKEN_FILE = str(base / "api-token")

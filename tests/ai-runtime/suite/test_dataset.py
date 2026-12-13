@@ -39,9 +39,9 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-AGENT = os.path.dirname(HERE)                       # agent/ai
-AIKCTL = os.path.join(AGENT, 'aikctl', 'aikctl')
-GCM = os.path.join(AGENT, 'aik-gcm')
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))      # 仓根
+AIKCTL = os.path.join(REPO, 'user', 'services', 'aikctl', 'aikctl')
+GCM = os.path.join(REPO, 'user', 'ai-runtime', 'aik-gcm')
 
 try:
     import pyarrow
@@ -148,7 +148,8 @@ ARM_DIR = ''
 def main():
     global ARM_DIR
     if not os.path.isfile(GCM):
-        check(False, 'aik-gcm-built', '%s 缺席——先 make aik-gcm' % GCM)
+        check(False, 'aik-gcm-built',
+              '%s 缺席——先 make -C user/ai-runtime aik-gcm' % GCM)
         return 1
     tmp = tempfile.mkdtemp(prefix='aikds-test-')
     ARM_DIR = os.path.join(tmp, 'arm')
@@ -419,8 +420,7 @@ def main():
 # ---- E1' card/replay（自主施工：导出自动 card + 影子回放双向判定） ----
 def _e1_check():
     import importlib.util as _ilu
-    ak_path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                           '..', 'aikctl', 'aikctl')
+    ak_path = AIKCTL
     tmp = tempfile.mkdtemp(prefix='e1-')
     try:
         import pyarrow as _pa

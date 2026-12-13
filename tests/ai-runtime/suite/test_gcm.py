@@ -12,7 +12,7 @@
   5) key 契约：31B/0644 权限/错 key；keygen 0600+拒绝覆盖
   6) 诊断路径：--nonce 定长复现（同 nonce 同包）；非法 nonce=rc1
 
-前置：agent/ai 下 `make aik-gcm` 已构建（缺席=FAIL+指路，不静默跳过）。
+前置：user/ai-runtime 下 `make aik-gcm` 已构建（缺席=FAIL+指路，不静默跳过）。
 退出码 0=全过，1=有 FAIL。
 """
 import os
@@ -21,7 +21,8 @@ import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-AGENT = os.path.dirname(HERE)                       # agent/ai
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))      # 仓根
+AGENT = os.path.join(REPO, 'user', 'ai-runtime')                    # 产品根
 GCM = os.path.join(AGENT, 'aik-gcm')
 
 RESULTS = []
@@ -42,7 +43,7 @@ def run(args, data=b''):
 def main():
     if not os.path.isfile(GCM):
         check(False, 'aik-gcm-built',
-              '%s 缺席——先在 agent/ai 下 make aik-gcm' % GCM)
+              '%s 缺席——先 make -C user/ai-runtime aik-gcm' % GCM)
         return 1
     tmp = tempfile.mkdtemp(prefix='aikgcm-test-')
     key = os.path.join(tmp, 'corpus.key')
