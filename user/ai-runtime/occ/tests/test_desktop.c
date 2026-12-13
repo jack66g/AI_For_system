@@ -41,6 +41,94 @@
 
 #include <sqlite3.h>
 
+/* ---- occ.c 并入本 TU（设置错误句显示面直测） ----
+ * /permission、/autocompact 的状态句由 occ.c 的静态函数拼装、经
+ * tui_view_notice 交给显示面。occ.c 不在任何测试的链接集里，这里
+ * 按仓内先例（tests/console/test_aik_seat_display.c）以改名 main
+ * 把整个 occ.c 并入本 TU，直接驱动那两个静态入口；tui 的对象不在
+ * 本测试链接集：tui_view_notice 用抓取桩接住交出的句子，其余 tui_*
+ * 外部符号给空桩（仅满足链接，受测路径不达）。 */
+#define main occ_main_under_test
+#include "../occ.c"
+#undef main
+
+/* 抓取桩：记录最后一次交给显示面的句子 */
+static char g_notice[8192];
+static size_t g_notice_len;
+
+void tui_view_notice(tui_view *v, const char *text)
+{
+	(void)v;
+	if (!text)
+		return;
+	g_notice_len = (size_t)snprintf(g_notice, sizeof(g_notice), "%s",
+					text);
+}
+
+/* 链接空桩：occ.c 引用、但本测试不链接的 tui/策略/内核配置面——受测
+ * 路径不达，只须满足链接。逐一抄原型太脆：这里每个符号定义同一个
+ * 空体，再用汇编 .set 把符号名别名到它（仅 ELF/ GNU as；仓内测试
+ * 本就只在 Linux 构建机上跑）。 */
+#define OCC_TEST_LINK_STUB(name) \
+	long occ_test_stub_##name(void); \
+	long occ_test_stub_##name(void) { return 0; } \
+	__asm__(".globl " #name "\n.set " #name ", occ_test_stub_" #name);
+
+OCC_TEST_LINK_STUB(ai_policy_audit)
+OCC_TEST_LINK_STUB(ai_policy_init)
+OCC_TEST_LINK_STUB(occ_desktop_model_setup)
+OCC_TEST_LINK_STUB(occ_exit_marker_write)
+OCC_TEST_LINK_STUB(occ_exit_marker_write_kind)
+OCC_TEST_LINK_STUB(occ_kernel_config_get)
+OCC_TEST_LINK_STUB(occ_kernel_config_overview)
+OCC_TEST_LINK_STUB(occ_kernel_config_probe)
+OCC_TEST_LINK_STUB(occ_kernel_config_set)
+OCC_TEST_LINK_STUB(occ_zoom_edit_fbtermrc)
+OCC_TEST_LINK_STUB(occ_zoom_index)
+OCC_TEST_LINK_STUB(occ_zoom_size)
+OCC_TEST_LINK_STUB(occ_zoom_step)
+OCC_TEST_LINK_STUB(tui_data_items_free)
+OCC_TEST_LINK_STUB(tui_data_lease_dir)
+OCC_TEST_LINK_STUB(tui_data_lease_load)
+OCC_TEST_LINK_STUB(tui_data_tools_load_ex)
+OCC_TEST_LINK_STUB(tui_data_tools_path)
+OCC_TEST_LINK_STUB(tui_data_trace_dir)
+OCC_TEST_LINK_STUB(tui_data_trace_load)
+OCC_TEST_LINK_STUB(tui_gate_authed_user)
+OCC_TEST_LINK_STUB(tui_gate_enter)
+OCC_TEST_LINK_STUB(tui_gate_path)
+OCC_TEST_LINK_STUB(tui_gate_read_user)
+OCC_TEST_LINK_STUB(tui_gate_verify)
+OCC_TEST_LINK_STUB(tui_theme_current_preset)
+OCC_TEST_LINK_STUB(tui_theme_preset_at)
+OCC_TEST_LINK_STUB(tui_theme_preset_find)
+OCC_TEST_LINK_STUB(tui_theme_write_ini)
+OCC_TEST_LINK_STUB(tui_usage_ctx)
+OCC_TEST_LINK_STUB(tui_usage_fmt)
+OCC_TEST_LINK_STUB(tui_usage_items)
+OCC_TEST_LINK_STUB(tui_usage_pct)
+OCC_TEST_LINK_STUB(tui_utf8_clip_cols)
+OCC_TEST_LINK_STUB(tui_view_close_overlay)
+OCC_TEST_LINK_STUB(tui_view_create)
+OCC_TEST_LINK_STUB(tui_view_destroy)
+OCC_TEST_LINK_STUB(tui_view_exit_kind)
+OCC_TEST_LINK_STUB(tui_view_flush)
+OCC_TEST_LINK_STUB(tui_view_open_input)
+OCC_TEST_LINK_STUB(tui_view_open_list)
+OCC_TEST_LINK_STUB(tui_view_overlay_clear_input)
+OCC_TEST_LINK_STUB(tui_view_overlay_id)
+OCC_TEST_LINK_STUB(tui_view_overlay_open)
+OCC_TEST_LINK_STUB(tui_view_overlay_status)
+OCC_TEST_LINK_STUB(tui_view_paint)
+OCC_TEST_LINK_STUB(tui_view_post)
+OCC_TEST_LINK_STUB(tui_view_quit)
+OCC_TEST_LINK_STUB(tui_view_refresh_sessions)
+OCC_TEST_LINK_STUB(tui_view_run)
+OCC_TEST_LINK_STUB(tui_view_scroll_info)
+OCC_TEST_LINK_STUB(tui_view_set_assist_label)
+OCC_TEST_LINK_STUB(tui_view_set_busy)
+OCC_TEST_LINK_STUB(tui_view_top_anchor)
+
 static int n_ok;
 static int n_fail;
 
@@ -637,19 +725,12 @@ static int send_frame(int fd, char opcode, const char *payload, size_t len)
  * 信号）：「退出码非 0 且 stderr 空」无从排查，是测试自己的盲区。
  * 子进程清掉桌面/档位通道变量，HOME 等继承测试进程（tmp 树）。
  *
- * 子进程只对这一个 spawn 关掉泄漏检查（ASAN_OPTIONS 里 detect_leaks=0
- * 前置、其余选项原样保留）：occ 的 theme/zoom 这类早退子命令不关
- * db 句柄（occ.c:6509 打开、6532/6556 分支直接 return，产品缺陷已
- * 单独立案）；桌面面钉死 OCC_ORCH_TOOLS=0，平时兜住这张引用图的
- * orch 全局不在，句柄在 LSan 眼里不可达 → 报泄漏并把退出码翻成
- * ASAN exitcode=1、stdout 缓冲不刷——被翻掉的退出码不是本用例要
- * 钉的面（stderr 无恢复提示、审计无 RESTORE 行）。测试进程自身的
- * 泄漏检查不受影响（ASAN 启动时已读走父进程的选项）。 */
+ * 泄漏检查对所有子进程开着：theme/zoom 的早退分支已改为经 main
+ * 末尾的 out 关库句柄，不再有「不关库、退出码被消毒剂翻成 1」
+ * 的面——早先只对这一个子进程加的 detect_leaks=0 豁免随之取消。 */
 static int run_occ_subcmd(const char *errpath, const char *outpath)
 {
 	char exe[512];
-	char aobuf[512];
-	const char *ao = getenv("ASAN_OPTIONS");
 	pid_t pid;
 	int st = -1;
 
@@ -659,11 +740,6 @@ static int run_occ_subcmd(const char *errpath, const char *outpath)
 			strerror(errno));
 		return -1;
 	}
-	if (ao && ao[0])
-		snprintf(aobuf, sizeof(aobuf), "detect_leaks=0:%s", ao);
-	else
-		snprintf(aobuf, sizeof(aobuf), "detect_leaks=0");
-	setenv("ASAN_OPTIONS", aobuf, 1);
 	pid = fork();
 	if (pid == 0) {
 		int ef = open(errpath, O_WRONLY | O_CREAT | O_TRUNC, 0600);
@@ -688,10 +764,6 @@ static int run_occ_subcmd(const char *errpath, const char *outpath)
 			strerror(errno));
 		_exit(127);
 	}
-	if (ao && ao[0])
-		setenv("ASAN_OPTIONS", ao, 1);
-	else
-		unsetenv("ASAN_OPTIONS");
 	if (pid < 0)
 		return -1;
 	if (waitpid(pid, &st, 0) < 0)
@@ -1001,6 +1073,97 @@ static int mfield(const char *payload, int idx, char *out, size_t cap)
 	return 0;
 }
 
+
+/* ---- 设置错误句在显示面的完整性（读侧缓冲与写侧 g_load_err 同径） ----
+ * 造一个「加载失败且错误句尾部（路径末段）落在第 255 字节之后」的
+ * 设置路径：OCC_SETTINGS_PATH 的倒数第二段建成普通文件，加载在
+ * 「<g_dir> 不是目录——无法读写用户设置」处失败（g_dir=其父目录
+ * 链：句首是路径、句尾是固定文案）——读侧缓冲若只有 255 字节，
+ * 句子被截断，路径末段的标记丢失；与写侧同径后整句应原样到达
+ * 显示面。 */
+/* 一档夹具 = 「OCC_SETTINGS_PATH 倒数第二段是普通文件」：加载在
+ * s_ensure_dir 处失败，错误句以 g_dir（=其父目录链）开头、尾为固定
+ * 文案——g_dir 末段里的标记随句子交给显示面。rootlen 控制 g_dir
+ * 长度：≈272 时句子约 330 字节（只压读侧 255 那层）；≈738 时句子
+ * 约 790 字节 > 768（压显示句中转缓冲那层：旧 768 中转会在 767 处
+ * 把尾段截掉）。 */
+static void test_notice_one(size_t rootlen, const char *marker)
+{
+	char path[1104], err[512], pre[1104];
+	int fd;
+	size_t plen, mlen;
+	struct tui_app a;
+	char *p;
+
+	snprintf(pre, sizeof(pre), "%s/d", tmpdir);
+	while ((plen = strlen(pre)) < rootlen) {
+		char seg[32];
+
+		snprintf(seg, sizeof(seg), "/%016lx", (unsigned long)plen);
+		strncat(pre, seg, sizeof(pre) - strlen(pre) - 1);
+	}
+	for (p = pre + strlen(tmpdir) + 1; *p; p++) {
+		if (*p == '/') {
+			*p = 0;
+			mkdir(pre, 0700);
+			*p = '/';
+		}
+	}
+	fd = open(pre, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+	if (fd >= 0)
+		close(fd);
+	mlen = strlen(marker);
+	plen = strlen(pre);
+	/* 守卫之上界保证放得下：「/<marker>-dir/settings.toml」+NUL 用
+	 * memcpy 拼接，编译器可证 */
+	if (plen + mlen + 20 > sizeof(path)) {
+		OK(0, "notice: 夹具根过长（不构成受测面）");
+		return;
+	}
+	memcpy(path, pre, plen);
+	path[plen] = '/';
+	memcpy(path + plen + 1, marker, mlen);
+	memcpy(path + plen + 1 + mlen, "-dir/settings.toml", 19);
+	setenv("OCC_SETTINGS_PATH", path, 1);
+	err[0] = 0;
+	(void)occ_settings_init(err, sizeof(err));	/* 失败 → 记全句 */
+
+	memset(&a, 0, sizeof(a));
+	pthread_mutex_init(&a.mu, NULL);
+	a.view = (tui_view *)&a;	/* 抓取桩不看视图指针 */
+
+	g_notice_len = 0;
+	cmd_permission(&a, "");
+	if (rootlen > 500)
+		OK(g_notice_len > 767,
+		   "notice(deep): /permission 显示句超过 767 字节（第三层不截）");
+	OK(g_notice_len > 255 && strstr(g_notice, marker) != NULL &&
+	   strstr(g_notice, "设置读取异常") != NULL,
+	   "notice: /permission 显示句含句尾路径标记");
+	g_notice_len = 0;
+	cmd_autocompact(&a, "status");
+	if (rootlen > 500)
+		OK(g_notice_len > 767,
+		   "notice(deep): /autocompact 显示句超过 767 字节（第三层不截）");
+	OK(g_notice_len > 255 && strstr(g_notice, marker) != NULL &&
+	   strstr(g_notice, "设置读取异常") != NULL,
+	   "notice: /autocompact 显示句含句尾路径标记");
+	pthread_mutex_destroy(&a.mu);
+
+	/* 还原进程级设置面：本测试其余分节继续用 HOME 下的真设置 */
+	unsetenv("OCC_SETTINGS_PATH");
+	err[0] = 0;
+	(void)occ_settings_init(err, sizeof(err));
+}
+
+static void test_notice_longpath(void)
+{
+	/* 浅档：g_dir≈285、出错句约 330 字节——读侧 255 那层的回归钉。 */
+	test_notice_one(272, "lmtail9z");
+	/* 深档：g_dir≈751、出错句约 790 字节 > 768——显示句中转缓冲
+	 * 那层（旧 nb[768] 会在 767 处截掉尾段）。 */
+	test_notice_one(738, "deepk9z7");
+}
 
 int main(int argc, char **argv)
 {
@@ -2274,6 +2437,8 @@ int main(int argc, char **argv)
 			mock_stop();
 		}
 	}
+
+	test_notice_longpath();
 
 	occ_db_close(db);
 	printf("test_desktop: %d ok, %d fail\n", n_ok, n_fail);

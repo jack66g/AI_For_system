@@ -1135,6 +1135,55 @@ static void test_list_self(const char *base, const char *me)
 	(void)err;
 }
 
+/* ===== 长基根（511 字节）下 .d/<uid> 拼装完整（真截断风险回归） =====
+ * store_base_clean 只剥尾斜杠、把基根钳到 511；<基>.d 最坏 513、
+ * <基>.d/<uid> 最坏 533——512 的局部量会把尾段截掉，而截断后的 dir
+ * 恰为基根原名：签发会把租约静默落进共享基根，而不是按 uid 隔离
+ * 的 .d/<uid> 段。非 root + AIKERNEL_LEASE_DIR 覆盖是仓里既定的
+ * 测试面：断言签发落点与解析目录都带完整段。 */
+static void test_store_longbase(const char *base)
+{
+	char lb[600], expdir[700], rdir[1024], err[AI_LEASE_ERR_MAX];
+	char id[AI_LEASE_ID_MAX], out_path[900];
+	struct ai_lease l;
+	uid_t owner = 0;
+	size_t n;
+
+	/* 基根恰 511 字节，末段带标记（填充目录由签发路径的 mkdirs 建） */
+	snprintf(lb, sizeof(lb), "%s/lb", base);
+	while ((n = strlen(lb)) < 494) {
+		char seg[24];
+
+		snprintf(seg, sizeof(seg), "/%016lx", (unsigned long)n);
+		strncat(lb, seg, sizeof(lb) - strlen(lb) - 1);
+	}
+	while (strlen(lb) < 502)
+		strncat(lb, "a", sizeof(lb) - strlen(lb) - 1);
+	strncat(lb, "/lmtail9z", sizeof(lb) - strlen(lb) - 1);
+	expect(strlen(lb) == 511, "longbase: 基根恰为 511 字节");
+
+	setenv("AIKERNEL_LEASE_DIR", lb, 1);
+	ai_lease_store_dir(rdir, sizeof(rdir));
+	snprintf(expdir, sizeof(expdir), "%s.d/%u", lb, (unsigned)getuid());
+	expect(strcmp(rdir, expdir) == 0,
+	       "longbase: 解析目录恰为 <基>.d/<uid>（拼装完整）");
+
+	err[0] = id[0] = out_path[0] = 0;
+	expect(ai_lease_issue("fs:/tmp:write", "D2", "longbase", 600,
+			      getuid(), id, sizeof(id), out_path,
+			      sizeof(out_path), err, sizeof(err)) == 0,
+	       "longbase: 511 字节基根下签发成功");
+	expect(strstr(out_path, ".d/") != NULL &&
+	       strncmp(out_path, lb, strlen(lb)) == 0 &&
+	       strstr(out_path, "lmtail9z") != NULL,
+	       "longbase: 租约落点带完整 .d/<uid> 段（基根尾段未截）");
+	err[0] = 0;
+	expect(ai_lease_load(rdir, id, getuid(), (long long)time(NULL),
+			     &l, &owner, err, sizeof(err)) == 0,
+	       "longbase: 解析目录（<基>.d/<uid>）能读回租约");
+	unsetenv("AIKERNEL_LEASE_DIR");
+}
+
 int main(void)
 {
 	char base[] = "/tmp/w74leaseXXXXXX";
@@ -1180,6 +1229,7 @@ int main(void)
 	test_trust_matrix(base, me);
 	test_gc();
 	test_list_self(base, me);
+	test_store_longbase(base);
 
 	/* 清理 */
 	snprintf(cfile, sizeof(cfile), "rm -rf '%s'", base);

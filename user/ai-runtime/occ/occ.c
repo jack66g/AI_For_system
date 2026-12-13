@@ -3992,7 +3992,16 @@ static int tilde_tty_prog(const char *cmd, char *name, size_t cap)
 			base = base ? base + 1 : tok;
 			for (i = 0; tilde_tty_progs[i]; i++) {
 				if (!strcmp(base, tilde_tty_progs[i])) {
-					snprintf(name, cap, "%s", base);
+					size_t blen = strlen(base);
+
+					/* tok ≤128、cap 为输出容量：先判长度再复制，
+					 * 与 snprintf("%s") 逐字节同效（插桩下编译器
+					 * 证明不了 snprintf 不截，-Werror 放行不了） */
+					if (blen >= cap)
+						blen = cap ? cap - 1 : 0;
+					memcpy(name, base, blen);
+					if (cap)
+						name[blen] = '\0';
 					return 1;
 				}
 			}
@@ -4073,15 +4082,25 @@ static int tilde_cmd_cd(struct tui_app *a, const char *arg)
 		arg++;
 	src = *arg ? arg : a->init_cwd;
 	if (src[0] == '/') {
-		if (strlen(src) >= sizeof(cand))
+		size_t slen = strlen(src);
+
+		if (slen >= sizeof(cand))
 			path_ok = 0;
-		else
-			snprintf(cand, sizeof(cand), "%s", src);
+		else {
+			/* 长度已判：等价拆写，插桩下编译器可证不截 */
+			memcpy(cand, src, slen + 1);
+		}
 	} else {
-		if (strlen(a->cwd) + strlen(src) + 2 > sizeof(cand))
+		size_t clen = strlen(a->cwd), slen = strlen(src);
+
+		if (clen + slen + 2 > sizeof(cand))
 			path_ok = 0;
-		else
-			snprintf(cand, sizeof(cand), "%s/%s", a->cwd, src);
+		else {
+			/* 同形等价拆写：cwd、/、src、NUL 与 snprintf 逐字节同效 */
+			memcpy(cand, a->cwd, clen);
+			cand[clen] = '/';
+			memcpy(cand + clen + 1, src, slen + 1);
+		}
 	}
 	snprintf(target, sizeof(target), "%.300s", src);
 	snprintf(cmd, sizeof(cmd), "cd %s", *arg ? arg : "");
@@ -4487,7 +4506,14 @@ static void app_ctx_brief(struct tui_app *a, char *buf, size_t cap)
  * full=切换并落盘（同档无写无审计，落盘成功才改本进程生效档）。 */
 static int cmd_permission(struct tui_app *a, const char *arg)
 {
-	char err[256], nb[768], tok[24], lerr[256], lpart[320];
+	/* lerr/lpart 与写侧 g_load_err 同径（OCC_SETTINGS_LOAD_ERR_MAX）：
+	 * 长路径错误句的尾段到显示句不再被读侧二次截断 */
+	/* nb 是显示句本体的容量：固定文案 + 档位/上限/环境串 + lpart
+	 * （与读侧同径的整个错误句都在其中）——按同一常量留足余量，
+	 * 显示句不再有第三层截断 */
+	char err[256], nb[OCC_SETTINGS_LOAD_ERR_MAX + 512], tok[24],
+	    lerr[OCC_SETTINGS_LOAD_ERR_MAX],
+	    lpart[OCC_SETTINGS_LOAD_ERR_MAX + 32];
 	const char *p = arg ? arg : "";
 	const char *env = getenv("OCC_USER_TIER");
 	const char *q = p;
@@ -4560,8 +4586,13 @@ static int cmd_permission(struct tui_app *a, const char *arg)
 
 static int cmd_autocompact(struct tui_app *a, const char *arg)
 {
-	char err[256], nb[768], ctxp[128], last[128];
-	char lerr[256], lpart[320];
+	/* nb 同上：固定文案 + ctxp + last + lpart，按常量留足余量 */
+	char err[256], nb[OCC_SETTINGS_LOAD_ERR_MAX + 512], ctxp[128],
+	    last[128];
+	/* lerr/lpart 与写侧 g_load_err 同径（OCC_SETTINGS_LOAD_ERR_MAX）：
+	 * 长路径错误句的尾段到显示句不再被读侧二次截断 */
+	char lerr[OCC_SETTINGS_LOAD_ERR_MAX],
+	    lpart[OCC_SETTINGS_LOAD_ERR_MAX + 32];
 	const char *env;
 	int action = 0, rc, on;
 	long long ts = 0;
@@ -6528,7 +6559,9 @@ int main(int argc, char **argv)
 		rc = run_interactive(db, model_toml, provider_toml);
 		goto out;
 	}
-	/* T4：观感 CLI（脚本/键盘受限环境的可靠通道；与 TUI /theme /zoom 同源） */
+	/* T4：观感 CLI（脚本/键盘受限环境的可靠通道；与 TUI /theme /zoom 同源）。
+	 * theme/zoom 写完配置即退：句柄所有权威在 main，与主路径同走 out 关
+	 * 库（直接 return 不关句柄，消毒剂构建下泄漏把退出码翻成 1） */
 	if (!strcmp(argv[1], "theme") && argc == 3) {
 		const struct tui_theme_preset *p = tui_theme_preset_find(argv[2]);
 		char path[512];
@@ -6538,7 +6571,8 @@ int main(int argc, char **argv)
 		if (!p) {
 			fprintf(stderr, "occ: unknown theme '%s' "
 				"(default/amber/green/paper/mono)\n", argv[2]);
-			return 2;
+			rc = 2;
+			goto out;
 		}
 		if (env && env[0])
 			snprintf(path, sizeof(path), "%s", env);
@@ -6547,11 +6581,13 @@ int main(int argc, char **argv)
 				 home && home[0] ? home : "/root");
 		if (tui_theme_write_ini(path, p) != 0) {
 			fprintf(stderr, "occ: write %s failed\n", path);
-			return 1;
+			rc = 1;
+			goto out;
 		}
 		printf("theme written: %s -- active on next occ start\n",
 		       p->name);
-		return 0;
+		rc = 0;
+		goto out;
 	}
 	if (!strcmp(argv[1], "zoom") && argc == 3) {
 		int v = atoi(argv[2]);
@@ -6562,7 +6598,8 @@ int main(int argc, char **argv)
 		if (idx < 0) {
 			fprintf(stderr, "occ: bad size "
 				"(levels: 12/16/20/24/28/32/40)\n");
-			return 2;
+			rc = 2;
+			goto out;
 		}
 		snprintf(path, sizeof(path), "%s/.fbtermrc",
 			 home && home[0] ? home : "/root");
@@ -6570,11 +6607,13 @@ int main(int argc, char **argv)
 		if (occ_zoom_edit_fbtermrc(path, occ_zoom_size(idx),
 					   err, sizeof(err)) != 0) {
 			fprintf(stderr, "occ: %s\n", err[0] ? err : "write failed");
-			return 1;
+			rc = 1;
+			goto out;
 		}
 		printf("font-size written: %dpx -- takes effect on fbterm "
 		       "console restart\n", occ_zoom_size(idx));
-		return 0;
+		rc = 0;
+		goto out;
 	}
 	if (!strcmp(argv[1], "sessions")) {
 		rc = cmd_sessions(db);

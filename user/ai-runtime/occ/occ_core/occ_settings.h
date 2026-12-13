@@ -78,6 +78,13 @@ int occ_settings_set_permission_mode(const char *mode, const char *source,
 /* 无错返回 0；有错返回 -1 并填人话（buf 可为 NULL） */
 int occ_settings_load_error(char *buf, size_t cap);
 
+/* 设置加载错误句的统一容量。写侧 g_load_err 是 2*SET_PATH_MAX=2048
+ * （occ_settings.c），读侧（occ.c 的显示句拼装）以本常量取齐：写侧
+ * 放大而读侧不放大时，长路径的错误句到 /permission、/autocompact
+ * 的显示句会被截到 255，路径尾可读的目标在显示面上落空。改容量时
+ * 两处（含 lpart 的前缀余量）一起动。 */
+#define OCC_SETTINGS_LOAD_ERR_MAX 2048
+
 /*
  * occ_settings_fmt_local_ts - epoch 毫秒 → 本地时间 "YYYY-MM-DD HH:MM:SS"。
  * B 路 occ_ac_last_auto/occ_sme_last_write 的 *ts 是毫秒（见 occ_ac.h/

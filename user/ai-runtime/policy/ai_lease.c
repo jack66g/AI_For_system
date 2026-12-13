@@ -4353,7 +4353,9 @@ int ai_lease_issue(const char *scope_csv, const char *ceiling,
 		   char *out_id, size_t idlen, char *out_path, size_t pathlen,
 		   char *err, size_t errlen)
 {
-	char dir[512];
+	/* 签发目录 "<基>.d/<uid>" 最坏 533 字节（基根钳到 511）：512 会把
+	 * ".d/<uid>" 段截掉，dir 退化为基根原名、租约静默落进共享基根 */
+	char dir[600];
 	char user[64];
 	int shape, allow_user, check_parent;
 	int env = env_override_is_set("AIKERNEL_LEASE_DIR");
@@ -4401,7 +4403,11 @@ int ai_lease_issue_for_user(const char *scope_csv, const char *ceiling,
 			    char *out_path, size_t pathlen,
 			    char *err, size_t errlen)
 {
-	char base[512], dir[512], droot[512], rpath[PATH_MAX];
+	/* 基根经 store_base_clean 只剥尾斜杠、钳到 511："<基>.d" 最坏 513、
+	 * "<基>.d/<uid>" 最坏 533——512 的局部量在 511 字节基根下真截（droot
+	 * 退化为基根原名，mkdir 按原名建目录）；与本文件列表/扫描路径的
+	 * 600 字节同形局部量取齐 */
+	char base[512], dir[600], droot[600], rpath[PATH_MAX];
 	char user[64];
 	long pgid;
 	int env = env_override_is_set("AIKERNEL_LEASE_DIR");
