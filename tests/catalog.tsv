@@ -38,7 +38,7 @@ engineering	build/i18n/test_gen_desktop_lang.py	1	standalone
 engineering	tools/mock_ollama.py	1	standalone
 engineering	tools/tests/console-watch-test.sh	1	standalone
 harness	tests/harness	1	module
-input	user/input-method/aikime/tests	8	module
+input	tests/input-method/aikime/tests	8	module
 integration	tests/ai-runtime/suite	109	module
 kernel	kernel/framework/test	19	module
 memory	user/sme/engine/tests	5	module

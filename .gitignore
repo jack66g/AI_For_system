@@ -26,11 +26,14 @@
 !/tests/**/test_*/
 !/tests/**/test_*.*
 # 输入法协议测试的就地产物：make 在 tests/ 下建无扩展名的 mock 程序
-# （user/input-method/aikime/tests/mock_fbterm），与 test_* 同一待遇——
+# （tests/input-method/aikime/tests/mock_fbterm），与 test_* 同一待遇——
 # 类别规则盖住同类产物，目录与带扩展名的源码、夹具紧跟放行
 /user/**/tests/mock_*
 !/user/**/tests/mock_*/
 !/user/**/tests/mock_*.*
+/tests/**/mock_*
+!/tests/**/mock_*/
+!/tests/**/mock_*.*
 /tests/**/*_probe
 /tests/ai-runtime/suite/w10b_tls_probe_asan
 /tests/ai-runtime/suite/demo_sandbox_chain

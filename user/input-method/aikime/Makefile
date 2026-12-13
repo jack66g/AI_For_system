@@ -22,13 +22,13 @@ all: aik-ime
 aik-ime: aik_ime.cpp im_proto.h ../../../user/shared/include/desktop/ime_protocol.h ../../../user/shared/include/desktop/component_lease.h
 	$(CXX) $(CXXFLAGS) $(RPATH_FLAGS) -I$(RIME_INC) -I../../../user/shared/include -o $@ aik_ime.cpp $(RIME_LIB) $(LDLIBS)
 
-tests/mock_fbterm: tests/mock_fbterm.cpp im_proto.h
-	$(CXX) $(CXXFLAGS) -I. -o $@ tests/mock_fbterm.cpp
+../../../tests/input-method/aikime/tests/mock_fbterm: ../../../tests/input-method/aikime/tests/mock_fbterm.cpp im_proto.h
+	$(CXX) $(CXXFLAGS) -I. -o $@ ../../../tests/input-method/aikime/tests/mock_fbterm.cpp
 
-check: aik-ime tests/mock_fbterm
-	AIK_IME_DATA=$(RIME_DATA) tests/mock_fbterm ./aik-ime
+check: aik-ime ../../../tests/input-method/aikime/tests/mock_fbterm
+	AIK_IME_DATA=$(RIME_DATA) ../../../tests/input-method/aikime/tests/mock_fbterm ./aik-ime
 
 clean:
-	rm -f aik-ime tests/mock_fbterm
+	rm -f aik-ime ../../../tests/input-method/aikime/tests/mock_fbterm
 
 .PHONY: all check clean
