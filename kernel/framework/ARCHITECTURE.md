@@ -751,7 +751,7 @@ oom_kill.c/fair.c/vmscan.c 三处最小侵入（readahead 零 host 改动）。
 - **终装 E2E 全过**（全新 qcow2）：安装（一次 y/N，30 秒）→ 从盘 GRUB 引导 → 三服务自启
   → autologin 直进 AI 终端 → onboarding（AI 生成欢迎词→强制设密→选本地）→ `ai[...]>`
   → sme-seed `added:154` + memory.search 命中接口语料（**"AI 了如指掌"在新装机器成立**）。
-- **交付物**：`C:\Users\黄小乐\Desktop\AIKernel_rescue\AIKernel-0.1.0-alpha-x86_64.iso`
+- **交付物**：`AIKernel-0.1.0-alpha-x86_64.iso`（工作区根目录）
   （1.94 GiB，md5 `ffb23d3d...` 双侧一致，内核 #32）。
 - 遗留：EFI/UEFI 引导未做（BIOS/MBR 单路径）；TCG 下完整 ask 分钟级不可行（真机原生速度
   无此约束），演示用 onboarding/短对话。
