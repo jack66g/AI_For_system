@@ -8,7 +8,11 @@ test_doc_gate.py - doc_gate.py 的自检（临时目录造夹具，跑完清理�
 形状与口径（与 doc_gate.py 文件头一致）：
   1. 七类形状各至少一命中（ipv4 / userhost / privkey / skstring / homedir /
      vmhost / windir；三类新形状各含认法细分：家目录白名单认法、虚拟机
-     主机名泛化样式与名单文件认法、Windows 用户目录三种写法各一）
+     主机名泛化样式与名单文件认法、Windows 用户目录三种写法各一）；
+     「文档门盲区修复」裁决（2026-12-13）细分：windir / homedir 名字段与
+     userhost 用户名段任何文字都算（非英文假名各一命中）、名字段须非空
+     （裸前缀不算）、尖括号占位与省略号起头不算、非英文出厂账号白名单
+     生效、原有英文用例结果不变
   2. 既有排除（回环、全零两条精确地址）与显式参数排除（--exclude-ip、
      --exclude-first-octet；默认排除只此两条，首段 10 已取消）
   3. --exclude-name 文件级豁免（文件名通配与目录段；密钥名文件亦可排除）
@@ -22,7 +26,8 @@ test_doc_gate.py - doc_gate.py 的自检（临时目录造夹具，跑完清理�
 --------
 夹具里的形状一律用拼接构造——前缀与主体分开再相接，本文件源码中不得
 出现完整的 sk- 长串或私钥块起头标记的字面量；地址夹具一律用文档保留
-示例段（RFC 5737：TEST-NET-1/2/3）；主机名与账号名一律假值。
+示例段（RFC 5737：TEST-NET-1/2/3）；主机名与账号名一律假值（非英文
+名字段用例甲、例乙、例丙这类编造字样）。
 
 用法
 ----
@@ -62,9 +67,27 @@ CASEVM1 = "Fixbox" + "-Virtual-Machine"             # 后缀混合大小写（�
 CASEVM2 = "Node" + "-VM"                            # 后缀大写（假主机名）
 WINDIR1 = "C:" + "\\Users\\" + "fixwin"             # 盘符:\Users\名
 WINDIR2 = "D" + ":/Users/" + "fixalt"               # 盘符:/Users/名
-WINDIR3 = "/c/Users/" + "fixmsys"                   # /c/Users/名
+WINDIR3 = "/c/Users/" + "fixmsys"                   # 斜杠 c 斜杠 Users 前缀
 WINDIR4 = "/mnt/e/Users/" + "fixmnt"                # /mnt/<盘>/Users/名
 USERHOST = "alice@" + "example.test"
+# 「文档门盲区修复」裁决（2026-12-13）夹具：名字段任何文字都算（非英文
+# 编造假名 例甲/例乙/例丙），界定到下一分隔符、空白、引号、尖括号；名字段
+# 须非空（裸前缀不算）；尖括号占位与省略号起头不算；userhost 用户名段
+# 任何文字都算。全部拼接构造，源码文本不构成完整形状。
+WINDIR_CN1 = "C:" + "\\Users\\" + "例甲"            # 盘符:\Users\例甲
+WINDIR_CN2 = "D" + ":/Users/" + "例乙"              # 盘符:/Users/例乙
+WINDIR_CN3 = "/c/Users/" + "例丙"                   # 斜杠 c 前缀接非英文名
+WINDIR_CN4 = "/mnt/e/Users/" + "例甲"               # /mnt/<盘>/Users/例甲
+WINDIR_BARE = "C:" + "\\Users\\"                    # 名字段省略（裸前缀，不算）
+WINDIR_PH = "C:" + "\\Users\\" + "<用户名>"         # 尖括号占位（不算）
+WINDIR_ELL1 = "/c/Users/" + "…"                     # 省略号起头（不算）
+WINDIR_ELL2 = "/c/Users/" + "..."                   # ASCII 三点起头（不算）
+HOMEDIR_CN = "/home/" + "例甲"                      # /home/ 后接非英文名（命中）
+HOMEDIR_BARE = "/home/"                             # 裸前缀（不算）
+HOMEDIR_PH = "/home/" + "<例名>"                    # 尖括号占位（不算）
+HOMEDIR_ELL = "/home/" + "…"                        # 省略号起头（不算）
+HOMEDIR_FACTORY_CN = "/home/" + "例丙"              # 非英文出厂假名（白名单用）
+USERHOST_CN = "张三" + "@" + "example.test"         # 非英文用户名@假主机
 SK_BODY = "A1b2C3d4E5f6G7h8I9j0K1l2"        # 24 个字符的主体
 SKSTR = "sk-" + SK_BODY
 PKA = "-----BEGIN "
@@ -393,6 +416,64 @@ class GateTest(unittest.TestCase):
         code, out, _ = self.scan()
         self.assertEqual(code, 1)
         self.assertIn("a.md\tvmhost\t2", out)
+
+    # ---------- 「文档门盲区修复」裁决（2026-12-13）：名字段任何文字都算 ----------
+    def test_39_windir_nonenglish_names(self):
+        # 四种前缀 × 非英文名字段全部命中（原纯英文限定认不出——盲区本体）。
+        text = " ".join([WINDIR_CN1, WINDIR_CN2, WINDIR_CN3, WINDIR_CN4])
+        self.mk("a.md", text + "\n")
+        code, out, _ = self.scan()
+        self.assertEqual(code, 1)
+        self.assertIn("a.md\twindir\t4", out)
+
+    def test_40_windir_bare_prefix_not_hit(self):
+        # 名字段须非空：只有前缀、名字段省略（裸写法）不算命中。
+        self.mk("a.md", "prefix " + WINDIR_BARE + " alone\n")
+        code, out, _ = self.scan()
+        self.assertEqual(code, 0, out)
+        self.assertIn("windir=0/0", out)
+
+    def test_41_windir_placeholder_and_ellipsis_not_hit(self):
+        # 尖括号包住的占位与省略号（… 或 ...）起头不是真实路径：不算命中。
+        text = " ".join([WINDIR_PH, WINDIR_ELL1, WINDIR_ELL2])
+        self.mk("a.md", text + "\n")
+        code, out, _ = self.scan()
+        self.assertEqual(code, 0, out)
+        self.assertIn("windir=0/0", out)
+
+    def test_42_homedir_nonenglish_name_hit(self):
+        # /home/ 后接非英文名：命中（原英数限定认不出——盲区本体）。
+        self.mk("a.md", "see " + HOMEDIR_CN + " notes\n")
+        code, out, _ = self.scan()
+        self.assertEqual(code, 1)
+        self.assertIn("a.md\thomedir\t1", out)
+
+    def test_43_homedir_bare_placeholder_not_hit(self):
+        # 裸写法（/home/ 后没有名字）、尖括号占位、省略号起头都不算。
+        self.mk("a.md", HOMEDIR_BARE + " bare\n")
+        self.mk("b.md", HOMEDIR_PH + " ph\n")
+        self.mk("c.md", HOMEDIR_ELL + " ell\n")
+        code, out, _ = self.scan()
+        self.assertEqual(code, 0, out)
+        self.assertIn("homedir=0/0", out)
+
+    def test_44_homedir_factory_whitelist_nonenglish(self):
+        # 出厂白名单对一个非英文出厂假名生效：带参数 0、不带参数仍命中。
+        self.mk("a.md", "shell " + HOMEDIR_FACTORY_CN + " ok\n")
+        code, out, _ = self.scan(["--factory-home-user", "例丙"])
+        self.assertEqual(code, 0, out)
+        self.assertIn("homedir=0/0", out)
+        code2, out2, _ = self.scan()
+        self.assertEqual(code2, 1)
+        self.assertIn("a.md\thomedir\t1", out2)
+
+    def test_45_userhost_nonenglish_local(self):
+        # userhost 用户名段任何文字都算：非英文用户名@主机命中
+        # （主机段两种认法不动）。
+        self.mk("a.md", USERHOST_CN + " signed\n")
+        code, out, _ = self.scan()
+        self.assertEqual(code, 1)
+        self.assertIn("a.md\tuserhost\t1", out)
 
     # ---------- 非 UTF-8 与含零字节文本的两类文件计数（裁决 §10 表第 4 条、
     # 三项口径第一条：按 UTF-8 解码，解不开逐字节再扫并进 NONUTF8 清单） ----------

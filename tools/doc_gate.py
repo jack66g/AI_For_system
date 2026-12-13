@@ -31,26 +31,37 @@ doc_gate.py - 文档敏感形状门禁（只读扫描）
             网络地址、没有版本号，「当版本号排除」的理由不成立；不新增
             排除，放行靠清零）。默认不再排除任何首段；如个别场景确需
             排除，用 --exclude-first-octet 显式给出。
-      2) userhost：用户名@主机样式（主机为点分四段或点分域名）。
+      2) userhost：用户名@主机样式（主机为点分四段或点分域名；两种主机
+         认法不动）。@ 前的用户名段任何文字都算（不只英文——2026-12-13
+         验收裁决「文档门盲区修复」：非英文账号写在主机前面此前认不出）。
       3) privkey：私钥块起头标记。
       4) skstring：sk- 开头长串（前缀后主体不少于 16 个字符）。
-      5) homedir：家目录路径——/home/ 后跟一个名字段（账号名不含点，
-         2026-12-13 裁决 §10 表第 2 条、§14 第 6 条）。出厂家目录走白名单
-         参数 --factory-home-user <名>（可重复），命中段账号名在名单内
-         不计。名单值经 2026-12-13 验收确认：出厂默认账号唯一（aiuser，
-         出处=出厂树盘点脚本、ISO 工厂树卫生检查允许集、出厂树刷新
-         脚本），不扩至家目录不在 /home/ 下的其他出厂账号；门禁缺省
-         从严，本参数不带缺省值，需要排除时显式传
-         --factory-home-user aiuser。
+      5) homedir：家目录路径——/home/ 后跟一个非空名字段（光秃秃的
+         /home/ 是代码里的常见写法，不算形状）。名字段任何文字都算
+         （不只英文——2026-12-13 验收裁决「文档门盲区修复」；原「账号名
+         不含点」的限定随之取消）。名字段的界定：分隔符后面、到下一个
+         路径分隔符、空白、引号或尖括号为止的一段；尖括号包住的占位
+         （如 <用户名>）与省略号（… 或 ...）起头不是真实路径、不算命中。
+         出厂家目录走白名单参数 --factory-home-user <名>（可重复），
+         比照「命中的名字段」做，命中段名字在名单内不计。名单值经
+         2026-12-13 验收确认：出厂默认账号唯一（aiuser，出处=出厂树
+         盘点脚本、ISO 工厂树卫生检查允许集、出厂树刷新脚本），不扩至
+         家目录不在 /home/ 下的其他出厂账号；门禁缺省从严，本参数不带
+         缺省值，需要排除时显式传 --factory-home-user aiuser。
       6) vmhost：虚拟机主机名样式——两种认法并用：泛化样式只收带
          -virtual-machine 或 -vm 两种后缀的主机名 token（后缀不分大小写，
          大写与混合大小写同样命中；名单认法的条目保持精确匹配）；另加
          --vmhost-list <文件> 名单认法（逐行一个已知主机名，井号注释行，
          可重复给多份；名单文件不进仓，由验收负责人维护）。同一处文本
          两认法都命中时按一处计。
-      7) windir：Windows 用户目录路径——盘符:\\Users\\名、盘符:/Users/名、
-         /c/Users/名（含 /mnt/<盘>/Users/名）三种写法（首一种的反斜杠在
-         本行按 Python 字符串转义写成两个；名字段不含空格）。
+      7) windir：Windows 用户目录路径——前缀四种写法：盘符、冒号、反斜杠
+         接 Users 段接目录分隔符；盘符、冒号、正斜杠接 Users 段接目录
+         分隔符；斜杠 c 斜杠与斜杠 mnt 斜杠盘斜杠两种斜杠前缀接 Users
+         段接目录分隔符（首一种的反斜杠在本行按 Python 字符串转义写成
+         两个）。名字段非空、任何文字都算（不只英文——2026-12-13 验收
+         裁决「文档门盲区修复」），界定同 homedir：目录分隔符后面、到
+         下一个路径分隔符、空白、引号或尖括号为止；尖括号包住的占位
+         （如 <用户名>）与省略号（… 或 ...）起头不是真实路径、不算命中。
     误报容忍度 0：命中即红（退出码 1）；确属公开常量或示例的，逐条进
     --exclude-name（文件级）或 --exclude-ip 并写明理由，不做形状内豁免。
     文件级豁免（如归档路径、单份点名不扫的文件）一律走 --exclude-name：
@@ -91,8 +102,9 @@ doc_gate.py - 文档敏感形状门禁（只读扫描）
 
 已知限制
     - 非 UTF-8 文本按 2026-12-13 裁决三项口径第一条处理：按 UTF-8 解码，
-      解不开的单独计数进 NONUTF8 清单、并按字节再扫一遍（七类形状的样式
-      均为 ASCII，逐字节扫描照常命中；该类文件的命中位置行、列按字节计）。
+      解不开的单独计数进 NONUTF8 清单、并按字节再扫一遍（七类形状的前缀
+      与主干部均为 ASCII，名字段按解码后的文字照常匹配，逐字节扫描照常
+      命中；该类文件的命中位置行、列按字节计）。
       文本扩展名含零字节的文件进 BINARYTEXT 清单、不开读；UTF-16 等宽字节
       编码都含零字节，会进该清单（不再悄悄漏过）。进仓前这类文件要么转成
       UTF-8，要么明确不进仓。
@@ -122,18 +134,26 @@ KEY_NAME = re.compile(r"(^id_(rsa|dsa|ecdsa|ed25519)|\.(pem|key|p12|pfx|kdbx)$"
                       r"|(^|[._-])(token|secret|credential|password)([._-]|$)"
                       r"|authorized_keys|known_hosts|\.netrc|_key\.)", re.I)
 
-# 七类形状正则：前四类与 scan_docs_shapes.py 同款；homedir/vmhost/windir
-# 三类按 2026-12-13 裁决（§10 表第 2 条、§14 第 6 条）加入。为让本文件自身
-# 也能被形状扫描 0 命中，privkey 与 skstring 的模式串拆成两段拼接（运行期
-# 拼接结果与原式逐字符相同）；三类新形状的模式串是字符类与字面量的混写，
-# 源码文本不构成完整形状。
+# 七类形状正则：ipv4/privkey/skstring 与 scan_docs_shapes.py 同款不动；
+# homedir/vmhost/windir 三类按 2026-12-13 裁决（§10 表第 2 条、§14 第 6 条）
+# 加入；userhost 用户名段、homedir 与 windir 名字段的「任何文字都算」按
+# 同日验收裁决「文档门盲区修复」放开（主机段与前缀认法不动）。为让本文件
+# 自身也能被形状扫描 0 命中，privkey、skstring 与名字段的模式串拆成多段
+# 拼接（运行期拼接结果与设计逐字符相同），源码文本不构成完整形状。
 SHAPE_ORDER = ("homedir", "ipv4", "privkey", "skstring", "userhost",
                "vmhost", "windir")
 
-# homedir：/home/ 后跟一个名字段；命中段的名字可被出厂家目录白名单
-# --factory-home-user 排除（名单由验收负责人从冻结提交实测确认）。
+# 名字段（windir 与 homedir 同一界定，见文件头 5)/7)）：目录分隔符后面、
+# 到下一个路径分隔符、空白、引号或尖括号为止的一段；须非空；尖括号包住
+# 的占位（如 <用户名>）与省略号（… 或 ...）起头不是真实路径，不算命中。
+NAME_SEGMENT_SRC = (r"(?!…)(?!\.\.\.)"
+                    "[^\\s/\\\\<>\"']+")
+
+# homedir：/home/ 后跟一个非空名字段（任何文字都算，界定见上）；命中段
+# 的名字可被出厂家目录白名单 --factory-home-user 排除，比照「命中的名字
+# 段」做（名单由验收负责人从冻结提交实测确认）。
 HOMEDIR_PREFIX = "/home/"
-RX_HOMEDIR = re.compile(r"(?<!\w)/home/[A-Za-z0-9_][A-Za-z0-9_-]*")
+RX_HOMEDIR = re.compile(r"(?<!\w)/home/" + NAME_SEGMENT_SRC)
 
 # vmhost：泛化样式源码（只收 -virtual-machine 与 -vm 两种后缀；后缀不分
 # 大小写——主机名不区分大小写，2026-12-13 验收返工；局部内联标志 (?i:…)
@@ -141,10 +161,12 @@ RX_HOMEDIR = re.compile(r"(?<!\w)/home/[A-Za-z0-9_][A-Za-z0-9_-]*")
 # build_shape_res 按 --vmhost-list 动态并入同一模式。
 VMHOST_GENERIC_SRC = r"[A-Za-z0-9][A-Za-z0-9-]*(?i:(?:-virtual-machine|-vm))"
 
-# windir：盘符:\Users\名、盘符:/Users/名、/c/Users/名（含 /mnt/<盘>/Users/名）。
+# windir：前缀四种写法（盘符、冒号、反斜杠或正斜杠接 Users 段接分隔符；
+# 斜杠 c、斜杠 mnt 斜杠盘两种斜杠前缀接 Users 段接分隔符，见文件头 7)），
+# 前缀认法不动；名字段非空、任何文字都算，界定见 NAME_SEGMENT_SRC。
 RX_WINDIR = re.compile(r"(?<!\w)(?:[A-Za-z]:[/\\]Users[/\\]"
                        r"|/(?:mnt/[A-Za-z]|c|C)/Users[/\\])"
-                       r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
+                       + NAME_SEGMENT_SRC)
 
 STATIC_SHAPE_RES = (
     ("homedir", RX_HOMEDIR),
@@ -152,7 +174,7 @@ STATIC_SHAPE_RES = (
     ("privkey", re.compile("-----BEGIN(?: [A-Z0-9]+)*"
                            + " PRIVATE KEY(?: BLOCK)?-----")),
     ("skstring", re.compile(r"(?<![A-Za-z0-9_/-])sk-" + r"[A-Za-z0-9_-]{16,}")),
-    ("userhost", re.compile(r"(?<![\w.-])[A-Za-z0-9_][A-Za-z0-9._-]{0,63}"
+    ("userhost", re.compile(r"(?<![\w.-])[^\s@]+"
                             r"@(?:\d{1,3}(?:\.\d{1,3}){3}"
                             r"|[A-Za-z0-9][A-Za-z0-9.-]*\.[A-Za-z]{2,})"
                             r"(?![\w.-])")),
@@ -262,9 +284,10 @@ def scan_root(root, shape_res, name_pats, ip_excluded, factory_users,
             text = data.decode("utf-8")
         except UnicodeDecodeError:
             # 非 UTF-8 文本（2026-12-13 裁决三项口径第一条）：单独计数进
-            # NONUTF8 清单，并按字节再扫一遍——七类形状的样式均为 ASCII，
-            # latin-1 把字节逐一映射成同值码点、形状照常命中；该类文件的
-            # 命中位置行、列按字节计。
+            # NONUTF8 清单，并按字节再扫一遍——七类形状的前缀与主干部均
+            # 为 ASCII，名字段按 latin-1 解码后的文字同样匹配，latin-1 把
+            # 字节逐一映射成同值码点、形状照常命中；该类文件的命中位置
+            # 行、列按字节计。
             counters["nonutf8"] += 1
             nonutf8_set.add(rel)
             text = data.decode("latin-1")
