@@ -696,16 +696,15 @@ static int occ_binary_path(char *out, size_t cap)
 	slash = strrchr(exe, '/');
 	if (!slash)
 		return -1;
-	*slash = '\0';			/* …/occ/tests */
-	slash = strrchr(exe, '/');
-	if (!slash)
+	*slash = ' ';			/* …/tests/ai-runtime/occ/tests */
+	for (int up = 0; up < 4; up++) {
+		slash = strrchr(exe, '/');
+		if (!slash)
+			return -1;
+		*slash = ' ';
+	}
+	if (snprintf(out, cap, "%s/user/ai-runtime/occ/occ", exe) >= (int)cap)
 		return -1;
-	*slash = '\0';			/* …/occ */
-	if (strlen(exe) + 5 > cap)
-		return -1;
-	memcpy(out, exe, strlen(exe));
-	memcpy(out + strlen(exe), "/occ", 4);
-	out[strlen(exe) + 4] = '\0';
 	return access(out, X_OK);
 }
 
