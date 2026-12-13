@@ -1,6 +1,6 @@
 domain	path	tracked_items	kind
 ai-runtime	tests/ai-runtime/context	7	module
-ai-runtime	tests/ai-runtime/observation	4	module
+ai-runtime	tests/ai-runtime/observation	3	module
 ai-runtime	user/ai-runtime/sandbox/tests	7	module
 ai-runtime	user/ai-runtime/executor/test_sandbox_stubs.c	1	legacy
 ai-runtime	user/ai-runtime/sandbox/build_guest_initramfs.sh	1	standalone
@@ -37,6 +37,7 @@ engineering	build/i18n/test_i18n_check_desktop.py	1	standalone
 engineering	build/i18n/test_gen_desktop_lang.py	1	standalone
 engineering	tools/mock_ollama.py	1	standalone
 engineering	tools/tests/console-watch-test.sh	1	standalone
+harness	tests/harness	1	module
 input	user/input-method/aikime/tests	8	module
 integration	tests/ai-runtime/suite	109	module
 kernel	kernel/framework/test	19	module
