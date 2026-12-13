@@ -22,7 +22,7 @@ AIKernel 把 Linux 内核当作被管理对象：AI 通过统一能力总线、�
 - **双 ISO**：同一源码提交构建纯控制台版和桌面版，两版共享同一内核、initrd、OCC 与出厂底座。
   **桌面版多出的是前端，不是第二个大脑**：预装回环 Web 桌面与可卸载的原生/X11/X11 运行时组件；
   B5 起默认桌面由席位进程接同一 OCC（B5 前的自有 AI 面为历史），现状见
-  [工程文件树手册 §5](docs/architecture/engineering/source-tree-handbook.md)。17.13.2
+  [工程文件树手册 §5](docs/standards/source-tree-handbook.md)。17.13.2
   交付件（历史）在宿主工作区的 `artifacts/17.13.2/`，与 `SHA256SUMS`、`ACCEPTANCE.md`、
   `RELEASE-NOTES.md`、`edition-payload-comparison.json` 和 `evidence/` 同放。
 
@@ -55,7 +55,7 @@ journal 查看 `channel=ssh` 的会话记录。程序化调用使用回环 `/ask
 
 ## 最终目录树
 
-逐目录职责与文件归属见 [工程文件树手册](docs/architecture/engineering/source-tree-handbook.md)；本文件只保留交付基线与入口。
+逐目录职责与文件归属见 [工程文件树手册](docs/standards/source-tree-handbook.md)；本文件只保留交付基线与入口。
 
 `kernel/apply-overlays.sh` 从 [overlay 清单](kernel/overlays/MANIFEST.sha256) 逐项复制与校验，
 再把框架与内核 Agent 接入干净 Linux 6.18.66 树。顶层 `MANIFEST.sha256` 由 `git ls-files`
