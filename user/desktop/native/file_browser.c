@@ -11,7 +11,7 @@
  * its every fault-taking step is simply taken. The kinds below are the same
  * four, kept in step with the header beside the tests. */
 #ifdef AIK_FILE_BROWSER_TEST
-#include "../../../tests/desktop/native/file_browser_test.h"
+#include "file_browser_test.h"
 #else
 enum {
 	FILE_TEST_FAULT_REMOVE_NTH = 1,	/* the n-th unlink/rmdir of a tree removal */

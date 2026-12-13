@@ -17,7 +17,7 @@
  * test records): only a test build asks for them — the factory binary
  * carries neither. */
 #ifdef AIK_FILE_BROWSER_TEST
-#include "../../../tests/desktop/native/file_browser_test.h"
+#include "file_browser_test.h"
 #endif
 
 #include <errno.h>
