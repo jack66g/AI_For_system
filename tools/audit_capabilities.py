@@ -992,12 +992,19 @@ def scan_registry(root, tools_dir=None):
 
 
 def scan_curl_risk(root):
-    """Read tests/exec_risk_cases.tsv and count curl write/deny shapes.
+    """Read tests/ai-runtime/suite/exec_risk_cases.tsv and count curl
+    write/deny shapes.
 
     This is evidence that curl's effective risk is command-line dependent
     (exec_dyn_scan), not the top-level registry risk `R`.
     """
-    path = os.path.join(root, "tests", "exec_risk_cases.tsv")
+    path = os.path.join(root, "tests", "ai-runtime", "suite",
+                        "exec_risk_cases.tsv")
+    if not os.path.isfile(path):
+        # 用例文件读不到就报错，curl 风险证据拒绝出空数——
+        # 不许把证据缺口悄悄记成「不在」（S2 裁决）。
+        raise FileNotFoundError(
+            "用例文件缺失，curl 风险证据拒绝出空数: %s" % path)
     text = read_text(path)
     flags = ["-d", "--data", "--data-raw", "--data-binary", "--json",
              "-F", "--form", "--form-string", "-T", "--upload-file",
