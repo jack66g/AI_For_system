@@ -324,7 +324,7 @@ int main(void)
 		int rc;
 
 		snprintf(cmd, sizeof(cmd),
-			 "./tests/ai_inject %s 2 9000 k3csd1", statsfile);
+			 "../../../tests/services/event-stream/tests/ai_inject %s 2 9000 k3csd1", statsfile);
 		rc = system(cmd);
 		CHECK(rc == 0, "inject 2 (phase1)");
 	}
@@ -341,7 +341,7 @@ int main(void)
 		int rc;
 
 		snprintf(cmd, sizeof(cmd),
-			 "sleep 1 && ./tests/ai_inject %s 2 9100 k3csd2",
+			 "sleep 1 && ../../../tests/services/event-stream/tests/ai_inject %s 2 9100 k3csd2",
 			 statsfile);
 		rc = system(cmd);
 		CHECK(rc == 0, "inject 2 (phase2)");

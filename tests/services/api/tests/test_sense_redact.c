@@ -28,7 +28,7 @@
 #include <unistd.h>
 
 #include "apic/api.h"
-#include "../apiredact.h"
+#include "../../../user/services/api/apiredact.h"
 #include "desktop/dtcore.h"
 #include "desktop/dtjson.h"
 

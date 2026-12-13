@@ -19,7 +19,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#include "../apiocc.h"
+#include "../../../user/services/api/apiocc.h"
 #include "apic/api.h"
 #include "desktop/dtcore.h"
 #include "desktop/dtjson.h"

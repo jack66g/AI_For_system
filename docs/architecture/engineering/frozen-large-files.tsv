@@ -14,7 +14,6 @@ user/ai-runtime/executor/device_tools.c	4881
 user/services/automount/aik-automount.c	4670
 user/ai-runtime/policy/ai_lease.c	4629
 user/desktop/web-demo/dtchat.c	4546
-user/services/automount/tests/test_aik_automount.c	4532
 user/ai-runtime/executor/workspace_tools.c	4168
 user/ai-runtime/executor/app_profile.c	4120
 user/ai-runtime/context/acserv.c	4060

@@ -34,8 +34,8 @@
 /tests/**/*_probe
 /tests/ai-runtime/suite/w10b_tls_probe_asan
 /tests/ai-runtime/suite/demo_sandbox_chain
-/user/services/event-stream/tests/ai_inject
-/user/services/event-stream/tests/pq_dump
+/tests/services/event-stream/tests/ai_inject
+/tests/services/event-stream/tests/pq_dump
 /user/ai-runtime/occ/tests/occ_reqbuild
 /user/ai-runtime/occ/tests/occ_smoke
 /user/ai-runtime/occ/tests/occ_ssereplay

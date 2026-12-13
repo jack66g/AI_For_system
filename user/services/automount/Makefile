@@ -26,9 +26,9 @@ INCLUDES := -I../../shared/include
 
 BIN	 := aik-automount
 AUDIT_SRC := ../../shared/audit/audit_line.c
-TEST_SRC  := tests/test_aik_automount.c
-TEST_BIN  := tests/test_aik_automount
-TEST_ASAN := tests/test_aik_automount_asan
+TEST_SRC  := ../../../tests/services/automount/tests/test_aik_automount.c
+TEST_BIN  := ../../../tests/services/automount/tests/test_aik_automount
+TEST_ASAN := ../../../tests/services/automount/tests/test_aik_automount_asan
 # 树里真正的出厂配置的绝对路径：单测直接加载它（上机返工二版 D1——单测与
 # --selftest 当初都不加载它，带行尾注释的出厂配置就这样带着 E_CONF 出了厂）。
 FACTORY_CONF := $(abspath ../../../factory/etc/aikernel/automount.conf)
@@ -64,7 +64,7 @@ test-asan: $(TEST_ASAN)
 	ASAN_OPTIONS=detect_leaks=1 ./$(TEST_ASAN)
 
 test-wiring:
-	bash tests/test_wiring.sh
+	bash ../../../tests/services/automount/tests/test_wiring.sh
 
 clean:
 	rm -f $(BIN) $(TEST_BIN) $(TEST_ASAN) *.d tests/*.d

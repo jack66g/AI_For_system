@@ -27,7 +27,7 @@ import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(HERE)
+ROOT = os.path.join(HERE, '..', '..', '..', 'user', 'services', 'event-stream')
 DUMP = os.environ.get('AIK_PQDUMP') or os.path.join(ROOT, 'aik-pqdump')
 AIKCTL = os.path.join(os.path.dirname(ROOT), 'aikctl', 'aikctl')
 

@@ -255,7 +255,7 @@ echo "== L1 data three-layer bench (DATA-L1-DESIGN §4) =="
 # pyarrow = 如实 FAIL 非跳过。
 if AIKCTL="$repo/user/services/aikctl/aikctl" AIK_GCM="$agent/aik-gcm" \
    AISTREAMD="$repo/user/services/event-stream/aistreamd" \
-   AI_INJECT="$repo/user/services/event-stream/tests/ai_inject" \
+   AI_INJECT="$repo/tests/services/event-stream/tests/ai_inject" \
    timeout 600 python3 "$here/l1_data_bench.py" > /tmp/aik-l1_data_bench.log 2>&1; then
     echo "PASS l1_data_bench"
     pass=$((pass + 1))

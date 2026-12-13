@@ -61,14 +61,14 @@ NESTED_GITIGNORE_OK=(
 )
 # 忽略规则自检哨兵：把 .gitignore 的语义钉死（规则与实际产物脱节是旧版的病根）
 MUST_IGNORE=(     # 构建产物：必须被忽略
-    user/services/aipd/obj/aip_canary.d user/services/aipd/tests/test_util.d user/services/api/apiask.d
+    user/services/aipd/obj/aip_canary.d tests/services/aipd/tests/test_util.d user/services/api/apiask.d
     user/ai-runtime/occ/occ.d user/ai-runtime/occ/obj/x.o
     user/services/event-stream/obj/reuse/x.o tests/ai-runtime/suite/__pycache__/x.pyc tests/ai-runtime/suite/test_x.pyc
     agent/ai/build/x.o agent/ai/build-gcm/x.o agent/ai/build-compat/x.o
-    tests/ai-runtime/suite/test_x user/services/aipd/tests/test_x user/ai-runtime/occ/tests/test_x
-    tests/console/tui/test_x user/services/event-stream/tests/test_x user/services/api/tests/test_x
+    tests/ai-runtime/suite/test_x tests/services/aipd/tests/test_x user/ai-runtime/occ/tests/test_x
+    tests/console/tui/test_x tests/services/event-stream/tests/test_x tests/services/api/tests/test_x
     tests/ai-runtime/suite/netlink_probe tests/ai-runtime/suite/w10b_tls_probe tests/ai-runtime/suite/w10b_tls_probe_asan
-    user/services/event-stream/tests/ai_inject user/services/event-stream/tests/pq_dump
+    tests/services/event-stream/tests/ai_inject tests/services/event-stream/tests/pq_dump
     user/ai-runtime/occ/tests/occ_smoke user/ai-runtime/sandbox/tests/aik-sandbox
     user/input-method/aikime/tests/mock_fbterm
     user/ai-runtime/aik-compat user/ai-runtime/aik-gcm user/services/event-stream/aik-pqdump user/services/api/aikerneld-api
@@ -82,9 +82,9 @@ MUST_IGNORE=(     # 构建产物：必须被忽略
     build/x.log build/x.tmp x.orig x.rej x.swp model.toml api-token x.pem x.key x.iso x.tar.gz
 )
 MUST_TRACK=(       # 源码、夹具、白名单二进制、冻结基线：不得被忽略
-    user/services/aipd/tests/test_x.c user/services/aipd/tests/test_x.h user/services/aipd/tests/test_x.py
+    tests/services/aipd/tests/test_x.c tests/services/aipd/tests/test_x.h tests/services/aipd/tests/test_x.py
     user/input-method/aikime/tests/mock_fbterm.cpp user/ai-runtime/occ/tests/mock_llm.py
-    user/services/aipd/tests/test_x.sh tests/ai-runtime/suite/test_x.json tests/ai-runtime/suite/test_x.tsv
+    tests/services/aipd/tests/test_x.sh tests/ai-runtime/suite/test_x.json tests/ai-runtime/suite/test_x.tsv
     tests/ai-runtime/suite/test_x.golden tests/ai-runtime/suite/test_x/fixture.bin tests/ai-runtime/suite/Makefile
     tests/ai-runtime/suite/redteam/redteam_drill.py tests/ai-runtime/suite/fixtures/x.vec
     user/ai-runtime/occ/occ user/services/event-stream/aistreamd user/services/aipd/aipd

@@ -36,7 +36,9 @@ OBJS := $(LIB_SRCS:.c=.o)
 MAIN_OBJ := tlsgw.o
 BIN := aik-tls-gateway
 
-TEST_SRCS := $(wildcard tests/test_*.c)
+TEST_SRCS := \
+	../../../tests/services/tls-gateway/tests/test_tlsgw_e2e.c \
+	../../../tests/services/tls-gateway/tests/test_tlsgw_units.c
 TESTS := $(TEST_SRCS:.c=)
 
 all: $(BIN)
@@ -63,7 +65,7 @@ FORCE:
 CERTS := /tmp/aik-t7c-certs
 
 test: $(TESTS)
-	@bash tests/gen_certs.sh $(CERTS) || exit 1
+	@bash ../../../tests/services/tls-gateway/tests/gen_certs.sh $(CERTS) || exit 1
 	@for t in $(TESTS); do ./$$t $(CERTS) || exit 1; done
 
 clean:
