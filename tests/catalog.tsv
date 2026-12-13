@@ -8,7 +8,7 @@ ai-runtime	user/ai-runtime/sandbox/qemu/w42-build-initramfs.sh	1	standalone
 ai-runtime	user/ai-runtime/sandbox/qemu/w42-qemu-drill.sh	1	standalone
 ai-runtime	user/ai-runtime/sandbox/w42-sandbox-live-test.sh	1	standalone
 ai-runtime/console	user/ai-runtime/occ/tests	60	module
-console	user/services/aikctl/tests	10	module
+console	tests/services/aikctl/tests	10	module
 console	tests/console/tui	39	module
 console	tests/console/test_aik_greeter.py	1	standalone
 console	tests/console/test_aik_seat_display.c	1	standalone

@@ -11,7 +11,7 @@
 # 无临时残留）→ 非法值拒绝 → 非 root 无接缝拒绝 → 注释/未知键容忍 →
 # HOME 缺省路径推导。
 set -u
-cd "$(dirname "$0")/.." || exit 2          # → user/services/aikctl
+cd "$(dirname "$0")/../../../../user/services/aikctl" || exit 2          # → user/services/aikctl
 AIKCTL="python3 ./aikctl"
 
 T=$(mktemp -d /tmp/p0-lang.XXXXXX)

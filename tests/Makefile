@@ -32,11 +32,11 @@ console:
 # extensionless binary live under tests/shared/lang/tests/, covered
 # by /tests/**/test_* in .gitignore) + the aikctl lang get|set round-trip.
 	$(MAKE) -C "$(ROOT)/user/shared/lang" -j1 test
-	bash "$(ROOT)/user/services/aikctl/tests/test_lang.sh"
+	bash "$(ROOT)/tests/services/aikctl/tests/test_lang.sh"
 # The greeter shows the language of the system file; its binary is
 # tracked, so the test needs no build.
 	python3 "$(ROOT)/tests/console/test_aik_greeter.py"
-	python3 "$(ROOT)/user/services/aikctl/tests/test_media_list.py"
+	python3 "$(ROOT)/tests/services/aikctl/tests/test_media_list.py"
 
 # BE-1: the model catalog queries of the text UI and the desktop, pinned
 # byte-for-byte against each other on the committed snapshot. Needs a
