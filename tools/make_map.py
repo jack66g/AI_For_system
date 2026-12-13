@@ -65,33 +65,32 @@ RUNNER_SCRIPTS = (RUN_ALL, CI_MATRIX)
 # 一、判定与人工校正表
 # ---------------------------------------------------------------------------
 EXTRAS = {  # 路径不含 test 的测试相关文件（依据可按 文件:行 复核）
-    "tools/mock_ollama.py": "人工补录：自述为 E2E 确定性 mock 推理服务（:4），测试用假模型",
-    "user/ai-runtime/sandbox/build_guest_initramfs.sh": "人工补录：组装 QEMU guest 最小 initramfs 的台架脚本（:4）",
-    "user/ai-runtime/sandbox/qemu/w42-build-initramfs.sh": "人工补录：W42 QEMU 演练用 initramfs 构建脚本（:3）",
-    "user/ai-runtime/sandbox/qemu/w42-qemu-drill.sh": "人工补录：W42 隔离区 QEMU 真内核演练（:3）",
+    # GOV-07 搬动波落定后：原 tools/mock_ollama.py 与 sandbox 3 件已迁入 tests/
+    # （moves-B12.tsv:5、moves-B10.tsv:5-7）；tests/ 下的件由判定规则 A 直接计入，
+    # 人工补录键删除、判定集合不变。唯 screenshot.py 留在产品目录（batch-tag 的 NOTMOVED-GOV09）。
     "user/desktop/web-demo/static/screenshot.py": "人工补录：IMG-1 截图验收脚本（playwright + chromium，:3-6），按内容判为测试；路径不含 test",
 }
 INFRA = ("tests/Makefile", "tests/README.md", "tests/catalog.tsv")
 KIND_OVERRIDE = {  # 类型例外：名为 test_ 实为夹具，或不以 test_ 开头的测试与脚本
     "user/desktop/web-demo/static/screenshot.py": "Python测试",
-    "tests/ai-runtime/observation/test_occ_database.c": "台架与夹具",
+    "tests/harness/test_occ_database.c": "台架与夹具",
     "tests/ai-runtime/suite/test_home.sh": "台架与夹具",
-    "user/ai-runtime/occ/tests/occ_norm.c": "台架与夹具",
-    "user/ai-runtime/occ/tests/occ_norm.h": "台架与夹具",
-    "user/ai-runtime/occ/tests/occ_reqbuild.c": "台架与夹具",
-    "user/ai-runtime/occ/tests/occ_smoke.c": "台架与夹具",
-    "user/ai-runtime/occ/tests/occ_ssereplay.c": "台架与夹具",
-    "user/services/event-stream/tests/ai_inject.c": "台架与夹具",
-    "user/services/event-stream/tests/pq_dump.c": "台架与夹具",
-    "user/sme/service/tests/bench_phases_shim.c": "台架与夹具",
+    "tests/ai-runtime/occ/tests/occ_norm.c": "台架与夹具",
+    "tests/ai-runtime/occ/tests/occ_norm.h": "台架与夹具",
+    "tests/ai-runtime/occ/tests/occ_reqbuild.c": "台架与夹具",
+    "tests/ai-runtime/occ/tests/occ_smoke.c": "台架与夹具",
+    "tests/ai-runtime/occ/tests/occ_ssereplay.c": "台架与夹具",
+    "tests/services/event-stream/tests/ai_inject.c": "台架与夹具",
+    "tests/services/event-stream/tests/pq_dump.c": "台架与夹具",
+    "tests/sme/service/tests/bench_phases_shim.c": "台架与夹具",
     "tests/ai-runtime/suite/netlink_probe.c": "台架与夹具",
     "tests/ai-runtime/suite/w10b_tls_probe.c": "台架与夹具",
     "tests/ai-runtime/suite/pk_parse_check.c": "台架与夹具",
     "tests/ai-runtime/suite/demo_sandbox_chain.c": "台架与夹具",
-    "user/ai-runtime/sandbox/tests/qemu/w64-init.c": "台架与夹具",
-    "user/input-method/aikime/tests/140/aik_keys.c": "台架与夹具",
-    "user/input-method/aikime/tests/140/fbcat.c": "台架与夹具",
-    "user/input-method/aikime/tests/mock_fbterm.cpp": "台架与夹具",
+    "tests/ai-runtime/sandbox/tests/qemu/w64-init.c": "台架与夹具",
+    "tests/input-method/aikime/tests/140/aik_keys.c": "台架与夹具",
+    "tests/input-method/aikime/tests/140/fbcat.c": "台架与夹具",
+    "tests/input-method/aikime/tests/mock_fbterm.cpp": "台架与夹具",
     "tests/ai-runtime/suite/ci_matrix.sh": "辅助脚本",
     "tests/ai-runtime/suite/run_all.sh": "辅助脚本",
     "tests/ai-runtime/suite/tls_certs_regen.sh": "辅助脚本",
@@ -107,21 +106,21 @@ KIND_OVERRIDE = {  # 类型例外：名为 test_ 实为夹具，或不以 test_ 
     "tests/packaging/boot_acceptance.py": "辅助脚本",
     "tests/packaging/compare_rootfs.py": "辅助脚本",
     "tests/packaging/edition_acceptance.py": "辅助脚本",
-    "user/ai-runtime/sandbox/tests/run.sh": "Shell测试",
-    "user/ai-runtime/sandbox/tests/userns.sh": "Shell测试",
-    "user/ai-runtime/sandbox/tests/concurrency.sh": "Shell测试",
-    "user/ai-runtime/sandbox/tests/qemu/w64-guest-test.sh": "Shell测试",
-    "user/ai-runtime/sandbox/tests/qemu/w64-qemu-drill.sh": "Shell测试",
-    "user/ai-runtime/sandbox/w42-sandbox-live-test.sh": "Shell测试",
-    "user/ai-runtime/sandbox/qemu/w42-qemu-drill.sh": "Shell测试",
-    "user/ai-runtime/sandbox/build_guest_initramfs.sh": "辅助脚本",
-    "user/ai-runtime/sandbox/qemu/w42-build-initramfs.sh": "辅助脚本",
-    "user/services/tls-gateway/tests/gen_certs.sh": "辅助脚本",
-    "user/input-method/aikime/tests/140/p55it.sh": "Shell测试",
-    "user/input-method/aikime/tests/140/p55fin.sh": "Shell测试",
-    "user/input-method/aikime/tests/140/p55diag.sh": "辅助脚本",
-    "user/input-method/aikime/tests/140/p55drop.sh": "辅助脚本",
-    "user/input-method/aikime/tests/140/p55off.sh": "辅助脚本",
+    "tests/ai-runtime/sandbox/tests/run.sh": "Shell测试",
+    "tests/ai-runtime/sandbox/tests/userns.sh": "Shell测试",
+    "tests/ai-runtime/sandbox/tests/concurrency.sh": "Shell测试",
+    "tests/ai-runtime/sandbox/tests/qemu/w64-guest-test.sh": "Shell测试",
+    "tests/ai-runtime/sandbox/tests/qemu/w64-qemu-drill.sh": "Shell测试",
+    "tests/ai-runtime/sandbox/w42-sandbox-live-test.sh": "Shell测试",
+    "tests/ai-runtime/sandbox/qemu/w42-qemu-drill.sh": "Shell测试",
+    "tests/ai-runtime/sandbox/build_guest_initramfs.sh": "辅助脚本",
+    "tests/ai-runtime/sandbox/qemu/w42-build-initramfs.sh": "辅助脚本",
+    "tests/services/tls-gateway/tests/gen_certs.sh": "辅助脚本",
+    "tests/input-method/aikime/tests/140/p55it.sh": "Shell测试",
+    "tests/input-method/aikime/tests/140/p55fin.sh": "Shell测试",
+    "tests/input-method/aikime/tests/140/p55diag.sh": "辅助脚本",
+    "tests/input-method/aikime/tests/140/p55drop.sh": "辅助脚本",
+    "tests/input-method/aikime/tests/140/p55off.sh": "辅助脚本",
 }
 KIND_GLOB = [  # 按通配补的类型
     ("*/mock_*.py", "台架与夹具"),
@@ -132,11 +131,11 @@ KIND_GLOB = [  # 按通配补的类型
     ("tests/ai-runtime/suite/fuzz_parsers.py", "Python测试"),
     ("tests/ai-runtime/suite/redteam/redteam_drill.py", "Python测试"),
     ("tests/ai-runtime/suite/c[123]_compat_samples.py", "Python测试"),
-    ("user/ai-runtime/occ/tests/*_drill.sh", "Shell测试"),
-    ("user/ai-runtime/occ/tests/run_p_smoke.sh", "Shell测试"),
-    ("user/ai-runtime/occ/tests/t9d_factory_gate.sh", "Shell测试"),
-    ("tools/tests/console-watch-test.sh", "Shell测试"),
-    ("user/sme/service/tests/bench_*.py", "Python测试"),
+    ("tests/ai-runtime/occ/tests/*_drill.sh", "Shell测试"),
+    ("tests/ai-runtime/occ/tests/run_p_smoke.sh", "Shell测试"),
+    ("tests/ai-runtime/occ/tests/t9d_factory_gate.sh", "Shell测试"),
+    ("tests/tools/tests/console-watch-test.sh", "Shell测试"),
+    ("tests/sme/service/tests/bench_*.py", "Python测试"),
 ]
 PROGRAM_KINDS = ("C单元测试", "内核KUnit测试", "Python测试", "Shell测试", "像素测试")
 DATA_EXTS = (".tsv", ".json", ".vec", ".golden")
@@ -147,89 +146,126 @@ KEYWORDS = set("run_all ci_matrix all test check clean force".split())
 # ---------------------------------------------------------------------------
 # 二、去向与分批
 # ---------------------------------------------------------------------------
-HOME_EXACT = {  # 去向的逐件例外
+HOME_EXACT = {  # 去向的逐件例外（键随 GOV-07 搬动表落位刷新，键=落位路径）
     "tests/Makefile": "tests/Makefile",
     "tests/README.md": "tests/README.md",
     "tests/catalog.tsv": "tests/catalog.tsv",
-    "tests/ai-runtime/observation/test_occ_database.c": "tests/harness/ai-runtime/observation/test_occ_database.c",
-    "tools/mock_ollama.py": "tests/harness/mock_ollama.py",
-    "tools/tests/console-watch-test.sh": "tests/unit/tools/console-watch-test.sh",
-    "user/ai-runtime/executor/test_sandbox_stubs.c": "待裁决（孤儿：仅 MANIFEST.sha256 收录，无任何构建规则或脚本引用）",
-    "user/desktop/web-demo/static/screenshot.py": "待裁决（截图验收脚本却随 Web 组件包进镜像：移出会改镜像字节，留着则测试件留在产品目录）",
+    "tests/harness/test_occ_database.c": "tests/harness/test_occ_database.c",  # B8（moves-B8.tsv:4）
+    "tests/harness/mock_ollama.py": "tests/harness/mock_ollama.py",  # B12 特例（moves-B12.tsv:5）
+    "user/desktop/native/file_browser_test.h": "user/desktop/native/file_browser_test.h",  # B7-W20 搬进产品目录（moves-B7.tsv:3）
+    "user/desktop/web-demo/static/screenshot.py": "user/desktop/web-demo/static/screenshot.py",  # NOTMOVED-GOV09 留产品目录
+    "tools/test_audit_occ_capabilities.py": "tools/test_audit_occ_capabilities.py",  # 留用（gov07-00 报告 §3）
 }
-HOME_RULES = [  # 去向规则（按顺序取第一条命中）；unit/ 下按被测模块目录（去掉尾部的 tests/）镜像
-    ("tests/packaging/", "tests/packaging/"),
-    ("tests/ai-runtime/suite/", "tests/integration/ai-runtime/"),
-    ("tests/ai-runtime/context/", "tests/unit/ai-runtime/context/"),
-    ("tests/ai-runtime/observation/", "tests/unit/ai-runtime/observation/"),
-    ("tests/console/tui/", "tests/unit/console/tui/"),
-    ("tests/console/test_aik_greeter.py", "tests/unit/console/greeter/"),
-    ("tests/console/test_aik_seat_display.c", "tests/unit/console/session/"),
-    ("tests/desktop/native/", "tests/unit/desktop/native/"),
-    ("tests/desktop/web-demo/", "tests/unit/desktop/web-demo/"),
-    ("tests/api/", "tests/unit/services/api/"),
-    ("user/ai-runtime/occ/tests/", "tests/unit/ai-runtime/occ/"),
-    ("user/ai-runtime/sandbox/", "tests/integration/ai-runtime/sandbox/"),
-    ("user/desktop/web-demo/tests/", "tests/unit/desktop/web-demo/"),
-    ("user/input-method/aikime/tests/", "tests/integration/input-method/aikime/"),
-    ("user/services/aikctl/tests/", "tests/unit/services/aikctl/"),
-    ("user/services/aipd/tests/", "tests/unit/services/aipd/"),
-    ("user/services/api/tests/", "tests/unit/services/api/"),
-    ("user/services/event-stream/tests/", "tests/unit/services/event-stream/"),
-    ("user/services/tls-gateway/tests/", "tests/unit/services/tls-gateway/"),
-    ("user/shared/lang/tests/", "tests/unit/shared/lang/"),
-    ("user/shared/storage/tests/", "tests/unit/shared/storage/"),
-    ("user/sme/config/tests/", "tests/unit/sme/config/"),
-    ("user/sme/engine/tests/", "tests/unit/sme/engine/"),
-    ("user/sme/retrieval/tests/", "tests/unit/sme/retrieval/"),
-    ("user/sme/service/tests/", "tests/unit/sme/service/"),
-    ("user/sme/space/tests/", "tests/unit/sme/space/"),
-    ("build/i18n/", "tests/unit/build/i18n/"),
-    ("tools/", "tests/unit/tools/"),
-    ("kernel/framework/test/", "tests/kernel/framework/"),
+# 第一版的 tests/harness/ai-runtime/observation/…、tests/unit/tools/… 两条提案与
+# executor 孤儿「待裁决」条删除：落位见 HOME_RULES 的 tests/ 恒等兜底与上面注释。
+HOME_RULES = [  # 去向规则（按顺序取第一条命中）。GOV-07 搬动波定稿口径：签发照抄规则=
+                # 「去 user/ 前缀、余段逐段照抄」；第一版的 tests/unit/…、tests/integration/…
+                # 提案作废（验收裁决 G）。本步不迁的件由 tests/ 恒等兜底与 kernel 恒等条落「原地」。
+    ("user/", "tests/"),                                   # B1-B6、B10-B12 的迁入主体
+    ("build/i18n/", "tests/build/i18n/"),                  # B12（moves-B12.tsv:3-4）
+    ("tools/", "tests/tools/"),                            # B12（mock_ollama.py 特例见 HOME_EXACT）
+    ("tests/", "tests/"),                                  # 本步不迁的 tests/ 内区域：原地
+    ("kernel/framework/test/", "kernel/framework/test/"),  # B13 KUnit 不在本步
 ]
-BATCH_RULES = [  # 分批：同模块同批，编号即建议顺序
-    ("tests/Makefile", "B0-基础设施"), ("tests/README.md", "B0-基础设施"), ("tests/catalog.tsv", "B0-基础设施"),
-    ("tests/packaging/", "B0-基础设施"),
-    ("user/sme/", "B1-记忆层"), ("user/shared/storage/", "B1-记忆层"),
-    ("user/shared/lang/", "B2-共享语言"),
-    ("user/services/aipd/", "B3-服务层"), ("user/services/api/", "B3-服务层"),
-    ("user/services/event-stream/", "B3-服务层"), ("user/services/tls-gateway/", "B3-服务层"),
-    ("tests/api/", "B3-服务层"),
-    ("tests/desktop/web-demo/", "B4-桌面web"), ("user/desktop/web-demo/", "B4-桌面web"),
-    ("user/ai-runtime/occ/", "B5-OCC"),
-    ("tests/console/", "B6-文字控制台"), ("user/services/aikctl/tests/", "B6-文字控制台"),
-    ("tests/desktop/native/", "B7-桌面原生与像素"),
-    ("tests/ai-runtime/observation/", "B8-观测与autocondense"), ("tests/ai-runtime/context/", "B8-观测与autocondense"),
-    ("tests/ai-runtime/suite/", "B9-AI运行时套件"), ("user/ai-runtime/executor/", "B9-AI运行时套件"),
-    ("user/ai-runtime/sandbox/", "B10-沙箱"),
-    ("user/input-method/", "B11-输入法真机台架"),
-    ("build/", "B12-构建与仓库工具"), ("tools/", "B12-构建与仓库工具"),
-    ("kernel/", "B13-内核KUnit"),
+BATCH_RULES = [  # 分批：GOV-07 搬动波的实际批构成（gov07-00 batches/batch-tag.tsv 口径），键按落位路径
+    ("tests/shared/storage/", "B1"), ("tests/sme/", "B1"),
+    ("tests/shared/lang/", "B2"),
+    ("tests/services/aipd/", "B3"), ("tests/services/api/", "B3"),
+    ("tests/services/event-stream/", "B3"), ("tests/services/tls-gateway/", "B3"),
+    ("tests/services/automount/", "B3"),
+    ("tests/desktop/web-demo/tests/", "B4"),
+    ("tests/ai-runtime/occ/tests/", "B5"),
+    ("tests/services/aikctl/tests/", "B6"),
+    ("user/desktop/native/file_browser_test.h", "B7-W20"),
+    ("tests/harness/test_occ_database.c", "B8"),
+    ("tests/ai-runtime/sandbox/", "B10"),
+    ("tests/input-method/aikime/tests/", "B11"),
+    ("tests/build/i18n/", "B12"), ("tests/tools/", "B12"),
+    ("tests/harness/mock_ollama.py", "B12"), ("tests/ai-runtime/executor/test_sandbox_stubs.c", "B12"),
+    ("tests/ai-runtime/suite/test_api_act_batch.py", "B0-divert"),
+    ("tests/ai-runtime/suite/test_api_clarify_e2e.py", "B0-divert"),
+    ("tests/ai-runtime/suite/test_clarify_e2e.py", "B0-divert"),
+    ("tests/ai-runtime/suite/test_clarify_gate.py", "B0-divert"),
+    ("tests/ai-runtime/suite/test_dataset.py", "B0-divert"),
+    ("tests/ai-runtime/suite/test_gcm.py", "B0-divert"),
+    ("tests/ai-runtime/suite/test_registry_shadow.c", "B0-divert"),
+    ("tests/ai-runtime/suite/test_risk_grading.c", "B0-divert"),
+    ("tests/ai-runtime/suite/test_truncate.c", "B0-divert"),
+    ("user/desktop/web-demo/static/screenshot.py", "NOTMOVED-GOV09"),
+    ("tools/", "UNTOUCHED"),                      # 留用件（test_audit_occ_capabilities.py）
+    ("kernel/", "B13"),                           # KUnit 19 件，不在本步
+    ("tests/", "UNTOUCHED"),                      # tests/ 下其余件原地
 ]
+
+# GOV-07 搬动波改键后的逐路径判据键与模式（工具随测试搬动刷新的落位口径）。
+# --checks/--compare 开头核对：树里缺这些键 = 树还没搬到位（或对照表又过时了），
+# 报「对照表未到位」并退出 1，不崩、不误报通过；--catalog-check 不做此核对
+# （它的判据只取树里实有的件对目录表的行，每一轮都必须绿）。
+MOVED_KEYS = (
+    "tests/harness/test_occ_database.c",
+    "tests/ai-runtime/occ/tests/occ_norm.c", "tests/ai-runtime/occ/tests/occ_norm.h",
+    "tests/ai-runtime/occ/tests/occ_reqbuild.c", "tests/ai-runtime/occ/tests/occ_smoke.c",
+    "tests/ai-runtime/occ/tests/occ_ssereplay.c",
+    "tests/ai-runtime/occ/tests/test_orch.c", "tests/ai-runtime/occ/tests/test_http_headers.c",
+    "tests/ai-runtime/occ/tests/test_catalog.c",
+    "tests/services/event-stream/tests/ai_inject.c", "tests/services/event-stream/tests/pq_dump.c",
+    "tests/services/tls-gateway/tests/gen_certs.sh",
+    "tests/sme/service/tests/bench_phases_shim.c",
+    "tests/ai-runtime/sandbox/tests/qemu/w64-init.c",
+    "tests/ai-runtime/sandbox/tests/run.sh", "tests/ai-runtime/sandbox/tests/userns.sh",
+    "tests/ai-runtime/sandbox/tests/concurrency.sh",
+    "tests/ai-runtime/sandbox/tests/qemu/w64-guest-test.sh",
+    "tests/ai-runtime/sandbox/tests/qemu/w64-qemu-drill.sh",
+    "tests/ai-runtime/sandbox/w42-sandbox-live-test.sh",
+    "tests/ai-runtime/sandbox/qemu/w42-qemu-drill.sh",
+    "tests/ai-runtime/sandbox/build_guest_initramfs.sh",
+    "tests/ai-runtime/sandbox/qemu/w42-build-initramfs.sh",
+    "tests/input-method/aikime/tests/140/aik_keys.c", "tests/input-method/aikime/tests/140/fbcat.c",
+    "tests/input-method/aikime/tests/140/p55it.sh", "tests/input-method/aikime/tests/140/p55fin.sh",
+    "tests/input-method/aikime/tests/140/p55diag.sh", "tests/input-method/aikime/tests/140/p55drop.sh",
+    "tests/input-method/aikime/tests/140/p55off.sh",
+    "tests/input-method/aikime/tests/mock_fbterm.cpp",
+    "tests/services/aikctl/tests/test_audit.sh", "tests/services/aikctl/tests/test_console_v9.sh",
+    "tests/services/aikctl/tests/test_factory_templates.sh", "tests/services/aikctl/tests/test_lang.sh",
+    "tests/services/aikctl/tests/test_media_list.py", "tests/services/aikctl/tests/test_policy.sh",
+    "tests/services/aikctl/tests/test_quota.sh", "tests/services/aikctl/tests/test_session.sh",
+    "tests/services/aikctl/tests/test_store_ensure_dir.sh", "tests/services/aikctl/tests/test_user.sh",
+    "tests/sme/service/tests/bench_coldstart.py", "tests/sme/service/tests/bench_phases.py",
+    "tests/sme/service/tests/test_factory_config.py",
+    "tests/harness/mock_ollama.py",
+    "tests/ai-runtime/executor/test_sandbox_stubs.c",
+    "user/desktop/native/file_browser_test.h",
+)
+MOVED_PATTERNS = (
+    "tests/ai-runtime/occ/tests/*_drill.sh",
+    "tests/ai-runtime/occ/tests/run_p_smoke.sh",
+    "tests/ai-runtime/occ/tests/t9d_factory_gate.sh",
+    "tests/tools/tests/console-watch-test.sh",
+    "tests/sme/service/tests/bench_*.py",
+)
 
 # ---------------------------------------------------------------------------
 # 三、逐件备注（人工核对，均带 文件:行）
 # ---------------------------------------------------------------------------
 NOTE_OVERRIDE = {
-    "tests/desktop/native/file_browser_test.h": "R1：产品源码 user/desktop/native/file_browser.c:14 在 AIK_FILE_BROWSER_TEST 宏下 include 本头（钩子实现 :2402-2436；宏由 user/desktop/native/Makefile:253、:260、:351 的测试目标定义；出厂二进制不含）",
+    "user/desktop/native/file_browser_test.h": "R1：产品源码 user/desktop/native/file_browser.c:14 与 files_ui.c:20 在 AIK_FILE_BROWSER_TEST 宏下 include 本头（钩子实现 :2402-2436；两处 include 已由 B7 同笔改写为只写文件名、指到同一文件；宏由 user/desktop/native/Makefile:253、:260、:351 的测试目标定义；出厂二进制不含）",
     "tests/ai-runtime/suite/exec_risk_cases.tsv": "R1：门禁工具 tools/audit_capabilities.py:1000 读 tests/exec_risk_cases.tsv——该路径不存在（实际在本路径），read_text 缺文件回空（:780-785），结果记 present=False（:1008-1018），curl 风险证据实为空表",
     "tests/ai-runtime/suite/usage/scenarios.json": "R1：门禁工具 tools/audit_occ_capabilities.py:1094、:1706 按仓相对路径读本文件（读不到时 :1704-1709 吞异常、场景集为空，:1724 据此出报告）",
-    "tests/ai-runtime/observation/test_occ_database.c": "R4：名为 test_ 实为夹具（user/ai-runtime/observation/Makefile:12 变量名 fixture）；被观测域与桌面域两处共用",
+    "tests/harness/test_occ_database.c": "R4：名为 test_ 实为夹具（user/ai-runtime/observation/Makefile:12 变量名 fixture）；被观测域与桌面域两处共用；B8 迁入 tests/harness（moves-B8.tsv:4）",
     "tests/ai-runtime/suite/test_home.sh": "R4：名为 test_ 实为环境夹具（被 run_all.sh:22 与 suite/Makefile:349 source，不是测试）",
     "tests/ai-runtime/suite/test_trace.c": "tools/check_tree.sh:47 的密钥扫描豁免按路径钉死本文件（其中的键是测试用假值，check_tree.sh:47 自述）；搬动须同一提交改路径，否则 secrets 门转红",
-    "user/ai-runtime/executor/test_sandbox_stubs.c": "孤儿：位于产品目录 executor/，除 MANIFEST.sha256 外无任何引用；与 tests/ai-runtime/suite/test_sandbox_stubs.c 同名",
+    "tests/ai-runtime/executor/test_sandbox_stubs.c": "孤儿：随 B12 迁入 tests/ai-runtime/executor/（moves-B12.tsv:8）；除 MANIFEST.sha256 外无任何规则或脚本引用；与 tests/ai-runtime/suite/test_sandbox_stubs.c 同名",
 }
 NOTE_EXTRA = {
     "tests/ai-runtime/suite/ci_matrix.sh": "入口陈旧：:8 默认仓在 $HOME/aikernel-repo-alpha11，:9-10 定位并 cd 到 agent/ai（本树是 user/ai-runtime），:41 的 tests/run_all.sh、:42 的 tests/fuzz_parsers.py 均按旧布局写；仓内无人调用",
     "tests/ai-runtime/suite/Makefile": "test-e2e（:354-355）路径失效：cd .. 后找 tests/test_clarify_e2e.py，即 tests/ai-runtime/tests/，该目录不存在；-I../runtime、-I../local 等指向不存在的目录（:61、:226 等）；TESTS（:26-42）与 run_all.sh 的数组（:26-41）是两份手工清单",
     "tests/ai-runtime/suite/run_all.sh": ":7-8 仓根按 here/../../.. 计算（依赖目录深度 3）；:131 用 $agent/../../user/ai-runtime/context 绕回仓根；:103-107 注明退役 2 个测试（依赖已退役的 ai 二进制），:108 写明保留 test_api_clarify.py",
-    "user/ai-runtime/occ/tests/test_orch.c": "R2：源码里写死相对路径 tests/orch_b2_report.txt（:899、:2507，按 cwd=occ 目录落盘），搬走后该目录不存在；occ/Makefile 有三个目标运行它（test；orch-conc-drill :230-231 带 --conc-drill；orch-drill :237-238 经 orch_drill.sh）",
-    "user/ai-runtime/occ/tests/test_http_headers.c": "只构建不运行：occ/Makefile:168 列入 NET_BINS（规则 :506-507，all 连带构建），但 test 目标的运行清单 :205-218 不含它",
-    "user/ai-runtime/occ/tests/test_catalog.c": "R3：occ/Makefile 的 test 目标不带环境变量运行（:205-218）；tests/Makefile 的 catalog 目标带 OCC_SNAPSHOT 运行（:59-63）",
+    "tests/ai-runtime/occ/tests/test_orch.c": "R2：源码里写死相对路径 tests/orch_b2_report.txt（:899、:2507，按 cwd=occ 目录落盘），搬走后该目录不存在；occ/Makefile 有三个目标运行它（test；orch-conc-drill :230-231 带 --conc-drill；orch-drill :237-238 经 orch_drill.sh）",
+    "tests/ai-runtime/occ/tests/test_http_headers.c": "只构建不运行：occ/Makefile:168 列入 NET_BINS（规则 :506-507，all 连带构建），但 test 目标的运行清单 :205-218 不含它",
+    "tests/ai-runtime/occ/tests/test_catalog.c": "R3：occ/Makefile 的 test 目标不带环境变量运行（:205-218）；tests/Makefile 的 catalog 目标带 OCC_SNAPSHOT 运行（:59-63）",
     "tests/ai-runtime/suite/test_netlink_batch.c": "不在套件 Makefile 的 TESTS 里，套件侧只构建不运行（suite/Makefile:513-515；clean 在 :358 点名）；唯一运行入口是 tests/Makefile 的 ai-runtime 目标（:107 经 make -C 套件构建，:113 以绝对路径在 tests/ 目录运行）",
     "user/desktop/web-demo/static/screenshot.py": "手工：:5 自述用法 python3 tests/screenshot.py [base] [outdir]（写的是旧路径）；需 playwright + chromium 与运行中的桌面 Web（:16-18，默认 http://127.0.0.1:8091）；随 Web 组件包进镜像（tests/packaging/test_desktop_extra_component.py:178 列在包内清单，build/desktop_component_pkg.py:38-46 不排除它）",
-    "tools/mock_ollama.py": "手工起服务：python3 mock_ollama.py [port]（:26 自述，默认 11434）；仓内除 user/ai-runtime/sandbox/build_guest_initramfs.sh:11 的注释外无人调用",
+    "tests/harness/mock_ollama.py": "手工起服务：python3 mock_ollama.py [port]（:26 自述，默认 11434）；仓内除 tests/ai-runtime/sandbox/build_guest_initramfs.sh:11 的注释外无人调用",
     "tests/ai-runtime/suite/test_netlink_audit.c": "不在套件 Makefile 的 TESTS 里；只由 tests/Makefile 的 ai-runtime 目标就地编译并运行（:108-114）",
     "tests/ai-runtime/suite/test_sysctl_tools.c": "R3：套件 make test 无条件运行（:348-350）；run_all.sh 只在 root 下运行（:87-99，非 root 记 SKIP）",
     "tests/ai-runtime/suite/test_api_clarify_e2e.py": "已退役：run_all.sh:103-104 注明依赖已退役的 ai 二进制；文件仍在库",
@@ -245,38 +281,40 @@ NOTE_EXTRA = {
     "tests/console/tui/test_ac_pty.py": "手工：:8 自述 python3 test_ac_pty.py（L1，非 root 可）；不在 tui/Makefile 的 TEST_SRCS（:42-57）",
     "tests/console/tui/test_readtools_pty.py": "手工：:19 自述 python3 test_readtools_pty.py（需已构建 occ 与读工具）；不在 tui/Makefile 的 TEST_SRCS",
     "tools/test_audit_occ_capabilities.py": "无入口；:24 自述的路径 user/ai-runtime/executor/… 已失效（文件现在 tools/）",
-    "tools/tests/console-watch-test.sh": "手工：tools/README.md:45-51",
-    "user/ai-runtime/occ/tests/bllm_drill.sh": "手工演练脚本，occ/Makefile 没有对应目标",
-    "user/ai-runtime/occ/tests/bllm_conc_drill.sh": "手工演练脚本，occ/Makefile 没有对应目标",
-    "user/ai-runtime/occ/tests/undo_real_drill.sh": "手工演练脚本，occ/Makefile 没有对应目标",
-    "user/ai-runtime/sandbox/w42-sandbox-live-test.sh": "手工 sudo：:4 自述用法",
-    "user/ai-runtime/sandbox/qemu/w42-qemu-drill.sh": "手工：:5 自述用法；:12 调同目录 w42-build-initramfs.sh",
-    "user/ai-runtime/sandbox/tests/qemu/w64-qemu-drill.sh": "手工：:9 自述用法",
-    "user/ai-runtime/sandbox/tests/qemu/w64-guest-test.sh": "由客户机 /init 执行；w64-qemu-drill.sh:40 带入",
-    "user/ai-runtime/sandbox/tests/userns.sh": "手工：:9-10 自述 make -C user/ai-runtime/sandbox/tests 后 ./userns.sh",
-    "user/input-method/aikime/tests/140/p55it.sh": "140 真机手工脚本（:3-5 自述剧本）",
-    "user/input-method/aikime/tests/140/p55fin.sh": "140 真机手工脚本（:2 自述收官轮）",
-    "user/services/aikctl/tests/test_audit.sh": "手工：:14-16 在 aikctl 目录下 sudo sh 运行（需 root）",
-    "user/services/aikctl/tests/test_console_v9.sh": "手工：:32-35 需 root；:32 用相对路径找 user/console/session",
-    "user/services/aikctl/tests/test_factory_templates.sh": "手工：:12、:40；是否需 root unsure（只读了头两屏）",
-    "user/services/aikctl/tests/test_policy.sh": "手工：:6、:15 需 root",
-    "user/services/aikctl/tests/test_quota.sh": "手工：:14；:52 有 SKIP 分支",
-    "user/services/aikctl/tests/test_session.sh": "手工：:12",
-    "user/services/aikctl/tests/test_store_ensure_dir.sh": "手工：:21 自述 sh user/services/aikctl/tests/test_store_ensure_dir.sh",
-    "user/services/aikctl/tests/test_user.sh": "手工：:6、:24 需 root",
-    "user/sme/service/tests/bench_coldstart.py": "手工：:45-47 自述用法",
-    "user/sme/service/tests/bench_phases.py": "手工：无入口（unsure，未读用法段）",
-    "user/sme/service/tests/test_factory_config.py": "手工：:41-43 自述用法",
+    "tests/tools/tests/console-watch-test.sh": "手工：tools/README.md:45-51",
+    "tests/ai-runtime/occ/tests/bllm_drill.sh": "手工演练脚本，occ/Makefile 没有对应目标",
+    "tests/ai-runtime/occ/tests/bllm_conc_drill.sh": "手工演练脚本，occ/Makefile 没有对应目标",
+    "tests/ai-runtime/occ/tests/undo_real_drill.sh": "手工演练脚本，occ/Makefile 没有对应目标",
+    "tests/ai-runtime/sandbox/w42-sandbox-live-test.sh": "手工 sudo：:4 自述用法",
+    "tests/ai-runtime/sandbox/qemu/w42-qemu-drill.sh": "手工：:5 自述用法；:12 调同目录 w42-build-initramfs.sh",
+    "tests/ai-runtime/sandbox/tests/qemu/w64-qemu-drill.sh": "手工：:9 自述用法",
+    "tests/ai-runtime/sandbox/tests/qemu/w64-guest-test.sh": "由客户机 /init 执行；w64-qemu-drill.sh:40 带入",
+    "tests/ai-runtime/sandbox/tests/userns.sh": "手工：:9-10 自述 make -C user/ai-runtime/sandbox/tests 后 ./userns.sh",
+    "tests/input-method/aikime/tests/140/p55it.sh": "140 真机手工脚本（:3-5 自述剧本）",
+    "tests/input-method/aikime/tests/140/p55fin.sh": "140 真机手工脚本（:2 自述收官轮）",
+    "tests/services/aikctl/tests/test_audit.sh": "手工：:14-16 在 aikctl 目录下 sudo sh 运行（需 root）",
+    "tests/services/aikctl/tests/test_console_v9.sh": "手工：:32-35 需 root；:32 用相对路径找 user/console/session",
+    "tests/services/aikctl/tests/test_factory_templates.sh": "手工：:12、:40；是否需 root unsure（只读了头两屏）",
+    "tests/services/aikctl/tests/test_policy.sh": "手工：:6、:15 需 root",
+    "tests/services/aikctl/tests/test_quota.sh": "手工：:14；:52 有 SKIP 分支",
+    "tests/services/aikctl/tests/test_session.sh": "手工：:12",
+    "tests/services/aikctl/tests/test_store_ensure_dir.sh": "手工：:21 自述 sh user/services/aikctl/tests/test_store_ensure_dir.sh",
+    "tests/services/aikctl/tests/test_user.sh": "手工：:6、:24 需 root",
+    "tests/sme/service/tests/bench_coldstart.py": "手工：:45-47 自述用法",
+    "tests/sme/service/tests/bench_phases.py": "手工：无入口（unsure，未读用法段）",
+    "tests/sme/service/tests/test_factory_config.py": "手工：:41-43 自述用法",
 }
 DEBT_NOTE = {  # tools/check_tree_debt_baseline.txt 按路径登记了硬编码地址命中数的测试文件: 行号
+               # （行号按 B10 同笔换键后的基线排布：sandbox 4 键迁到 tests/ 段首 65-68、
+               #   suite 5 行顺移 69-73；依据 moves-B10.tsv 与 gov07-10 报告的对账行）
     "kernel/framework/test/perf/k10_matrix.py": 62, "kernel/framework/test/perf/k11_golden.py": 63,
-    "kernel/framework/test/perf/k9_perf.py": 64, "tests/ai-runtime/suite/test_desktop_tools.c": 65,
-    "tests/ai-runtime/suite/test_range.c": 66, "tests/ai-runtime/suite/usage/README.md": 67,
-    "tests/ai-runtime/suite/usage/run_usage.py": 68, "tests/ai-runtime/suite/usage/workday_session.py": 69,
-    "user/ai-runtime/sandbox/qemu/w42-qemu-drill.sh": 74,
-    "user/ai-runtime/sandbox/tests/qemu/w64-qemu-drill.sh": 75,
-    "user/ai-runtime/sandbox/w42-sandbox-live-test.sh": 76,
-    "user/ai-runtime/sandbox/qemu/w42-build-initramfs.sh": 73,
+    "kernel/framework/test/perf/k9_perf.py": 64, "tests/ai-runtime/suite/test_desktop_tools.c": 69,
+    "tests/ai-runtime/suite/test_range.c": 70, "tests/ai-runtime/suite/usage/README.md": 71,
+    "tests/ai-runtime/suite/usage/run_usage.py": 72, "tests/ai-runtime/suite/usage/workday_session.py": 73,
+    "tests/ai-runtime/sandbox/qemu/w42-build-initramfs.sh": 65,
+    "tests/ai-runtime/sandbox/qemu/w42-qemu-drill.sh": 66,
+    "tests/ai-runtime/sandbox/tests/qemu/w64-qemu-drill.sh": 67,
+    "tests/ai-runtime/sandbox/w42-sandbox-live-test.sh": 68,
 }
 R3_OVERRIDE = {  # 多入口且方式不同的逐件说明（自动判定只认「同法」一种）
     "tests/ai-runtime/suite/test_sysctl_tools.c": "R3(多入口: 套件 make test 无条件、run_all.sh 仅 root)",
@@ -285,12 +323,12 @@ NEEDS = [  # 机器与环境要求（按路径前缀，均带 文件:行）
     ("tests/ai-runtime/suite/", "需: Linux 构建机、项目夹具数据与仓内构建出的产品二进制（tests/README.md:11）"),
     ("tests/desktop/native/", "需: BUILD_DIR 指到源码树外、FreeType 与 libpng（user/desktop/native/Makefile:7-12）；像素类另需字体、预览二进制、aik-occ-watch 与 test_occ_database（tests/README.md:13，user/desktop/native/Makefile:413-418）"),
     ("tests/console/tui/", "需: Linux 伪终端与已构建的 occ（tests/README.md:12；user/console/tui/Makefile:18 的 OCC_DIR）"),
-    ("user/ai-runtime/occ/tests/", "需: Linux 伪终端、测试专用用户与状态夹具、已构建的 occ（tests/README.md:12）"),
-    ("user/services/aikctl/tests/", "需: root（多数脚本自述，行号见 note）；对 aikctl 二进制从哪来没有逐个核对（unsure）"),
-    ("user/ai-runtime/sandbox/", "需: 沙箱台架通常需 root（user/ai-runtime/sandbox/tests/Makefile:6-7 自述 check 需 root、非 root 只跑 CLI 子集）；QEMU 各脚本另需内核与 initramfs 台架；手工脚本是否需 root 以各自 note 为准"),
-    ("user/input-method/aikime/tests/", "需: 真机台架与 RIME 数据（user/input-method/aikime/Makefile:28-29 的 AIK_IME_DATA）"),
+    ("tests/ai-runtime/occ/tests/", "需: Linux 伪终端、测试专用用户与状态夹具、已构建的 occ（tests/README.md:12）"),
+    ("tests/services/aikctl/tests/", "需: root（多数脚本自述，行号见 note）；对 aikctl 二进制从哪来没有逐个核对（unsure）"),
+    ("tests/ai-runtime/sandbox/", "需: 沙箱台架通常需 root（tests/ai-runtime/sandbox/tests/Makefile:6-7 自述 check 需 root、非 root 只跑 CLI 子集；行号取搬前原文）；QEMU 各脚本另需内核与 initramfs 台架；手工脚本是否需 root 以各自 note 为准"),
+    ("tests/input-method/aikime/tests/", "需: 真机台架与 RIME 数据（user/input-method/aikime/Makefile:28-29 的 AIK_IME_DATA）"),
     ("tests/packaging/", "需: Linux 构建机与合成 factory 目录（tests/README.md:15）；edition_acceptance.py 另需 QEMU 台架并独占（:16）"),
-    ("tests/desktop/web-demo/", "需: 隔离 HOME，不碰真实 ~/.occ（tests/Makefile:72-73 注释）"),
+    ("tests/desktop/web-demo/tests/", "需: 隔离 HOME，不碰真实 ~/.occ（tests/Makefile:72-73 注释）"),
     ("tests/console/", "需: Linux 构建机（tests/Makefile:15-26 的 console 目标）"),
 ]
 SUBJECT_EXACT = {  # 基础设施与构建入口的被测对象
@@ -300,8 +338,8 @@ SUBJECT_EXACT = {  # 基础设施与构建入口的被测对象
     "tests/ai-runtime/suite/run_all.sh": "AI 运行时套件的非 root 单元测试与各产品件台架（文件头 :2-4 自述）",
     "tests/ai-runtime/suite/ci_matrix.sh": "旧 CI 矩阵：occ、aistreamd、aipd 的 test 加 run_all 与 fuzz（:36-42）",
     "tests/ai-runtime/suite/tls_certs_regen.sh": "test_tls_srv 编译时用的测试证书生成器（.gitignore:143-144 自述；生成物不入库）",
-    "tools/mock_ollama.py": "E2E 用的确定性 mock 推理服务（文件头 :4 自述）",
-    "user/ai-runtime/executor/test_sandbox_stubs.c": "与 tests/ai-runtime/suite/test_sandbox_stubs.c 同名的桩；无任何规则链接它",
+    "tests/harness/mock_ollama.py": "E2E 用的确定性 mock 推理服务（文件头 :4 自述）",
+    "tests/ai-runtime/executor/test_sandbox_stubs.c": "与 tests/ai-runtime/suite/test_sandbox_stubs.c 同名的桩；无任何规则链接它",
 }
 CHECK_HINT = {  # 静态检查点一个都没数到的程序：数法不适用的原因（unsure）
 }
@@ -327,32 +365,32 @@ BIN_HOME = {  # 程序名 → 构建它的源码（Python/Shell 测试按文件�
 SUBJECT_BY_DIR = [  # 自动识别不出时的目录级兜底（明标「按目录归属」）
     ("tests/packaging/", "packaging/、factory/"),
     ("tests/desktop/native/", "user/desktop/native × user/ai-runtime/observation（预览与席位台架）"),
-    ("tests/desktop/web-demo/", "user/desktop/web-demo（desktopd 席位台架）"),
+    ("tests/desktop/web-demo/tests/", "user/desktop/web-demo（desktopd 席位台架）"),
     ("tests/console/tui/", "user/console/tui × user/ai-runtime/occ（pty 级）"),
     ("tests/console/", "user/console（greeter、seat-display）"),
     ("tests/ai-runtime/suite/usage/", "装机 VM 上的 usage 场景评测"),
     ("tests/ai-runtime/suite/", "user/ai-runtime（跨模块台架）"),
     ("tests/api/", "user/services/api"),
-    ("tests/ai-runtime/observation/", "user/ai-runtime/observation"),
+    ("tests/harness/", "跨域观测夹具与 E2E mock 推理服务（B8、B12 落位）"),
     ("tests/ai-runtime/context/", "user/ai-runtime/context（autocondense）"),
-    ("user/services/aikctl/tests/", "user/services/aikctl"),
-    ("user/services/event-stream/tests/", "user/services/event-stream"),
-    ("user/services/tls-gateway/tests/", "user/services/tls-gateway"),
-    ("user/services/aipd/tests/", "user/services/aipd"),
-    ("user/services/api/tests/", "user/services/api"),
-    ("user/ai-runtime/occ/tests/", "user/ai-runtime/occ"),
-    ("user/ai-runtime/sandbox/", "user/ai-runtime/sandbox（aik-sandbox 与 QEMU 台架）"),
-    ("user/ai-runtime/executor/", "user/ai-runtime/executor"),
-    ("user/input-method/aikime/tests/", "user/input-method/aikime"),
-    ("user/shared/storage/tests/", "user/shared/storage"),
-    ("user/shared/lang/tests/", "user/shared/lang"),
-    ("user/sme/config/tests/", "user/sme/config"),
-    ("user/sme/engine/tests/", "user/sme/engine"),
-    ("user/sme/retrieval/tests/", "user/sme/retrieval"),
-    ("user/sme/service/tests/", "user/sme/service"),
-    ("user/sme/space/tests/", "user/sme/space"),
+    ("tests/services/aikctl/tests/", "user/services/aikctl"),
+    ("tests/services/event-stream/tests/", "user/services/event-stream"),
+    ("tests/services/tls-gateway/tests/", "user/services/tls-gateway"),
+    ("tests/services/aipd/tests/", "user/services/aipd"),
+    ("tests/services/api/tests/", "user/services/api"),
+    ("tests/ai-runtime/occ/tests/", "user/ai-runtime/occ"),
+    ("tests/ai-runtime/sandbox/", "user/ai-runtime/sandbox（aik-sandbox 与 QEMU 台架）"),
+    ("tests/ai-runtime/executor/", "user/ai-runtime/executor"),
+    ("tests/input-method/aikime/tests/", "user/input-method/aikime"),
+    ("tests/shared/storage/tests/", "user/shared/storage"),
+    ("tests/shared/lang/tests/", "user/shared/lang"),
+    ("tests/sme/config/tests/", "user/sme/config"),
+    ("tests/sme/engine/tests/", "user/sme/engine"),
+    ("tests/sme/retrieval/tests/", "user/sme/retrieval"),
+    ("tests/sme/service/tests/", "user/sme/service"),
+    ("tests/sme/space/tests/", "user/sme/space"),
     ("kernel/framework/test/", "kernel/framework"),
-    ("build/i18n/", "build/i18n（桌面语言包生成与校验）"),
+    ("tests/build/i18n/", "build/i18n（桌面语言包生成与校验）"),
     ("tools/", "tools/（控制台监视与能力审计工具）"),
     ("user/desktop/web-demo/static/", "桌面 Web（web-demo）首屏截图"),
 ]
@@ -1211,14 +1249,12 @@ def kind_of(repo, p, pixel):
     return PENDING
 
 
-def proposed_home(p, pixel):
+def proposed_home(p):
     if p in HOME_EXACT:
         return HOME_EXACT[p]
     for pre, dst in HOME_RULES:
         if p.startswith(pre):
             rel = p[len(pre):]
-            if p.startswith(PIXEL_DIR) and (p in pixel or b_of(p) in PIXEL_HELPERS):
-                return "tests/pixel/desktop/native/" + rel
             return dst + (rel or b_of(p))
     return "待定（无归属规则）"
 
@@ -1406,6 +1442,19 @@ def main():
     repo = Repo(os.path.abspath(a.repo), a.rev)
     head = run_git(repo.root, "rev-parse", "--short=7", repo.rev + "^{commit}").strip()
     top_head = run_git(repo.root, "rev-parse", "--short=7", "HEAD").strip()
+    if a.checks or a.compare:  # 落位核对（见 MOVED_KEYS 注）；--catalog-check 不做此核对
+        miss = [k for k in MOVED_KEYS if k not in repo.set]
+        miss += [pat for pat in MOVED_PATTERNS
+                 if not any(fnmatch.fnmatchcase(f, pat) for f in repo.files)]
+        if miss:
+            print("对照表未到位 %d 项：--rev 树里没有这些 GOV-07 搬动落位的键。"
+                  "--checks/--compare 按搬完后的落位口径核对，先把搬动与刷新笔落完再跑"
+                  "（或对照表需随新的搬动再次刷新）：" % len(miss))
+            for x in miss[:12]:
+                print("  " + x)
+            if len(miss) > 12:
+                print("  …另 %d 项" % (len(miss) - 12))
+            raise SystemExit(1)
     repo.load([p for p in repo.files if not p.startswith("third_party/") and not p.startswith("kernel/patches/")])
 
     # 1. 判定
@@ -1658,7 +1707,7 @@ def main():
         if not manifest.get(F):
             note.append("MANIFEST 未收录")
         note = "；".join(x for x in note if x) or "-"
-        home = proposed_home(F, pixel)
+        home = proposed_home(F)
         home_seen[home].append(F)
         crow = "有（第%d行，%s，域 %s）" % (cat_rows[0][0], cat_rows[0][4], cat_rows[0][1]) if cat_rows else "无"
         rows.append([F, TESTS if F.startswith(TESTS) else SRC, kind, sub, h, crow, ref_s, home,
@@ -1888,7 +1937,7 @@ def build_runners(repo, paths, R, makefiles, cov, ra, pixel, kinds):
                 names(ra) + "（另含树宪章门 :50-51 与两次能力审计 :142-159，都不是测试）",
                 "脚本自算仓根（:7-8，依赖目录深度 3）；C 测试名硬编码在数组 :26-41、逐个 timeout 120 运行（:60-75）；"
                 "Python 测试取 basename 在套件目录运行（:110-126）；产品件用 $repo、$agent 绝对路径（:131-132、:179-299）；ai_inject 用绝对路径（:245）",
-                "整目录搬到同为 3 层深的 tests/integration/ai-runtime/ 则脚本自身不用改；要改的是调用它的 Makefile:147、tests/Makefile:8/107-114/131-134、catalog、.gitignore、check_tree 哨兵与文档"])
+                "本步不迁（GOV-07 搬动波无 B9 批）；若日后整目录搬迁，同为 3 层深则脚本自身不用改；要改的是调用它的 Makefile:147、tests/Makefile:8/107-114/131-134、catalog、.gitignore、check_tree 哨兵与文档"])
     out += [
         ["bash tests/ai-runtime/suite/ci_matrix.sh（无人调用，按现状不可用）", "tests/ai-runtime/suite/ci_matrix.sh:8-10,32-43",
          "段：occ test+p-smoke、aistreamd test、aipd test、run_all、fuzz（:36-42）",
@@ -1898,8 +1947,8 @@ def build_runners(repo, paths, R, makefiles, cov, ra, pixel, kinds):
          "13 个 KUnit 套件；perf 跑表 3 件（k9_perf.py、k10_matrix.py、k11_golden.py）",
          "obj- 行逐个点名（:10-33）；开关在 kernel/configs/aikernel_factory.config:13、development.config:5986 为 =y（kernel/framework/ARCHITECTURE.md:53、:495 却写未编入）",
          "与 GOV-10 同批：出厂内核配置把测试编进内核，是否符合「产品代码不引用 tests/」要裁决"],
-        ["sudo make -C user/ai-runtime/sandbox/tests check", "user/ai-runtime/sandbox/tests/Makefile:6,20-21", "run.sh 1 件",
-         "相对路径 ./run.sh；SB_SRC=../aik-sandbox.c（:13）", "改 SB_SRC 与运行路径"],
+        ["sudo make -C tests/ai-runtime/sandbox/tests check", "tests/ai-runtime/sandbox/tests/Makefile:6,20-21", "run.sh 1 件",
+         "相对路径 ./run.sh；SB_SRC=../aik-sandbox.c（:13，行号取搬前原文，以 B10 改写件落地后为准）", "改 SB_SRC 与运行路径"],
         ["手工台架（没有 Makefile 目标）", "见 tests-map.tsv 各行 how_to_run 与 note",
          "沙箱 5 件（userns.sh、w42-sandbox-live-test.sh、w42-qemu-drill.sh、w64-qemu-drill.sh、w64-guest-test.sh）；occ 3 件（bllm_drill.sh、bllm_conc_drill.sh、undo_real_drill.sh）；"
          "tui 2 件（test_ac_pty.py、test_readtools_pty.py）；aikctl 8 件；sme/service 3 件；输入法 140 真机 2 件；tools 2 件；套件手工 1 件（test_w77_e2e.py）",
