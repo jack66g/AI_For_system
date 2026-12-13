@@ -18,6 +18,11 @@ what a panel is to its words is the same in every language (tip_fits), and that
 is what the frame is held to. The words themselves are read off the frame: away
 from the rounded corners of the panel, every column that is not the panel's own
 colour is theirs.
+
+A look saved puts a sentence on the line the canvas keeps under the dock,
+right in the air where the tips of the two left icons open (notice_tips):
+with the line on show those tips rise whole above it, and the tips of the
+tray keep the place they always drew at.
 """
 from pathlib import Path
 import os
@@ -123,6 +128,40 @@ def long_tip(desktop, away, what):
 	return panel, frame
 
 
+LINE_BAND = (0, 780, 1008, 845)		# the line under the dock: left of the tray, above the bar
+AIR_BAND = (0, 745, 1440, 845)		# where a tip of the dock may open: one row higher over the line
+LINE_Y = 805				# canvas_ui.c: where the line under the dock begins
+
+
+def notice_tips(desktop, bare, theme):
+	"""The canvas with a look just saved: its sentence lies on the line under
+	the dock, in the air where the tips of the two left icons open. Those
+	tips rise whole above the line — apart from its ink, inside the screen,
+	their words on one row — and the tips of the tray keep the place they
+	always drew at: the line never reaches them."""
+	line = look(desktop, theme + "-notice-line.png")
+	_, spot = line.changed(bare, LINE_BAND)
+	assert spot, "the line under the dock stayed blank"
+	for point, x, what, name in ((42, 18, "应用", "apps"), (98, 74, "画布总览", "spaces")):
+		desktop.move(point, 870)
+		frame = look(desktop, theme + "-tip-" + name + "-over-line.png")
+		desktop.move(*AWAY)
+		count, box = frame.changed(line, AIR_BAND)
+		assert count and box, what + ": no tip opened over the line"
+		left, top, right, bottom = box
+		assert right < spot[0] or spot[2] < left or bottom < spot[1] or spot[3] < top, \
+			what + ": the tip shares its place with the line: tip %s line %s" % (box, spot)
+		assert top + ROW <= LINE_Y, what + ": the tip did not rise above the line: %s" % (box,)
+		assert left >= 0 and right < RIGHT_EDGE and top >= 0, what + ": the tip left the screen: %s" % (box,)
+		row = words(frame, (left, top, right - left + 1, bottom - top + 1))
+		assert row, what + ": no words in the tip over the line"
+	for point, x, what in ((PILL_POINT, PILL_X, "中英小牌"), ((1286, 870), 1262, "通知")):
+		desktop.move(*point)
+		frame = look(desktop)
+		desktop.move(*AWAY)
+		tip_fits(frame, tip_panel(frame, line, what), x, what)
+
+
 def run(root):
 	bench = Bench(root)
 	desktop = bench.launch("dock-tip", bench.helper)
@@ -148,6 +187,19 @@ def run(root):
 		bands = (english.crop(BAND), chinese.crop(BAND), gone.crop(BAND))
 		assert len(set(bands)) == 3, "two states drew one tip"
 
+		# A look saved puts its sentence on the line under the dock, in the
+		# air where the tips of the two left icons open: with the line on
+		# show those tips rise above it, and the tray keeps its place. The
+		# theme takes the turn twice, so both themes hold the line on show.
+		desktop.keys(b"w", "Canvas appearance opened.")
+		desktop.keys(b"4")					# 主题 · 浅色
+		desktop.keys(b"\r", "Canvas appearance applied.")
+		notice_tips(desktop, away, "light")
+		desktop.keys(b"w", "Canvas appearance opened.")
+		desktop.keys(b"4")					# 主题 · 石墨
+		desktop.keys(b"\r", "Canvas appearance applied.")
+		notice_tips(desktop, away, "dark")
+
 		desktop.quit()
 	finally:
 		desktop.close()
@@ -165,6 +217,7 @@ def run(root):
 		desktop.keys(b"w", "Canvas appearance opened.")
 		desktop.keys(b"4")			# 主题 · 浅色
 		desktop.keys(b"\r", "Canvas appearance applied.")	# the canvas is back on show
+		notice_tips(desktop, away, "light")
 		# It says that it kept the look on a line over the air where the two
 		# left icons open their tips; the switcher takes the line away.
 		desktop.keys(b"d", "Desktop switcher opened.")

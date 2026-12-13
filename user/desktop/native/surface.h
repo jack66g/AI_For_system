@@ -65,7 +65,8 @@ int surface_text_room(struct surface *s, int size, int room, const char *text);
  * its text, measured in the pixels of the surface that draws it, so every
  * screen ratio gets the room its own glyphs take; short tips keep the width
  * they have always shown, a text too long even for the cap is the only one the
- * label cuts, and the panel stays above its icon and inside the screen. */
+ * label cuts, and the panel stays above its icon and inside the screen, clear
+ * of a line of words the frame keeps on show under the dock. */
 enum {
 	DOCK_TIP_BEFORE = 12,		/* the air before the text of a tip */
 	DOCK_TIP_PAD = DOCK_TIP_BEFORE + 10,	/* and the air behind it */
@@ -74,16 +75,28 @@ enum {
 	DOCK_TIP_EDGE = 34,		/* the margin the panel keeps from the screen's right edge */
 	DOCK_TIP_HEIGHT = 38,		/* one row of text and its air */
 	DOCK_TIP_ABOVE = 48,		/* how far above the icon the panel sits */
+	DOCK_TIP_CLEAR = 4,		/* the air a lifted panel keeps under the line it avoids */
 };
 
 struct tip_panel {
 	int left, top, width;
 };
 
+/* A row of drawn words a tip has to keep clear of: the status line the canvas
+ * frame keeps under the dock while it is on show, in logical pixels, the right
+ * and the bottom one past the ink. Zeroed when the line is blank. */
+struct tip_block {
+	int left, top, right, bottom;
+};
+
 /* The panel for a tip over the icon at x, y: `text` is the width
  * surface_text_width() measured for it, in the pixels of the surface whose
- * width is `surface_width`. The place and width come back in logical pixels. */
-struct tip_panel surface_dock_tip_panel(int x, int y, int text, int surface_width);
+ * width is `surface_width`. The place and width come back in logical pixels.
+ * `line` only lifts the panel: a panel that would lie over the ink of those
+ * words rises whole above them, a panel they never reach keeps the place it
+ * has always drawn at. */
+struct tip_panel surface_dock_tip_panel(int x, int y, int text, int surface_width,
+					const struct tip_block *line);
 
 /* Original artwork from assets/refresh-2026-12, embedded when it is present.
  * The icon is centred in a logical square box and keeps its height on every

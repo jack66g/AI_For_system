@@ -354,8 +354,12 @@ int surface_text_room(struct surface *s, int size, int room, const char *text)
  * width the short tips have always had, capped when a name is too long for any
  * panel (the label then cuts it with …, and only then), above the icon, and
  * inside the screen: a margin from the right edge, where the tray runs, and
- * past neither of the other three. */
-struct tip_panel surface_dock_tip_panel(int x, int y, int text, int surface_width)
+ * past neither of the other three. `line` is the row of words the frame keeps
+ * on show under the dock: a panel that would lie over its ink rises whole
+ * above it, a panel its words never reach keeps the place it has always drawn
+ * at. */
+struct tip_panel surface_dock_tip_panel(int x, int y, int text, int surface_width,
+					const struct tip_block *line)
 {
 	struct tip_panel tip;
 	long long room;
@@ -379,6 +383,12 @@ struct tip_panel surface_dock_tip_panel(int x, int y, int text, int surface_widt
 	if (tip.left < 0)
 		tip.left = 0;
 	tip.top = y - DOCK_TIP_ABOVE;
+	/* The words of the line and the words of the tip are each read on their
+	 * own row: where the panel would lie over the ink of the line, the
+	 * panel rises whole above it, with a breath of air under it. */
+	if (line && line->left < tip.left + tip.width && tip.left < line->right &&
+	    line->top < tip.top + DOCK_TIP_HEIGHT && tip.top < line->bottom)
+		tip.top = line->top - DOCK_TIP_CLEAR - DOCK_TIP_HEIGHT;
 	if (tip.top < 0)
 		tip.top = 0;
 	return tip;

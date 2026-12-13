@@ -24,6 +24,9 @@ enum {
 	X11_CONTROLS = 116, X11_GRIP = 26, X11_DOCK_MOUSE = 640,
 	X11_MIN_WIDTH = 384, X11_MAX_WIDTH = 1024, X11_BOTTOM = 774,
 	GRID_LEFT = 54, GRID_TOP = 170, GRID_WIDTH = 1332, GRID_STEP = 58,
+	/* The line of words on show under the dock (the state of the canvas, or
+	 * what the last action said), the way canvas_frame draws it. */
+	CANVAS_LINE_X = 54, CANVAS_LINE_Y = 805, CANVAS_LINE_SIZE = 16, CANVAS_LINE_UNDER = 8,
 	NIGHT = 0x253138, DARK = 0x20292e, PANEL = 0xf6f7f2, INK = 0x24352f,
 	WHITE = 0xf2f4ef, SUBTLE = 0xc7d6d2, FOCUS = 0xdcebe6, MUTE = 0x485c54,
 	WARN = 0xf4d2a7, DOCK = 0x34454a,
@@ -280,15 +283,51 @@ static void dock_pill(struct surface *s, int x, int y, int width, int active, in
 		panel(s, x, y + 4, width, 44, 9, light ? DOCK_HOVER_LIGHT : active > 0 ? DOCK_ACTIVE_DARK : DOCK_HOVER_DARK);
 }
 
+static const char *error_text(enum canvas_result result);
+
+/* The sentence the frame keeps on the line under the dock (canvas_frame draws
+ * it there): which words are on show is the frame's own knowledge, and the
+ * tips of the dock keep clear of them with it. Empty when the line is blank. */
+static const char *canvas_line_text(const struct canvas_ui *ui)
+{
+	if (ui->mode == CANVAS_RENAME && ui->name_overflow)
+		return L_("名称超过长度限制，请删减。");
+	if (ui->app_notice[0])
+		return ui->app_notice;
+	if (ui->mode == CANVAS_DRAFT_REVIEW && ui->result == CANVAS_STALE) {
+		if (ui->review == CANVAS_REVIEW_PIN)
+			return L_("画布已更新。按 Esc 返回应用列表重新预览。");
+		if (ui->review == CANVAS_REVIEW_TIMER)
+			return L_("画布已更新。按 Esc 重开组件面板。");
+		return L_("目标画布已更新。按 Esc 重新选择目标并预览。");
+	}
+	return error_text(ui->result);
+}
+
 /* The panel of a tip above a hovered dock icon: as wide as its text needs,
  * measured with the face that draws the row (surface_text_width), so the long
  * words of the input method pill open the panel instead of ending in an
  * ellipsis. Short tips keep the width they have always shown; only a name
- * longer than the cap is still cut. */
-static void dock_tip(struct surface *s, int x, int y, const char *name)
+ * longer than the cap is still cut. A tip of an icon whose panel would lie
+ * over the line of words on show under the dock rises whole above the line
+ * instead — the tips of the tray never reach it and keep their place. */
+static void dock_tip(const struct canvas_ui *ui, struct surface *s, int x, int y, const char *name)
 {
-	struct tip_panel tip = surface_dock_tip_panel(x, y, surface_text_width(s, 16, name), s->width);
+	const char *said = canvas_line_text(ui);
+	struct tip_block line = { 0, 0, 0, 0 };
+	struct tip_panel tip;
 
+	if (said[0]) {
+		int wide = surface_text_width(s, CANVAS_LINE_SIZE, said);
+
+		line.left = CANVAS_LINE_X;
+		line.top = CANVAS_LINE_Y;
+		line.right = CANVAS_LINE_X + (wide * WIDTH + s->width - 1) / s->width;
+		if (line.right > CANVAS_LINE_X + GRID_WIDTH + CANVAS_LINE_SIZE)
+			line.right = CANVAS_LINE_X + GRID_WIDTH + CANVAS_LINE_SIZE;
+		line.bottom = CANVAS_LINE_Y + CANVAS_LINE_SIZE + CANVAS_LINE_UNDER;
+	}
+	tip = surface_dock_tip_panel(x, y, surface_text_width(s, 16, name), s->width, said[0] ? &line : NULL);
 	panel(s, tip.left, tip.top, tip.width, DOCK_TIP_HEIGHT, 8, 0x182830);
 	writing(s, tip.left + DOCK_TIP_BEFORE, tip.top + 9, tip.width - DOCK_TIP_PAD, 16, 1, WHITE, name);
 }
@@ -314,7 +353,7 @@ static void dock_entry(struct canvas_ui *ui, struct surface *s, int x, int width
 	if (live)
 		hot(ui, x, y + 4, width, 44, key);
 	if (hovered)
-		dock_tip(s, x, y, name);
+		dock_tip(ui, s, x, y, name);
 }
 
 /* The theme icon of a running X11 application, looked up once per slot. */
@@ -415,7 +454,7 @@ static struct dock_view dock_task_items(struct canvas_ui *ui, struct surface *s,
 		if (live)
 			hot(ui, task->left, y + 4, task->right - task->left, 44, task->key);
 		if (hovered)
-			dock_tip(s, task->left, y, task->name);
+			dock_tip(ui, s, task->left, y, task->name);
 	}
 	return view;
 }
@@ -458,7 +497,7 @@ static void dock_ime(struct canvas_ui *ui, struct surface *s)
 	if (live)
 		hot(ui, x, y + 4, DESKTOP_DOCK_IME_W, 44, 'i');
 	if (hovered)
-		dock_tip(s, x, y, absent ? (ui->ime_retry ? L_("英文直接输入 · 拼音不可用 · 点击或 Ctrl+空格重新启动") :
+		dock_tip(ui, s, x, y, absent ? (ui->ime_retry ? L_("英文直接输入 · 拼音不可用 · 点击或 Ctrl+空格重新启动") :
 					   L_("英文直接输入 · 拼音输入法不可用")) :
 			 chinese ? L_("中文 · 拼音 · 点击或 Ctrl+空格切到英文") :
 			 L_("英文直接输入 · 点击或 Ctrl+空格切到拼音"));
@@ -2556,15 +2595,11 @@ void canvas_ui_draw(struct canvas_ui *ui, struct surface *s, const struct deskto
 		desktop_dock(ui, s, readings, notice_count, notices_open, settings_open);
 	/* Under the appearance bar the line keeps its distance from it: the bar
 	 * ends at 805, and a line set right there loses the top of its glyphs
-	 * with a face taller than the one of the build machine. */
-	writing(s, 54, show_dock ? (ui->mode == CANVAS_APPEARANCE ? 815 : 805) : 831, ui->mode == CANVAS_DESKTOP && ui->pin_selected < ui->layout.count ? 1030 : 1332,
-		16, 1, WARN,
-		ui->mode == CANVAS_RENAME && ui->name_overflow ? L_("名称超过长度限制，请删减。") :
-		ui->app_notice[0] ? ui->app_notice :
-		ui->mode == CANVAS_DRAFT_REVIEW && ui->result == CANVAS_STALE ?
-		(ui->review == CANVAS_REVIEW_PIN ? L_("画布已更新。按 Esc 返回应用列表重新预览。") :
-		 ui->review == CANVAS_REVIEW_TIMER ? L_("画布已更新。按 Esc 重开组件面板。") :
-		 L_("目标画布已更新。按 Esc 重新选择目标并预览。")) : error_text(ui->result));
+	 * with a face taller than the one of the build machine. The words are
+	 * the ones canvas_line_text() names, so the tips of the dock keep clear
+	 * of them. */
+	writing(s, CANVAS_LINE_X, show_dock ? (ui->mode == CANVAS_APPEARANCE ? 815 : CANVAS_LINE_Y) : 831, ui->mode == CANVAS_DESKTOP && ui->pin_selected < ui->layout.count ? 1030 : 1332,
+		CANVAS_LINE_SIZE, 1, WARN, canvas_line_text(ui));
 }
 
 static void rename_input(struct canvas_ui *ui, unsigned char key)
