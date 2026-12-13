@@ -1,3 +1,7 @@
+---
+> **归档注（GOV-04-I，2026-12-13）**：本计划已收口（Plan 1 于 12-03 验收）。方案部分 §2–§12（plan.env、退出码、执行器契约）按 R03-7 摘出为交接件 `for-D-install-boot-flow-plan-sections.md`，由文档归位单落进源码仓 `docs/architecture/console/install-boot-flow.md` 现行版；余部（§0/§1/§1.1/§13/§14/§15）随本件归档、原文未改。出处与验收记录见主任务书 IBF-01 行与 12-02、12-03 日账。
+
+---
 # 装机 → 启动 → 首启 → 救援 完整流程施工计划（18.0 第一优先）
 
 - 文档状态：**active**（2026-12-02 立项，v1.0）
@@ -65,7 +69,7 @@
 | tty2 admin 登录 | SETUP 后重启，从图形登录卡按 `Ctrl+Alt+F2`，用同一台架钥登录 `/dev/tty2`。登录 shell 为 `/bin/sh`，指向 dash | 认证通过。登录 bash 的预期未达到；同一组合键在已进入的 fbterm/OCC 会话中本次未切换 |
 | root 口令状态 | v5 desktop ISO 的 shadow 已有 root 密码哈希，安装并完成 SETUP 后 `passwd -S root` 返回 `P` | root locked 判据未通过。口令效力及实际 root 登录未测 |
 
-QEMU 证据见 `~/k10-evidence/b8-1202/p0-recovery-tty2/` 与 [12-02 日账](../../ledger/daily/2026/2026-12-02.md)。
+QEMU 证据见 `~/k10-evidence/b8-1202/p0-recovery-tty2/` 与 [12-02 日账](../../../ledger/daily/2026/2026-12-02.md)。
 
 账号修复候选 `e155d8b` 已复测首启。SETUP 创建的 admin 可用同一密码在 tty2
 登录 bash，系统 root 口令为 locked。图形登录卡按 `Ctrl+Alt+F2`，fbterm/OCC
@@ -183,7 +187,7 @@ QEMU 证据见 `~/k10-evidence/b8-1202/p0-recovery-tty2/` 与 [12-02 日账](../
 | `network_iface` | `en*`/`eth*`/`enp*`… | 第一个非 lo 有线口 | `/sys/class/net/<iface>` 存在 |
 | `network_address` | `a.b.c.d/len` | 空 | static 必填，IPv4/前缀 0–32 |
 | `network_gateway` | IPv4 | 空 | static 必填 |
-| `network_dns` | 逗号分隔 IPv4 | `1.1.1.1,8.8.8.8` | 每项 IPv4 |
+| `network_dns` | 逗号分隔 IPv4 | `⟨公共DNS⟩,⟨公共DNS⟩` | 每项 IPv4 |
 | `ssh_authorized_key` | 单行公钥 | 空 | `ssh-ed25519|ssh-rsa|ecdsa-sha2-` 前缀 |
 | `security_profile` | `standard` | `standard` | 本批只允许 standard |
 | `autoreboot` | `0|1` | `0` | 1=完成自动关机（台架） |
@@ -492,7 +496,7 @@ P1 候选保留 VGA 和串口两项交互入口。制作介质时提供有效 `A
      随 v6 构建修正；v5 保持原样，避免已验收 ISO 与源码出厂件不一致。
 4. QEMU R-1/B-1/B-2；提交。
 
-R-1、B-1、B-2 已通过，证据及双版回归见 [12-03 日账](../../ledger/daily/2026/2026-12-03.md)。
+R-1、B-1、B-2 已通过，证据及双版回归见 [12-03 日账](../../../ledger/daily/2026/2026-12-03.md)。
 
 ### P3 SSH AI 与收尾
 
@@ -500,7 +504,7 @@ R-1、B-1、B-2 已通过，证据及双版回归见 [12-03 日账](../../ledger
 2. SSH 测试 S-1/S-2/W-1；文档。
 3. 执行全量回归。按 v5 的 67/114 判据复跑候选双版及底座门，更新台账和任务书后提交。
 
-S-1、S-2、W-1 的实测结果与证据见 [12-03 日账](../../ledger/daily/2026/2026-12-03.md#plan-1-p3--ssh-ai-与装机流程收尾)。
+S-1、S-2、W-1 的实测结果与证据见 [12-03 日账](../../../ledger/daily/2026/2026-12-03.md#plan-1-p3--ssh-ai-与装机流程收尾)。
 
 > 每个 commit 显式 `git add <路径>` + `git commit -F <消息文件>`；不 push；
 > 每批跑 `check_tree`；MANIFEST 先 add 新文件再生成。
