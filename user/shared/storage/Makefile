@@ -28,9 +28,9 @@ LIB := libaikstore.a
 SQLITE_LIB := libsqlite3.a
 OBJS := store_json.o store_gzip.o store_npz.o store_npz_write.o \
 	store_snapshot.o store_wal.o store_sqlite.o
-TESTS := tests/test_store_json tests/test_store_npz tests/test_npz_write \
-	tests/test_store_snapshot tests/test_store_wal \
-	tests/test_store_snapshot_write tests/test_store_sqlite
+TESTS := ../../../tests/shared/storage/tests/test_store_json ../../../tests/shared/storage/tests/test_store_npz ../../../tests/shared/storage/tests/test_npz_write \
+	../../../tests/shared/storage/tests/test_store_snapshot ../../../tests/shared/storage/tests/test_store_wal \
+	../../../tests/shared/storage/tests/test_store_snapshot_write ../../../tests/shared/storage/tests/test_store_sqlite
 
 all: $(LIB) $(SQLITE_LIB)
 
@@ -69,36 +69,36 @@ store_sqlite.o: store_sqlite.c ../../../user/shared/include/store/store_sqlite.h
 	$(SQLITE_DIR)/sqlite3.h
 	$(CC) $(CFLAGS) -I$(SQLITE_DIR) -c -o $@ store_sqlite.c
 
-tests/test_store_json: tests/test_store_json.c $(LIB)
-	$(CC) $(CFLAGS) -o $@ tests/test_store_json.c $(LIB) $(LDLIBS)
+../../../tests/shared/storage/tests/test_store_json: ../../../tests/shared/storage/tests/test_store_json.c $(LIB)
+	$(CC) $(CFLAGS) -o $@ ../../../tests/shared/storage/tests/test_store_json.c $(LIB) $(LDLIBS)
 
-tests/test_store_npz: tests/test_store_npz.c $(LIB)
-	$(CC) $(CFLAGS) -o $@ tests/test_store_npz.c $(LIB) $(LDLIBS)
+../../../tests/shared/storage/tests/test_store_npz: ../../../tests/shared/storage/tests/test_store_npz.c $(LIB)
+	$(CC) $(CFLAGS) -o $@ ../../../tests/shared/storage/tests/test_store_npz.c $(LIB) $(LDLIBS)
 
-tests/test_npz_write: tests/test_npz_write.c $(LIB)
-	$(CC) $(CFLAGS) -o $@ tests/test_npz_write.c $(LIB) $(LDLIBS)
+../../../tests/shared/storage/tests/test_npz_write: ../../../tests/shared/storage/tests/test_npz_write.c $(LIB)
+	$(CC) $(CFLAGS) -o $@ ../../../tests/shared/storage/tests/test_npz_write.c $(LIB) $(LDLIBS)
 
-tests/test_store_snapshot: tests/test_store_snapshot.c $(LIB)
-	$(CC) $(CFLAGS) -o $@ tests/test_store_snapshot.c $(LIB) $(LDLIBS)
+../../../tests/shared/storage/tests/test_store_snapshot: ../../../tests/shared/storage/tests/test_store_snapshot.c $(LIB)
+	$(CC) $(CFLAGS) -o $@ ../../../tests/shared/storage/tests/test_store_snapshot.c $(LIB) $(LDLIBS)
 
-tests/test_store_wal: tests/test_store_wal.c $(LIB)
-	$(CC) $(CFLAGS) -o $@ tests/test_store_wal.c $(LIB) $(LDLIBS)
+../../../tests/shared/storage/tests/test_store_wal: ../../../tests/shared/storage/tests/test_store_wal.c $(LIB)
+	$(CC) $(CFLAGS) -o $@ ../../../tests/shared/storage/tests/test_store_wal.c $(LIB) $(LDLIBS)
 
-tests/test_store_snapshot_write: tests/test_store_snapshot_write.c $(LIB)
-	$(CC) $(CFLAGS) -o $@ tests/test_store_snapshot_write.c $(LIB) $(LDLIBS)
+../../../tests/shared/storage/tests/test_store_snapshot_write: ../../../tests/shared/storage/tests/test_store_snapshot_write.c $(LIB)
+	$(CC) $(CFLAGS) -o $@ ../../../tests/shared/storage/tests/test_store_snapshot_write.c $(LIB) $(LDLIBS)
 
-tests/test_store_sqlite: tests/test_store_sqlite.c $(LIB) $(SQLITE_LIB)
-	$(CC) $(CFLAGS) -I$(SQLITE_DIR) -o $@ tests/test_store_sqlite.c \
+../../../tests/shared/storage/tests/test_store_sqlite: ../../../tests/shared/storage/tests/test_store_sqlite.c $(LIB) $(SQLITE_LIB)
+	$(CC) $(CFLAGS) -I$(SQLITE_DIR) -o $@ ../../../tests/shared/storage/tests/test_store_sqlite.c \
 		$(LIB) $(SQLITE_LIB) -lpthread -lm -lz
 
 test: $(TESTS)
-	./tests/test_store_json
-	./tests/test_store_npz
-	./tests/test_npz_write
-	./tests/test_store_snapshot
-	./tests/test_store_wal
-	./tests/test_store_snapshot_write
-	./tests/test_store_sqlite
+	../../../tests/shared/storage/tests/test_store_json
+	../../../tests/shared/storage/tests/test_store_npz
+	../../../tests/shared/storage/tests/test_npz_write
+	../../../tests/shared/storage/tests/test_store_snapshot
+	../../../tests/shared/storage/tests/test_store_wal
+	../../../tests/shared/storage/tests/test_store_snapshot_write
+	../../../tests/shared/storage/tests/test_store_sqlite
 
 clean:
 	rm -f $(OBJS) $(LIB) sqlite3.o $(SQLITE_LIB) $(TESTS)

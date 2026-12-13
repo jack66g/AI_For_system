@@ -40,7 +40,7 @@ root 运行，则目录 root 属主 + setpriv --reuid=nobody 降权运行（任�
 
 用法
 ----
-  python3 user/sme/service/tests/test_factory_config.py \\
+  python3 tests/sme/service/tests/test_factory_config.py \\
       --aikd user/sme/service/aikd \\
       --config /tmp/sme-factory/sme.config.json \\
       --seed ~/w7i-rootfs/usr/local/share/aikernel/sme-seed.jsonl \\
@@ -1208,12 +1208,12 @@ GROUPS = {"a": group_a, "b": group_b, "c": group_c, "d": group_d, "e": group_e}
 def main(argv):
     ap = argparse.ArgumentParser(description="出厂配置记忆层验证")
     ap.add_argument("--aikd", default=os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                                   "..", "aikd"))
+                                                   "..", "..", "..", "..", "user", "sme", "service", "aikd"))
     ap.add_argument("--config", required=True,
                     help="出厂配置的可读副本（调用方用 sudo cp 到临时目录）")
     ap.add_argument("--seed", required=True, help="出厂 sme-seed.jsonl")
     ap.add_argument("--static", default=os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                                     "..", "static"))
+                                                     "..", "..", "..", "..", "user", "sme", "service", "static"))
     ap.add_argument("--evidence", default=None, help="证据目录（缺省 <tmp>/evidence）")
     ap.add_argument("--tmpdir", default=None)
     ap.add_argument("--only", default="a,b,c,d,e", help="只跑指定组，逗号分隔")

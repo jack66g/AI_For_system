@@ -10,7 +10,7 @@
 #   make -C user/sme/engine -j1 test     # 构建并运行 test_engine + test_dynamics
 #   make -C user/sme/engine -j1 clean all test
 #
-# T4e-E1-B：新增 tests/test_dynamics（consolidation/compression 差分测试，
+# T4e-E1-B：新增 ../../../tests/sme/engine/tests/test_dynamics（consolidation/compression 差分测试，
 # 数据走 $AIK_PARITY_VECTORS，默认 $HOME/aikernel-longterm/parity/vectors）。
 
 .NOTPARALLEL:
@@ -28,8 +28,8 @@ RETR_LIB := ../retrieval/libaikretrieval.a
 SME_LIB := ../config/libaiksmeconfig.a
 LIB := libaikengine.a
 OBJS := engine.o memory.o
-TESTS := tests/test_engine tests/test_dynamics tests/test_rebuild \
-	tests/test_wal_engine tests/test_mem09
+TESTS := ../../../tests/sme/engine/tests/test_engine ../../../tests/sme/engine/tests/test_dynamics ../../../tests/sme/engine/tests/test_rebuild \
+	../../../tests/sme/engine/tests/test_wal_engine ../../../tests/sme/engine/tests/test_mem09
 
 all: $(LIB)
 
@@ -60,45 +60,45 @@ $(RETR_LIB): $(SPACE_LIB) $(STORE_LIB) FORCE
 $(SME_LIB): $(STORE_LIB) FORCE
 	$(MAKE) -C ../config -j1 all
 
-tests/test_engine: tests/test_engine.c $(LIB) $(SME_LIB) $(RETR_LIB) \
+../../../tests/sme/engine/tests/test_engine: ../../../tests/sme/engine/tests/test_engine.c $(LIB) $(SME_LIB) $(RETR_LIB) \
 	$(SPACE_LIB) $(STORE_LIB)
-	$(CC) $(CFLAGS) -o $@ tests/test_engine.c $(LIB) $(SME_LIB) \
+	$(CC) $(CFLAGS) -o $@ ../../../tests/sme/engine/tests/test_engine.c $(LIB) $(SME_LIB) \
 		$(RETR_LIB) $(SPACE_LIB) $(STORE_LIB) $(LDLIBS)
 
-tests/test_dynamics: tests/test_dynamics.c $(LIB) $(SME_LIB) $(RETR_LIB) \
+../../../tests/sme/engine/tests/test_dynamics: ../../../tests/sme/engine/tests/test_dynamics.c $(LIB) $(SME_LIB) $(RETR_LIB) \
 	$(SPACE_LIB) $(STORE_LIB)
-	$(CC) $(CFLAGS) -o $@ tests/test_dynamics.c $(LIB) $(SME_LIB) \
+	$(CC) $(CFLAGS) -o $@ ../../../tests/sme/engine/tests/test_dynamics.c $(LIB) $(SME_LIB) \
 		$(RETR_LIB) $(SPACE_LIB) $(STORE_LIB) $(LDLIBS)
 
-tests/test_rebuild: tests/test_rebuild.c $(LIB) $(SME_LIB) $(RETR_LIB) \
+../../../tests/sme/engine/tests/test_rebuild: ../../../tests/sme/engine/tests/test_rebuild.c $(LIB) $(SME_LIB) $(RETR_LIB) \
 	$(SPACE_LIB) $(STORE_LIB)
-	$(CC) $(CFLAGS) -o $@ tests/test_rebuild.c $(LIB) $(SME_LIB) \
+	$(CC) $(CFLAGS) -o $@ ../../../tests/sme/engine/tests/test_rebuild.c $(LIB) $(SME_LIB) \
 		$(RETR_LIB) $(SPACE_LIB) $(STORE_LIB) $(LDLIBS)
 
 # T4e-D：Engine WAL 接线（file backend / fsync / 恢复 / checkpoint；
 # 向量走 $AIK_PARITY_VECTORS，默认 $HOME/aikernel-longterm/parity/vectors）
-tests/test_wal_engine: tests/test_wal_engine.c $(LIB) $(SME_LIB) $(RETR_LIB) \
+../../../tests/sme/engine/tests/test_wal_engine: ../../../tests/sme/engine/tests/test_wal_engine.c $(LIB) $(SME_LIB) $(RETR_LIB) \
 	$(SPACE_LIB) $(STORE_LIB)
-	$(CC) $(CFLAGS) -o $@ tests/test_wal_engine.c $(LIB) $(SME_LIB) \
+	$(CC) $(CFLAGS) -o $@ ../../../tests/sme/engine/tests/test_wal_engine.c $(LIB) $(SME_LIB) \
 		$(RETR_LIB) $(SPACE_LIB) $(STORE_LIB) $(LDLIBS)
 
 # MEM-09：记忆表 id 索引与装载路径的线性性（数据自合成，不需要对照向量）
-tests/test_mem09: tests/test_mem09.c $(LIB) $(SME_LIB) $(RETR_LIB) \
+../../../tests/sme/engine/tests/test_mem09: ../../../tests/sme/engine/tests/test_mem09.c $(LIB) $(SME_LIB) $(RETR_LIB) \
 	$(SPACE_LIB) $(STORE_LIB)
-	$(CC) $(CFLAGS) -o $@ tests/test_mem09.c $(LIB) $(SME_LIB) \
+	$(CC) $(CFLAGS) -o $@ ../../../tests/sme/engine/tests/test_mem09.c $(LIB) $(SME_LIB) \
 		$(RETR_LIB) $(SPACE_LIB) $(STORE_LIB) $(LDLIBS)
 
 test: $(TESTS)
-	./tests/test_mem09
-	./tests/test_engine
-	./tests/test_dynamics
-	./tests/test_rebuild
-	./tests/test_wal_engine
+	cd ../../../tests/sme/engine/ && ./tests/test_mem09
+	cd ../../../tests/sme/engine/ && ./tests/test_engine
+	cd ../../../tests/sme/engine/ && ./tests/test_dynamics
+	cd ../../../tests/sme/engine/ && ./tests/test_rebuild
+	cd ../../../tests/sme/engine/ && ./tests/test_wal_engine
 
 # T4e-E1-B：consolidation/compression 差分测试（数据默认
 # $HOME/aikernel-longterm/parity/vectors）
 test-dynamics: $(TESTS)
-	./tests/test_dynamics
+	cd ../../../tests/sme/engine/ && ./tests/test_dynamics
 
 clean:
 	rm -f $(OBJS) $(LIB) $(TESTS)

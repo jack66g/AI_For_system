@@ -44,9 +44,9 @@ max 6076 字节），内容为运维词表的随机拼接。文本长度只影�
 
 用法
 ----
-  python3 user/sme/service/tests/bench_coldstart.py                 # 全量
-  python3 user/sme/service/tests/bench_coldstart.py --sizes 500,1000 --reps 1   # 冒烟
-  python3 user/sme/service/tests/bench_coldstart.py --modes a,b --json /tmp/x.json
+  python3 tests/sme/service/tests/bench_coldstart.py                 # 全量
+  python3 tests/sme/service/tests/bench_coldstart.py --sizes 500,1000 --reps 1   # 冒烟
+  python3 tests/sme/service/tests/bench_coldstart.py --modes a,b --json /tmp/x.json
 
 退出码：0 全部成功；1 有任一档失败或超时（结果仍会输出）；2 参数错误。
 临时数据在 /tmp 下自建自清（--keep 保留），临时起的 aikd 进程用完即杀
@@ -98,8 +98,8 @@ import time
 from datetime import datetime
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-DEFAULT_AIKD = os.path.abspath(os.path.join(HERE, "..", "aikd"))
-DEFAULT_STATIC = os.path.abspath(os.path.join(HERE, "..", "static"))
+DEFAULT_AIKD = os.path.abspath(os.path.join(HERE, "..", "..", "..", "..", "user", "sme", "service", "aikd"))
+DEFAULT_STATIC = os.path.abspath(os.path.join(HERE, "..", "..", "..", "..", "user", "sme", "service", "static"))
 IMPORT_CHUNK_BYTES = 6 * 1024 * 1024      # 服务端请求体上限 8 MiB
 MODES = ("a", "b", "b0")
 MODE_DESC = {

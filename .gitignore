@@ -41,7 +41,7 @@
 /user/ai-runtime/occ/tests/occ_ssereplay
 /user/ai-runtime/sandbox/tests/aik-sandbox
 # 测试运行落盘的差异文件（带扩展名，需点名）
-/user/sme/engine/tests/engine.actual.json
+/tests/sme/engine/tests/engine.actual.json
 /tests/ai-runtime/suite/engine.actual.json
 
 # ---------------------------------------------------------------------------

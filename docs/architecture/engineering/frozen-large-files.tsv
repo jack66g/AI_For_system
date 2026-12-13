@@ -18,12 +18,10 @@ user/services/automount/tests/test_aik_automount.c	4532
 user/ai-runtime/executor/workspace_tools.c	4168
 user/ai-runtime/executor/app_profile.c	4120
 user/ai-runtime/context/acserv.c	4060
-user/sme/service/tests/test_http.c	4058
 user/ai-runtime/sandbox/aik-sandbox.c	4011
 user/ai-runtime/executor/app_ctl.c	4009
 user/desktop/native/canvas_ui.c	3966
 user/ai-runtime/occ/tests/test_tools.c	3822
-user/sme/engine/tests/test_engine.c	3557
 user/ai-runtime/shell/commands/ask_clarify.c	3517
 user/ai-runtime/executor/sched_tools.c	3479
 user/ai-runtime/executor/net_intent.c	3299
