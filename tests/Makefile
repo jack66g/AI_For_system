@@ -28,9 +28,9 @@ console:
 	$(MAKE) -C "$(ROOT)/user/ai-runtime/occ" -j1 test
 	$(MAKE) -C "$(ROOT)/user/console/tui" -j1 test
 	$(MAKE) -C "$(ROOT)/user/console/session" -j1 test
-# P0: shared UI-language switch unit test (own Makefile, in-tree
-# build; its test binary is covered by /user/**/tests/test_* in
-# .gitignore) + the aikctl lang get|set round-trip.
+# P0: shared UI-language switch unit test (own Makefile; source and
+# extensionless binary live under tests/shared/lang/tests/, covered
+# by /tests/**/test_* in .gitignore) + the aikctl lang get|set round-trip.
 	$(MAKE) -C "$(ROOT)/user/shared/lang" -j1 test
 	bash "$(ROOT)/user/services/aikctl/tests/test_lang.sh"
 # The greeter shows the language of the system file; its binary is

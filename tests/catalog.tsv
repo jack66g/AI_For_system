@@ -55,4 +55,4 @@ services	user/services/api/tests	3	module
 services	user/services/tls-gateway/tests	3	module
 services	tests/api/test_act_closed.c	1	standalone
 shared	user/shared/storage/tests	7	module
-shared	user/shared/lang/tests	1	module
+shared	tests/shared/lang/tests	1	module
