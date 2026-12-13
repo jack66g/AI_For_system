@@ -4,7 +4,7 @@
 
 | 技术结构 | 当前入口 |
 | --- | --- |
-| 系统与内核 | [系统总架构](system/system-architecture.md)、[内核模块接口](../../kernel/framework/ARCHITECTURE.md)、[内核变更](../../kernel/framework/CHANGELOG.md) |
+| 系统与内核 | [系统总架构](system/system-architecture.md)、[内核模块接口](../../kernel/framework/ARCHITECTURE.md)、[内核变更](../CHANGELOG.md) |
 | AI 运行时 | [能力矩阵](ai-runtime/capability-matrix.md)、[OCC 能力基线](ai-runtime/occ-capability-baseline.md)、[OCC 桌面服务协议 v0](ai-runtime/occ-protocol-v0.md)、[出厂基线评估备忘（已归档，2026-12-05）](../archive/architecture/ops-baseline-eval-2026-12-05.md) |
 | act/租约写面 | [act/租约写面规格（设计稿，未实现）](../designs/ai-runtime/act-lease-write-surface.md) |
 | 控制台 | [控制台入口](console/console-entry.md)、[装机与启动现状](console/install-boot-flow.md)、[控制台稳定性](console/console-stability.md)、[审计账本与按用户存储](console/audit-and-per-user-store.md)、[两阶段登录与多用户（历史设计）](../designs/console/multi-user-console.md) |
