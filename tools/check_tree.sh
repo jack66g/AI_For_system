@@ -38,7 +38,6 @@ ELF_ALLOW=(
 # 运行报告（每次生成/测试都会重写的文本产物）——不得再被跟踪
 RUN_REPORTS=(
     user/ai-runtime/executor/tools_report.txt
-    user/ai-runtime/occ/tests/orch_b2_report.txt
     tests/ai-runtime/occ/tests/orch_b2_report.txt
 )
 # 密钥扫描豁免：路径|模式|字面量sha256|理由
@@ -66,18 +65,15 @@ MUST_IGNORE=(     # 构建产物：必须被忽略
     user/ai-runtime/occ/occ.d user/ai-runtime/occ/obj/x.o
     user/services/event-stream/obj/reuse/x.o tests/ai-runtime/suite/__pycache__/x.pyc tests/ai-runtime/suite/test_x.pyc
     agent/ai/build/x.o agent/ai/build-gcm/x.o agent/ai/build-compat/x.o
-    tests/ai-runtime/suite/test_x tests/services/aipd/tests/test_x user/ai-runtime/occ/tests/test_x
     tests/ai-runtime/suite/test_x tests/services/aipd/tests/test_x tests/ai-runtime/occ/tests/test_x
     tests/console/tui/test_x tests/services/event-stream/tests/test_x tests/services/api/tests/test_x
     tests/ai-runtime/suite/netlink_probe tests/ai-runtime/suite/w10b_tls_probe tests/ai-runtime/suite/w10b_tls_probe_asan
     tests/services/event-stream/tests/ai_inject tests/services/event-stream/tests/pq_dump
-    user/ai-runtime/occ/tests/occ_smoke user/ai-runtime/sandbox/tests/aik-sandbox
     tests/ai-runtime/occ/tests/occ_smoke tests/ai-runtime/sandbox/tests/aik-sandbox
     user/input-method/aikime/tests/mock_fbterm
     user/ai-runtime/aik-compat user/ai-runtime/aik-gcm user/services/event-stream/aik-pqdump user/services/api/aikerneld-api
     user/sme/service/smehttp user/ai-runtime/context/autocondensed user/ai-runtime/aikernel-shell
     user/ai-runtime/ai user/ai-runtime/aik-sandbox user/ai-runtime/sandbox/aik-sandbox
-    user/ai-runtime/executor/tools_report.txt user/ai-runtime/occ/tests/orch_b2_report.txt
     user/ai-runtime/executor/tools_report.txt tests/ai-runtime/occ/tests/orch_b2_report.txt
     tests/ai-runtime/suite/engine.actual.json
     kernel/overlays/kernel/x.o kernel/overlays/kernel/x.ko kernel/overlays/kernel/x.mod
@@ -87,7 +83,6 @@ MUST_IGNORE=(     # 构建产物：必须被忽略
 )
 MUST_TRACK=(       # 源码、夹具、白名单二进制、冻结基线：不得被忽略
     tests/services/aipd/tests/test_x.c tests/services/aipd/tests/test_x.h tests/services/aipd/tests/test_x.py
-    user/input-method/aikime/tests/mock_fbterm.cpp user/ai-runtime/occ/tests/mock_llm.py
     user/input-method/aikime/tests/mock_fbterm.cpp tests/ai-runtime/occ/tests/mock_llm.py
     tests/services/aipd/tests/test_x.sh tests/ai-runtime/suite/test_x.json tests/ai-runtime/suite/test_x.tsv
     tests/ai-runtime/suite/test_x.golden tests/ai-runtime/suite/test_x/fixture.bin tests/ai-runtime/suite/Makefile

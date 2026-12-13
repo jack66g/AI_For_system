@@ -36,11 +36,8 @@
 /tests/ai-runtime/suite/demo_sandbox_chain
 /tests/services/event-stream/tests/ai_inject
 /tests/services/event-stream/tests/pq_dump
-/user/ai-runtime/occ/tests/occ_reqbuild
 /tests/ai-runtime/occ/tests/occ_reqbuild
-/user/ai-runtime/occ/tests/occ_smoke
 /tests/ai-runtime/occ/tests/occ_smoke
-/user/ai-runtime/occ/tests/occ_ssereplay
 /tests/ai-runtime/occ/tests/occ_ssereplay
 /tests/ai-runtime/sandbox/tests/aik-sandbox
 # 测试运行落盘的差异文件（带扩展名，需点名）
@@ -112,7 +109,6 @@ __pycache__/
 #    冻结基线类生成物（tools.json、tool_catalog.txt 等）不在此列，照常入库。
 # ---------------------------------------------------------------------------
 /user/ai-runtime/executor/tools_report.txt
-/user/ai-runtime/occ/tests/orch_b2_report.txt
 /tests/ai-runtime/occ/tests/orch_b2_report.txt
 
 # ---------------------------------------------------------------------------
