@@ -2,7 +2,6 @@ domain	path	tracked_items	kind
 ai-runtime	tests/ai-runtime/context	7	module
 ai-runtime	tests/ai-runtime/observation	3	module
 ai-runtime	tests/ai-runtime/sandbox/tests	7	module
-ai-runtime	tests/ai-runtime/executor/test_sandbox_stubs.c	1	legacy
 ai-runtime	tests/ai-runtime/sandbox/build_guest_initramfs.sh	1	standalone
 ai-runtime	tests/ai-runtime/sandbox/qemu/w42-build-initramfs.sh	1	standalone
 ai-runtime	tests/ai-runtime/sandbox/qemu/w42-qemu-drill.sh	1	standalone
