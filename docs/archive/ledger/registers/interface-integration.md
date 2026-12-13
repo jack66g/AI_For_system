@@ -70,3 +70,9 @@
 
 上表更新四条现行注记，原 14 条分类统计作为 11-05/11-09 历史。实跑及任务状态继续记到
 [任务书](../../plans/integrated-system/task-book.md) 和 [DEV-LOG](../history/development-log-through-2026-11-29.md)。
+## 2026-12-13 归档注记（R13-6、R16-10；归档索引单只追加，以上原文一字未改）
+
+本册按 R13-6 自 `docs/ledger/registers/` 归档至 `docs/archive/ledger/registers/`。两点注记：
+
+- **I-1 至 I-14 裁决表入口保留**：上方裁决表仍是 AIF-05(f) 的输入（R13-6），从归档取用；本册归档后不再更新，实跑与任务状态以任务书为准。
+- **裸名 MASTER-PLAN.md 指哪一份（R16-10）**：本册头部「依据」一行写的裸名 `MASTER-PLAN.md` 指 `docs/archive/legacy-longterm/MASTER-PLAN.md`（11-05 当时的版本，内容为「全 C 重构总计划 v0.1」草稿）；archive/、attic/ 另有同名件，内容不同，勿混。
