@@ -33,6 +33,19 @@ USER_STATE_DIRS = (
 )
 DESKTOP_COMPONENTS = ("aik-desktop", "aik-desktop-x11",
                       "aik-desktop-x11-runtime", "aik-desktop-web")
+# The desktop probe scripts copied into the guest, with every sibling
+# helper they import: the guest python3 runs them from one directory by
+# file name, so a missing helper is an ImportError before any check runs.
+# Module constants so tests can hold this list against the imports of the
+# scripts themselves.  test_x11.py ships only with an X11 package.
+DESKTOP_PROBE_FILES = (
+    ("tests/desktop/native/test_preview.py", "test_preview.py", "0644"),
+    ("tests/desktop/native/test_canvas.py", "test_canvas.py", "0644"),
+    ("tests/desktop/native/frame_input.py", "frame_input.py", "0644"),
+)
+DESKTOP_PROBE_X11_FILES = (
+    ("tests/desktop/native/test_x11.py", "test_x11.py", "0644"),
+)
 
 
 def component_state(component):
@@ -127,16 +140,16 @@ done
 
 
 def seed_desktop_probe(build_dir, package, x11_package):
-    tests = Path(bench.REPO) / "tests/desktop/native"
-    files = [
-        (tests / "test_preview.py", "test_preview.py", "0644"),
-        (tests / "test_canvas.py", "test_canvas.py", "0644"),
+    repo = Path(bench.REPO)
+    files = [(repo / relative, name, mode)
+             for relative, name, mode in DESKTOP_PROBE_FILES]
+    files.extend((
         (build_dir / "test_occ_database", "test_occ_database", "0755"),
         (package, "desktop.tar.gz", "0644"),
         # The fixture uses the guest Python sqlite3 module; product OCC and
         # the graphical clients link their SQLite implementation statically.
         (Path("/usr/lib/x86_64-linux-gnu/libsqlite3.so.0"), "libsqlite3.so.0", "0644"),
-    ]
+    ))
     if x11_package:
         xwininfo = Path(bench.STATE) / "fixture-xwininfo"
         xwininfo.write_text(
@@ -144,12 +157,14 @@ def seed_desktop_probe(build_dir, package, x11_package):
             'base=$(dirname -- "$0")\n'
             'LD_LIBRARY_PATH="$base/xwininfo-lib" exec "$base/xwininfo.real" "$@"\n'
         )
+        files.extend(
+            (repo / relative, name, mode)
+            for relative, name, mode in DESKTOP_PROBE_X11_FILES)
         files.extend((
             (xwininfo, "xwininfo", "0755"),
             (Path("/usr/bin/xwininfo"), "xwininfo.real", "0755"),
             (Path("/usr/lib/x86_64-linux-gnu/libxcb-shape.so.0"),
              "xwininfo-lib/libxcb-shape.so.0", "0644"),
-            (tests / "test_x11.py", "test_x11.py", "0644"),
             (x11_package, "desktop-x11.tar.gz", "0644"),
         ))
     for source, _, _ in files:

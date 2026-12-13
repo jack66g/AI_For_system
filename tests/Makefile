@@ -195,6 +195,7 @@ packaging:
 	python3 "$(ROOT)/tests/packaging/test_voice_model.py"
 	python3 "$(ROOT)/tests/packaging/test_ssh_ai.py"
 	python3 "$(ROOT)/tests/packaging/test_image_manifest.py"
+	python3 "$(ROOT)/tests/packaging/test_edition_fixture.py"
 
 # B5-3：netlink 人类写面（固定面/审计/非 tty/EACCES）+ 既有 batch 编码。
 # 新套件直接链 cmd_netlink.c 的 NL_CTRL_PARSE_ONLY 纯函数面，无需 AI 内核。
