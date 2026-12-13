@@ -1,6 +1,6 @@
 # AIKernel — AI 主体接管 Linux 的控制系统
 
-[项目文档](docs/README.md) · [文档规范](docs/documentation-standard.md)
+[项目文档](docs/README.md) · [文档规范](docs/standards/documentation-standard.md)
 > 正式交付基线 **0.1.0-alpha.17.15.0 v5**（2026-12-01，B7 双 ISO 与桌面可卸）· 出厂内核 **Linux 6.18.66**（GPL-2.0）· 候选源码以仓库 HEAD 为准
 > 仓库用于审计与构建，保存源码、配方及少量历史同源锚；ISO、完整 rootfs、现场证据与私有凭据由宿主工作区管理。
 
@@ -81,7 +81,8 @@ make test     # run_all + 六套记忆门禁 + 能力审计，统一汇总
 | [architecture](docs/architecture/README.md) | 系统架构、运行时、控制台、桌面协议、记忆、遥测、构建与出厂。 |
 | [ledger](docs/ledger/README.md) | 每日台账与历史验收依据。 |
 | [plans](docs/plans/README.md) | 控制台、GUI 桌面及带桌面的整机联调。 |
-| [misc](docs/misc/README.md) | 归档与已替代材料。 |
+| 归档 | 冻结与已替代材料（docs/archive/，随归档层第二批进仓；入口页立起后链接）。 |
+| [CHANGELOG](docs/CHANGELOG.md) | 系统变更记录（自 kernel/framework/CHANGELOG.md 移入）。 |
 
 仓内 `docs/` 保存随仓交付的技术契约和索引；执行任务书、每日推进、私有验收材料、
 制品与证据由宿主工作区维护。宿主工作区同时保留 `artifacts/<version>/` 与证据目录，
