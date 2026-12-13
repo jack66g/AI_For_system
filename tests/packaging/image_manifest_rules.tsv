@@ -93,3 +93,55 @@ tmp	only-b	first-boot	factory/etc/systemd/system/aik-auditd.service:21;factory/e
 var/tmp	only-b	first-boot	factory/etc/systemd/system/aik-auditd.service:21;factory/etc/systemd/system/aik-desktop.service:29
 var/log	only-b	first-boot	factory/etc/systemd/journald.conf:21
 var/log	content	first-boot	factory/etc/systemd/journald.conf:21
+# --- added 2026-12-13 (manifest-20261213 attribution, proposals P1..P25) ---
+# Source: work/gui-refresh/accept/_verify/lead-iso/manifest-20261213/
+# attribution/ (attribution.tsv, rules-proposed.tsv, report.md), applied in
+# the narrowed forms fixed by attribution-review/review.md (M1, S1-S4 and
+# the bookkeeping items N1-N3).  The first reconciliation of the 2026-12-13
+# acceptance machines reported 81 (console) and 85 (desktop) unruled
+# differences; none of them indicated an image or install defect.  This
+# block rules the account-database, first-boot and gauge-side half.  Bench
+# injections are NOT ruled here: they live in
+# image_manifest_bench_expect.tsv (reason=bench), concatenated with this
+# table into one expectation file passed to --expect at run time.
+# Narrowing kept from the review: the account files below list only the
+# classes that actually occurred (no * class), var/spool/cron and
+# root/.cache are exact only-b rows, and root/.occ plus root/.autocondense
+# split the directory (only-b) from the known files inside it.
+# Prefix note (rework S2): the directory rows (var/cache/fontconfig,
+# var/spool/cron, root/.occ, root/.autocondense, root/.cache) are all
+# only-b and carry prefix semantics -- such a row allows only-b
+# differences under its whole subtree; any other difference class showing
+# up inside the subtree stays unruled (fail closed unchanged).
+etc/ssh/ssh_host_dsa_key	only-b	first-boot	factory/etc/systemd/system/ssh-keygen.service:9
+etc/ssh/ssh_host_dsa_key.pub	only-b	first-boot	factory/etc/systemd/system/ssh-keygen.service:9
+etc/subuid	content	first-boot	build/factory_tree_inventory.py:383-387;user/services/aikctl/aikctl:4337
+etc/subuid-	content	first-boot	build/factory_tree_inventory.py:383-387;user/services/aikctl/aikctl:4337
+etc/subgid	content	first-boot	build/factory_tree_inventory.py:383-387;user/services/aikctl/aikctl:4337
+etc/subgid-	content	first-boot	build/factory_tree_inventory.py:383-387;user/services/aikctl/aikctl:4337
+etc/shadow-	meta	first-boot	docs/architecture/console/install-boot-flow.md:80;user/services/aikctl/aikctl:4379
+usr/bin/perl5.34.0	link	distro-package	tests/packaging/compare_rootfs.py:71;tests/packaging/image_manifest.py:183
+usr/bin/uncompress	link	distro-package	tests/packaging/compare_rootfs.py:71;tests/packaging/image_manifest.py:183
+usr/share/fonts/.uuid	only-b	first-boot	packaging/desktop/stage_x11_runtime.py:89-91
+usr/share/fonts/opentype/.uuid	only-b	first-boot	packaging/desktop/stage_x11_runtime.py:89-91
+usr/share/fonts/opentype/noto/.uuid	only-b	first-boot	packaging/desktop/stage_x11_runtime.py:89-91
+usr/share/fonts/truetype/.uuid	only-b	first-boot	packaging/desktop/stage_x11_runtime.py:89-91
+usr/share/fonts/truetype/wqy/.uuid	only-b	first-boot	packaging/desktop/stage_x11_runtime.py:89-91
+usr/share/fonts/X11/.uuid	only-b	first-boot	packaging/desktop/stage_x11_runtime.py:89-91
+usr/share/fonts/X11/misc/.uuid	only-b	first-boot	packaging/desktop/stage_x11_runtime.py:89-91
+usr/local/share/aikernel/fonts/.uuid	only-b	first-boot	packaging/desktop/stage_x11_runtime.py:89-91
+var/cache/fontconfig	only-b	first-boot	packaging/desktop/stage_x11_runtime.py:89-91;docs/ledger/daily/2026/2026-12-01.md:549
+var/spool/cron	only-b	first-boot	factory/etc/systemd/system/aik-cron.service:9
+var/spool/cron/crontabs	only-b	first-boot	factory/etc/systemd/system/aik-cron.service:9
+root/.occ	only-b	first-boot	docs/architecture/ai-runtime/occ-capability-baseline.md:495;BUILD.md:287
+root/.occ/sessions.db	*	first-boot	docs/architecture/ai-runtime/occ-capability-baseline.md:495;BUILD.md:287
+root/.occ/sessions.db-shm	*	first-boot	docs/architecture/ai-runtime/occ-capability-baseline.md:495;BUILD.md:287
+root/.occ/sessions.db-wal	*	first-boot	docs/architecture/ai-runtime/occ-capability-baseline.md:495;BUILD.md:287
+root/.autocondense	only-b	first-boot	user/ai-runtime/context/autocondensed.c:190;factory/README.md:34
+root/.autocondense/config.json	*	first-boot	user/ai-runtime/context/autocondensed.c:190;factory/README.md:34
+root/.autocondense/service.pid	*	first-boot	user/ai-runtime/context/autocondensed.c:190;factory/README.md:34
+root/.cache	only-b	first-boot	acceptance capture 2026-12-13: console-iso.tsv:184 (/etc/legal 267B from the distro base); no in-tree writer found (full-tree grep, busybox/occ binary strings)
+root/.cache/motd.legal-displayed	only-b	first-boot	acceptance capture 2026-12-13: console-iso.tsv:184 (/etc/legal 267B from the distro base); no in-tree writer found (full-tree grep, busybox/occ binary strings)
+root/.aikernel/console-input.last	only-b	first-boot	docs/architecture/console/console-stability.md:167;user/console/tui/tui_input_trace.c:63
+root/aik-console.err	only-b	first-boot	user/console/session/aik-console:154;factory/root/README.md:183
+opt/sme	meta	first-boot	factory/etc/tmpfiles.d/aikernel-runtime.conf:1

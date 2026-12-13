@@ -292,6 +292,86 @@ with tempfile.TemporaryDirectory() as td:
     check(all(rule["evidence"] and rule["evidence"] != "-"
               for rule in shipped), "every shipped rule carries evidence")
 
+    # 9b) the 2026-12-13 additions: the shipped table gained an addition
+    # block (proposals P1..P25 of the manifest-20261213 attribution, in the
+    # review-narrowed forms) and a separate bench-expectation table holds
+    # the bench injections, so the main table stays fail closed on them.
+    bench_path = HERE / "image_manifest_bench_expect.tsv"
+    check(bench_path.is_file(), "bench-expect table exists")
+    if not bench_path.is_file():
+        bench_path = tmp / "missing-bench.tsv"
+        bench_path.write_text("", encoding="utf-8")
+    bench = manifest.load_rules(bench_path)
+    check(len(bench) >= 40, "bench-expect table loads (%d rules)"
+          % len(bench))
+    check(all(rule["class"] in manifest.DIFF_CLASSES + ("*",)
+              for rule in bench), "bench-expect rule classes are valid")
+    check(all(rule["reason"] == "bench" and rule["evidence"]
+              for rule in bench),
+          "every bench-expect row carries reason=bench and evidence")
+
+    # 9c) the added rows must not widen: a match without any directory
+    # separator (a bare top-level name) or a wildcard/empty match would
+    # silence a whole subtree, so widening a rule must turn this test red.
+    marker = "# --- added 2026-12-13"
+    main_text = manifest.DEFAULT_RULES.read_text(encoding="utf-8")
+    check(marker in main_text,
+          "main table carries the 2026-12-13 addition block")
+    tail = main_text[main_text.index(marker):] if marker in main_text else ""
+    added_file = tmp / "added-rules.tsv"
+    added_file.write_text(tail, encoding="utf-8")
+    added = manifest.load_rules(added_file)
+    check(len(added) >= 30, "addition block loads (%d rules)" % len(added))
+    widened = [rule["match"] for rule in added + bench
+               if "/" not in rule["match"]
+               or rule["match"] in ("", "*", "/", ".")]
+    check(not widened, "no whole-tree rows among the additions: %r"
+          % widened)
+    wildcard = [rule["match"] for rule in added + bench
+                if any(ch in rule["match"] for ch in "*?[")]
+    check(not wildcard, "no wildcard characters in added matches: %r"
+          % wildcard)
+
+    # 9d) end to end on synthetic tables: a bench injection alone stays red
+    # under the main table and passes only once the bench table is
+    # appended; a product file changed in neither table stays red in both
+    # runs.
+    iso_tbl = tmp / "bench-iso.tsv"
+    bench_tbl = tmp / "bench-machine.tsv"
+    prod_tbl = tmp / "bench-machine-prod.tsv"
+    bench_records = dict(a)
+    bench_records["root/bat.sh"] = {"type": "file", "mode": 0o700,
+                                    "uid": 0, "gid": 0, "link": "",
+                                    "size": 4, "sha256": "a" * 64}
+    prod_records = dict(bench_records)
+    prod_records["etc/motd"] = dict(a["etc/motd"], sha256="b" * 64)
+    manifest.write_table(a, iso_tbl)
+    manifest.write_table(bench_records, bench_tbl)
+    manifest.write_table(prod_records, prod_tbl)
+    merged_path = tmp / "merged-expect.tsv"
+    merged_path.write_text(
+        main_text + bench_path.read_text(encoding="utf-8"), encoding="utf-8")
+
+    def run_compare(expect_path, machine_tbl):
+        return subprocess.run(
+            [sys.executable, "-B", str(TOOL), "compare", str(iso_tbl),
+             str(machine_tbl), "--expect", str(expect_path)],
+            capture_output=True, text=True)
+
+    base_run = run_compare(manifest.DEFAULT_RULES, bench_tbl)
+    check(base_run.returncode == 1
+          and "UNRULED root/bat.sh only-b" in base_run.stdout,
+          "bench injection stays unruled under the main table alone")
+    merged_run = run_compare(merged_path, bench_tbl)
+    check(merged_run.returncode == 0 and "RESULT PASS" in merged_run.stdout,
+          "bench injection passes once the bench table is appended")
+    prod_run = run_compare(merged_path, prod_tbl)
+    check(prod_run.returncode == 1
+          and "UNRULED etc/motd content" in prod_run.stdout
+          and "UNRULED root/bat.sh" not in prod_run.stdout,
+          "a product content change in neither table still fails after "
+          "the merge")
+
     # -- collector ----------------------------------------------------------
     # 10) image_collect.sh --root produces the same table as collect --root
     col_out = tmp / "collect.tsv"
