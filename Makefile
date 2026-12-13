@@ -217,6 +217,24 @@ iso-precheck:
 	[ -f "$(ISO_SCRIPT)" ] || { echo "iso: 缺 $(ISO_SCRIPT)"; exit 1; }; \
 	echo "iso: 前置通过（root；$(VERSION_FILE)=$$ver；出厂树 $(FACTORY_ROOT) 可写）"
 
+# ============================================================================
+# make source-package —— 源码包（从对象库出，不读工作区未跟踪件）
+#   定义只有一条：全部被跟踪文件，去掉 tests/；docs 在包里。对没有工作区
+#   改动的树，包内容只取决于 HEAD，逐字节可复现。
+#   输出目录用 AIK_SOURCE_PKG_OUT 覆盖；不给则落到构建目录之外的系统临时
+#   目录（mktemp -d 现造）。不写死任何家目录路径，不构建任何件。
+# ============================================================================
+.PHONY: source-package
+source-package:
+	@set -e; \
+	out=$(AIK_SOURCE_PKG_OUT); \
+	if [ -z "$$out" ]; then out="$$(mktemp -d)/aik-source-pkg"; fi; \
+	mkdir -p "$$out"; \
+	head=$$(git --no-optional-locks rev-parse --short HEAD); \
+	tar_name="$$out/aik-source-$$head.tar"; \
+	git --no-optional-locks archive --format=tar --output="$$tar_name" HEAD ':(exclude)tests'; \
+	echo "source-package: $$tar_name (every tracked file minus tests/; docs included)"
+
 # ===========================================================================
 # make clean —— 只清构建产物
 #   - 复用各子目录 clean；仓内跟踪的同源锚二进制（occ / aistreamd / aipd）

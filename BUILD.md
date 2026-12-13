@@ -663,6 +663,19 @@ K17 仅记录本次版本的说明，重跑只保留同版本一条记录。升�
 
 历史版本的打版记录保存在宿主档案，不在树内。
 
+### 源码包（make source-package）
+
+```bash
+make source-package                                       # 包落在系统临时目录，命令行回显路径
+make source-package AIK_SOURCE_PKG_OUT=/absolute/out/dir  # 或指定输出目录（目录可现建）
+```
+
+从 git 对象库（HEAD）出 `aik-source-<短提交号>.tar`：定义只有一条——全部被
+跟踪文件，去掉顶层 `tests/`（第 7 步搬完之前，各模块目录下的测试仍在包里）；
+`docs/` 在包里。不读工作区未跟踪件：树上没有工作区改动时包内容才可复现；
+目标不构建任何件、不写仓内任何路径。核排除面：`git archive --format=tar 
+HEAD ':(exclude)tests'` 与目标同规则，包内无顶层 `tests/` 段。
+
 ## 6. 发布校验清单
 
 - [ ] `make world` 全绿、产物逐件在位（`make world` 末尾打印 `world: 全部一方用户态件在位`）
