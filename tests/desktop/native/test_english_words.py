@@ -260,7 +260,7 @@ def walk(desktop, count, keep=None, en=False):
 	desktop.keys(b"\x06", None)
 	stop("files-search", BESIDE)
 	leave()
-	desktop.click(1010 if en else 1061, 175)
+	desktop.click(1045 if en else 1061, 175)
 	stop("files-sort-menu", BESIDE)
 	leave()
 	desktop.click(1206, 175)
