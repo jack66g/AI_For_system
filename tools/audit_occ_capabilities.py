@@ -129,12 +129,19 @@ OCC_TOOLS = [
      "截 8KB、默认 60s；一调用一区", "W1 免确认；W2 root 控制台需确认，admin/API 拒绝",
      "occ_tools/sandbox.c:18-22,403-601；occ_tools/" + TC + ":3422-3564,3591-3596,3712-3740"),
     ("write", "W1/W2", "宿主", "一句结果文本", "目标域=工作目录∪/tmp∪/var/ai∪$HOME（越界 W2；"
-     "~/.occ、~/.aikernel 恒拒）；≤512KB；写前快照（读原文件打开后按 /proc/self/fd 真实路径复核一次名单，"
-     "命中=快照不取、写也不做——快照是为了可撤回，取不到就不能写）", "域内免确认；越界同 W2 规则",
+     "~/.occ、~/.aikernel 恒拒）；≤512KB；写前快照与写回各过打开后复核（读原文件与写回打开后按 /proc/self/fd"
+     " 真实路径复核一次名单，快照命中=快照不取、写也不做——快照是为了可撤回，取不到就不能写；写回命中="
+     "一个字节都不写、原文件零触碰）；写回经同目录临时文件+rename 原子替换落盘（fsync 后换名；落盘路失败"
+     "清临时件、原文件保持原样，截断之后写失败不留半截文件；属主与权限照既有目标对齐、对不齐=拒绝；"
+     "同目录不可写=如实失败不回退）；写回目标仅限普通文件（fstat 的 S_ISREG 不过=如实拒绝，"
+     "不把 FIFO 等节点换成普通文件）；目标最终分量是符号链接时按旧写法语义把落点解析到链接指向的名字"
+     "（链接保留在原地、不留 0 字节残留）", "域内免确认；越界同 W2 规则",
      TC + ":447-471,845-867,869-928"),
     ("edit", "W1/W2", "宿主", "一句结果文本", "同 write 域；oldString 唯一命中或 replaceAll；"
      "读（替换定位）与写回打开后各按 /proc/self/fd 真实路径复核一次名单（写回先不带 O_TRUNC 打开、"
-     "复核过才截断；任一头命中=整体拒绝，写回命中一个字节都不写、原文件零触碰）；写前快照同 write",
+     "复核过才经同目录临时文件+rename 原子替换落盘——与 write/config_write_network 三处共用同一收口，"
+     "收口限普通文件、符号链接落点解析同 write；任一头命中=整体拒绝，写回命中一个字节都不写、原文件零触碰）；"
+     "写前快照同 write",
      "同 write", TC + ":932-1045"),
     ("rm", "W1/W2", "宿主", "一句结果文本", "同 write 域；仅普通文件与空目录；不落快照",
      "同 write", TC + ":1049-1088"),
@@ -144,7 +151,8 @@ OCC_TOOLS = [
      TC + ":1133-1155"),
     ("config_write_network", "R/W2", "宿主", "show=关键行清单（打开后按 /proc/self/fd 真实路径复核一次名单，"
      "命中件跳过不展示其内容）；write/remove=结果+生效指引",
-     "固定写 /etc/systemd/network/70-static-<iface>.network（写前快照同 write：复核命中=不写）；出厂置位才注册",
+     "固定写 /etc/systemd/network/70-static-<iface>.network（写前快照与写回同 write：复核命中=不写、"
+     "写回经同目录临时文件+rename 原子替换）；出厂置位才注册",
      "show 免确认；write/remove 恒 W2",
      TC + ":253-314,2967-3115,3632-3643；aik-console:155-157,203；aikernel-api.service:12"),
     # ---- B4（2026-11-30）：15 件 typed 只读工具，全部 R；OCC_READ_TOOLS=1 才注册 ----
@@ -1375,18 +1383,28 @@ def source_facts(repo):
       all(f27.values()), str(sorted(k for k, v in f27.items() if not v)))
     F("F28", "打开后复核扩面：间接读面（task read_result/review 结果文件与"
              "md5·contains 证据/编排器 stdout 尾窗/网配展示）与写面（edit 的"
-             "读与写回、write·config_write_network 写前快照）各按 /proc/self/fd"
-             "真实路径再判一次名单；edit 写回先不带 O_TRUNC 打开、复核过才截断；"
-             "快照复核命中=-2 专用码（调用方拒绝写）；read_result 归一失败即拒、"
-             "读门前判过的归一路径",
+             "读与写回、write·config_write_network 的写前快照与写回）各按 "
+             "/proc/self/fd 真实路径再判一次名单；三处写回共用同一收口——"
+             "先不带 O_TRUNC 打开、复核过才经同目录临时文件+rename 原子替换"
+             "落盘（临时文件描述符同过复核；落盘路失败清临时件、原文件保持"
+             "原样）；收口限普通文件（S_ISREG 不过=拒绝，不把 FIFO 等节点换"
+             "成普通文件）、目标最终分量是符号链接时落点解析到链接指向的名"
+             "字（链接保留、无残留）；快照复核命中=-2 专用码（调用方拒绝写）；"
+             "read_result 归一失败即拒、读门前判过的归一路径",
       "char *read_file_head(const char *path, size_t max, int *deny)" in tc
       and "occ_read_fd_denied(wfd)" in tc
+      and "occ_read_fd_denied(tfd)" in tc
       and "if (errno == EPERM)" in tc and "return -2;" in tc
       and "read_whole(abs_path, 64 * 1024 * 1024, &data, &len, audit_tool)" in tc
       and "occ_read_rel_denied(\"review\", buf, cap, hit)" in rvc
       and "occ_read_fd_denied(fileno(f))" in rvc
       and "occ_read_fd_denied(fd)" in orchc
-      and "occ_read_fd_denied(fileno(f))" in tc)
+      and "occ_read_fd_denied(fileno(f))" in tc
+      and "rename(tmp, dst)" in tc
+      and "S_ISREG(st.st_mode)" in tc
+      and "readlink(cur, tgt, sizeof(tgt) - 1)" in tc
+      and "fchmod(tfd, st.st_mode & 07777)" in tc
+      and "fchown(tfd, st.st_uid, st.st_gid)" in tc)
     F("F14", "出厂 policy：root=privileged / wheel=confirmed / default=restricted",
       re.search(r"\[root\]\s*\nmode\s*=\s*privileged", pol) is not None
       and re.search(r"\[wheel\]\s*\nmode\s*=\s*confirmed", pol) is not None
@@ -2997,7 +3015,7 @@ def render_markdown(rep):
              "审计一行 DENY confirm=protected；grep/glob 走查剪枝；read/grep（grep 经 read_whole，read 同）与 file_hash 在打开文件之后、读第一个字节之前按 /proc/self/fd 的真实路径再判一次名单（检查与使用之间的时间窗；解析不出来按拒）。"
              "间接读面（路径不经模型直接参数：task read_result 的结果文件、review 的结果文件与 md5/contains 证据、编排器的 stdout 尾窗、网配展示的每件配置）打开前共用同一份判定 occ_read_denied，相对写法先按进程工作目录归一成绝对路径，解析不出来按读不到处理（拒绝明细分开说：命中名单≠读不到，归一后放不下不冒充命中）。"
              "task read_result 归一失败=拒绝不再放行，读的就是门前判过的那条归一路径。间接读点打开之后、读第一个字节之前也按 /proc/self/fd 的真实路径再判一次名单：命中即关掉（review 结果文件按「缺失」不通过、证据按不成立、编排器尾窗如实缺席、网配展示跳过该件），一行 DENY/protected 审计。"
-             "写面：edit 的读（替换定位）与写回、write 与 config_write_network 的写前快照读原文件，同样过打开后复核；edit 写回先不带 O_TRUNC 打开、复核过才截断（命中一个字节都不写、原文件零触碰），读或写任何一头命中=这次编辑整体拒绝；快照命中=快照不取、随后的写也不做（快照是为了可撤回，取不到就不能写）。"
+             "写面：edit 的读（替换定位）与写回、write 与 config_write_network 的写前快照读原文件与写回打开，同样过打开后复核；三处写回共用同一收口——先不带 O_TRUNC 打开、按 /proc/self/fd 的真实路径复核一次名单（命中=一个字节都不写、原文件零触碰，读或写任何一头命中=这次写整体拒绝），核过才经同目录临时文件+rename 原子替换落盘：临时文件描述符同过一次复核（同目录本身可被换链）、落满 fsync、属主与权限照既有目标对齐（fchmod/fchown 对不齐=拒绝，不换属主），rename 原子换名——截断之后写失败不再把文件留在半截或空的状态，目标只有原内容或完整新内容两种状态；落盘路任何一步失败清掉临时件、原文件保持原样，回话如实说失败（同目录不可写=如实失败，不回退旧的直接截断写法）；写回目标仅限普通文件（fstat 的 S_ISREG 不过=如实拒绝，不把 FIFO 等节点悄悄换成普通文件）；目标最终分量是符号链接时按旧写法语义把落点解析到链接指向的名字——链接保留在原地、内容落到链接指向的名字、不留 0 字节残留（已存在的链接门前已 realpath 全解析，不受这段影响）；快照命中=快照不取、随后的写也不做（快照是为了可撤回，取不到就不能写）。"
              "/proc、/sys、/dev 与流状态目录只拦 file_hash 不拦这三件（范围只有凭据与审计类）。上限不变：单文件 4MB、含 NUL 拒读、默认 500 行/次、glob 200 项、grep 100 行、结果截 8KB。")
     L.append("- bash 的 workdir：显式给出且落在受保护树（~/.aikernel、~/.occ）=门前恒拒（不进沙箱、"
              "一行 DENY confirm=protected、与写工具同一句拒绝文案，任何档位与确认不豁免；执行面 sb_nonroot_workdir 另有同判定兜底）；"

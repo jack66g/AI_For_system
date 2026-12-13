@@ -1,6 +1,6 @@
 {
  "schema": "aik-occ-audit/1",
- "generated_at": "2026-12-12T14:55:04+0800",
+ "generated_at": "2026-12-13T00:40:04+0800",
  "core": {
   "params": {
    "admin_sandbox": "no"
@@ -424,7 +424,7 @@
    "conntrack 计数与查询",
    "文件校验和（sha256sum，宿主文件）"
   ],
-  "mapping_sha256": "e0fd8ec7ccee6379306189f8a439568ac3b412e2fca23a30f7c503625aa09b07"
+  "mapping_sha256": "bcbb8d5528914456e6926c7adcd1268a3700323f2cf15cce9821b93f63624e2d"
  },
  "old_view": {
   "objects_total": 97,
@@ -631,7 +631,7 @@
   },
   {
    "id": "F28",
-   "desc": "打开后复核扩面：间接读面（task read_result/review 结果文件与md5·contains 证据/编排器 stdout 尾窗/网配展示）与写面（edit 的读与写回、write·config_write_network 写前快照）各按 /proc/self/fd真实路径再判一次名单；edit 写回先不带 O_TRUNC 打开、复核过才截断；快照复核命中=-2 专用码（调用方拒绝写）；read_result 归一失败即拒、读门前判过的归一路径",
+   "desc": "打开后复核扩面：间接读面（task read_result/review 结果文件与md5·contains 证据/编排器 stdout 尾窗/网配展示）与写面（edit 的读与写回、write·config_write_network 的写前快照与写回）各按 /proc/self/fd 真实路径再判一次名单；三处写回共用同一收口——先不带 O_TRUNC 打开、复核过才经同目录临时文件+rename 原子替换落盘（临时文件描述符同过复核；落盘路失败清临时件、原文件保持原样）；收口限普通文件（S_ISREG 不过=拒绝，不把 FIFO 等节点换成普通文件）、目标最终分量是符号链接时落点解析到链接指向的名字（链接保留、无残留）；快照复核命中=-2 专用码（调用方拒绝写）；read_result 归一失败即拒、读门前判过的归一路径",
    "ok": true,
    "detail": ""
   },

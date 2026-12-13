@@ -58,6 +58,63 @@ enum ai_policy_mode ai_policy_mode_for_uid(uid_t uid)
 	return AI_POLICY_MODE_CONFIRMED;
 }
 
+/* 时间窗测试钩子的强定义（压过 tools.c 的弱空实现；生产二进制不含
+ * 这段，也不引用任何环境变量名）：OCC_TEST_SWAP_FROM/OCC_TEST_SWAP_
+ * TO 都设、非空，且 path 落在 FROM 之下时，把 FROM 改名挪走、原位换
+ * 成指向 TO 的符号链接；OCC_TEST_SWAP_AT=N 选准从第 N 次调用起才换
+ * （config_write_network 的 write 链有两个打开点：写前快照=第 1 跳、
+ * 写回=第 2 跳，用它选准接住哪一跳）。只做调用方本就能做的
+ * rename+symlink，不提权、不绕过判定（打开后的 /proc/self/fd 复核照
+ * 常把关）。test_tools.c、test_read_tools.c 各持一份同款强定义（各
+ * 自程序里恰一个）。 */
+void occ_test_dir_swap_hook(const char *path)
+{
+	const char *from = getenv("OCC_TEST_SWAP_FROM");
+	const char *to = getenv("OCC_TEST_SWAP_TO");
+	const char *at = getenv("OCC_TEST_SWAP_AT");
+	static char last_at[16];
+	static int cnt;
+	char bak[4200];
+	size_t fl;
+	long atn = 0;
+
+	if (!path || !from || !from[0] || !to || !to[0])
+		return;
+	if (at && at[0]) {
+		if (strcmp(at, last_at)) {
+			snprintf(last_at, sizeof(last_at), "%s", at);
+			cnt = 0;
+		}
+		atn = atol(at);
+		if (atn > 0 && ++cnt < (int)atn)
+			return;		/* 未到序号：这一跳不换 */
+	}
+	fl = strlen(from);
+	if (strncmp(path, from, fl) || path[fl] != '/' ||
+	    fl + sizeof(".swapbak") >= sizeof(bak))
+		return;
+	snprintf(bak, sizeof(bak), "%s.swapbak", from);
+	if (rename(from, bak))
+		return;			/* 挪不动（目录没了等）：不换 */
+	/* 原位已是链接等情形建不出：建不出就作罢——打开后的复核与门前
+	 * 的判定不受影响。 */
+	if (symlink(to, from) && errno != EEXIST)
+		return;
+}
+
+/* 换过的目录分量复原（只有换过才需要换回来） */
+static void wb_restore(const char *from)
+{
+	struct stat lst;
+	char bak[400];
+
+	if (lstat(from, &lst) == 0 && S_ISLNK(lst.st_mode)) {
+		unlink(from);
+		snprintf(bak, sizeof(bak), "%s.swapbak", from);
+		rename(bak, from);
+	}
+}
+
 static void audit_reset(void)
 {
 	g_audit_n = 0;
@@ -100,6 +157,209 @@ static void put(const char *name, const char *content)
 		exit(2);
 	fputs(content, f);
 	fclose(f);
+}
+
+/* 带独立消息身份的执行面（wb 格专用）：run_tool 固定 msg_netcfg——
+ * 快照「首见即定」会让同一目标的后续格跳过快照读、钩子的跳数随之错
+ * 位；每格用各自己的 msg，保证快照跳真的去读。 */
+static void run_tool_wb(const char *args, occ_w2_gate *g, occ_tool_result *r,
+			const char *msg)
+{
+	occ_tool_ctx c;
+
+	memset(&c, 0, sizeof(c));
+	c.workdir = "/tmp";
+	c.session_id = "wb_ses";
+	c.msg_id = msg;
+	c.trace_dir = "/tmp/netcfg-test-trace";
+	c.snaproot = "/tmp/netcfg-test-snap";
+	c.w2 = g;
+	memset(r, 0, sizeof(*r));
+	occ_tool_exec(&c, OCC_T_NETCFG, "call_netcfg", args, r);
+}
+
+/* ---- config_write_network 写回的打开后复核 ----
+ * write 链的时间窗跳：写前快照=第 1 跳、写回=第 2 跳。写回的 fopen
+ * "wb"（旧码）既没有复核也没有钩子缝——写回跳换链（AT=2）时旧码全
+ * 程无换链、断言「写回被拒」恒红（快照打开与写回打开之间的换链竞争
+ * 窗口没有复核拦着）。快照跳换链（AT=1）的那一头前单已接复核（快照
+ * 命中=-2 快照不取、写也不做），本组两格在两边源码上都绿=回归钉：
+ * 本单写回收口不动它。夹具密钥一律假值。（write 工具写回的同一件事
+ * 在 test_tools.c。） */
+static void wb_writeback_cells(occ_w2_gate *g)
+{
+	char tmpl[] = "/tmp/netcfg-wb.XXXXXX";
+	char home[300], prot[400], p[300], saved_home[400];
+	char *d;
+	occ_tool_result r;
+
+	d = mkdtemp(tmpl);
+	CK(d != NULL, "wb_fixture_made");
+	if (!d)
+		return;
+	saved_home[0] = '\0';
+	{
+		const char *h = getenv("HOME");
+
+		if (h && h[0])
+			snprintf(saved_home, sizeof(saved_home), "%s", h);
+	}
+	snprintf(home, sizeof(home), "%s/home", d);
+	mkdir(home, 0700);
+	/* 换链落点=会话库树（HOME 口径整树命中拒绝面）：写回目标名固定
+	 * 70-static-<iface>.network，落点在其下同名——树判定不看落点基
+	 * 名。受保护树里的同名件是写穿实况的断言对象。 */
+	if (setenv("HOME", home, 1) != 0)
+		CK(0, "wb_home_set");
+	snprintf(prot, sizeof(prot), "%s/.occ", home);
+	mkdir(prot, 0700);
+	snprintf(prot, sizeof(prot), "%s/.occ/70-static-eth0.network", home);
+	{
+		FILE *f = fopen(prot, "wb");
+
+		if (f) {
+			fputs("Name=PROTECTED-NETCFG-WB-TARGET\n", f);
+			fclose(f);
+		}
+	}
+	/* 被换链的目录里要有普通件（快照跳拿它） */
+	put("70-static-eth0.network",
+	    "[Match]\nName=en*\n\n[Network]\nDHCP=yes\n");
+
+	setenv("OCC_TEST_SWAP_FROM", SB, 1);
+	snprintf(prot, sizeof(prot), "%s/.occ", home);
+	setenv("OCC_TEST_SWAP_TO", prot, 1);
+
+	/* 快照一头命中（AT=1）：快照取不到就不写——前单已接的复核，本单
+	 * 写回收口不动它（回归钉：两边源码上都绿）。 */
+	setenv("OCC_TEST_SWAP_AT", "1", 1);
+	audit_reset();
+	run_tool_wb("{\"action\":\"write\",\"iface\":\"eth0\","
+		    "\"address\":\"192.168.1.10/24\"}", g, &r, "wb_m1");
+	CK(r.text && strstr(r.text, "写前快照被拒") != NULL,
+	   "wb_snap_refused");
+	occ_tool_result_free(&r);
+	{
+		int _deny = 0, _i;
+
+		for (_i = 0; _i < g_audit_n; _i++)
+			if (strstr(g_audit[_i], "result=DENY") &&
+			    strstr(g_audit[_i], "confirm=protected") &&
+			    strstr(g_audit[_i], "tool=config_write_network"))
+				_deny++;
+		CK(_deny == 1, "wb_snap_audit");
+	}
+	snprintf(prot, sizeof(prot), "%s/.occ/70-static-eth0.network",
+		 home);
+	{
+		char buf[300] = "";
+		FILE *f = fopen(prot, "rb");
+
+		if (f) {
+			size_t got = fread(buf, 1, sizeof(buf) - 1, f);
+
+			buf[got] = '\0';
+			fclose(f);
+		}
+		CK(strstr(buf, "PROTECTED-NETCFG-WB-TARGET") != NULL &&
+		   strstr(buf, "Address=192.168.1.10/24") == NULL,
+		   "wb_snap_protected_untouched");
+	}
+	wb_restore(SB);
+
+	/* 写回一头命中（AT=2）：快照拿的是普通件，写回打开时目录已指
+	 * 向受保护树——复核命中即拒：一个字节都不写、受保护件零触碰、
+	 * 恰一行 DENY/protected 审计。 */
+	setenv("OCC_TEST_SWAP_AT", "2", 1);
+	audit_reset();
+	run_tool_wb("{\"action\":\"write\",\"iface\":\"eth0\","
+		    "\"address\":\"192.168.1.10/24\"}", g, &r, "wb_m2");
+	CK(r.text && strstr(r.text, "一个字节都不写") != NULL,
+	   "wb_deny_refused");
+	occ_tool_result_free(&r);
+	{
+		int _deny = 0, _i;
+
+		for (_i = 0; _i < g_audit_n; _i++)
+			if (strstr(g_audit[_i], "result=DENY") &&
+			    strstr(g_audit[_i], "confirm=protected") &&
+			    strstr(g_audit[_i], "tool=config_write_network"))
+				_deny++;
+		CK(_deny == 1, "wb_deny_audit");
+	}
+	{
+		char buf[300] = "";
+		FILE *f = fopen(prot, "rb");
+
+		if (f) {
+			size_t got = fread(buf, 1, sizeof(buf) - 1, f);
+
+			buf[got] = '\0';
+			fclose(f);
+		}
+		CK(strstr(buf, "PROTECTED-NETCFG-WB-TARGET") != NULL &&
+		   strstr(buf, "Address=192.168.1.10/24") == NULL,
+		   "wb_deny_protected_untouched");
+	}
+	wb_restore(SB);
+
+	unsetenv("OCC_TEST_SWAP_FROM");
+	unsetenv("OCC_TEST_SWAP_TO");
+	unsetenv("OCC_TEST_SWAP_AT");
+
+	/* 不命中的正常路径（同一输入；AT=3 超出本链的跳数=钩子在而不
+	 * 触发）：写回逐字节落盘。 */
+	setenv("OCC_TEST_SWAP_FROM", SB, 1);
+	snprintf(prot, sizeof(prot), "%s/.occ", home);
+	setenv("OCC_TEST_SWAP_TO", prot, 1);
+	setenv("OCC_TEST_SWAP_AT", "3", 1);
+	audit_reset();
+	put("70-static-eth0.network",
+	    "[Match]\nName=en*\n\n[Network]\nDHCP=yes\n");
+	run_tool_wb("{\"action\":\"write\",\"iface\":\"eth0\","
+		    "\"address\":\"192.168.1.10/24\"}", g, &r, "wb_m3");
+	CK(r.text && strstr(r.text, "已写入") != NULL, "wb_plain_ok");
+	occ_tool_result_free(&r);
+	snprintf(p, sizeof(p), "%s/70-static-eth0.network", SB);
+	{
+		char buf[300] = "";
+		FILE *f = fopen(p, "rb");
+
+		if (f) {
+			size_t got = fread(buf, 1, sizeof(buf) - 1, f);
+
+			buf[got] = '\0';
+			fclose(f);
+		}
+		CK(strstr(buf, "Address=192.168.1.10/24") != NULL &&
+		   strstr(buf, "Name=eth0") != NULL,
+		   "wb_plain_content");
+	}
+	{
+		int _deny = 0, _i;
+
+		for (_i = 0; _i < g_audit_n; _i++)
+			if (strstr(g_audit[_i], "result=DENY"))
+				_deny++;
+		CK(_deny == 0, "wb_plain_no_deny");
+	}
+	wb_restore(SB);
+	unsetenv("OCC_TEST_SWAP_FROM");
+	unsetenv("OCC_TEST_SWAP_TO");
+	unsetenv("OCC_TEST_SWAP_AT");
+
+	if (saved_home[0])
+		setenv("HOME", saved_home, 1);
+	else
+		unsetenv("HOME");
+	{
+		char cmd[300];
+
+		snprintf(cmd, sizeof(cmd), "rm -rf %s", d);
+		if (system(cmd)) {
+			/* 清场失败不影响判定 */
+		}
+	}
 }
 
 int main(void)
@@ -357,6 +617,11 @@ int main(void)
 			}
 		}
 	}
+
+	/* config_write_network 写回的打开后复核（快照跳与写回跳各一格，
+	 * 外加不换链的正常路径对照） */
+	wb_writeback_cells(&g_open);
+
 	run_tool("{\"action\":\"frobnicate\",\"iface\":\"eth0\"}", &g_open,
 		 &r);
 	CK(r.text && strstr(r.text, "未知 action") != NULL,

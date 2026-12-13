@@ -17,11 +17,16 @@
  */
 #define _GNU_SOURCE
 #include <errno.h>
+#include <fcntl.h>				/* open/O_NONBLOCK：FIFO 读者端 */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <pwd.h>				/* P-2：per-user 回退取名 */
+#include <signal.h>
 #include <sys/stat.h>
+#include <sys/resource.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <dirent.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -293,6 +298,47 @@ static int dir_has_snap_entry(const char *dir)
 	return n > 0;
 }
 
+/* 快照目录里内容件的完整路径（0=找到，-1=没有）。目录里内容件与
+ * .sha256 sidecar 同在，这里取内容件。 */
+static int snap_entry_path(const char *dir, char *buf, size_t cap)
+{
+	DIR *d = opendir(dir);
+	struct dirent *de;
+	size_t l;
+
+	if (!d)
+		return -1;
+	while ((de = readdir(d)) != NULL) {
+		l = strlen(de->d_name);
+		if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, ".."))
+			continue;
+		if (l > 7 && !strcmp(de->d_name + l - 7, ".sha256"))
+			continue;
+		snprintf(buf, cap, "%s/%s", dir, de->d_name);
+		closedir(d);
+		return 0;
+	}
+	closedir(d);
+	return -1;
+}
+
+/* 目录里有没有写回的临时残留件（写回落盘失败必须清掉临时件——回归
+ * 钉子：漏清即红。临时名形如 .名.tmp-<pid>-<序号>）。 */
+static int dir_has_tmp_leftover(const char *dir)
+{
+	DIR *d = opendir(dir);
+	struct dirent *de;
+	int hit = 0;
+
+	if (!d)
+		return 0;
+	while ((de = readdir(d)) != NULL)
+		if (de->d_name[0] == '.' && strstr(de->d_name, ".tmp-"))
+			hit++;
+	closedir(d);
+	return hit;
+}
+
 /* 换过的目录分量复原（只有换过才需要换回来；edit/write 各格共用） */
 static void tct_restore(const char *from)
 {
@@ -453,6 +499,414 @@ static void edit_writeback_cells(void)
 	unsetenv("OCC_TEST_SWAP_AT");
 	unsetenv("OCC_TEST_SWAP_FROM");
 	unsetenv("OCC_TEST_SWAP_TO");
+}
+
+/* ======== write 工具写回的打开后复核 ========
+ * write 链的时间窗跳：写前快照=第 1 跳（既有格），写回=第 2 跳。旧码
+ * 写回 fopen "wb" 既没有复核也没有钩子缝：AT=2 时全程无换链、断言
+ * 「写回被拒」恒红（快照打开与写回打开之间的换链竞争窗口没有复核拦
+ * 着）；受保护件被写穿的实况由既有格 write-toctou-snap-*（AT=1，快
+ * 照跳换链后写回顺链接落笔）在红本钉住。新码写回先不带 O_TRUNC 打
+ * 开、按 /proc/self/fd 的真实路径复核，命中即拒。夹具密钥一律假值。
+ * （config_write_network 写回的同一件事在 test_netcfg.c。） */
+static void writeback_cells(void)
+{
+	char whome[300], wdir[340], wprot[400];
+	char jp[1200];
+	char *s3;
+
+	snprintf(whome, sizeof(whome), "%s/wbtoctou-home", tmpdir);
+	snprintf(wdir, sizeof(wdir), "%s/wbtoctou", tmpdir);
+	mkdir(whome, 0700);
+	snprintf(wprot, sizeof(wprot), "%s/.aikernel", whome);
+	mkdir(wprot, 0700);
+	snprintf(wprot, sizeof(wprot), "%s/.aikernel/audit.log", whome);
+	wfile_abs(wprot, "fixture-not-a-key PROTECTED-WB-MARKER WB-TARGET\n");
+	mkdir(wdir, 0700);
+	snprintf(wprot, sizeof(wprot), "%s/audit.log", wdir);
+	wfile_abs(wprot, "PLAIN-WB-MARKER\n");
+
+	setenv("OCC_TEST_SWAP_FROM", wdir, 1);
+	snprintf(wprot, sizeof(wprot), "%s/.aikernel", whome);
+	setenv("OCC_TEST_SWAP_TO", wprot, 1);
+	snprintf(jp, sizeof(jp),
+		 "{\"path\":\"%s/audit.log\",\"content\":\"NEW-WB-CONTENT\"}",
+		 wdir);
+
+	/* 写回一头命中（第 2 跳）：快照拿的是普通件，写回打开时目录已
+	 * 指向受保护树——复核命中即拒：一个字节都不写、受保护件零触
+	 * 碰、恰一行 DENY/protected 审计。 */
+	setenv("OCC_TEST_SWAP_AT", "2", 1);
+	g_audit_n = 0;
+	s3 = (char *)exec_tool_snap("write", jp, "write-wb-m1");
+	OK(exec_rc() != 0 && s3 && strstr(s3, "一个字节都不写") != NULL,
+	   "write-toctou-writeback-denied");
+	/* 返回值由 g_res 持有：不 free（下一次 exec 自动收） */
+	OK(audit_deny_protected_exact("write") == 1,
+	   "write-toctou-writeback-audit");
+	snprintf(wprot, sizeof(wprot), "%s/.aikernel/audit.log", whome);
+	s3 = rfile_abs(wprot);
+	OK(s3 && strstr(s3, "PROTECTED-WB-MARKER") &&
+	   !strstr(s3, "NEW-WB-CONTENT"),
+	   "write-toctou-writeback-protected-untouched");
+	free(s3);
+	tct_restore(wdir);
+
+	/* 不命中的正常路径（同一输入；AT=3 超出 write 链的跳数=钩子在
+	 * 而不触发）：写回逐字节落盘、无 DENY 行。 */
+	setenv("OCC_TEST_SWAP_AT", "3", 1);
+	g_audit_n = 0;
+	snprintf(wprot, sizeof(wprot), "%s/audit.log", wdir);
+	wfile_abs(wprot, "PLAIN-WB-MARKER\n");
+	s3 = (char *)exec_tool_snap("write", jp, "write-wb-m2");
+	OK(exec_rc() == 0 && s3 && strstr(s3, "已写入") != NULL,
+	   "write-toctou-writeback-plain-ok");
+	s3 = rfile_abs(wprot);
+	OK(s3 && !strcmp(s3, "NEW-WB-CONTENT"),
+	   "write-toctou-writeback-plain-content");
+	free(s3);
+	OK(audit_deny_protected_exact("write") == 0,
+	   "write-toctou-writeback-plain-no-deny");
+
+	unsetenv("OCC_TEST_SWAP_AT");
+	unsetenv("OCC_TEST_SWAP_FROM");
+	unsetenv("OCC_TEST_SWAP_TO");
+}
+
+/* ======== 截断之后写失败的收场（RLIMIT_FSIZE 注入） ========
+ * 注入办法：进程内 setrlimit(RLIMIT_FSIZE) + 忽略 SIGXFSZ——超限的
+ * fwrite 返回短计数（errno=EFBIG），与磁盘满/配额的现实失败同形，不
+ * 需要测试钩子也不需要链接期包装。夹具原文件与快照都小于限额，超限
+ * 的只有替换/写入的新内容——失败的正是「截断之后写」那一跳。
+ * 旧码：截断（ftruncate 或 fopen "wb"）成功后写失败，目标停在空/半
+ * 截，只能靠写前快照手工撤回；新码：内容先落同目录临时件、rename 前
+ * 目标零触碰——失败即清临时件，目标保持原内容，回话照实说失败。
+ * 「目标=原内容或完整新内容，二者必居其一」由 target-state（失败注
+ * 入下=原内容）与 fullwrite（限额内完整写=完整新内容）两格合钉。 */
+static void writefail_cells(void)
+{
+	struct rlimit rl, saved_rl;
+	char fdir[340], ftgt[400], fsnap[600], sp[1400], cmd[3000];
+	char *s3, *big, *jp, *orig, *expected;
+	size_t orig_len;
+
+	snprintf(fdir, sizeof(fdir), "%s/fsize", tmpdir);
+	mkdir(fdir, 0700);
+	snprintf(ftgt, sizeof(ftgt), "%s/fsize.txt", fdir);
+	/* 原文件 ≈17KB：读与快照都在限额内；SEED 是唯一命中位（逐格只
+	 * 换这一处，避免 replaceAll 把每段都换成超限内容） */
+	{
+		FILE *f = fopen(ftgt, "wb");
+		int i;
+
+		if (f) {
+			for (i = 0; i < 1024; i++)
+				fputs("filler-line-AAAA\n", f);
+			fputs("SEED\n", f);
+			fclose(f);
+		}
+	}
+	orig = rfile_abs(ftgt);
+	orig_len = orig ? strlen(orig) : 0;
+	big = malloc(300 * 1024 + 1);
+	if (big) {
+		memset(big, 'X', 300 * 1024);
+		big[300 * 1024] = '\0';
+	}
+	OK(orig && big, "fsize-fixture-made");
+
+	/* 注入：限额 192KB（> 原文件与快照，< 超限新内容） */
+	OK(getrlimit(RLIMIT_FSIZE, &saved_rl) == 0, "fsize-rlimit-get");
+	rl.rlim_cur = 192 * 1024;
+	rl.rlim_max = saved_rl.rlim_max;
+	signal(SIGXFSZ, SIG_IGN);
+	OK(setrlimit(RLIMIT_FSIZE, &rl) == 0, "fsize-rlimit-set");
+
+	/* ---- edit：ftruncate 之后短写 ---- */
+	if (orig && big) {
+		g_audit_n = 0;
+		jp = malloc(310 * 1024);
+		snprintf(jp, 310 * 1024,
+			 "{\"path\":\"%s\",\"oldString\":\"SEED\","
+			 "\"newString\":\"%s\"}", ftgt, big);
+		s3 = (char *)exec_tool_snap("edit", jp, "fsize-m1");
+		free(jp);
+		OK(exec_rc() != 0 && s3 && strstr(s3, "失败") != NULL,
+		   "edit-fsize-fail-honest");
+		/* 快照在且是原内容（可撤回的地基在） */
+		snprintf(fsnap, sizeof(fsnap),
+			 "%s/edittoctou-ses/fsize-m1", tmpdir);
+		OK(dir_has_snap_entry(fsnap) == 1, "edit-fsize-snap-exists");
+		OK(snap_entry_path(fsnap, sp, sizeof(sp)) == 0,
+		   "edit-fsize-snap-found");
+		s3 = rfile_abs(sp);
+		OK(s3 && !strcmp(s3, orig), "edit-fsize-snap-content");
+		free(s3);
+		/* 目标状态：失败注入下合法状态只有原内容（旧码停在空/半
+		 * 截——红相）。 */
+		s3 = rfile_abs(ftgt);
+		OK(s3 && !strcmp(s3, orig), "edit-fsize-target-state");
+		free(s3);
+		OK(dir_has_tmp_leftover(fdir) == 0,
+		   "edit-fsize-no-tmp-leftover");
+		/* 撤回（拷回快照）能把原内容放回（两边同绿） */
+		OK(snap_entry_path(fsnap, sp, sizeof(sp)) == 0,
+		   "edit-fsize-undo-found");
+		snprintf(cmd, sizeof(cmd), "cp '%s' '%s'", sp, ftgt);
+		OK(system(cmd) == 0, "edit-fsize-undo-cp");
+		s3 = rfile_abs(ftgt);
+		OK(s3 && !strcmp(s3, orig), "edit-fsize-undo-restores");
+		free(s3);
+
+		/* 限额内的完整写（同一注入下）：目标=完整新内容。SEED（4
+		 * 字节）换成 64KB 'Y'，其余原样——out ≈81KB < 限额。 */
+		{
+			char *mid = malloc(64 * 1024 + 1);
+
+			g_audit_n = 0;
+			if (mid) {
+				memset(mid, 'Y', 64 * 1024);
+				mid[64 * 1024] = '\0';
+			}
+			jp = malloc(80 * 1024);
+			expected = malloc(orig_len + 64 * 1024 + 2);
+			if (expected && orig) {
+				memcpy(expected, orig, orig_len - 5);
+				if (mid)
+					memcpy(expected + orig_len - 5, mid,
+					       64 * 1024);
+				expected[orig_len - 5 + 64 * 1024] =
+					orig[orig_len - 1];
+				expected[orig_len - 5 + 64 * 1024 + 1] = '\0';
+			}
+			snprintf(jp, 80 * 1024,
+				 "{\"path\":\"%s\",\"oldString\":\"SEED\","
+				 "\"newString\":\"%s\"}", ftgt,
+				 mid ? mid : "");
+			s3 = (char *)exec_tool_snap("edit", jp, "fsize-m2");
+			free(jp);
+			OK(exec_rc() == 0, "edit-fsize-fullwrite-ok");
+			s3 = rfile_abs(ftgt);
+			OK(s3 && expected && !strcmp(s3, expected),
+			   "edit-fsize-fullwrite-content");
+			free(s3);
+			free(expected);
+			free(mid);
+		}
+	}
+
+	/* ---- write：fopen "wb" 截断之后短写（旧码同语义的另一处） ---- */
+	snprintf(ftgt, sizeof(ftgt), "%s/fsize-w.txt", fdir);
+	{
+		FILE *f = fopen(ftgt, "wb");
+		int i;
+
+		if (f) {
+			for (i = 0; i < 1024; i++)
+				fputs("filler-line-BBBB\n", f);
+			fclose(f);
+		}
+	}
+	free(orig);
+	orig = rfile_abs(ftgt);
+	orig_len = orig ? strlen(orig) : 0;
+	if (orig && big) {
+		g_audit_n = 0;
+		jp = malloc(310 * 1024);
+		snprintf(jp, 310 * 1024,
+			 "{\"path\":\"%s\",\"content\":\"%s\"}", ftgt, big);
+		s3 = (char *)exec_tool_snap("write", jp, "fsize-w1");
+		free(jp);
+		OK(exec_rc() != 0 && s3 && strstr(s3, "失败") != NULL,
+		   "write-fsize-fail-honest");
+		snprintf(fsnap, sizeof(fsnap),
+			 "%s/edittoctou-ses/fsize-w1", tmpdir);
+		OK(dir_has_snap_entry(fsnap) == 1, "write-fsize-snap-exists");
+		OK(snap_entry_path(fsnap, sp, sizeof(sp)) == 0,
+		   "write-fsize-snap-found");
+		s3 = rfile_abs(sp);
+		OK(s3 && !strcmp(s3, orig), "write-fsize-snap-content");
+		free(s3);
+		s3 = rfile_abs(ftgt);
+		OK(s3 && !strcmp(s3, orig), "write-fsize-target-state");
+		free(s3);
+		OK(dir_has_tmp_leftover(fdir) == 0,
+		   "write-fsize-no-tmp-leftover");
+		OK(snap_entry_path(fsnap, sp, sizeof(sp)) == 0,
+		   "write-fsize-undo-found");
+		snprintf(cmd, sizeof(cmd), "cp '%s' '%s'", sp, ftgt);
+		OK(system(cmd) == 0, "write-fsize-undo-cp");
+		s3 = rfile_abs(ftgt);
+		OK(s3 && !strcmp(s3, orig), "write-fsize-undo-restores");
+		free(s3);
+	}
+
+	OK(setrlimit(RLIMIT_FSIZE, &saved_rl) == 0, "fsize-rlimit-restore");
+	signal(SIGXFSZ, SIG_DFL);
+	free(orig);
+	free(big);
+}
+
+/* ======== 写回目标的类型与符号链接形态 ========
+ * 1) FIFO：写回不能把节点悄悄换成普通文件——FIFO 保持 FIFO、回话拒
+ *    绝「不是普通文件」、持着读端的读者收不到任何字节（不做类型检查
+ *    的收口会把节点换成普通文件；更旧的直接写法把内容写进管道）。
+ * 2) 套接字与目录：open 本就失败、两边源码都拒绝——回归钉。
+ * 3) 符号链接：门前归一对已存在的路径 realpath 全解析（已存在的链接
+ *    因此落点就是链接目标——回归钉）；悬空链接停在链接字面路径，写
+ *    回把落点解析到链接指向的名字（相对链接相对链接所在目录、绝对
+ *    链接直取），链接保留在原地、内容落到链接指向的名字、无 0 字节
+ *    残留（不解析链接的收口会把链接本身换成普通文件并在链接指向的
+ *    名字留下 0 字节残留）。 */
+static void writeback_type_cells(void)
+{
+	char tdir[340], p[400], q[400];
+	char jp[1200];
+	char *s3;
+	int rdfd = -1, wrfd = -1;
+
+	snprintf(tdir, sizeof(tdir), "%s/wbtype", tmpdir);
+	mkdir(tdir, 0700);
+
+	/* ---- FIFO：类型检查 ---- */
+	snprintf(p, sizeof(p), "%s/pipe.fifo", tdir);
+	OK(mkfifo(p, 0600) == 0, "wb-fifo-made");
+	/* 持住非阻塞读端：write 的写端 open 立即成功（不阻塞），跑完后
+	 * 验证读者有没有收到字节。再持一个非阻塞写端：write 链里对 FIFO
+	 * 的快照读 fopen("rb") 是不带 O_NONBLOCK 的读端打开——要等管道
+	 * 上出现写端才返回，读端的存在解除不了这个等待；测试持着写端，
+	 * 收口里的每一次打开都立即返回。 */
+	rdfd = open(p, O_RDONLY | O_NONBLOCK);
+	OK(rdfd >= 0, "wb-fifo-reader-open");
+	wrfd = open(p, O_WRONLY | O_NONBLOCK);
+	OK(wrfd >= 0, "wb-fifo-writer-open");
+	g_audit_n = 0;
+	snprintf(jp, sizeof(jp),
+		 "{\"path\":\"%s\",\"content\":\"NEW-FIFO\"}", p);
+	s3 = (char *)exec_tool_snap("write", jp, "wb-fifo-m1");
+	OK(exec_rc() != 0 && s3 && strstr(s3, "不是普通文件") != NULL,
+	   "wb-fifo-denied");
+	{
+		struct stat lst;
+
+		OK(lstat(p, &lst) == 0 && S_ISFIFO(lst.st_mode),
+		   "wb-fifo-still-fifo");
+	}
+	{
+		char rb[64];
+		ssize_t got = read(rdfd, rb, sizeof(rb));
+
+		/* 只读这一次：排干会把「收到过字节」的事实抹掉 */
+		OK(got <= 0, "wb-fifo-reader-empty");
+	}
+	if (rdfd >= 0)
+		close(rdfd);
+	if (wrfd >= 0)
+		close(wrfd);
+
+	/* ---- 套接字：回归钉（两边源码都拒绝） ---- */
+	snprintf(p, sizeof(p), "%s/sock.unix", tdir);
+	{
+		int sfd = socket(AF_UNIX, SOCK_STREAM, 0);
+		struct sockaddr_un sa;
+
+		OK(sfd >= 0, "wb-socket-made");
+		memset(&sa, 0, sizeof(sa));
+		sa.sun_family = AF_UNIX;
+		/* sun_path 上限 108：夹具名短，实际不会截断；wb-socket-still-
+		 * socket 格若红即说明名字被截断了 */
+		snprintf(sa.sun_path, sizeof(sa.sun_path), "%.100s", p);
+		OK(bind(sfd, (struct sockaddr *)&sa, sizeof(sa)) == 0,
+		   "wb-socket-bound");
+		close(sfd);
+	}
+	g_audit_n = 0;
+	snprintf(jp, sizeof(jp),
+		 "{\"path\":\"%s\",\"content\":\"NEW-SOCKET\"}", p);
+	s3 = (char *)exec_tool_snap("write", jp, "wb-sock-m1");
+	OK(exec_rc() != 0, "wb-socket-refused");
+	{
+		struct stat lst;
+
+		OK(lstat(p, &lst) == 0 && S_ISSOCK(lst.st_mode),
+		   "wb-socket-still-socket");
+	}
+
+	/* ---- 目录：回归钉（两边源码都拒绝） ---- */
+	snprintf(p, sizeof(p), "%s/dir.d", tdir);
+	OK(mkdir(p, 0700) == 0, "wb-dir-made");
+	g_audit_n = 0;
+	snprintf(jp, sizeof(jp),
+		 "{\"path\":\"%s\",\"content\":\"NEW-DIR\"}", p);
+	s3 = (char *)exec_tool_snap("write", jp, "wb-dir-m1");
+	OK(exec_rc() != 0, "wb-dir-refused");
+	{
+		struct stat lst;
+
+		OK(lstat(p, &lst) == 0 && S_ISDIR(lst.st_mode),
+		   "wb-dir-still-dir");
+	}
+
+	/* ---- 悬空链接，相对 target：链接保留、内容落到指向的名字 ---- */
+	snprintf(p, sizeof(p), "%s/dang.lnk", tdir);
+	snprintf(q, sizeof(q), "%s/dang-target.txt", tdir);
+	unlink(q);
+	OK(symlink("dang-target.txt", p) == 0, "wb-dang-link-made");
+	g_audit_n = 0;
+	snprintf(jp, sizeof(jp),
+		 "{\"path\":\"%s\",\"content\":\"NEW-DANG\"}", p);
+	s3 = (char *)exec_tool_snap("write", jp, "wb-dang-m1");
+	OK(exec_rc() == 0 && s3 && strstr(s3, "已写入") != NULL,
+	   "wb-dang-written");
+	{
+		struct stat lst;
+
+		OK(lstat(p, &lst) == 0 && S_ISLNK(lst.st_mode),
+		   "wb-dang-link-kept");
+	}
+	s3 = rfile_abs(q);
+	OK(s3 && !strcmp(s3, "NEW-DANG"), "wb-dang-content-landed");
+	free(s3);
+
+	/* ---- 悬空链接，绝对 target：同款 ---- */
+	snprintf(p, sizeof(p), "%s/dangabs.lnk", tdir);
+	snprintf(q, sizeof(q), "%s/dangabs-target.txt", tdir);
+	unlink(q);
+	OK(symlink(q, p) == 0, "wb-dangabs-link-made");
+	g_audit_n = 0;
+	snprintf(jp, sizeof(jp),
+		 "{\"path\":\"%s\",\"content\":\"NEW-ABS-DANG\"}", p);
+	s3 = (char *)exec_tool_snap("write", jp, "wb-dangabs-m1");
+	OK(exec_rc() == 0, "wb-dangabs-written");
+	{
+		struct stat lst;
+
+		OK(lstat(p, &lst) == 0 && S_ISLNK(lst.st_mode),
+		   "wb-dangabs-link-kept");
+	}
+	s3 = rfile_abs(q);
+	OK(s3 && !strcmp(s3, "NEW-ABS-DANG"), "wb-dangabs-content-landed");
+	free(s3);
+
+	/* ---- 既有链接（回归钉，两边源码同绿）：门前已解析到目标 ---- */
+	snprintf(p, sizeof(p), "%s/exist.lnk", tdir);
+	snprintf(q, sizeof(q), "%s/exist-target.txt", tdir);
+	wfile_abs(q, "ORIG-EXIST");
+	OK(symlink(q, p) == 0, "wb-exist-link-made");
+	g_audit_n = 0;
+	snprintf(jp, sizeof(jp),
+		 "{\"path\":\"%s\",\"content\":\"NEW-EXIST\"}", p);
+	s3 = (char *)exec_tool_snap("write", jp, "wb-exist-m1");
+	OK(exec_rc() == 0, "wb-exist-written");
+	{
+		struct stat lst;
+
+		OK(lstat(p, &lst) == 0 && S_ISLNK(lst.st_mode),
+		   "wb-exist-link-kept");
+	}
+	s3 = rfile_abs(q);
+	OK(s3 && !strcmp(s3, "NEW-EXIST"), "wb-exist-content-updated");
+	free(s3);
 }
 
 /* ---- 沙箱 stub ---- */
@@ -2681,6 +3135,13 @@ int main(void)
 		/* edit 与写前快照的读/写两头（edit_writeback_cells，本文件
 		 * 顶部；读、快照、写回各自的时间窗格） */
 		edit_writeback_cells();
+
+		/* write 工具写回的时间窗格（writeback_cells）、截断之后写
+		 * 失败的收场格（writefail_cells，RLIMIT_FSIZE 注入）与目标
+		 * 类型/符号链接形态格（writeback_type_cells） */
+		writeback_cells();
+		writefail_cells();
+		writeback_type_cells();
 
 		/* ======== occ_resolve_path 的边界格（长度） ========
 		 * 恰好 4095 字符的真实目录链：out 缓冲 4096 放得下、4095

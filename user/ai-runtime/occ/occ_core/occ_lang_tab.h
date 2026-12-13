@@ -703,6 +703,11 @@ static const struct {
 	{ "ERROR: edit 写回目标命中只读拒绝面——一个字节都不写：%.60s", "ERROR: edit: the writeback target hits the read-only denial list -- not writing a single byte: %.60s" },
 	{ "md5 证据目标路径无法归一（解析不出来或归一后放不下）——不读取：%.80s", "the md5 evidence target path cannot be normalized (unresolvable, or does not fit after normalization) -- not reading: %.80s" },
 	{ "断言目标路径无法归一（解析不出来或归一后放不下）——不读取：%.80s", "the contains-evidence target path cannot be normalized (unresolvable, or does not fit after normalization) -- not reading: %.80s" },
+	{ "ERROR: %s 打开 %s 失败：%s", "ERROR: %s failed to open %s: %s" },
+	{ "ERROR: %s 写回目标命中只读拒绝面——一个字节都不写：%.60s", "ERROR: %s: the writeback target hits the read-only denial list -- not writing a single byte: %.60s" },
+	{ "ERROR: %s 写回失败（原文件保持原样）：%.60s：%s", "ERROR: %s: the writeback failed (the original file is left untouched): %.60s: %s" },
+	{ "ERROR: 网络配置内容过长，未写入", "ERROR: the network configuration content is too long, nothing written" },
+	{ "ERROR: %s 写回目标不是普通文件（FIFO/套接字/设备等），没有写入：%.60s", "ERROR: %s: the writeback target is not a regular file (FIFO/socket/device etc.), nothing written: %.60s" },
 };
 
 #endif /* _TUI_LANG_TAB_H */

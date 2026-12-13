@@ -1754,13 +1754,16 @@ static int write_guard(const occ_tool_ctx *ctx, const char *abs, occ_obuf *o)
 	return -1;
 }
 
+/* 写回落盘（三处共用；实现与收口语义见函数体前的长注释） */
+static int writeback_write(occ_obuf *o, const char *tool, const char *abs,
+			   const char *content, size_t clen);
+
 static int tool_write(const occ_tool_ctx *ctx, occ_args *a, occ_obuf *o)
 {
 	const char *path = args_str(a, "path");
 	const char *content = args_str(a, "content");
 	char abs[4096];
 	char snapbuf[512];
-	FILE *f;
 	size_t clen;
 
 	if (!path || !content) {
@@ -1803,23 +1806,222 @@ static int tool_write(const occ_tool_ctx *ctx, occ_args *a, occ_obuf *o)
 			}
 		}
 	}
-	f = fopen(abs, "wb");
-	if (!f) {
-		occ_ob_printf(o, L_("ERROR: write 打开 %s 失败：%s"), abs, strerror(errno));
-		return -1;
-	}
 	clen = strlen(content);
-	if (clen && fwrite(content, 1, clen, f) != clen) {
-		fclose(f);
-		occ_ob_printf(o, L_("ERROR: write %s 写入失败：%s"), abs, strerror(errno));
+	if (writeback_write(o, OCC_T_WRITE, abs, content, clen))
 		return -1;
-	}
-	if (fclose(f)) {
-		occ_ob_printf(o, L_("ERROR: write %s 关闭失败：%s"), abs, strerror(errno));
-		return -1;
-	}
 	occ_ob_printf(o, L_("已写入 %s（%zu 字节）"), abs, clen);
 	return 0;
+}
+
+/* 写回落盘（write / edit / config_write_network 三处共用）。门前守卫判
+ * 的是归一路径字串，判完到写回打开之间，路径上的一级目录可以被换成指
+ * 向受保护树的链接——旧写法 fopen "wb" 的 O_TRUNC 会顺着链接把受保护
+ * 件截断改写。三步收口：
+ *   1) 先不带 O_TRUNC 打开目标，按 /proc/self/fd 的真实路径复核一次名
+ *      单——命中即关掉：一个字节都不写、原文件（含被换进去的受保护
+ *      件）零触碰，一行 DENY/protected 审计；
+ *   2) 内容先写进同目录的临时文件（O_EXCL 独占建名），临时文件的描述
+ *      符同样过一次打开后复核——同目录本身也可被换链，临时件得在被
+ *      挪进受保护树时就拒绝，不能等落盘；落满并 fsync、把属主与权限
+ *      对齐既有目标之后，才 rename 到目标。rename 原子换名：目标从此
+ *      只有「原内容」或「完整新内容」两种状态——写中途任何失败都不
+ *      再留半截或空的目标（此前 ftruncate 之后写失败会把文件停在半截，
+ *      只能靠写前快照手工撤回）。
+ *   3) 落盘路上任何一步失败（建临时件、复核、写、fsync、对齐属主、
+ *      rename）：清掉临时件、目标保持原内容原属主原权限，回话如实说
+ *      失败。属主对不齐（他人所有的共享件 fchown 需特权）也按失败收
+ *      场——不偷偷换一个属主不同的文件。同目录不可写（建不出临时件
+ *      的常见原因）同样如实失败，不回退旧的直接截断写法——回退会把
+ *      「不留半截」的保证在恰好最需要它的场景撤掉。
+ *   4) 目标不是普通文件（fstat 的 S_ISREG 不过）：按失败收场，临时件
+ *      不建、目标零触碰、回话说清「不是普通文件，没有写入」——rename
+ *      换上去的一定是普通文件，不能把 FIFO 一类节点悄悄换成普通文件。
+ *      套接字与目录的 open 在此之前本就失败；设备节点非特权建不出，
+ *      形态与 FIFO 同路，按类型一刀切。
+ * 目标最终分量是符号链接：把落点解析到链接指向的名字（相对链接相对
+ * 链接所在目录解析，最多跟 8 层，再往深按打开失败收场），保持旧写法
+ * 的语义——链接保留在原地、内容落到链接指向的名字、不留 0 字节残
+ * 留。门前归一对已存在的路径 realpath 全解析（已存在的链接因此不受
+ * 这段影响），只有悬空链接走到这里；目录分量不在此解析（门前已归
+ * 一），最终打开的描述符照旧过按 fd 的复核把关。
+ * fsync 是本函数补的（旧写法只 fclose；rename 之后若数据未落盘，断电
+ * 会出现空的新文件——比旧写法更糟的形态），失败按写失败收场。
+ * 与 rename 语义一起被接受的（如实写明，不改行为）：目标有多硬链接
+ * 时，rename 换的是目标名字上的 inode——其它名字仍指旧 inode、内容
+ * 保持写前状态（与 sed -i 一类编辑器的换文件写法同形；OCC 自己没有
+ * 按别名再读回或校验的路径）；外部进程在写前打开的句柄此后读到的是
+ * 旧 inode 的旧内容（rename 换名的标准行为；OCC 写回成功即返回，没
+ * 有持旧句柄再读的路径）。
+ * 返回 0=已落盘（成功文案归调用方）；-1=失败（回话已写出）。
+ * 时间窗测试钩子照 read_whole 同款放在目标 open 之前。 */
+static int writeback_write(occ_obuf *o, const char *tool, const char *abs,
+			   const char *content, size_t clen)
+{
+	char tmp[4640];
+	char dst[8192];		/* 落点：目标最终分量解析符号链接后的路径 */
+	struct stat st;
+	FILE *tf;
+	int wfd, tfd = -1, saved;
+	unsigned n;
+	static unsigned seq;
+
+	occ_test_dir_swap_hook(abs);
+	/* 最终分量若是符号链接，解析出它指向的名字当落点：相对链接相对
+	 * 链接所在目录解析，链式跟随最多 8 层。读不出目标或拼不下落点
+	 * 时停在当前路径——交给随后的 open 按它的失败路收场，不静默换
+	 * 名。 */
+	memcpy(dst, abs, strlen(abs) + 1);
+	{
+		char cur[8192];
+		struct stat lst;
+		int hop;
+
+		memcpy(cur, abs, strlen(abs) + 1);
+		for (hop = 0; hop < 8; hop++) {
+			char tgt[4096];
+			const char *slash;
+			size_t dl;
+			ssize_t rl;
+
+			if (lstat(cur, &lst) || !S_ISLNK(lst.st_mode))
+				break;
+			rl = readlink(cur, tgt, sizeof(tgt) - 1);
+			if (rl <= 0 || (size_t)rl >= sizeof(tgt) - 1)
+				break;
+			tgt[rl] = '\0';
+			slash = strrchr(cur, '/');
+			if (tgt[0] == '/') {
+				if (strlen(tgt) + 1 > sizeof(dst))
+					break;	/* 拼不下：按字面继续 */
+				memcpy(dst, tgt, strlen(tgt) + 1);
+			} else if (slash) {
+				dl = (size_t)(slash - cur);
+				if (dl + 1 + strlen(tgt) + 1 > sizeof(dst))
+					break;
+				memcpy(dst, cur, dl);
+				dst[dl] = '/';
+				memcpy(dst + dl + 1, tgt, strlen(tgt) + 1);
+			} else {
+				if (strlen(tgt) + 1 > sizeof(dst))
+					break;
+				memcpy(dst, tgt, strlen(tgt) + 1);
+			}
+			memcpy(cur, dst, strlen(dst) + 1);
+		}
+	}
+	wfd = open(dst, O_WRONLY | O_CREAT, 0666);
+	if (wfd < 0) {
+		occ_ob_printf(o, L_("ERROR: %s 打开 %s 失败：%s"),
+			      tool, abs, strerror(errno));
+		return -1;
+	}
+	if (occ_read_fd_denied(wfd)) {
+		close(wfd);
+		occ_audit_deny_protected(tool, NULL);
+		occ_ob_printf(o, L_("ERROR: %s 写回目标命中只读拒绝面——一个字节都不写：%.60s"),
+			      tool, abs);
+		return -1;
+	}
+	if (fstat(wfd, &st)) {
+		saved = errno;
+		close(wfd);
+		occ_ob_printf(o, L_("ERROR: %s 写回失败（原文件保持原样）：%.60s：%s"),
+			      tool, abs, strerror(saved));
+		return -1;
+	}
+	/* rename 换上去的一定是普通文件：FIFO 一类节点不能被悄悄换成普
+	 * 通文件（open 对 FIFO 是接上管道——写进去读者也收不到，再换名
+	 * 等于把节点毁掉）。按失败收场：目标零触碰、临时件不建。 */
+	if (!S_ISREG(st.st_mode)) {
+		close(wfd);
+		occ_ob_printf(o, L_("ERROR: %s 写回目标不是普通文件（FIFO/套接字/设备等），没有写入：%.60s"),
+			      tool, abs);
+		return -1;
+	}
+	/* 同目录（落点的目录）唯一临时名（.名.tmp-pid-序号；O_EXCL 撞名
+	 * 换序号重试）。名里的落点基名截到 140 字节：唯一性由 pid+序号
+	 * 保证，截断只影响可读性。 */
+	{
+		const char *slash = strrchr(dst, '/');
+		char dir[4096], base[144];
+		size_t dl;
+
+		if (slash) {
+			dl = (size_t)(slash - dst);
+			memcpy(dir, dst, dl);
+			dir[dl] = '\0';
+			snprintf(base, sizeof(base), "%.140s", slash + 1);
+		} else {
+			memcpy(dir, ".", 2);
+			snprintf(base, sizeof(base), "%.140s", dst);
+		}
+		for (n = 0; n < 4; n++) {
+			snprintf(tmp, sizeof(tmp), "%s/.%s.tmp-%ld-%u",
+				 dir, base, (long)getpid(), seq++);
+			tfd = open(tmp, O_WRONLY | O_CREAT | O_EXCL, 0600);
+			if (tfd >= 0)
+				break;
+			if (errno != EEXIST)
+				break;		/* 目录不可写等：不再重试 */
+		}
+	}
+	if (tfd < 0) {
+		saved = errno;
+		close(wfd);
+		occ_ob_printf(o, L_("ERROR: %s 写回失败（原文件保持原样）：%.60s：%s"),
+			      tool, abs, strerror(saved));
+		return -1;
+	}
+	if (occ_read_fd_denied(tfd)) {
+		close(tfd);
+		unlink(tmp);
+		close(wfd);
+		occ_audit_deny_protected(tool, NULL);
+		occ_ob_printf(o, L_("ERROR: %s 写回目标命中只读拒绝面——一个字节都不写：%.60s"),
+			      tool, abs);
+		return -1;
+	}
+	tf = fdopen(tfd, "wb");
+	if (!tf) {
+		saved = errno;
+		close(tfd);
+		unlink(tmp);
+		close(wfd);
+		occ_ob_printf(o, L_("ERROR: %s 写回失败（原文件保持原样）：%.60s：%s"),
+			      tool, abs, strerror(saved));
+		return -1;
+	}
+	if (clen && fwrite(content, 1, clen, tf) != clen)
+		goto fail_stream;
+	if (fflush(tf) || fsync(fileno(tf)))
+		goto fail_stream;
+	/* rename 换的是整个文件：属主与权限照既有目标对齐（新建目标=
+	 * fstat 拿到的 0666&~umask，与自己刚建的一样）。对不齐=失败收
+	 * 场，绝不带着别人的属主差异把文件换上去。 */
+	if (fchmod(tfd, st.st_mode & 07777) ||
+	    fchown(tfd, st.st_uid, st.st_gid))
+		goto fail_stream;
+	if (fclose(tf))		/* fclose 后 fd 已关（成败都已关） */
+		goto fail_closed;
+	if (rename(tmp, dst))
+		goto fail_closed;
+	close(wfd);		/* rename 后 wfd 指着旧文件：孤儿句柄 */
+	return 0;
+fail_stream:
+	saved = errno;
+	fclose(tf);
+	unlink(tmp);
+	close(wfd);
+	occ_ob_printf(o, L_("ERROR: %s 写回失败（原文件保持原样）：%.60s：%s"),
+		      tool, abs, strerror(saved));
+	return -1;
+fail_closed:
+	saved = errno;
+	unlink(tmp);
+	close(wfd);
+	occ_ob_printf(o, L_("ERROR: %s 写回失败（原文件保持原样）：%.60s：%s"),
+		      tool, abs, strerror(saved));
+	return -1;
 }
 
 /* ---- edit ---- */
@@ -1834,7 +2036,6 @@ static int tool_edit(const occ_tool_ctx *ctx, occ_args *a, occ_obuf *o)
 	char snapbuf[512];
 	char *data = NULL, *out = NULL;
 	size_t len = 0, olen, nold, nnew, nocc;
-	FILE *f;
 
 	if (!path || !olds || !news) {
 		occ_ob_puts(o, L_("ERROR: edit 缺少参数 path/oldString/newString"));
@@ -1925,61 +2126,15 @@ static int tool_edit(const occ_tool_ctx *ctx, occ_args *a, occ_obuf *o)
 		*dst = '\0';
 		olen = (size_t)(dst - out);
 	}
-	/* 写回面（时间窗兜底）：门前守卫判的是归一路径字串，判完到写回
-	 * 打开之间一级目录可被换成指向受保护树的链接——fopen "wb" 的
-	 * O_TRUNC 会顺着链接把受保护件截断。所以先不带 O_TRUNC 打开，
-	 * 按 /proc/self/fd 的真实路径复核一次名单，命中即关掉：一个字
-	 * 节都不写、原文件（含被换进去的受保护件）零触碰；核过才截断清
-	 * 旧长度再写（读或写任何一头命中，这次编辑整体拒绝；命中一行
-	 * DENY/protected 审计）。 */
-	{
-		int wfd;
-
-		/* 时间窗测试钩子（生产 no-op）：写回打开前的确定性换目录
-		 * 复现（见 occ_test_dir_swap_hook 注释）。 */
-		occ_test_dir_swap_hook(abs);
-		wfd = open(abs, O_WRONLY | O_CREAT, 0666);
-		if (wfd < 0) {
-			free(data);
-			free(out);
-			occ_ob_printf(o, L_("ERROR: edit 打开 %s 失败：%s"), abs, strerror(errno));
-			return -1;
-		}
-		if (occ_read_fd_denied(wfd)) {
-			close(wfd);
-			free(data);
-			free(out);
-			occ_audit_deny_protected(OCC_T_EDIT, NULL);
-			occ_ob_printf(o, L_("ERROR: edit 写回目标命中只读拒绝面——一个字节都不写：%.60s"), abs);
-			return -1;
-		}
-		if (ftruncate(wfd, 0)) {
-			close(wfd);
-			free(data);
-			free(out);
-			occ_ob_printf(o, L_("ERROR: edit %s 写入失败：%s"), abs, strerror(errno));
-			return -1;
-		}
-		f = fdopen(wfd, "wb");
-		if (!f) {
-			close(wfd);
-			free(data);
-			free(out);
-			occ_ob_printf(o, L_("ERROR: edit 打开 %s 失败：%s"), abs, strerror(errno));
-			return -1;
-		}
-	}
-	if (olen && fwrite(out, 1, olen, f) != olen) {
-		fclose(f);
+	/* 写回面（时间窗兜底）：与 write/config_write_network 三处共用
+	 * writeback_write——先不带 O_TRUNC 打开、按 /proc/self/fd 的真实
+	 * 路径复核一次名单（命中=一个字节都不写、原文件零触碰、一行
+	 * DENY/protected 审计），核过才经同目录临时文件+rename 原子替换
+	 * 落盘：截断之后写失败不再把文件留在半截或空的状态（读或写任
+	 * 何一头命中，这次编辑整体拒绝）。 */
+	if (writeback_write(o, OCC_T_EDIT, abs, out, olen)) {
 		free(data);
 		free(out);
-		occ_ob_printf(o, L_("ERROR: edit %s 写入失败：%s"), abs, strerror(errno));
-		return -1;
-	}
-	if (fclose(f)) {
-		free(data);
-		free(out);
-		occ_ob_printf(o, L_("ERROR: edit %s 关闭失败：%s"), abs, strerror(errno));
 		return -1;
 	}
 	free(data);
@@ -4033,6 +4188,46 @@ static int dns_valid(const char *s)
 	return 1;
 }
 
+/* 拼 .network 配置正文（写回前整块备好，交 writeback_write 原子落盘）。
+ * 返回 0=OK（*len_out 为字节数）；-1=放不下（防御：dns 列表在 dns_valid
+ * 里已限 256 字节，正常到不了这一步）。 */
+static int netcfg_body(char *body, size_t cap, size_t *len_out,
+		       const char *iface, const char *addr,
+		       const char *gw, const char *dns)
+{
+	char dnsbuf[256];
+	char *tok, *save;
+	int bn;
+	size_t bo;
+
+	bn = snprintf(body, cap,
+		      "# AIKernel 静态网络（config_write_network"
+		      " 生成；删本文件即回 DHCP 出厂 80-wired）\n"
+		      "[Match]\nName=%s\n\n[Network]\nAddress=%s\n",
+		      iface, addr);
+	if (bn < 0 || (size_t)bn >= cap)
+		return -1;
+	bo = (size_t)bn;
+	if (gw && gw[0]) {
+		bn = snprintf(body + bo, cap - bo, "Gateway=%s\n", gw);
+		if (bn < 0 || (size_t)bn >= cap - bo)
+			return -1;
+		bo += (size_t)bn;
+	}
+	if (dns && dns[0]) {
+		snprintf(dnsbuf, sizeof(dnsbuf), "%s", dns);
+		for (tok = strtok_r(dnsbuf, ",", &save); tok;
+		     tok = strtok_r(NULL, ",", &save)) {
+			bn = snprintf(body + bo, cap - bo, "DNS=%s\n", tok);
+			if (bn < 0 || (size_t)bn >= cap - bo)
+				return -1;
+			bo += (size_t)bn;
+		}
+	}
+	*len_out = bo;
+	return 0;
+}
+
 static int tool_netcfg(const occ_tool_ctx *ctx, occ_args *a, occ_obuf *o)
 {
 	const char *action = args_str(a, "action");
@@ -4142,9 +4337,8 @@ static int tool_netcfg(const occ_tool_ctx *ctx, occ_args *a, occ_obuf *o)
 			const char *dns = args_str(a, "dns");
 			char ip[48];
 			int pfx;
-			FILE *f;
-			char dnsbuf[256];
-			char *tok, *save;
+			char body[4096];
+			size_t bo;
 
 			if (!addr || !cidr_valid(addr, ip, sizeof(ip),
 						 &pfx)) {
@@ -4170,27 +4364,15 @@ static int tool_netcfg(const occ_tool_ctx *ctx, occ_args *a, occ_obuf *o)
 					      OCC_T_NETCFG, path);
 				return -1;
 			}
-			f = fopen(path, "wb");
-			if (!f) {
-				occ_ob_printf(o, L_("ERROR: 打开 %s 失败：%s"), path, strerror(errno));
+			/* 内容先拼进内存再交 writeback_write（同 write/edit
+			 * 的写回：复核+临时文件+rename 原子落盘）。 */
+			if (netcfg_body(body, sizeof(body), &bo, iface,
+					addr, gw, dns)) {
+				occ_ob_puts(o, L_("ERROR: 网络配置内容过长，未写入"));
 				return -1;
 			}
-			fprintf(f, "# AIKernel 静态网络（config_write_network"
-				" 生成；删本文件即回 DHCP 出厂 80-wired）\n"
-				"[Match]\nName=%s\n\n[Network]\nAddress=%s\n",
-				iface, addr);
-			if (gw && gw[0])
-				fprintf(f, "Gateway=%s\n", gw);
-			if (dns && dns[0]) {
-				snprintf(dnsbuf, sizeof(dnsbuf), "%s", dns);
-				for (tok = strtok_r(dnsbuf, ",", &save); tok;
-				     tok = strtok_r(NULL, ",", &save))
-					fprintf(f, "DNS=%s\n", tok);
-			}
-			if (fclose(f) != 0) {
-				occ_ob_printf(o, L_("ERROR: 关闭 %s 失败：%s"), path, strerror(errno));
+			if (writeback_write(o, OCC_T_NETCFG, path, body, bo))
 				return -1;
-			}
 			occ_ob_printf(o, L_("已写入 %s。生效两步（经 bash 执行）：networkctl reload && networkctl reconfigure %s；查看 networkctl status %s；撤销=action remove"), path, iface, iface);
 		}
 	}
