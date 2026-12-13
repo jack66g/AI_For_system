@@ -1,121 +1,52 @@
-# LANG-IME-DESIGN — 语言两档（纯英/纯中）+中文输入法设计册（O-20/P-43）
+# 语言档与中文输入法契约（现行版）
 
-> 2026-11-20 立（用户原始设计正典 TASK-BOOK §1.1 第二条：「语言两档，
-> 纯英文/纯中文，中文要支持中文键盘输入法，可找开源组件自己做适配」）。
-> 本册记录 O-20 双语与 P-43 中文输入的设计、C1 实施和验收。§0–D 保留开工时基线，
-> 现行影响见 E–H，任务状态归任务书 CON-02、CON-06、DSK-02；17.13 系列的装机复测见 ENG-03，OPS-03 保留 17.12 历史。
+> 2026-12-13 由工作区设计册改写为现行契约后迁入源码仓（R04-3、合并对照表输入契约行）。原册（含拍板过程、真机编号与证据路径）保留在工作区 `docs/architecture/input/` 原位，登记待工作区清理；设计、验收过程与拍板原文不随本契约进仓。本文只写现行行为；状态标法按 R07-8。
 
-## 0. 现状与痛点
+## 1. 语档（LANG 档）
 
-- 系统提示词（occ_sysprompt）默认中文 → 模型输出中文；TUI 界面/报错
-  中文；但用户**只能敲 ASCII**（fbterm 无 IME）→ 中英混杂、纯英文
-  用户无档、纯中文用户有输出无输入——两头不靠（W-6 演示实证）。
-- 文案散落：界面/报错字符串硬编码在各 .c，无表化，切档无基础设施。
+语档只有两档：`zh`（缺省）与 `en`。生效范围四件：occ 系统提示词按档出（en 版单独维护，非机翻）、TUI 界面文案、工具报错文案（`ERROR: …` 系列）、系统提示词内的回答语言指令。
 
-## A. 语档模型（小棒，先行）
+优先级（事实钉：`user/ai-runtime/occ/occ_core/occ_lang.c` 头注）：
 
-- `LANG` 档（env `OCC_LANG=en|zh`，缺省 `zh`；出厂两档配置位）。
-- 生效面四件：①occ_sysprompt 按档出（en 版另写，非机翻）②TUI 界面
-  文案（侧栏/浮层/提示语）③工具报错文案（ERROR: … 系列）④系统
-  提示词内「请以 X 语言回答」指令随档。
-- 形态：文案表化——新增 `occ_tui/tui_lang.c`（键→双语文案表，
-  现有散串逐处收编）；报错同表。**不引第三方 i18n 库**（纯 C 手表）。
-- 工作量：文案收编面广但机械（≈300 串位），一棒可清+差分/测试对齐。
-- **A 部收口注记（11-21 ce3760e，A3）**：工具定义面（SCHEMA_*/TOOLS[]
-  description——LLM 请求侧）消费点包 L_ 于 openai/anthropic 序列化处
-  （zh 指针恒等=请求字节零漂移；en 整 blob 查表）；occ_ac err 人话 20
-  条收编（判定载荷/提示词/材料标签=协议/AI 面排除）。表 617 条=573
-  基线+A3 44（**增量法立规**：证据 JSON 与历史表有 135 条漂移——考古
-  债 P-58；k10-evidence/o20a/mk_tab_delta.py 为再生工具）。
+1. 进程启动时的 `OCC_LANG` 环境变量（值合法才生效；只在进程启动时读一次）；
+2. 用户文件 `~/.aikernel/lang.conf`（`UI_LANG_USER_CONF` 可覆盖路径）；
+3. 系统文件 `/etc/aikernel/lang.conf`（`UI_LANG_CONF` 可覆盖路径；管理员经 `aikctl lang set zh|en` 写入）；
+4. 缺省 `zh`。
 
-## B. 输入法（大件，两条路线拍板二选一）
+三入口共用同一优先级：文字控制台（occ TUI，`/lang` 命令改用户档）、HTTP API（`aikernel-api` 以服务账号 env/配置决定无头会话语档）、桌面（`occ --desktop-chat` 子进程沿席位用户的用户档）。`/lang` 只改本用户 `~/.aikernel/lang.conf` 的 UI 缺省，供新连接读取。
 
-### C1：rime + fbterm IME 通道（移植路线，推荐）
-- fbterm 原生支持 IME client 协议（`fbterm -i` 挂输入模块）；开源
-  引擎选 **rime（ librime ）**：挂拼音方案，候选窗走 fbterm IME
-  绘制接口。
-- 我们要做的适配层：librime 静态链接进一个小 IME client（C，
-  与 fbterm 同帧缓冲语境）+出厂打包 librime+拼音码表（体积评估
-  ≈10-15MB，ISO 可承受）+键位/候选 UX 对齐 occ TUI 输入框。
-- 优点：成熟引擎（整句/模糊音/词库）、正牌 IME 通道；缺点：移植
-  librime 依赖链（C++/icu? 需勘）——**先做 30 分钟依赖勘探再定**。
+## 2. 文案表与查词接口
 
-### C2：自研拼音→键码层（轻量路线）
-- 不动 fbterm：在 occ TUI 输入框内做**内置拼音模式**（/ime 开关）——
-  ASCII 进、汉字出：小型拼音表（~400 音节→常用字库 top-N 候选，
-  数字键选字），纯 C 一张码表（≈2MB 单字+词频）。
-- 优点：零依赖零移植、TUI 内闭环（候选行=浮层既有机制）；缺点：
-  聪明度低（无整句、词库小）——「能用」而非「好用」。
-- 工作量：中棒（码表生成脚本+输入框状态机+候选浮层）。
+- 文案表化，不引第三方 i18n 库：共享核心表在 `user/ai-runtime/occ/occ_core/occ_lang_tab.h`（键→双语文案），由生成器产出（生成器入仓归 ENG-04(h)）；`occ_tui` 不再自带双语表。
+- 界面与报错文案经 `L_()` 宏查表：zh 档指针恒等（请求字节零漂移），en 档整块查表；工具定义面（`SCHEMA_*`/`TOOLS[]` description）在 openai/anthropic 序列化处包 `L_()`。
+- 显式查词接口：`occ_lang_parse`（语档解析）与 `occ_lang_lookup`（键→当前档文案），文字与桌面两个客户端各自以中、英档取词（`9c72dcf`，重编 `bd4064e`）。
+- 多语言检查器约束：`user/shared/files/` 下的文案必须在两张表里都查得到英文（引擎搬家裁决 R07-5(b)，随引擎翻译源表收口）。
 
-### 建议（已拍板）
-- **J-9=C1（2026-11-20 用户令「C1」）**：走 rime 移植正牌路线。
-- 依赖链已接地（librime 官方/Arch 包）：最小面=C++17+CMake+Boost
-  （headers+system）+leveldb+marisa-trie+yaml-cpp；lua/opencc/glog
-  可关。实施转 **P-55**（ISO 面件）：fbterm IME 接口勘探→L1 交叉
-  静态构建 PoC（hello-librime）→client 集成→码表打包→随下次打版
-  上机。A 部（语档+文案表化）先行独立成棒，不阻塞。
+## 3. aik-ime 与 fbterm 握手（文字控制台输入链）
 
-## C. 验收剧本（拍板后随棒执行）
+- 出厂 fbterm 以 IME client 协议挂输入模块：`factory/root/.fbtermrc` 写 `input-method=aik-ime`（17.9 起）。
+- 运行件是入库预编译件：`factory/usr/local/bin/aik-ime`（含配套库于 `/usr/local/lib/aik-ime`，经 `/etc/ld.so.conf.d/aik-ime.conf` 接入；源码 `user/input-method/aikime/`，构建配方在 `user/input-method/`）。rime 引擎以官方 prebuilt 数据随出厂打包：`/usr/share/rime-data/`。
+- 握手与键流：`Connect.raw=0`——键流为内核 K_UNICODE 翻译后的字节，client 自行解 CSI 为 X keysym；rime 不消费的键原样 PutText 透传（IM 常开时终端可用不受影响）。
+- 懒创建：fbterm 启动不 fork IM；首次 Ctrl+Space 才构造 ImProxy（终验事实）。fbterm 侧 2 秒 Connect 闸：先握手后后台初始化。
+- 候选窗：贴底 3 行窗（状态行 + preedit + 候选行，候选黄字高亮），走 fbterm IME 绘制接口。
+- 切换：Ctrl+Space 开关 IM；开态下 ASCII 进、汉字出，提交文本按普通输入上屏。
 
-1. en 档：启动界面/报错/系统提示词全英；模型回英文。
-2. zh 档：界面中文；TUI 内拼音输入「ni hao」→候选「你好」上屏；
-   会话里发给模型往返无损（DB 原文比对）。
-3. 档切换即时生效（env 或 /lang 命令——随 A 定）。
-4. 纯 ASCII 回归：两档下既有英文输入流零变化（差分门）。
+## 4. 桌面帮助进程通道（图形客户端输入）
 
-## D. 风险与关联
+- 同一 `aik-ime` 二进制带可选图形帮助进程模式（DSK-05/09，`446f024`）：图形客户端经独立的本地记录通道接收预编辑、候选、分页与提交文字；fbterm 握手与绘制协议不经此路、原入口照旧。
+- 桌面词典用独立的每用户目录，权限 0700，初始化独立于画面绘制，单次按键等待有上限；帮助进程失联后草稿保留，直接输入仍可编辑和发送。
+- 共享数据来自现有 Rime 方案目录；用户私有词典不入出厂包。
 
-- fbterm 崩溃窗（P-41 族）与 IME 绘制路径叠加——C1 需盯；C2 走
-  既有浮层机制风险低。
-- 文案表化后体积/查表开销可忽略；差分 62 门若含固定文案字节需
-  对齐基线（如实记账）。
-- 与 O-18（确认框文案）同表——波 3 的 hint 文案收编顺路。
+## 5. 状态与边界（R07-8）
 
-## E. 实施记录（P-55 client 编写棒，2026-11-20，DEV-LOG（四十八））
+| 项 | 状态 |
+|---|---|
+| 语档两档与优先级链 | 已实装（`occ_lang.c`、`aikctl lang`） |
+| `L_()` 与查词接口、共享核心表 | 已实装（`9c72dcf`/`bd4064e`） |
+| aik-ime 与 fbterm 握手（文字链） | 已实装（17.9 起出厂） |
+| 桌面帮助进程通道 | 已实装（`446f024`；正式席位与安装卸载验收仍按 DSK-05/09 走） |
+| 运行件为入库预编译件 | 已实装（`factory/usr/local/bin/aik-ime`；出厂面以静态链接口径出件） |
 
-- **aik-ime 落地**（user/input-method/aikime/）：`Connect.raw=0` 路线定案——
-  键流=内核 K_UNICODE 翻译后字节（免 scancode 翻译），CSI 自解→XK；
-  rime 不吃键 PutText 透传（IM 常开终端可用）；贴底 3 行窗（状态行
-  +preedit+候选，黄字高亮）；fbterm 2s Connect 闸→先握手后后台初始化。
-- **验证链**：mock_fbterm 17/17×2（协议全件）→140 真机 tty2 试验面
-  （日志全链+PPM 视觉+提交字节铁证「哈\n」+Deactive 收窗）。
-- **已知限制（如实）**：①uinput 自动化注入在 VMware 丢前段键（IM 关
-  闭态同丢=基建限制非 client 缺陷），物理键盘剧本留打版后实敲；
-  ②fbcat 16bpp 统计数字不可靠（PPM+视觉为准）；③候选排序/生僻字=
-  数据层（裸权重+缺 essay）——打版取官方 prebuilt。
-- **打版集成清单（17.9）**：librime 构建入树（third_party/rime，
-  配方在案）+官方 prebuilt rime-data 打包入 factory（/usr/share/
-  rime-data）+aik-ime 入 /usr/local/bin+系统 .so 决策（**打版要静态
-  化**：140 最小系统无 yaml-cpp/boost/icu——试验用 LD_LIBRARY_PATH
-  过渡，出厂件必须静态链或随包带 .so）+出厂 fbtermrc 加
-  input-method=aik-ime（tty1 链）+Ctrl+Space 剧本入验收册。
-
-## F. 终验注记（P-55 全闭环，2026-11-21）
-
-- LT-6 新机（141，17.9 出厂）全自动终验：懒创建真相（fbterm 启动
-  不 fork IM，首次 Ctrl+Space 才构造 ImProxy）+出厂 tty1 occ 链
-  像素级屏证（窗/preedit/候选行与协议日志逐行吻合）+提交闭环。
-- uinput **逐键注入**模式零丢键（整串注入在 VMware 丢前段键的基建
-  限制已定谳）——自动化验收=物理键盘人机验收的等效覆盖。
-- 本册 C1 路线全线落地：勘探→client→factory→ISO→新机终验。
-
-## G. 多用户与候选镜像（2026-11-25）
-
-- 17.11.1 的 142 已取 VGA 中文候选和「你好」上屏证据，随后清空输入，确认 `/exit` 回门。
-  CON-02(c) 已把非 root 控制台的 fbterm 配置读路径归到 root 管理的配置。
-- CON-11 候选散件在 142 做的是会话身份和双席位验收，已经回滚。17.12 候选的
-  `aik-ime` 在 L1 实编，整盘换到 142 后仍需复测普通用户中文输入、会话身份和退出。
-- 复测逐键驱动并以屏摄校验候选、上屏和清空，记录 ISO 哈希、账号所属席位与 UID。
-  台架凭据与 142 的现行登录凭据按各自操作边界处理。
-
-## H. 核心语档与桌面客户端（2026-11-26）
-
-- DSK-02 将查询实现和双语表从 `occ_tui` 移至 `user/ai-runtime/occ/occ_core/occ_lang.c` 与 `occ_lang_tab.h`，移除核心、模型和工具的 15 个反向引用，生成表字节完全一致。生成器入仓仍归 ENG-04(h)。
-- 现有文字控制台仍用 `OCC_LANG`、`/lang` 和 `L_`。共享核心支持 `occ_lang_parse` 与显式查词 `occ_lang_lookup`，今后两个客户端可分别以中、英档取词。G 通过无终端源码构建，旧 CLI 用中、英及非法语档实跑的输出和退出码一致。源码 `9c72dcf`，重编 occ `bd4064e`，证据 `~/k10-evidence/dsk-lang-core-1126-hfYgFE/`。
-
-## I. 桌面一原生拼音（2026-11-27）
-
-- DSK-05/09 `446f024`。同一 `aik-ime` 二进制增加可选图形帮助进程模式。图形客户端通过独立的本地记录通道接预编辑、候选、分页和提交文字，fbterm 握手及绘制协议原样走原入口。
-- 共享数据来自现有 Rime 方案目录。桌面词典用独立的每用户目录，按 0700 验证，初始化独立于画面，单次按键等待有上限。失联后草稿保留，直接输入仍可编辑和发送。
-- B 普通和 ASan/UBSan、fbterm 17/17，#82 QEMU 16/24bpp 验证中英切换、真实候选、上屏、发送回读和文字回退。正式席位和安装卸载继续验收。[原生拼音验收](../desktop/ai-operations-workspace.md#12-原生拼音输入2026-11-27)，L1 证据 `~/k10-evidence/dsk-ime-1127-3j5Ccp/`。
+- 已知基建限制（历史结论，如实保留）：uinput 整串注入在部分虚拟化环境丢前段键，逐键注入模式无此问题；自动化验收以逐键注入为等效覆盖。
+- fbcat 16bpp 统计数字不可靠；视觉与像素取证为准。
+- 候选排序与生僻字属数据层（权重与词库），随官方 prebuilt 数据更新。
