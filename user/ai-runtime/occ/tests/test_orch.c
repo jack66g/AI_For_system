@@ -806,6 +806,47 @@ static int pid_dead(pid_t pid)
 	return p && p[1] == ' ' && p[2] == 'Z';
 }
 
+/* j4 诊断：残留进程只落 /proc/<pid>/status 的 State/Threads/PPid 三
+ * 个值（单字/数字，无路径无主机名）；status 读不到如实写读不到。 */
+static void j4_resid_diag(pid_t pid, int loops)
+{
+	static const char *const key[3] = { "State:", "Threads:", "PPid:" };
+	char path[64], buf[256];
+	char *v, *e;
+	FILE *f;
+	int k;
+
+	snprintf(path, sizeof(path), "/proc/%d/status", (int)pid);
+	printf("DIAG j4-residual loops=%d pid=%d", loops, (int)pid);
+	f = fopen(path, "r");
+	if (!f) {
+		printf(" status-unreadable\n");
+		return;
+	}
+	for (k = 0; k < 3; k++) {
+		v = NULL;
+		rewind(f);
+		while (fgets(buf, sizeof(buf), f))
+			if (!strncmp(buf, key[k], strlen(key[k]))) {
+				v = buf + strlen(key[k]);
+				break;
+			}
+		if (!v) {
+			printf(" %s-", key[k]);
+			continue;
+		}
+		while (*v == ' ' || *v == '\t')
+			v++;
+		e = v;
+		while (*e && *e != ' ' && *e != '\t' && *e != '\n')
+			e++;
+		*e = '\0';
+		printf(" %s%s", key[k], v);
+	}
+	fclose(f);
+	printf("\n");
+}
+
 /* worker 结果行解析：ok= fail= busy= wall_ms= */
 static int parse_wf(const char *path, int *ok, int *fail, int *busy,
 		    long long *wall)
@@ -2409,8 +2450,20 @@ static int unit_main(void)
 			}
 			for (i2 = 0; i2 < 500 && !pid_dead(cpid); i2++)
 				msleep(10);
-			(void)waitpid(cpid, NULL, WNOHANG);	/* subreaper 面收尸 */
+			(void)waitpid(cpid, NULL, WNOHANG);	/* 直子面收尸；未设 subreaper=多半 ECHILD 无操作 */
 			OK(got && pid_dead(cpid), "j4-child-dies-with-parent");
+			/* 真收尸面在 init/上层收养：pid_dead 见 Z 即回，僵尸在
+			 * 他面收尸前仍可 kill 到——有界等到 pid 真消失（上限
+			 * 同上 500×10ms）；收不掉才红，超时落只含数字的诊断 */
+			if (got) {
+				for (i2 = 0; i2 < 500 && kill(cpid, 0) == 0;
+				     i2++) {
+					(void)waitpid(cpid, NULL, WNOHANG);
+					msleep(10);
+				}
+				if (kill(cpid, 0) == 0)
+					j4_resid_diag(cpid, i2);
+			}
 			OK(got && kill(cpid, 0) != 0, "j4-no-residual-process");
 			unlink(pidf);
 		}
