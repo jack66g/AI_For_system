@@ -26,7 +26,7 @@
 ┌──────────────────────────────────────────────────────────────────────┐
 │ 第 3 层  用户态 user/ —— 智能与授权                                │
 │   occ TUI（出厂默认入口）· aikernel-shell（REPL/clarify 2.0）        │
-│   旧 shell 注册表 237 工具 / 27 通道（已退役）· 出厂 occ 26 工具   │
+│   旧 shell 注册表 237 工具 / 27 通道（已退役）· 出厂 occ 27 工具   │
 │   旧 shell 租约 D0–D4 · occ W2 写域确认 · 审计与 trace JSONL       │
 ├──────────────────────────────────────────────────────────────────────┤
 │ 第 2 层  in-kernel AIKernel/ 子系统 —— 汇聚与钳制                     │
@@ -53,7 +53,7 @@
 > 注：图中 `aikernel-shell`（及其旧 shell 注册表/租约面）为退役前架构事实；B2 构建面退役后，
 > `aikernel-shell`/`ai` 已不进 `make world`、不进出厂，`shell/` 源码与显式开发目标仍保留在树内。
 >
-> 注：图中 `aik-desktop 8091` 在 B5 起是**席位进程**：`aik-console` 认证后以席位用户身份拉起 `desktopd`，聊天经 `occ --desktop-chat` 走同一 OCC（同一会话库/trace/审计，只读面；模型配置在席位用户自己的 `model.toml`）。系统 `aik-desktop.service` 桌面版不再 enable，手工启用只是静态壳（`/api/chat` 503）。原生桌面组件 `aik-desktop-graphics` 同样经 `occ --desktop-chat` 接同一 OCC。
+> 注：图中 `aik-desktop 8091` 在 B5 起是**席位进程**：`aik-console` 认证后以席位用户身份拉起 `desktopd`，聊天经 `occ --desktop-chat` 走同一 OCC（同一会话库/trace/审计；B5.1 默认只读面，B5.2 起写面按 policy 档位经确认帧放行；模型配置在席位用户自己的 `model.toml`）。系统 `aik-desktop.service` 桌面版不再 enable，手工启用只是静态壳（`/api/chat` 503）。原生桌面组件 `aik-desktop-graphics` 同样经 `occ --desktop-chat` 接同一 OCC。
 
 三层职责一句话：**第 1 层采集与放行，第 2 层汇聚与钳制，第 3 层智能与授权。**
 
@@ -89,8 +89,8 @@
 
 ### 3.3 第 3 层：用户态 `user/ai-runtime/`
 
-出厂默认入口是 `occ/occ.c` 及其 TUI。旧 shell 的入口在 `shell/aikernel_main.c`，
-其请求和工具执行分别从 `shell/commands/cmd_ask.c` 与 `tools/executor.c` 接入。
+出厂默认入口是 `occ/occ.c` 及其 TUI。旧 shell 的入口在 `user/ai-runtime/shell/aikernel_main.c`，
+其请求和工具执行分别从 `user/ai-runtime/shell/commands/cmd_ask.c` 与 `user/ai-runtime/executor/executor.c` 接入。
 两种入口共用部分 provider 代码，各自维护工具分发和运行状态。
 
 | 工具面 | 口径 |
@@ -174,12 +174,23 @@ D4 在符合身份条件时仍要求精确确认短语。
 | 前端入口 | `README.md` |
 
 ---
-*本文 2026-10-31 由三份分散文档（原 SYSTEM-ARCHITECTURE.md / docs/misc/archive/agent-architecture-entry.md /
+*本文 2026-10-31 由三份分散文档（原 SYSTEM-ARCHITECTURE.md / docs/archive/agent-architecture-entry.md（归档落点按 §20 总则 3，2026-12-13 改写）/
 README 概览段）合并而成。运行时能力与已验制品如有变动，同步更新 §2 与 §5。*
 
 
-## 开发桌面结构补记 · 2026-11-29
+## 开发桌面结构补记 · 2026-11-29（2026-12-13 并入工作区《系统与桌面结构》独有条目）
 
-出厂基线和前文的工具普查使用各自注明的快照。开发分支在输入扩展验收 `68a2ff3` 时已有两个桌面入口。固定 AI 操作台复用 OCC 核心的会话、历史、任务活动和模型配置。默认超级画布可另建持久画布，保留布局版本和出厂重置。布局版本管理布局与组件引用，应用进程及窗口位置归当前图形会话。
+出厂基线和前文的工具普查使用各自注明的快照。开发分支在输入扩展验收 `68a2ff3` 时已有两个桌面入口。固定 AI 操作台复用 OCC 核心的会话、历史、任务活动和模型配置，提供对话、历史、Agent 状态、通知、系统状态和可信模型配置。默认超级画布承载日常软件、快捷方式、组件与布局，可另建持久画布；AI 能提出设计草稿，经用户确认应用。布局版本管理布局与组件引用，支持恢复历史版本与恢复出厂布局，应用进程及窗口位置归当前图形会话。图形包卸载后可回文字控制台，个人画布资料依[组件与卸载契约](../desktop/component-contract.md)保留。
 
-原生图形前端在 `user/desktop/native/`，观察桥在 `user/ai-runtime/observation/`。X11 兼容进程按应用使用私有显示，经有界像素及输入通道接入画布。开发预览的多窗口、画布恢复、双档台架输入及 W-7 单独装卸已经实测。正式席位、完整事件和发布制品仍需分别验收。见 [整机联调](../../plans/integrated-system/README.md)。
+原生图形前端在 `user/desktop/native/`，观察桥在 `user/ai-runtime/observation/`。X11 兼容进程作为独立进程按应用使用私有显示，经有界像素及输入通道接入画布，与图形外壳分别安装卸载。开发预览的多窗口、编辑键、手势、画布恢复、双档台架输入及 W-7 单独装卸已经实测。正式席位、完整事件和发布制品仍需分别验收。见 [整机联调](../../plans/integrated-system/README.md)。
+
+## §7 模型战略现状（R16b-6，2026-12-13 补记）
+
+用户 2026-10-23 就模型战略拍板四条，明示「不可偏离」；出处为 W77D 设计稿附录（归档层，本段按裁决文字转述，未摘录原文——该件在打码清单点名，摘录须先清）。在用架构文档此前没有重述，本段补齐：
+
+1. **不捆绑模型权重**：出厂介质与出厂树不携带任何模型权重文件。
+2. **云端优先**：默认走云端模型（provider 配置在用户自己的 `model.toml`，密钥不出仓、不进镜像）。
+3. **本地模型按需安装**：本地推理引擎（ollama，见 §3.4）出厂 enabled 但不预装模型；权重由用户按需安装。
+4. **推荐清单**：向用户提供推荐模型清单，不写死在出厂配置里。
+
+现状与四条一致：§3.4 的 ollama 行即第 3 条的落地。四条是否仍沿用已列进「等用户说」备查（R16b-6，2026-12-11），默认沿用；用户未另行拍板前本节不改。
