@@ -331,18 +331,22 @@ ENTRIES = [
          installer="refresh",
          commit_paths=["factory/usr/local/sbin/aik-ac-hook"],
          note="installed by make install-autocondense in the legacy chain"),
-    # --- NO_RECIPE: present in the factory tree, no current install step --
+    # --- the factory API daemon (a refresh-installed build product) -------
     dict(path="/usr/local/sbin/aikernel-api", kind="elf",
-         src=None, recipe="make -C user/services/api -j1 all",
-         postprocess="none", mode="0755", installer="none",
+         src="user/services/api/aikerneld-api",
+         recipe="make -C user/services/api -j1 all",
+         postprocess="none", mode="0755", installer="refresh",
          commit_paths=["user/services/api"],
          rebuild_src="user/services/api/aikerneld-api",
-         note="build product is aikerneld-api. B5-3 (12-01) rebuilt it "
-              "from current source (K3 agent=4 + /act write gate) and "
-              "installed it into the factory seed by hand; refresh still "
-              "has no install step, so packaging/iso/build.sh asserts "
-              "the tar binary carries AIK_API_ALLOW_WRITE. The shipped "
-              "kernel carries K3 (/proc/ai/agents), so agent=4 is safe"),
+         note="systemd resident daemon: aikernel-api.service runs this "
+              "path with Restart=always.  It used to carry no install "
+              "step, so source fixes never reached already-installed "
+              "machines; it now installs from the repo build product "
+              "like the other daemon pieces, and swapping the binary on "
+              "a running machine needs a service restart.  The unit "
+              "deliberately sets no AIK_API_ALLOW_WRITE, so /act stays "
+              "403 write_disabled out of the box; packaging/iso/build.sh "
+              "asserts the shipped binary still carries that gate"),
     dict(path="/usr/local/sbin/aikd.rebuild-check", kind="skip",
          src=None, recipe="make -C user/sme/service -j1 all",
          postprocess="none", mode="0000", installer="none",
@@ -586,6 +590,74 @@ def missing_refresh_artifacts(repo):
         if not os.path.isfile(os.path.join(repo, e["src"])):
             out.append((e["path"], e["src"], e.get("recipe")))
     return out
+
+
+# ---------------------------------------------------------------------------
+# programs the shipped units run (read off the unit files themselves)
+# ---------------------------------------------------------------------------
+EXEC_DIRECTIVES = ("ExecStartPre", "ExecStart", "ExecStartPost",
+                   "ExecCondition", "ExecReload", "ExecStop", "ExecStopPost")
+
+
+def unit_exec_programs(text):
+    """First words of every Exec* command line in one unit file's text.
+
+    Pure text in, program paths out, so a test can feed fixture texts.
+    Covers every systemd prefix modifier ("@", "+", "-", "!", ":"), any
+    number of command lines in one file, and an empty "ExecX=" line
+    that resets that directive's command list.  The lines written
+    before such a reset stay in the result on purpose: systemd skips
+    them, but this scan is meant to miss nothing the files as written
+    could still run, so over-reporting is fine and under-reporting is
+    not.
+    """
+    progs = []
+    for line in text.splitlines():
+        line = line.strip()
+        for directive in EXEC_DIRECTIVES:
+            if not line.startswith(directive + "="):
+                continue
+            words = line[len(directive) + 1:].split()
+            if words:
+                progs.append(words[0].lstrip("@+-!:"))
+            break
+    return progs
+
+
+def factory_unit_programs(system_dir):
+    """Programs the .service files under a systemd system directory run.
+
+    Maps each program path to where it is referenced ("unit.service",
+    or "unit.service.d/xx.conf" for a drop-in line).  Drop-in
+    directories are composed in the way systemd does: an empty Exec*
+    line in a drop-in resets that directive's list and the following
+    lines append.  As in unit_exec_programs, the reset-away lines of
+    the main unit stay in the result too, so a drop-in can never hide
+    a program from this scan; the map is deliberately conservative.
+    """
+    run = {}
+    for name in sorted(os.listdir(system_dir)):
+        path = os.path.join(system_dir, name)
+        if name.endswith(".service") and os.path.isfile(path):
+            where = name
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                text = fh.read()
+        elif name.endswith(".service.d") and os.path.isdir(path):
+            base = name[:-len(".service.d")] + ".service"
+            for conf in sorted(os.listdir(path)):
+                cpath = os.path.join(path, conf)
+                if not conf.endswith(".conf") or not os.path.isfile(cpath):
+                    continue
+                with open(cpath, encoding="utf-8", errors="replace") as fh:
+                    text = fh.read()
+                for prog in unit_exec_programs(text):
+                    run.setdefault(prog, "%s.d/%s" % (base, conf))
+            continue
+        else:
+            continue
+        for prog in unit_exec_programs(text):
+            run.setdefault(prog, where)
+    return run
 
 
 # ---------------------------------------------------------------------------
@@ -1049,6 +1121,118 @@ def selftest(repo):
               row["status"] + " | " + row["detail"])
         row = audit_one(_pick("/usr/local/sbin/aikernel-api"), tmp, repo, "")
         check("API daemon is still required", row["status"] == "MISSING", row["status"])
+        # Every program the shipped units run must come from a piece
+        # with an install step; otherwise a source fix can never reach
+        # an already-installed machine.  Derived from the unit files
+        # themselves (no hand list): all *.service under
+        # factory/etc/systemd/system -- boot units, socket- or
+        # timer-activated ones and templates alike -- with their
+        # drop-in directories composed in, over every Exec* directive
+        # (ExecStartPre/Start/Post/Condition/Reload/Stop/StopPost).
+        # Boundary: only the first word of each Exec* command line is
+        # read.  A program that a launched script or wrapper then calls
+        # by itself (busybox applets, "sh -c" payloads, sub-commands)
+        # is invisible to a unit scan; keeping those in the manifest is
+        # the installer's business, not this assertion's.
+        run_programs = factory_unit_programs(
+            os.path.join(repo, "factory/etc/systemd/system"))
+        uninstalled = []
+        for e in ENTRIES:
+            if e["installer"] == "refresh":
+                continue
+            where = run_programs.get(e["path"])
+            if where:
+                uninstalled.append("%s <- %s" % (e["path"], where))
+        check("every Exec* program of the factory units has an install step",
+              not uninstalled, "; ".join(uninstalled))
+        # Negative shapes that used to slip past this scan (fed through
+        # the same scan on throw-away trees): the manifest's one entry
+        # without an install step must be named in each of them.
+        def scan_units(files):
+            d = tempfile.mkdtemp(prefix="eng14-selftest-units-")
+            try:
+                for rel, text in files.items():
+                    p = os.path.join(d, rel)
+                    os.makedirs(os.path.dirname(p), exist_ok=True)
+                    with open(p, "w", encoding="utf-8") as fh:
+                        fh.write(text)
+                return factory_unit_programs(d)
+            finally:
+                shutil.rmtree(d, ignore_errors=True)
+        check("the colon prefix modifier is scanned",
+              scan_units({"zzz-a-colon.service":
+                          "ExecStart=:/usr/bin/aikctl\n"})
+              .get("/usr/bin/aikctl") == "zzz-a-colon.service", "missed")
+        check("lines after an ExecStart reset are scanned",
+              scan_units({"zzz-b-reset.service":
+                          "ExecStart=\nExecStart=/usr/bin/aikctl\n"})
+              .get("/usr/bin/aikctl") == "zzz-b-reset.service", "missed")
+        check("ExecStartPre and the other Exec* directives are scanned",
+              scan_units({"zzz-c-pre.service":
+                          "ExecStartPre=/usr/bin/aikctl\n"})
+              .get("/usr/bin/aikctl") == "zzz-c-pre.service", "missed")
+        check("a drop-in's Exec* lines are scanned",
+              scan_units({"zzz-d-drop.service.d/10-override.conf":
+                          "ExecStart=\nExecStart=/usr/bin/aikctl\n"})
+              .get("/usr/bin/aikctl")
+              == "zzz-d-drop.service.d/10-override.conf", "missed")
+        composed = scan_units({
+            "zzz-e-over.service": "ExecStart=/usr/local/bin/occ\n",
+            "zzz-e-over.service.d/10-override.conf":
+                "ExecStart=\nExecStart=/usr/bin/aikctl\n"})
+        check("a drop-in override cannot hide the program the unit runs",
+              composed.get("/usr/bin/aikctl")
+              == "zzz-e-over.service.d/10-override.conf"
+              and composed.get("/usr/local/bin/occ") == "zzz-e-over.service",
+              str(sorted(composed)))
+        # The daemon entry shape and the refresh install plan.
+        api = _pick("/usr/local/sbin/aikernel-api")
+        check("API daemon installs through the refresh chain",
+              api["installer"] == "refresh", api["installer"])
+        check("API daemon installs the repo build product",
+              api.get("src") == "user/services/api/aikerneld-api"
+              and api.get("recipe") == "make -C user/services/api -j1 all",
+              "%s | %s" % (api.get("src"), api.get("recipe")))
+        check("API daemon's rebuild_src stays the same file as src",
+              api.get("rebuild_src") == api.get("src"),
+              str(api.get("rebuild_src")))
+        check("API daemon installs 0755 with no post-processing",
+              api.get("mode") == "0755" and api.get("postprocess") == "none",
+              "%s %s" % (api.get("mode"), api.get("postprocess")))
+        plan = [e["path"] for e in ENTRIES if e["installer"] == "refresh"]
+        check("the refresh install plan carries the API daemon",
+              "/usr/local/sbin/aikernel-api" in plan,
+              "%d refresh pieces" % len(plan))
+        refresh_text = open(os.path.join(repo, "packaging/factory/refresh.py"),
+                            encoding="utf-8").read()
+        check("refresh's install loop is the manifest-driven chain",
+              '_e["installer"] != "refresh"' in refresh_text
+              and "installed md5 mismatch" in refresh_text,
+              "refresh.py install-loop anchors")
+        # A tree without the API build product: the preflight gate must
+        # name the piece up front instead of dropping one file silently.
+        fake = tempfile.mkdtemp(prefix="eng14-selftest-repo-")
+        try:
+            for e in ENTRIES:
+                if e["installer"] != "refresh" or not e.get("src"):
+                    continue
+                if e["path"] == api["path"]:
+                    continue
+                p = os.path.join(fake, e["src"])
+                os.makedirs(os.path.dirname(p), exist_ok=True)
+                open(p, "wb").close()
+            missing = missing_refresh_artifacts(fake)
+            hit = [(path, src, recipe) for path, src, recipe in missing
+                   if path == api["path"]]
+            check("the missing-artifact gate names the API daemon in a "
+                  "tree without its build",
+                  len(hit) == 1
+                  and hit[0][1] == "user/services/api/aikerneld-api"
+                  and hit[0][2] == "make -C user/services/api -j1 all",
+                  "; ".join("%s <- %s" % (p2, s2) for p2, s2, _r
+                            in missing[:4]))
+        finally:
+            shutil.rmtree(fake, ignore_errors=True)
         if os.path.lexists(factory_path(tmp, nr["path"])):
             pass
         else:

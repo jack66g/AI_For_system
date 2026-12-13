@@ -16,6 +16,11 @@
 #     （主会话移除 seed 的 wants 软链后跑；不传则跳过 seed 两项检查，
 #       本脚本不主动触碰出厂树）
 #
+# API 二进制的供给链：出厂清单把它列为现役刷新件（installer=refresh，
+# 见 packaging/factory/factory_manifest.py），装机后的更新随 refresh 链走；
+# 机上换过二进制后须 systemctl restart aikernel-api（Restart=always，
+# 服务无状态，显式重启干净）。
+#
 # 退出码：0=全过（或有 SKIP）；1=有 FAIL。
 set -u
 

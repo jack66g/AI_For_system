@@ -415,7 +415,8 @@ sudo python3 build/distro_base.py rebuild "$cache_dir" "$factory_base_dir" --fac
 #### 出厂一方件与共享运行时回放
 
 从独立检出执行 `make world`，准备一方件清单中的构建产物。`stage_manifest.py`
-把有刷新配方的 30 项装入已建好的离线基座，并按现有清单做 strip、权限及所有权处理。
+把现役清单的全部刷新件装入已建好的离线基座，并按现有清单做 strip、权限及所有权处理
+（件数随清单走，以 `factory_manifest.py --selftest` 的读数为准）。
 `--repo` 可以指向准备好产物的检出。对账采用入库 ELF 锚时，三项入库锚的路径应保留
 所选提交的字节。配方复用已一致的文件，预检发现缺源或目标冲突时退出。
 
@@ -515,8 +516,10 @@ python3 packaging/factory/stage_noto_font.py "$noto_font" "$factory_base_dir" --
 
 #### API 离线装配
 
-在已准备一方件构建产物的检出里单独构建 API，随后显式加 `--with-api`。装入目标树的文件
-是 `/usr/local/sbin/aikernel-api`，源文件是 `user/services/api/aikerneld-api`。
+API 二进制是出厂清单的一方件：源文件 `user/services/api/aikerneld-api`，装入目标树的
+`/usr/local/sbin/aikernel-api`。它曾长期没有安装步骤，源码修复到不了已装机器；现在清单
+把它列为现役刷新件，离线装配默认就装它，`--with-api` 只是旧命令行的兼容开关（行为与
+默认相同）。
 
 ```sh
 make -C "$build_repo/user/services/api" -j1 all
@@ -524,9 +527,12 @@ sudo python3 packaging/factory/stage_manifest.py --root "$factory_base_dir" --re
 python3 packaging/factory/stage_manifest.py --root "$factory_base_dir" --repo "$build_repo" --with-api --check
 ```
 
-API 与现有一方件一同预检，源缺失或目标冲突时报告错误。默认离线装配仍核对 30 项，现役
-刷新和 ISO 入口继续按原发布配方执行。启动还需安装仓内 API 单元和 `tools.json`，并按下节
-安排启用链接。生产模型、记忆存储配置及 API 凭据在其各自部署环节提供。
+API 与现有一方件一同预检，源缺失或目标冲突时报告错误；现役清单的全部刷新件（含 API）
+都在装配范围里，不带开关的默认装配与带开关核对同一份清单，件数以 `factory_manifest.py
+--selftest` 的读数为准，现役刷新和 ISO 入口继续按原发布配方执行。启动还需安装仓内
+API 单元和 `tools.json`，并按下节安排启用链接。生产模型、记忆存储配置及 API 凭据在其
+各自部署环节提供。装机之后的更新走 refresh 链（refresh.py 按清单换件）；在已装机器上
+换过 API 二进制后须重启 `aikernel-api` 服务。
 
 #### Ollama 运行件装配
 

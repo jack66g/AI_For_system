@@ -173,6 +173,13 @@ def manifest_entries(with_api, with_service_files, with_console_files):
         if entry["installer"] == "refresh":
             yield entry
         elif with_api and entry["path"] == API_PATH:
+            # Kept for older command lines that still pass --with-api.
+            # The manifest entry is a refresh piece now, so the branch
+            # above already yields it; should the entry ever lose its
+            # install step again, this arm is what keeps --with-api
+            # working, and it leans on the entry keeping rebuild_src
+            # (the manifest selftest pins that field to the same file
+            # as src).
             yield {**entry, "src": entry["rebuild_src"]}
     for paths in (SERVICE_FILES if with_service_files else (),
                   CONSOLE_FILES if with_console_files else ()):
@@ -311,7 +318,9 @@ def main():
     parser.add_argument("--repo", type=Path, default=Path(FM.DEFAULT_REPO), help="source checkout")
     parser.add_argument("--check", action="store_true", help="require every file to exist and match")
     parser.add_argument("--with-api", action="store_true",
-                        help="include the separately built API daemon in the offline root")
+                        help="kept for older offline assembly command lines; the API "
+                             "daemon is a refresh-manifest piece, so it is always "
+                             "included and this flag adds nothing")
     parser.add_argument("--with-service-files", action="store_true",
                         help="include shared service units and their tracked inputs")
     parser.add_argument("--with-console-files", action="store_true",

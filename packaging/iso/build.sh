@@ -171,6 +171,7 @@ for f in usr/local/bin/occ usr/local/bin/aikctl usr/local/bin/aik-compat \
          usr/local/bin/fdisk etc/systemd/system/aik-cron.service \
          etc/systemd/system/multi-user.target.wants/aik-cron.service \
          usr/local/sbin/aik-backup usr/local/sbin/aikernel-health.sh \
+         usr/local/sbin/aikernel-api \
          etc/systemd/system/aikernel-api.service \
          root/.aikernel/model.toml \
          usr/lib/modules/6.18.66/kernel/drivers/watchdog/softdog.ko; do
