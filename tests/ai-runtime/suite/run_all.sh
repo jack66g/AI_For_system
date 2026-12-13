@@ -38,6 +38,12 @@ tests=(
     test_sched test_bpf test_net_intent test_net_hit test_app_profile
     test_net_chain test_workspace_net test_range test_app_ctl
     test_app_policy test_device_tools test_compat test_telemetry_rate
+    # B0: six programs the suite Makefile builds but this list never
+    # carried. test_sysctl_tools needs root (see the guard in the loop
+    # below); the other five are self-contained mocks, fine without
+    # root - conditions confirmed from each test's source header.
+    test_auditd test_confirm_store test_model_lifecycle test_onboarding_cloud
+    test_plan_mode test_sysctl_tools
 )
 
 pass=0
@@ -58,6 +64,13 @@ else
 fi
 
 for t in "${tests[@]}"; do
+    case "$t" in
+        test_sysctl_tools)
+            if [ "$(id -u)" -ne 0 ]; then
+                echo "SKIP $t (requires root)"
+                continue
+            fi ;;
+    esac
     if [ ! -x "./$t" ]; then
         echo "MISSING $t"
         fail=$((fail + 1))
