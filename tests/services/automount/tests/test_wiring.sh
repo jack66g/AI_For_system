@@ -34,7 +34,7 @@
 set -u
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-AM=$(cd "$HERE/../../../user/services/automount" && pwd)
+AM=$(cd "$HERE/../../../../user/services/automount" && pwd)
 ROOT=$(cd "$AM/../../.." && pwd)
 RULES=$ROOT/factory/etc/udev/rules.d/81-aik-automount.rules
 UNIT=$ROOT/factory/etc/systemd/system/aik-automount@.service

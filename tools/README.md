@@ -43,14 +43,12 @@ state 文件——告警通道故障不能反过来把监测打挂。
 钩子前逐字节一致。
 
 ## tests/tools/tests/console-watch-test.sh
-note: entry-section heading of the console-watch test, signing addendum makes these two lines B12-specific; the rest of tools/README.md is untouched; apply by content
 
 不依赖 sshd、sudo 或真实网络的状态机回归测试。用 PATH 里的假 `ssh`、假
 `logger`、假通知程序模拟健康、连续失败、持续失败、恢复、目标变更和坏钩子。
 
 ```sh
 bash tests/tools/tests/console-watch-test.sh
-note: usage line inside the section's code fence; apply by content
 ```
 
 覆盖：三次失败只发一次 `UNREACHABLE`；第四次、第五次失败不重复；恢复只发一次

@@ -9,7 +9,6 @@
 #   - /root/.aikernel/model.toml：provider 指向宿主机推理服务
 #     （10.0.2.2:$GUEST_LLM_PORT；W77d 起无预装模型，guest 测试统一走
 #     tests/harness/mock_ollama.py 确定性脚本——传 GUEST_LLM_PORT=11435；11434 为
-note: ruling 07-06 — this batch points the reference at the final location; the reference is a bare name in a comment, so the draft only names the new home; apply by content after B10 lands
 #     宿主真实 Ollama，模型需已按需安装）
 #   - /init：挂载 proc/sys/dev → 配置 slirp 网络（10.0.2.15/24 网关 10.0.2.2，
 #     无此步骤 guest 访问不到宿主服务，"Network is unreachable"）→ 采集

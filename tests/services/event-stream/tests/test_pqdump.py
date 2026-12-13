@@ -14,7 +14,7 @@ import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.join(HERE, '..', '..', '..', 'user', 'services', 'event-stream')
+ROOT = os.path.abspath(os.path.join(HERE, '..', '..', '..', '..', 'user', 'services', 'event-stream'))
 DUMP = os.environ.get('AIK_PQDUMP') or os.path.join(ROOT, 'aik-pqdump')
 DRIVER = os.path.join(HERE, 'pq_dump')
 VEC = os.path.join(HERE, 'fixtures', 'pqdump_fixture.vec')
