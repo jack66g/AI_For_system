@@ -98,9 +98,18 @@ def name_box(frame):
     return None
 
 
+# The search box sits between the eject tool and the sort button, and the
+# toolbar lays its buttons out by the room their words take, so the English
+# tier's wider words start it further right: its focus ring sits at
+# x 930..1000 there (measured on the merged tree at 1440x900), while in
+# Chinese the probe at 881 still lands on it.
+_EN = os.environ.get("AIK_TEST_LANG") == "en"
+
+
 def search_ring(frame):
     """Whether the search box has its focus ring."""
-    return pixel(frame, 881, 157) == ACCENT and pixel(frame, 881, 159) == BLANK
+    x = 965 if _EN else 881
+    return pixel(frame, x, 157) == ACCENT and pixel(frame, x, 159) == BLANK
 
 
 def same(first, second, rect, what):
