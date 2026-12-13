@@ -1,5 +1,8 @@
 # act / 租约写面规格（A2 设计稿，未实现）
 
+> 移位说明（2026-12-13，R05-1 / 合并对照表 act-lease 行）：本稿自 `docs/architecture/ai-runtime/` 移入 `docs/designs/ai-runtime/`——未实现的设计稿不留在 architecture/；六项拍板转成 `docs/decisions/` 的记录（R09 第 3 条）。§1.3 的复述段换成指针；行号引用改「符号名加文件」（G6）；文末补写作说明。本稿不做回写——回写轮=审核单 M。
+
+
 - 日期：2026-12-01
 - 状态：**只设计、不实现**；§8 六项已于 2026-12-01 拍板，仍只设计不实现。
   本文件不写代码、不改接口、不改 Kconfig/测试。
@@ -9,8 +12,8 @@
   `docs/architecture/ai-runtime/occ-capability-baseline.md`、
   `docs/architecture/ai-runtime/capability-matrix.md`、
   `docs/architecture/system/system-architecture.md`、
-  `docs/misc/archive/w74-lease-design.md`、
-  `docs/misc/archive/w75-observability-matrix.md`、`kernel/framework/ARCHITECTURE.md`、
+  `docs/archive/w74-lease-design.md`（归档落点按 §20 总则 3）、
+  `docs/archive/w75-observability-matrix.md`（同上）、`kernel/framework/ARCHITECTURE.md`、
   `kernel/framework/CHANGELOG.md`；代码引用见各节 file:line。
 
 ---
@@ -22,8 +25,7 @@ mbedtls 常量与 K1/K2 设计册的“设计判决”编号；没有 D5/D6/D7/D
 定义、枚举或判定代码。真实情况是：
 
 1. 唯一的租约分级是 **D0–D4**，只服务**已退役的旧 shell AI 工具面**：
-   `user/shared/include/policy/ai_lease.h:68-75`（`enum ai_danger {
-   AI_D0..AI_D4 }`）；设计原文 `docs/misc/archive/w74-lease-design.md:22-28、
+   `user/shared/include/policy/ai_lease.h` 的 `enum ai_danger`（AI_D0..AI_D4；R05 复核时在 :99-104）；设计原文 `docs/archive/w74-lease-design.md`:22-28、
    157-167`。
 2. **OCC 侧没有任何租约链**：`docs/architecture/system/system-architecture.md:30`
    原文“旧 shell 租约 D0–D4 · occ W2 写域确认”；
@@ -46,11 +48,8 @@ mbedtls 常量与 K1/K2 设计册的“设计判决”编号；没有 D5/D6/D7/D
 
 ### 1.1 人类写面（netlink act 系）
 
-- 五命令固定面 `act / act2 / act2batch / confirm / reg`
-  （`user/ai-runtime/shell/commands/cmd_netlink.c:11-31`）；固定面真源
-  `/proc/ai/control`，读不到即拒绝（fail-closed，`:50-56、817-836`）。
-- 非 TTY 确认 fail-closed：`nl_confirm_read` 非终端返回 -1 即拒
-  （`cmd_netlink.c:399-410、845-856`）。
+- 五命令固定面 `act / act2 / act2batch / confirm / reg`（`user/ai-runtime/shell/commands/cmd_netlink.c` 的命令表段）；固定面真源 `/proc/ai/control`，读不到即拒绝（fail-closed，`cmd_netlink.c` 的固定面判定与直读分支；R05 复核时固定面判定在 :847、:1111、:1347）。
+- 非 TTY 确认 fail-closed：`nl_confirm_read` 非终端返回 -1 即拒（`cmd_netlink.c`；R05 复核时非 TTY 拒绝在 :432-434）。
 - 审计格式 `mode=netlink ... lease=- danger=D3+ confirm=...`
   （`cmd_netlink.c:302-311`）；`danger=D3+` 是字面量，不是按命令重新分类；
   审计写失败**不阻塞发送**（`:60-64、346-348`）——与 `/act` 的 fail-closed
@@ -69,20 +68,18 @@ mbedtls 常量与 K1/K2 设计册的“设计判决”编号；没有 D5/D6/D7/D
   （`apiv2.c:1020-1029、1579-1589、1660-1675`）。
 - 参数白名单 = `/proc/ai/control` 27 参数，不开放 exec（`apiv2.c:1468-1477`）。
 
-### 1.3 OCC 现行确认（W1/W2）
+### 1.3 OCC 现行确认（W1/W2）——指针
 
-- 档位只有三档：`OCC_W2_TIER_PRIVILEGED=0 / CONFIRMED=1 / RESTRICTED=2`
-  （`user/ai-runtime/occ/occ_tools/occ_tools.h:175-177`）；出厂
-  root=privileged / wheel=confirmed / default=restricted
-  （`occ-capability-baseline.md:481-482`）。
-- 门序固定：`plan → read_only → W1 → W2`（`occ-protocol-v0.md:379-380`、
-  `tools.c:5654`）；W2 只对 PRIVILEGED 放行，其余 tier-deny
-  （`tools.c:5035-5039`、`capability-matrix.md:36`）。
-- 确认帧 P/C/A：`user/shared/include/desktop/occ_chat.h:13-23`；C 载荷 7 段
-  TAB `id tool risk ses_allow key why digest`，≤1024B（`occ.c:535-546`）；
-  A 严格 `<id> <y|n|s>`（`occ.c:488-505`）。
-- 审计：`result=CONFIRM=yes/no`、`confirm=desktop/tui/session`，
-  `danger=-`、`lease=-`（`occ-protocol-v0.md:383-386`）。
+现行确认契约不复述，以 [occ 服务协议](../../architecture/ai-runtime/occ-protocol-v0.md) 为准（2026-12-13 换指针，R05-1/G6）：
+
+- 确认帧 P/C/A 与桌面确认门序：同上协议 §8.5（B5.2）。
+- 用户三档与 M/S/N 权限帧：同上协议 §8.5a（LD-01，`73a99a7`）。
+- 统一 R 审计与三入口配置：同上协议 §8.4。
+- 写域守卫与两棵硬拒树：同上协议 §8.8（sec1）。
+
+与本文写作时（2026-12-01）相比的事实变化：`occ_chat.h` 已随引擎搬家迁至
+`user/shared/include/desktop/`；用户三档（readonly/auto/full）与其 W2/W1
+放行语义当时未提，见文末写作说明。
 
 ### 1.4 内核侧现实（没有租约）
 
@@ -99,7 +96,7 @@ mbedtls 常量与 K1/K2 设计册的“设计判决”编号；没有 D5/D6/D7/D
 ### 1.5 既有退役决定
 
 - **act 系是“人类写面，不迁移为 AI 工具”**：
-  `user/ai-runtime/occ/occ_tools/kernel_tools.c:27-32` 原文“B5-3 决定——
+  `user/ai-runtime/occ/occ_tools/kernel_tools.c` 的「B5-3 决定」注释原文“B5-3 决定——
   人类写面，不迁移为 AI 工具……降成 W2 y/N 就是把 D3 降级”。
 - AI 侧唯一内核工具是只读 `netlink_sense`（`kernel_tools.c:6`、
   `tools.c:446-458`）。
@@ -131,17 +128,12 @@ mbedtls 常量与 K1/K2 设计册的“设计判决”编号；没有 D5/D6/D7/D
 
 ### 3.1 判定链复用（旧 shell 租约面）
 
-1. 危险级分类：`ai_danger_classify()`（`user/ai-runtime/policy/ai_lease.c:1344`）
-   基础映射 R→D0 / W1→D1 / W2 与未知→至少 D2（`:1361-1365`）；工具名强制
-   升级 `netlink_act_* → D3`（`:1396-1399`）、`netlink_act_sec_* → D4`
-   （`:1384-1391`）；路径型 D4 在 `:1227` 起。
-2. 租约裁决：`ai_lease_decide()`（`ai_lease.c:2150`）顺序为
-   D4+非 root→DENY（`:2192`）→ 外层档位不能提权（`:2199`）→ plan 拒绝
-   （`:2206`）→ worker D2+ 拒绝（`:2213`）→ D0 放行（`:2216-2221`）→
-   显式租约 ceiling（`:2276-2290`）→ NONE/ephemeral 回落（`:2308-2340`）。
+1. 危险级分类：`ai_danger_classify()`（`user/ai-runtime/policy/ai_lease.c`；R05 复核时在 :1762）
+   基础映射 R→D0 / W1→D1 / W2 与未知→至少 D2；工具名强制升级 `netlink_act_* → D3`、`netlink_act_sec_* → D4`；路径型 D4 在同函数的路径分类段（符号锚：`ai_danger_classify` 内的工具名升级分支；R05 复核时分类与裁决分别落在 `ai_lease.c:1762` 与 `:2606-2704`）。
+2. 租约裁决：`ai_lease_decide()`（`user/ai-runtime/policy/ai_lease.c`；R05 复核时裁决主体在 :2606-2704）顺序为：D4+非 root→DENY → 外层档位不能提权 → plan 拒绝 → worker D2+ 拒绝 → D0 放行 → 显式租约 ceiling → NONE/ephemeral 回落（各分支见该函数）。
 3. 租约字段：`risk_ceiling`（D0–D4）、`mission`、`expires_at`、`revocable`、
-   `revoked`、主体/scope（`user/shared/include/policy/ai_lease.h:83-104`）；
-   进程上下文含 live 撤销指纹（`:107-120`）。
+   `revoked`、主体/scope（`user/shared/include/policy/ai_lease.h` 的 `ai_lease` 结构与租约字段段）；
+   进程上下文含 live 撤销指纹（同头文件的进程上下文段）。
 4. 硬语义：D3 必须人工确认或显式 D3+ 租约；D4 永不自动放行，即使有租约也
    必须精确短语确认；D3 ceiling 可请求人工 D4，D2 ceiling 直接拒
    （`w74-lease-design.md:24-25、204`、`ai_lease.c:2276-2283`）。
@@ -281,3 +273,8 @@ mbedtls 常量与 K1/K2 设计册的“设计判决”编号；没有 D5/D6/D7/D
 本文件仅为规格。未改任何代码、接口、Kconfig、测试或打包脚本；未注册
 `kernel_act`；未复活 D0–D4 判定链；未改动真实机器。任何实现须另立施工规格、
 文件集、门禁与真机验收，并经用户逐期拍板。
+
+
+## §10 写作说明（R05-1 要求，2026-12-13 补）
+
+本文写于 2026-12-01。其后用户三档（readonly/auto/full，`73a99a7`）与 M/S/N 权限帧全文未提；「kernel_act 与三档的关系」是重提时要先补的设计缺口：§3.2/§3.3 的确认帧与放行语义按写作时口径描述，重提本设计时须先回答三档（含自动审批档的 W1 自动放行与审计 `confirm=auto|full`）如何与 D0–D4 租约门叠加。
