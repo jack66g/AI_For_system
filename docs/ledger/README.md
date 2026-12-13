@@ -1,15 +1,21 @@
-# 台账与验收
+# 台账
+> 适用范围：工作区台账入口——每日记录、年度索引、历史原卷与登记表导航。最后核对：2026-12-13（GOV-04 合并清理批）。
 
-工作区按日期维护开发记录。仓内收录可随版本公开引用的历史材料。
+新增工作记录按上海日期写入每天一份 Markdown。项目状态和任务责任以[主任务书](../plans/integrated-system/task-book.md)对应行维护。（2026-12-13 勘误（GOV-04 修形态，R13-8）：文档进仓之后，正本只有仓库 docs/ 里那一份。）
 
-- [2026-11-29](daily/2026/2026-11-29.md) · 仓内文档迁移与验证。
-- [2026-12-01](daily/2026/2026-12-01.md) · B4/B5/B6、C2/A2、B7-1/2/3/4a 与 17.15.0 v4/v5（唯一正本）。
-- [2026-12-02](daily/2026/2026-12-02.md) · Plan 1 P0 装机前置、安装器拆分与 P1 向导。
-- [2026-12-03](daily/2026/2026-12-03.md) · Plan 1 P2 启动救援、P3 SSH AI 与装机流程验收。
-- [2026-12-04](daily/2026/2026-12-04.md) · ENG-05 运行件、装机后本地推理、双版裁剪与字体。
-- [2026-12-05](daily/2026/2026-12-05.md) · ENG-05 BusyBox 与出厂运行件对账。
+## 每日记录
 
-- [记忆出厂配置验证](history/memory-factory-validation.md)
-- [ORCH-E10 模型调用记录](history/orch-e10-model-call-log.md)
+- [最近日账 · 2026-12-11](daily/2026/2026-12-11.md)
+- [2026 年全部日账](daily/2026/README.md)
+- [控制台收口阶段验收（2026-12-05 起，进行中；内容到 12-06，12-08 起的复验记在主任务书）](registers/console-closeout-stage-2026-12-05.md)
+
+## 原始记录与登记表
+
+- [历史原卷](history/development-log-through-2026-11-29.md)保留 2026-11-29 整理前的编号和行号。
+- [原卷日期对照](history/development-log-date-map.tsv)记录原始起止行和归日依据。
+- [无法从原卷标题或相邻日期确定的条目](history/undated-records.md)供补核。
+- [接口与联通登记](registers/interface-integration.md)、[控制台完善度历史快照](registers/console-completeness-baseline.md)。（2026-12-13 注（GOV-04 修形态，R16-3）：该活表已按三道工序从 history/ 挪到 registers/，链接同笔改；铺入以 moves.tsv 为准。）
+- [文档迁移登记](registers/documentation-migration.md)与[候选清单（截至 2026-11-30）](registers/workspace-document-inventory.tsv)（2026-12-13 改称（GOV-04 修形态，R15-1）：本清单已原位冻结、不再更新；治理起点是新清单 work/governance/doc-inventory.tsv（工作区本地路径，不随仓、不随本页进仓；进仓后以仓内登记表区现行件为准）。）
+- [旧波次与冻结稿](../misc/archive/README.md)仅供追溯。
 - [内核变更记录](../../kernel/framework/CHANGELOG.md)
 - [台账撰写规范](../documentation-standard.md#写台账)
