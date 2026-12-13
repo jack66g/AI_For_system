@@ -5,8 +5,9 @@
  * Linked into the audit build of the desktop alone (user/desktop/native/
  * Makefile, target audit). The linker's --wrap hands this file the calls
  * that go to label(), surface_caption() and surface_bar_item() of surface.c
- * and every glyph FreeType is asked to render. A row that ends in the
- * ellipsis label() and surface_caption() draw for a text that did not fit is
+ * and every glyph FreeType is asked to render. A row that asks for more
+ * ellipsis glyphs than the words it was given hold -- the ones label() and
+ * surface_caption() draw for a text that did not fit -- is
  * written down with the box it had, the pixel size, the lines it was given,
  * the width its whole text takes on one row in the same glyphs, and the text
  * itself, as one line:
@@ -35,10 +36,15 @@
  * was asked for, cut or not ("all", with a need of 0): for a walk that holds
  * the rows of one build against those of another, tier by tier.
  *
- * A cut is recognised by the end of its row: the ellipsis of a cut is the
- * last glyph the row asks for before it returns. A text that holds an
- * ellipsis of its own goes on after it, or returns whole without one, and is
- * no cut. The one caller of label() outside this audit is the dock's clock
+ * A cut is recognised by counting, not by where the row stops: the ellipsis
+ * glyphs the row asks for while it draws are held against the ellipses the
+ * text itself holds, and the row is a cut when it asks for more. The extra
+ * ones are the ellipsis label() draws for a text that did not fit; a text
+ * that ends in an ellipsis of its own -- alone, or ahead of the spaces and
+ * line ends the tiers drop -- asks for no more than it holds, and is no cut.
+ * A text cut so far back that all of its own ellipses lie behind the cut
+ * asks for as many as it holds, and is not told from one that ends there.
+ * The one caller of label() outside this audit is the dock's clock
  * (surface_dock_clock_at), which draws no words.
  */
 #define _POSIX_C_SOURCE 200809L
@@ -67,7 +73,7 @@ enum { ROWS = 4 };
 /* The rows being drawn, the innermost last. */
 static struct row rows[ROWS];
 static int depth;
-static int ellipsis;		/* an ellipsis was the last glyph asked for */
+static int ellipses[ROWS + 1];	/* the ellipsis glyphs a row asked for, the innermost last */
 
 int __real_label(struct surface *s, int x, int y, int width, int size, int lines,
 		 uint32_t color, const char *text);
@@ -79,6 +85,8 @@ FT_Error __real_FT_Load_Char(FT_Face face, FT_ULong char_code, FT_Int32 load_fla
 
 static void enter(char kind, const char *text, int x, int y, int width, int size, int lines)
 {
+	if (depth <= ROWS)
+		ellipses[depth] = 0;
 	if (depth < ROWS)
 		rows[depth] = (struct row){ text, x, y, width, size, lines, kind };
 	++depth;
@@ -180,11 +188,26 @@ static int all(void)
 	return asked;
 }
 
+/* The ellipsis glyphs the text itself holds: U+2026 is one rune, three
+ * bytes of UTF-8, wherever the locale of the process stands. */
+static int own_ellipses(const char *text)
+{
+	const unsigned char *at = (const unsigned char *)text;
+	int held = 0;
+
+	while (at[0]) {
+		if (at[0] == 0xe2 && at[1] == 0x80 && at[2] == 0xa6) {
+			++held;
+			at += 3;
+		} else {
+			++at;
+		}
+	}
+	return held;
+}
+
 static void leave(struct surface *s)
 {
-	int cut = ellipsis;
-
-	ellipsis = 0;
 	if (depth <= 0)
 		return;
 	--depth;
@@ -197,7 +220,10 @@ static void leave(struct surface *s)
 	if (desktop_lang_is_en() && rows[depth].text[0] &&
 	    desktop_lang_get(rows[depth].text) != rows[depth].text)
 		note(s, &rows[depth], "raw", 0);
-	if (cut)
+	/* The ellipsis glyphs the row asked for beyond the ones the text
+	 * itself holds are the ones label() drew for a text that did not
+	 * fit. */
+	if (ellipses[depth] > own_ellipses(rows[depth].text))
 		note(s, &rows[depth], "cut", one_row(s->face, rows[depth].text, rows[depth].size));
 }
 
@@ -231,8 +257,12 @@ void __wrap_surface_bar_item(struct surface *s, int x, int width, const char *te
 
 FT_Error __wrap_FT_Load_Char(FT_Face face, FT_ULong char_code, FT_Int32 load_flags)
 {
-	if (load_flags & FT_LOAD_RENDER)
-		ellipsis = char_code == 0x2026;
+	/* A rendered ellipsis is counted for the row being drawn, innermost
+	 * last; the loads outside any row (the width the panels measure with)
+	 * count for none of them. */
+	if ((load_flags & FT_LOAD_RENDER) && char_code == 0x2026 &&
+	    depth > 0 && depth <= ROWS)
+		++ellipses[depth - 1];
 	return __real_FT_Load_Char(face, char_code, load_flags);
 }
 

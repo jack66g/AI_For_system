@@ -70,6 +70,7 @@ MUST_IGNORE=(     # 构建产物：必须被忽略
     tests/ai-runtime/suite/netlink_probe tests/ai-runtime/suite/w10b_tls_probe tests/ai-runtime/suite/w10b_tls_probe_asan
     user/services/event-stream/tests/ai_inject user/services/event-stream/tests/pq_dump
     user/ai-runtime/occ/tests/occ_smoke user/ai-runtime/sandbox/tests/aik-sandbox
+    user/input-method/aikime/tests/mock_fbterm
     user/ai-runtime/aik-compat user/ai-runtime/aik-gcm user/services/event-stream/aik-pqdump user/services/api/aikerneld-api
     user/sme/service/smehttp user/ai-runtime/context/autocondensed user/ai-runtime/aikernel-shell
     user/ai-runtime/ai user/ai-runtime/aik-sandbox user/ai-runtime/sandbox/aik-sandbox
@@ -82,6 +83,7 @@ MUST_IGNORE=(     # 构建产物：必须被忽略
 )
 MUST_TRACK=(       # 源码、夹具、白名单二进制、冻结基线：不得被忽略
     user/services/aipd/tests/test_x.c user/services/aipd/tests/test_x.h user/services/aipd/tests/test_x.py
+    user/input-method/aikime/tests/mock_fbterm.cpp user/ai-runtime/occ/tests/mock_llm.py
     user/services/aipd/tests/test_x.sh tests/ai-runtime/suite/test_x.json tests/ai-runtime/suite/test_x.tsv
     tests/ai-runtime/suite/test_x.golden tests/ai-runtime/suite/test_x/fixture.bin tests/ai-runtime/suite/Makefile
     tests/ai-runtime/suite/redteam/redteam_drill.py tests/ai-runtime/suite/fixtures/x.vec

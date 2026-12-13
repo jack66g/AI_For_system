@@ -78,11 +78,15 @@ catalog: $(CHAT_CATALOG_TEST) $(STORE_LIB)
 # desktop is cut with an ellipsis in English, is drawn in Chinese while the
 # desktop speaks English, or differs between a desktop switched to a language
 # while it runs and one started in it. One `make desktop` is green only when
-# every word of it is. Both tiers run test-label-wrap, test-lang-follow and
-# test-settings-lang as well; the English tier alone adds test-en-layout,
-# the walk of the pages held against the list of the rows the Files window
-# may still end in an ellipsis.
-DESKTOP_TESTS := test-desktop-lang test test-chat test-ime test-component test-model-setup test-canvas test-canvas-draft test-apps test-file-ops test-wire test-ime-fields test-ime-recovery test-files-ui test-wallpaper-pick test-wallpaper-cache test-prepare-input test-files-ime test-files-text test-dock-tip test-lang-follow test-label-wrap test-settings-lang
+# every word of it is. Both tiers run test-label-wrap, test-lang-follow,
+# test-label-audit-cut and test-settings-lang as well; the English tier alone
+# adds test-en-layout, the walk of the pages held against the list of the rows
+# the Files window may still end in an ellipsis. test-label-audit-cut draws
+# its rows through the label audit itself (tests/desktop/native/label_audit.c,
+# linked with the wrap flags of the audit build) and switches the language in
+# the process, so the two tiers run the same cases and the counting of the
+# audit is held against the gate each time.
+DESKTOP_TESTS := test-desktop-lang test test-chat test-ime test-component test-model-setup test-canvas test-canvas-draft test-apps test-file-ops test-wire test-ime-fields test-ime-recovery test-files-ui test-wallpaper-pick test-wallpaper-cache test-prepare-input test-files-ime test-files-text test-dock-tip test-lang-follow test-label-wrap test-label-audit-cut test-settings-lang
 NATIVE := $(ROOT)/user/desktop/native
 # The defaults of user/desktop/native/Makefile, which has no way to hand them out.
 FONT ?= /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc

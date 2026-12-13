@@ -170,6 +170,33 @@ test-label-wrap: $(LABEL_WRAP_TEST)
 		trap 'rm -rf "$$own"' EXIT; \
 		TMPDIR="$$own" "$(abspath $(LABEL_WRAP_TEST))" "$(FONT)" "$(FONT_FACE)"
 
+# The rows the audit of tests/desktop/native/label_audit.c writes down as cut
+# (tests/desktop/native/test_label_audit_cut.c): the audit is linked around
+# label(), surface_caption() and every glyph load with the wrap flags of the
+# audit build, and a row is written down only when its words asked for more
+# ellipsis glyphs than the text itself holds. The wraps stand on this one
+# command line: an LDFLAGS added file-wide would wrap the rows of the ordinary
+# preview too. The conf of the language switch and the trace are files of a
+# private short directory, never the real ~/.aikernel.
+LABEL_AUDIT_CUT_TEST := $(BUILD_DIR)/test_label_audit_cut
+
+$(LABEL_AUDIT_CUT_TEST): ../../../tests/desktop/native/test_label_audit_cut.c \
+		../../../tests/desktop/native/label_audit.c surface.c surface.h \
+		desktop_lang.c desktop_lang.h desktop_lang_tab.h \
+		../../../user/shared/lang/ui_lang.c ../../../user/shared/include/ui_lang.h \
+		$(ICON_ASSEMBLY)
+	mkdir -p "$(BUILD_DIR)"
+	$(CC) $(CPPFLAGS) $(DISPLAY_CFLAGS) $(CFLAGS) $(LDFLAGS) $(AUDIT_WRAPS) \
+		../../../tests/desktop/native/test_label_audit_cut.c \
+		../../../tests/desktop/native/label_audit.c surface.c $(ICON_ASSEMBLY) \
+		$(DISPLAY_LIBS) $(LDLIBS) -lm desktop_lang.c ../../../user/shared/lang/ui_lang.c -o "$@"
+
+.PHONY: test-label-audit-cut
+test-label-audit-cut: $(LABEL_AUDIT_CUT_TEST)
+	@set -eu; own=$$(mktemp -d /tmp/labelaudit-XXXXXX); \
+		trap 'rm -rf "$$own"' EXIT; \
+		TMPDIR="$$own" "$(abspath $(LABEL_AUDIT_CUT_TEST))" "$(FONT)" "$(FONT_FACE)"
+
 # The audit build of the desktop: the program of $(BINARY) itself, linked
 # under another name with tests/desktop/native/label_audit.c wrapped around the
 # rows it draws (see there). The rule of $(BINARY) builds it: the inner make is
