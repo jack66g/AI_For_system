@@ -1,0 +1,122 @@
+中文	英文	说明
+画布	canvas	桌面超级画布系统的基本单位；标题栏/总览均用 canvas
+超级画布	Super Canvas	默认第一张画布的专名（出厂标题），专名大写；复合词「超级画布桌面」「超级画布存储」按 canvas desktop / canvas store 译（review_strings.py T19 已登记例外）
+文件管理器	Files	应用名与窗口标题；短标签处（dock、任务栏）也用 Files
+主目录	Home	文件管理器快捷位置
+下载	Downloads	快捷位置
+图片	Pictures	快捷位置；壁纸选择器的默认目录
+设备	Devices	快捷位置（挂载设备）
+回收站	Trash	快捷位置；trash 语义（还原可逆）；回收站顶层 = top of Trash；禁 recycle bin / dustbin / bin
+还原	Restore	从回收站放回原位；不要用 recover（留给崩溃恢复语境，本桌面未出现）
+彻底删除	Delete forever	绕过回收站的删除；按钮/菜单用 Delete forever，结果行用 deleted forever；禁 delete permanently
+永久删除	delete forever	引擎错误用词，与「彻底删除」统一（永久删除失败 = Failed to delete forever），避免 permanently 分叉
+合并	Merge	本轮桌面源码未出现；留给文字端/画布草稿统一用
+替换	Replace	覆盖对话框选项（同名冲突）
+覆盖	Replace / overwrite	冲突对话框按钮「覆盖」= Replace；错误句里作动词 = overwrite（覆盖目标失败 = Failed to overwrite the target）
+取消	Cancel	对话框与操作取消
+新建文件夹	New folder	菜单项与默认名（重名加 " (%d)"）；例外：新建文件夹失败 = Failed to create folder（已登记）
+复制	Copy	剪贴板复制
+剪切	Cut	剪贴板剪切
+粘贴	Paste	剪贴板粘贴
+删除	Delete	泛指删除；进回收站的动作用 Move to Trash 区分
+排序	Sort	工具栏按钮与菜单
+刷新	Refresh	按钮与快捷键提示
+隐藏文件	Hidden files	开关行；动作语义「显示隐藏文件」= Show hidden files
+搜索	Search	搜索框与提示
+重命名	Rename	菜单与对话框
+壁纸	Wallpaper	画布壁纸与本地图片壁纸
+外观	Appearance	管理面板与设置页标题；「外观预览」= appearance preview
+主题	Theme	浅色 light / 石墨 graphite
+指针	Pointer	鼠标指针样式；琥珀 amber / 经典 classic；文本区 I-beam 保持原文（I 形指针/I 形光标 = I-beam）
+底栏	dock	状态栏；源码里「任务栏」同指 dock，一律译 dock；禁 taskbar
+任务栏	dock	与「底栏」同指 dock（源码两词混用）；固定到任务栏 = Pin to dock
+恢复	Restore	恢复版本/布局/壁纸一律 restore（restore an earlier version）；「之后无法恢复」= cannot be undone
+提醒	reminder	泛指；「提醒已到」= Reminder due；「尚未设置提醒」= No reminder set
+通知	Notifications	通知抽屉与徽标；窄槽可用 Notices（仅徽标与极窄行，如 "Notices · 99+"），其余不缩写
+智能体	agent	AI 会话主体；「子智能体」= subagent
+模型	model	模型与连接页
+供应商	provider	预设供应商（DeepSeek 等）
+预设	preset	供应商预设/推荐预设
+会话	session	AI 会话；「未命名会话」= Unnamed session；「会话库」= session store
+任务	task	派发任务；「待派发」= Pending dispatch；「任务快照」= task snapshot
+派发	dispatch	任务派发
+验收	review	主会话验收；「待审阅」= Awaiting review；「%zu 待审」= %zu to review
+返工	rework	验收退回
+权限	permission	/permission 及策略语境
+只读	read-only	席位模式与输入框状态
+自动	auto	权限模式；「自动隐藏」= Auto-hide
+完全访问	full access	权限模式（文字端）
+确认	confirm	确认操作；确认框标题「等待你的确认」= Waiting for your confirmation
+组件	widget	画布卡片组件（时钟/内存/提醒卡）；唯一例外：X11 兼容组件 = compatibility component
+工作区	workspace	文字端工作区概念；桌面端未用此词
+席位	seat	登录席位（fb_seat/console session）
+登录	log in	「退出重新登录」= log out and back in；单独「退出」（退出程序）= quit；「当前登录席位」= current seat
+设置	Settings	F10 设置页与 dock 入口
+中	CN	输入法状态徽标（窄槽短码）
+英	EN	输入法状态徽标
+拼音	Pinyin	输入法专名；不可用时 Pinyin unavailable
+输入法	IME	输入法进程与设置页；不要译 input method（过长）
+快捷键	shortcut	「常用系统与编辑快捷键」= Common system and editing shortcuts
+记忆	memory	「AI 记忆」= AI memory；「长期记忆」= long-term memory；账本估算外语境
+声音	Sound	设置分类名；「声音 / 音频」均 sound / audio
+音频	audio	「音频设备」= audio device；「音频硬件」= audio hardware
+网络	network	「网络在线」= Network online；「暂无网络连接」= No network connection
+文字控制台	text console	与桌面并列的 TUI 端；「返回文字控制台」= Back to text console
+文字终端	text terminal	同一 TUI 端的另一种原文说法；按原文译 text terminal（从中打开程序/运行命令的语境）
+画布总览	Canvases	D 键的画布列表页
+AI 工作台	AI workbench	侧边助手面板；「打开 AI 工作台」= Open AI workbench；「工作台」单用也是 workbench
+侧边助手	Edge assistant	edge 面板设置分类名；「悬浮入口」= floating entry；「静默模式」= quiet mode
+定时提醒	Reminder	提醒卡片；「一次性提醒」= One-time reminder；泛指「提醒」= reminder
+听写	dictation	语音转文字
+播报	speech	文字转语音朗读；状态词「正在播报」= Speaking
+草稿	draft	AI 生成的画布布局草稿
+版本历史	Version history	画布版本管理页
+快捷方式	shortcut	画布上固定的应用图标
+固定	pin	固定应用到画布/dock；「取消固定」= Unpin
+候选词	candidate	输入法候选；「候选文字」= candidate text
+上屏	commit	候选词上屏（Enter 先上屏规则）
+密钥	API key	模型配置；掩码 masked；泛指「密钥」= key
+连接测试	connection test	模型探测；「探测」= probe 同义
+默认模型	default model	模型配置
+观察连接	observer link	桌面到会话观察通道
+观察	observer / observe	观察连接 observer link；观察席位 observe seat；只读观察模式 read-only observe mode
+退出	quit / exit	菜单动作「退出」= quit；进程结束语境「已退出」= exited；「退出重新登录」= log out and back in
+连接	connection / link	连接测试 connection test；连接已断开 Connection lost；观察连接 observer link；例外：自定义连接 = Custom endpoint、models.dev 目录 = models.dev catalog
+光标	caret	文本插入光标 = caret；「I 形光标」= I-beam
+选区	selection	「选区高亮」= selection highlight；「Ctrl+A 选区」= Ctrl+A select
+主会话	main session	多智能体主控
+上下文用量	context usage	用量圆环
+估算值	estimated	账本估算；「精确值」= exact；「含估算成分」= partly estimated
+项目	item	列表条目与计数（%zu items）；不是 project
+目录	folder	文件语境一律 folder（源码「目录/文件夹」混用）；配置目录 = config directory；例外：回收站根目录 = top of Trash
+文件夹	folder	与「目录」同译
+路径	path	路径跳转 = jump to path
+时间	time	「时间未知」= Time unknown；「修改时间」= Modified（列标题，已登记例外）
+语音	voice	语音听写 voice dictation；语音对话 voice conversation；例外：「语音播报」= Speech on/off
+未命名	Unnamed	未命名会话 Unnamed session；未命名任务 Unnamed task
+空间	space	「用户配置目录空间」= space of the user config directory；例外：存储空间已满 = Storage is full
+应用	app	应用列表 app list；内置应用 built-in apps；本机图形应用 local graphics apps；固定应用 pinned apps
+应用登记	app registry	已安装应用目录表
+启动服务	launcher	「桌面启动服务」= the desktop launcher；「D-Bus 启动服务」= the D-Bus launcher
+图形会话	graphics session	本机 X11/图形会话
+工作目录	Working folder	文件管理器侧栏
+快捷位置	quick place	侧栏标题「位置」= Places；「原来的位置」= original place；「打开位置失败」= Failed to open place
+剪贴板	clipboard	复制/剪切/粘贴共用
+全选	Select all	「Ctrl+A 全选」= Ctrl+A selects all
+清空	clear	单用（输入框/搜索）= clear；「清空回收站」= Empty Trash
+跳过	skip	冲突对话框按钮；结果行 were skipped
+版本	version	「版本 %」= Version %（PRId64 拼接）
+布局	layout	出厂布局 Factory layout；工作布局 Work layout；专注布局 Focus layout
+出厂	factory	出厂模板 factory template；出厂预览 factory preview；出厂态 factory state
+峡湾	Fjord	内置壁纸名：峡湾晨光 Fjord Dawn、赤岩暮色 Red Rock Dusk、素色 Plain
+到期	due	已到期 Due；提醒已到 Reminder due；关闭已到提醒 Dismiss due reminder
+压缩	compaction	上下文压缩后的基线 = baseline after compaction
+账本	ledger	后端账本 = backend ledger
+后端	backend	后端账本/后端计量 backend metering
+上限	limit	上限未知 = limit unknown
+转写	transcribe / transcription	本地转写中 = Transcribing locally
+录音	recording	正在录音 = Recording
+可对话	Interactive	与只读观察相对的席位模式
+观察席位	observe seat	可对话授权席位 interactive authorized seat；只读观察席位 read-only observe seat；只读观察模式 read-only observe mode
+输入框	input box	对话输入框；「输入控件」= input field
+清空回收站	Empty Trash	菜单与确认框标题

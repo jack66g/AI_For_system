@@ -1,0 +1,898 @@
+# 迁入注（2026-12-13）：设计期母表，已停更；正本是源码仓 build/i18n/strings/*.tsv。
+zh	en	en_short	category	flags	note
+   %s  ·  源版本 %	   %s  ·  from version %		界面文字		
+   ·   壁纸	   ·   wallpaper		界面文字		
+   ·   底栏	   ·   dock		界面文字		
+   ·   新增 %zu   移除 %zu   修改 %zu%s%s%s%s%s	   ·   %zu added   %zu removed   %zu changed%s%s%s%s%s		界面文字		
+   ·   样式	   ·   style		界面文字		
+   ·   窗口	   ·   windows		界面文字		
+   ·   网格	   ·   grid		界面文字		
+   已选 %zu 项	   %zu selected		状态行		
+  ·  每 2 秒自动刷新	  ·  auto-refresh every 2 s		状态行		
+  ·  草稿目标	  ·  draft target		界面文字		
+  · 近期	  · recent		状态行		
+%d 条任务更新 · 打开通知	%d task updates · open notifications		状态行		
+%s   ·   外观	%s   ·   appearance		界面文字		
+%s  ·  %zu 派发  %zu 待审%s	%s  ·  %zu dispatched  %zu to review%s		状态行		
+%s · %zu 条	%s · %zu items		状态行		
+%s · Ctrl+空格切中英 · Shift+方向键/Ctrl+A 选区 · Ctrl+U 清空	%s · Ctrl+Space toggles CN/EN · Shift+arrows/Ctrl+A select · Ctrl+U clears		状态行		3rd-person verb for key hints
+%s · Ctrl+空格重试拼音 · Shift+方向键/Ctrl+A 选区 · Ctrl+U 清空	%s · Ctrl+Space retries Pinyin · Shift+arrows/Ctrl+A select · Ctrl+U clears		状态行		Same
+%s · Esc 结束编辑 · Shift+方向键/Ctrl+A 选区 · Ctrl+U 清空	%s · Esc ends editing · Shift+arrows/Ctrl+A select · Ctrl+U clears		状态行		Same
+%s%s / 上限未知	%s%s / limit unknown		状态行		
+%s：%s%s。	%s: %s%s.		错误信息		
+%s：同名的项目都跳过了。	%s: all items with matching names were skipped.		状态行		
+%zu 个项目	%zu items		状态行		
+%zu 项	%zu items		界面文字		Also at files_ui.c:1459
+%zu 项   ·   %zu / %zu 页	%zu items   ·   %zu / %zu pages		界面文字		
+1 分钟系统负载	1-min load average		状态行		
+1 壁纸 · 保留	1 wallpaper · keep		界面文字		
+1 壁纸 · 跳过	1 wallpaper · skip		界面文字		
+2 底栏 · 保留	2 dock · keep		界面文字		
+2 底栏 · 跳过	2 dock · skip		界面文字		
+3 样式 · 保留	3 style · keep		界面文字		
+3 样式 · 跳过	3 style · skip		界面文字		
+4 主题 · 浅色	4 theme · light		界面文字		
+4 主题 · 石墨	4 theme · graphite		界面文字		
+4 组件 · 保留	4 widgets · keep		界面文字		
+4 组件 · 跳过	4 widgets · skip		界面文字		
+5 指针 · 琥珀	5 pointer · amber		界面文字		
+5 指针 · 经典	5 pointer · classic		界面文字		
+5 窗口 · 保留	5 windows · keep		界面文字		
+5 窗口 · 跳过	5 windows · skip		界面文字		
+6 底栏 · 底部	6 dock · bottom		界面文字		
+6 底栏 · 隐藏	6 dock · hidden		界面文字		
+6 底栏 · 顶部	6 dock · top		界面文字		
+7 通知 · 右侧	7 notifications · right		界面文字		
+7 通知 · 左侧	7 notifications · left		界面文字		
+7 通知 · 隐藏	7 notifications · hidden		界面文字		
+8 选择本地图片…	8 Pick a local image...		界面文字		
+9 恢复内置壁纸	9 Restore built-in wallpaper		界面文字		Also at canvas_ui.c:1717
+AI  ·  正在回复	AI  ·  replying		状态行		
+AI 会话	AI sessions		状态行		
+AI 工作台	AI workbench		状态行		Also at shell.c:365, shell.c:427
+AI 模型连接安全边界	AI model connection security boundary		界面文字		
+AI 生成了画布布局草稿	The AI produced a canvas layout draft		状态行/界面文字		Also at workspace.c:3337
+AI 生成了画布草稿	The AI produced a canvas draft		界面文字		
+AI 草稿	AI draft		界面文字		
+AI 记忆	AI memory		界面文字		
+AI 长期记忆状态	AI long-term memory status		界面文字		
+API 密钥	API key		界面文字		
+BMP 和 WebP。	and BMP, WebP.		界面文字		
+Backspace 上一级	Backspace up one level		界面文字		
+CPU 使用率	CPU usage		状态行		
+Ctrl + A 全选  ·  Ctrl + U 清空	Ctrl + A selects all  ·  Ctrl + U clears		界面文字		3rd-person verb for key hints
+Ctrl+Enter 发送 · Enter 换行	Ctrl+Enter sends · Enter adds a new line		界面文字		Same
+Ctrl+Enter 在终端里与 Ctrl+J 是同一个键；其余界面里 Enter 与 Ctrl+Enter 仍然等效。	In the terminal Ctrl+Enter is the same key as Ctrl+J; elsewhere Enter and Ctrl+Enter stay equivalent.	In the terminal Ctrl+Enter equals Ctrl+J; elsewhere Enter and Ctrl+Enter stay equivalent.	界面文字	LONG	
+Ctrl+F 搜索	Ctrl+F searches		界面文字		Key-as-subject hint rows use 3rd-person verb
+Ctrl+N 新建文件夹	Ctrl+N new folder		界面文字		
+Ctrl+P 切协议 · Ctrl+U 清空当前项	Ctrl+P switches protocol · Ctrl+U clears the field		界面文字		
+Delete 移到回收站	Delete moves to Trash		界面文字		
+Enter 发送	Enter sends		状态行/界面文字		Also at workspace.c:3094
+Enter 或「设为壁纸」	Enter or \"Set as wallpaper\"		界面文字		
+Enter 打开	Enter opens		界面文字		
+Enter 换行 · Ctrl+Enter 发送	Enter adds a new line · Ctrl+Enter sends		状态行		Same
+F%u · 更改 K	F%u · change K		界面文字		
+F2 重命名	F2 renames		界面文字		Key-as-subject hint rows use 3rd-person verb (en-style S7)
+F9 · 切换通知	F9 · toggle notifications		界面文字		
+F9 通知抽屉  ·  F10 系统设置	F9 notifications  ·  F10 settings		界面文字		
+J / K 选择任务	J / K select a task		界面文字		
+OpenAI 兼容	OpenAI-compatible		界面文字		Also at workspace.c:2491
+OpenAI 兼容 · Kimi / moonshot-v1	OpenAI-compatible · Kimi / moonshot-v1		状态行		
+OpenAI 兼容 · deepseek-chat / reasoner	OpenAI-compatible · deepseek-chat / reasoner		状态行		
+OpenAI 兼容 · gpt-4o / gpt-4.1-mini	OpenAI-compatible · gpt-4o / gpt-4.1-mini		状态行		
+Tab 切换 · / 搜索 · Esc 关闭	Tab switches · / searches · Esc closes		界面文字		
+Tab 切换分类	Tab switches category	Switch category	界面文字	NARROW	Same. Short for the narrow footer hint
+Tab 切换分类 · 数字键打开来源	Tab switches category · number opens the source		界面文字		分类=category (the drawer tabs are categories)
+Tab 切换输入项 · Shift+方向键/Ctrl+A 选区 · 先测试连接，再保存并设默认	Tab moves between fields · Shift+arrows/Ctrl+A select · test the connection first, then save & set default	Tab switches fields · Shift+arrows/Ctrl+A select · test the connection, then save & set default	界面文字	LONG	
+Tab 选择 · 回车确认选择 · Esc 拒绝	Tab selects · Enter confirms · Esc declines		界面文字		
+X11 应用已退出。	The X11 app exited.		错误信息		
+X11 时钟 Ctrl+W	X11 clock Ctrl+W		界面文字		
+← / → / Home / End · Shift+方向键 · 鼠标拖选	← / → / Home / End · Shift+arrows · mouse drag-select		界面文字		
+「%s」	\"%s\"		错误信息		
+「%s」原来的位置上现在有一个同名的项目。	A same-named item now occupies where \"%s\" used to be.		状态行		
+「%s」在这里已经存在。	\"%s\" already exists here.		状态行		
+「%s」是文件：%s，修改于 %s。	\"%s\" is a file: %s, modified %s.		状态行		
+「%s」现在不可用。	\"%s\" is unavailable now.		状态行		
+「.」和「..」是系统保留的名字，请换一个。	\".\" and \"..\" are reserved names; pick another.		错误信息		
+一次性提醒	One-time reminder		界面文字		
+上一组	Earlier group		界面文字		
+上一页	Previous page		界面文字		Also at notice_drawer.c:118, workspace.c:3299
+上一页  P	Previous page  P		界面文字		Also at canvas_ui.c:1483
+上一页 Ctrl+P	Previous page Ctrl+P		界面文字		
+上下文压缩后的估算基线（系统提示与摘要）	Estimated baseline after compaction (system prompt and summary)		状态行		
+上下文用量	Context usage		状态行		
+上下文用量圆环	Context-usage ring		界面文字		
+上限取自 models.dev 目录 · %.40s	Limit from the models.dev catalog · %.40s		状态行		
+上限未知	Limit unknown		状态行		
+上限未知 · %.40s 未收录于 models.dev	Limit unknown · %.40s not in the models.dev catalog		状态行		
+上限未知：未获知当前模型	Limit unknown: current model not reported		状态行		
+下一组	Later group		界面文字		
+下一页	Next page		界面文字		Also at notice_drawer.c:122, workspace.c:3300
+下一页  ]	Next page  ]		界面文字		Also at canvas_ui.c:1484
+下一页 Ctrl+N	Next page Ctrl+N		界面文字		
+下载	Downloads		界面文字		Also at file_browser.c:736
+不可用	Unavailable		状态行		Also at workspace.c:1346, workspace.c:1347, workspace.c:1348
+不支持打开符号链接或特殊文件	Symlinks and special files cannot be opened		错误信息		
+不支持的图片格式：可以用 JPG、PNG、BMP 或 WebP。	Unsupported image format: use JPG, PNG, BMP, or WebP.		错误信息		
+不支持这种操作	This operation is not supported		错误信息		
+不能将目录复制到其自身或子目录中	A folder cannot be copied into itself or its own subfolders		错误信息		
+不能跨设备移动	Cannot move across devices		错误信息		
+专业 AI	Pro AI		界面文字		
+专业 AI 桌面	Professional AI Desktop	Pro AI Desktop	界面文字	NARROW	Also at workspace.c:3488
+专注布局	Focus layout		界面文字		
+中	CN		界面文字		
+中 · 拼音	CN · Pinyin		状态行		
+中文 · 拼音 · 点击或 Ctrl+空格切到英文	Chinese · Pinyin · Click or Ctrl+Space for English		界面文字		
+中文输入法 (Rime)	Chinese IME (Rime)		界面文字		
+中英切换	CN/EN toggle		界面文字		
+为当前画布命名	Name this canvas		界面文字		
+主会话验收通过	Accepted by the main session		状态行		
+主目录	Home		界面文字		Also at files_ui.c:532, files_ui.c:536
+仅可在回收站根目录执行还原	Restore works only at the top of Trash		错误信息		
+仅这次允许	Allow once		界面文字		
+从出厂模板新建	From factory template		界面文字		
+从另一画布新建	From another canvas		界面文字		
+从回收站还原失败	Failed to restore from Trash		错误信息		Also at file_browser.c:4513, files_ui.c:852
+从这版新建  N	New from this version  N		界面文字		
+任务	Tasks		界面文字		Also at workspace.c:1539, workspace.c:3263
+任务状态	Task status		界面文字		
+任务详情	Task details		界面文字		
+任意 OpenAI 兼容或 Anthropic 接口	Any OpenAI-compatible or Anthropic endpoint		状态行		
+会话	Sessions		界面文字		Also at workspace.c:3320
+会话 V	Sessions V		界面文字		
+会话库不可用。草稿已保留。	Session store unavailable. Draft kept.		错误信息		
+会话库已变化，请重新打开工作台。	The session store has changed; reopen the workbench.		错误信息		
+会话总览	Sessions		状态行		
+会话有进行中或待处理的轮次。草稿已保留。	The session has a running or pending turn. Draft kept.		错误信息		
+会话记录	Session history		状态行		
+会话连接暂不可用	Session connection unavailable		错误信息		
+估算值	Estimated		状态行		
+位置	Places		界面文字		
+你	You		界面文字/状态行		Also at workspace.c:2260, workspace.c:3335, workspace.c:3342
+你  ·  本轮输入	You  ·  this turn's input		状态行		
+使用选中的图片。	Uses the selected image.		界面文字		
+侧边助手	Edge assistant		界面文字		
+保存失败。请检查用户配置目录空间与权限后重试。	Save failed. Check space and permissions of the user config directory, then retry.		错误信息		
+保存失败，请重试。	Save failed; try again.		错误信息		
+保存并设默认  Ctrl+S	Save & set default  Ctrl+S		界面文字		
+修改时间	Modified		状态行/界面文字		Also at files_ui.c:1517
+修改立即持久化至本机画布设置库，右侧实时预览同步更新。	Changes persist to the local canvas store at once; the live preview on the right updates in step.	Changes persist to the canvas store at once; the live preview updates in step.	界面文字	LONG	
+候选文字超过草稿上限。草稿已保留。	Candidate text exceeds the draft limit. Draft kept.		界面文字		
+停止	Stop		状态行		
+全桌面统一共用输入控件：焦点高亮环、精确竖线光标、选区高亮以及只读/禁用明确区分。	One input style across the desktop: focus ring, precise caret, selection highlight, and clear read-only/disabled states.	One input style desktop-wide: focus ring, caret, selection highlight, clear read-only/disabled states.	界面文字	LONG	
+全选	Select all		界面文字		Also at files_ui.c:1169, files_ui.c:1175
+全选 / 清空	Select all / clear		界面文字		
+关联任务已离开近期窗口	Related task left the recent window		状态行	AMBIGUOUS	Recent window = the edge panel recent-tasks window; alt: The related task is no longer in the recent list
+关闭	Close		界面文字		Also at workspace.c:3397
+关闭  Esc	Close  Esc		界面文字		
+关闭 Esc	Close Esc		界面文字		
+关闭已到提醒  C	Dismiss due reminder  C		界面文字		
+内存不足	Not enough memory		错误信息		
+内存不足，没能读入这张图片。	Not enough memory to load this image.		错误信息		Also at wallpaper_pick.c:248, wallpaper_pick.c:332, wallpaper_pick.c:369, wallpaper_pick.c:569, wallpaper_pick_jpeg.c:513
+内置应用	Built-in apps		界面文字		
+出厂布局	Factory layout		界面文字		
+出错	Error		状态行		
+分辨率、缩放与本机实时资源状态	Resolution, scaling, and live local resources		界面文字		
+切换为中文拼音	Switch to Chinese Pinyin		界面文字		Also at workspace.c:2785
+初始化回收站失败	Failed to initialize Trash		错误信息		
+删除	Delete		状态行		
+刷新	Refresh		状态行/界面文字		Also at files_ui.c:1153, files_ui.c:1176
+刷新 Ctrl+R	Refresh Ctrl+R		界面文字		
+刷新 R	Refresh R		状态行		Also at workspace.c:2281
+刷新失败	Refresh failed		错误信息		
+刷新目录失败	Failed to refresh folder	Refresh failed	错误信息	NARROW	
+前往模型与连接  1	Go to Models & connections  1		界面文字		
+前移画布	Move canvas earlier	Move earlier	界面文字	NARROW	
+前进失败	Forward failed		错误信息		Same
+剪切	Cut		状态行/界面文字		Also at files_ui.c:1165, files_ui.c:1615
+剪切失败	Cut failed		错误信息		
+剪贴板分配内存失败	Out of memory for the clipboard		错误信息		
+剪贴板操作失败	Clipboard operation failed		错误信息		
+剪贴板是空的：先复制或剪切一些项目。	The clipboard is empty: copy or cut some items first.		状态行		
+剪贴板记录路径失败	Failed to record clipboard paths		错误信息		
+剪贴板：%s %zu 项	Clipboard: %s %zu items		状态行		
+匹配 %zu 项	%zu matches		状态行		
+升序排列	ascending order		状态行		Pairs with descending order
+协议 · %s	Protocol · %s		界面文字		
+协议类型	Protocol		界面文字		
+历史已更新，按 R 刷新	History updated; press R to refresh		界面文字		
+历史已经变化，按 R 刷新。	History has changed; press R to refresh.		状态行		
+历史服务暂不可用	History service unavailable		界面文字		
+原任务暂不在当前可见范围。	The source task is out of the current view.		界面文字		
+原来的位置已被占用	Original place is taken		状态行		
+发送	Send		状态行		
+发送按键  F	Send key  F		界面文字		
+发送按键（Enter / Ctrl+Enter）与上下文用量圆环	Send key (Enter / Ctrl+Enter) and the context-usage ring		界面文字		
+取消	Cancel		界面文字		Also at files_ui.c:557, files_ui.c:559
+取消  Esc	Cancel  Esc		界面文字		Also at canvas_ui.c:1730, workspace.c:2569
+取消 Esc	Cancel Esc		界面文字		
+取消任务 P	Unpin task P		界面文字		
+取消会话 J	Unpin session J		界面文字		
+取消固定	Unpin		界面文字		
+取消已设提醒  C	Cancel set reminder  C		界面文字		
+只显示更新通知	Show update notifications only		界面文字		Term 通知=Notifications (was notices)
+只能在回收站的顶层还原项目。	Items can be restored only at the top of Trash.		状态行		
+只读	Read-only		界面文字/状态行		Also at workspace.c:1466
+只读字段样式	Read-only field style	Read-only style	界面文字	NARROW	Also at workspace.c:2754
+只读观察席位	Read-only observe seat	Read-only seat	界面文字	NARROW	
+可先看整张画布，再选择要应用的改动。	View the whole canvas first, then choose the changes to apply.		界面文字		
+可对话	Interactive		状态行		
+可对话授权席位	Interactive authorized seat		界面文字		
+可用 %.2f GiB	%.2f GiB free		状态行		
+可选模型	Models offered		界面文字		
+名字不能为空。	The name cannot be empty.		错误信息		
+名字太长	The name is too long	Too long	错误信息	NARROW	
+名字太长：最多 %d 个字节（一个汉字占 3 个字节）。	Name too long: at most %d bytes (one CJK character takes 3).		错误信息		
+名字没有改：这里已经有「%s」。	Name unchanged: \"%s\" already exists here.		状态行		
+名字里不能有「/」。	The name cannot contain \"/\".		错误信息		
+名字里有这里不能用的字符。	The name contains characters not allowed here.		错误信息		
+名称	Name		状态行/界面文字		Also at files_ui.c:1511
+名称、布局或版本超出支持范围。	Name, layout, or version is out of the supported range.		错误信息		
+名称后缀无效	Invalid name suffix		错误信息	NARROW	Also at file_browser.c:2011
+名称已被使用	Name already in use		状态行	NARROW	
+名称超过长度限制，请删减。	Name is too long; shorten it.		界面文字		
+后移画布	Move canvas later		界面文字		
+后端尚未记录带用量的回复	The backend has not logged a reply with usage yet		状态行		
+后端尚未记录用量	The backend has not logged usage yet		状态行		
+后端未单列，已计入消息	Not itemized by the backend; counted in messages		状态行		
+后端账本 · 压缩后的基线	Backend ledger · baseline after compaction		状态行		
+后端账本 · 含估算成分	Backend ledger · partly estimated		状态行		
+后端账本 · 最近一条回复	Backend ledger · latest reply		状态行		
+后退失败	Back failed		错误信息		Compact pair with Forward failed; both fit the 18-col slot
+听写失败 · 重试	Dictation failed · retry		状态行		
+听写已加入草稿，可修改后发送。	Dictation added to the draft; edit it, then send.		错误信息		
+启动请求已交给当前图形会话。	The launch request went to the current graphics session.		错误信息		
+回到上一级失败	Failed to go up one level		错误信息		
+回到任务 C	Back to task C		状态行		Also at workspace.c:2279
+回到工作台 V	Back to workbench V		状态行	NARROW	
+回到画布  Esc	Back to canvas  Esc		界面文字		
+回复已保存到当前会话。	Reply saved to the current session.		错误信息		
+回收站	Trash		界面文字		
+回收站已清空。	Trash is now empty.		状态行		
+回收站里不能粘贴；要把项目放回原处，请用「还原」。	Nothing can be pasted into Trash; to put items back, use Restore.		错误信息		
+回收站里的 %zu 个项目将被彻底删除，之后无法恢复。	All %zu items in Trash will be deleted forever; this cannot be undone.		状态行		
+固定	Pin		界面文字		
+固定 · 	Pinned · 		状态行		Trailing space is part of the key (prefix before state text)
+固定「文件」	Pin \"Files\"		界面文字		
+固定任务 P	Pin task P		界面文字		
+固定任务暂不可见	Pinned task not visible now		状态行/界面文字		Also at workspace.c:3010
+固定会话	Pinned session		状态行		
+固定会话 J	Pin session J		界面文字		
+固定会话 · %s	Pinned session · %s		状态行		
+固定会话暂不可见	Pinned session not visible now		界面文字		
+固定会话近期对话	Recent messages of the pinned session		状态行		
+固定入口   A	Pinned shortcuts   A	Shortcuts   A	界面文字	NARROW	
+固定到任务栏	Pin to dock		界面文字		
+固定到画布	Pin to canvas		界面文字		
+图片	Pictures		界面文字		Also at file_browser.c:742
+在左侧选择任务。	Pick a task on the left.		界面文字		
+在文字终端运行 aik-voice-model download 准备本地模型后重新登录桌面。	Run aik-voice-model download in the text terminal to prepare the local model, then log in to the desktop again.	Run aik-voice-model download in the text terminal, then log in to the desktop again.	界面文字	LONG	
+在画布内打开	Opens inside the canvas	Opens in canvas	界面文字	NARROW	
+在线 · 已检测到可用网络接口	Online · a usable network interface was detected		界面文字		
+基础版本 %	Base version %		界面文字		Lone % = PRId64 concatenation point
+填写有效地址、模型和密钥后重试。远端接口需使用 HTTPS。	Fill in a valid URL, model, and key, then retry. Remote endpoints require HTTPS.		界面文字		
+壁纸  %s   ·   %s	Wallpaper  %s   ·   %s		界面文字		
+壁纸已保存。本地壁纸这次不再显示，但没能从画布状态里去掉。	Wallpaper saved. The local wallpaper is hidden for now but could not be removed from canvas state.	Wallpaper saved. The local wallpaper is hidden but not removed from canvas state.	错误信息	LONG	
+壁纸已保存，本地壁纸已去掉。	Wallpaper saved; local wallpaper removed.		错误信息		
+声音	Sound		界面文字		
+复制	Copy		状态行/界面文字		Also at files_ui.c:1164, files_ui.c:1615
+复制、剪切、粘贴	Copy, cut, paste		界面文字		
+复制失败	Copy failed		错误信息		Also at file_browser.c:3543, file_browser.c:3559, file_browser.c:3567, file_browser.c:3572, file_browser.c:3592, files_ui.c:726
+复制画布	Duplicate canvas		界面文字		
+复制目标不是目录	Copy target is not a folder		错误信息		
+复制目标目录不可用	Copy target folder unavailable		错误信息		Also at file_browser.c:3551
+外观	Appearance		界面文字		Also at workspace.c:2388
+外观已保存，可从版本历史恢复。	Appearance saved; restorable from version history.		错误信息		
+大小	Size		状态行/界面文字		Also at files_ui.c:1514
+如 deepseek-chat / deepseek-reasoner	e.g. deepseek-chat / deepseek-reasoner		界面文字		
+如需切换壁纸与主题，可在超级画布桌面按 A 或右键画布打开「外观预览」即时保存。	To switch wallpaper or theme, press A on a canvas desktop or right-click it to open appearance preview and save instantly.	Press A or right-click a canvas desktop to open appearance preview and switch wallpaper or theme instantly.	界面文字	LONG	
+子智能体已交回，等待主会话验收。	The subagent returned; awaiting main-session review.		界面文字		
+字符 %zu  ·  光标字节 %zu  ·  已选字节 %zu	Chars %zu  ·  caret byte %zu  ·  selected bytes %zu		界面文字		
+存储空间已满	Storage is full		错误信息		
+它不是文件夹	It is not a folder		错误信息		
+它已经不在原来的位置	It is no longer in its original place		错误信息		
+它是一个文件夹	It is a folder		错误信息		
+它正被使用	It is in use		错误信息		
+定位回收站失败	Failed to locate Trash		错误信息		
+定位条目失败	Failed to locate item	Locate failed	错误信息	NARROW	
+定时提醒	Reminder		界面文字		Also at canvas_ui.c:2288, notice_drawer.c:81
+定时提醒 · %	Reminders · %		界面文字		Lone % = count appended at runtime
+定时提醒 · 99+	Reminders · 99+		界面文字		
+定时提醒组件预览	Reminder widget preview		界面文字		
+实时预览	Live preview		界面文字		
+密钥已配置 · 默认模型就绪	Key configured · default model ready		界面文字		
+对照原版  V	Compare original  V	Compare  V	界面文字	NARROW	
+对话回复中	Replying		状态行		
+对话暂不可用	Conversation unavailable	Chat unavailable	状态行	NARROW	
+对话输入	Chat input		界面文字		
+将一次性提醒卡片放到当前画布。	Puts a one-time reminder card on the current canvas.		界面文字		
+将彻底删除 %zu 个项目，之后无法恢复。	%zu items will be deleted forever; this cannot be undone.		状态行		
+将彻底删除「%s」，之后无法恢复。	\"%s\" will be deleted forever; this cannot be undone.		状态行		
+尚未设置	Not set		界面文字		
+尚未设置提醒	No reminder set		界面文字		
+尚未配置默认模型	No default model yet		界面文字		Also at workspace.c:2664
+展开导航	Expand navigation		界面文字		
+峡湾 (Fjord)	Fjord		界面文字		
+峡湾晨光	Fjord Dawn		界面文字		
+工作布局	Work layout		界面文字		
+工作目录	Working folder		界面文字		
+工具	Tools		状态行		
+已中断	Interrupted		状态行		
+已交回 · 等待主会话验收	Returned · awaiting main-session review		状态行		
+已保存并设为默认，下一轮生效	Saved and set as default; takes effect next turn		界面文字		
+已停止本轮。已提交的输入保留在历史中。	Turn stopped. Submitted input stays in history.		错误信息		
+已关闭 U	Off U		界面文字		
+已到期	Due		界面文字		
+已剪切 %zu 项，粘贴时会把它们移动过去。	Cut %zu items; pasting moves them.		状态行		
+已取消固定「文件」。文件窗口打开时它仍会出现在任务栏。	Unpinned Files. It still shows on the dock while its window is open.		界面文字		
+已取消重命名。	Rename canceled.		状态行		
+已取消，没有新建文件夹。	Canceled; no folder was created.		状态行		
+已复制 %zu 项。	Copied %zu items.		状态行		
+已完成	Done		状态行		
+已就绪 · 当前为中文拼音	Ready · Chinese Pinyin active		界面文字		
+已就绪 · 当前为英文直接输入	Ready · direct English input active		界面文字		
+已应用。按 H 查看历史，可恢复此前的版本。	Applied. Press H for history to restore an earlier version.		错误信息		
+已开启 U	On U		界面文字		
+已归档	Archived		状态行		
+已彻底删除 %zu 项。	Deleted %zu items forever.		状态行		
+已恢复内置壁纸。	Built-in wallpaper restored.		错误信息		
+已打开 %d 个 X11 应用。关闭一个后可继续。	%d X11 apps are already open. Close one to continue.		错误信息		
+已把 %zu 项移到回收站。	Moved %zu items to Trash.		状态行		
+已把 %zu 项还原到原来的位置。	Restored %zu items to their original place.		状态行		
+已把「%s」改名为「%s」。	Renamed \"%s\" to \"%s\".		状态行		
+已把「%s」移到回收站。	Moved \"%s\" to Trash.		状态行		
+已把「%s」设为壁纸，但没能写进画布状态，重启后会丢失。	Set \"%s\" as wallpaper, but canvas state could not be saved; it will be lost on restart.		错误信息		
+已把「%s」设为这张画布的壁纸。	Set \"%s\" as this canvas's wallpaper.		错误信息		
+已把「文件」固定到任务栏。	Pinned Files to the dock.		界面文字		
+已按%s%s。	Sorted by %s, %s.		状态行	AMBIGUOUS	Literal comma added so the infix reads as English; specifier order unchanged. The order word follows the field name directly in zh; en literal adds ", " only
+已提交验证（密钥已保护）	Verification submitted (key protected)		界面文字		
+已新建文件夹「%s」。	Created folder \"%s\".		错误信息		
+已显示 C	Shown C		界面文字		
+已显示 T	Shown T		界面文字		
+已检测到本机音频控制设备 (/dev/snd/controlC*)	Local audio control device detected (/dev/snd/controlC*)		界面文字		
+已检测到音频设备	Audio device detected		状态行		
+已派发	Dispatched		状态行		
+已派给子智能体	Handed to the subagent		状态行		
+已移出快捷方式，可从版本历史恢复。	Shortcut removed; restorable from version history.		错误信息		
+已移动 %zu 项%s。	Moved %zu items%s.		状态行		
+已粘贴 %zu 项%s。	Pasted %zu items%s.		状态行		
+已经有同名的项目	An item with the same name already exists		错误信息		
+已设提醒	Reminder set		界面文字		
+已转人工	Handed to human		状态行		
+已选择模型 · 未配置密钥	Model chosen · no key configured		界面文字		
+已隐藏 C	Hidden C		界面文字		
+已隐藏 T	Hidden T		界面文字		
+席位长期记忆授权状态与隐私隔离边界	Seat long-term memory authorization and privacy boundary		界面文字		
+常用供应商预设	Provider presets		界面文字		Also at workspace.c:2609
+常用供应商预设（含 DeepSeek）、自定义接口、测试与保存	Provider presets (incl. DeepSeek), custom endpoints, test and save		界面文字		
+常用系统与编辑快捷键	Common system and editing shortcuts		界面文字		
+应用	Apps		界面文字		
+应用  Enter	Apply  Enter		界面文字		Also at canvas_ui.c:1723
+应用 · M	Apps · M		界面文字		
+应用启动失败。	App failed to start.		错误信息		
+应用布局	Apply layout		界面文字		
+应用搜索过滤失败	Failed to apply the search filter		错误信息		
+应用暂不可用。重新安装或按 R 刷新。	App unavailable. Reinstall it or press R to refresh.		错误信息		
+应用登记已变化。请刷新目录后重试。	The app registry has changed. Refresh the folder and try again.		错误信息		Also at canvas_ui.c:2859
+应用登记已变化。返回应用列表刷新后再固定。	The app registry has changed. Refresh from the app list, then pin.		错误信息		
+应用草稿  Enter	Apply draft  Enter		界面文字		
+底栏位置	Dock position		界面文字		
+底部居中	Bottom center		界面文字		Also at workspace.c:2728
+开启「语音对话」后松手自动发送；已有文字草稿时仍保留手动发送。	With voice conversation on, releasing sends automatically; with a text draft, manual sending is kept.	Voice conversation: releasing sends automatically; text drafts keep manual sending.	界面文字	LONG	
+当前	Current		界面文字/状态行		Also at workspace.c:2304
+当前  %s   ·   预览  %s	Current  %s   ·   preview  %s		界面文字		
+当前主题、壁纸风格与桌面视觉	Theme, wallpaper style, and desktop visuals		界面文字		
+当前会话	Current session		界面文字		Also at workspace.c:3273
+当前会话「%s」· 近期缓存 %zu 条消息	Current session \"%s\" · %zu recent messages cached		界面文字		
+当前会话与设备摘要	Current session and device summary		状态行		
+当前会话为只读观察模式	This session is in read-only observe mode		状态行		
+当前会话没有任务	No tasks in this session		状态行		
+当前关联会话	Current session		界面文字		
+当前壁纸	Current wallpaper		界面文字		
+当前对话页	Current conversation	Current page	状态行	NARROW	
+当前布局	Current layout		界面文字		
+当前布局已与此版本一致。	The current layout already matches this version.		错误信息		
+当前席位未挂载语音录音/转写参数，语音交互开关处于未启用状态。	This seat has no voice recording/transcription parameters; the voice switches stay disabled.	No voice recording/transcription parameters; voice switches stay disabled.	界面文字	LONG	
+当前服务未启用历史分页。	History paging is not enabled on this service.		状态行		
+当前未启用超级画布存储，侧边助手偏好为只读。	Canvas store is not enabled; edge assistant options are read-only.		界面文字		
+当前桌面视觉参数	Current desktop visual options		界面文字		
+当前用户配置目录或文件权限不允许写入（需本用户 0700/0600）。	The user config directory or file permissions do not allow writing (needs 0700/0600 for this user).	The config directory or file permissions do not allow writing (needs 0700/0600).	界面文字	LONG	
+当前画布不可用。请返回桌面列表重开。	The current canvas is unavailable. Return to the desktop list and reopen it.		错误信息		Fragment reworded as full sentence
+当前画布打开时显示到期提示。	Shows the due notice while the canvas is open.		界面文字		
+当前画布放不下提醒卡片。	The current canvas has no room for a reminder card.		错误信息		
+当前画布无法生成快捷方式预览。	Cannot build a shortcut preview on the current canvas.		错误信息		
+当前画布没有可放置快捷方式的空位。	The current canvas has no free slot for a shortcut.		错误信息		
+当前登录席位	Current seat		界面文字		
+当前登录席位、会话隔离与配置边界	Current seat, session isolation, and configuration boundary		界面文字		
+当前连接状态	Current connection		界面文字		
+当前配置入口不可用	The settings entry is unavailable		界面文字		
+当前默认模型（只读概览）	Current default model (read-only overview)		界面文字		
+当前：中 · 拼音	Current: CN · Pinyin		界面文字		Also at workspace.c:2785
+彻底删除	Delete forever		界面文字/状态行		Also at files_ui.c:1149, files_ui.c:1672
+彻底删除失败	Failed to delete forever	Delete failed	错误信息	NARROW	
+待同步	Pending sync		状态行		
+待审阅	Awaiting review		状态行		
+待本席位长期记忆授权通道就绪后，可在此统一管理记忆检索、清理与权限策略。	Once this seat's memory authorization is ready, retrieval, cleanup, and permissions are managed here.	Once memory authorization is ready, retrieval, cleanup, and permissions are managed here.	界面文字	LONG	
+待派发	Pending dispatch		状态行		
+待返工	Rework needed		状态行		
+待配置	Not set up		界面文字		
+快捷位置不可用	Quick place unavailable		错误信息		
+快捷方式位置已保存，可从版本历史恢复。	Shortcut position saved; restorable from version history.		错误信息		
+快捷配置默认模型	Quick default-model setup		界面文字		
+恢复出厂布局	Restore factory layout	Factory layout	界面文字	NARROW	
+恢复出厂预览  F	Restore factory preview  F		界面文字		Verb form kept, consistent with Restore factory layout
+恢复后会追加一条版本	Restoring appends one version		界面文字		
+恢复旧版本	Restore older version	Older version	界面文字	NARROW	
+悬浮入口、固定任务/会话、静默模式与快捷键	Floating entry, pinned tasks/sessions, quiet mode, shortcuts		界面文字		
+所在的文件系统是只读的	Its file system is read-only		错误信息		
+打不开图片文件夹。请检查主目录是否可读。	Cannot open the Pictures folder. Check that the home directory is readable.		错误信息		
+打不开当前目录。请检查目录是否可读。	Cannot open this folder. Check that it is readable.		错误信息		
+打开	Open		界面文字		Also at files_ui.c:1162
+打开 AI 工作台	Open AI workbench		状态行		
+打开主目录失败	Failed to open the home folder		错误信息		
+打开会话 C	Open session C		界面文字		
+打开位置失败	Failed to open place	Open failed	错误信息/界面文字	NARROW	Also at files_ui.c:882
+打开提醒设置  J	Open reminder settings  J		界面文字		
+打开整屏后，可选目标画布并对照当前布局。	In full screen you can pick the target canvas and compare layouts.		界面文字		
+打开整屏对照	Open full-screen compare	Full-screen compare	界面文字	NARROW	
+打开文件夹失败	Failed to open folder		错误信息		
+打开条目失败	Failed to open item		错误信息	NARROW	Also at file_browser.c:1615
+打开的文件太多	Too many open files		错误信息		
+打开目录失败	Failed to open folder	Folder open failed	错误信息	NARROW	Also at file_browser.c:1486, file_browser.c:1491
+打开自定义  E	Open custom  E		界面文字		
+打开通知	Open notifications		状态行		
+找不到这个文件：它可能已经被移动或删除。	The file cannot be found; it may have been moved or deleted.		错误信息		
+拒绝	Decline		界面文字		
+拼音不可用	Pinyin unavailable		状态行/界面文字		Also at workspace.c:2784
+拼音不可用。已切回直接输入，草稿保留。再按 Ctrl+空格可重新启动。	Pinyin unavailable. Switched back to direct input; draft kept. Press Ctrl+Space to restart.	Pinyin unavailable; back to direct input, draft kept. Ctrl+Space restarts.	错误信息	LONG	
+拼音启动中…	Starting Pinyin...		界面文字		
+拼音启动失败。已切回直接输入，草稿保留。可再按 Ctrl+空格重试。	Pinyin failed to start. Switched back to direct input; draft kept. Press Ctrl+Space to retry.	Pinyin failed to start; back to direct input, draft kept. Ctrl+Space retries.	错误信息	LONG	
+拼音输入法不可用（已回退英文直接输入），可重新启动	Pinyin IME unavailable (fell back to direct English input); can be restarted		界面文字		Restartable reworded
+拼音输入法多次启动失败，本次登录内不再重试，请退出重新登录	The Pinyin IME failed repeatedly; no more retries this login. Log out and back in		错误信息		
+拼音输入法正在后台加载…	The Pinyin IME is loading in the background...		界面文字		
+拼音连续 %d 次启动失败，本次登录内不再重试。请退出重新登录后再使用中文输入。	Pinyin failed to start %d times in a row; no more retries this login. Log out and back in to use Chinese input.	Pinyin failed to start %d times; no more retries this login. Log out and back in for Chinese input.	错误信息	LONG	
+按住听写	Hold to dictate		状态行		Also at workspace.c:2208
+按住对话	Hold to talk		状态行		
+按修改时间排序	Sort by modified time		界面文字		
+按名称排序	Sort by name		界面文字		
+按大小排序	Sort by size		界面文字		
+按纵横比等比光栅化，文本输入区自动切换 I 形光标并保持像素清晰对齐。	Rasterized at the aspect ratio; text areas switch to an I-beam and stay pixel-aligned.		状态行		
+排序	Sort		状态行		
+推荐预设	Recommended presets	Presets	界面文字	NARROW	
+掩码显示 · 不写日志 · 测试后自动清理明文	Masked · never logged · plaintext wiped after testing		界面文字		
+描述你想要的画布	Describe the canvas you want		状态行		
+提醒已关闭。	Reminder turned off.	Reminder off.	错误信息	NARROW	
+提醒已到	Reminder due		界面文字		
+提醒已到  ·  打开 J	Reminder due  ·  open J		界面文字		
+提醒已更新，请查看最新列表	Reminders updated; check the latest list		错误信息		
+提醒已设置。	Reminder set.		错误信息		
+提醒或画布已有更新。请重新打开组件面板。	The reminder or canvas has changed. Reopen the widget panel.		错误信息		
+提醒未保存。请重新核对时间。	Reminder not saved. Check the time again.		错误信息		
+搜索关键词无效	Invalid search text		错误信息		
+搜索失败	Search failed		错误信息		Also at files_ui.c:2124
+搜索应用名称	Search apps		界面文字		
+搜索当前文件夹  Ctrl+F	Search this folder  Ctrl+F		界面文字		
+搜索设置项…	Search settings...		界面文字		
+操作没有完成	The operation did not finish	Did not finish	错误信息	NARROW	
+操作范围  %s	Scope  %s		界面文字		
+支持 JPG、PNG、	Supports JPG, PNG,		界面文字		
+支持任意 OpenAI 兼容或 Anthropic Messages 端点（含本地 127.0.0.1 服务）	Works with any OpenAI-compatible or Anthropic Messages endpoint (incl. local 127.0.0.1 services)	Works with any OpenAI-compatible or Anthropic endpoint (incl. local 127.0.0.1 services)	界面文字	LONG	
+收起 AI	Collapse AI		界面文字		
+收起与恢复 AI 工作台	Collapse and restore the AI workbench		界面文字		
+收起与恢复快捷键	Collapse/restore shortcut		界面文字		
+收起导航	Collapse navigation	Collapse	界面文字	NARROW	
+数字键 1–8 打开会话	Number keys 1–8 open sessions		状态行		
+数字键打开来源会话	Number keys open the source session		界面文字		
+文件 · F	Files · F		界面文字		
+文件夹不是空的	The folder is not empty		错误信息		
+文件夹排在前面	Folders first		界面文字		
+文件正被执行	The file is being executed	Being executed	错误信息	NARROW	
+文件管理器	Files		界面文字		Also at canvas_ui.c:2173
+文件管理器 · %s	Files · %s		界面文字		Also at files_ui.c:1732
+文件管理器打不开当前目录。	Files cannot open this folder.		错误信息		
+新建文件夹	New folder		状态行/界面文字		Also at files_ui.c:966, files_ui.c:1173
+新建文件夹 (%d)	New folder (%d)		界面文字		
+新建文件夹失败	Failed to create folder		错误信息		
+新建画布	New canvas		界面文字		
+新建目录失败	Failed to create folder	Create failed	错误信息	NARROW	Also at file_browser.c:3396, file_browser.c:3424, file_browser.c:3429, file_browser.c:3432
+方向键选择   Enter 打开   Ctrl+G 固定	Arrows select   Enter opens   Ctrl+G pins		界面文字		
+无可用网络	No network available	No network	状态行	NARROW	
+无正文	No body		状态行		
+无法保存快捷方式改动。	Cannot save the shortcut change.		错误信息		
+无法保存画布顺序。	Cannot save the canvas order.		错误信息		
+无法启动 X11 兼容组件。	Cannot start the X11 compatibility component.		错误信息		
+无法启动对话进程。草稿已保留。	Cannot start the chat process. Draft kept.		错误信息		
+无法打开这个文件，请检查它是否还在。	Cannot open this file; check that it is still there.		错误信息		
+无法编辑选中的快捷方式。	Cannot edit the selected shortcut.		错误信息		
+无法读取当前布局。	Cannot read the current layout.		错误信息		
+无法读取或提交画布。已保存的版本保留。	Cannot read or submit the canvas. Saved versions are kept.		错误信息		
+无法读取提醒	Cannot read the reminder	Reminder unreadable	界面文字	NARROW	
+无法预览提醒卡片。	Cannot preview the reminder card.		错误信息		
+无法预览这次组件改动。	Cannot preview this widget change.		错误信息		
+时钟	Clock		界面文字		
+时间不可用	Time unavailable		界面文字		
+时间未知	Time unknown		状态行/界面文字		Also at files_ui.c:1556
+显示	Display		界面文字		
+显示输出与缩放	Display output and scaling		状态行		
+显示隐藏文件	Show hidden files		界面文字		Also at files_ui.c:1174
+暂不可用	Unavailable		界面文字		
+暂不可见	Not visible now		状态行		
+暂无	None		界面文字		
+暂无任务更新	No task updates		界面文字		
+暂无其他会话	No other sessions		界面文字		
+暂无到期提醒	No reminders due		界面文字		
+暂无后端计量	No backend metering yet	No metering yet	状态行	NARROW	
+暂无后端计量 · 上限未知	No backend metering yet · limit unknown		状态行		
+暂无数据	No data		状态行		
+暂无活动的非回环网络接口	No active non-loopback network interface		状态行/界面文字		Also at workspace.c:2914
+暂无活跃会话 ID	No active session ID		界面文字		
+暂无网络连接	No network connection	No network	界面文字	NARROW	
+暂无音频设备	No audio device		界面文字/状态行		Also at workspace.c:2873
+暂时打不开来源画布	Cannot open the source canvas right now		错误信息		
+暂时无法读取定时提醒	Reminders cannot be read right now		界面文字		
+更换布局	Change layout		界面文字		
+更早	Earlier		状态行		
+更早消息	Earlier messages		界面文字		
+更早的消息	Earlier messages		界面文字		
+更早记录 P	Earlier P		状态行		Also at workspace.c:2280
+替换同名项目	Replace matching items	Replace same names	状态行	NARROW	Paste-conflict dialog option under the Replace button
+最小化  -	Minimize  -		界面文字		
+最近	Recent		状态行		
+最近 8 个会话 · 数字键打开	8 most recent sessions · number opens		状态行		
+最近对话	Recent messages		界面文字		
+最近画布  R	Recent canvas  R		界面文字		
+有 %zu 项没有完成。%s：%s%s。	%zu items did not finish. %s: %s%s.		错误信息		
+未命名任务	Unnamed task		界面文字		Also at workspace.c:1553, workspace.c:3290
+未命名会话	Unnamed session		状态行/错误信息/界面文字		Also at shell.c:678, workspace.c:2310, workspace.c:2971, workspace.c:3072
+未打开图形窗口。请刷新应用列表后重试。	No graphics window opened. Refresh the app list and try again.		错误信息		
+未找到这张画布或所选版本。	Canvas or selected version not found.		错误信息		
+未挂载拼音输入法进程	No Pinyin IME process attached		界面文字		
+未指定协议	No protocol set		界面文字		
+未知	Unknown		状态行/界面文字		Also at workspace.c:1989
+未知来源	Unknown origin		界面文字		
+未设置 HOME	HOME not set		界面文字		
+本会话暂无任务	No tasks in this session		界面文字		Also at workspace.c:3297
+本地图片「%s」	Local image \"%s\"		界面文字		
+本地网络已连接	Local network connected		界面文字		
+本地网络接口在线	Local network interface online		界面文字		
+本地网络接口状态与远端安全边界	Local network interfaces and the remote security boundary		界面文字		
+本地网络连接	Local network		界面文字		
+本地语音听写与播报	Local voice dictation and speech		界面文字		
+本地转写中	Transcribing locally	Transcribing	状态行	NARROW	
+本席位暂未检测到可用音频设备	No audio device detected for this seat		界面文字		
+本席位的长期记忆授权读口待接入	This seat's long-term memory authorization port is pending		界面文字		
+本机图形应用	Local graphics apps		界面文字	NARROW	
+本机资源	Local resources		状态行		
+本机采样  %s%s	Local sample  %s%s		状态行		
+本机音频硬件	Local audio hardware	Audio hardware	界面文字	NARROW	
+本机音频设备、语音听写与播报开关	Local audio devices, voice dictation, and speech switches		界面文字		
+本次有效，但没能写入画布状态。	Applied for now, but canvas state could not be saved.		界面文字		
+本轮已发送	Sent this turn		状态行		
+本轮未完成，已请求刷新历史。	Turn unfinished; a history refresh was requested.		错误信息		
+条目已变化	Item has changed		错误信息		
+松开转写	Release to transcribe	Transcribe	状态行	NARROW	
+构建目录视图失败	Failed to build the folder view		错误信息		
+查看当前生效默认模型与快捷切换入口	The active default model and quick-switch entries		界面文字		
+查看画布草稿	View canvas draft		界面文字		
+查看草稿  V	View draft  V		界面文字		
+根分区	Root partition		状态行		
+桌面 %	Desktop %		界面文字		Lone % = PRId64 concatenation point
+桌面 1   AI 操作台	Desktop 1   AI console		界面文字		
+桌面 D	Desktop D		界面文字		
+桌面入口只发送文字	The desktop sends text only		状态行		
+模型 ID	Model ID		界面文字		
+模型与连接	Models & connections	Models	界面文字	NARROW	
+模型连接探测在独立同用户子进程执行，测试失败不会改写现有 ~/.aikernel/model.toml。	Model probes run in a separate same-user subprocess; a failed test never rewrites ~/.aikernel/model.toml.	Probes run in a separate same-user subprocess; a failed test never rewrites ~/.aikernel/model.toml.	界面文字	LONG	
+模型配置与审计日志均严格限制在当前 UID 私有目录（~/.aikernel，0700/0600）。	Model settings and audit logs stay inside the current UID's private directory (~/.aikernel, 0700/0600).	Model settings and audit logs stay in the UID's private ~/.aikernel directory (0700/0600).	界面文字	LONG	
+正在停止回复…	Stopping the reply...		错误信息		
+正在停止录音	Stopping recording		状态行		
+正在切换会话	Switching session		状态行/界面文字		Also at workspace.c:3490
+正在原子保存用户配置并设为默认…	Saving user settings atomically and setting the default...		界面文字		Word order naturalized
+正在同步任务	Syncing tasks		状态行		
+正在向接口发送最短探测请求…	Sending the shortest probe request...		界面文字		
+正在启动 X11 应用…	Starting X11 app...		界面文字		
+正在回复…	Replying...		界面文字		
+正在录音	Recording		状态行		
+正在打开会话…	Opening the session...		界面文字		
+正在播报	Speaking		状态行		
+正在读取任务	Reading tasks		界面文字		
+正在读取会话历史。	Reading session history.		状态行		
+正在读取模型状态…	Reading model status...		界面文字		
+此会话暂无可见消息。	No visible messages in this session.		状态行		Terminal period mirrors zh 。
+此会话还没有消息。	No messages in this session yet.		界面文字		Terminal period mirrors zh 。
+此位置放不下快捷方式，已保留原位置。	The shortcut does not fit here; the original position is kept.		错误信息		
+此席位可以打开内置应用	This seat can open built-in apps		界面文字		
+此应用已固定在当前画布。	This app is already pinned to the current canvas.		错误信息		
+此画布有更新。先回桌面列表重开，再预览。	This canvas has been updated. Reopen it from the desktop list, then preview.		错误信息		
+永久删除失败	Failed to delete forever	Delete failed	错误信息	NARROW	Also at file_browser.c:4604, file_browser.c:4614, file_browser.c:4630, file_browser.c:4634, file_browser.c:4650, file_browser.c:4662, file_browser.c:4666, file_browser.c:4674. Unified with glossary 彻底删除=Delete forever (was Delete permanently failed)
+永久删除部分失败	Delete forever partially failed		错误信息		Same unification
+没有匹配的应用	No matching apps		界面文字		
+没有匹配的设置项	No matching settings		界面文字		
+没有可前进的历史目录	No folder to go forward to		错误信息		
+没有可操作的文件项	No items to operate on		错误信息		
+没有可永久删除的条目	No items to delete forever		错误信息		Same unification
+没有可移至回收站的条目	No items to move to Trash		错误信息		
+没有可返回的历史目录	No earlier folder to go back to		错误信息		
+没有可还原的回收站条目	No Trash items to restore		错误信息		
+没有找到匹配的项目。	No matching items.		界面文字		Terminal period mirrors zh 。
+没有权限访问	Permission denied		错误信息		Canonical errno phrase, fits the 18-col slot
+没有权限读取这个文件。	No permission to read this file.		错误信息		
+没有移动任何项目	no items were moved		状态行		
+没有粘贴任何项目	no items were pasted		状态行		
+没有还原任何项目：原位置被占用的都跳过了。	Nothing was restored: items whose original place is taken were skipped.		状态行		
+没能把这一改动写进画布状态：重启后本地壁纸还会出现。	This change could not be saved to canvas state: the local wallpaper will reappear after restart.	This change was not saved to canvas state: the local wallpaper returns after restart.	错误信息	LONG	
+沿用文字控制台配置	Using the text console's settings		界面文字		
+浅色明净	Light clear		界面文字		
+测试连接  Ctrl+T	Test connection  Ctrl+T		界面文字		
+消息	Messages		状态行		
+添加一个定时提醒。其他布局继续沿用。	Adds a reminder; the rest of the layout stays.		界面文字		
+添加提醒组件	Add reminder widget		界面文字	NARROW	
+清空	Clear		界面文字		
+清空回收站	Empty Trash		界面文字/状态行		Also at files_ui.c:1143, files_ui.c:1151, files_ui.c:1679
+清空回收站失败	Failed to empty Trash		错误信息		Also at file_browser.c:4727, file_browser.c:4735, file_browser.c:4744, file_browser.c:4753, files_ui.c:818
+清空回收站部分失败	Empty Trash partially failed		错误信息		
+清空搜索	Clear search		界面文字		
+源路径与目标路径为同一文件	Source and target are the same file		错误信息		
+点击供应商自动预填协议、官方地址与可选模型；填写掩码密钥并测试后即可保存并设为默认。	Clicking a provider pre-fills protocol, official URL, and model options; enter a masked key, test, then save & set default.	A provider click pre-fills protocol, URL, and models; enter a masked key, test, then save & set default.	界面文字	LONG	
+点击圆环展开分项：消息、系统提示、工具与附件。	Click the ring to expand: messages, system prompt, tools, and attachments.		界面文字		
+点击圆环或卡片收起	Click the ring or card to collapse		状态行		
+点击此处输入，支持方向键/Home/End 移动光标与鼠标拖选/Ctrl+A 选区高亮…	Click here to type; arrows/Home/End move the caret, drag or Ctrl+A selects...		界面文字		
+版本 %	Version %		界面文字		Also at canvas_ui.c:1471, canvas_ui.c:1474. Lone % = PRId64 concatenation point
+版本历史	Version history		界面文字		Also at canvas_ui.c:1465
+琥珀高亮（文本区自动 I 形指针）	Amber highlight (I-beam over text areas)		界面文字		
+用户主目录与私有配置根目录	User home and private config root		界面文字		
+用量取自后端会话账本：估算值标「约」，模型上限没有记录时显示「上限未知」。	Usage comes from the backend session ledger: estimates are marked \"approx.\"; \"limit unknown\" shows when the model limit is not recorded.	Usage comes from the backend ledger; estimates show "approx.", missing limits show "limit unknown".	界面文字	LONG	
+由运行环境指定配置（只读）	Settings come from the runtime environment (read-only)		界面文字		
+画布 %	Canvas %		存储默认值		Display-point key; lone % = PRId64 concatenated at runtime
+画布壁纸	Canvas wallpaper		界面文字		
+画布已在这一端。	The canvas is already at this end.		错误信息		
+画布已更新。按 Esc 返回应用列表重新预览。	Canvas updated. Press Esc to return to the app list and preview again.		界面文字		
+画布已更新。按 Esc 重开组件面板。	Canvas updated. Press Esc to reopen the widget panel.		界面文字		
+画布已有其他改动，请在更新后的画布上重试。	The canvas has other changes; retry on the updated canvas.		错误信息		
+画布总览	Canvases		界面文字		Also at canvas_ui.c:2370
+画布总览 · D	Canvases · D		界面文字		
+画布改名	Rename canvas		界面文字		
+画布版本已经变化。请基于当前版生成一份新草稿。	The canvas version has changed. Ask for a new draft based on the current one.		错误信息		
+画布草稿	Canvas draft		界面文字		
+画布顺序已保存。	Canvas order saved.		错误信息		
+界面主题	UI theme		界面文字		
+目录层级超出上限	Folder depth exceeds the limit		错误信息		
+目录已变化	Folder has changed		错误信息		
+目录路径包含符号链接或非规范路径	Folder path contains symlinks or a non-canonical path		错误信息		
+目标不是目录	Target is not a folder	Not a folder	错误信息	NARROW	
+目标会话不可用，仍在原会话	Target session unavailable; staying in the current one		界面文字		
+目标会话不可用，已保留原会话	Target session unavailable; kept the current one		状态行		
+目标画布已更新。按 Esc 重新选择目标并预览。	Target canvas updated. Press Esc to pick the target and preview again.		界面文字		
+目标画布已有文件窗口，或来源窗口已关闭。	The target canvas already has a Files window, or the source window has closed.		错误信息		
+短期会话上下文	Short-term session context		界面文字		
+石墨深色	Graphite dark		界面文字		
+石墨（默认）	Graphite (default)		界面文字		
+确认  Enter	Confirm  Enter		界面文字		
+确认后创建这张画布的提醒。	Confirming creates this canvas's reminder.		界面文字		
+确认后才保存	Saved only after you confirm	Saved after confirm	界面文字	NARROW	
+确认后替换这张画布的提醒。	Confirming replaces this canvas's reminder.		界面文字		
+确认固定  Enter	Confirm pin  Enter		界面文字		
+确认已失效，本轮已停止。	The confirmation expired; the turn was stopped.		错误信息		
+确认布局  Enter	Confirm layout  Enter		界面文字		
+确认提醒  Enter	Confirm reminder  Enter		界面文字		
+禁止删除根目录	The root folder cannot be deleted		错误信息		
+禁用	Disabled		界面文字		
+禁用字段样式	Disabled field style	Disabled style	界面文字	NARROW	Also at workspace.c:2760. Short for the narrow style label
+离线 · 暂无可用外部连接	Offline · no usable external connection		界面文字		
+私有数据目录独立隔离 · 永不提交至代码仓库	Private data directory, isolated · never committed to any repository		界面文字		
+移出卡片  U	Remove card  U		界面文字		
+移出快捷方式	Remove shortcut		界面文字		
+移出提醒组件	Remove reminder widget	Remove reminder	界面文字	NARROW	
+移到回收站	Move to Trash		界面文字		
+移到回收站失败	Failed to move to Trash		错误信息		
+移动光标 / 选区	Move caret / selection		界面文字		
+移动失败	Move failed		错误信息		Also at file_browser.c:3619, file_browser.c:3635, file_browser.c:3640
+移动目标不是目录	Move target is not a folder		错误信息		
+移动目标目录不可用	Move target folder unavailable		错误信息		Also at file_browser.c:3627
+移动窗口	Move window		界面文字		
+移至回收站失败	Failed to move to Trash		错误信息		Also at file_browser.c:4272, file_browser.c:4276, file_browser.c:4292, file_browser.c:4305, file_browser.c:4312
+移至回收站部分失败	Move to Trash partially failed		错误信息		
+空	Empty		界面文字		
+空格 增选 · Ctrl+A 全选	Space adds to selection · Ctrl+A selects all		界面文字		3rd-person verb for key hints
+空闲	Idle		状态行		
+窗口已移动。	Window moved.		错误信息		
+第 %u 页  ·  - / = 翻页  ·  空格或数字选字	Page %u  ·  - / = pages  ·  Space or digit picks		界面文字		
+等待任务快照	Waiting for the task snapshot	Awaiting snapshot	界面文字	NARROW	
+等待会话接入	Waiting for the session to attach	Waiting for session	状态行	NARROW	
+等待你的确认	Waiting for your confirmation	Confirmation needed	界面文字	NARROW	
+等待回复…	Waiting for the reply...	Awaiting reply	状态行	NARROW	
+等待本机采样	Waiting for local sample	Awaiting sample	界面文字	NARROW	
+粘贴	Paste		状态行/界面文字		Also at files_ui.c:1166
+粘贴失败	Paste failed		错误信息		Also at files_ui.c:759
+粘贴部分失败	Paste partially failed	Paste partly failed	错误信息	NARROW	
+精确值	Exact		状态行		
+系统	System		界面文字		Also at workspace.c:3223
+系统 RAM	System RAM		状态行		
+系统不允许这样做	The system does not allow this		错误信息		
+系统提示	System prompt		状态行		
+系统里没有能用的 WebP 解码库，这张图片打不开；请先把它另存为 PNG 或 JPG。	No WebP decoder is available, so this image cannot be opened; save it as PNG or JPG first.		错误信息		Passive cannot be opened
+素色	Plain		界面文字		
+约 	approx. 		状态行		Also at workspace.c:1886. Trailing space is part of the key (prefix before usage text)
+约 %s	approx. %s		状态行		
+组件	Widgets		界面文字		
+终端应用	Terminal apps		界面文字		
+经典高对比（文本区自动 I 形指针）	Classic high-contrast (I-beam over text areas)		界面文字		Also at workspace.c:2730
+继续编辑  Esc	Keep editing  Esc		界面文字		
+网络	Network		界面文字		
+网络在线	Network online		状态行		
+自动重命名	Auto-rename		界面文字		
+自动隐藏	Auto-hide		界面文字		
+自定义兼容接口	Custom compatible endpoint		界面文字		
+自定义兼容模式：可填写任意远端 HTTPS 或 127.0.0.1 本地接口	Custom compatible mode: any remote HTTPS or local 127.0.0.1 endpoint		界面文字		
+自定义接口	Custom endpoint		状态行		
+自定义连接  E	Custom endpoint  E		界面文字		
+英	EN		界面文字		
+英 · 切换拼音	EN · switch to Pinyin		状态行		
+英 · 重试拼音	EN · retry Pinyin		状态行		
+英文直接输入 · 拼音不可用 · 点击或 Ctrl+空格重新启动	Direct English input · Pinyin unavailable · Click or Ctrl+Space to restart		界面文字		
+英文直接输入 · 拼音输入法不可用	Direct English input · Pinyin IME unavailable		界面文字		
+英文直接输入 · 点击或 Ctrl+空格切到拼音	Direct English input · Click or Ctrl+Space for Pinyin		界面文字		
+草稿包含新的应用快捷方式。请先在应用列表固定。	The draft adds new app shortcuts. Pin them from the app list first.		错误信息		
+草稿已达 4 KiB，请删减后发送。	Draft reached 4 KiB; trim it and send.		状态行		
+草稿暂不可用。	Draft unavailable.		界面文字		Terminal period mirrors zh 。
+草稿格式或卡片不符合预览要求。请让 AI 生成更短的布局。	The draft format or cards do not meet preview rules. Ask the AI for a shorter layout.		错误信息		
+要粘贴的项目里有 %zu 个在这里已经存在，例如「%s」。	%zu of the items to paste already exist here, e.g. \"%s\".		状态行		
+覆盖	Replace		界面文字		
+覆盖同名文件失败	Failed to overwrite the file with the same name		错误信息		
+覆盖目标失败	Failed to overwrite the target	Overwrite failed	错误信息	NARROW	Also at file_browser.c:3494, file_browser.c:3511
+观察连接在线	Observer link online	Link online	状态行	NARROW	
+观察连接已断开	Observer link lost		状态行		
+观察连接暂不可用	Observer link unavailable		界面文字		
+解析主目录失败	Failed to resolve the home folder		错误信息		
+计算上级目录失败	Failed to compute the parent folder		错误信息		
+记忆隐私与隔离策略	Memory privacy and isolation policy		界面文字		
+设为壁纸	Set as wallpaper		状态行/界面文字		Also at files_ui.c:1159
+设备	Devices		界面文字		
+设置	Settings		状态行/界面文字		Also at workspace.c:1440, workspace.c:3222
+设置 · F10	Settings · F10		界面文字		
+设计画布	Canvas design		状态行		
+设计画布 · 已开启	Canvas design · on		状态行		
+设计说明过长，请删减后发送。	Design notes too long; trim and send again.		错误信息		
+语音听写与朗读播报仅在本地运行，不上传原始音频流。	Voice dictation and speech run locally only; raw audio never leaves the machine.		界面文字		
+语音对话已关 · V	Voice conversation off · V		界面文字		
+语音对话已开 · V	Voice conversation on · V		界面文字		
+语音播报已关 · Y	Speech off · Y		界面文字		
+语音播报已开 · Y	Speech on · Y		界面文字		
+语音需要录音和转写组件	Voice needs recording and transcription components		错误信息		
+语音需要本地转写模型	Voice needs a local transcription model		错误信息		
+请先完成当前回复，或清空草稿后再切换会话。	Finish the current reply or clear the draft before switching sessions.		界面文字		
+请把快捷方式放在画布上。	Drop the shortcut onto the canvas.		错误信息		
+请稍后再试	Try again later		错误信息		
+请输入有效的本地时间。	Enter a valid local time.		错误信息		
+读写时出错	An I/O error occurred	I/O error	错误信息	NARROW	Short for the narrow errno line
+读取失败	Read failed		界面文字		
+读取条目状态失败	Failed to read item status		错误信息		
+读取目录失败	Failed to read folder	Read failed	错误信息	NARROW	Also at file_browser.c:1595
+读取目录状态失败	Failed to read folder status		错误信息		
+读取路径状态失败	Failed to read path status		错误信息		
+读取这个文件时出错：它可能不是一个文件，或者磁盘有问题。	Error reading this file: it may not be a regular file, or the disk has a problem.		错误信息		
+账号	Account		界面文字		
+赤岩暮色	Red Rock Dusk		界面文字		
+超级画布	Super Canvas		存储默认值		Display-point key: stored title in sqlite keeps zh bytes; translated at draw time via ui_canvas_title_display()
+超过了磁盘配额	Disk quota exceeded		错误信息		
+跟踪固定任务	Follow the pinned task	Follow pinned task	界面文字	NARROW	
+跟踪固定会话	Follow the pinned session	Follow session	界面文字	NARROW	
+跟随当前会话	Follow the current session	Follow this session	界面文字	NARROW	
+路径不存在或不可访问	Path does not exist or is not accessible		错误信息		
+路径必须为绝对路径	Path must be absolute		错误信息		
+路径跳转失败	Failed to jump to path	Navigate failed	错误信息	NARROW	
+路径过长	Path too long		错误信息		Also at file_browser.c:1762, file_browser.c:1767
+跳过	Skip		界面文字		
+较长消息显示摘要	Long messages show a summary		状态行		
+输入 %s · 输出 %s · 缓存 %s	In %s · Out %s · Cache %s		状态行		
+输入 API 密钥（掩码显示）	Enter the API key (masked)		界面文字		
+输入交互测试区（悬停 I 形指针 · 点击/拖选/Shift+方向键/Ctrl+A）	Input playground (hover I-beam · click/drag-select/Shift+arrows/Ctrl+A)		界面文字		
+输入名称	Enter a name		界面文字		
+输入控件状态视觉规范	Input-field state styles		界面文字		
+输入文件夹的名称：Enter 确认，Esc 取消。	Enter the folder name: Enter confirms, Esc cancels.		界面文字		
+输入新的名称：Enter 确认，Esc 取消。	Enter the new name: Enter confirms, Esc cancels.		界面文字		
+输入本地时间（四位数字，24 小时制）	Enter local time (4 digits, 24-hour)		界面文字		
+输入框右侧的圆环显示当前会话占模型上下文窗口的比例：低于 70% 为青色，70% 起为琥珀色，90% 起为红色。	The ring at the right of the input box shows how much of the model's context window this session uses: teal under 70%, amber from 70%, red from 90%.	The ring shows the session's share of the context window: teal under 70%, amber from 70%, red from 90%.	界面文字	LONG	
+输入框支持多行。中文输入法选字时，Enter 先把候选词上屏，两个选项都保留这一规则。	The input box is multiline. While the Chinese IME picks candidates, Enter commits them first; both options keep this rule.	The input box is multiline. While the IME picks candidates, Enter commits them first in both modes.	界面文字	LONG	
+输入法、快捷键与文本编辑交互反馈	IME, shortcuts, and text-editing feedback		界面文字		
+输入法加载中	IME loading		状态行		
+输入消息，Enter 发送	Type a message; Enter sends		状态行		
+输入消息，Enter 换行，Ctrl+Enter 发送	Type a message; Enter adds a new line, Ctrl+Enter sends		状态行		Breaks line reworded
+输入超过长度上限，请删减。	Input exceeds the length limit; trim it.		界面文字		
+运行中	Running		状态行		
+近期 %zu 会话  %zu 派发  %zu 待审	%zu recent sessions  %zu dispatched  %zu to review		状态行		
+近期 %zu 项 · %zu–%zu	%zu recent · %zu–%zu		界面文字		
+近期 %zu 项已派发  %zu 项待审阅	%zu dispatched recently  %zu awaiting review		状态行		
+近期对话	Recent messages		状态行/界面文字		Also at workspace.c:2998
+返回	Back		界面文字		
+返回  Esc	Back  Esc		界面文字		Also at canvas_ui.c:2289
+返回 Esc	Back Esc		界面文字		
+返回上级目录失败	Failed to go up one level		错误信息		
+返回文字控制台	Back to text console		界面文字		
+返回画布  Esc	Back to canvas  Esc		界面文字		
+还原	Restore		界面文字		
+还原部分失败	Restore partially failed	Partly failed	错误信息	NARROW	
+这个位置	This place		状态行		
+这个名字或操作无效	The name or operation is invalid		错误信息		
+这个应用需要已运行的本地图形会话。	This app needs a running local graphics session.		错误信息		
+这个应用需要桌面会话的 D-Bus 启动服务。	This app needs the desktop session's D-Bus launcher.		错误信息		
+这个文件夹是空的。	This folder is empty.		界面文字		
+这个文件夹里没有图片。	No images in this folder.		界面文字		Terminal period mirrors zh 。
+这个文件超过 64 MB，不能用作壁纸；请把它缩小后再试。	This file exceeds 64 MB and cannot be a wallpaper; shrink it and try again.		错误信息		
+这份改动基于指定画布的已保存版本。	This change builds on a saved version of the given canvas.		界面文字		
+这份草稿绑定了另一张画布。请打开原目标。	This draft belongs to another canvas. Open its original target.		错误信息		
+这张 BMP 图片不完整，读不出来。	This BMP is incomplete and cannot be read.		错误信息		
+这张 BMP 图片是 %d 位的，不支持；请另存为 24 位 BMP 或 PNG。	This BMP is %d-bit, which is unsupported; save it as a 24-bit BMP or PNG.		错误信息		
+这张 BMP 图片用了压缩，不支持；请另存为 24 位 BMP 或 PNG。	This BMP uses compression, which is unsupported; save it as a 24-bit BMP or PNG.		错误信息		Also at wallpaper_pick.c:239
+这张 BMP 图片的颜色排列不支持；请另存为 24 位 BMP 或 PNG。	This BMP's channel layout is unsupported; save it again as a 24-bit BMP or PNG.		错误信息		
+这张 BMP 图片读不出来：文件可能已经损坏，或者不是 BMP 图片。	This BMP cannot be read: the file may be corrupt, or it is not a BMP.		错误信息		
+这张 JPEG 图片不完整，读不出来：数据在中途就结束了。	This JPEG is incomplete and cannot be read: the data ends midway.		错误信息		
+这张 JPEG 图片是渐进式的，暂时不支持；请用看图软件另存为普通 JPEG 或 PNG。	This JPEG is progressive, which is unsupported; re-save it as a baseline JPEG or PNG in an image viewer.	This progressive JPEG is unsupported; re-save it as a baseline JPEG or PNG.	错误信息	LONG	
+这张 JPEG 图片有四个颜色通道（CMYK），不支持；请另存为普通 JPEG 或 PNG。	This JPEG has four color channels (CMYK), which is unsupported; re-save it as a regular JPEG or PNG.	This JPEG has four channels (CMYK); re-save it as a regular JPEG or PNG.	错误信息	LONG	
+这张 JPEG 图片用了不支持的编码方式（无损或算术编码）；请另存为普通 JPEG 或 PNG。	This JPEG uses unsupported coding (lossless or arithmetic); re-save it as a regular JPEG or PNG.	Unsupported JPEG coding (lossless/arithmetic); re-save as a regular JPEG or PNG.	错误信息	LONG	
+这张 JPEG 图片读不出来：文件可能已经损坏，或者不是 JPEG 图片。	This JPEG cannot be read: the file may be corrupt, or it is not a JPEG.		错误信息		
+这张 PNG 图片读不出来：文件可能已经损坏。	This PNG cannot be read: the file may be corrupt.		错误信息		
+这张 PNG 图片读不出来：文件可能已经损坏，或者不是 PNG 图片。	This PNG cannot be read: the file may be corrupt, or it is not a PNG.		错误信息		
+这张 WebP 图片读不出来：文件可能已经损坏。	This WebP cannot be read: the file may be corrupt.		错误信息		
+这张 WebP 图片读不出来：文件可能已经损坏，或者不是 WebP 图片。	This WebP cannot be read: the file may be corrupt, or it is not a WebP.		错误信息		
+这张图片太大（超过 %lu 万像素），不能用作壁纸。	This image is too large (over %lu x 10,000 pixels) for a wallpaper.		错误信息	AMBIGUOUS	Also at wallpaper_pick.c:186, wallpaper_pick.c:324, wallpaper_pick_jpeg.c:315. Code passes limit/10000 (wan units, 3200 today); megapixels would be 100x off; see notes D1. Code passes WALLPAPER_PICK_PIXELS/10000 (wan units); see review notes D1
+这张图片的路径太长。	This image's path is too long.		错误信息		
+这张画布已有提醒卡片。	This canvas already has a reminder card.		错误信息		
+这张画布放不下提醒卡片。	This canvas has no room for a reminder card.		错误信息		
+这张画布没有可移动的窗口。	This canvas has no window to move.		错误信息		
+这张画布现在用的就是内置壁纸。	This canvas already uses the built-in wallpaper.		错误信息		
+这是终端程序，请从文字终端打开。	This is a terminal program; open it from the text terminal.		错误信息		
+这组改动不能应用。请检查位置、组件和已固定应用。	These changes cannot be applied. Check positions, widgets, and pinned apps.		错误信息		
+这里已经有「%s」。要覆盖它，还是换一个名字？	\"%s\" already exists here. Overwrite it, or pick another name?		状态行		
+这里已经有叫「%s」的项目，请换一个名字。	\"%s\" already exists here; pick another name.		错误信息		
+进入目录失败	Failed to enter folder	Enter folder failed	错误信息	NARROW	
+远端模型供应商（如 https://api.deepseek.com）强制校验 HTTPS；本地调试仅放行 http://127.0.0.1。	Remote model providers (e.g. https://api.deepseek.com) require HTTPS; local debugging allows only http://127.0.0.1.	Remote providers require HTTPS; local debugging allows only http://127.0.0.1.	界面文字	LONG	
+远端需 HTTPS（如 https://api.deepseek.com）	Remote needs HTTPS (e.g. https://api.deepseek.com)		界面文字		
+连接已断开	Connection lost		状态行		Also at workspace.c:1458
+连接测试未通过。请核对地址、模型 ID 与 API 密钥。	Connection test failed. Check the URL, model ID, and API key.		界面文字		
+连接测试通过。点击「保存并设默认」写入 ~/.aikernel/model.toml 并设为默认模型。	Connection test passed. Click "Save & set default" to write ~/.aikernel/model.toml and make it the default model.	Connection test passed; click "Save & set default" to write ~/.aikernel/model.toml and set the default.	界面文字	LONG	
+退出 Q	Quit Q		界面文字		
+选中图片后按 Enter，或点「设为壁纸」。	Select an image, press Enter, or click \"Set as wallpaper\".		状态行		
+选择以下入口跳转到「模型与连接」，填入密钥并测试通过后自动设为默认模型。	Pick an entry to jump to Models & connections; enter the key, and once the test passes it becomes the default automatically.	Pick an entry for Models & connections; enter the key; on a passed test it becomes the default.	界面文字	LONG	Enter-the-key step was missing
+选择壁纸图片	Choose wallpaper image	Choose image	界面文字	NARROW	
+选择画布以预览 AI 草稿	Pick a canvas to preview the AI draft		界面文字		
+选择目标画布。回车移动，Esc 取消	Pick the target canvas. Enter moves, Esc cancels		界面文字		
+通知	Notifications		界面文字		Also at surface.c:302
+通知 / 设置	Notifications / Settings	Notices/Settings	界面文字	NARROW	Short form uses the sanctioned narrow-slot word Notices (glossary 通知)
+通知 · %	Notifications · %		界面文字		Lone % = count appended at runtime
+通知 · 99+	Notifications · 99+	Notices · 99+	界面文字	NARROW	
+通知 · F9	Notifications · F9		界面文字		
+逻辑画布 %d × %d  ·  当前输出 %d × %d	Logical canvas %d × %d  ·  current output %d × %d		状态行		
+配置 DeepSeek 对话	Set up DeepSeek chat		界面文字		
+配置 DeepSeek 推理	Set up DeepSeek reasoner		界面文字		
+配置写入 ~/.aikernel/model.toml（0600 权限），先通过探测再更新默认模型，密钥不落审计日志。	Settings are written to ~/.aikernel/model.toml (0600); the default model updates only after the probe passes; keys never reach audit logs.	Saved to ~/.aikernel/model.toml (0600); the default model updates only after the probe passes; keys never reach audit logs.	界面文字	LONG	
+配置在测试后发生变化。请重新测试后再保存。	The settings changed after the test. Test again, then save.		界面文字		
+配置槽位	Config slot		界面文字		
+采样中	Sampling		状态行		Also at workspace.c:1266
+重命名	Rename		界面文字		Also at files_ui.c:1163
+重命名失败	Rename failed		错误信息		Also at file_browser.c:3457, file_browser.c:3461, file_browser.c:3470, file_browser.c:3516, files_ui.c:1067
+重新启动拼音	Restart Pinyin		界面文字		
+链接层级太深	Symlink chain too deep	Symlinks too deep	错误信息	NARROW	
+键盘	Keyboard		界面文字		
+长消息显示预览	Long messages show a preview		状态行		
+附件	Attachments		状态行		
+降序排列	descending order		状态行/界面文字	AMBIGUOUS	Also at files_ui.c:1137. Dual context: status infix + sort-menu item; lowercase kept for infix flow. Also the sort-menu checkable item (files_ui.c menu_build); lowercase kept for the status infix
+隐藏文件	Hidden files		状态行		
+需要先在文字控制台配置模型。草稿已保留。	Configure a model in the text console first. Draft kept.		错误信息		
+需要图形会话	Needs a graphics session	Graphics needed	界面文字	NARROW	
+需要桌面启动服务	Needs the desktop launcher		界面文字		
+音频设备已检测到	Audio device detected		界面文字		
+顶部	Top		界面文字		
+项目已经变化，请刷新	The item has changed; refresh		错误信息		
+预览%s   %s	Preview %s   %s		界面文字		Space added after Preview; zh concatenates the template name directly. First %s is a template title that follows the verb directly in zh; en adds one space
+预览所选  Enter	Preview selected  Enter		界面文字		
+预览所选版本  Enter	Preview selected version  Enter		界面文字		
+预览旧版本 %	Preview of version %	Preview %	界面文字	NARROW	
+预览时间  Enter	Preview time  Enter		界面文字		
+预览暂不可用	Preview unavailable		界面文字	NARROW	
+预览最新草稿  G	Preview latest draft  G		状态行		
+预览添加  N	Preview add  N		界面文字		
+验收退回 · 等待返工	Sent back · rework needed		状态行		
+默认模型	Default model		界面文字		
+鼠标指针	Mouse pointer		界面文字		
+，同名的项目跳过了	; items with matching names were skipped		状态行		
