@@ -17,6 +17,7 @@ desktop	tests/desktop/native	43	module
 desktop	user/desktop/web-demo/tests	3	module
 desktop	user/desktop/web-demo/static/screenshot.py	1	legacy
 engineering	tools/test_audit_occ_capabilities.py	1	standalone
+engineering	tools/test_doc_gate.py	1	standalone
 engineering	tests/Makefile	1	infra
 engineering	tests/README.md	1	infra
 engineering	tests/catalog.tsv	1	infra
