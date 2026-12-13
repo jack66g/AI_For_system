@@ -37,16 +37,16 @@ MEM-10 提交号为施工工树来源，主仓合入以审核记录为准。
 
 | 项 | 上游依据 | 主仓提交 | 回归测试 |
 |---|---|---|---|
-| MEM-01a 混合词分词 | `sme/utils.py::tokenize` | `9d3a8e4` | `retrieval/tests/test_text.c` 自包含段 |
-| MEM-01b 演化候选结转 + merge 剪边 | `sme/space/region_manager.py` | `154a274` | `space/tests/test_space.c` 自包含段 |
-| MEM-01c 配置层补 4 键 | `sme/config.py`、`sme/config_items.py` | `71f85b0` | `smeconfig/tests/test_config*.c`、`engine/tests/test_engine.c` 段 4 |
-| MEM-02a 热重建后立即存盘 | `sme/api/server.py::rebuild_engine_with` | `5358978` | `engine/tests/test_rebuild.c`、`smehttp/tests/test_http.c` 17–18 |
-| MEM-02b 导入数值校验 | `sme/models.py::_validate_memory_numbers` | `12ac54b` + `f7ffa5a` | `engine/tests/test_engine.c` 段 5、`smehttp/tests/test_http.c` 19、`retrieval/tests/test_ranker.c` 段 5 |
-| MEM-02c 知识库预设归一、预设 06、namespaces 说明 | `ed5378a:sme/config_items.py` 的 `PRESETS`；`1f635e7` 两处说明 | MEM-02c | `smeconfig/tests/test_config_items.c`；`smehttp/tests/test_http.c::test_mem02c_presets` |
-| MEM-02d 配置装载取值校验 + llm 默认值对齐 | `sme/config.py::_validate_field/from_dict`；`config_items.py` 的 `llm.model` / `llm.temperature` 默认值 | MEM-02d | `smeconfig/tests/test_config_items.c::test_mem02d_llm_defaults`；`smehttp/tests/test_http.c::test_mem02d_startup`；`smehttp/tests/test_factory_config.py` E 组 |
-| MEM-10 更新拒绝空白文本 | `sme/memory_manager.py::update_memory` | `24c8ddb` | `engine/tests/test_engine.c` 段 3a |
-| MEM-10 写入拒绝非法 UTF-8 | `sme/memory_manager.py::_check_encodable_text` | `f2dd552` | `engine/tests/test_engine.c` 段 3a、`smehttp/tests/test_http.c` 写入用例 |
-| MEM-10 写入数值校验 | `sme/memory_manager.py::_clamp01`、`sme/api/server.py` 的写入请求模型 | `1167ac8` | `engine/tests/test_engine.c` 段 3a、`smehttp/tests/test_http.c` 单条、批量、PATCH |
+| MEM-01a 混合词分词 | `sme/utils.py::tokenize` | `9d3a8e4` | `user/sme/retrieval/tests/test_text.c` 自包含段 |
+| MEM-01b 演化候选结转 + merge 剪边 | `sme/space/region_manager.py` | `154a274` | `user/sme/space/tests/test_space.c` 自包含段 |
+| MEM-01c 配置层补 4 键 | `sme/config.py`、`sme/config_items.py` | `71f85b0` | `user/sme/config/tests/test_config*.c`、`user/sme/engine/tests/test_engine.c` 段 4 |
+| MEM-02a 热重建后立即存盘 | `sme/api/server.py::rebuild_engine_with` | `5358978` | `user/sme/engine/tests/test_rebuild.c`、`user/sme/service/tests/test_http.c` 17–18 |
+| MEM-02b 导入数值校验 | `sme/models.py::_validate_memory_numbers` | `12ac54b` + `f7ffa5a` | `user/sme/engine/tests/test_engine.c` 段 5、`user/sme/service/tests/test_http.c` 19、`user/sme/retrieval/tests/test_ranker.c` 段 5 |
+| MEM-02c 知识库预设归一、预设 06、namespaces 说明 | `ed5378a:sme/config_items.py` 的 `PRESETS`；`1f635e7` 两处说明 | `6d4bbb9`（登记 `fe7e92c`） | `user/sme/config/tests/test_config_items.c`；`user/sme/service/tests/test_http.c::test_mem02c_presets` |
+| MEM-02d 配置装载取值校验 + llm 默认值对齐 | `sme/config.py::_validate_field/from_dict`；`config_items.py` 的 `llm.model` / `llm.temperature` 默认值 | `2e180e0` | `user/sme/config/tests/test_config_items.c::test_mem02d_llm_defaults`；`user/sme/service/tests/test_http.c::test_mem02d_startup`；`user/sme/service/tests/test_factory_config.py` E 组 |
+| MEM-10 更新拒绝空白文本 | `sme/memory_manager.py::update_memory` | `24c8ddb` | `user/sme/engine/tests/test_engine.c` 段 3a |
+| MEM-10 写入拒绝非法 UTF-8 | `sme/memory_manager.py::_check_encodable_text` | `f2dd552` | `user/sme/engine/tests/test_engine.c` 段 3a、`user/sme/service/tests/test_http.c` 写入用例 |
+| MEM-10 写入数值校验 | `sme/memory_manager.py::_clamp01`、`sme/api/server.py` 的写入请求模型 | `1167ac8` | `user/sme/engine/tests/test_engine.c` 段 3a、`user/sme/service/tests/test_http.c` 单条、批量、PATCH |
 
 ## 4. 上游差异逐项审计（MEM-10）
 
@@ -56,13 +56,13 @@ c 为不吸收，d 为待定。§3 的三项 MEM-10 修复实施后归 a。
 
 | 上游依据 | 行为变更 | 归类与 C 版处置 |
 |---|---|---|
-| `api/server.py:91–104` `AddMemoryRequest` | 单条和批量新增的 importance 必须有限且在 [0,1] | a · `1167ac8`，`smehttp/routes.c::validate_add` 一并覆盖单条和批量 |
-| `api/server.py:117–125` `UpdateMemoryRequest` | PATCH 的 importance 同界，weight 必须有限且非负，null 保留原值 | a · `1167ac8`，`smehttp/routes.c::validate_update` |
+| `api/server.py:91–104` `AddMemoryRequest` | 单条和批量新增的 importance 必须有限且在 [0,1] | a · `1167ac8`，`user/sme/service/routes.c::validate_add` 一并覆盖单条和批量 |
+| `api/server.py:117–125` `UpdateMemoryRequest` | PATCH 的 importance 同界，weight 必须有限且非负，null 保留原值 | a · `1167ac8`，`user/sme/service/routes.c::validate_update` |
 | `api/server.py:92–94,118,455–477` `create_app` | Python 校验详情中的 NaN、无限值转可序列化形式，保证 422 能送达 | c · Python 全局异常包装不移植。C 的 JSON parser 先拒裸字面量，写入数值错误复用 MEM-02b 的 `field_input`，指数溢出的输入值以字符串回填 |
 | `api/server.py:254–259,325–334` `_embedding_identity` | 非空库的热重建身份闸门纳入 mrl_dim | a · C 在 `8ec4de4` 的热重建已纳入，`engine/tests/test_rebuild.c` 有 mrl_dim 拒绝且旧库保留回归 |
 | `api/server.py:349–359` `rebuild_engine_with` | 关闭 WAL 的热重建迁移后立即存盘，失败不发布新引擎 | a · MEM-02a `5358978` |
 | `api/server.py:738–739` `create_app` 的 PATCH 路由 | SDK 缺失 ID 改抛 ValueError 后，HTTP 同时接住两种异常并返回 404 | a · C 的 `aik_engine_update` 返回 1 表示未找到，由路由映射 404。现役回归保存既有错误体文案 |
-| `config.py:330–356,423–428` `_validate_field/from_dict` | 配置反序列化复用注册表校验，豁免 null 与内部维护间隔 | a · MEM-02d（方案一）：只在**新配置入口**校验——`smehttp/main.c::validate_explicit_config` 在配置文件装载后、建引擎前，对「白名单显式键 ∩ 注册表」跑 `aik_config_item_validate`；非法值打印 `config <键>: <原因>`（不回显值）、退出非零、不监听。JSON null 与 `maintenance.every_s` 按上游豁免，未注册键沿用 hasattr 忽略语义。快照/WAL 里的旧配置仍不校验（保住旧快照，上游同边界） |
+| `config.py:330–356,423–428` `_validate_field/from_dict` | 配置反序列化复用注册表校验，豁免 null 与内部维护间隔 | a · MEM-02d（方案一）：只在**新配置入口**校验——`user/sme/service/main.c::validate_explicit_config` 在配置文件装载后、建引擎前，对「白名单显式键 ∩ 注册表」跑 `aik_config_item_validate`；非法值打印 `config <键>: <原因>`（不回显值）、退出非零、不监听。JSON null 与 `maintenance.every_s` 按上游豁免，未注册键沿用 hasattr 忽略语义。快照/WAL 里的旧配置仍不校验（保住旧快照，上游同边界） |
 | `config_items.py:72` `ITEMS` | LLM 模型的注册表默认值由空字符串改为 `gpt-4o-mini`。Python dataclass 在 `e72bc75` 已是此值 | a · MEM-02d。出厂配置实测**显式**写 `llm.model=gpt-4o-mini`（= DOM 默认），对齐不改出厂运行时；纯默认 DOM 本来也是该值。纯默认下 `GET /config` 的 `modified` 由 true 变 false |
 | `config_items.py:81` `ITEMS` | 温度的注册表默认值由 0.6 改为 0.3。Python dataclass 在 `e72bc75` 已是 0.3 | a · MEM-02d。出厂配置实测显式写 `llm.temperature=0.3`，同上；`llm.base_url` 上游 `ed5378a` 未对齐（仍 `''`），故其 `modified` 仍为 true |
 | `config_items.py:517–528`（旧版 517、528 各一份 `_is_blank`） | 删除重复的等价 Python 绑定 | c · C 配置层无该重复定义，配置语义不变 |
@@ -105,6 +105,11 @@ c 为不吸收，d 为待定。§3 的三项 MEM-10 修复实施后归 a。
   无法解释 C 版超线性。C 的 `aik_engine_load` 仍逐条调 `npz_row`，后者逐 ID
   比较至首次命中，也保留了线性查找的静态证据。该审计未做负载归因。导入
   失败的精确原因仍归 MEM-08。
+  **修复后现状（2026-11-26 `eec80e4`）**：engine/space 的导入与快照装载路径
+  里的平方级扫描已换成哈希查找，磁盘格式、HTTP 接口与可见行为不变；修复前
+  的超线性实测与修后复测见相位分档基准（`7e253bc` 引入，现为
+  `user/sme/engine/tests/test_mem09.c`）。上段「仍逐条调 `npz_row`」为当时
+  的审计记录，保留原文，以本条为准。
 
 ## 5. 对照向量
 
@@ -177,8 +182,8 @@ MEM-02d 对照边界（2026-11-25，施工侧；共享件**未**改，待主会�
    先证明录制器对**旧**基线能逐字节复现现役向量（管线可信），再录新基线；
    备份旧件；更新 §5。
 4. 代码头注写明「自 <旧基线> 起在此处有意偏离，依据上游 <新基线>」。
-5. 亲跑五套：`make -C user/ai-runtime/<模块> test`，模块 = `engine` `retrieval`
-   `smeconfig` `space` `smehttp`。**总测试脚本 `tests/run_all.sh` 不含这五套**，
+5. 亲跑五套：`make -C user/sme/<模块> test`，模块 = `engine` `retrieval`
+   `config` `space` `service`。**总测试脚本 `tests/run_all.sh` 不含这五套**，
    「run_all 全绿」不代表记忆层没坏。
 6. 更新本文件与任务书对应行。
 
