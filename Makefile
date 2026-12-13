@@ -11,7 +11,7 @@
 #   make clean   只清构建产物（复用各子目录 clean；不删仓内跟踪的同源锚二进制，
 #                不碰出厂树）
 #
-# 纪律（docs/architecture/engineering/tree-charter.md）：
+# 纪律（docs/standards/tree-charter.md）：
 #   - 本文件不写死任何构建机绝对路径：一律 $(CURDIR) / $(HOME) / 可覆盖变量。
 #   - 新增的 CC 与 CXX 两行导出只展开 $(CURDIR)，不引入任何构建机绝对路径。
 #   - 组件清单与依赖顺序单点在本文件；子 Makefile 的规则语义零修改。
