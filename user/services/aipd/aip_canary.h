@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 /*
  * aip_canary.h - AIPD-M2 金丝雀：REG 绑定 + ACT_BATCH 单元组下发 +
- * ARMED 观察（confirm / 到期回退）+ outcome 回填（设计册 §2）
+ * ARMED 观察（confirm / 到期回退）+ outcome 回填
  *
  * 结构纪律（test_canary.c 无内核全跑的根基）：
  *   - 状态推进核心 = 纯函数（映射/闸门/outcome 判定）+ 状态机
@@ -11,12 +11,12 @@
  *   - CANARY_ENABLED=0：aip_canary_decide_point() 首行即返回（零计数
  *     零输出）——守护行为与 M1 逐字节等价。
  *
- * 生命周期（§2.1/§2.2/§2.3）：
+ * 生命周期：
  *   open（ENABLED=1 时 client_open+REG；失败=journal ERROR+reg_ok=0
  *   诚实降级继续跑影子）→ 每 poll：decide_point（先 ARMED 结算，后
  *   闸门→映射→下发→ARMED 记账）→ close。
  *
- * ARMED 结算（§2.3，节拍=CONFIRM_SEC 上限）：
+ * ARMED 结算（节拍=CONFIRM_SEC 上限）：
  *   - condition abated（最新鲜向量上 B 表决策不再命中）→ 写
  *     /sys/kernel/ai/policy/confirm <id> → outcome 回填 → confirmed++
  *     → IDLE；
@@ -24,7 +24,7 @@
  *     恢复）→ outcome FAILED → rolled_back++ → IDLE；current 仍非 pre
  *     （未恢复/被钳后应用）→ 继续等（下拍再查）。
  *
- * outcome 映射（§2.4；K11 同款面 /sys/kernel/ai/policy/outcome）：
+ * outcome 映射（K11 同款面 /sys/kernel/ai/policy/outcome）：
  *   abated→SUCCESS(1)；safety_clamped→PARTIAL(2)；到期回退→FAILED(3)；
  *   特征恶化（delta 同向变差）→WORSE(4)。优先级 FAILED>WORSE>PARTIAL
  *   >SUCCESS（回滚率与误决策两个验收门取最坏信号，诚实面）。
@@ -38,19 +38,19 @@
 #include "aip_feat.h"
 #include "aip_model.h"
 
-/* AI_AGENT_AIPD 镜像（§1 uapi 冻结=6，TOOL=5 后插；本头文件兜底——
+/* AI_AGENT_AIPD 镜像（uapi 冻结=6，TOOL=5 后插；本头文件兜底——
  * 生产编译亦用 netlink/ai_netlink_client.h 的枚举/镜像 define） */
 #ifndef AI_AGENT_AIPD
 #define AI_AGENT_AIPD		6
 #endif
 
-/* ---- outcome（内核 AI_OUTCOME_* 同值；§2.4） ---- */
+/* ---- outcome（内核 AI_OUTCOME_* 同值） ---- */
 #define AIP_CANARY_OUT_SUCCESS	1
 #define AIP_CANARY_OUT_PARTIAL	2	/* safety_clamped=1 */
 #define AIP_CANARY_OUT_FAILED	3	/* 到期回退 */
 #define AIP_CANARY_OUT_WORSE	4	/* 特征恶化 */
 
-/* ---- §3 冻结映射（三行白名单硬编码；action 域不扩） ---- */
+/* ---- 冻结映射（三行白名单硬编码；action 域不扩） ---- */
 
 enum aip_knob_formula {
 	AIP_KNOB_F_PARAM = 0,	/* value = clamp(param) */
@@ -69,7 +69,7 @@ struct aip_knob_def {
 	int formula;			/* enum aip_knob_formula */
 };
 
-/* 动作白名单表（§3 三行；硬编码冻结——表 action 域不扩的对应面） */
+/* 动作白名单表（三行；硬编码冻结——表 action 域不扩的对应面） */
 extern const struct aip_knob_def aip_canary_whitelist[3];
 #define AIP_CANARY_WHITELIST_N	3
 
@@ -88,7 +88,7 @@ static inline int64_t aip_canary_clamp_i64(int64_t v, int64_t lo, int64_t hi)
 int aip_canary_lookup(uint32_t action, struct aip_knob_def *kdef);
 
 /*
- * aip_canary_map_value - 冻结公式求下发值（§3）。
+ * aip_canary_map_value - 冻结公式求下发值。
  *   F_PARAM：value = clamp(param, min, max)；
  *   F_PCT  ：value = clamp(cur*(100+param)/100, max(min,1), max)，
  *            cur=下发前 /proc/ai/control current（乘加溢出防御：中间
@@ -103,14 +103,14 @@ int aip_canary_map_op(uint32_t action, int32_t param, int64_t cur,
 		      struct aip_knob_def *kdef, int64_t *value);
 
 /*
- * aip_canary_outcome - 结算 outcome 判定（§2.4，优先级
+ * aip_canary_outcome - 结算 outcome 判定（优先级
  * FAILED>WORSE>PARTIAL>SUCCESS）。至少一支为真才有意义；全假返回 0
  * （UNKNOWN——调用方不应到达）。
  */
 int aip_canary_outcome(int rolled_back, int safety_clamped, int worse,
 		       int abated);
 
-/* ---- 下发闸门（§2.2 三 skip 纯判定） ---- */
+/* ---- 下发闸门（三 skip 纯判定） ---- */
 
 enum aip_canary_gate {
 	AIP_GATE_NONE = 0,	/* 不活跃（未 ENABLED/REG 失败）或 action
@@ -138,8 +138,8 @@ struct aip_canary_req {
 	int64_t value;			/* 钳前请求值 */
 	uint8_t domain;			/* 策略域 */
 	uint32_t auto_rollback_ms;	/* K2 arm 窗（0=不 arm） */
-	uint64_t trace_lo;		/* =trigger seq（§2.2 TRACE_LO） */
-	uint64_t intent_id;		/* =rule_idx（§2.2 INTENT） */
+	uint64_t trace_lo;		/* =trigger seq（TRACE_LO） */
+	uint64_t intent_id;		/* =rule_idx（INTENT） */
 };
 
 struct aip_canary_ack {
@@ -187,7 +187,7 @@ struct aip_canary {
 	enum aip_canary_state state;
 	long long rollback_ms, confirm_sec_ms, min_interval_ms;
 
-	/* ARMED 批记账（§2.2 ack.executed>0 时填） */
+	/* ARMED 批记账（ack.executed>0 时填） */
 	unsigned long long armed_id;
 	struct aip_knob_def armed_kdef;
 	int64_t armed_pre;		/* 下发前 current（回退对拍基准） */
@@ -212,28 +212,28 @@ struct aip_canary {
  *   ENABLED=0：零动作零输出（M1 等价），io 装生产实现但永不触达。
  *   ENABLED=1：REG 成功（AI_OK 且 ack ai_err==AI_OK）→ reg_ok=1；
  *   失败（无 AI 内核/ai.enable=0/权限）→ journal 恰一条 ERROR +
- *   reg_ok=0，**不退出**（诚实降级：影子继续，§2.1）。
+ *   reg_ok=0，**不退出**（诚实降级：影子继续）。
  * REG 载荷仅 flags=0（uapi ai_nl_reg 无 agent/abi 字段）；agent 绑定
  * 经每批 AI_DEC_ATTR_AGENT=AI_AGENT_AIPD 携带（K3 自报面），ABI=1 由
- * ai_netlink_client.h 布局 _Static_assert 钉死——与设计册 §2.1 语义
- * 等价的实现面（记录于施工报告）。
+ * ai_netlink_client.h 布局 _Static_assert 钉死
+ * （记录于施工报告）。
  */
 void aip_canary_open(struct aip_canary *c, const struct aip_conf *conf);
 
 /* close：幂等（关 netlink client；无 armed 批善后——K2 定时器即失联
- * 回退，设计 §0 裁定）。 */
+ * 回退）。 */
 void aip_canary_close(struct aip_canary *c);
 
 /*
- * aip_canary_decide_point - 决策点钩子（aipd 主循环，§2.2；与
+ * aip_canary_decide_point - 决策点钩子（aipd 主循环；与
  * shadow_feed/cmp_shadow 并列）。
  *   v=最新鲜向量；d=B 表决策（含 flags/feat_val/rule_idx）；
  *   trig_feat=触发规则特征枚举（d 命中时=rules[d->rule_idx].feat，
  *   无命中 0）；now_ms=单调毫秒。
  *   *executed 置 1 当且仅当本轮实发（ack.executed>0 且记账 ARMED）——
  *   aip_shadow executed 位的唯一置 1 源。
- *   ARMED 结算先于新下发（§2.3）；-EAGAIN token 两段重试一次在此
- *   驱动（§2.2）。
+ *   ARMED 结算先于新下发；-EAGAIN token 两段重试一次在此
+ *   驱动。
  */
 void aip_canary_decide_point(struct aip_canary *c, const struct aip_fvec *v,
 			     const struct aip_decision *d, uint32_t trig_feat,

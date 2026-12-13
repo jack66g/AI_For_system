@@ -274,7 +274,7 @@ else
     failed+=("m1_bench")
 fi
 
-echo "== M2 canary/A-B/signed-table release pipeline bench (AIPD-M2-DESIGN §7) =="
+echo "== M2 canary/A-B/signed-table release pipeline bench =="
 # 第 67 门：M2 发布管线台架（非 root）六件分账：B1 误决策——≥120 标注
 # 向量（table_spec.json 语义：命中/边界/信任门跳过/stale；oracle=台架
 # 侧独立实现）灌 FEAT_SOURCE=mock 跑 aipd → 影子 parquet decision_type

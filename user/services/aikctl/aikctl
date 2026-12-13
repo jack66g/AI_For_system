@@ -70,7 +70,7 @@
                                  时间窗匹配批量 DELETE（SME 不可达=拒绝
                                  删除并指路，诚实优先）；raw 层拒绝（TTL
                                  自治，人话解释）
-  aipd status [--conf F]         AIPD-M2 金丝雀发布管线状态（§5）：stats
+  aipd status [--conf F]         AIPD-M2 金丝雀发布管线状态：stats
                                  文件+conf canary 相关键+A/B 摘要+release
                                  台账+三旋钮 current（/proc/ai/control）；
                                  promote→default=拍板项只提示手册步骤
@@ -3427,9 +3427,8 @@ def cmd_dataset_delete(args):
     return 0
 
 
-# ------------------------------------------------- aipd（AIPD-M2 §5） ----
-# 金丝雀/A-B/签名表/自动回退 发布管线用户面（设计 ~/AIPD-M2-DESIGN.md §5；
-# 风格对齐 compat/dataset 子族：argparse/人话错误面/诚实退出码/W2 --yes）。
+# ------------------------------------------------- aipd（AIPD-M2） ----
+# 金丝雀/A-B/签名表/自动回退 发布管线用户面（风格对齐 compat/dataset 子族：argparse/人话错误面/诚实退出码/W2 --yes）。
 AIPD_RELEASE_SCHEMA = 'aikernel.aipd/release/1'
 AIPD_ROOT_DEFAULT = '/var/lib/aikernel/aipd'
 AIPD_CONF_DEFAULT = '/etc/aikernel/aipd.conf'
@@ -6036,7 +6035,7 @@ def main(argv=None):
         'SME_URL', 'http://127.0.0.1:8000'), help='SME 基址')
     d_de.set_defaults(func=cmd_dataset_delete)
 
-    # AIPD-M2（AIPD-M2-DESIGN §5）：金丝雀发布管线子族
+    # 金丝雀发布管线子族
     p_ap = sub.add_parser('aipd', help='AIPD-M2 金丝雀/A-B/签名表发布'
                           '管线（status/table-verify/release/rollback）')
     apsub = p_ap.add_subparsers(dest='aipd_cmd', required=True)

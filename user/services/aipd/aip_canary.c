@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 /*
- * aip_canary.c - AIPD-M2 金丝雀实现（设计册 §2/§3）
+ * aip_canary.c - AIPD-M2 金丝雀实现
  *
  * 纯核（lookup/map_value/outcome/gate）+ 状态机（decide_point：先
  * ARMED 结算后闸门下发）+ 生产 IO（真 netlink ACT_BATCH 单元组、
@@ -22,13 +22,13 @@
 #include "aip_canary.h"
 #include "aip_util.h"
 
-/* ================= §3 冻结映射（三行白名单硬编码） =================
+/* ================= 冻结映射（三行白名单硬编码） =================
  * 值域/默认=内核注册实证（ai_mm.c:420/425、ai_sched.c:700）：
  *   mm.swappiness  MM=2   0..100   def 60   value=param
  *   sched.timeslice SCHED=1 1..1000 def 20  value=clamp(cur*(100+param)/100)
  *   mm.readahead   MM=2   0..4096  def 128  value=param
  * 全部 AI_CTRL_F_REAL，内核端硬 clamp（纵深防御第二层）；本表=第一层。
- * sec.* 旋钮零接触（§3 边界裁定）。 */
+ * sec.* 旋钮零接触（边界裁定）。 */
 const struct aip_knob_def aip_canary_whitelist[3] = {
 	{ AIP_ACT_RECLAIM_AGGRESSIVE, "mm.swappiness", 2,
 	  0, 100, 60, AIP_KNOB_F_PARAM },
@@ -239,7 +239,7 @@ static int canary_io_write_outcome(void *ctx, unsigned long long decision_id,
 /*
  * 单次 ACT_BATCH（单元组）。AI_BATCH opts：AUTO_ROLLBACK_MS=conf 窗、
  * AGENT=AI_AGENT_AIPD（K3 自报面——REG 载荷无 agent 字段的补偿承载）、
- * TRACE_LO=trigger seq、INTENT=rule_idx（§2.2）；TRACE_HI=0 内核铸造。
+ * TRACE_LO=trigger seq、INTENT=rule_idx；TRACE_HI=0 内核铸造。
  * confirm_token 透传（两段重试由状态机驱动）。
  */
 static int canary_io_send_batch(void *ctx, const struct aip_canary_req *req,
@@ -255,7 +255,7 @@ static int canary_io_send_batch(void *ctx, const struct aip_canary_req *req,
 	memset(&op, 0, sizeof(op));
 	snprintf(op.param, sizeof(op.param), "%s", req->knob);
 	op.value = (__u64)req->value;
-	op.pid = 0;			/* 全局 REAL 旋钮（§9.3 作用域） */
+	op.pid = 0;			/* 全局 REAL 旋钮（作用域） */
 	memset(&opts, 0, sizeof(opts));
 	opts.auto_rollback_ms = req->auto_rollback_ms;
 	opts.agent = AI_AGENT_AIPD;
@@ -306,7 +306,7 @@ void aip_canary_open(struct aip_canary *c, const struct aip_conf *conf)
 		return;			/* M1 等价：零输出零动作 */
 
 	if (ai_nl_client_open(&g_nl.cli) != AI_OK) {
-		/* 诚实降级（§2.1）：恰一条 ERROR + reg_ok=0 + 存活 */
+		/* 诚实降级：恰一条 ERROR + reg_ok=0 + 存活 */
 		aip_log("ERROR: canary REG degraded: NETLINK_AI client open "
 			"failed (no AI kernel?) — shadow continues, "
 			"canary_reg_ok=0");
@@ -350,7 +350,7 @@ void aip_canary_close(struct aip_canary *c)
 
 /* ================= 状态机 ================= */
 
-/* 结算时触发特征现值−feat0（§2.3；取值失败=0 delta=诚实降档） */
+/* 结算时触发特征现值−feat0（取值失败=0 delta=诚实降档） */
 static int64_t settle_delta(const struct aip_canary *c,
 			    const struct aip_fvec *v)
 {
@@ -361,7 +361,7 @@ static int64_t settle_delta(const struct aip_canary *c,
 	return now_val - c->armed_feat0;
 }
 
-/* §2.3 ARMED 观察（节拍 CONFIRM_SEC 上限；由 decide_point 每拍先调） */
+/* ARMED 观察（节拍 CONFIRM_SEC 上限；由 decide_point 每拍先调） */
 static void canary_settle(struct aip_canary *c, const struct aip_fvec *v,
 			  const struct aip_decision *d, long long now_ms)
 {
@@ -399,7 +399,7 @@ static void canary_settle(struct aip_canary *c, const struct aip_fvec *v,
 		/* M2 防抖（rig v4/v5 实锤）：回退落拍常在持续命中行上，
 		 * settle→IDLE 同拍 gate 会立即再下发——冷却戳前移
 		 * 5×min_interval（未来戳→interval 负差=skip），兼作
-		 * dispatch/rollback 反复抽动的 §6.2 安全节流 */
+		 * dispatch/rollback 反复抽动的安全节流 */
 		c->last_dispatch_ms = now_ms + 5 * c->min_interval_ms;
 		return;
 	}
@@ -408,7 +408,7 @@ static void canary_settle(struct aip_canary *c, const struct aip_fvec *v,
 		c->next_settle_ms = now_ms + c->confirm_sec_ms;
 		return;
 	}
-	/* condition abated → confirm → outcome 回填（§2.3/§2.4） */
+	/* condition abated → confirm → outcome 回填 */
 	{
 		int clamped = c->io.read_safety_clamped(c->io.ctx,
 							c->armed_id);
@@ -458,7 +458,7 @@ void aip_canary_decide_point(struct aip_canary *c, const struct aip_fvec *v,
 	if (!c->enabled)
 		return;
 
-	/* §2.3：ARMED 结算先于新下发 */
+	/* ARMED 结算先于新下发 */
 	canary_settle(c, v, d, now_ms);
 
 	g = aip_canary_gate(c->enabled && c->reg_ok,
@@ -481,7 +481,7 @@ void aip_canary_decide_point(struct aip_canary *c, const struct aip_fvec *v,
 		break;
 	}
 
-	/* §3 映射（白名单+冻结公式；cur 兼作 pre 快照） */
+	/* 映射（白名单+冻结公式；cur 兼作 pre 快照） */
 	if (aip_canary_lookup(d->action, &kdef) != 0) {
 		c->errors++;
 		aip_warn_ratelimit("canary-wl", 60000,
@@ -515,7 +515,7 @@ void aip_canary_decide_point(struct aip_canary *c, const struct aip_fvec *v,
 		c->errors++;
 		return;
 	}
-	/* -EAGAIN(blast) → token 两段式重试一次（§2.2；k2batch 样例） */
+	/* -EAGAIN(blast) → token 两段式重试一次（k2batch 样例） */
 	if (ack.ai_err == -EAGAIN && ack.token != 0) {
 		struct aip_canary_ack retry;
 		unsigned long long token = ack.token;
@@ -535,7 +535,7 @@ void aip_canary_decide_point(struct aip_canary *c, const struct aip_fvec *v,
 		return;
 	}
 
-	/* ARMED 记账（§2.2） */
+	/* ARMED 记账 */
 	c->state = AIP_CANARY_ARMED;
 	c->armed_id = ack.decision_id;
 	c->armed_kdef = kdef;

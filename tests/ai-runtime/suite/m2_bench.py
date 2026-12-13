@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""M2 金丝雀/A-B/签名表/自动回退台架（AIPD-M2-DESIGN §7；run_all 第 67 门）。
+"""M2 金丝雀/A-B/签名表/自动回退台架（run_all 第 67 门）。
 
 六件分账（设计册冻结，禁调期望凑绿）：
   B1 误决策：≥120 标注向量（按 ../aipd/table_spec.json 语义生成：命中/
     边界/信任门跳过/stale 四类，oracle=台架侧按冻结表语义独立实现）灌
     FEAT_SOURCE=mock 跑 aipd → 影子 parquet decision_type 对标签
-    **err=0**（判据 err=0 ≤2%，AIPD-M2-DESIGN §7/B1）。
+    **err=0**（判据 err=0 ≤2%）。
   B2 A/B：同内容 B 表 mismatch=0；shift 变体 mismatch>0——依赖 Lane-A
     CANARY_TABLE 面（conf 键+stats canary_ab_*）。**Lane-A 未合入的树上
     无法跑通属预期**：断言写全，--integration 才跑（集成期主会话亲跑）。
@@ -52,7 +52,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 AGENT = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(HERE))), "user", "services")
 
-B1_ERR_PCT_LIMIT = 2.0             # §7/B1 判据上限（门断言更严：err=0）
+B1_ERR_PCT_LIMIT = 2.0             # 判据上限（门断言更严：err=0）
 B4_N_DECISIONS = 16                # B4b M1 等价短跑行数
 START_WAIT_SEC = 20.0              # 等 decisions>=N 上限
 SHADOW_NAME_RE = re.compile(r'^shadow_\d{4}\.parquet$')
@@ -913,8 +913,8 @@ def preflight(aipd, aikctl, spec_path):
 def main(argv=None):
     ap = argparse.ArgumentParser(
         prog='m2_bench',
-        description='M2 金丝雀/A-B/签名表/自动回退台架（AIPD-M2-DESIGN '
-                    '§7 B1-B6；B1/B4/B5-python/B6 现在跑，B2/B3/B5-C 依'
+        description='M2 金丝雀/A-B/签名表/自动回退台架（'
+                    'B1/B4/B5-python/B6 现在跑，B2/B3/B5-C 依'
                     '赖 Lane-A CANARY_TABLE 面 --integration 跑）')
     ap.add_argument('--aipd', default=None,
                     help='aipd（默认 $AIK_AIPD_BIN 或仓内 ../aipd/aipd）')

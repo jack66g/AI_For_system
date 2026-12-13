@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 /*
- * aip_table_file.h - AIPD-M2 表文件 B（AIPTBL 格式，设计册 §4）
+ * aip_table_file.h - AIPD-M2 表文件 B（AIPTBL 格式）
  *
  * 布局（128B 头 + N×128B 体；体=aip_table_serialize 同字节序）：
  *   off 0   char[8]   magic "AIPTBL\0\0"
@@ -12,7 +12,7 @@
  *   off 81  u8[47]    零填充
  *   off 128 起         nrules × 128B
  *
- * 签名=MVP 诚实面（§4/§9.1）：sha256 完整性+发布台账绑定，非抗 root
+ * 签名=MVP 诚实面：sha256 完整性+发布台账绑定，非抗 root
  * 篡改的 Authenticity。加载校验（任一失配 → 调用方 exit 1 fail-fast，
  * 与 conf 同级——防 A/B 静默错配）：
  *   magic / ver / flags / 文件长恰=128+nrules*128（无尾随字节）/
