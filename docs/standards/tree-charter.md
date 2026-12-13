@@ -1,3 +1,5 @@
+> 移位说明（2026-12-13，R06-1/G4-2 / 合并对照表树宪章行）：本宪章自 `docs/architecture/engineering/` 移入 `docs/standards/`；同笔改动：`tools/check_tree.sh`（头部注释、冻结清单哨兵、尾提示）、`tests/ai-runtime/suite/run_all.sh`（Gate 0）、根 `Makefile`、`.gitignore`、`build/factory_tree_inventory.py` 的路径引用。铺入后的树检查与全量门禁由验收负责人跑（G4-2 三道工序）。正文一字未改；GOV-01 修订时按 R06-1 点名继承各条。
+
 # AIKernel 树宪章（TREE CHARTER）
 
 > **地位**：本文件规定「什么可以进这棵树」。它不是教程，是准入法。
