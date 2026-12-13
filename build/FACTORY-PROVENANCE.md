@@ -210,6 +210,22 @@
    数字。差异只来自调试信息里的编译目录和随之变化的 build-id；编译标志加上
    `-ffile-prefix-map=<检出根>=.` 之后两个路径的产物逐字节相同（已实验；2026-12-13 起标志已落进顶层 Makefile）。原因、实验与放行口径的备选见
    `docs/architecture/engineering/build-reproducibility.md`，对拍工具是 `build/build_repro_compare.py`。
+   一次性哈希变更登记（2026-12-13，GOV-02 一次性刷新）：构建与路径无关的映射
+   标志落进顶层 Makefile（指向 docs/architecture/engineering/build-reproducibility.md
+   §6）之后，带调试信息出厂的四件经全量重编，与顶层清单对应行同一笔刷新。
+   新旧 sha256（旧=入库旧字节，新=本次重编字节）：
+   - user/ai-runtime/occ/occ：旧 c4e67c5d43350472b8fa837ec30cd3dff8cc506d72b82c917e9268e9e878fddd，
+     新 598678167438657d71ed7760efaf5b2c6539a3349b72178ad64e5b7be2ad53ca
+   - user/services/event-stream/aistreamd：旧 ae74223675553e125cca8ba05eff476d5927e3a95387d6f1bf986fd867d73150，
+     新 2ace6fb65fdccac6a02825e458420d5f35ce7d01a8971e14f1d6330f45ce8245
+   - user/services/aipd/aipd：旧 1626cf7b33d3bae0b7d845366f2c20305dd2c18279c9ef6654c99e1ead0fb3b1，
+     新 d695d42fdd1844b1f0a9aa773129806ef52eb358351a85bd192caceba904b4d7
+   - factory/usr/local/bin/aik-ime：旧 267b7f671c9c0660725b64ebcc830a3711f40bad16bbf81cb458cc68ade2b5f9，
+     新 e2b1c0c7545cb63fd2650efa6b91bf61f04793519057203f75de37a64ecbda6d
+   mbedTLS 的实测行为（2026-12-13 全量构建）：`mbedtls` 条件目标在库在位时
+   不触发；agent 段对 mbedTLS 源对象的编译继承顶层导出的 cc、带 `-g` 且带
+   映射，与全体带调试信息的编译命令一并收敛。aik-auditd 本轮不重编换装、
+   不另立一步：它经顶层构建，路径无关性由顶层两行导出自动覆盖。
 2. **刷新不代跑构建**：刷新脚本只装已存在的仓内产物；缺失即停并打印
    `recipe`。打 ISO 前必须先完成 §4 第 1 步。
 3. **`aikd` 换装时机**：清单/刷新已具备从仓装能力，但记忆层五项须先过
