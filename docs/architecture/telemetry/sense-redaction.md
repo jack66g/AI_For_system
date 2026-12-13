@@ -1,34 +1,17 @@
-# SENSE-REDACT-DESIGN — SENSE 遥测脱敏设计（多用户前提）
+# SENSE 遥测脱敏契约（现行版）
 
-> 登记簿条目：「SENSE 遥测脱敏（多用户前）」（TASK-BOOK §12 下一波①）。
-> 侦察基线：repo `4313b8b` + I-10 工作区改动（叠加其上，零 commit）。
-> 文件集：`user/services/event-stream/**`、`user/services/api/**`（独占）；aikd/occ/
-> autocondense/factory/内核面禁改（只读或移交）。
-
-> **2026-11-25 口径，17.12 及更早的历史快照**。17.11.1 与 17.12 候选分别按其出厂证据核对两侧 `soft`；17.13 系列的两侧状态以 ENG-03 的装机证据为准。
-> 141 留作 `off` 口径长跑，跨机归档单独标注版本、采样区间和脱敏口径。
-> `6175dbb` 中 `AIKernel/senses/ai_netlink.c` 的 SENSE 读路检查
-> `netlink_net_capable(..., CAP_SYS_ADMIN)`。权限闸、内核载荷级脱敏和用户态两侧策略分开记账。
+> 现行口径（2026-12-13 改写迁仓，R04-3）：**出厂配置自 2026-11-22 起双面为 `soft`**——产生侧出厂 `aistreamd` 配置 `SENSE_REDACT=soft`（`factory/etc/aikernel/aistreamd.conf`，提交 `435ad37`），暴露侧出厂 model.toml 模板 `[api] sense_redact="soft"`（提交 `646fb31`）；**配置项缺失时代码内置缺省为 `off`**（产生侧 `user/services/event-stream/as_redact.h` 的 `AS_REDACT_OFF`、暴露侧 `user/services/api/apiredact.h` 的 `API_REDACT_OFF`）——配置文件丢失或损坏时脱敏退回关闭，这是已登记的部署风险（见 §5）。状态标法按 R07-8。
+>
+> 历史快照声明（保留）：本册前身是 2026-11-25 口径的设计与验收记录；17.11.1 与 17.12 候选分别按其出厂证据核对两侧 `soft`，17.13 系列的两侧状态以装机证据为准。原册（含拍板过程、真机编号与证据路径）保留在工作区 `docs/architecture/telemetry/` 原位，登记待工作区清理。与 [轨迹协议](trace-schema.md) 并排阅读。
 
 ## 0. 一页结论
 
-1. **敏感面侦察结论**：SENSE 遥测有两处用户态出口——①apic `/sense`
-   HTTP 端点（9 个 what，直读 /proc/ai/* 全文出 JSON）；②aistreamd
-   事件管道（六路流 → SME 记忆 + T8 parquet **落盘持久化**）。两处
-   字段清单全表见 §2。内核侧 payload「全量原始零脱敏」（ai_proc_payload.h
-   原文），进程名/路径/argv+env/网络地址/tty 内容均有落面。
-2. **选型：两道防线**（不是二选一）——aistreamd 产生侧管**落盘前**
-   （at-rest：写进 SME/parquet 就追不回来），apic 暴露侧管**出网前**
-   （in-flight：HTTP 边界最后一道闸，且它直读内核 procfs，是 aistreamd
-   覆盖不到的路径）。**一张权威策略表**（本文 §3）驱动两侧同语义实现。
-3. **五档策略引擎**：透传 pass / 哈希 hash / 截断 trunc / 掩码 mask /
-   丢弃 drop（drop=键保留值置 `-`，**不静默吞字段**）。开关三态
-   `SENSE_REDACT=off|soft|strict` + 可选盐 `SENSE_REDACT_SALT`。
-4. **出厂默认建议：off**（=单用户现状零字节变化），理由 §5；多用户
-   形态落地时翻 soft（推荐）/strict（多租户/不可信消费方）。
-5. 残余缺口（文件集外，§7 登记）：内核 /proc/ai 原始文件本机 root 直读、
-   aikd 轮询落 Parquet（禁改只读）、NETLINK SENSE 原始通道——本轮
-   不动，登记移交。
+1. **敏感面**：SENSE 遥测有两处用户态出口——①apic `/sense` HTTP 端点（9 个 what，直读 /proc/ai/* 全文出 JSON）；②aistreamd 事件管道（六路流 → SME 记忆 + T8 parquet **落盘持久化**）。两处字段清单全表见 §2。内核侧 payload「全量原始零脱敏」，进程名/路径/argv+env/网络地址/tty 内容均有落面。
+2. **两道防线**（不是二选一）——aistreamd 产生侧管**落盘前**（at-rest：写进 SME/parquet 就追不回来），apic 暴露侧管**出网前**（in-flight：HTTP 边界最后一道闸，且它直读内核 procfs，是产生侧覆盖不到的路径）。**一张权威策略表**（本文 §2）驱动两侧同语义实现。
+3. **五档策略引擎**：透传 pass / 哈希 hash / 截断 trunc / 掩码 mask / 丢弃 drop（drop=键保留值置 `-`，**不静默吞字段**）。开关三态 `SENSE_REDACT=off|soft|strict` + 可选盐。
+4. **出厂默认现状：`soft`**（2026-11-22 双面翻档落地）；**代码内置缺省 `off`**。多租户/不可信消费方建议 `strict`。
+5. 残余缺口（§7 登记）：内核 /proc/ai 原始文件本机 root 直读、parquet 存量治理、NETLINK SENSE 原始通道——登记移交，本契约不覆盖。
+
 
 ## 1. 侦察：SENSE 流的完整数据面（谁产生、谁暴露、谁消费）
 
@@ -38,7 +21,8 @@
   ├─ /proc/ai/telemetry（human 行：ts pid tgid cpu cat ev sev len data=<前16B hex>）
   ├─ /proc/ai/{status,latency,hitrate,sched/stats,vfs/stats,control,chains,decisions}
   │     ↑ apic /sense（apiv2.c:595-711，SENSE_WHAT 9 项，token 闸后全文出 JSON）
-  │     ↑ aikd（Python 轮询落 Parquet——禁改，只读消费方）
+  → parquet 落盘消费（T8；data 列=行全文，「零脱敏」为已文档契约）
+
   └─ NETLINK SENSE(16)（工具层按需，现行源码检查 CAP_SYS_ADMIN）
 用户态独立流（不经内核遥测 ring）：
   aistreamd 六路 socket（EVENT/proc(CN_PROC)/RTNL/uevent/nflog/taskstats）
@@ -125,7 +109,6 @@
 | 面 | 现状 | 处置 |
 |---|---|---|
 | /proc/ai/* 本机 root 直读（chains/decisions 0400+CAP_SYS_ADMIN；telemetry 0644） | 内核面，无脱敏 | 内核禁改；多用户靠文件权限+uid 隔离，登记 K 轨 |
-| aikd 轮询落 Parquet（aikd_lib.py） | 原始落盘 | 禁改只读消费方；多用户形态=已落盘数据治理问题，移交 |
 | NETLINK_AI SENSE(16) | 原始二进制 | 现行源码要求 CAP_SYS_ADMIN，运行时覆盖按冻结内核实证 |
 | T8 parquet 存量文件 / SME 存量记忆 | 已落盘 | 出厂默认 off 的理由之一（§5）；翻档不追溯 |
 
@@ -165,7 +148,7 @@
   坏值启动拒绝既有语义）；apic model.toml `sense_redact =`/
   `sense_redact_salt =`（api_load_config 既有解析）+ env
   `AIK_SENSE_REDACT`/`AIK_SENSE_REDACT_SALT` 覆盖（测试用，先例
-  AIK_DISABLE_URANDOM）。**默认 off**（§5）。
+  AIK_DISABLE_URANDOM）。代码内置缺省 `off`（配置缺失或坏值时的兜底；出厂配置显式写 `soft`，见文首现行口径）。
 
 ### 3.3 盐
 
@@ -264,39 +247,18 @@ apic 进程内计数，`level != off` 时随启动行打出一次累计口径说
 - 非 off 时响应 schema 不变（只 content 文本内字段值变）；truncated/
   total_bytes 语义=脱敏后文本（诚实口径）。
 
-## 5. 出厂默认建议：off（主会话审定）
 
-**建议出厂默认 `off`**，多用户形态落地时翻 `soft`。理由：
+## 5. 出厂默认：soft（现状与边界）
 
-1. **单用户出厂是现产品形态**：/sense 已有 token 凭据闸（K2b）、
-   aistreamd 只写 localhost SME 与本地 parquet——单用户下无跨用户
-   暴露，脱敏收益≈0，而行为变化风险>0。
-2. **契约保全**：T8 parquet `data=` 列「零脱敏」是已文档的训练数据
-   契约（aistreamd.conf 注释原文）；默认 soft 会在用户无感知下改变
-   训练语料。
-3. **门体系保全**：差分/重放/对拍全部按字节锁现状；默认非 off 等于
-   每次构建都跑「新基线」，门失去「变化检测器」意义。
-4. **翻档成本恒定**：多用户 ISO 出厂配置写 `SENSE_REDACT=soft` 一行
-   即达温和默认；与「先有开关、后有翻档」的演进顺序一致（I-10
-   OUTCOME_ENABLED=0 同款先例）。
-
-否决的备选：默认 soft——单用户无收益、破坏上述 2/3；默认 strict——
-连 L 级以外的 M 级都 drop，单用户调试/训练场景自残。登记：默认翻档
-时点=多用户立项轮，主会话拍板。
-
-> **翻档落定（2026-11-22，主会话拍板记录）**：多用户形态（P-2）当日
-> 落地验收=时点到点。产生侧 aistreamd.conf `SENSE_REDACT=soft`
-> （435ad37）；暴露侧出厂 model.toml 模板 `[api] sense_redact="soft"`
-> （646fb31）；142 真机双面布防+红队三面全过（DEV-LOG（六十六）：
-> alice 侧 /sense 明文零命中+哈希形+401；at-rest parquet off/soft
-> 同型对照）。§5 两理由的基线处置：141 保持 off（LT-6 窗+重放门
-> 保全）；142 自 11-22 15:37Z 起机上捕获=soft 口径（一次性基线重置
-> 留档）；repo 门=测试钉显式态，不受默认档影响。
+- **出厂配置自 2026-11-22 起双面 `soft`**：产生侧 aistreamd 出厂配置（`435ad37`）、暴露侧出厂 model.toml 模板（`646fb31`）同日翻档；真机红队三面当时全过（alice 侧 /sense 明文零命中 + 哈希形 + 401；at-rest parquet off/soft 同型对照；真机与证据编号见工作区原册）。
+- **代码内置缺省 `off`**：配置键缺失、坏值或配置文件丢失时，两侧都退回 `off`（恒等透传）。含义：脱敏不是「配置坏了就关不了」，而是「配置没了就不开」；部署侧要保配置文件在位（出厂镜像含它），盐目录同理。
+- 当年的默认 `off` 建议理由（单用户零收益、训练数据契约、门体系字节锁）作为决策记录保留在工作区原册 §5；翻档时点（多用户立项轮）已到并落地，本契约不再复述论证。
+- 留作 `off` 口径长跑的真机如仍需对照，属部署侧选择：显式写 `SENSE_REDACT=off` 即可，不需要改代码。
 
 ## 6. 测试设计（test_sense_redact ×2）
 
 假数据样例集（两侧共用，敏感样例全部虚构）：用户名 `alice`、路径
-`~/secret.bin`、进程名 `chrome`、IP `⟨ADDR-1⟩`、uid `1000`、
+`/home/alice/secret.bin`、进程名 `chrome`、IP `10.0.0.23`、uid `1000`、
 模型名 `mlp-v3-alice.bin`、devpath `/devices/pci0000:00/serial42`、
 nflog prefix `DROP user-a`。
 
@@ -308,7 +270,7 @@ nflog prefix `DROP user-a`。
 3. **未知字段**：aistreamd 未知 what 的 id 事件、apic telemetry 行
    加 `newkey=x` → 透传 + unknown_pass 计数 +1。
 4. **前后对拍**：off vs soft vs strict 三份输出对拍——soft/strict 输出
-   中 `alice/⟨ADDR-1⟩/chrome/1000` 等原文零命中（敏感样例泄漏扫描）。
+   中 `alice/10.0.0.23/chrome/1000` 等原文零命中（敏感样例泄漏扫描）。
 5. **decision_id 例外**：soft/strict 下原样。
 6. **盐**：同值加盐/不加盐 hash 不同；同盐稳定。
 7. apic 侧加：status 冒号风、chains data= mask、telemetry data= trunc
@@ -321,11 +283,9 @@ nflog prefix `DROP user-a`。
 1. 内核面脱敏（payload 级）：本轮明确不做（内核禁改）；多用户 K 轮
    候选——/proc/ai/telemetry human 行 data= 截 4B、tty_input 类事件
    per-类脱敏开关。
-2. aikd Parquet 落盘治理：禁改只读；多用户=存量数据治理+uid 隔离，
-   移交主会话。
+2. parquet 存量落盘治理：存量数据治理 + uid 隔离，移交主会话（产生侧 new-data 脱敏已由 §3 覆盖）。
 3. NETLINK SENSE 权限历史待办：现行读路源码已有 CAP_SYS_ADMIN。产物和运行时证据
    按各自内核版本对账。
 4. per-field 规则覆盖键（SENSE_REDACT_RULES）：真实需求出现再立项。
-5. 出厂默认翻档（off→soft）已按 §5 落地，141 长跑维持旧口径。
-6. I-3 的 ws_labels 已有 `as_outcome.c` 消费者，出厂回填默认关闭。多用户读者权限与
-   按 uid 可见性仍按任务书 CON-03、AIF-08 和 [I 轨登记](../../ledger/registers/interface-integration.md) 对账。
+5. 出厂默认翻档（off→soft）已于 2026-11-22 落地（见 §5）；留作 `off` 口径长跑的真机维持旧口径，属部署侧显式选择（机号与归档口径见工作区原册）。
+6. I-3 的 ws_labels 已有 `as_outcome.c` 消费者，出厂回填默认关闭。多用户读者权限与按 uid 可见性仍按任务书 CON-03、AIF-08 与仓内台账（`docs/ledger/README.md`）对账；工作区的 I 轨登记簿留工作区原位，不随本契约进仓。
