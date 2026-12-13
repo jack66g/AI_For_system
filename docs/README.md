@@ -6,11 +6,11 @@
 > 最后复核：2026-12-13
 > 接续文档：各分类入口；工作区根 README（任务表）与源码仓根 README（交付基线）
 
-现行执行从[主任务书](plans/integrated-system/task-book.md)（状态见其任务状态表）和[每日台账](ledger/README.md)开始；接手先读工作区根 README 的任务表与主任务书的状态行。历史报告按各自的日期、版本和机器查阅。
+现行执行从[主任务书](tasks/integrated-system/task-book.md)（状态见其任务状态表）和[每日台账](ledger/README.md)开始；接手先读工作区根 README 的任务表与主任务书的状态行。历史报告按各自的日期、版本和机器查阅。
 
 | 分类 | 入口 | 内容 |
 | --- | --- | --- |
-| 任务书与状态 | tasks/（任务书搬家续单落位；现行见 [主任务书](plans/integrated-system/task-book.md) · [治理任务书](plans/governance/task-book.md)） | 任务书与状态表、待拍板表 |
+| 任务书与状态 | tasks/（任务书搬家续单落位；现行见 [主任务书](tasks/integrated-system/task-book.md) · [治理任务书](tasks/governance/task-book.md)） | 任务书与状态表、待拍板表 |
 | 台账 | [ledger](ledger/README.md) | 每日开发与验收、专题登记、历史原卷 |
 | 计划 | [plans](plans/README.md) | 控制台、GUI 桌面、带桌面的整机联调、工程治理 |
 | 架构与契约 | [architecture](architecture/README.md) | 系统架构、运行时、控制台、桌面协议、记忆、遥测、工程与出厂 |
@@ -22,7 +22,7 @@
 
 [文档规范](standards/documentation-standard.md) · [构建入口](../BUILD.md) · [安全模型](../SECURITY.md)
 
-新增记录按上海日期打开[当天的台账](ledger/README.md)。全量盘点、清理与验收的现行安排见[工程治理任务书](plans/governance/task-book.md)（文档整理与维护计划未完成的部分已并入其 GOV-04，收口后归档）。文档写法见[文档规范](standards/documentation-standard.md)。工作区分层与四类入口见工作区根 README。
+新增记录按上海日期打开[当天的台账](ledger/README.md)。全量盘点、清理与验收的现行安排见[工程治理任务书](tasks/governance/task-book.md)（文档整理与维护计划未完成的部分已并入其 GOV-04，收口后归档）。文档写法见[文档规范](standards/documentation-standard.md)。工作区分层与四类入口见工作区根 README。
 
 工作区记录执行过程。源码仓记录可随仓发布的架构、构建和接口契约。原 L1 长期镜像的旧波次、旧路线图与冻结材料统一从[档案入口](archive/README.md)进入。
 

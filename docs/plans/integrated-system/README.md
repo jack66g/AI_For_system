@@ -22,12 +22,12 @@
 | 管理与恢复 | 装卸可选组件、还原画布布局、系统升级和回滚分别验收。恢复到文字席位后核验原用户和历史可用。 |
 | 真机与运行 | 142 负责经授权的部署、回滚和破坏性场景。141 继续只读长跑。现行 12-05 只读收官及归档按维护册。 |
 
-- [唯一任务状态表](task-book.md)
+- [唯一任务状态表](../../tasks/integrated-system/task-book.md)
 - [控制台与桌面联动计划（2026-12-09）](console-desktop-joint-plan-2026-12-09.md)
 - [装机 → 启动 → 首启 → 救援完整流程施工计划（Plan 1，12-03 已收口）](install-boot-flow-plan-2026-12-02.md)
 - [17.15.0 后续存量与文档收口计划（backlog）](backlog-2026-12-02.md)
 - [AIKernel 附属开发与长期设计计划](companion-development-plan-2026-12-03.md)
-- [工程治理任务书（2026-12-10 立项）](../governance/task-book.md)：文件树、测试归位、打包入口与两版 ISO、内核对齐台账、文档合并清理、布局同步、仓库更名（GOV-00 至 GOV-12，编号与状态在那里登记）；附属计划 §2.2、§3.1、§3.2 与文档整理计划未完成的部分由它接管
+- [工程治理任务书（2026-12-10 立项）](../../tasks/governance/task-book.md)：文件树、测试归位、打包入口与两版 ISO、内核对齐台账、文档合并清理、布局同步、仓库更名（GOV-00 至 GOV-12，编号与状态在那里登记）；附属计划 §2.2、§3.1、§3.2 与文档整理计划未完成的部分由它接管
 - [L1 与整个 Windows 工作区的工程文件树整改计划（已归档）](../../misc/archive/plans-closeout-2026-12-02/docs/plans/integrated-system/source-tree-cleanup-draft.md)
 - [文档整理与维护计划](documentation-maintenance-plan.md)
 - [控制台与内核 AI 管线打磨计划（B0–B7 已完成，已归档）](../../misc/archive/plans-closeout-2026-12-02/docs/plans/integrated-system/polish-2026-11-30.md)
@@ -36,9 +36,9 @@
 - [控制台专项计划](../console/README.md)与 [桌面化专项计划](../gui/README.md)
 - [历史验收与每日台账](../../ledger/README.md)
 
-候选与交付基线的现状数字一律以[主任务书](task-book.md)对应任务行与[当天台账](../../ledger/README.md)为准：17.12 及更早在 OPS-03 历史行，17.13.2 作历史回退候选；双版候选、装机台架与宿主同步见 ENG-03 及对应日账，B7 收口见 12-01 合并台账，后续存量见 [backlog](backlog-2026-12-02.md)。
+候选与交付基线的现状数字一律以[主任务书](../../tasks/integrated-system/task-book.md)对应任务行与[当天台账](../../ledger/README.md)为准：17.12 及更早在 OPS-03 历史行，17.13.2 作历史回退候选；双版候选、装机台架与宿主同步见 ENG-03 及对应日账，B7 收口见 12-01 合并台账，后续存量见 [backlog](backlog-2026-12-02.md)。
 
-2026-12-08 桌面体验修订按 [GUI 里程碑与截图表](../gui/README.md#3-里程碑与交付)实施；并行与证据口径的现状以[主任务书](task-book.md)的 DSK 行为准。
+2026-12-08 桌面体验修订按 [GUI 里程碑与截图表](../gui/README.md#3-里程碑与交付)实施；并行与证据口径的现状以[主任务书](../../tasks/integrated-system/task-book.md)的 DSK 行为准。
 
 2026-12-09 午后拍板的新设计横跨三份计划，各段分工与施工顺序见[联动计划的施工顺序](console-desktop-joint-plan-2026-12-09.md#3-施工顺序)。
 

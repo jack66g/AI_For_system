@@ -15,7 +15,7 @@
 
 ## 0. 结论（先读）
 
-1. **做，而且值得现在做。** 理念（任务书 §1.1，`docs/plans/integrated-system/task-book.md:156-171`）要求界面上人能做的每个操作都是同一个引擎、同样暴露给 AI。现状是：文件引擎只被桌面窗口和测试引用（`git grep -l file_browser` 命中 13 个被跟踪文件：`MANIFEST.sha256` 一件、`build/i18n` 两件、`tests/desktop/native` 四件、`user/desktop/native` 六件——引擎自身的 .c/.h、窗口、宿主与 Makefile），occ 侧零引用。
+1. **做，而且值得现在做。** 理念（任务书 §1.1，`docs/tasks/integrated-system/task-book.md:156-171`）要求界面上人能做的每个操作都是同一个引擎、同样暴露给 AI。现状是：文件引擎只被桌面窗口和测试引用（`git grep -l file_browser` 命中 13 个被跟踪文件：`MANIFEST.sha256` 一件、`build/i18n` 两件、`tests/desktop/native` 四件、`user/desktop/native` 六件——引擎自身的 .c/.h、窗口、宿主与 Makefile），occ 侧零引用。
 
 2. **一句话方案。** 把引擎 `file_browser.c/.h` 从 `user/desktop/native/` 搬到 `user/shared/files/`（去掉它仅有的两处桌面依赖），occ 以"复用对象"链入（与 occ 现在链 `user/shared/audit/audit_line.c` 同一做法）；新增 **3 件旗控工具**（`OCC_FILE_TOOLS=1` 才注册）：`files_list`（R，眼睛）、`files_organize`（W1，可撤销的手：新建／重命名／复制／移动／移到回收站／还原）、`files_destroy`（W2，不可撤销的手：彻底删除／清空回收站）。同名冲突用 `conflict` + `file_conflict` 两个策略参数表达，拿不准时工具**不动任何东西**、返回结构化的 `needs_decision`；写面沿用 occ 现有的写域与 W1/W2 门；每次写调用落一行结果审计；窗口侧补一个每 2 秒的巡检钩子（先比对目录的修改时间，变了才重读）。
 

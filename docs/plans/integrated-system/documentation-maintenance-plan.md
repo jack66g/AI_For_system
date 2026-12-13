@@ -1,6 +1,6 @@
 # AIKernel 文档整理与维护计划
 
-> 2026-11-30（上海）。覆盖整个 Windows `AIKernel_rescue` 工作区内的项目文档，包括根目录、源码镜像、工具、工位、制品及证据目录内的说明，同时覆盖 L1 权威源码仓的 `docs/`、模块说明和发布文档。与 [ENG-03 文件树整改（已归档）](../../misc/archive/plans-closeout-2026-12-02/docs/plans/integrated-system/source-tree-cleanup-draft.md)共用路径迁移清单，与 ENG-10 共用文档一致性复核。现行进度以[主任务书](task-book.md)和[每日台账](../../ledger/README.md)为准。
+> 2026-11-30（上海）。覆盖整个 Windows `AIKernel_rescue` 工作区内的项目文档，包括根目录、源码镜像、工具、工位、制品及证据目录内的说明，同时覆盖 L1 权威源码仓的 `docs/`、模块说明和发布文档。与 [ENG-03 文件树整改（已归档）](../../misc/archive/plans-closeout-2026-12-02/docs/plans/integrated-system/source-tree-cleanup-draft.md)共用路径迁移清单，与 ENG-10 共用文档一致性复核。现行进度以[主任务书](../../tasks/integrated-system/task-book.md)和[每日台账](../../ledger/README.md)为准。
 
 ## 1. 结构和权威来源
 

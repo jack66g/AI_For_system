@@ -15,7 +15,7 @@
 - 候选位置：`artifacts/candidates/console-e5a5b48/`；L1 证据根
   `~/k10-evidence/console-closeout-1205/`。
 - 关联日账：[2026-12-05](../daily/2026/2026-12-05.md)；任务入口
-  [task-book.md](../../plans/integrated-system/task-book.md#2026-12-05-控制台收口验收)。
+  [task-book.md](../../tasks/integrated-system/task-book.md#2026-12-05-控制台收口验收)。
 
 ## 1. 本轮实际交付
 

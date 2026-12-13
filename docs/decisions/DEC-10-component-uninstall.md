@@ -4,7 +4,7 @@
 > 适用：桌面组件（桌面一、桌面二、冻结 Web 演示运行件）的卸载与守卫
 > 权威来源：[组件契约](../architecture/desktop/component-contract.md)「请用户核对」节的四条建议（契约改稿由架构与契约单把该节改成「已定的四条」并指回本件）；主任务书 DEC-10 行的指针衔接归任务书瘦身单。裁决出处：评审裁决 R07-7（2026-12-11）。
 > 最后复核：2026-12-13
-> 接续文档：[OCC 服务协议](../architecture/ai-runtime/occ-protocol-v0.md)；主任务书 DEC-10（`docs/plans/integrated-system/task-book.md`）
+> 接续文档：[OCC 服务协议](../architecture/ai-runtime/occ-protocol-v0.md)；主任务书 DEC-10（`docs/tasks/integrated-system/task-book.md`）
 
 四条均按契约自己的建议定（依据与理由见 R07-7）：
 

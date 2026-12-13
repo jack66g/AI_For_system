@@ -5,7 +5,7 @@
 > **缺口维护职责（R10-1 随迁）**：各步骤与联动项的缺口只在 3.1/3.2 两张表维护——状态变化改本表，过程细节记当日台账，本表不复制叙事。
 > **适用**：候选机 `AIKernel-gui-candidate-01`（基线 `768949c` 的克隆）、1024×768、普通账号 `admin`。
 > **最后复核**：2026-12-13
-> **接续文档**：[桌面化专项计划](../../plans/gui/README.md)；[主任务书 DSK/CON 各行](../../plans/integrated-system/task-book.md)；[联动计划](../../plans/integrated-system/console-desktop-joint-plan-2026-12-09.md)
+> **接续文档**：[桌面化专项计划](../../plans/gui/README.md)；[主任务书 DSK/CON 各行](../../tasks/integrated-system/task-book.md)；[联动计划](../../plans/integrated-system/console-desktop-joint-plan-2026-12-09.md)
 
 ## 3.1 步骤状态（2026-12-09，原表原样迁入）
 
