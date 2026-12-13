@@ -18,6 +18,17 @@ desktop	user/desktop/web-demo/tests	3	module
 desktop	user/desktop/web-demo/static/screenshot.py	1	legacy
 engineering	tools/test_audit_occ_capabilities.py	1	standalone
 engineering	tools/test_doc_gate.py	1	standalone
+engineering	tools/test_audit_capabilities.py	1	standalone
+engineering	tools/make_map.py	1	standalone
+engineering	tools/test_make_map.py	1	standalone
+engineering	tools/inventory.py	1	standalone
+engineering	tools/docs_lint.py	1	standalone
+engineering	tools/check_size_threshold.py	1	standalone
+engineering	tools/test_inventory.py	1	standalone
+engineering	tools/test_docs_lint.py	1	standalone
+engineering	tools/test_check_size_threshold.py	1	standalone
+engineering	tools/test_doc_sync.sh	1	standalone
+engineering	tools/test_gen_archive_index.py	1	standalone
 engineering	tests/Makefile	1	infra
 engineering	tests/README.md	1	infra
 engineering	tests/catalog.tsv	1	infra
