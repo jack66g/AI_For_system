@@ -28,3 +28,8 @@
 「%s」原来的位置是 %s，那里现在是一个文件夹，不会替换。	The original place of \"%s\" was %s, where a folder sits now; nothing will be replaced.
 合并	Merge
 替换	Replace
+弹出	Eject
+这个文件夹不能写入，不能在这里新建或粘贴。	This folder cannot be written to; nothing can be created or pasted here.
+设备正在使用	The device is in use
+好	OK
+只读	Read-only

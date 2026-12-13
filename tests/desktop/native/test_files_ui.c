@@ -17,6 +17,7 @@
  * back from one drawn frame. */
 #define _POSIX_C_SOURCE 200809L
 #include "files_ui.h"
+#include "file_browser_test.h"
 #include "desktop_lang.h"
 #include "ui_lang.h"
 
@@ -63,7 +64,7 @@ static int checks, failed, skipped;
 static int draw_capture;
 static struct { int x, y, rgb; } draw_boxes[4096];
 static size_t draw_box_count;
-static struct { int x, y; uint32_t rgb; char text[512]; } draw_labels[1024];
+static struct { int x, y; uint32_t rgb; char text[512]; int size; } draw_labels[1024];
 static size_t draw_label_count;
 
 void box(struct surface *s, int x, int y, int width, int height, int radius, uint32_t rgb)
@@ -84,12 +85,12 @@ void label(struct surface *s, int x, int y, int width, int size, int lines, uint
 {
 	(void)s;
 	(void)width;
-	(void)size;
 	(void)lines;
 	if (draw_capture && draw_label_count < sizeof(draw_labels) / sizeof(draw_labels[0])) {
 		draw_labels[draw_label_count].x = x;
 		draw_labels[draw_label_count].y = y;
 		draw_labels[draw_label_count].rgb = rgb;
+		draw_labels[draw_label_count].size = size;
 		snprintf(draw_labels[draw_label_count].text, sizeof(draw_labels[draw_label_count].text),
 			 "%s", text ? text : "");
 		++draw_label_count;
@@ -718,6 +719,7 @@ static void dialog_choose(int item)
 {
 	int count = view->dialog == FILES_DIALOG_DELETE || view->dialog == FILES_DIALOG_EMPTY ? 2 :
 	       view->dialog == FILES_DIALOG_MERGE ? 3 :
+	       view->dialog == FILES_DIALOG_EJECT_BUSY ? 1 :
 	       view->dialog_no_replace &&
 	       (view->dialog == FILES_DIALOG_MERGE_ASK || view->dialog == FILES_DIALOG_PASTE ||
 		view->dialog == FILES_DIALOG_RENAME || view->dialog == FILES_DIALOG_RESTORE) ? 3 : 4;
@@ -754,6 +756,7 @@ static int dialog_button_count(void)
 {
 	return view->dialog == FILES_DIALOG_DELETE || view->dialog == FILES_DIALOG_EMPTY ? 2 :
 	       view->dialog == FILES_DIALOG_MERGE ? 3 :
+	       view->dialog == FILES_DIALOG_EJECT_BUSY ? 1 :
 	       view->dialog_no_replace &&
 	       (view->dialog == FILES_DIALOG_MERGE_ASK || view->dialog == FILES_DIALOG_PASTE ||
 		view->dialog == FILES_DIALOG_RENAME || view->dialog == FILES_DIALOG_RESTORE) ? 3 : 4;
@@ -2049,7 +2052,18 @@ static void test_window(void)
 	key(6);
 	CHECK_I(view->focus, FILES_FOCUS_SEARCH, "Ctrl+F puts the keys into the search box");
 	files_ui_focus_field(view, 0, 0, &field);
-	CHECK(field.buf == view->search && field.x == 608 && field.y == 60, "the input method is told where the search box is");
+	CHECK(field.buf == view->search, "the input method is told the search box's text");
+	{
+		/* The box is where the window drew it, and still wide enough
+		 * for its work: the eject tool has a slot of its own now, and
+		 * the search box takes the room left between it and the sort
+		 * tool (never less than a working width). */
+		struct files_rect box = view->tool_rects[TOOL_SEARCH];
+
+		CHECK_I(field.x, box.x + 34, "the input method is told where the search box is");
+		CHECK_I(field.y, box.y + 2, "and where that box stands");
+		CHECK(box.width - 36 >= 120, "the search box keeps a working width beside the eject tool");
+	}
 	type("图");
 	CHECK_STR(view->search_box.buf, "图", "what is typed is in the box");
 	CHECK_I(view->browser.total_count, 1, "and filters the listing");
@@ -2652,6 +2666,19 @@ static void test_sidebar_hints(void)
 		}
 	CHECK_I(hints_drawn, 9, "all nine hints draw at the small screen");
 	CHECK(lowest + hint_size <= bottom + 1, "and none of them runs past the bottom of the sidebar");
+	/* the first hint stands where it always stood: the devices section of
+	 * the sidebar adds nothing when no device is mounted */
+	{
+		int first = -1;
+
+		for (size_t i = 0; i < draw_label_count; ++i)
+			if (draw_labels[i].x == hint_x &&
+			    draw_labels[i].y >= hint_top && draw_labels[i].y <= bottom) {
+				first = draw_labels[i].y;
+				break;
+			}
+		CHECK_I(first, (180 + 5 * 44 + 14 + 12) * 768 / 900, "the first hint keeps its place");
+	}
 
 	/* the zh tier: the rows keep their step and draw the same way */
 	CHECK(desktop_lang_set("zh", err, sizeof(err)) == UI_LANG_OK, "the zh tier is switched to");
@@ -2670,7 +2697,588 @@ static void test_sidebar_hints(void)
 		}
 	CHECK_I(hints_drawn, 9, "nine of them in the zh tier as well");
 	CHECK(lowest + hint_size <= bottom + 1, "and none of them runs past the bottom either");
+	{
+		int first = -1;
+
+		for (size_t i = 0; i < draw_label_count; ++i)
+			if (draw_labels[i].x == hint_x &&
+			    draw_labels[i].y >= hint_top && draw_labels[i].y <= bottom) {
+				first = draw_labels[i].y;
+				break;
+			}
+		CHECK_I(first, (180 + 5 * 44 + 14 + 12) * 768 / 900, "the first hint keeps its place here too");
+	}
 	files_ui_close(view);
+}
+
+/* -------------------------------------------------------------------------
+ * The devices of the sidebar, and the eject
+ * -------------------------------------------------------------------------
+ * The mount table comes from a fixture (the engine's hook: this machine
+ * mounts nothing), the helper answers what a recorder writes (nothing
+ * runs), and the window does the rest: one row per device, the way in by a
+ * row, a row's menu with its two answers, the eject's words by the code,
+ * the busy question, and the state that follows the device going away.
+ *
+ * The steps that need the window inside a device hold the window's folder
+ * at the mount point directly: a mount point under /media cannot be made by
+ * the user this test runs as, and the eject writes nothing - the recorder
+ * stands in for the helper - so those steps go through files_ui_click()
+ * and files_ui_key() themselves, past the guards, which would otherwise
+ * stop a window standing outside the tree. Every guarded input outside
+ * this section stays guarded. */
+
+static char recorded_helper[128];
+static char recorded_mount[NAME_MAX + 1];
+static int recorded_calls;
+static const char *recorder_code;
+static int recorder_timed_out;
+static int recorder_rc;
+
+/* The toolbar's own rects, as the window laid them out: no rect of a tool
+ * meets another on its row (the search box's included), the search box
+ * keeps a working width, and nothing runs past the window's right edge.
+ * A search box drawn over a button steals that button's clicks, so the
+ * invariant is held at every window and tier the window draws. */
+static void check_toolbar_rects(struct files_ui *v, const char *what)
+{
+	struct files_rect search = v->tool_rects[TOOL_SEARCH];
+
+	CHECK(search.width >= 120, "%s: the search box keeps a working width (%d)", what, search.width);
+	CHECK(search.x + search.width <= 1100, "%s: the search box stays inside the window", what);
+	for (int a = 0; a < TOOL_COUNT; ++a) {
+		struct files_rect ra = v->tool_rects[a];
+
+		if (!ra.width)
+			continue;
+		CHECK(ra.x + ra.width <= 1100, "%s: tool %d stays inside the window", what, a);
+		for (int b = a + 1; b < TOOL_COUNT; ++b) {
+			struct files_rect rb = v->tool_rects[b];
+
+			if (!rb.width || rb.y != ra.y)
+				continue;
+			CHECK(ra.x + ra.width <= rb.x || rb.x + rb.width <= ra.x,
+			      "%s: tools %d and %d do not share pixels", what, a, b);
+		}
+	}
+}
+
+static int eject_recorder(const char *helper, const char *mount, char *code, size_t cap, int *timed_out)
+{
+	++recorded_calls;
+	snprintf(recorded_helper, sizeof(recorded_helper), "%s", helper);
+	snprintf(recorded_mount, sizeof(recorded_mount), "%s", mount);
+	snprintf(code, cap, "%s", recorder_code ? recorder_code : "");
+	*timed_out = recorder_timed_out;
+	return recorder_rc;
+}
+
+static void recorder_say(const char *code, int timed_out, int rc)
+{
+	recorder_code = code;
+	recorder_timed_out = timed_out;
+	recorder_rc = rc;
+}
+
+/* The row of device `index` in the sidebar, in window pixels: the rows run
+   below the places, one step each. */
+static int device_row_y(int index)
+{
+	return 180 + 5 * 44 + 14 + 12 + index * 26 + 12;
+}
+
+static int label_count_of(const char *text)
+{
+	int n = 0;
+
+	for (size_t i = 0; i < draw_label_count; ++i)
+		if (!strcmp(draw_labels[i].text, text))
+			++n;
+	return n;
+}
+
+/* The labels of the dialog's buttons with the size each was drawn at: the
+ * size is the whole-and-half word's lever. The row of buttons sits at a
+ * height of its own (413 + (44 - size) / 2: 425 in the factory tier, 427 in
+ * the English one); the band below it is the list's, whose own labels can
+ * reach into 420-435, so the band is tight. */
+static int dialog_button_label_sizes(int out[], int cap)
+{
+	int count = dialog_button_count();
+	int width = count * 124 + (count - 1) * 8;
+	int x0 = (1100 - width) / 2, n = 0;
+
+	for (size_t i = 0; i < draw_label_count; ++i)
+		if (draw_labels[i].y >= 423 && draw_labels[i].y <= 429 &&
+		    draw_labels[i].x >= x0 && draw_labels[i].x < x0 + width && n < cap)
+			out[n++] = draw_labels[i].size;
+	return n;
+}
+
+/* The colour the eject tool's word was drawn in, 0 when it drew none: the
+ * ink tells enabled (INK) from disabled (DIM) apart. */
+static uint32_t eject_tool_ink(void)
+{
+	for (size_t i = 0; i < draw_label_count; ++i)
+		if (!strcmp(draw_labels[i].text, L_("弹出")) &&
+		    draw_labels[i].y >= 60 && draw_labels[i].y <= 90)
+			return draw_labels[i].rgb;
+	return 0;
+}
+
+static uint32_t new_folder_tool_ink(void)
+{
+	for (size_t i = 0; i < draw_label_count; ++i)
+		if (!strcmp(draw_labels[i].text, L_("新建文件夹")) &&
+		    draw_labels[i].y >= 60 && draw_labels[i].y <= 90)
+			return draw_labels[i].rgb;
+	return 0;
+}
+
+/* The window's folder held at the mount point, the state it has when the
+   user works inside the device. */
+static void window_into(const char *mount_point)
+{
+	snprintf(view->browser.current_path, sizeof(view->browser.current_path), "%s", mount_point);
+	view->browser.depth = 1;
+	view->browser.active_place = -1;
+}
+
+/* Whether the folder the window has open still lies in `dir` (by the names,
+   as the window's own within-test does). */
+static int window_still_within(const char *dir)
+{
+	const char *path = file_browser_path(&view->browser);
+	size_t len = strlen(dir);
+
+	return strlen(path) >= len && !strncmp(path, dir, len) &&
+	       (path[len] == '\0' || path[len] == '/');
+}
+
+static void raw_click(int x, int y)
+{
+	files_ui_click(view, host, x, y, 0, 0);
+}
+
+static void raw_key_enter(void)
+{
+	files_ui_key(view, host, '\r');
+}
+
+static void test_devices(void)
+{
+	char err[512];
+	char fixture[2048], long_label[96];
+	static struct surface small;
+	const char *ok_sentence = file_eject_result_text("OK");
+	const char *busy_sentence = file_eject_result_text("E_BUSY");
+
+	printf("== the devices of the sidebar, and the eject\n");
+	/* One device, one row; two, two rows by their names; none, none. */
+	snprintf(fixture, sizeof(fixture),
+		 "36 35 0:22 / /media/disk-a rw,relatime - vfat /dev/sdb1 rw,uid=1000\n");
+	file_browser_test_mountinfo(fixture);
+	view = files_ui_open(home, 0);
+	CHECK(view != NULL, "the window opens for the device pass");
+	if (!view)
+		return;
+	draw_window();
+	CHECK_I(label_count_of("disk-a"), 1, "the device draws its row");
+	CHECK_I(label_count_of("disk-b"), 0, "and there is no other");
+	snprintf(fixture, sizeof(fixture),
+		 "36 35 0:22 / /media/disk-b rw,relatime - vfat /dev/sdb1 rw,uid=1000\n"
+		 "37 35 0:23 / /media/disk-a ro,relatime - iso9660 /dev/sr0 ro\n");
+	file_browser_test_mountinfo(fixture);
+	draw_window();
+	CHECK_I(label_count_of("disk-a"), 1, "two devices, two rows");
+	CHECK_I(label_count_of("disk-b"), 1, "and the second one");
+	{
+		int a_y = -1, b_y = -1;
+
+		for (size_t i = 0; i < draw_label_count; ++i) {
+			if (!strcmp(draw_labels[i].text, "disk-a"))
+				a_y = draw_labels[i].y;
+			if (!strcmp(draw_labels[i].text, "disk-b"))
+				b_y = draw_labels[i].y;
+		}
+		CHECK(a_y >= 0 && b_y > a_y, "the rows go by their names: a above b");
+	}
+	CHECK_I(label_count_of(L_("只读")), 1, "the read-only medium says so");
+	CHECK(desktop_lang_set("en", err, sizeof(err)) == UI_LANG_OK, "the en tier is switched to");
+	draw_window();
+	CHECK_I(label_count_of("Read-only"), 1, "and says so in English too");
+	CHECK(desktop_lang_set("zh", err, sizeof(err)) == UI_LANG_OK, "back to the zh tier");
+
+	/* The label is handed to the face whole: the cut with the ellipsis is
+	   the face's own, at the width the row gives the word. */
+	memset(long_label, 'w', sizeof(long_label) - 1);
+	long_label[sizeof(long_label) - 1] = '\0';
+	snprintf(fixture, sizeof(fixture),
+		 "36 35 0:22 / /media/%s rw,relatime - vfat /dev/sdb1 rw\n", long_label);
+	file_browser_test_mountinfo(fixture);
+	draw_window();
+	CHECK_I(label_count_of(long_label), 1, "a long label is handed whole to the face");
+
+	/* Nine devices: nine rows at the small screen, and the hints of the
+	   keys yield to them (the rows matter, the hints wait). */
+	fixture[0] = '\0';
+	for (int i = 1; i <= 9; ++i) {
+		char line[128];
+
+		snprintf(line, sizeof(line), "3%d 35 0:2%d / /media/disk-%d rw,relatime - vfat /dev/sd%c1 rw\n",
+			 36 + i, i % 10, i, 'a' + i - 1);
+		strncat(fixture, line, sizeof(fixture) - strlen(fixture) - 1);
+	}
+	file_browser_test_mountinfo(fixture);
+	CHECK(desktop_lang_set("zh", err, sizeof(err)) == UI_LANG_OK, "the zh tier for the nine");
+	small.width = 1024;
+	small.height = 768;
+	draw_box_count = draw_label_count = 0;
+	draw_capture = 1;
+	files_ui_draw(view, &small, 0, 0, "");
+	draw_capture = 0;
+	for (int i = 1; i <= 9; ++i) {
+		char name[16];
+
+		snprintf(name, sizeof(name), "disk-%d", i);
+		CHECK(label_count_of(name) == 1, "row %d of the nine draws", i);
+	}
+	CHECK_I(label_count_of(L_("Enter 打开")), 0, "and the hints yield to the rows");
+
+	/* No device: no row at all, and the hints stand where they stood. */
+	file_browser_test_mountinfo("");
+	draw_window();
+	CHECK_I(label_count_of("disk-a"), 0, "with no device, no row");
+	file_browser_test_mountinfo(NULL);
+	files_ui_close(view);
+
+	/* The eject, by the tool. The helper answers what the recorder says;
+	 * nothing runs. */
+	file_browser_test_mountinfo(
+		"36 35 0:22 / /media/disk-a rw,relatime - vfat /dev/sdb1 rw,uid=1000\n");
+	recorder_say("OK", 0, 0);
+	view = files_ui_open(home, 0);
+	if (!view)
+		return;
+	files_ui_test_eject_call(eject_recorder);
+	window_into("/media/disk-a");
+	draw_window();
+	CHECK(eject_tool_ink() == (uint32_t)0x24352f, "inside the device, the eject tool is lit");
+	raw_click(view->tool_rects[TOOL_EJECT].x + view->tool_rects[TOOL_EJECT].width / 2,
+		  view->tool_rects[TOOL_EJECT].y + view->tool_rects[TOOL_EJECT].height / 2);
+	CHECK_I(recorded_calls, 1, "the tool asked the helper once");
+	CHECK(!strcmp(recorded_mount, "disk-a"), "the argument is the mount point's bare name");
+	CHECK(strchr(recorded_mount, '/') == NULL, "and it holds no slash: no shell, no path");
+	CHECK(!strcmp(recorded_helper, "/usr/local/bin/aik-automount"), "the helper is the factory's own");
+	CHECK_STR(view->message, ok_sentence, "the code became the sentence of the desktop");
+	/* The device is gone: the window left it for the place outside, the
+	 * place of that side of the tree is the one lit, nothing is selected
+	 * any more. */
+	CHECK(!window_still_within("/media/disk-a"), "the window is out of the device");
+	CHECK(view->browser.active_place == FILE_PLACE_DEVICES || view->browser.active_place == FILE_PLACE_HOME,
+	      "the place of where it landed is lit (%d)", view->browser.active_place);
+	CHECK_I(selected_count(), 0, "and nothing stays selected");
+
+	/* The device left the table: the row is gone and the tool is out. */
+	file_browser_test_mountinfo("");
+	draw_window();
+	CHECK_I(label_count_of("disk-a"), 0, "the row of the gone device is gone");
+	CHECK(eject_tool_ink() == (uint32_t)0xa3b2ad, "and the eject tool is out");
+
+	/* The busy answer: the question of the design, with one way out. */
+	file_browser_test_mountinfo(
+		"36 35 0:22 / /media/disk-a rw,relatime - vfat /dev/sdb1 rw,uid=1000\n");
+	recorder_say("E_BUSY", 0, 0);
+	window_into("/media/disk-a");
+	draw_window();
+	raw_click(view->tool_rects[TOOL_EJECT].x + view->tool_rects[TOOL_EJECT].width / 2,
+		  view->tool_rects[TOOL_EJECT].y + view->tool_rects[TOOL_EJECT].height / 2);
+	CHECK_I(view->dialog, FILES_DIALOG_EJECT_BUSY, "the busy answer opens the question");
+	draw_window();
+	CHECK_STR(dialog_body(), busy_sentence, "the question says what the helper said");
+	CHECK_I(dialog_button_count(), 1, "and it has one way out");
+	raw_key_enter();
+	CHECK_I(view->dialog, FILES_DIALOG_NONE, "and the way out closes it");
+
+	/* Every code of the helper becomes its own sentence; a strange one,
+	 * an empty one, a wait past the limit and a spawn that failed say
+	 * the plain failure, and never a raw code. */
+	{
+		static const char *const codes[] = {
+			"E_UID_MISMATCH", "E_USAGE", "E_NOT_SETUID", "E_REGISTRY",
+			"E_NO_RECORD", "E_MEDIA_DIR", "E_NO_MOUNTPOINT", "E_NOT_DIR",
+			"E_DEVICE_MISMATCH", "E_NOT_MOUNTED", "E_UMOUNT_FAILED",
+			"E_DIR_STUCK", "E_IDENTITY_CHANGED", "E_INTERNAL",
+		};
+
+		for (size_t i = 0; i < sizeof(codes) / sizeof(codes[0]); ++i) {
+			recorder_say(codes[i], 0, 0);
+			window_into("/media/disk-a");
+			draw_window();
+			raw_click(view->tool_rects[TOOL_EJECT].x + view->tool_rects[TOOL_EJECT].width / 2,
+				  view->tool_rects[TOOL_EJECT].y + view->tool_rects[TOOL_EJECT].height / 2);
+			CHECK(!strcmp(view->message, file_eject_result_text(codes[i])),
+			      "the code %s becomes its sentence", codes[i]);
+			CHECK(!strstr(view->message, codes[i]), "and the raw code is never shown");
+		}
+		recorder_say("E_NO_SUCH_CODE", 0, 0);
+		window_into("/media/disk-a");
+		draw_window();
+		raw_click(view->tool_rects[TOOL_EJECT].x + view->tool_rects[TOOL_EJECT].width / 2,
+			  view->tool_rects[TOOL_EJECT].y + view->tool_rects[TOOL_EJECT].height / 2);
+		CHECK_STR(view->message, file_eject_result_text(NULL), "a stranger of a code says the plain failure");
+		recorder_say("", 0, 0);
+		window_into("/media/disk-a");
+		draw_window();
+		raw_click(view->tool_rects[TOOL_EJECT].x + view->tool_rects[TOOL_EJECT].width / 2,
+			  view->tool_rects[TOOL_EJECT].y + view->tool_rects[TOOL_EJECT].height / 2);
+		CHECK_STR(view->message, file_eject_result_text(""), "an empty answer says it too");
+		recorder_say("OK\nE_BUSY", 0, 0);
+		window_into("/media/disk-a");
+		draw_window();
+		raw_click(view->tool_rects[TOOL_EJECT].x + view->tool_rects[TOOL_EJECT].width / 2,
+			  view->tool_rects[TOOL_EJECT].y + view->tool_rects[TOOL_EJECT].height / 2);
+		CHECK_STR(view->message, file_eject_result_text(""), "two lines say it too");
+		recorder_say("OK", 1, 0);
+		window_into("/media/disk-a");
+		draw_window();
+		raw_click(view->tool_rects[TOOL_EJECT].x + view->tool_rects[TOOL_EJECT].width / 2,
+			  view->tool_rects[TOOL_EJECT].y + view->tool_rects[TOOL_EJECT].height / 2);
+		CHECK_STR(view->message, file_eject_result_text(""), "a wait past the limit says it too");
+		recorder_say("OK", 0, -1);
+		window_into("/media/disk-a");
+		draw_window();
+		raw_click(view->tool_rects[TOOL_EJECT].x + view->tool_rects[TOOL_EJECT].width / 2,
+			  view->tool_rects[TOOL_EJECT].y + view->tool_rects[TOOL_EJECT].height / 2);
+		CHECK_STR(view->message, file_eject_result_text(""), "and so does a spawn that failed");
+		/* the desktop's own tier carries the words */
+		CHECK(desktop_lang_set("en", err, sizeof(err)) == UI_LANG_OK, "the en tier is switched to");
+		recorder_say("OK", 0, 0);
+		window_into("/media/disk-a");
+		draw_window();
+		raw_click(view->tool_rects[TOOL_EJECT].x + view->tool_rects[TOOL_EJECT].width / 2,
+			  view->tool_rects[TOOL_EJECT].y + view->tool_rects[TOOL_EJECT].height / 2);
+		CHECK_STR(view->message, "Safely ejected. You can unplug the device now.",
+			  "and the sentence follows the desktop's language");
+		CHECK(desktop_lang_set("zh", err, sizeof(err)) == UI_LANG_OK, "back to the zh tier");
+	}
+
+	/* The menu of a device row: its way in and its eject, nothing else. */
+	snprintf(fixture, sizeof(fixture),
+		 "36 35 0:22 / /media/disk-a rw,relatime - vfat /dev/sdb1 rw,uid=1000\n"
+		 "37 35 0:23 / /media/disk-b rw,relatime - vfat /dev/sdc1 rw\n");
+	file_browser_test_mountinfo(fixture);
+	recorder_say("OK", 0, 0);
+	(void)file_browser_navigate(&view->browser, home);
+	draw_window();
+	context(96, device_row_y(0));
+	CHECK(view->menu != FILES_MENU_NONE, "a device row opens its menu");
+	CHECK_I(view->item_count, 2, "the menu of a device has two rows");
+	CHECK(menu_row(ACT_OPEN) == 0 && menu_row(ACT_EJECT) == 1, "they are the way in and the eject");
+	CHECK(view->items[0].enabled && view->items[1].enabled, "and both are offered");
+	{
+		int before = recorded_calls;
+
+		menu_click(ACT_EJECT);
+		CHECK_I(recorded_calls, before + 1, "the eject of the menu asks the helper");
+		CHECK(!strcmp(recorded_mount, "disk-a"), "about the row's own device");
+		CHECK_STR(view->message, ok_sentence, "and says the sentence");
+	}
+	context(96, device_row_y(0));
+	{
+		int index = menu_row(ACT_OPEN), y = 6;
+
+		for (int i = 0; i < index; ++i)
+			y += 34 + (view->items[i].separator ? 9 : 0);
+		raw_click(view->menu_x + 124, view->menu_y + y + 17);
+	}
+	CHECK(view->menu == FILES_MENU_NONE, "the way in is spent on the navigation");
+	/* The mount point is not on this machine: the engine refuses and says
+	   so; nothing else changed. */
+	CHECK(view->message_error, "a way into a device that is not there is said");
+	CHECK(!strcmp(file_browser_path(&view->browser), home), "and the window stays where it was");
+
+	/* The tools that write into the open folder are out where the folder
+	 * takes no writes, and a click on one says why. The clicks here go
+	 * past the guards: the window's folder is held at /media (which this
+	 * machine has, the user's tree cannot), and nothing is written. */
+	{
+		char locked[PATH_MAX];
+
+		under(locked, home, "锁上的");
+		make_dir(locked);
+		if (chmod(locked, 0500))
+			CHECK(0, "the read-only folder holds: %s", strerror(errno));
+		(void)file_browser_navigate(&view->browser, "/media");
+		draw_window();
+		CHECK(new_folder_tool_ink() == (uint32_t)0xa3b2ad, "at /media, the new-folder tool is out");
+		raw_click(view->tool_rects[TOOL_NEW].x + view->tool_rects[TOOL_NEW].width / 2,
+			  view->tool_rects[TOOL_NEW].y + view->tool_rects[TOOL_NEW].height / 2);
+		CHECK_STR(view->message, L_("这个文件夹不能写入，不能在这里新建或粘贴。"),
+			  "a click on it says why");
+		CHECK(view->focus != FILES_FOCUS_NAME, "and no name box opens");
+		/* on a read-only folder the tools are out the same way */
+		(void)file_browser_navigate(&view->browser, locked);
+		draw_window();
+		CHECK(new_folder_tool_ink() == (uint32_t)0xa3b2ad, "on a read-only folder, out as well");
+		/* and at home they are back */
+		(void)file_browser_navigate(&view->browser, home);
+		draw_window();
+		CHECK(new_folder_tool_ink() == (uint32_t)0x24352f, "at home, the tool is lit again");
+		if (chmod(locked, 0700))
+			CHECK(0, "the read-only folder lets go: %s", strerror(errno));
+		(void)rmdir(locked);
+	}
+
+	/* The words of a dialog's buttons take the size whose strokes stay
+	   whole: every dialog of the window, in the factory tier. */
+	{
+		static const struct { enum files_ui_dialog kind; int no_replace; } dialogs[] = {
+			{ FILES_DIALOG_PASTE, 0 }, { FILES_DIALOG_PASTE, 1 },
+			{ FILES_DIALOG_MERGE, 0 }, { FILES_DIALOG_MERGE_ASK, 1 },
+			{ FILES_DIALOG_RENAME, 0 }, { FILES_DIALOG_RESTORE, 0 },
+			{ FILES_DIALOG_DELETE, 0 }, { FILES_DIALOG_EMPTY, 0 },
+			{ FILES_DIALOG_EJECT_BUSY, 0 },
+		};
+		int sizes[8];
+
+		for (size_t i = 0; i < sizeof(dialogs) / sizeof(dialogs[0]); ++i) {
+			view->dialog = dialogs[i].kind;
+			view->dialog_no_replace = dialogs[i].no_replace;
+			snprintf(view->dialog_name, sizeof(view->dialog_name), "同名");
+			view->dialog_count = 1;
+			view->dialog_item = 0;
+			view->focus = FILES_FOCUS_DIALOG;
+			draw_window();
+			{
+				int n = dialog_button_label_sizes(sizes, 8);
+
+				CHECK(n == dialog_button_count(), "the dialog %d draws its buttons", (int)i);
+				for (int j = 0; j < n; ++j)
+					CHECK_I(sizes[j], 19, "a button's word is set at the size its strokes keep whole");
+			}
+		}
+		/* the English words keep the size that fits their longest one */
+		CHECK(desktop_lang_set("en", err, sizeof(err)) == UI_LANG_OK, "the en tier is switched to");
+		view->dialog = FILES_DIALOG_MERGE;
+		view->dialog_no_replace = 0;
+		draw_window();
+		{
+			int n = dialog_button_label_sizes(sizes, 8);
+
+			CHECK(n == 3, "the merge question draws its three words");
+			for (int j = 0; j < n; ++j)
+				CHECK_I(sizes[j], 16, "an English word keeps its own size");
+		}
+		CHECK(desktop_lang_set("zh", err, sizeof(err)) == UI_LANG_OK, "back to the zh tier");
+		view->dialog = FILES_DIALOG_NONE;
+		view->focus = FILES_FOCUS_LIST;
+	}
+
+	/* A mount point whose name carries a control byte, and one longer than
+	 * a file name can hold, are not names to hand the helper: no call is
+	 * made, and the window says the plain failure. The name reaches the
+	 * list the kernel's way: the tab, the newline and their kin written
+	 * as backslash and three octal digits, and decoded by the parse. */
+	file_browser_test_mountinfo(
+		"52 35 0:36 / /media/bad\\012name rw,relatime - vfat /dev/sdm1 rw\n");
+	recorder_say("OK", 0, 0);
+	(void)file_browser_navigate(&view->browser, home);
+	draw_window();
+	{
+		int before = recorded_calls;
+
+		context(96, device_row_y(0));
+		menu_click(ACT_EJECT);
+		CHECK_I(recorded_calls, before, "a name with a control byte never reaches the helper");
+		CHECK_STR(view->message, file_eject_result_text(""), "and the window says the plain failure");
+	}
+	{
+		char long_name[360], line[440];
+
+		memset(long_name, 'n', sizeof(long_name) - 1);
+		long_name[sizeof(long_name) - 1] = '\0';
+		snprintf(line, sizeof(line),
+			 "53 35 0:37 / /media/%s rw,relatime - vfat /dev/sdn1 rw\n", long_name);
+		file_browser_test_mountinfo(line);
+		recorder_say("OK", 0, 0);
+		draw_window();
+		{
+			int before = recorded_calls;
+
+			/* the row of the long name is the only one on the table */
+			context(96, device_row_y(0));
+			menu_click(ACT_EJECT);
+			CHECK_I(recorded_calls, before, "a name longer than a file name never reaches the helper");
+			CHECK_STR(view->message, file_eject_result_text(""), "and the plain failure again");
+		}
+	}
+
+	files_ui_test_eject_call(NULL);
+	file_browser_test_mountinfo(NULL);
+	files_ui_close(view);
+}
+
+/* The toolbar's layout, and the wallpaper picker's solid button. The eject
+ * tool made the English row tight: a search box drawn over a button steals
+ * that button's clicks, so the rects the window lays out are held apart at
+ * every window, tier and size the window draws. The picker's solid button
+ * carries light ink on the dark fill - the same surface the dialog's
+ * buttons were losing their thin strokes on - so its word takes the size
+ * whose strokes keep whole, in the factory tier. */
+static void test_toolbar_and_wallpaper(void)
+{
+	char err[512];
+	static struct surface small;
+
+	printf("== the toolbar's rects, and the picker's solid button\n");
+	small.width = 1024;
+	small.height = 768;
+	for (int pass = 0; pass < 8; ++pass) {
+		const char *tier = pass / 4 ? "en" : "zh";
+		int wide = pass % 4 / 2;		/* 0: 1024x768, 1: 1440x900 */
+		int wallpaper = pass % 2;
+		char what[64];
+
+		snprintf(what, sizeof(what), "%s %s %s", tier, wide ? "1440x900" : "1024x768",
+			 wallpaper ? "picker" : "files");
+		CHECK(desktop_lang_set(tier, err, sizeof(err)) == UI_LANG_OK, "the %s tier is switched to", tier);
+		view = files_ui_open(home, wallpaper);
+		CHECK(view != NULL, "the window opens for the %s pass", what);
+		if (!view)
+			return;
+		if (wide) {
+			draw_window();
+		} else {
+			draw_box_count = draw_label_count = 0;
+			draw_capture = 1;
+			files_ui_draw(view, &small, 0, 0, "");
+			draw_capture = 0;
+		}
+		check_toolbar_rects(view, what);
+		/* the picker's solid button: the words at the size whose
+		 * strokes keep whole (the factory tier), the English words at
+		 * their own, and the label handed to the face whole. The
+		 * recorded size is the surface's own pixels: 19 logical px is
+		 * 13 of them at 1024x768. */
+		if (wallpaper) {
+			int want_size = (tier[0] == 'e' ? 16 : 19) * (wide ? 1440 : 1024) / 1440;
+			int seen = 0;
+
+			for (size_t i = 0; i < draw_label_count; ++i)
+				if (!strcmp(draw_labels[i].text, L_("设为壁纸")) &&
+				    draw_labels[i].y >= 55 && draw_labels[i].y <= 95) {
+					++seen;
+					CHECK(draw_labels[i].size == want_size,
+					      "%s: the picker's button word is set at its size", what);
+					CHECK(!strcmp(draw_labels[i].text, L_("设为壁纸")),
+					      "%s: the button's word is handed whole", what);
+				}
+			CHECK(seen == 1, "%s: the picker's button word draws once", what);
+		}
+		files_ui_close(view);
+	}
+	CHECK(desktop_lang_set("zh", err, sizeof(err)) == UI_LANG_OK, "back to the zh tier");
 }
 
 /* For whoever wants to see the guards work. A decoy (a file that is not the
@@ -2789,6 +3397,8 @@ int main(int argc, char **argv)
 	test_text_boxes();
 	test_window();
 	test_sidebar_hints();
+	test_devices();
+	test_toolbar_and_wallpaper();
 	test_counted();
 	printf("test_files_ui: %d checks, %d passed, %d failed, %d skipped\n", checks, checks - failed - skipped, failed,
 	       skipped);

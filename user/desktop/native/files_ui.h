@@ -11,21 +11,22 @@
 enum files_ui_focus { FILES_FOCUS_LIST, FILES_FOCUS_SEARCH, FILES_FOCUS_NAME, FILES_FOCUS_MENU, FILES_FOCUS_DIALOG };
 
 enum files_ui_dialog { FILES_DIALOG_NONE, FILES_DIALOG_PASTE, FILES_DIALOG_MERGE, FILES_DIALOG_MERGE_ASK,
-		       FILES_DIALOG_RESTORE, FILES_DIALOG_RENAME, FILES_DIALOG_DELETE, FILES_DIALOG_EMPTY };
+		       FILES_DIALOG_RESTORE, FILES_DIALOG_RENAME, FILES_DIALOG_DELETE, FILES_DIALOG_EMPTY,
+		       FILES_DIALOG_EJECT_BUSY };
 enum files_ui_menu { FILES_MENU_NONE, FILES_MENU_CONTEXT, FILES_MENU_SORT };
 enum files_ui_arrow { FILES_ARROW_UP, FILES_ARROW_DOWN, FILES_ARROW_LEFT, FILES_ARROW_RIGHT };
 /* The tools of the toolbar, from the left. The window lays them out where
  * their words fit the face on show (a wider word takes a wider button) and
  * keeps the rects it drew in the view, so a click finds what was drawn. */
 enum files_tool { TOOL_BACK, TOOL_FORWARD, TOOL_UP, TOOL_NEW, TOOL_COPY, TOOL_CUT, TOOL_PASTE, TOOL_DELETE,
-		  TOOL_USE, TOOL_SEARCH, TOOL_SORT, TOOL_REFRESH, TOOL_HIDDEN, TOOL_COUNT };
+		  TOOL_EJECT, TOOL_USE, TOOL_SEARCH, TOOL_SORT, TOOL_REFRESH, TOOL_HIDDEN, TOOL_COUNT };
 /* What an interaction did: nothing, something to paint, or something to paint
  * and the window is done (FILES_UI_CLOSE). */
 enum files_ui_result { FILES_UI_IGNORED, FILES_UI_HANDLED, FILES_UI_CLOSE };
 
 enum files_action { ACT_OPEN, ACT_RENAME, ACT_COPY, ACT_CUT, ACT_PASTE, ACT_TRASH, ACT_DELETE, ACT_RESTORE,
-		    ACT_EMPTY, ACT_NEW, ACT_ALL, ACT_REFRESH, ACT_HIDDEN, ACT_USE, ACT_SORT_NAME, ACT_SORT_SIZE,
-		    ACT_SORT_MTIME, ACT_SORT_DESC, ACT_SORT_DIRS, ACT_COUNT };
+		    ACT_EMPTY, ACT_NEW, ACT_ALL, ACT_REFRESH, ACT_HIDDEN, ACT_USE, ACT_EJECT, ACT_SORT_NAME,
+		    ACT_SORT_SIZE, ACT_SORT_MTIME, ACT_SORT_DESC, ACT_SORT_DIRS, ACT_COUNT };
 
 struct files_rect { int x, y, width, height; };
 

@@ -4,6 +4,22 @@
 #include "desktop_lang.h"
 #include "wallpaper_pick.h"
 
+/* The eject call's own includes: the window spawns the mount helper with
+ * posix_spawn (the same way the desktop's other children are started), and
+ * waits for its one answer under a limit. */
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <spawn.h>
+#include <sys/wait.h>
+
+/* The test-only hooks (the mount table a test feeds, and the eject call a
+ * test records): only a test build asks for them — the factory binary
+ * carries neither. */
+#ifdef AIK_FILE_BROWSER_TEST
+#include "../../../tests/desktop/native/file_browser_test.h"
+#endif
+
 #include <errno.h>
 #include <inttypes.h>
 #include <stdarg.h>
@@ -12,6 +28,7 @@
 #include <string.h>
 #include <strings.h>
 #include <time.h>
+#include <unistd.h>
 
 /* The window below its title bar, in logical pixels from the window's corner. */
 enum {
@@ -23,6 +40,21 @@ enum {
 	FW_STATUS_Y = FW_BODY_Y + FW_HEADER_H + FW_ROWS * FW_ROW_H + 12,
 	FW_MENU_W = 248, FW_MENU_ROW = 34, FW_MENU_GAP = 9,
 	FW_DIALOG_W = 560, FW_DIALOG_H = 240, FW_BUTTON_W = 124, FW_BUTTON_H = 44,
+	/* The words of a dialog's buttons, in the factory tier: 16 logical px
+	 * fall to 11 device px on the 1024x768 machine, and there this face
+	 * drops the interior strokes of hanzi - on the one button that sets
+	 * light ink on the dark fill the lower half of the characters goes
+	 * with them, and the word reads as its top half. 19 logical px keeps
+	 * the strokes whole there (13 device px); the English words, whose
+	 * long ones already fill the button ("Delete forever"), stay at the
+	 * size that fits them. */
+	FW_DIALOG_LABEL = 19,
+	/* The search box's working width: under it the layout gives the box
+	 * more room by moving the right row towards the window's edge (as far
+	 * as the edge allows), because a box drawn over a button steals that
+	 * button's clicks. */
+	FW_SEARCH_MIN = 120,
+	FW_DEVICE_MAX = 16, FW_DEVICE_ROW = 26, FW_DEVICE_H = 24,
 	FW_NAME_W = 470, FW_CLICK_MS = 450,
 };
 
@@ -39,8 +71,12 @@ enum {
 static const struct { int x, width; const char *label; } tools[TOOL_COUNT] = {
 	[TOOL_BACK] = { 14, 44, NULL }, [TOOL_FORWARD] = { 62, 44, NULL }, [TOOL_UP] = { 110, 44, NULL },
 	[TOOL_NEW] = { 174, 128, "新建文件夹" }, [TOOL_COPY] = { 310, 56, "复制" }, [TOOL_CUT] = { 374, 56, "剪切" },
-	[TOOL_PASTE] = { 438, 56, "粘贴" }, [TOOL_DELETE] = { 502, 56, "删除" }, [TOOL_USE] = { 174, 128, "设为壁纸" },
-	[TOOL_SEARCH] = { 574, 284, NULL }, [TOOL_SORT] = { 866, 60, "排序" }, [TOOL_REFRESH] = { 932, 56, "刷新" },
+	[TOOL_PASTE] = { 438, 56, "粘贴" }, [TOOL_DELETE] = { 502, 56, "删除" }, [TOOL_EJECT] = { 566, 56, "弹出" },
+	[TOOL_USE] = { 174, 128, "设为壁纸" },
+	/* The search box takes what the row leaves between the eject tool and
+	 * the sort tool (see toolbar_layout); the table holds the factory
+	 * tier's place, which a click before the first draw falls back to. */
+	[TOOL_SEARCH] = { 638, 220, NULL }, [TOOL_SORT] = { 866, 60, "排序" }, [TOOL_REFRESH] = { 932, 56, "刷新" },
 	[TOOL_HIDDEN] = { 994, 94, "隐藏文件" },
 };
 
@@ -211,7 +247,7 @@ static void outline(const struct paint *p, int x, int y, int width, int height, 
 
 enum files_glyph { GLYPH_BACK, GLYPH_FORWARD, GLYPH_UP, GLYPH_DOWN, GLYPH_FOLDER, GLYPH_NEW, GLYPH_COPY, GLYPH_CUT,
 		   GLYPH_PASTE, GLYPH_TRASH, GLYPH_SORT, GLYPH_REFRESH, GLYPH_SEARCH, GLYPH_PICTURE, GLYPH_HOME,
-		   GLYPH_DOWNLOAD, GLYPH_DEVICE, GLYPH_FILE, GLYPH_CHECK };
+		   GLYPH_DOWNLOAD, GLYPH_DEVICE, GLYPH_FILE, GLYPH_CHECK, GLYPH_EJECT };
 
 /* Line icons of the original 24-unit box. `paper` is the colour behind the
  * icon: it clears the inside of an outline. */
@@ -323,6 +359,13 @@ static void glyph(const struct paint *p, int kind, int x, int y, int size, uint3
 		stroke(p, X(5), Y(12), X(10), Y(17), t, color);
 		stroke(p, X(10), Y(17), X(19), Y(6), t, color);
 		break;
+	case GLYPH_EJECT:
+		/* The tray with the triangle rising out of it. */
+		stroke(p, X(12), Y(4), X(5), Y(12), t, color);
+		stroke(p, X(5), Y(12), X(19), Y(12), t, color);
+		stroke(p, X(19), Y(12), X(12), Y(4), t, color);
+		stroke(p, X(5), Y(18), X(19), Y(18), t, color);
+		break;
 	default:
 		break;
 	}
@@ -338,15 +381,22 @@ static void button(const struct paint *p, struct files_rect r, const char *label
 	uint32_t colour = primary ? ACCENT : active ? FOCUS : HOVER;
 	uint32_t ink = !enabled ? DIM : primary ? BLANK : active ? ACCENT : INK;
 	uint32_t behind = enabled ? colour : PANEL;
+	/* The solid button's word is light ink on the dark fill: at 11 device
+	 * px on the machine's small screen the thin strokes of hanzi drop
+	 * below visibility - the same loss the dialog's buttons had - so the
+	 * factory tier takes the size whose strokes keep whole. The English
+	 * words show no such loss at their size and keep the size that fits
+	 * them. */
+	int label_size = primary && !desktop_lang_is_en() ? FW_DIALOG_LABEL : 16;
 
 	if (enabled)
 		fill(p, r, 8, colour);
 	if (label) {
 		if (kind >= 0) {
 			glyph(p, kind, r.x + 10, r.y + (r.height - 22) / 2, 22, ink, behind);
-			text(p, r.x + 40, r.y + (r.height - 16) / 2, r.width - 48, 16, ink, label);
+			text(p, r.x + 40, r.y + (r.height - label_size) / 2, r.width - 48, label_size, ink, label);
 		} else {
-			text(p, r.x + 10, r.y + (r.height - 16) / 2, r.width - 20, 16, ink, label);
+			text(p, r.x + 10, r.y + (r.height - label_size) / 2, r.width - 20, label_size, ink, label);
 		}
 	} else if (kind >= 0) {
 		glyph(p, kind, r.x + (r.width - 22) / 2, r.y + (r.height - 22) / 2, 22, ink, behind);
@@ -579,6 +629,8 @@ static int dialog_count(const struct files_ui *view)
 		return 0;
 	if (view->dialog == FILES_DIALOG_MERGE)
 		return 3;
+	if (view->dialog == FILES_DIALOG_EJECT_BUSY)
+		return 1;
 	/* A question whose every answer keeps the destination — the merge's
 	 * question about a name a folder holds, and the paste, rename and
 	 * restore questions about a file meeting a folder — has no 替换: a
@@ -595,6 +647,8 @@ static const char *dialog_label(const struct files_ui *view, int item)
 	static const char *const merge[] = { "合并", "替换", "取消" };
 	static const char *const keep[] = { "跳过", "自动重命名", "取消" };
 
+	if (view->dialog == FILES_DIALOG_EJECT_BUSY)
+		return item == 0 ? L_("好") : "";
 	if (view->dialog == FILES_DIALOG_DELETE)
 		return item ? L_("取消") : L_("彻底删除");
 	if (view->dialog == FILES_DIALOG_EMPTY)
@@ -1088,6 +1142,302 @@ static void crumb(struct files_ui *view, int level)
 	files_ui_settle(view);
 }
 
+/* -------------------------------------------------------------------------
+ * The devices of the sidebar, and the eject
+ * -------------------------------------------------------------------------
+ * The window reads the device list once per frame and every interaction
+ * reads what the last frame drew - the rows the user points at are the rows
+ * the user sees, to the pixel. */
+
+static struct file_device_info device_cache[FW_DEVICE_MAX];
+static size_t device_count;
+static int device_current = -1;	/* the device the open folder lies in, -1 none */
+
+/* Whether `path` is `dir` itself or something inside it. */
+static int path_within(const char *dir, const char *path)
+{
+	size_t len = strlen(dir);
+
+	return len && strncmp(path, dir, len) == 0 && (path[len] == '\0' || path[len] == '/');
+}
+
+/* The device list as this frame shows it: the mounts of the kernel now. */
+static void devices_refresh(const struct file_browser *b)
+{
+	device_count = file_browser_device_list(device_cache, FW_DEVICE_MAX);
+	device_current = -1;
+	for (size_t i = 0; i < device_count; ++i)
+		if (path_within(device_cache[i].path, b->current_path))
+			device_current = (int)i;
+}
+
+/* The sidebar's row of device `index`, below the places and above the hints. */
+static int device_row_top(int index)
+{
+	return 180 + FILE_PLACE_COUNT * FW_PLACE_STEP + 14 + 12 + index * FW_DEVICE_ROW;
+}
+
+static struct files_rect device_rect(int index)
+{
+	return rect(FW_PLACE_X + 6, device_row_top(index), FW_PLACE_W - 12, FW_DEVICE_H);
+}
+
+/* The device row at a point of the window, -1 when the point is on none. */
+static int device_row_at(int x, int y)
+{
+	int index;
+
+	if (x < FW_PLACE_X + 6 || x >= FW_PLACE_X + FW_PLACE_W - 6 || !device_count)
+		return -1;
+	index = (y - device_row_top(0)) / FW_DEVICE_ROW;
+	if (index < 0 || index >= (int)device_count)
+		return -1;
+	if (!inside(device_rect(index), x, y))
+		return -1;
+	return index;
+}
+
+/* The device the open folder lies in, -1 when the folder is on no device. */
+static int eject_device_of(void)
+{
+	return device_current;
+}
+
+/* Into the device the row stands for: the way in runs the same navigation
+   the places and the crumbs run (the history keeps the step back out). */
+static void goto_device(struct files_ui *view, int device)
+{
+	char path[PATH_MAX];
+
+	if (device < 0 || device >= (int)device_count)
+		return;
+	snprintf(path, sizeof(path), "%s", device_cache[device].path);
+	moved(view, file_browser_navigate(&view->browser, path), L_("打开位置失败"));
+}
+
+/* The eject call into the mount helper, under a limit.
+ *
+ * The helper runs as root (a setuid program) and answers on stdout with one
+ * ASCII code, never a sentence: the language it could read is root's own.
+ * The window spawns it directly - no shell in between, and the mount point's
+ * bare name is the whole argument - keeps a limit on the wait (a helper that
+ * never answers is killed, and the window says the plain eject failure), and
+ * never shows more than the words that file_eject_result_text() makes of the
+ * code. The sentence the user reads follows the desktop's language, not the
+ * helper's. */
+enum { FILES_EJECT_LIMIT_MS = 10000, FILES_EJECT_CODE_MAX = 32, FILES_EJECT_OUT_MAX = 512 };
+
+#ifdef AIK_FILE_BROWSER_TEST
+static files_eject_call_fn files_eject_hook;
+
+void files_ui_test_eject_call(files_eject_call_fn fn)
+{
+	files_eject_hook = fn;
+}
+#endif
+
+static int files_eject_spawn(const char *helper, const char *mount_name, char *code, size_t cap,
+			     int *timed_out)
+{
+	posix_spawn_file_actions_t actions;
+	posix_spawnattr_t attributes;
+	sigset_t empty;
+	pid_t pid = -1;
+	int fds[2] = { -1, -1 }, rc, status = 0, reaped = 0;
+	char *const argv[] = { (char *)helper, (char *)"eject", (char *)mount_name, NULL };
+	/* The helper is started by its own path and reads a configuration of
+	 * its own: a child of the window needs no more of an environment. */
+	char *const envp[] = { (char *)"PATH=/usr/bin:/bin", NULL };
+	char out[FILES_EJECT_OUT_MAX];
+	size_t used = 0;
+	int eof = 0, drain = 0;
+	int64_t deadline = now_ms() + FILES_EJECT_LIMIT_MS;
+
+	code[0] = '\0';
+	*timed_out = 0;
+	if (pipe(fds) != 0)
+		return -1;
+	if (posix_spawn_file_actions_init(&actions)) {
+		close(fds[0]);
+		close(fds[1]);
+		return -1;
+	}
+	/* The child takes an empty signal mask of its own: the window may have
+	 * signals blocked, and a helper that inherited the block would never
+	 * see them (the same start the desktop's other children get). */
+	if (posix_spawnattr_init(&attributes)) {
+		posix_spawn_file_actions_destroy(&actions);
+		close(fds[0]);
+		close(fds[1]);
+		return -1;
+	}
+	sigemptyset(&empty);
+	if (posix_spawn_file_actions_addclose(&actions, fds[0]) ||
+	    posix_spawn_file_actions_adddup2(&actions, fds[1], STDOUT_FILENO) ||
+	    posix_spawn_file_actions_addclose(&actions, fds[1]) ||
+	    posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0) ||
+	    posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0) ||
+	    posix_spawnattr_setsigmask(&attributes, &empty) ||
+	    posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETSIGMASK))
+		rc = -1;
+	else
+		rc = posix_spawn(&pid, helper, &actions, &attributes, argv, envp);
+	posix_spawnattr_destroy(&attributes);
+	posix_spawn_file_actions_destroy(&actions);
+	close(fds[1]);
+	if (rc != 0) {
+		close(fds[0]);
+		return -1;
+	}
+	/* The answer is one short line: read to the end of the stream or to
+	 * the limit, whichever comes first; what runs past the room of the
+	 * buffer is drained and thrown away - it would say nothing the user
+	 * may read anyway. */
+	while (!eof) {
+		struct pollfd wait = { fds[0], POLLIN, 0 };
+		int64_t left = deadline - now_ms();
+		ssize_t got;
+		char sink[256];
+		int pret;
+
+		if (left <= 0) {
+			*timed_out = 1;
+			break;
+		}
+		pret = poll(&wait, 1, left > INT32_MAX ? INT32_MAX : (int)left);
+		if (pret < 0 && errno == EINTR)
+			continue;
+		if (pret <= 0) {
+			if (pret == 0)
+				*timed_out = 1;
+			break;
+		}
+		got = read(fds[0], drain ? sink : out + used,
+			   drain ? sizeof(sink) : sizeof(out) - 1 - used);
+		if (got < 0 && errno == EINTR)
+			continue;
+		if (got <= 0) {
+			if (!got)
+				eof = 1;
+			break;
+		}
+		if (used + 1 >= sizeof(out))
+			drain = 1;
+		used += drain ? 0 : (size_t)got;
+	}
+	close(fds[0]);
+	/* The exit, bounded by the same limit: the helper that printed its
+	   line is gone in the moment; the one that is not is killed. */
+	while (!reaped) {
+		pid_t gone = waitpid(pid, &status, WNOHANG);
+		struct timespec tick = { 0, 2000000 };
+
+		if (gone == pid) {
+			reaped = 1;
+			break;
+		}
+		if (gone < 0 && errno != EINTR)
+			break;
+		if (now_ms() >= deadline) {
+			kill(pid, SIGKILL);
+			while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
+				;
+			*timed_out = 1;
+			return -1;
+		}
+		nanosleep(&tick, NULL);
+	}
+	if (*timed_out || WIFSIGNALED(status))
+		return -1;
+	/* The code is one line, and the whole answer: bytes of the helper's
+	   alphabet (OK, E_BUSY, ...), ended by the stream itself. Anything
+	   else - two lines, an empty one, a word with strange bytes in it -
+	   is not an answer the window will translate. */
+	{
+		const char *end = memchr(out, '\n', used);
+		size_t len = end ? (size_t)(end - out) : used;
+
+		if (!end || end != out + used - 1 || !len || len >= cap || len >= FILES_EJECT_CODE_MAX)
+			return -1;
+		for (size_t i = 0; i < len; ++i) {
+			unsigned char c = (unsigned char)out[i];
+
+			if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+			      (c >= '0' && c <= '9') || c == '_'))
+				return -1;
+		}
+		memcpy(code, out, len);
+		code[len] = '\0';
+	}
+	return 0;
+}
+
+/* The eject the window asks for: the device the open folder lies in (the
+   tool), or the one whose row was pointed at (the menu). */
+static void eject_run(struct files_ui *view, int device)
+{
+	struct file_browser *b = &view->browser;
+	char code[FILES_EJECT_CODE_MAX];
+	int timed_out = 0, rc, optical;
+	const char *mount;
+
+	if (device < 0 || device >= (int)device_count)
+		return;
+	optical = !strcmp(device_cache[device].fstype, "iso9660") ||
+		  !strcmp(device_cache[device].fstype, "udf");
+	mount = base_name(device_cache[device].path);
+	{
+		/* The helper takes the mount point's bare name, the purified
+		 * label it mounted by. A name with a control byte in it (a
+		 * newline among them), or one longer than a file name can
+		 * hold, is not a name the helper could have registered: the
+		 * window refuses without calling, and says the plain
+		 * failure. */
+		size_t length = strlen(mount);
+		int clean = length && length <= NAME_MAX && !strchr(mount, '/');
+
+		for (const unsigned char *at = (const unsigned char *)mount; clean && *at; ++at)
+			if (*at < 0x20 || *at == 0x7f)
+				clean = 0;
+		if (!clean) {
+			say(view, 1, "%s", L_("弹出失败。"));
+			device_current = -1;
+			files_ui_settle(view);
+			return;
+		}
+	}
+#ifdef AIK_FILE_BROWSER_TEST
+	rc = files_eject_hook ? files_eject_hook("/usr/local/bin/aik-automount", mount, code, sizeof(code),
+						 &timed_out)
+			      : files_eject_spawn("/usr/local/bin/aik-automount", mount, code, sizeof(code),
+						  &timed_out);
+#else
+	rc = files_eject_spawn("/usr/local/bin/aik-automount", mount, code, sizeof(code), &timed_out);
+#endif
+	if (rc != 0 || timed_out)
+		say(view, 1, "%s", L_("弹出失败。"));
+	else if (!strcmp(code, "OK")) {
+		say(view, 0, "%s", file_eject_result_text_for("OK", optical));
+		/* The folder the user was in is gone with the device: out to
+		 * /media, or to the home when /media will not open. */
+		if (path_within(device_cache[device].path, b->current_path)) {
+			if (file_browser_navigate(b, "/media") != 0 &&
+			    (!b->home_path[0] || file_browser_navigate(b, b->home_path) != 0))
+				files_ui_engine_error(view, L_("打开位置失败"), NULL);
+		}
+	} else if (!strcmp(code, "E_BUSY")) {
+		/* The device is in use: the question of the design, with the
+		 * result text's own sentence. */
+		dialog_open(view, FILES_DIALOG_EJECT_BUSY, "", 0);
+	} else {
+		say(view, 1, "%s", file_eject_result_text(code));
+	}
+	/* The mounts changed (a mount point left): the next frame reads the
+	 * list again. */
+	device_current = -1;
+	files_ui_settle(view);
+}
+
 static enum files_ui_result act(struct files_ui *view, const struct files_ui_host host, enum files_action action)
 {
 	struct file_browser *b = &view->browser;
@@ -1340,6 +1690,10 @@ static void menu_build(struct files_ui *view)
 	int clipboard = file_browser_clipboard_count(b) > 0;
 	const struct file_entry *entry = target >= 0 ? file_browser_entry(b, (size_t)target) : NULL;
 	int folder = entry && S_ISDIR(entry->info.st_mode);
+	/* The tools that write into the open folder are out where the folder
+	 * takes no writes from the user (a place of root's, a read-only
+	 * medium); the menu says so the same way, by graying the row out. */
+	int writable = file_browser_dir_writable(b);
 
 	view->item_count = 0;
 	if (view->menu == FILES_MENU_SORT) {
@@ -1353,6 +1707,14 @@ static void menu_build(struct files_ui *view)
 	}
 	if (target == -2) {
 		item_add(view, ACT_EMPTY, L_("清空回收站"), NULL, file_browser_trash_count(b) > 0, 0, 0);
+		return;
+	}
+	if (target <= -3) {
+		/* A device row: the device is not the user's to rename or to
+		 * throw away - the menu offers its way in and its eject, and
+		 * nothing else. */
+		item_add(view, ACT_OPEN, L_("打开"), "Enter", 1, 0, 0);
+		item_add(view, ACT_EJECT, L_("弹出"), NULL, 1, 0, 0);
 		return;
 	}
 	if (b->in_trash) {
@@ -1372,17 +1734,21 @@ static void menu_build(struct files_ui *view)
 			item_add(view, ACT_OPEN, L_("打开"), "Enter", folder, 0, 0);
 		} else {
 			item_add(view, ACT_OPEN, L_("打开"), "Enter", folder, 0, 0);
-			item_add(view, ACT_RENAME, L_("重命名"), "F2", count > 0, 0, 0);
+			/* A rename writes into the open folder: out where the
+			   folder takes no writes. */
+			item_add(view, ACT_RENAME, L_("重命名"), "F2", count > 0 && writable, 0, 0);
 			item_add(view, ACT_COPY, L_("复制"), "Ctrl+C", count > 0, 0, 0);
 			item_add(view, ACT_CUT, L_("剪切"), "Ctrl+X", count > 0, 0, 0);
-			item_add(view, ACT_PASTE, L_("粘贴"), "Ctrl+V", clipboard, 0, 0);
-			item_add(view, ACT_TRASH, L_("移到回收站"), "Delete", count > 0, 0, 0);
+			item_add(view, ACT_PASTE, L_("粘贴"), "Ctrl+V", clipboard && writable, 0, 0);
+			/* Taking an entry out of the open folder writes there
+			   too: out where the folder takes no writes. */
+			item_add(view, ACT_TRASH, L_("移到回收站"), "Delete", count > 0 && writable, 0, 0);
 		}
 		item_add(view, ACT_ALL, L_("全选"), "Ctrl+A", b->total_count > 0, 0, 1);
 		return;
 	}
 	if (!view->wallpaper)
-		item_add(view, ACT_NEW, L_("新建文件夹"), "Ctrl+N", 1, 0, 0);
+		item_add(view, ACT_NEW, L_("新建文件夹"), "Ctrl+N", writable, 0, 0);
 	item_add(view, ACT_HIDDEN, L_("显示隐藏文件"), NULL, 1, b->show_hidden, 0);
 	item_add(view, ACT_ALL, L_("全选"), "Ctrl+A", b->total_count > 0, 0, 0);
 	item_add(view, ACT_REFRESH, L_("刷新"), "Ctrl+R", 1, 0, 0);
@@ -1474,6 +1840,18 @@ static enum files_ui_result menu_run(struct files_ui *view, const struct files_u
 	if (index < 0 || index >= (int)view->item_count || !view->items[index].enabled)
 		return FILES_UI_HANDLED;
 	action = view->items[index].action;
+	/* A device row's menu: its two answers go to the device the row
+	   stands for, not to the folder the window has open. */
+	if (view->menu_target <= -3) {
+		int device = -3 - view->menu_target;
+
+		menu_close(view);
+		if (action == ACT_EJECT)
+			eject_run(view, device);
+		else if (action == ACT_OPEN)
+			goto_device(view, device);
+		return FILES_UI_HANDLED;
+	}
 	menu_close(view);
 	return act(view, host, action);
 }
@@ -1582,7 +1960,7 @@ static int tool_shown(const struct files_ui *view, int tool)
 	if (tool == TOOL_USE)
 		return view->wallpaper;
 	if (view->wallpaper && (tool == TOOL_NEW || tool == TOOL_COPY || tool == TOOL_CUT ||
-				tool == TOOL_PASTE || tool == TOOL_DELETE))
+				tool == TOOL_PASTE || tool == TOOL_DELETE || tool == TOOL_EJECT))
 		return 0;
 	return 1;
 }
@@ -1597,10 +1975,14 @@ static int tool_enabled(const struct files_ui *view, int tool)
 	case TOOL_BACK: return file_browser_can_back(b);
 	case TOOL_FORWARD: return file_browser_can_forward(b);
 	case TOOL_UP: return file_browser_can_up(b);
-	case TOOL_NEW: return !b->in_trash;
+	/* The tools that write into the open folder are out where the folder
+	 * takes no writes (a place of root's, a read-only medium). */
+	case TOOL_NEW: return !b->in_trash && file_browser_dir_writable(b);
 	case TOOL_COPY: case TOOL_CUT: return (int)targets(view) > 0 && !b->in_trash;
-	case TOOL_PASTE: return file_browser_clipboard_count(b) > 0 && !b->in_trash;
-	case TOOL_DELETE: return (int)targets(view) > 0;
+	case TOOL_PASTE: return file_browser_clipboard_count(b) > 0 && !b->in_trash &&
+			      file_browser_dir_writable(b);
+	case TOOL_DELETE: return (int)targets(view) > 0 && file_browser_dir_writable(b);
+	case TOOL_EJECT: return eject_device_of() >= 0;
 	case TOOL_USE:
 		entry = index >= 0 ? file_browser_entry(b, (size_t)index) : NULL;
 		return entry && !S_ISDIR(entry->info.st_mode);
@@ -1615,6 +1997,7 @@ static int tool_glyph(int tool)
 	case TOOL_FORWARD: return GLYPH_FORWARD;
 	case TOOL_UP: return GLYPH_UP;
 	case TOOL_NEW: return GLYPH_NEW;
+	case TOOL_EJECT: return GLYPH_EJECT;
 	case TOOL_USE: return GLYPH_PICTURE;
 	case TOOL_SORT: return -1;
 	default: return -1;
@@ -1646,7 +2029,7 @@ static void toolbar_layout(const struct paint *p, struct files_ui *view)
 	for (int tool = TOOL_BACK; tool <= TOOL_UP; ++tool)
 		view->tool_rects[tool] = rect(tools[tool].x, FW_TOOLBAR_Y, width[tool], FW_TOOLBAR_H);
 	x = tools[TOOL_NEW].x;
-	for (int tool = TOOL_NEW; tool <= TOOL_DELETE; ++tool) {
+	for (int tool = TOOL_NEW; tool <= TOOL_EJECT; ++tool) {
 		if (tool == TOOL_USE)
 			continue;
 		if (!tool_shown(view, tool))
@@ -1664,12 +2047,27 @@ static void toolbar_layout(const struct paint *p, struct files_ui *view)
 		right -= width[tool] + 6;
 	}
 	/* The search box between them: from the table's place when the left
-	   row is short of it, else just past the row. */
+	   row is short of it, else just past the row. When the room left for
+	   it falls under the working width, the right row gives way - as far
+	   as the window's edge allows - so the box never lies over a button
+	   (a box over a button steals that button's clicks); what is left
+	   after that is the box's own, even when it is under the working
+	   width. The English words of the widest buttons keep short forms, so
+	   at the two sizes the shift never has to reach the edge. */
 	search_x = x - 8 + 16 > tools[TOOL_SEARCH].x ? x - 8 + 16 : tools[TOOL_SEARCH].x;
 	search_w = view->tool_rects[TOOL_SORT].x - 8 - search_x;
-	if (search_w < 120)
-		search_w = 120;
-	view->tool_rects[TOOL_SEARCH] = rect(search_x, FW_TOOLBAR_Y, search_w, FW_TOOLBAR_H);
+	if (search_w < FW_SEARCH_MIN) {
+		int shift = FW_SEARCH_MIN - search_w;
+		int edge_room = FW_WIDTH - (view->tool_rects[TOOL_HIDDEN].x +
+					    view->tool_rects[TOOL_HIDDEN].width);
+
+		if (shift > edge_room)
+			shift = edge_room > 0 ? edge_room : 0;
+		for (int tool = TOOL_HIDDEN; tool >= TOOL_SORT; --tool)
+			view->tool_rects[tool].x += shift;
+		search_w = view->tool_rects[TOOL_SORT].x - 8 - search_x;
+	}
+	view->tool_rects[TOOL_SEARCH] = rect(search_x, FW_TOOLBAR_Y, search_w > 0 ? search_w : 0, FW_TOOLBAR_H);
 }
 
 static void toolbar_draw(const struct paint *p, struct files_ui *view, const char *preedit)
@@ -1787,6 +2185,47 @@ static void sidebar_draw(struct paint *p, struct files_ui *view)
 	}
 	fill(p, rect(FW_PLACE_X + 14, y, FW_PLACE_W - 28, 1), 0, RULE);
 	y += 12;
+	/* A row per device the kernel has mounted under /media, under the
+	 * places and over the hints of the keys; the hints follow the devices
+	 * down and yield when the devices reach the bottom of the sidebar.
+	 * The wallpaper picker keeps the sidebar it has always had. */
+	if (!view->wallpaper) {
+		for (size_t i = 0; i < device_count; ++i) {
+			struct files_rect r = rect(FW_PLACE_X + 6, y + (int)i * FW_DEVICE_ROW,
+						   FW_PLACE_W - 12, FW_DEVICE_H);
+			const struct file_device_info *dev = &device_cache[i];
+			int current = (int)i == device_current;
+			uint32_t ink = current ? ACCENT : INK, paper = SIDE;
+
+			if (current) {
+				fill(p, r, 8, FOCUS);
+				fill(p, rect(r.x, r.y + 6, 3, r.height - 12), 1, ACCENT);
+				paper = FOCUS;
+			}
+			glyph(p, GLYPH_DEVICE, r.x + 8, r.y + (FW_DEVICE_H - 20) / 2, 20,
+			      current ? ACCENT : MUTE, paper);
+			{
+				/* The label is the mount point's own name, cut with the
+				 * ellipsis where it will not fit; a read-only medium
+				 * says so at the right edge, and the label keeps the
+				 * room that mark needs. */
+				int room = r.width - 40;
+
+				if (dev->readonly) {
+					const char *mark = L_("只读");
+					int mark_room = measure(p, 12, mark) + (desktop_lang_is_en() ? 12 : 6);
+
+					text_right(p, r.x + r.width - 8, r.y + (FW_DEVICE_H - 12) / 2, 12, DIM, mark);
+					room -= mark_room;
+				}
+				text(p, r.x + 34, r.y + (FW_DEVICE_H - 14) / 2, room, 14, ink, dev->label);
+			}
+		}
+		/* the hints follow the devices down; with no device the
+		 * sidebar is the one it has always been, to the pixel */
+		if (device_count)
+			y += (int)device_count * FW_DEVICE_ROW + 8;
+	}
 	{
 		/* The English words of the wider hints break at spaces and the
 		 * rows that follow follow them down; the Chinese rows keep
@@ -2089,6 +2528,13 @@ static void dialog_draw(struct paint *p, struct files_ui *view)
 		title = L_("清空回收站");
 		snprintf(body, sizeof(body), LN_("回收站里的 %zu 个项目将被彻底删除，之后无法恢复。", (long)view->dialog_count), view->dialog_count);
 		break;
+	case FILES_DIALOG_EJECT_BUSY:
+		/* The helper said the device is in use. The sentence is the
+		 * eject result's own - one source of the words about ejecting
+		 * - and the question offers one way out. */
+		title = L_("设备正在使用");
+		snprintf(body, sizeof(body), "%s", file_eject_result_text("E_BUSY"));
+		break;
 	default:
 		body[0] = '\0';
 		break;
@@ -2110,11 +2556,18 @@ static void dialog_draw(struct paint *p, struct files_ui *view)
 			      view->dialog != FILES_DIALOG_PASTE &&
 			      view->dialog != FILES_DIALOG_RESTORE &&
 			      view->dialog != FILES_DIALOG_MERGE &&
-			      view->dialog != FILES_DIALOG_MERGE_ASK) ||
+			      view->dialog != FILES_DIALOG_MERGE_ASK &&
+			      view->dialog != FILES_DIALOG_EJECT_BUSY) ||
 			     (item == 1 && view->dialog == FILES_DIALOG_MERGE);
+		/* The label of a button, in the tier on show: the factory tier
+		 * takes the size whose strokes stay whole (see
+		 * FW_DIALOG_LABEL); the English words keep the size that fits
+		 * their longest one on the button. */
+		int label_size = desktop_lang_is_en() ? 16 : FW_DIALOG_LABEL;
 
 		fill(p, b, 8, current ? (danger ? WARN : ACCENT) : HOVER);
-		text(p, b.x, b.y + (b.height - 16) / 2, b.width, 16, current ? BLANK : INK, L_(dialog_label(view, item)));
+		text(p, b.x, b.y + (b.height - label_size) / 2, b.width, label_size,
+		     current ? BLANK : INK, L_(dialog_label(view, item)));
 	}
 }
 
@@ -2122,6 +2575,7 @@ void files_ui_draw(struct files_ui *view, struct surface *s, int left, int top, 
 {
 	struct paint paint = { s, left, top };
 
+	devices_refresh(&view->browser);
 	toolbar_draw(&paint, view, preedit);
 	path_draw(&paint, view);
 	sidebar_draw(&paint, view);
@@ -2206,8 +2660,15 @@ static enum files_ui_result tool_run(struct files_ui *view, const struct files_u
 	const struct file_entry *entry;
 	int index = focused(view);
 
-	if (!tool_enabled(view, tool))
+	if (!tool_enabled(view, tool)) {
+		/* A tool that writes into the open folder says why it is out
+		 * here, in one line of the status line (a place of root's, a
+		 * read-only medium); the rest stays quiet, as before. */
+		if ((tool == TOOL_NEW || tool == TOOL_PASTE) && !b->in_trash &&
+		    !file_browser_dir_writable(b))
+			say(view, 1, "%s", L_("这个文件夹不能写入，不能在这里新建或粘贴。"));
 		return FILES_UI_HANDLED;
+	}
 	switch (tool) {
 	case TOOL_BACK: moved(view, file_browser_back(b), L_("后退失败")); break;
 	case TOOL_FORWARD: moved(view, file_browser_forward(b), L_("前进失败")); break;
@@ -2222,6 +2683,7 @@ static enum files_ui_result tool_run(struct files_ui *view, const struct files_u
 		else
 			trash(view);
 		break;
+	case TOOL_EJECT: eject_run(view, eject_device_of()); break;
 	case TOOL_USE:
 		entry = index >= 0 ? file_browser_entry(b, (size_t)index) : NULL;
 		return entry && !S_ISDIR(entry->info.st_mode) ? choose(view, host, entry) : FILES_UI_HANDLED;
@@ -2281,6 +2743,15 @@ enum files_ui_result files_ui_click(struct files_ui *view, const struct files_ui
 			goto_place(view, (enum file_place)place);
 			return FILES_UI_HANDLED;
 		}
+	{
+		int device = device_row_at(at_x, at_y);
+
+		if (device >= 0) {
+			view->last_row = -1;
+			goto_device(view, device);
+			return FILES_UI_HANDLED;
+		}
+	}
 	for (size_t i = 0; i < view->crumb_count; ++i)
 		if (inside(view->crumbs[i], at_x, at_y)) {
 			view->last_row = -1;
@@ -2331,6 +2802,14 @@ enum files_ui_result files_ui_context(struct files_ui *view, const struct files_
 	if (inside(place_rect(FILE_PLACE_TRASH), at_x, at_y)) {
 		menu_open(view, FILES_MENU_CONTEXT, -2, at_x, at_y);
 		return FILES_UI_HANDLED;
+	}
+	{
+		int device = device_row_at(at_x, at_y);
+
+		if (device >= 0) {
+			menu_open(view, FILES_MENU_CONTEXT, -3 - device, at_x, at_y);
+			return FILES_UI_HANDLED;
+		}
 	}
 	row = row_at(view, at_x, at_y);
 	if (row >= 0 && !file_browser_is_selected(b, (size_t)row))

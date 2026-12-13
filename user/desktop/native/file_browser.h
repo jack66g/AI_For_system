@@ -307,6 +307,43 @@ int file_browser_restore_conflict(const struct file_browser *, const char *trash
  * 替换), 0 when it would not, and -1 when it cannot be told. */
 int file_browser_restore_file_on_folder(const struct file_browser *, const char *trash_name);
 
+/* The removable devices of the sidebar. `label` is the mount point's own
+ * last name - the purified volume label the helper mounted by - and is what
+ * the sidebar shows; `path` is where the device hangs, `fstype` the kind of
+ * filesystem it carries, `readonly` whether it is mounted read-only (an
+ * optical disc, or a medium the configuration holds read-only). */
+struct file_device_info {
+	char label[NAME_MAX + 1];
+	char path[PATH_MAX];
+	char fstype[16];
+	int readonly;
+};
+
+/* The removable devices mounted one level under /media, from the kernel's
+ * mount table (/proc/self/mountinfo). The helper's registry is root's own
+ * record and the window - running as the seat user - reads nothing of it:
+ * the mount table is the one source both the user can see and the window
+ * may trust. The devices are sorted by their mount point's name, whatever
+ * order the kernel lists the mounts in. Returns how many devices were
+ * found; `out` (when not NULL) holds at most `cap` of them, so the window
+ * can ask with a NULL to size a table of its own. */
+size_t file_browser_device_list(struct file_device_info out[], size_t cap);
+/* The same list out of the text of a mount table - the lines of
+ * /proc/self/mountinfo, each read as
+ * `id parent major:minor root mountpoint options... - fstype source opts...`.
+ * The \040-style octal escapes of a mount point's name are decoded, so a
+ * volume labelled with a space shows as the name the user knows. A mount
+ * point deeper than one level under /media, or outside it, is not a device
+ * of the sidebar. */
+size_t file_browser_device_list_from(const char *mountinfo,
+				     struct file_device_info out[], size_t cap);
+
+/* Whether the open directory takes the user's writes (1) or not (0): a
+ * folder of root's own (/media is) and a read-only medium say no. The
+ * window keeps the tools that would write into the open folder out of the
+ * user's way where this says no. */
+int file_browser_dir_writable(const struct file_browser *b);
+
 /* The sentence for one result of the eject helper (aik-automount), in the
  * language of the desktop. The helper runs as root and answers its caller
  * with one stable ASCII code on stdout - never a sentence - because the
@@ -314,7 +351,7 @@ int file_browser_restore_file_on_folder(const struct file_browser *, const char 
  * reads are chosen here, through L_(). `code` is the helper's code ("OK",
  * "E_BUSY", ...). A code that is not known, an empty string and NULL all get
  * the plain "eject failed" sentence, so a newer helper never shows a raw
- * code. The eject call itself is not in the tree yet (design P3). */
+ * code. The call into the helper is the Files window's (files_ui.c). */
 const char *file_eject_result_text(const char *code);
 
 /* The same sentences, but for code "OK" the kind of device decides the

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 #define _POSIX_C_SOURCE 200809L
 #include "file_browser.h"
+#include "file_browser_test.h"
 #include "desktop_lang.h"
 #include "ui_lang.h"
 
@@ -9,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 static int key_for(const struct file_browser *b, const char *name)
@@ -216,6 +218,101 @@ int main(int argc, char **argv)
 		assert(!strcmp(file_eject_result_text_for("OK", 1), "已安全弹出，可以取出光盘了。"));
 	}
 	puts("Eject result text: the helper's codes become Chinese or English sentences (15 codes + fallback); no raw code, and no Chinese on the English desktop. The success sentence follows the kind of device: a disc drive takes the disc out.");
+
+	/* The devices of the sidebar, out of the text of a mount table. Nothing
+	 * is mounted here and the kernel's table is never opened: the parse is
+	 * fed the lines of /proc/self/mountinfo and asked for the devices of
+	 * the sidebar. A device hangs at /media/<name>, one level under /media;
+	 * the name is the mount point's own, its octal escapes decoded; the
+	 * rows go out by name; a mount held read-only - by the kernel's own
+	 * mount options or by the superblock's - carries the read-only mark. */
+	{
+		static const char *const one =
+			"36 35 0:22 / /media/b-disk rw,relatime shared:1 - vfat /dev/sdb1 rw,uid=1000\n";
+		static const char *const two =
+			"36 35 0:22 / /media/b-disk rw,relatime shared:1 - vfat /dev/sdb1 rw,uid=1000\n"
+			"37 35 0:23 / /media/a-disk ro,relatime shared:2 - iso9660 /dev/sr0 ro\n";
+		static const char *const strangers =
+			"36 35 0:22 / / rw,relatime - ext4 /dev/sda1 rw\n"
+			"37 35 0:23 / /media rw,relatime - ext4 /dev/sda1 rw\n"
+			"38 35 0:24 / /media/usb/deep rw,relatime - vfat /dev/sdc1 rw\n"
+			"39 35 0:25 / /mnt/stick rw,relatime - vfat /dev/sdd1 rw\n"
+			"40 35 0:26 / /media/ rw,relatime - vfat /dev/sde1 rw\n";
+		static const char *const escaped =
+			"41 35 0:27 / /media/my\\040disk rw,relatime - vfat /dev/sdf1 rw\n";
+		static const char *const escaped_slash =
+			"42 35 0:28 / /media/back\\134slash rw,relatime - vfat /dev/sdg1 rw\n";
+		static const char *const escaped_tab =
+			"47 35 0:33 / /media/with\\011tab rw,relatime - vfat /dev/sdk1 rw\n";
+		static const char *const escaped_nl =
+			"48 35 0:34 / /media/line\\012break rw,relatime - vfat /dev/sdl1 rw\n";
+		static const char *const super_ro =
+			"43 35 0:29 / /media/ro-super rw,relatime - vfat /dev/sdh1 rw,ro\n";
+		static const char *const twin =
+			"44 35 0:30 / /media/twin rw,relatime - vfat /dev/sdi1 rw\n"
+			"45 35 0:31 / /media/twin rw,relatime - vfat /dev/sdi1 rw\n";
+		static const char *const broken =
+			"this line is not a mount\n"
+			"46 35 0:32 / /media/kept rw,relatime - vfat /dev/sdj1 rw\n"
+			"\n";
+		struct file_device_info devices[8];
+		struct file_browser w = {0};
+		char locked[4096];
+
+		assert(file_browser_device_list_from(NULL, devices, 8) == 0);
+		assert(file_browser_device_list_from("", devices, 8) == 0);
+		assert(file_browser_device_list_from(strangers, devices, 8) == 0);
+
+		assert(file_browser_device_list_from(one, devices, 8) == 1);
+		assert(!strcmp(devices[0].label, "b-disk") && !strcmp(devices[0].path, "/media/b-disk"));
+		assert(!strcmp(devices[0].fstype, "vfat") && !devices[0].readonly);
+
+		assert(file_browser_device_list_from(two, devices, 8) == 2);
+		assert(!strcmp(devices[0].label, "a-disk") && !strcmp(devices[1].label, "b-disk"));
+		assert(!strcmp(devices[0].fstype, "iso9660") && devices[0].readonly);
+		assert(!devices[1].readonly);
+
+		assert(file_browser_device_list_from(two, NULL, 8) == 2);
+		assert(file_browser_device_list_from(two, devices, 1) == 2);
+		/* a table smaller than the list keeps the first ones the table
+		 * names (here b-disk) */
+		assert(!strcmp(devices[0].label, "b-disk"));
+
+		assert(file_browser_device_list_from(escaped, devices, 8) == 1);
+		assert(!strcmp(devices[0].label, "my disk"));
+		assert(file_browser_device_list_from(escaped_slash, devices, 8) == 1);
+		assert(!strcmp(devices[0].label, "back\\slash"));
+		assert(file_browser_device_list_from(escaped_tab, devices, 8) == 1);
+		assert(!strcmp(devices[0].label, "with\ttab"));
+		assert(file_browser_device_list_from(escaped_nl, devices, 8) == 1);
+		assert(!strcmp(devices[0].label, "line\nbreak"));
+		assert(file_browser_device_list_from(super_ro, devices, 8) == 1);
+		assert(devices[0].readonly);
+		assert(file_browser_device_list_from(twin, devices, 8) == 1);
+		assert(file_browser_device_list_from(broken, devices, 8) == 1);
+		assert(!strcmp(devices[0].label, "kept"));
+
+		/* The factory's list, with the table a test hands over in its
+		 * place; NULL hands the kernel's table back. */
+		file_browser_test_mountinfo(one);
+		assert(file_browser_device_list(devices, 8) == 1);
+		assert(!strcmp(devices[0].label, "b-disk"));
+		file_browser_test_mountinfo(NULL);
+		assert(file_browser_device_list(devices, 8) <= 8);
+
+		/* Whether the open folder takes the user's writes: the tree of
+		 * the test does, a folder held read-only here does not. */
+		snprintf(locked, sizeof(locked), "%s/locked", argv[1]);
+		assert(mkdir(locked, 0700) == 0);
+		assert(chmod(locked, 0500) == 0);
+		assert(!file_browser_open(&w, argv[1]));
+		assert(file_browser_dir_writable(&w));
+		assert(!file_browser_navigate(&w, locked));
+		assert(!file_browser_dir_writable(&w));
+		assert(chmod(locked, 0700) == 0);
+		assert(rmdir(locked) == 0);
+		file_browser_close(&w);
+	}
 
 	puts("File browser: metadata, keyboard paging, ancestor navigation, focus restoration and symlink replacement passed.");
 	return 0;

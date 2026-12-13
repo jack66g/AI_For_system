@@ -882,7 +882,7 @@ X11 时钟 Ctrl+W	X11 clock Ctrl+W
 长消息显示预览	Long messages show a preview
 附件	Attachments
 降序排列	descending order
-隐藏文件	Hidden files
+隐藏文件	Hidden
 需要先在文字控制台配置模型。草稿已保留。	Configure a model in the text console first. Draft kept.
 需要图形会话	Needs a graphics session
 需要桌面启动服务	Needs the desktop launcher

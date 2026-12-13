@@ -852,6 +852,246 @@ void file_browser_list_places(const struct file_browser *b,
 		(void)file_browser_place_info(b, (enum file_place)i, &out[i]);
 }
 
+/* -------------------------------------------------------------------------
+ * Removable devices: what the kernel's mount table says
+ * -------------------------------------------------------------------------
+ * The sidebar lists one row per device mounted under /media, and the eject
+ * tool asks for the device the open folder lies in; both read the same list
+ * here. It comes from /proc/self/mountinfo alone. The helper's registry of
+ * mounted media is root's own record, and the window - running as the seat
+ * user - neither reads it nor depends on it: the mount table is the one
+ * source of devices the user's own permissions can see. */
+
+/* A whole option list is one mountinfo field: `rw,relatime`. `ro` says the
+ * mount is held read-only, as a member of the list, never as a piece of a
+ * longer word (a "relatime" is not a ro). */
+/* The mount point's own last name: what the helper purified and mounted by
+   (a volume label, or a UUID where the label was unusable). */
+static void device_label(const char *path, char *out, size_t cap)
+{
+	const char *slash = strrchr(path, '/');
+
+	copy_str(out, cap, slash && slash[1] ? slash + 1 : path);
+}
+
+static int options_hold_ro(const char *start, const char *end)
+{
+	const char *at = start;
+
+	while (at < end) {
+		const char *comma = memchr(at, ',', (size_t)(end - at));
+		const char *stop = comma ? comma : end;
+
+		if (stop - at == 2 && at[0] == 'r' && at[1] == 'o')
+			return 1;
+		if (!comma)
+			break;
+		at = comma + 1;
+	}
+	return 0;
+}
+
+/* The kernel writes the special bytes of a name - space, tab, newline and
+ * the backslash itself - as a backslash and three octal digits (\040 for a
+ * space, \134 for the backslash). The sidebar shows the name the user knows,
+ * so the escapes go back to the bytes they stand for. */
+static void mount_point_unescape(const char *in, char *out, size_t cap)
+{
+	size_t used = 0;
+
+	while (*in && used + 1 < cap) {
+		if (in[0] == '\\' && in[1] >= '0' && in[1] <= '7' &&
+		    in[2] >= '0' && in[2] <= '7' && in[3] >= '0' && in[3] <= '7') {
+			out[used++] = (char)((in[1] - '0') * 64 + (in[2] - '0') * 8 + (in[3] - '0'));
+			in += 4;
+		} else {
+			out[used++] = *in++;
+		}
+	}
+	out[used] = '\0';
+}
+
+/* One line of the mount table:
+ *   36 35 0:22 / /media/usb0 rw,relatime shared:1 - vfat /dev/sdb1 rw,uid=1000
+ * The fields the sidebar needs: the mount point (the fifth), and past the
+ * dash the kind of filesystem and the superblock options; the per-mount
+ * options in front of the dash hold the ro of a mount the kernel itself
+ * holds read-only. */
+static int device_from_line(const char *line, struct file_device_info *out)
+{
+	char path[PATH_MAX], fstype[sizeof(out->fstype)] = "";
+	const char *at = line;
+	int field = 0, past_dash = 0, fields_past_dash = 0, readonly = 0;
+	int have_path = 0, have_fstype = 0;
+
+	while (*at && *at != '\n') {
+		const char *start = at;
+
+		while (*at && *at != '\n' && *at != ' ')
+			++at;
+		++field;
+		if (!past_dash) {
+			if (*start == '-' && at - start == 1) {
+				past_dash = 1;
+			} else if (field == 5) {
+				char raw[PATH_MAX];
+				size_t len = (size_t)(at - start);
+
+				if (len >= sizeof(raw))
+					return 0;
+				memcpy(raw, start, len);
+				raw[len] = '\0';
+				mount_point_unescape(raw, path, sizeof(path));
+				have_path = 1;
+			} else if (field > 5 && options_hold_ro(start, at)) {
+				readonly = 1;
+			}
+		} else if (++fields_past_dash == 1) {
+			size_t len = (size_t)(at - start);
+
+			if (len >= sizeof(fstype))
+				len = sizeof(fstype) - 1;
+			memcpy(fstype, start, len);
+			fstype[len] = '\0';
+			have_fstype = 1;
+		} else if (fields_past_dash >= 3 && options_hold_ro(start, at)) {
+			readonly = 1;
+		}
+		while (*at == ' ')
+			++at;
+	}
+	if (!have_path || !have_fstype)
+		return 0;
+	/* A device of the sidebar hangs at /media/<name> - one level under
+	   /media, and the name holds no slash of its own. */
+	if (strncmp(path, "/media/", 7) || !path[7] || strchr(path + 7, '/'))
+		return 0;
+	memset(out, 0, sizeof(*out));
+	device_label(path, out->label, sizeof(out->label));
+	copy_str(out->path, sizeof(out->path), path);
+	copy_str(out->fstype, sizeof(out->fstype), fstype);
+	out->readonly = readonly;
+	return 1;
+}
+
+static int device_order(const void *a, const void *b)
+{
+	return strcmp(((const struct file_device_info *)a)->path,
+		      ((const struct file_device_info *)b)->path);
+}
+
+size_t file_browser_device_list_from(const char *mountinfo, struct file_device_info out[],
+				     size_t cap)
+{
+	size_t count = 0, kept = 0;
+	const char *line = mountinfo;
+
+	if (!mountinfo)
+		return 0;
+	while (*line) {
+		struct file_device_info dev;
+		const char *next = strchr(line, '\n');
+		size_t len = next ? (size_t)(next - line) + 1 : strlen(line);
+		char buf[1024];
+		size_t seen;
+
+		if (len < sizeof(buf)) {
+			memcpy(buf, line, len);
+			buf[len] = '\0';
+			if (device_from_line(buf, &dev)) {
+				/* One row per mount point: the same place listed
+				   twice (a bind of it) is the device once. */
+				for (seen = 0; out && seen < kept; ++seen)
+					if (!strcmp(out[seen].path, dev.path))
+						break;
+				if (!(out && seen < kept)) {
+					if (out && kept < cap)
+						out[kept++] = dev;
+					++count;
+				}
+			}
+		}
+		line += len;
+	}
+	if (kept)
+		qsort(out, kept, sizeof(*out), device_order);
+	return count;
+}
+
+#ifdef AIK_FILE_BROWSER_TEST
+/* The mount table a test handed over, in place of the kernel's (the tests'
+   hook header declares the setter). NULL puts the factory's table back. */
+static char *file_test_mountinfo;
+
+void file_browser_test_mountinfo(const char *text)
+{
+	free(file_test_mountinfo);
+	file_test_mountinfo = text ? strdup_local(text) : NULL;
+}
+#endif
+
+size_t file_browser_device_list(struct file_device_info out[], size_t cap)
+{
+	char *text = NULL;
+	size_t count;
+
+#ifdef AIK_FILE_BROWSER_TEST
+	if (file_test_mountinfo) {
+		count = file_browser_device_list_from(file_test_mountinfo, out, cap);
+		return count;
+	}
+#endif
+	{
+		FILE *table = fopen("/proc/self/mountinfo", "r");
+		size_t size = 0, room = 8192;
+
+		if (!table)
+			return 0;
+		text = malloc(room);
+		if (!text) {
+			fclose(table);
+			return 0;
+		}
+		for (;;) {
+			size_t got = fread(text + size, 1, room - size - 1, table);
+
+			size += got;
+			if (size + 1 < room)
+				break;
+			/* A fuller table than the room: grow once more, a
+			   machine with very many mounts still gets its list. */
+			if (room >= (size_t)1 << 22) {
+				free(text);
+				fclose(table);
+				return 0;
+			}
+			{
+				char *fuller = realloc(text, room * 2);
+
+				if (!fuller) {
+					free(text);
+					fclose(table);
+					return 0;
+				}
+				text = fuller;
+				room *= 2;
+			}
+		}
+		fclose(table);
+		text[size] = '\0';
+	}
+	count = file_browser_device_list_from(text, out, cap);
+	free(text);
+	return count;
+}
+
+int file_browser_dir_writable(const struct file_browser *b)
+{
+	if (!b || !b->current_path[0])
+		return 0;
+	return access(b->current_path, W_OK) == 0;
+}
+
 static int is_at_trash_root(const struct file_browser *b)
 {
 	char trash_files[PATH_MAX], canon_trash[PATH_MAX];
