@@ -208,8 +208,7 @@
    BuildID/md5（`.text/.rodata/.data` 相同）。对账在仓根路径执行时才有
    逐字节意义；换路径跑出的 DRIFT 请看"code-identical"注记，不要据此改
    数字。差异只来自调试信息里的编译目录和随之变化的 build-id；编译标志加上
-   `-ffile-prefix-map=<检出根>=.` 之后两个路径的产物逐字节相同（已实验，
-   尚未落进 Makefile）。原因、实验与放行口径的备选见
+   `-ffile-prefix-map=<检出根>=.` 之后两个路径的产物逐字节相同（已实验；2026-12-13 起标志已落进顶层 Makefile）。原因、实验与放行口径的备选见
    `docs/architecture/engineering/build-reproducibility.md`，对拍工具是 `build/build_repro_compare.py`。
 2. **刷新不代跑构建**：刷新脚本只装已存在的仓内产物；缺失即停并打印
    `recipe`。打 ISO 前必须先完成 §4 第 1 步。

@@ -13,6 +13,7 @@
 #
 # 纪律（docs/architecture/engineering/tree-charter.md）：
 #   - 本文件不写死任何构建机绝对路径：一律 $(CURDIR) / $(HOME) / 可覆盖变量。
+#   - 新增的 CC 与 CXX 两行导出只展开 $(CURDIR)，不引入任何构建机绝对路径。
 #   - 组件清单与依赖顺序单点在本文件；子 Makefile 的规则语义零修改。
 #   - 构建全部串行（-j1）：smehttp 家族与仓内静态库不容并发写。
 #   - make iso 只能在打版机以 root 跑，且由主会话串行独占（不与其他台架并发）。
@@ -20,6 +21,8 @@
 .DEFAULT_GOAL := help
 
 SHELL := /bin/bash
+export CC := cc -ffile-prefix-map=$(CURDIR)=.
+export CXX := c++ -ffile-prefix-map=$(CURDIR)=.
 
 AI_RUNTIME := user/ai-runtime
 INPUT_METHOD := user/input-method
