@@ -8,9 +8,14 @@ CC ?= cc
 AI_SUITE := $(ROOT)/tests/ai-runtime/suite
 STORAGE_LIB := $(ROOT)/user/shared/storage/libaikstore.a
 
-.PHONY: inventory automount console desktop web-demo x11 packaging ai-runtime api-act catalog
+.PHONY: inventory automount console desktop web-demo x11 packaging ai-runtime api-act catalog catalog-check
 inventory:
 	@cat "$(ROOT)/tests/catalog.tsv"
+# B0: the thin wrapper gate over tests/catalog.tsv (per-row git ls-files
+# counts only; whole-tree coverage belongs to make_map.py --check). Not
+# wired into the gate script; the lead runs it once on the gate tree.
+catalog-check:
+	python3 "$(ROOT)/tools/test_catalog_map.py" --repo "$(ROOT)"
 
 automount:
 # AM-1: 可移动介质自动挂载（先编出厂件——接线检查跑的就是它，对着旧的出厂件
@@ -196,6 +201,7 @@ packaging:
 	python3 "$(ROOT)/tests/packaging/test_ssh_ai.py"
 	python3 "$(ROOT)/tests/packaging/test_image_manifest.py"
 	python3 "$(ROOT)/tests/packaging/test_edition_fixture.py"
+	python3 "$(ROOT)/tests/packaging/test_no_tests_in_image.py"
 
 # B5-3：netlink 人类写面（固定面/审计/非 tty/EACCES）+ 既有 batch 编码。
 # 新套件直接链 cmd_netlink.c 的 NL_CTRL_PARSE_ONLY 纯函数面，无需 AI 内核。

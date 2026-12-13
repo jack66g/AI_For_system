@@ -155,6 +155,8 @@ test:
 		run "mem-$${d%%:*}" $(MAKE) -C "$${d#*:}" -j1 test; \
 	done; \
 	run audit-occ-capabilities python3 tools/audit_occ_capabilities.py --check; \
+	run third-party-lock-selftest python3 build/third_party_lock.py --selftest; \
+	run build-repro-compare-selftest python3 build/build_repro_compare.py --selftest; \
 	run world-artifacts-check sh tools/test_check_world_artifacts.sh; \
 	printf '\nSUMMARY: pass=%d fail=%d\n' "$$pass" "$$fail"; \
 	if [ "$$fail" -ne 0 ]; then printf 'FAILED:%s\n' "$$failed"; exit 1; fi; \
@@ -168,6 +170,7 @@ check:
 	bash tools/check_tree.sh
 	@echo "== [check] 出厂能力审计（audit_occ_capabilities --check）=="
 	python3 tools/audit_occ_capabilities.py --check
+	python3 build/gen_catalog_snapshot.py --selftest
 	@echo "check: 两道门全过"
 
 # ===========================================================================
