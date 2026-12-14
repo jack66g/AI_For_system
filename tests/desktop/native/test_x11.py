@@ -204,13 +204,14 @@ def exercise_desktop(directory, server, working):
         marker = read_until(preview, output, "Recent messages (1)")
         read_until(preview, output, "Graphical frame ready.", marker)
 
-        def press(payload, marker="Graphical frame ready."):
+        def press(payload, marker="Graphical frame ready.", seconds=30):
+            # The software-emulated bench needs wider anti-hang windows.
             while select.select([preview.stdout], [], [], 0)[0]:
                 chunk = os.read(preview.stdout.fileno(), 8192)
                 assert chunk
                 output.extend(chunk)
             os.write(master, payload)
-            return read_until(preview, output, marker, len(output))
+            return read_until(preview, output, marker, len(output), seconds)
 
         press(b"\x1b[19~", "Canvas opened.")
         press(b"m", "Application picker opened.")

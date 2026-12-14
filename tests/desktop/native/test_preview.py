@@ -21,9 +21,10 @@ FACE = sys.argv[5]
 PNG_HEADER = b"\x89PNG\r\n\x1a\n"
 
 
-def read_until(process, output, target, start=0):
+def read_until(process, output, target, start=0, seconds=8):
     wanted = target.encode("utf-8")
-    end = time.monotonic() + 8
+    # The wait window is an anti-hang guard, not a speed assertion.
+    end = time.monotonic() + seconds
     while True:
         found = output.find(wanted, start)
         if found >= 0:
