@@ -696,12 +696,12 @@ static int occ_binary_path(char *out, size_t cap)
 	slash = strrchr(exe, '/');
 	if (!slash)
 		return -1;
-	*slash = ' ';			/* …/tests/ai-runtime/occ/tests */
+	*slash = '\0';			/* …/tests/ai-runtime/occ/tests */
 	for (int up = 0; up < 4; up++) {
 		slash = strrchr(exe, '/');
 		if (!slash)
 			return -1;
-		*slash = ' ';
+		*slash = '\0';
 	}
 	if (snprintf(out, cap, "%s/user/ai-runtime/occ/occ", exe) >= (int)cap)
 		return -1;
