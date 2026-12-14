@@ -20,7 +20,7 @@
 #       拒绝；passwd 恰一行；家目录属主 uid=passwd uid（曾出孤儿家
 #       目录属旧 uid）；shadow 哈希=gate 哈希。
 set -u
-cd "$(dirname "$0")/../../../../user/services/aikctl" || exit 2          # → user/services/aikctl
+cd "$(dirname "$0")/../../../user/services/aikctl" || exit 2          # → user/services/aikctl
 AIKCTL="python3 ./aikctl"
 
 [ "$(id -u)" = 0 ] || { echo "需要 root（sudo sh $0）"; exit 2; }

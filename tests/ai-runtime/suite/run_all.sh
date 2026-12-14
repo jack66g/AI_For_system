@@ -142,7 +142,7 @@ echo "== T9e factory gate (ac 三件出厂资产) =="
 # 门依赖 autocondense 构建产物；先构建（复核指引在 flock 下跑 run_all，
 # 此处不再嵌套 flock 防死锁）。构建失败 → 门因二进制缺失如实 FAIL。
 make -C "$agent/../../user/ai-runtime/context" all > /tmp/aik-ac-build.log 2>&1
-if timeout 120 bash "$repo/tests/ai-runtime/occ/tests/t9d_factory_gate.sh" \
+if timeout 120 bash "$repo/tests/ai-runtime/occ/t9d_factory_gate.sh" \
         > /tmp/aik-t9d_factory_gate.log 2>&1; then
     echo "PASS t9d_factory_gate"
     pass=$((pass + 1))
@@ -255,7 +255,7 @@ echo "== L1 data three-layer bench (DATA-L1-DESIGN §4) =="
 # pyarrow = 如实 FAIL 非跳过。
 if AIKCTL="$repo/user/services/aikctl/aikctl" AIK_GCM="$agent/aik-gcm" \
    AISTREAMD="$repo/user/services/event-stream/aistreamd" \
-   AI_INJECT="$repo/tests/services/event-stream/tests/ai_inject" \
+   AI_INJECT="$repo/tests/services/event-stream/ai_inject" \
    timeout 600 python3 "$here/l1_data_bench.py" > /tmp/aik-l1_data_bench.log 2>&1; then
     echo "PASS l1_data_bench"
     pass=$((pass + 1))

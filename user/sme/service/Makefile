@@ -7,7 +7,7 @@
 # 构建串行：本目录显式 .NOTPARALLEL，子 make 也带 -j1。
 #
 #   make -C user/sme/service -j1 all       # libaiksmehttp.a + smehttp + aikd
-#   make -C user/sme/service -j1 test      # 构建并运行 ../../../tests/sme/service/tests/test_http
+#   make -C user/sme/service -j1 test      # 构建并运行 ../../../tests/sme/service/test_http
 #   make -C user/sme/service -j1 clean all test
 #
 # T7a：aikd = 同一 main.c/seed.c 的第二链接名（镜像内部署名，装
@@ -32,7 +32,7 @@ ENG_LIB := ../engine/libaikengine.a
 LIB := libaiksmehttp.a
 OBJS := http.o routes.o routes_config.o routes_extra.o
 BINS := smehttp aikd
-TESTS := ../../../tests/sme/service/tests/test_http
+TESTS := ../../../tests/sme/service/test_http
 
 all: $(LIB) $(BINS)
 
@@ -78,13 +78,13 @@ $(SME_LIB): $(STORE_LIB) FORCE
 $(ENG_LIB): $(SME_LIB) $(RETR_LIB) $(SPACE_LIB) $(STORE_LIB) FORCE
 	$(MAKE) -C ../engine -j1 all
 
-../../../tests/sme/service/tests/test_http: ../../../tests/sme/service/tests/test_http.c $(LIB) $(ENG_LIB) $(SME_LIB) \
+../../../tests/sme/service/test_http: ../../../tests/sme/service/test_http.c $(LIB) $(ENG_LIB) $(SME_LIB) \
 	$(RETR_LIB) $(SPACE_LIB) $(STORE_LIB)
-	$(CC) $(CFLAGS) -o $@ ../../../tests/sme/service/tests/test_http.c $(LIB) $(ENG_LIB) \
+	$(CC) $(CFLAGS) -o $@ ../../../tests/sme/service/test_http.c $(LIB) $(ENG_LIB) \
 		$(SME_LIB) $(RETR_LIB) $(SPACE_LIB) $(STORE_LIB) $(LDLIBS)
 
 test: $(TESTS) $(BINS)
-	../../../tests/sme/service/tests/test_http
+	../../../tests/sme/service/test_http
 
 clean:
 	rm -f $(OBJS) seed.o $(LIB) $(BINS) $(TESTS)

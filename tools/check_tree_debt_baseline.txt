@@ -72,7 +72,7 @@ user/ai-runtime/executor/tools.json	3	0	3
 user/ai-runtime/executor/tools.openai.json	3	0	3
 tests/ai-runtime/sandbox/qemu/w42-build-initramfs.sh	1	1	0
 tests/ai-runtime/sandbox/qemu/w42-qemu-drill.sh	2	2	0
-tests/ai-runtime/sandbox/tests/qemu/w64-qemu-drill.sh	2	2	0
+tests/ai-runtime/sandbox/qemu/w64-qemu-drill.sh	2	2	0
 tests/ai-runtime/sandbox/w42-sandbox-live-test.sh	3	0	3
 user/shared/include/tools/net_range.h	1	0	1
 w6i-tools/build-iso.sh	24	24	0

@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """AM-1: aikctl media list 单测（fixture mountinfo + 注册表；零真挂载）。
 
-用法：python3 tests/services/aikctl/tests/test_media_list.py
+用法：python3 tests/services/aikctl/test_media_list.py
 （console 汇总目标调用；unittest 兼容 tests/packaging 风格。）
 """
 import io

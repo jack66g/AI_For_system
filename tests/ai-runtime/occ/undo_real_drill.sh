@@ -18,7 +18,7 @@
 #
 # 夹具 /tmp/occ-b2-drills/real/（授权范围）；不碰生产数据；key 不落日志。
 set -u
-cd "$(dirname "$0")/.." || exit 1
+cd "$(dirname "$0")" || exit 1
 OCCDIR=$(pwd)/../../../user/ai-runtime/occ
 
 R=/tmp/occ-b2-drills/real

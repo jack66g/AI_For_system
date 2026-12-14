@@ -22,7 +22,7 @@
 # mock 监听 127.0.0.2（同 retry_drill 惯例）；输出 JSON 摘要到
 # stdout 末行（供 BLLM-REPORT §7 引数）。
 set -u
-cd "$(dirname "$0")/.." || exit 1
+cd "$(dirname "$0")" || exit 1
 OCCDIR=$(pwd)/../../../user/ai-runtime/occ
 
 ROOT=/tmp/occ-bllm-conc

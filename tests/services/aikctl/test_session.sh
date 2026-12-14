@@ -8,7 +8,7 @@
 # 与空名行滤出 → 尾零头诚实警告 → wtmp 注明 → --json 键断言 →
 # 缺席态人话 rc0。
 set -u
-cd "$(dirname "$0")/../../../../user/services/aikctl" || exit 2          # → user/services/aikctl
+cd "$(dirname "$0")/../../../user/services/aikctl" || exit 2          # → user/services/aikctl
 AIKCTL="python3 ./aikctl"
 
 T=$(mktemp -d /tmp/p2b-sess.XXXXXX)

@@ -6,7 +6,7 @@
 # B5/W2 起桌面聊天走 `occ --desktop-chat` 子进程（席位用户身份），
 # desktopd 不再直连模型端点：cloud/http http_client 与
 # third_party/mbedtls 已从本组件移除（不再出网，也不再需要 TLS 底座）。
-# 源文件通配 dt*.c 入库;测试三件在 tests/desktop/web-demo/tests，显式清单出二进制。
+# 源文件通配 dt*.c 入库;测试三件在 tests/desktop/web-demo，显式清单出二进制。
 #
 #   make -C user/desktop/web-demo -j1 all
 #   make -C user/desktop/web-demo -j1 test
@@ -29,9 +29,9 @@ BINS := desktopd
 
 SRCS := $(wildcard dt*.c)
 OBJS := $(SRCS:.c=.o)
-TEST_SRCS := ../../../tests/desktop/web-demo/tests/test_dtchat.c \
-	  ../../../tests/desktop/web-demo/tests/test_dtjson.c \
-	  ../../../tests/desktop/web-demo/tests/test_dtstate.c
+TEST_SRCS := ../../../tests/desktop/web-demo/test_dtchat.c \
+	  ../../../tests/desktop/web-demo/test_dtjson.c \
+	  ../../../tests/desktop/web-demo/test_dtstate.c
 TESTS := $(TEST_SRCS:.c=)
 
 all: $(LIB) $(BINS)

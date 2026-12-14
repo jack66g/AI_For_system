@@ -10,7 +10,7 @@
 # 窗口）——occ 二进制走全真代码路径（SQLite 落库/流式消费/recover），
 # 仅模型端点为 mock（真调用预算 5 次已耗尽，如实标注）。
 set -u
-cd "$(dirname "$0")/.." || exit 1          # 测试树 occ 域目录（tests/ai-runtime/occ）
+cd "$(dirname "$0")" || exit 1          # 测试树 occ 域目录（tests/ai-runtime/occ）
 
 T=$(mktemp -d /tmp/occ_dur.XXXXXX)
 PORT=$(( 20000 + RANDOM % 20000 ))

@@ -26,7 +26,7 @@
 !/tests/**/test_*/
 !/tests/**/test_*.*
 # 输入法协议测试的就地产物：make 在 tests/ 下建无扩展名的 mock 程序
-# （tests/input-method/aikime/tests/mock_fbterm），与 test_* 同一待遇——
+# （tests/input-method/aikime/mock_fbterm），与 test_* 同一待遇——
 # 类别规则盖住同类产物，目录与带扩展名的源码、夹具紧跟放行
 /user/**/tests/mock_*
 !/user/**/tests/mock_*/
@@ -37,14 +37,14 @@
 /tests/**/*_probe
 /tests/ai-runtime/suite/w10b_tls_probe_asan
 /tests/ai-runtime/suite/demo_sandbox_chain
-/tests/services/event-stream/tests/ai_inject
-/tests/services/event-stream/tests/pq_dump
-/tests/ai-runtime/occ/tests/occ_reqbuild
-/tests/ai-runtime/occ/tests/occ_smoke
-/tests/ai-runtime/occ/tests/occ_ssereplay
-/tests/ai-runtime/sandbox/tests/aik-sandbox
+/tests/services/event-stream/ai_inject
+/tests/services/event-stream/pq_dump
+/tests/ai-runtime/occ/occ_reqbuild
+/tests/ai-runtime/occ/occ_smoke
+/tests/ai-runtime/occ/occ_ssereplay
+/tests/ai-runtime/sandbox/aik-sandbox
 # 测试运行落盘的差异文件（带扩展名，需点名）
-/tests/sme/engine/tests/engine.actual.json
+/tests/sme/engine/engine.actual.json
 /tests/ai-runtime/suite/engine.actual.json
 
 # ---------------------------------------------------------------------------
@@ -113,7 +113,7 @@ __pycache__/
 #    冻结基线类生成物（tools.json、tool_catalog.txt 等）不在此列，照常入库。
 # ---------------------------------------------------------------------------
 /user/ai-runtime/executor/tools_report.txt
-/tests/ai-runtime/occ/tests/orch_b2_report.txt
+/tests/ai-runtime/occ/orch_b2_report.txt
 
 # ---------------------------------------------------------------------------
 # 七、镜像与打包产物

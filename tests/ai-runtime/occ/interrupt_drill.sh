@@ -13,7 +13,7 @@
 # 夹具在 /tmp/occ-b2-drills/interrupt/（授权范围）；mock 127.0.0.2
 # （非 loopback 字面量，杜绝 direct 兜底触真网）。
 set -u
-cd "$(dirname "$0")/.." || exit 1
+cd "$(dirname "$0")" || exit 1
 OCCDIR=$(pwd)/../../../user/ai-runtime/occ
 
 ROOT=/tmp/occ-b2-drills/interrupt

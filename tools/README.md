@@ -42,13 +42,13 @@ state 文件——告警通道故障不能反过来把监测打挂。
 未设置该变量（或设为空）时，脚本行为、退出码、stdout 与 state 文件与加入
 钩子前逐字节一致。
 
-## tests/tools/tests/console-watch-test.sh
+## tests/tools/console-watch-test.sh
 
 不依赖 sshd、sudo 或真实网络的状态机回归测试。用 PATH 里的假 `ssh`、假
 `logger`、假通知程序模拟健康、连续失败、持续失败、恢复、目标变更和坏钩子。
 
 ```sh
-bash tests/tools/tests/console-watch-test.sh
+bash tests/tools/console-watch-test.sh
 ```
 
 覆盖：三次失败只发一次 `UNREACHABLE`；第四次、第五次失败不重复；恢复只发一次

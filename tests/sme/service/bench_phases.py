@@ -78,10 +78,10 @@ SME_* / AIKD_DATA_DIR / LD_PRELOAD 不传给守护进程。
 
 用法
 ----
-  python3 tests/sme/service/tests/bench_phases.py                       # 1/2/4/8 万，各 2 遍
-  python3 tests/sme/service/tests/bench_phases.py --sizes 10000 --reps 1   # 冒烟
-  python3 tests/sme/service/tests/bench_phases.py --sizes 150000 --json out.json
-  python3 tests/sme/service/tests/bench_phases.py --phases cold,search --sizes 40000,80000
+  python3 tests/sme/service/bench_phases.py                       # 1/2/4/8 万，各 2 遍
+  python3 tests/sme/service/bench_phases.py --sizes 10000 --reps 1   # 冒烟
+  python3 tests/sme/service/bench_phases.py --sizes 150000 --json out.json
+  python3 tests/sme/service/bench_phases.py --phases cold,search --sizes 40000,80000
 
 退出码：0 全部成功；1 有任一相位失败、超限或被跳过（结果仍会输出）；
 2 参数错误；130 被信号打断。

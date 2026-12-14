@@ -11,7 +11,7 @@
 # 逐字节回退两级 → 无备份态 → sudoers 桩（正常行+unparsed 原样）→
 # 非 root 读真 /etc/sudoers 人话拒绝。
 set -u
-cd "$(dirname "$0")/../../../../user/services/aikctl" || exit 2          # → user/services/aikctl
+cd "$(dirname "$0")/../../../user/services/aikctl" || exit 2          # → user/services/aikctl
 AIKCTL="python3 ./aikctl"
 
 [ "$(id -u)" = 0 ] || { echo "需要 root（sudo sh $0）"; exit 2; }

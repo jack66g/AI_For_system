@@ -6,7 +6,7 @@
 # 不可见、--net none 只有 lo、默认网络 hostname=区名、非 root 拒绝
 # disk/join/overlay/缺 --userns、超时/父死无残留、destroy 幂等、双区并发。
 #
-# 用法：make -C tests/ai-runtime/sandbox/tests && ./userns.sh
+# 用法：make -C tests/ai-runtime/sandbox && ./userns.sh
 # 环境：SB_BIN 被测二进制（默认 ./aik-sandbox）
 set -u
 

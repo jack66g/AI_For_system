@@ -16,7 +16,7 @@
 #   4. policy.conf：[root]/[wheel]/[default] 三段各带 mode = 
 set -u
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-repo=$(CDPATH= cd -- "$here/../../../.." && pwd)
+repo=$(CDPATH= cd -- "$here/../../.." && pwd)
 RESET="$repo/factory/usr/local/sbin/aik-reset"
 ASCONF="$repo/factory/etc/aikernel/aistreamd.conf"
 POLCONF="$repo/factory/etc/aikernel/policy.conf"

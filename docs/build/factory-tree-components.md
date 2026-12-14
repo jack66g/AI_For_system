@@ -295,7 +295,7 @@ dpkg 状态库里有 154 个包，154 份 `.list`，154 份 `.md5sums`（4,891 �
 |---|---:|---:|---|---|
 | manifest（清单内） | 28 | 16,117,686 | `packaging/factory/factory_manifest.py` | 清单模块，26 件从仓装、2 件 NO_RECIPE |
 | repo-content：桌面包 | 67 | 17,657,526 | 与仓内 `desktop/` 下同路径文件逐字节相同 | `build/w76b_install_desktop.py:163`（copytree） |
-| repo-content：`t9d_factory_gate.sh` | 1 | 4,927 | 与 `tests/ai-runtime/occ/tests/t9d_factory_gate.sh` 逐字节相同 | 无在树安装器；不在清单内 |
+| repo-content：`t9d_factory_gate.sh` | 1 | 4,927 | 与 `tests/ai-runtime/occ/t9d_factory_gate.sh` 逐字节相同 | 无在树安装器；不在清单内 |
 | repo-overlay（`factory/` 覆盖） | 44 | 1,564,851 | 36 件与仓内 blob 同字节、8 件漂移 | 各刷新步骤的 `install_file`；无逐件声明 |
 | desktopd | 1 | 695,120 | 清单外 | `user/desktop/web-demo/Makefile:59-60`，`build/w76b_install_desktop.py:163`；不在 `make world` 的 17 件里 |
 | refresh-metadata | 3 | 22,576 | `FACTORY-MANIFEST.txt`、`ISO-SNAPSHOT-W82.txt`、`ISO-SNAPSHOT-K17.txt` | `packaging/factory/refresh.py:469-505` |

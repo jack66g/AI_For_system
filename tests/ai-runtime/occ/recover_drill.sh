@@ -12,7 +12,7 @@
 # 非真网）。mock 监听 127.0.0.2——非 loopback 字面量，杜绝 occ 的
 # forwarder→direct 兜底触真网。bash 工具经 aik-sandbox（sudo -n 组装）。
 set -u
-cd "$(dirname "$0")/.." || exit 1
+cd "$(dirname "$0")" || exit 1
 OCCDIR=$(pwd)/../../../user/ai-runtime/occ
 
 ROOT=/tmp/occ-b2-drills/recover

@@ -696,7 +696,7 @@ static int occ_binary_path(char *out, size_t cap)
 	slash = strrchr(exe, '/');
 	if (!slash)
 		return -1;
-	*slash = '\0';			/* …/tests/ai-runtime/occ/tests */
+	*slash = '\0';			/* …/tests/ai-runtime/occ */
 	for (int up = 0; up < 4; up++) {
 		slash = strrchr(exe, '/');
 		if (!slash)

@@ -40,7 +40,7 @@ root 运行，则目录 root 属主 + setpriv --reuid=nobody 降权运行（任�
 
 用法
 ----
-  python3 tests/sme/service/tests/test_factory_config.py \\
+  python3 tests/sme/service/test_factory_config.py \\
       --aikd user/sme/service/aikd \\
       --config /tmp/sme-factory/sme.config.json \\
       --seed ~/w7i-rootfs/usr/local/share/aikernel/sme-seed.jsonl \\

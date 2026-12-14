@@ -13,7 +13,7 @@
 # 127.0.0.2（非 loopback 字面量——失败场景绝不触发 forwarder→direct
 # 兜底触真网）；OCC_LLM_RETRY_* 毫秒级参数族（产品配置族，非后门）。
 set -u
-cd "$(dirname "$0")/.." || exit 1
+cd "$(dirname "$0")" || exit 1
 OCCDIR=$(pwd)/../../../user/ai-runtime/occ
 
 ROOT=/tmp/occ-b2-drills/retry

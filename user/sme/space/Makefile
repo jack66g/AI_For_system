@@ -7,8 +7,8 @@
 # `make -C ../../shared/storage -j1 all`。构建串行：本目录显式 .NOTPARALLEL。
 #
 #   make -C user/sme/space -j1 all      # 产出 libaikspace.a
-#   make -C user/sme/space -j1 test     # 构建并运行 ../../../tests/sme/space/tests/test_space、
-#                                       # ../../../tests/sme/space/tests/test_space_load
+#   make -C user/sme/space -j1 test     # 构建并运行 ../../../tests/sme/space/test_space、
+#                                       # ../../../tests/sme/space/test_space_load
 #   make -C user/sme/space -j1 clean all test
 
 .NOTPARALLEL:
@@ -23,7 +23,7 @@ LDLIBS := -lz -lm
 STORE_LIB := ../../shared/storage/libaikstore.a
 LIB := libaikspace.a
 OBJS := region.o space.o space_load.o
-TESTS := ../../../tests/sme/space/tests/test_space ../../../tests/sme/space/tests/test_space_load
+TESTS := ../../../tests/sme/space/test_space ../../../tests/sme/space/test_space_load
 
 all: $(LIB)
 
@@ -44,15 +44,15 @@ space_load.o: space_load.c space_internal.h ../../../user/shared/include/space/s
 $(STORE_LIB):
 	$(MAKE) -C ../../shared/storage -j1 all
 
-../../../tests/sme/space/tests/test_space: ../../../tests/sme/space/tests/test_space.c $(LIB) $(STORE_LIB)
-	$(CC) $(CFLAGS) -o $@ ../../../tests/sme/space/tests/test_space.c $(LIB) $(STORE_LIB) $(LDLIBS)
+../../../tests/sme/space/test_space: ../../../tests/sme/space/test_space.c $(LIB) $(STORE_LIB)
+	$(CC) $(CFLAGS) -o $@ ../../../tests/sme/space/test_space.c $(LIB) $(STORE_LIB) $(LDLIBS)
 
-../../../tests/sme/space/tests/test_space_load: ../../../tests/sme/space/tests/test_space_load.c $(LIB) $(STORE_LIB)
-	$(CC) $(CFLAGS) -o $@ ../../../tests/sme/space/tests/test_space_load.c $(LIB) $(STORE_LIB) $(LDLIBS)
+../../../tests/sme/space/test_space_load: ../../../tests/sme/space/test_space_load.c $(LIB) $(STORE_LIB)
+	$(CC) $(CFLAGS) -o $@ ../../../tests/sme/space/test_space_load.c $(LIB) $(STORE_LIB) $(LDLIBS)
 
 test: $(TESTS)
-	../../../tests/sme/space/tests/test_space
-	../../../tests/sme/space/tests/test_space_load
+	../../../tests/sme/space/test_space
+	../../../tests/sme/space/test_space_load
 
 clean:
 	rm -f $(OBJS) $(LIB) $(TESTS)

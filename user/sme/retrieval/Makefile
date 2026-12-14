@@ -23,7 +23,7 @@ LDLIBS := -lz -lm
 STORE_LIB := ../../shared/storage/libaikstore.a
 LIB := libaikretrieval.a
 OBJS := text.o bm25.o embed_hash.o blake2b.o unicode.o ranker.o ppr.o retriever.o
-TESTS := ../../../tests/sme/retrieval/tests/test_embed_hash ../../../tests/sme/retrieval/tests/test_text ../../../tests/sme/retrieval/tests/test_bm25 ../../../tests/sme/retrieval/tests/test_ranker ../../../tests/sme/retrieval/tests/test_ppr ../../../tests/sme/retrieval/tests/test_retrieval
+TESTS := ../../../tests/sme/retrieval/test_embed_hash ../../../tests/sme/retrieval/test_text ../../../tests/sme/retrieval/test_bm25 ../../../tests/sme/retrieval/test_ranker ../../../tests/sme/retrieval/test_ppr ../../../tests/sme/retrieval/test_retrieval
 
 all: $(LIB)
 
@@ -63,32 +63,32 @@ retriever.o: retriever.c ../../../user/shared/include/retrieval/retriever.h \
 $(STORE_LIB):
 	$(MAKE) -C ../../shared/storage -j1 all
 
-../../../tests/sme/retrieval/tests/test_embed_hash: ../../../tests/sme/retrieval/tests/test_embed_hash.c $(LIB) $(STORE_LIB)
-	$(CC) $(CFLAGS) -o $@ ../../../tests/sme/retrieval/tests/test_embed_hash.c $(LIB) $(STORE_LIB) $(LDLIBS)
+../../../tests/sme/retrieval/test_embed_hash: ../../../tests/sme/retrieval/test_embed_hash.c $(LIB) $(STORE_LIB)
+	$(CC) $(CFLAGS) -o $@ ../../../tests/sme/retrieval/test_embed_hash.c $(LIB) $(STORE_LIB) $(LDLIBS)
 
-../../../tests/sme/retrieval/tests/test_text: ../../../tests/sme/retrieval/tests/test_text.c $(LIB) $(STORE_LIB)
-	$(CC) $(CFLAGS) -o $@ ../../../tests/sme/retrieval/tests/test_text.c $(LIB) $(STORE_LIB) $(LDLIBS)
+../../../tests/sme/retrieval/test_text: ../../../tests/sme/retrieval/test_text.c $(LIB) $(STORE_LIB)
+	$(CC) $(CFLAGS) -o $@ ../../../tests/sme/retrieval/test_text.c $(LIB) $(STORE_LIB) $(LDLIBS)
 
-../../../tests/sme/retrieval/tests/test_bm25: ../../../tests/sme/retrieval/tests/test_bm25.c $(LIB) $(STORE_LIB)
-	$(CC) $(CFLAGS) -o $@ ../../../tests/sme/retrieval/tests/test_bm25.c $(LIB) $(STORE_LIB) $(LDLIBS)
+../../../tests/sme/retrieval/test_bm25: ../../../tests/sme/retrieval/test_bm25.c $(LIB) $(STORE_LIB)
+	$(CC) $(CFLAGS) -o $@ ../../../tests/sme/retrieval/test_bm25.c $(LIB) $(STORE_LIB) $(LDLIBS)
 
-../../../tests/sme/retrieval/tests/test_ranker: ../../../tests/sme/retrieval/tests/test_ranker.c $(LIB) $(STORE_LIB)
-	$(CC) $(CFLAGS) -o $@ ../../../tests/sme/retrieval/tests/test_ranker.c $(LIB) $(STORE_LIB) $(LDLIBS)
+../../../tests/sme/retrieval/test_ranker: ../../../tests/sme/retrieval/test_ranker.c $(LIB) $(STORE_LIB)
+	$(CC) $(CFLAGS) -o $@ ../../../tests/sme/retrieval/test_ranker.c $(LIB) $(STORE_LIB) $(LDLIBS)
 
-../../../tests/sme/retrieval/tests/test_ppr: ../../../tests/sme/retrieval/tests/test_ppr.c $(LIB) $(STORE_LIB)
-	$(CC) $(CFLAGS) -o $@ ../../../tests/sme/retrieval/tests/test_ppr.c $(LIB) $(STORE_LIB) $(LDLIBS)
+../../../tests/sme/retrieval/test_ppr: ../../../tests/sme/retrieval/test_ppr.c $(LIB) $(STORE_LIB)
+	$(CC) $(CFLAGS) -o $@ ../../../tests/sme/retrieval/test_ppr.c $(LIB) $(STORE_LIB) $(LDLIBS)
 
-../../../tests/sme/retrieval/tests/test_retrieval: ../../../tests/sme/retrieval/tests/test_retrieval.c $(LIB) $(STORE_LIB) \
+../../../tests/sme/retrieval/test_retrieval: ../../../tests/sme/retrieval/test_retrieval.c $(LIB) $(STORE_LIB) \
 	../space/libaikspace.a
-	$(CC) $(CFLAGS) -o $@ ../../../tests/sme/retrieval/tests/test_retrieval.c ../space/libaikspace.a $(LIB) $(STORE_LIB) $(LDLIBS)
+	$(CC) $(CFLAGS) -o $@ ../../../tests/sme/retrieval/test_retrieval.c ../space/libaikspace.a $(LIB) $(STORE_LIB) $(LDLIBS)
 
 test: $(TESTS)
-	../../../tests/sme/retrieval/tests/test_embed_hash
-	../../../tests/sme/retrieval/tests/test_text
-	../../../tests/sme/retrieval/tests/test_bm25
-	../../../tests/sme/retrieval/tests/test_ranker
-	../../../tests/sme/retrieval/tests/test_ppr
-	../../../tests/sme/retrieval/tests/test_retrieval
+	../../../tests/sme/retrieval/test_embed_hash
+	../../../tests/sme/retrieval/test_text
+	../../../tests/sme/retrieval/test_bm25
+	../../../tests/sme/retrieval/test_ranker
+	../../../tests/sme/retrieval/test_ppr
+	../../../tests/sme/retrieval/test_retrieval
 
 clean:
 	rm -f $(OBJS) $(LIB) $(TESTS)

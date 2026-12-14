@@ -18,11 +18,11 @@
 #   F 缺父目录 → rc=1（不递归建、不报假形状）
 #   G 登录热路径（v16）：形状全对、无待判文件时只起 1 个外部进程（回归点）；
 #     缺/坏/符号链接走逐条兜底；过期清理口径不变（见文末 G 段）
-# 用法：sh tests/services/aikctl/tests/test_store_ensure_dir.sh；退出码 0=全过。
+# 用法：sh tests/services/aikctl/test_store_ensure_dir.sh；退出码 0=全过。
 set -u
 LINENO=${LINENO:-0}			# dash 无 LINENO（bash 下照常显示行号）
 
-REPO=$(cd "$(dirname "$0")/../../../.." && pwd)
+REPO=$(cd "$(dirname "$0")/../../.." && pwd)
 CONSOLE=$REPO/user/console/session/aik-console
 INIT=$REPO/factory/usr/local/sbin/aik-user-store-init
 n_ok=0; n_fail=0

@@ -24,7 +24,7 @@
 # 断言：SQLite 直查（p-smoke python 模式）+ mock 日志（roles.log/
 # ac_routes.log）+ 产物/报告文件；失败退非零；清理自身临时物。
 set -u
-cd "$(dirname "$0")/.." || exit 1          # 测试树 occ 域目录（tests/ai-runtime/occ）
+cd "$(dirname "$0")" || exit 1          # 测试树 occ 域目录（tests/ai-runtime/occ）
 
 OCCROOT=$PWD
 OCCBIN=$OCCROOT/../../../user/ai-runtime/occ/occ

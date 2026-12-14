@@ -18,14 +18,14 @@
 
 CC ?= cc
 AR ?= ar
-# CTOPO1 棒1: -I. 进白名单（../../../tests/sme/config/tests/test_config.c 引模块根生成头 config_default.h 裸名形态）
+# CTOPO1 棒1: -I. 进白名单（../../../tests/sme/config/test_config.c 引模块根生成头 config_default.h 裸名形态）
 CFLAGS := -Wall -Wextra -Werror -std=c11 -O2 -g -I. -I../../../user/shared/include
 LDLIBS := -lz -lm
 
 STORE_LIB := ../../shared/storage/libaikstore.a
 LIB := libaiksmeconfig.a
 OBJS := config.o config_items.o
-TESTS := ../../../tests/sme/config/tests/test_config ../../../tests/sme/config/tests/test_config_items
+TESTS := ../../../tests/sme/config/test_config ../../../tests/sme/config/test_config_items
 
 all: $(LIB)
 
@@ -43,18 +43,18 @@ config_items.o: config_items.c config_items_data.h \
 $(STORE_LIB):
 	$(MAKE) -C ../../shared/storage -j1 all
 
-../../../tests/sme/config/tests/test_config: ../../../tests/sme/config/tests/test_config.c $(LIB) $(STORE_LIB) config_default.h
-	$(CC) $(CFLAGS) -o $@ ../../../tests/sme/config/tests/test_config.c $(LIB) $(STORE_LIB) $(LDLIBS)
+../../../tests/sme/config/test_config: ../../../tests/sme/config/test_config.c $(LIB) $(STORE_LIB) config_default.h
+	$(CC) $(CFLAGS) -o $@ ../../../tests/sme/config/test_config.c $(LIB) $(STORE_LIB) $(LDLIBS)
 
-../../../tests/sme/config/tests/test_config_items: ../../../tests/sme/config/tests/test_config_items.c $(LIB) $(STORE_LIB) \
+../../../tests/sme/config/test_config_items: ../../../tests/sme/config/test_config_items.c $(LIB) $(STORE_LIB) \
 	config_default.h config_items_data.h ../../../user/shared/include/smeconfig/config.h \
 	../../../user/shared/include/smeconfig/config_items.h
-	$(CC) $(CFLAGS) -o $@ ../../../tests/sme/config/tests/test_config_items.c $(LIB) $(STORE_LIB) \
+	$(CC) $(CFLAGS) -o $@ ../../../tests/sme/config/test_config_items.c $(LIB) $(STORE_LIB) \
 		$(LDLIBS)
 
 test: $(TESTS)
-	../../../tests/sme/config/tests/test_config
-	../../../tests/sme/config/tests/test_config_items
+	../../../tests/sme/config/test_config
+	../../../tests/sme/config/test_config_items
 
 clean:
 	rm -f $(OBJS) $(LIB) $(TESTS)

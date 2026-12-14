@@ -10,7 +10,7 @@
 # inodes soft/hard+调用形态 quota -u → group kind 调用 -g → --json
 # 结构断言（rows/mounts/tools）。
 set -u
-cd "$(dirname "$0")/../../../../user/services/aikctl" || exit 2          # → user/services/aikctl
+cd "$(dirname "$0")/../../../user/services/aikctl" || exit 2          # → user/services/aikctl
 AIKCTL="python3 ./aikctl"
 
 T=$(mktemp -d /tmp/p2b-quota.XXXXXX)

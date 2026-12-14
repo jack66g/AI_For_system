@@ -912,7 +912,7 @@ def main(argv=None):
                          '../../../user/services/event-stream/aistreamd）')
     ap.add_argument('--ai-inject', dest='ai_inject', default=None,
                     help='ai_inject（默认 $AI_INJECT 或仓内 '
-                         '../../../tests/services/event-stream/tests/ai_inject）')
+                         '../../../tests/services/event-stream/ai_inject）')
     ap.add_argument('--keep', action='store_true',
                     help='保留临时目录（排障用）')
     args = ap.parse_args(argv)

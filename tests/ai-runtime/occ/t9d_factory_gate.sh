@@ -49,7 +49,7 @@ if [ -n "$ROOT" ]; then
 else
 	# 仓库模式：从脚本自身定位仓库根（occ/tests/ → 仓库根，上跳 4 层）
 	here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-	repo=$(CDPATH= cd -- "$here/../../../.." && pwd)
+	repo=$(CDPATH= cd -- "$here/../../.." && pwd)
 	UNIT="$repo/factory/etc/systemd/system/autocondense.service"
 	HOOK="$repo/factory/usr/local/sbin/aik-ac-hook"
 	BIN_DIR="$repo/user/ai-runtime/context"

@@ -29,14 +29,14 @@ console:
 	$(MAKE) -C "$(ROOT)/user/console/tui" -j1 test
 	$(MAKE) -C "$(ROOT)/user/console/session" -j1 test
 # P0: shared UI-language switch unit test (own Makefile; source and
-# extensionless binary live under tests/shared/lang/tests/, covered
+# extensionless binary live under tests/shared/lang/, covered
 # by /tests/**/test_* in .gitignore) + the aikctl lang get|set round-trip.
 	$(MAKE) -C "$(ROOT)/user/shared/lang" -j1 test
-	bash "$(ROOT)/tests/services/aikctl/tests/test_lang.sh"
+	bash "$(ROOT)/tests/services/aikctl/test_lang.sh"
 # The greeter shows the language of the system file; its binary is
 # tracked, so the test needs no build.
 	python3 "$(ROOT)/tests/console/test_aik_greeter.py"
-	python3 "$(ROOT)/tests/services/aikctl/tests/test_media_list.py"
+	python3 "$(ROOT)/tests/services/aikctl/test_media_list.py"
 
 # BE-1: the model catalog queries of the text UI and the desktop, pinned
 # byte-for-byte against each other on the committed snapshot. Needs a
@@ -70,9 +70,9 @@ $(CHAT_CATALOG_TEST): $(ROOT)/tests/desktop/native/test_chat_catalog.c \
 
 .PHONY: catalog
 catalog: $(CHAT_CATALOG_TEST) $(STORE_LIB)
-	$(MAKE) -C "$(ROOT)/user/ai-runtime/occ" -j1 ../../../tests/ai-runtime/occ/tests/test_catalog
+	$(MAKE) -C "$(ROOT)/user/ai-runtime/occ" -j1 ../../../tests/ai-runtime/occ/test_catalog
 	OCC_SNAPSHOT="$(ROOT)/user/ai-runtime/occ/models.dev.snapshot.json" \
-		"$(ROOT)/tests/ai-runtime/occ/tests/test_catalog"
+		"$(ROOT)/tests/ai-runtime/occ/test_catalog"
 	"$(CHAT_CATALOG_TEST)" "$(ROOT)/user/ai-runtime/occ/models.dev.snapshot.json"
 
 # The desktop's words in both languages. Chinese: the row as it always ran,

@@ -10,7 +10,7 @@
 # 标）→ 非 root 拒绝面（--all/--user 他人=人话；自己的默认通道可用）→
 # -n 负数拒绝。
 set -u
-cd "$(dirname "$0")/../../../../user/services/aikctl" || exit 2          # → user/services/aikctl
+cd "$(dirname "$0")/../../../user/services/aikctl" || exit 2          # → user/services/aikctl
 AIKCTL="python3 ./aikctl"
 
 [ "$(id -u)" = 0 ] || { echo "需要 root（sudo sh $0）"; exit 2; }

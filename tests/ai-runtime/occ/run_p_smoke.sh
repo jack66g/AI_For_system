@@ -10,7 +10,7 @@
 #    历史（历史组装生效）+ system prompt 进请求
 # 5) 库断言：2 轮 = 4 条消息、tokens_total 累计、状态 active
 set -u
-cd "$(dirname "$0")/.." || exit 1          # 测试树 occ 域目录（tests/ai-runtime/occ）
+cd "$(dirname "$0")" || exit 1          # 测试树 occ 域目录（tests/ai-runtime/occ）
 
 T=$(mktemp -d /tmp/occ_psmoke.XXXXXX)
 PORT=$(( 20000 + RANDOM % 20000 ))

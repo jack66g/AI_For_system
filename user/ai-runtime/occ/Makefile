@@ -140,7 +140,7 @@ NETLINK_CLIENT_SRC := ../runtime/netlink/ai_netlink_client.c
 NETLINK_CLIENT_OBJ := $(REUSE_DIR)/ai_netlink_client.o
 
 # P-2a：occ 终局退出 marker 路径/写面（per-uid；occ.c tui_exit_marker
-# 收口消费；单测 ../../../tests/ai-runtime/occ/tests/test_exit_marker_path 直链——纯 libc 零依赖）
+# 收口消费；单测 ../../../tests/ai-runtime/occ/test_exit_marker_path 直链——纯 libc 零依赖）
 EXITMARK_SRCS := occ_exit_marker.c
 EXITMARK_OBJS := $(EXITMARK_SRCS:%.c=$(OBJ_DIR)/%.o)
 
@@ -156,16 +156,16 @@ TUI_SRCS := tui_utf8.c tui_core.c tui_input.c tui_input_trace.c \
 TUI_OBJS := $(TUI_SRCS:%.c=$(OBJ_DIR)/occ_tui/%.o) $(OBJ_DIR)/occ_zoomrc.o
 
 # 纯协议程序（不含传输）：单测 + 构造/回放驱动
-PURE_BINS := ../../../tests/ai-runtime/occ/tests/test_provider ../../../tests/ai-runtime/occ/tests/test_openai_build \
-	     ../../../tests/ai-runtime/occ/tests/test_anthropic_build ../../../tests/ai-runtime/occ/tests/test_sse_openai \
-	     ../../../tests/ai-runtime/occ/tests/test_sse_anthropic ../../../tests/ai-runtime/occ/tests/occ_reqbuild \
-	     ../../../tests/ai-runtime/occ/tests/occ_ssereplay ../../../tests/ai-runtime/occ/tests/test_catalog ../../../tests/ai-runtime/occ/tests/test_registry \
-	     ../../../tests/ai-runtime/occ/tests/test_models_chain ../../../tests/ai-runtime/occ/tests/test_exit_marker_path
+PURE_BINS := ../../../tests/ai-runtime/occ/test_provider ../../../tests/ai-runtime/occ/test_openai_build \
+	     ../../../tests/ai-runtime/occ/test_anthropic_build ../../../tests/ai-runtime/occ/test_sse_openai \
+	     ../../../tests/ai-runtime/occ/test_sse_anthropic ../../../tests/ai-runtime/occ/occ_reqbuild \
+	     ../../../tests/ai-runtime/occ/occ_ssereplay ../../../tests/ai-runtime/occ/test_catalog ../../../tests/ai-runtime/occ/test_registry \
+	     ../../../tests/ai-runtime/occ/test_models_chain ../../../tests/ai-runtime/occ/test_exit_marker_path
 
 # 真传输程序（链 http_client + mbedtls）：occ_smoke（差分台架真调用证据）
 # + test_http_headers（本地 mock 断言请求头字节——共享文件增量行为门）
 # + test_net_timeout（O-27：黑洞地址 connect 超时先置的有界失败）
-NET_BINS := ../../../tests/ai-runtime/occ/tests/occ_smoke ../../../tests/ai-runtime/occ/tests/test_http_headers ../../../tests/ai-runtime/occ/tests/test_net_timeout
+NET_BINS := ../../../tests/ai-runtime/occ/occ_smoke ../../../tests/ai-runtime/occ/test_http_headers ../../../tests/ai-runtime/occ/test_net_timeout
 
 # occ_core 单测（T9a3）：session（sqlite）+ tokens（纯计算）
 # + loop（fixture 回放全环，链传输因 loop 默认路径引用 occ_llm_call）
@@ -178,87 +178,87 @@ NET_BINS := ../../../tests/ai-runtime/occ/tests/occ_smoke ../../../tests/ai-runt
 # OCC-DEBT：test_replay（回放规划器——纯规划 + mock db 夹具两相）
 # E1：test_task（任务状态机全路径+schema v3 迁移+/clear 归档库面）
 # E2：test_orch（运行时面：并发闸/退避/取消两段/超时/收尸/结果回收
-#     +B2 并发写库两腿压测→../../../tests/ai-runtime/occ/tests/orch_b2_report.txt）
+#     +B2 并发写库两腿压测→../../../tests/ai-runtime/occ/orch_b2_report.txt）
 # E3：test_tools 扩 task 工具开关/参数边界；test_orch 扩 G 文件集互斥
 #     +H task 五动作全链（sim 子进程）；loop.c 判级段默认关零变化
 # E4：test_review（验收环：机械判判据表/整改词渲染/回炉回路「一拒一改
 #     一过」+超限升级+防转述；orch sim 端到端 + task return 工具面）
-CORE_BINS := ../../../tests/ai-runtime/occ/tests/test_session ../../../tests/ai-runtime/occ/tests/test_tokens ../../../tests/ai-runtime/occ/tests/test_loop \
-	     ../../../tests/ai-runtime/occ/tests/test_tools ../../../tests/ai-runtime/occ/tests/test_revert ../../../tests/ai-runtime/occ/tests/test_retry ../../../tests/ai-runtime/occ/tests/test_zoomrc \
-	     ../../../tests/ai-runtime/occ/tests/test_sink ../../../tests/ai-runtime/occ/tests/test_tui_data ../../../tests/ai-runtime/occ/tests/test_sme \
-	     ../../../tests/ai-runtime/occ/tests/test_ac ../../../tests/ai-runtime/occ/tests/test_telemetry ../../../tests/ai-runtime/occ/tests/test_replay \
-	     ../../../tests/ai-runtime/occ/tests/test_task ../../../tests/ai-runtime/occ/tests/test_orch ../../../tests/ai-runtime/occ/tests/test_review \
-	     ../../../tests/ai-runtime/occ/tests/test_cli_rc ../../../tests/ai-runtime/occ/tests/test_model_tools ../../../tests/ai-runtime/occ/tests/test_kernel_tools \
-	     ../../../tests/ai-runtime/occ/tests/test_settings ../../../tests/ai-runtime/occ/tests/test_read_tools ../../../tests/ai-runtime/occ/tests/test_desktop ../../../tests/ai-runtime/occ/tests/test_perms \
-	     ../../../tests/ai-runtime/occ/tests/test_events
+CORE_BINS := ../../../tests/ai-runtime/occ/test_session ../../../tests/ai-runtime/occ/test_tokens ../../../tests/ai-runtime/occ/test_loop \
+	     ../../../tests/ai-runtime/occ/test_tools ../../../tests/ai-runtime/occ/test_revert ../../../tests/ai-runtime/occ/test_retry ../../../tests/ai-runtime/occ/test_zoomrc \
+	     ../../../tests/ai-runtime/occ/test_sink ../../../tests/ai-runtime/occ/test_tui_data ../../../tests/ai-runtime/occ/test_sme \
+	     ../../../tests/ai-runtime/occ/test_ac ../../../tests/ai-runtime/occ/test_telemetry ../../../tests/ai-runtime/occ/test_replay \
+	     ../../../tests/ai-runtime/occ/test_task ../../../tests/ai-runtime/occ/test_orch ../../../tests/ai-runtime/occ/test_review \
+	     ../../../tests/ai-runtime/occ/test_cli_rc ../../../tests/ai-runtime/occ/test_model_tools ../../../tests/ai-runtime/occ/test_kernel_tools \
+	     ../../../tests/ai-runtime/occ/test_settings ../../../tests/ai-runtime/occ/test_read_tools ../../../tests/ai-runtime/occ/test_desktop ../../../tests/ai-runtime/occ/test_perms \
+	     ../../../tests/ai-runtime/occ/test_events
 
 BIN_OCC := occ
 
-NORM_SRC := ../../../tests/ai-runtime/occ/tests/occ_norm.c
+NORM_SRC := ../../../tests/ai-runtime/occ/occ_norm.c
 
 .PHONY: all test p-smoke durable-drill recover-drill interrupt-drill \
 	unstuck-drill retry-drill b2-drills orch-conc-drill orch-drill clean
 
 all: $(BIN_OCC) $(PURE_BINS) $(NET_BINS) $(CORE_BINS)
 
-test: $(BIN_OCC) $(PURE_BINS) $(CORE_BINS) ../../../tests/ai-runtime/occ/tests/test_w2gate ../../../tests/ai-runtime/occ/tests/test_plan_gate ../../../tests/ai-runtime/occ/tests/test_netcfg ../../../tests/ai-runtime/occ/tests/test_cli_rc ../../../tests/ai-runtime/occ/tests/test_net_timeout ../../../tests/ai-runtime/occ/tests/test_lang ../../../tests/ai-runtime/occ/tests/test_lang_tools ../../../tests/ai-runtime/occ/tests/test_models_chain ../../../tests/ai-runtime/occ/tests/test_exit_marker_path
-	@for t in ../../../tests/ai-runtime/occ/tests/test_provider ../../../tests/ai-runtime/occ/tests/test_openai_build \
-		  ../../../tests/ai-runtime/occ/tests/test_anthropic_build ../../../tests/ai-runtime/occ/tests/test_sse_openai \
-		  ../../../tests/ai-runtime/occ/tests/test_sse_anthropic ../../../tests/ai-runtime/occ/tests/test_catalog \
-		  ../../../tests/ai-runtime/occ/tests/test_registry ../../../tests/ai-runtime/occ/tests/test_models_chain \
-		  ../../../tests/ai-runtime/occ/tests/test_exit_marker_path ../../../tests/ai-runtime/occ/tests/test_session \
-		  ../../../tests/ai-runtime/occ/tests/test_tokens ../../../tests/ai-runtime/occ/tests/test_loop ../../../tests/ai-runtime/occ/tests/test_tools \
-		  ../../../tests/ai-runtime/occ/tests/test_revert ../../../tests/ai-runtime/occ/tests/test_retry ../../../tests/ai-runtime/occ/tests/test_zoomrc ../../../tests/ai-runtime/occ/tests/test_sink \
-		  ../../../tests/ai-runtime/occ/tests/test_tui_data ../../../tests/ai-runtime/occ/tests/test_sme ../../../tests/ai-runtime/occ/tests/test_ac \
-		  ../../../tests/ai-runtime/occ/tests/test_telemetry ../../../tests/ai-runtime/occ/tests/test_replay ../../../tests/ai-runtime/occ/tests/test_task \
-			  ../../../tests/ai-runtime/occ/tests/test_orch ../../../tests/ai-runtime/occ/tests/test_review ../../../tests/ai-runtime/occ/tests/test_w2gate \
-				  ../../../tests/ai-runtime/occ/tests/test_plan_gate ../../../tests/ai-runtime/occ/tests/test_netcfg ../../../tests/ai-runtime/occ/tests/test_cli_rc ../../../tests/ai-runtime/occ/tests/test_net_timeout \
-				  ../../../tests/ai-runtime/occ/tests/test_lang ../../../tests/ai-runtime/occ/tests/test_lang_tools ../../../tests/ai-runtime/occ/tests/test_model_tools \
-				  ../../../tests/ai-runtime/occ/tests/test_kernel_tools ../../../tests/ai-runtime/occ/tests/test_read_tools ../../../tests/ai-runtime/occ/tests/test_settings \
-				  ../../../tests/ai-runtime/occ/tests/test_desktop ../../../tests/ai-runtime/occ/tests/test_perms ../../../tests/ai-runtime/occ/tests/test_events; do \
+test: $(BIN_OCC) $(PURE_BINS) $(CORE_BINS) ../../../tests/ai-runtime/occ/test_w2gate ../../../tests/ai-runtime/occ/test_plan_gate ../../../tests/ai-runtime/occ/test_netcfg ../../../tests/ai-runtime/occ/test_cli_rc ../../../tests/ai-runtime/occ/test_net_timeout ../../../tests/ai-runtime/occ/test_lang ../../../tests/ai-runtime/occ/test_lang_tools ../../../tests/ai-runtime/occ/test_models_chain ../../../tests/ai-runtime/occ/test_exit_marker_path
+	@for t in ../../../tests/ai-runtime/occ/test_provider ../../../tests/ai-runtime/occ/test_openai_build \
+		  ../../../tests/ai-runtime/occ/test_anthropic_build ../../../tests/ai-runtime/occ/test_sse_openai \
+		  ../../../tests/ai-runtime/occ/test_sse_anthropic ../../../tests/ai-runtime/occ/test_catalog \
+		  ../../../tests/ai-runtime/occ/test_registry ../../../tests/ai-runtime/occ/test_models_chain \
+		  ../../../tests/ai-runtime/occ/test_exit_marker_path ../../../tests/ai-runtime/occ/test_session \
+		  ../../../tests/ai-runtime/occ/test_tokens ../../../tests/ai-runtime/occ/test_loop ../../../tests/ai-runtime/occ/test_tools \
+		  ../../../tests/ai-runtime/occ/test_revert ../../../tests/ai-runtime/occ/test_retry ../../../tests/ai-runtime/occ/test_zoomrc ../../../tests/ai-runtime/occ/test_sink \
+		  ../../../tests/ai-runtime/occ/test_tui_data ../../../tests/ai-runtime/occ/test_sme ../../../tests/ai-runtime/occ/test_ac \
+		  ../../../tests/ai-runtime/occ/test_telemetry ../../../tests/ai-runtime/occ/test_replay ../../../tests/ai-runtime/occ/test_task \
+			  ../../../tests/ai-runtime/occ/test_orch ../../../tests/ai-runtime/occ/test_review ../../../tests/ai-runtime/occ/test_w2gate \
+				  ../../../tests/ai-runtime/occ/test_plan_gate ../../../tests/ai-runtime/occ/test_netcfg ../../../tests/ai-runtime/occ/test_cli_rc ../../../tests/ai-runtime/occ/test_net_timeout \
+				  ../../../tests/ai-runtime/occ/test_lang ../../../tests/ai-runtime/occ/test_lang_tools ../../../tests/ai-runtime/occ/test_model_tools \
+				  ../../../tests/ai-runtime/occ/test_kernel_tools ../../../tests/ai-runtime/occ/test_read_tools ../../../tests/ai-runtime/occ/test_settings \
+				  ../../../tests/ai-runtime/occ/test_desktop ../../../tests/ai-runtime/occ/test_perms ../../../tests/ai-runtime/occ/test_events; do \
 		./$$t || exit 1; \
 	done
-	@bash ../../../tests/ai-runtime/occ/tests/desktop_drill.sh
+	@bash ../../../tests/ai-runtime/occ/desktop_drill.sh
 	@echo "occ unit tests (a1+a2+a3+b1+b2+c2+c3+d1+debt+e1+e2+e4+uxo+p2a+b2plan+b2model+b2kernel+b3settings+b4read): ALL GREEN"
 
 # occ -p 冒烟（本地 mock LLM 回放 SSE；mock 仅测试，明标）
 p-smoke: $(BIN_OCC)
-	bash ../../../tests/ai-runtime/occ/tests/run_p_smoke.sh
+	bash ../../../tests/ai-runtime/occ/run_p_smoke.sh
 
 # E2 并发演练（mock LLM）：orch 运行时 spawn 2 路真 occ -p 并发对话
 # （同库并发写=B2 生产路径）+第三路撞限即拒——test_orch 内置 drill 模式
-orch-conc-drill: $(BIN_OCC) ../../../tests/ai-runtime/occ/tests/test_orch
-	../../../tests/ai-runtime/occ/tests/test_orch --conc-drill ./occ
+orch-conc-drill: $(BIN_OCC) ../../../tests/ai-runtime/occ/test_orch
+	../../../tests/ai-runtime/occ/test_orch --conc-drill ./occ
 
 # E9 回路演练（mock 三角色 LLM+mock ac REST）：headless occ -p 主控
 # （task 工具 spawn→wait→read_result→return）×子两报×E4 机械判「一拒
 # 一改一过」×回炉再派（test_orch --e9-redrive——工具面缺再派参数的
 # 测试侧桥）×E5 压缩/蒸馏×E6 archived×E7 记账——orch_drill.sh 断言
-orch-drill: $(BIN_OCC) ../../../tests/ai-runtime/occ/tests/test_orch
-	bash ../../../tests/ai-runtime/occ/tests/orch_drill.sh
+orch-drill: $(BIN_OCC) ../../../tests/ai-runtime/occ/test_orch
+	bash ../../../tests/ai-runtime/occ/orch_drill.sh
 
 # durable 演练（kill -9 流式中途 → 库一致 → --recover 续跑；mock 端点）
 durable-drill: $(BIN_OCC)
-	bash ../../../tests/ai-runtime/occ/tests/durable_drill.sh
+	bash ../../../tests/ai-runtime/occ/durable_drill.sh
 
 # ---- T9b2 演练（夹具全在 /tmp/occ-b2-*；mock 端点，无真网） ----
 # 恢复对拍：kill 于 LLM 流式中 / 工具执行中 → recover 续跑产物 ==
 # 不间断跑产物（recover_drill.sh）
 recover-drill: $(BIN_OCC)
-	bash ../../../tests/ai-runtime/occ/tests/recover_drill.sh
+	bash ../../../tests/ai-runtime/occ/recover_drill.sh
 
 # 中断重试：SIGINT 安全点停 → status=interrupted → occ retry 重发
 interrupt-drill: $(BIN_OCC)
-	bash ../../../tests/ai-runtime/occ/tests/interrupt_drill.sh
+	bash ../../../tests/ai-runtime/occ/interrupt_drill.sh
 
 # P-48 轻量解僵：楔死/强杀残留 running → occ unstuck 归位 interrupted
 # （零重放，上下文/token 原地）→ undo 放行；幂等/不存在/--help 面
 unstuck-drill: $(BIN_OCC)
-	bash ../../../tests/ai-runtime/occ/tests/unstuck_drill.sh
+	bash ../../../tests/ai-runtime/occ/unstuck_drill.sh
 
 # 自动重试矩阵：第 N 次成功 / 永不成功封顶 / 超时类上限 / 4xx 不重试
 retry-drill: $(BIN_OCC)
-	bash ../../../tests/ai-runtime/occ/tests/retry_drill.sh
+	bash ../../../tests/ai-runtime/occ/retry_drill.sh
 
 b2-drills: recover-drill interrupt-drill retry-drill
 
@@ -335,7 +335,7 @@ $(REUSE_DIR)/as_value.o: ../../services/event-stream/as_value.c
 
 # O-9/O-4（UX-O §2）：W2 门单测（分类器+三态矩阵；无 TUI/无 DB，
 # 放行路径仅触 /var/tmp 探针——真实无害）
-../../../tests/ai-runtime/occ/tests/test_w2gate: ../../../tests/ai-runtime/occ/tests/test_w2gate.c $(TOOLS_OBJS) \
+../../../tests/ai-runtime/occ/test_w2gate: ../../../tests/ai-runtime/occ/test_w2gate.c $(TOOLS_OBJS) \
 		  $(OBJ_DIR)/occ_core/session.o \
 		  $(OBJ_DIR)/occ_core/task.o $(OBJ_DIR)/occ_core/orch.o \
 		  $(OBJ_DIR)/occ_core/review.o \
@@ -343,7 +343,7 @@ $(REUSE_DIR)/as_value.o: ../../services/event-stream/as_value.c
 		  $(OBJ_DIR)/occ_core/tokens.o \
 		  $(OBJ_DIR)/occ_core/occ_sme.o $(SME_REUSE_OBJS) \
 		  $(STORE_LIB) $(SQLITE_LIB) $(LANG_OBJ)
-	$(CC) $(CFLAGS) $(INCLUDES) $(SQLITE_INC) -o $@ ../../../tests/ai-runtime/occ/tests/test_w2gate.c \
+	$(CC) $(CFLAGS) $(INCLUDES) $(SQLITE_INC) -o $@ ../../../tests/ai-runtime/occ/test_w2gate.c \
 		  $(TOOLS_OBJS) $(OBJ_DIR)/occ_core/session.o \
 		  $(OBJ_DIR)/occ_core/task.o $(OBJ_DIR)/occ_core/orch.o \
 		  $(OBJ_DIR)/occ_core/review.o \
@@ -354,7 +354,7 @@ $(REUSE_DIR)/as_value.o: ../../services/event-stream/as_value.c
 
 # B2 §4.3：plan 只读门单测（风险表全矩阵 + 双入口 + 副作用/负对照 +
 # 审计/trace；与 w2gate 同链接面——走 occ_tool_exec 真链，沙箱用 stub）
-../../../tests/ai-runtime/occ/tests/test_plan_gate: ../../../tests/ai-runtime/occ/tests/test_plan_gate.c $(TOOLS_OBJS) $(READ_TOOLS_OBJ) \
+../../../tests/ai-runtime/occ/test_plan_gate: ../../../tests/ai-runtime/occ/test_plan_gate.c $(TOOLS_OBJS) $(READ_TOOLS_OBJ) \
 		  $(OBJ_DIR)/occ_core/session.o \
 		  $(OBJ_DIR)/occ_core/task.o $(OBJ_DIR)/occ_core/orch.o \
 		  $(OBJ_DIR)/occ_core/review.o \
@@ -362,7 +362,7 @@ $(REUSE_DIR)/as_value.o: ../../services/event-stream/as_value.c
 		  $(OBJ_DIR)/occ_core/tokens.o \
 		  $(OBJ_DIR)/occ_core/occ_sme.o $(SME_REUSE_OBJS) \
 		  $(STORE_LIB) $(SQLITE_LIB) $(LANG_OBJ)
-	$(CC) $(CFLAGS) $(INCLUDES) $(SQLITE_INC) -o $@ ../../../tests/ai-runtime/occ/tests/test_plan_gate.c \
+	$(CC) $(CFLAGS) $(INCLUDES) $(SQLITE_INC) -o $@ ../../../tests/ai-runtime/occ/test_plan_gate.c \
 		  $(TOOLS_OBJS) $(READ_TOOLS_OBJ) $(OBJ_DIR)/occ_core/session.o \
 		  $(OBJ_DIR)/occ_core/task.o $(OBJ_DIR)/occ_core/orch.o \
 		  $(OBJ_DIR)/occ_core/review.o \
@@ -373,14 +373,14 @@ $(REUSE_DIR)/as_value.o: ../../services/event-stream/as_value.c
 
 # B2 路 B：model 生命周期工具单测（真 tools.c 链 + model_tools.o +
 # provider/LLM 对象；mock ollama 进程内，零真网）
-../../../tests/ai-runtime/occ/tests/test_model_tools: ../../../tests/ai-runtime/occ/tests/test_model_tools.c $(TOOLS_OBJS) $(MODEL_TOOLS_OBJ) $(LLM_OBJS) \
+../../../tests/ai-runtime/occ/test_model_tools: ../../../tests/ai-runtime/occ/test_model_tools.c $(TOOLS_OBJS) $(MODEL_TOOLS_OBJ) $(LLM_OBJS) \
 		  $(OBJ_DIR)/occ_core/session.o \
 		  $(OBJ_DIR)/occ_core/task.o $(OBJ_DIR)/occ_core/orch.o \
 		  $(OBJ_DIR)/occ_core/review.o \
 		  $(OBJ_DIR)/occ_core/tokens.o \
 		  $(OBJ_DIR)/occ_core/occ_sme.o $(SME_REUSE_OBJS) \
 		  $(STORE_LIB) $(SQLITE_LIB) $(LANG_OBJ)
-	$(CC) $(CFLAGS) $(INCLUDES) $(SQLITE_INC) -o $@ ../../../tests/ai-runtime/occ/tests/test_model_tools.c \
+	$(CC) $(CFLAGS) $(INCLUDES) $(SQLITE_INC) -o $@ ../../../tests/ai-runtime/occ/test_model_tools.c \
 		  $(TOOLS_OBJS) $(MODEL_TOOLS_OBJ) $(LLM_OBJS) \
 		  $(OBJ_DIR)/occ_core/session.o \
 		  $(OBJ_DIR)/occ_core/task.o $(OBJ_DIR)/occ_core/orch.o \
@@ -390,7 +390,7 @@ $(REUSE_DIR)/as_value.o: ../../services/event-stream/as_value.c
 		  $(STORE_LIB) $(SQLITE_LIB) $(LDLIBS) $(LANG_OBJ)
 
 # C-P2a：netcfg 工具单测（与 w2gate 同链接面——走 occ_tool_exec 真链）
-../../../tests/ai-runtime/occ/tests/test_netcfg: ../../../tests/ai-runtime/occ/tests/test_netcfg.c $(TOOLS_OBJS) \
+../../../tests/ai-runtime/occ/test_netcfg: ../../../tests/ai-runtime/occ/test_netcfg.c $(TOOLS_OBJS) \
 		  $(OBJ_DIR)/occ_core/session.o \
 		  $(OBJ_DIR)/occ_core/task.o $(OBJ_DIR)/occ_core/orch.o \
 		  $(OBJ_DIR)/occ_core/review.o \
@@ -398,7 +398,7 @@ $(REUSE_DIR)/as_value.o: ../../services/event-stream/as_value.c
 		  $(OBJ_DIR)/occ_core/tokens.o \
 		  $(OBJ_DIR)/occ_core/occ_sme.o $(SME_REUSE_OBJS) \
 		  $(STORE_LIB) $(SQLITE_LIB) $(LANG_OBJ)
-	$(CC) $(CFLAGS) $(INCLUDES) $(SQLITE_INC) -o $@ ../../../tests/ai-runtime/occ/tests/test_netcfg.c \
+	$(CC) $(CFLAGS) $(INCLUDES) $(SQLITE_INC) -o $@ ../../../tests/ai-runtime/occ/test_netcfg.c \
 		  $(TOOLS_OBJS) $(OBJ_DIR)/occ_core/session.o \
 		  $(OBJ_DIR)/occ_core/task.o $(OBJ_DIR)/occ_core/orch.o \
 		  $(OBJ_DIR)/occ_core/review.o \
@@ -411,7 +411,7 @@ $(REUSE_DIR)/as_value.o: ../../services/event-stream/as_value.c
 # kernel_tools.o + 真 tools.c/occ_tool_exec 链；NETLINK_AI 客户端不链
 # （测试以强定义桩替换弱引用，不碰真内核/CAP_SYS_ADMIN）。TUI_OBJS 供
 # tui_data 与 overlay 过滤断言；provider 闭包供 /config 只读解析。
-../../../tests/ai-runtime/occ/tests/test_kernel_tools: ../../../tests/ai-runtime/occ/tests/test_kernel_tools.c $(TOOLS_OBJS) $(KERNEL_TOOLS_OBJ) \
+../../../tests/ai-runtime/occ/test_kernel_tools: ../../../tests/ai-runtime/occ/test_kernel_tools.c $(TOOLS_OBJS) $(KERNEL_TOOLS_OBJ) \
 		  $(READ_TOOLS_OBJ) $(TUI_OBJS) $(LLM_OBJS) \
 		  $(OBJ_DIR)/occ_core/session.o \
 		  $(OBJ_DIR)/occ_core/task.o $(OBJ_DIR)/occ_core/orch.o \
@@ -419,7 +419,7 @@ $(REUSE_DIR)/as_value.o: ../../services/event-stream/as_value.c
 		  $(OBJ_DIR)/occ_core/tokens.o \
 		  $(OBJ_DIR)/occ_core/occ_sme.o $(SME_REUSE_OBJS) \
 		  $(STORE_LIB) $(SQLITE_LIB) $(LANG_OBJ)
-	$(CC) $(CFLAGS) $(INCLUDES) $(SQLITE_INC) -o $@ ../../../tests/ai-runtime/occ/tests/test_kernel_tools.c \
+	$(CC) $(CFLAGS) $(INCLUDES) $(SQLITE_INC) -o $@ ../../../tests/ai-runtime/occ/test_kernel_tools.c \
 		  $(TOOLS_OBJS) $(KERNEL_TOOLS_OBJ) $(READ_TOOLS_OBJ) $(TUI_OBJS) $(LLM_OBJS) \
 		  $(OBJ_DIR)/occ_core/session.o \
 		  $(OBJ_DIR)/occ_core/task.o $(OBJ_DIR)/occ_core/orch.o \
@@ -436,7 +436,7 @@ $(READ_TOOLS_TEST_OBJ): occ_tools/read_tools.c occ_tools/read_tools.h
 
 # B4 §A/G.1：15 件只读工具单测（真 tools.c/occ_tool_exec 链 + 测试接缝
 # read_tools_test.o；审计桩强定义压过 tools.c 弱引用）。
-../../../tests/ai-runtime/occ/tests/test_read_tools: ../../../tests/ai-runtime/occ/tests/test_read_tools.c $(TOOLS_OBJS) $(READ_TOOLS_TEST_OBJ) \
+../../../tests/ai-runtime/occ/test_read_tools: ../../../tests/ai-runtime/occ/test_read_tools.c $(TOOLS_OBJS) $(READ_TOOLS_TEST_OBJ) \
 		  $(OBJ_DIR)/occ_core/session.o \
 		  $(OBJ_DIR)/occ_core/task.o $(OBJ_DIR)/occ_core/orch.o \
 		  $(OBJ_DIR)/occ_core/review.o \
@@ -444,7 +444,7 @@ $(READ_TOOLS_TEST_OBJ): occ_tools/read_tools.c occ_tools/read_tools.h
 		  $(OBJ_DIR)/occ_core/tokens.o \
 		  $(OBJ_DIR)/occ_core/occ_sme.o $(SME_REUSE_OBJS) \
 		  $(STORE_LIB) $(SQLITE_LIB) $(LANG_OBJ)
-	$(CC) $(CFLAGS) $(INCLUDES) $(SQLITE_INC) -DOCC_READ_TEST -o $@ ../../../tests/ai-runtime/occ/tests/test_read_tools.c \
+	$(CC) $(CFLAGS) $(INCLUDES) $(SQLITE_INC) -DOCC_READ_TEST -o $@ ../../../tests/ai-runtime/occ/test_read_tools.c \
 		  $(TOOLS_OBJS) $(READ_TOOLS_TEST_OBJ) \
 		  $(OBJ_DIR)/occ_core/session.o \
 		  $(OBJ_DIR)/occ_core/task.o $(OBJ_DIR)/occ_core/orch.o \
@@ -468,91 +468,91 @@ $(OBJ_DIR)/occ_tui/%.o: $(TUI_DIR)/%.c
 	$(CC) $(CFLAGS) $(INCLUDES) -D_DEFAULT_SOURCE -c -o $@ $<
 
 # 纯协议链接（无 http_client/mbedtls；aik_json 来自 STORE_LIB）
-../../../tests/ai-runtime/occ/tests/test_provider: ../../../tests/ai-runtime/occ/tests/test_provider.c $(LLM_OBJS) $(STORE_LIB) $(LANG_OBJ)
-	$(CC) $(CFLAGS) $(INCLUDES) -o $@ ../../../tests/ai-runtime/occ/tests/test_provider.c $(LLM_OBJS) $(STORE_LIB) $(LDLIBS) $(LANG_OBJ)
+../../../tests/ai-runtime/occ/test_provider: ../../../tests/ai-runtime/occ/test_provider.c $(LLM_OBJS) $(STORE_LIB) $(LANG_OBJ)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ ../../../tests/ai-runtime/occ/test_provider.c $(LLM_OBJS) $(STORE_LIB) $(LDLIBS) $(LANG_OBJ)
 
 # P-2a：models 三层查找链（env 显式＞用户层＞系统层 models.d 文件名
 # 序；同名 id 用户层覆盖；坏层跳过诚实降级）——链接面同 test_provider
-../../../tests/ai-runtime/occ/tests/test_models_chain: ../../../tests/ai-runtime/occ/tests/test_models_chain.c $(LLM_OBJS) $(STORE_LIB) $(LANG_OBJ)
-	$(CC) $(CFLAGS) $(INCLUDES) -o $@ ../../../tests/ai-runtime/occ/tests/test_models_chain.c $(LLM_OBJS) $(STORE_LIB) $(LDLIBS) $(LANG_OBJ)
+../../../tests/ai-runtime/occ/test_models_chain: ../../../tests/ai-runtime/occ/test_models_chain.c $(LLM_OBJS) $(STORE_LIB) $(LANG_OBJ)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ ../../../tests/ai-runtime/occ/test_models_chain.c $(LLM_OBJS) $(STORE_LIB) $(LDLIBS) $(LANG_OBJ)
 
 # P-2a：退出 marker per-uid 路径/写面（纯 libc 直链）
-../../../tests/ai-runtime/occ/tests/test_exit_marker_path: ../../../tests/ai-runtime/occ/tests/test_exit_marker_path.c $(EXITMARK_OBJS)
-	$(CC) $(CFLAGS) $(INCLUDES) -o $@ ../../../tests/ai-runtime/occ/tests/test_exit_marker_path.c $(EXITMARK_OBJS)
+../../../tests/ai-runtime/occ/test_exit_marker_path: ../../../tests/ai-runtime/occ/test_exit_marker_path.c $(EXITMARK_OBJS)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ ../../../tests/ai-runtime/occ/test_exit_marker_path.c $(EXITMARK_OBJS)
 
-../../../tests/ai-runtime/occ/tests/test_openai_build: ../../../tests/ai-runtime/occ/tests/test_openai_build.c $(LLM_OBJS) $(STORE_LIB) $(LANG_OBJ)
-	$(CC) $(CFLAGS) $(INCLUDES) -o $@ ../../../tests/ai-runtime/occ/tests/test_openai_build.c $(LLM_OBJS) $(STORE_LIB) $(LDLIBS) $(LANG_OBJ)
+../../../tests/ai-runtime/occ/test_openai_build: ../../../tests/ai-runtime/occ/test_openai_build.c $(LLM_OBJS) $(STORE_LIB) $(LANG_OBJ)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ ../../../tests/ai-runtime/occ/test_openai_build.c $(LLM_OBJS) $(STORE_LIB) $(LDLIBS) $(LANG_OBJ)
 
-../../../tests/ai-runtime/occ/tests/test_anthropic_build: ../../../tests/ai-runtime/occ/tests/test_anthropic_build.c $(LLM_OBJS) $(STORE_LIB) $(LANG_OBJ)
-	$(CC) $(CFLAGS) $(INCLUDES) -o $@ ../../../tests/ai-runtime/occ/tests/test_anthropic_build.c $(LLM_OBJS) $(STORE_LIB) $(LDLIBS) $(LANG_OBJ)
+../../../tests/ai-runtime/occ/test_anthropic_build: ../../../tests/ai-runtime/occ/test_anthropic_build.c $(LLM_OBJS) $(STORE_LIB) $(LANG_OBJ)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ ../../../tests/ai-runtime/occ/test_anthropic_build.c $(LLM_OBJS) $(STORE_LIB) $(LDLIBS) $(LANG_OBJ)
 
-../../../tests/ai-runtime/occ/tests/test_sse_openai: ../../../tests/ai-runtime/occ/tests/test_sse_openai.c $(OBJ_DIR)/occ_llm/occ_sse.o $(OBJ_DIR)/occ_llm/openai.o $(OBJ_DIR)/occ_llm/anthropic.o $(NORM_SRC) $(STORE_LIB) $(LANG_OBJ)
-	$(CC) $(CFLAGS) $(INCLUDES) -o $@ ../../../tests/ai-runtime/occ/tests/test_sse_openai.c $(OBJ_DIR)/occ_llm/occ_sse.o $(OBJ_DIR)/occ_llm/openai.o $(OBJ_DIR)/occ_llm/anthropic.o $(NORM_SRC) $(STORE_LIB) $(LANG_OBJ) $(LDLIBS)
+../../../tests/ai-runtime/occ/test_sse_openai: ../../../tests/ai-runtime/occ/test_sse_openai.c $(OBJ_DIR)/occ_llm/occ_sse.o $(OBJ_DIR)/occ_llm/openai.o $(OBJ_DIR)/occ_llm/anthropic.o $(NORM_SRC) $(STORE_LIB) $(LANG_OBJ)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ ../../../tests/ai-runtime/occ/test_sse_openai.c $(OBJ_DIR)/occ_llm/occ_sse.o $(OBJ_DIR)/occ_llm/openai.o $(OBJ_DIR)/occ_llm/anthropic.o $(NORM_SRC) $(STORE_LIB) $(LANG_OBJ) $(LDLIBS)
 
-../../../tests/ai-runtime/occ/tests/test_sse_anthropic: ../../../tests/ai-runtime/occ/tests/test_sse_anthropic.c $(OBJ_DIR)/occ_llm/occ_sse.o $(OBJ_DIR)/occ_llm/openai.o $(OBJ_DIR)/occ_llm/anthropic.o $(NORM_SRC) $(STORE_LIB) $(LANG_OBJ)
-	$(CC) $(CFLAGS) $(INCLUDES) -o $@ ../../../tests/ai-runtime/occ/tests/test_sse_anthropic.c $(OBJ_DIR)/occ_llm/occ_sse.o $(OBJ_DIR)/occ_llm/openai.o $(OBJ_DIR)/occ_llm/anthropic.o $(NORM_SRC) $(STORE_LIB) $(LANG_OBJ) $(LDLIBS)
+../../../tests/ai-runtime/occ/test_sse_anthropic: ../../../tests/ai-runtime/occ/test_sse_anthropic.c $(OBJ_DIR)/occ_llm/occ_sse.o $(OBJ_DIR)/occ_llm/openai.o $(OBJ_DIR)/occ_llm/anthropic.o $(NORM_SRC) $(STORE_LIB) $(LANG_OBJ)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ ../../../tests/ai-runtime/occ/test_sse_anthropic.c $(OBJ_DIR)/occ_llm/occ_sse.o $(OBJ_DIR)/occ_llm/openai.o $(OBJ_DIR)/occ_llm/anthropic.o $(NORM_SRC) $(STORE_LIB) $(LANG_OBJ) $(LDLIBS)
 
-../../../tests/ai-runtime/occ/tests/occ_reqbuild: ../../../tests/ai-runtime/occ/tests/occ_reqbuild.c $(LLM_OBJS) $(STORE_LIB) $(LANG_OBJ)
-	$(CC) $(CFLAGS) $(INCLUDES) -o $@ ../../../tests/ai-runtime/occ/tests/occ_reqbuild.c $(LLM_OBJS) $(STORE_LIB) $(LDLIBS) $(LANG_OBJ)
+../../../tests/ai-runtime/occ/occ_reqbuild: ../../../tests/ai-runtime/occ/occ_reqbuild.c $(LLM_OBJS) $(STORE_LIB) $(LANG_OBJ)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ ../../../tests/ai-runtime/occ/occ_reqbuild.c $(LLM_OBJS) $(STORE_LIB) $(LDLIBS) $(LANG_OBJ)
 
-../../../tests/ai-runtime/occ/tests/occ_ssereplay: ../../../tests/ai-runtime/occ/tests/occ_ssereplay.c $(OBJ_DIR)/occ_llm/occ_sse.o $(OBJ_DIR)/occ_llm/openai.o $(OBJ_DIR)/occ_llm/anthropic.o $(NORM_SRC) $(STORE_LIB) $(LANG_OBJ)
-	$(CC) $(CFLAGS) $(INCLUDES) -o $@ ../../../tests/ai-runtime/occ/tests/occ_ssereplay.c $(OBJ_DIR)/occ_llm/occ_sse.o $(OBJ_DIR)/occ_llm/openai.o $(OBJ_DIR)/occ_llm/anthropic.o $(NORM_SRC) $(STORE_LIB) $(LANG_OBJ) $(LDLIBS)
+../../../tests/ai-runtime/occ/occ_ssereplay: ../../../tests/ai-runtime/occ/occ_ssereplay.c $(OBJ_DIR)/occ_llm/occ_sse.o $(OBJ_DIR)/occ_llm/openai.o $(OBJ_DIR)/occ_llm/anthropic.o $(NORM_SRC) $(STORE_LIB) $(LANG_OBJ)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ ../../../tests/ai-runtime/occ/occ_ssereplay.c $(OBJ_DIR)/occ_llm/occ_sse.o $(OBJ_DIR)/occ_llm/openai.o $(OBJ_DIR)/occ_llm/anthropic.o $(NORM_SRC) $(STORE_LIB) $(LANG_OBJ) $(LDLIBS)
 
 # 真传输（cloud/http + mbedtls；occ_llm_call 全链）
-../../../tests/ai-runtime/occ/tests/occ_smoke: ../../../tests/ai-runtime/occ/tests/occ_smoke.c $(LLM_OBJS) $(LLM_CALL_OBJ) $(NORM_SRC) $(HTTP_CLIENT_OBJ) $(STORE_LIB) $(MBEDTLS_LIBS) $(LANG_OBJ)
-	$(CC) $(CFLAGS) $(INCLUDES) -o $@ ../../../tests/ai-runtime/occ/tests/occ_smoke.c $(LLM_OBJS) $(LLM_CALL_OBJ) $(NORM_SRC) $(HTTP_CLIENT_OBJ) $(STORE_LIB) $(MBEDTLS_LIBS) $(LDLIBS) $(LANG_OBJ)
+../../../tests/ai-runtime/occ/occ_smoke: ../../../tests/ai-runtime/occ/occ_smoke.c $(LLM_OBJS) $(LLM_CALL_OBJ) $(NORM_SRC) $(HTTP_CLIENT_OBJ) $(STORE_LIB) $(MBEDTLS_LIBS) $(LANG_OBJ)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ ../../../tests/ai-runtime/occ/occ_smoke.c $(LLM_OBJS) $(LLM_CALL_OBJ) $(NORM_SRC) $(HTTP_CLIENT_OBJ) $(STORE_LIB) $(MBEDTLS_LIBS) $(LDLIBS) $(LANG_OBJ)
 
 # 头注入行为门（T9a2）：本地 mock 断言 ex/旧通道请求字节（明文 http）
-../../../tests/ai-runtime/occ/tests/test_http_headers: ../../../tests/ai-runtime/occ/tests/test_http_headers.c $(HTTP_CLIENT_OBJ)
-	$(CC) $(CFLAGS) $(INCLUDES) -o $@ ../../../tests/ai-runtime/occ/tests/test_http_headers.c $(HTTP_CLIENT_OBJ) $(MBEDTLS_LIBS) $(LDLIBS)
+../../../tests/ai-runtime/occ/test_http_headers: ../../../tests/ai-runtime/occ/test_http_headers.c $(HTTP_CLIENT_OBJ)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ ../../../tests/ai-runtime/occ/test_http_headers.c $(HTTP_CLIENT_OBJ) $(MBEDTLS_LIBS) $(LDLIBS)
 
 # O-27：黑洞地址 connect 超时先置的有界失败（TEST-NET-1 不可路由）
-../../../tests/ai-runtime/occ/tests/test_net_timeout: ../../../tests/ai-runtime/occ/tests/test_net_timeout.c $(HTTP_CLIENT_OBJ)
-	$(CC) $(CFLAGS) $(INCLUDES) -o $@ ../../../tests/ai-runtime/occ/tests/test_net_timeout.c $(HTTP_CLIENT_OBJ) $(MBEDTLS_LIBS) $(LDLIBS)
+../../../tests/ai-runtime/occ/test_net_timeout: ../../../tests/ai-runtime/occ/test_net_timeout.c $(HTTP_CLIENT_OBJ)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ ../../../tests/ai-runtime/occ/test_net_timeout.c $(HTTP_CLIENT_OBJ) $(MBEDTLS_LIBS) $(LDLIBS)
 
 # O-20 A 部：语档基建（zh 指针恒等/en 查表降级/OCC_LANG 解析）
-../../../tests/ai-runtime/occ/tests/test_lang: ../../../tests/ai-runtime/occ/tests/test_lang.c $(LANG_OBJ)
-	$(CC) $(CFLAGS) $(INCLUDES) -o $@ ../../../tests/ai-runtime/occ/tests/test_lang.c $(LANG_OBJ) $(LDLIBS)
+../../../tests/ai-runtime/occ/test_lang: ../../../tests/ai-runtime/occ/test_lang.c $(LANG_OBJ)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ ../../../tests/ai-runtime/occ/test_lang.c $(LANG_OBJ) $(LDLIBS)
 
 # 目录/注册表单测（aik_json only）
-../../../tests/ai-runtime/occ/tests/test_catalog: ../../../tests/ai-runtime/occ/tests/test_catalog.c $(OBJ_DIR)/occ_llm/catalog.o $(STORE_LIB)
-	$(CC) $(CFLAGS) $(INCLUDES) -o $@ ../../../tests/ai-runtime/occ/tests/test_catalog.c $(OBJ_DIR)/occ_llm/catalog.o $(STORE_LIB) $(LDLIBS)
+../../../tests/ai-runtime/occ/test_catalog: ../../../tests/ai-runtime/occ/test_catalog.c $(OBJ_DIR)/occ_llm/catalog.o $(STORE_LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ ../../../tests/ai-runtime/occ/test_catalog.c $(OBJ_DIR)/occ_llm/catalog.o $(STORE_LIB) $(LDLIBS)
 
-../../../tests/ai-runtime/occ/tests/test_registry: ../../../tests/ai-runtime/occ/tests/test_registry.c $(LLM_OBJS) $(STORE_LIB) $(LANG_OBJ)
-	$(CC) $(CFLAGS) $(INCLUDES) -o $@ ../../../tests/ai-runtime/occ/tests/test_registry.c $(LLM_OBJS) $(STORE_LIB) $(LDLIBS) $(LANG_OBJ)
+../../../tests/ai-runtime/occ/test_registry: ../../../tests/ai-runtime/occ/test_registry.c $(LLM_OBJS) $(STORE_LIB) $(LANG_OBJ)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ ../../../tests/ai-runtime/occ/test_registry.c $(LLM_OBJS) $(STORE_LIB) $(LDLIBS) $(LANG_OBJ)
 
 # ---- occ_core 单测（T9a3） ----
 
 # session：CRUD + 崩溃安全事务 + 回滚注入（sqlite 只读复用 T2 库）
 # E1：session.c 开库迁移调 task.c DDL——链接面成对（task.o 同链）
-../../../tests/ai-runtime/occ/tests/test_session: ../../../tests/ai-runtime/occ/tests/test_session.c $(OBJ_DIR)/occ_core/session.o \
+../../../tests/ai-runtime/occ/test_session: ../../../tests/ai-runtime/occ/test_session.c $(OBJ_DIR)/occ_core/session.o \
 		    $(OBJ_DIR)/occ_core/task.o $(STORE_LIB) $(SQLITE_LIB) $(LANG_OBJ)
-	$(CC) $(CFLAGS) $(INCLUDES) $(SQLITE_INC) -o $@ ../../../tests/ai-runtime/occ/tests/test_session.c \
+	$(CC) $(CFLAGS) $(INCLUDES) $(SQLITE_INC) -o $@ ../../../tests/ai-runtime/occ/test_session.c \
 		$(OBJ_DIR)/occ_core/session.o $(OBJ_DIR)/occ_core/task.o \
 		$(STORE_LIB) $(SQLITE_LIB) $(LDLIBS) $(LANG_OBJ)
 
 # task（E1）：状态机全路径 + schema v2→v3 迁移 + /clear 归档库面
-../../../tests/ai-runtime/occ/tests/test_task: ../../../tests/ai-runtime/occ/tests/test_task.c $(OBJ_DIR)/occ_core/task.o \
+../../../tests/ai-runtime/occ/test_task: ../../../tests/ai-runtime/occ/test_task.c $(OBJ_DIR)/occ_core/task.o \
 		 $(OBJ_DIR)/occ_core/session.o $(STORE_LIB) $(SQLITE_LIB) $(LANG_OBJ)
-	$(CC) $(CFLAGS) $(INCLUDES) $(SQLITE_INC) -o $@ ../../../tests/ai-runtime/occ/tests/test_task.c \
+	$(CC) $(CFLAGS) $(INCLUDES) $(SQLITE_INC) -o $@ ../../../tests/ai-runtime/occ/test_task.c \
 		$(OBJ_DIR)/occ_core/task.o $(OBJ_DIR)/occ_core/session.o \
 		$(STORE_LIB) $(SQLITE_LIB) $(LDLIBS) $(LANG_OBJ)
 
 # orch（E2）：子智能体运行时——并发闸/退避/取消两段/超时/收尸/结果
 # 分类 + B2 并发写库两腿压测（自 exec 多进程 worker；报告落
-# ../../../tests/ai-runtime/occ/tests/orch_b2_report.txt）。链集合同 test_task（orch.o 只读消费
+# ../../../tests/ai-runtime/occ/orch_b2_report.txt）。链集合同 test_task（orch.o 只读消费
 # session/task 面）；--sim/--b2w/--b2rw/--conc-drill 为子模式入口。
 # E3：+ TOOLS_OBJS（task 第七工具五动作全链演练经 occ_tool_exec）。
 # E4：+ review.o（orch.o collect 终局机械预判挂点引用）。
 # E7：+ catalog.o+tokens.o（tools.o budget 段定价查询；orch.o 记账
 #     估算兜底 occ_tokens_estimate_len 引用）。
-../../../tests/ai-runtime/occ/tests/test_orch: ../../../tests/ai-runtime/occ/tests/test_orch.c $(OBJ_DIR)/occ_core/orch.o \
+../../../tests/ai-runtime/occ/test_orch: ../../../tests/ai-runtime/occ/test_orch.c $(OBJ_DIR)/occ_core/orch.o \
 		 $(OBJ_DIR)/occ_core/session.o $(OBJ_DIR)/occ_core/task.o \
 		 $(OBJ_DIR)/occ_core/review.o \
 		 $(OBJ_DIR)/occ_llm/catalog.o \
 		 $(OBJ_DIR)/occ_core/tokens.o \
 		 $(TOOLS_OBJS) $(STORE_LIB) $(SQLITE_LIB) $(LANG_OBJ)
-	$(CC) $(CFLAGS) $(INCLUDES) $(SQLITE_INC) -o $@ ../../../tests/ai-runtime/occ/tests/test_orch.c \
+	$(CC) $(CFLAGS) $(INCLUDES) $(SQLITE_INC) -o $@ ../../../tests/ai-runtime/occ/test_orch.c \
 		$(OBJ_DIR)/occ_core/occ_sme.o $(SME_REUSE_OBJS) \
 		$(OBJ_DIR)/occ_core/orch.o $(OBJ_DIR)/occ_core/session.o \
 		$(OBJ_DIR)/occ_core/task.o $(OBJ_DIR)/occ_core/review.o \
@@ -566,13 +566,13 @@ $(OBJ_DIR)/occ_tui/%.o: $(TUI_DIR)/%.c
 # + orch sim 端到端（自 exec 子模式同 test_orch）+ task return 工具面。
 # E7：+ catalog.o+tokens.o（tools.o budget 段定价查询；orch.o 记账
 #     估算兜底引用）。
-../../../tests/ai-runtime/occ/tests/test_review: ../../../tests/ai-runtime/occ/tests/test_review.c $(OBJ_DIR)/occ_core/review.o \
+../../../tests/ai-runtime/occ/test_review: ../../../tests/ai-runtime/occ/test_review.c $(OBJ_DIR)/occ_core/review.o \
 		   $(OBJ_DIR)/occ_core/orch.o $(OBJ_DIR)/occ_core/session.o \
 		   $(OBJ_DIR)/occ_core/task.o \
 		   $(OBJ_DIR)/occ_llm/catalog.o \
 		   $(OBJ_DIR)/occ_core/tokens.o \
 		   $(TOOLS_OBJS) $(STORE_LIB) $(SQLITE_LIB) $(LANG_OBJ)
-	$(CC) $(CFLAGS) $(INCLUDES) $(SQLITE_INC) -o $@ ../../../tests/ai-runtime/occ/tests/test_review.c \
+	$(CC) $(CFLAGS) $(INCLUDES) $(SQLITE_INC) -o $@ ../../../tests/ai-runtime/occ/test_review.c \
 		$(OBJ_DIR)/occ_core/occ_sme.o $(SME_REUSE_OBJS) \
 		$(OBJ_DIR)/occ_core/review.o $(OBJ_DIR)/occ_core/orch.o \
 		$(OBJ_DIR)/occ_core/session.o $(OBJ_DIR)/occ_core/task.o \
@@ -582,14 +582,14 @@ $(OBJ_DIR)/occ_tui/%.o: $(TUI_DIR)/%.c
 		$(STORE_LIB) $(SQLITE_LIB) $(LDLIBS) $(LANG_OBJ)
 
 # tokens：五项账本 + len/4 估算（纯计算，无外部依赖）
-../../../tests/ai-runtime/occ/tests/test_tokens: ../../../tests/ai-runtime/occ/tests/test_tokens.c $(OBJ_DIR)/occ_core/tokens.o
-	$(CC) $(CFLAGS) $(INCLUDES) -o $@ ../../../tests/ai-runtime/occ/tests/test_tokens.c \
+../../../tests/ai-runtime/occ/test_tokens: ../../../tests/ai-runtime/occ/test_tokens.c $(OBJ_DIR)/occ_core/tokens.o
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ ../../../tests/ai-runtime/occ/test_tokens.c \
 		$(OBJ_DIR)/occ_core/tokens.o $(LDLIBS)
 
 # loop：fixture 回放驱动全环（注入伪传输；链真传输符号因默认路径引用）
 # T9d：注入伪传输 = 绑定总闸关闭（occ_bind_active），单测零触网
-../../../tests/ai-runtime/occ/tests/test_loop: ../../../tests/ai-runtime/occ/tests/test_loop.c $(CORE_OBJS) $(TOOLS_OBJS) $(LLM_OBJS) $(LLM_CALL_OBJ) $(HTTP_CLIENT_OBJ) $(SME_REUSE_OBJS) $(PQ_REUSE_OBJS) $(STORE_LIB) $(SQLITE_LIB) $(MBEDTLS_LIBS) $(LANG_OBJ)
-	$(CC) $(CFLAGS) $(INCLUDES) $(SQLITE_INC) -o $@ ../../../tests/ai-runtime/occ/tests/test_loop.c \
+../../../tests/ai-runtime/occ/test_loop: ../../../tests/ai-runtime/occ/test_loop.c $(CORE_OBJS) $(TOOLS_OBJS) $(LLM_OBJS) $(LLM_CALL_OBJ) $(HTTP_CLIENT_OBJ) $(SME_REUSE_OBJS) $(PQ_REUSE_OBJS) $(STORE_LIB) $(SQLITE_LIB) $(MBEDTLS_LIBS) $(LANG_OBJ)
+	$(CC) $(CFLAGS) $(INCLUDES) $(SQLITE_INC) -o $@ ../../../tests/ai-runtime/occ/test_loop.c \
 		$(CORE_OBJS) $(TOOLS_OBJS) $(LLM_OBJS) $(LLM_CALL_OBJ) \
 		$(HTTP_CLIENT_OBJ) $(SME_REUSE_OBJS) $(PQ_REUSE_OBJS) $(STORE_LIB) $(SQLITE_LIB) $(MBEDTLS_LIBS) \
 		$(LDLIBS) $(LANG_OBJ)
@@ -600,14 +600,14 @@ $(OBJ_DIR)/occ_tui/%.o: $(TUI_DIR)/%.c
 # E4：+ review.o（tools.o task return 走验收环引用）
 # E7：+ catalog.o+tokens.o（tools.o budget 段定价查询；orch.o 记账
 #     估算兜底引用）
-../../../tests/ai-runtime/occ/tests/test_tools: ../../../tests/ai-runtime/occ/tests/test_tools.c $(TOOLS_OBJS) $(OBJ_DIR)/occ_core/session.o \
+../../../tests/ai-runtime/occ/test_tools: ../../../tests/ai-runtime/occ/test_tools.c $(TOOLS_OBJS) $(OBJ_DIR)/occ_core/session.o \
 		  $(OBJ_DIR)/occ_core/task.o $(OBJ_DIR)/occ_core/orch.o \
 		  $(OBJ_DIR)/occ_core/review.o \
 		  $(OBJ_DIR)/occ_llm/catalog.o \
 		  $(OBJ_DIR)/occ_core/tokens.o \
 		  $(OBJ_DIR)/occ_core/occ_sme.o $(SME_REUSE_OBJS) \
 		  $(STORE_LIB) $(SQLITE_LIB) $(LANG_OBJ)
-	$(CC) $(CFLAGS) $(INCLUDES) $(SQLITE_INC) -o $@ ../../../tests/ai-runtime/occ/tests/test_tools.c \
+	$(CC) $(CFLAGS) $(INCLUDES) $(SQLITE_INC) -o $@ ../../../tests/ai-runtime/occ/test_tools.c \
 		$(TOOLS_OBJS) $(OBJ_DIR)/occ_core/session.o \
 		$(OBJ_DIR)/occ_core/task.o $(OBJ_DIR)/occ_core/orch.o \
 		$(OBJ_DIR)/occ_core/review.o \
@@ -618,13 +618,13 @@ $(OBJ_DIR)/occ_tui/%.o: $(TUI_DIR)/%.c
 
 # O-20 A3：工具定义面语档单测（真实 12 件 defs 全档切 + openai/anthropic
 # 请求体铁证；闭包同 test_tools——orch/task/review/occ_sme/catalog 在链上）
-../../../tests/ai-runtime/occ/tests/test_lang_tools: ../../../tests/ai-runtime/occ/tests/test_lang_tools.c $(TOOLS_OBJS) $(LLM_OBJS) $(OBJ_DIR)/occ_core/session.o \
+../../../tests/ai-runtime/occ/test_lang_tools: ../../../tests/ai-runtime/occ/test_lang_tools.c $(TOOLS_OBJS) $(LLM_OBJS) $(OBJ_DIR)/occ_core/session.o \
 		  $(OBJ_DIR)/occ_core/task.o $(OBJ_DIR)/occ_core/orch.o \
 		  $(OBJ_DIR)/occ_core/review.o \
 		  $(OBJ_DIR)/occ_core/tokens.o \
 		  $(OBJ_DIR)/occ_core/occ_sme.o $(SME_REUSE_OBJS) \
 		  $(STORE_LIB) $(SQLITE_LIB) $(LANG_OBJ)
-	$(CC) $(CFLAGS) $(INCLUDES) $(SQLITE_INC) -o $@ ../../../tests/ai-runtime/occ/tests/test_lang_tools.c \
+	$(CC) $(CFLAGS) $(INCLUDES) $(SQLITE_INC) -o $@ ../../../tests/ai-runtime/occ/test_lang_tools.c \
 		$(TOOLS_OBJS) $(LLM_OBJS) $(OBJ_DIR)/occ_core/session.o \
 		$(OBJ_DIR)/occ_core/task.o $(OBJ_DIR)/occ_core/orch.o \
 		$(OBJ_DIR)/occ_core/review.o \
@@ -633,16 +633,16 @@ $(OBJ_DIR)/occ_tui/%.o: $(TUI_DIR)/%.c
 		$(STORE_LIB) $(SQLITE_LIB) $(LDLIBS) $(LANG_OBJ)
 
 # sink（T9c2）：输出 sink 双路对拍（链集合同 test_loop——伪传输驱动全环）
-../../../tests/ai-runtime/occ/tests/test_sink: ../../../tests/ai-runtime/occ/tests/test_sink.c $(CORE_OBJS) $(TOOLS_OBJS) $(LLM_OBJS) $(LLM_CALL_OBJ) $(HTTP_CLIENT_OBJ) $(SME_REUSE_OBJS) $(PQ_REUSE_OBJS) $(STORE_LIB) $(SQLITE_LIB) $(MBEDTLS_LIBS) $(LANG_OBJ)
-	$(CC) $(CFLAGS) $(INCLUDES) $(SQLITE_INC) -o $@ ../../../tests/ai-runtime/occ/tests/test_sink.c \
+../../../tests/ai-runtime/occ/test_sink: ../../../tests/ai-runtime/occ/test_sink.c $(CORE_OBJS) $(TOOLS_OBJS) $(LLM_OBJS) $(LLM_CALL_OBJ) $(HTTP_CLIENT_OBJ) $(SME_REUSE_OBJS) $(PQ_REUSE_OBJS) $(STORE_LIB) $(SQLITE_LIB) $(MBEDTLS_LIBS) $(LANG_OBJ)
+	$(CC) $(CFLAGS) $(INCLUDES) $(SQLITE_INC) -o $@ ../../../tests/ai-runtime/occ/test_sink.c \
 		$(CORE_OBJS) $(TOOLS_OBJS) $(LLM_OBJS) $(LLM_CALL_OBJ) \
 		$(HTTP_CLIENT_OBJ) $(SME_REUSE_OBJS) $(PQ_REUSE_OBJS) $(STORE_LIB) $(SQLITE_LIB) $(MBEDTLS_LIBS) \
 		$(LDLIBS) $(LANG_OBJ)
 
 # B5 §4.3（W1）：桌面入口环语义单测（no_pending/工具面/W2 档位）
 # + desktop_drill.sh 的 --make-pending 造数器；链集合同 test_sink。
-../../../tests/ai-runtime/occ/tests/test_desktop: ../../../tests/ai-runtime/occ/tests/test_desktop.c $(CORE_OBJS) $(TOOLS_OBJS) $(READ_TOOLS_OBJ) $(LLM_OBJS) $(LLM_CALL_OBJ) $(HTTP_CLIENT_OBJ) $(SME_REUSE_OBJS) $(PQ_REUSE_OBJS) $(STORE_LIB) $(SQLITE_LIB) $(MBEDTLS_LIBS) $(LANG_OBJ)
-	$(CC) $(CFLAGS) $(INCLUDES) $(SQLITE_INC) -o $@ ../../../tests/ai-runtime/occ/tests/test_desktop.c \
+../../../tests/ai-runtime/occ/test_desktop: ../../../tests/ai-runtime/occ/test_desktop.c $(CORE_OBJS) $(TOOLS_OBJS) $(READ_TOOLS_OBJ) $(LLM_OBJS) $(LLM_CALL_OBJ) $(HTTP_CLIENT_OBJ) $(SME_REUSE_OBJS) $(PQ_REUSE_OBJS) $(STORE_LIB) $(SQLITE_LIB) $(MBEDTLS_LIBS) $(LANG_OBJ)
+	$(CC) $(CFLAGS) $(INCLUDES) $(SQLITE_INC) -o $@ ../../../tests/ai-runtime/occ/test_desktop.c \
 		$(CORE_OBJS) $(TOOLS_OBJS) $(READ_TOOLS_OBJ) $(LLM_OBJS) $(LLM_CALL_OBJ) \
 		$(HTTP_CLIENT_OBJ) $(SME_REUSE_OBJS) $(PQ_REUSE_OBJS) $(STORE_LIB) $(SQLITE_LIB) $(MBEDTLS_LIBS) \
 		$(LDLIBS) $(LANG_OBJ)
@@ -651,27 +651,27 @@ $(OBJ_DIR)/occ_tui/%.o: $(TUI_DIR)/%.c
 # test_sme：§8 检索注入块/写回配额 20/降级 NOTICE/OCC_SME 开关
 # test_ac ：§9 transcript 行流/session-start+check+judge+begin+commit 全链
 #           （本地 mock ac HTTP 服务 + 注入 fill，零真网）/换窗四证
-../../../tests/ai-runtime/occ/tests/test_sme: ../../../tests/ai-runtime/occ/tests/test_sme.c $(CORE_OBJS) $(TOOLS_OBJS) $(LLM_OBJS) $(LLM_CALL_OBJ) $(HTTP_CLIENT_OBJ) $(SME_REUSE_OBJS) $(PQ_REUSE_OBJS) $(STORE_LIB) $(SQLITE_LIB) $(MBEDTLS_LIBS) $(LANG_OBJ)
-	$(CC) $(CFLAGS) $(INCLUDES) $(SQLITE_INC) -o $@ ../../../tests/ai-runtime/occ/tests/test_sme.c \
+../../../tests/ai-runtime/occ/test_sme: ../../../tests/ai-runtime/occ/test_sme.c $(CORE_OBJS) $(TOOLS_OBJS) $(LLM_OBJS) $(LLM_CALL_OBJ) $(HTTP_CLIENT_OBJ) $(SME_REUSE_OBJS) $(PQ_REUSE_OBJS) $(STORE_LIB) $(SQLITE_LIB) $(MBEDTLS_LIBS) $(LANG_OBJ)
+	$(CC) $(CFLAGS) $(INCLUDES) $(SQLITE_INC) -o $@ ../../../tests/ai-runtime/occ/test_sme.c \
 		$(CORE_OBJS) $(TOOLS_OBJS) $(LLM_OBJS) $(LLM_CALL_OBJ) \
 		$(HTTP_CLIENT_OBJ) $(SME_REUSE_OBJS) $(PQ_REUSE_OBJS) $(STORE_LIB) $(SQLITE_LIB) $(MBEDTLS_LIBS) \
 		$(LDLIBS) $(LANG_OBJ)
 
-../../../tests/ai-runtime/occ/tests/test_ac: ../../../tests/ai-runtime/occ/tests/test_ac.c $(CORE_OBJS) $(TOOLS_OBJS) $(LLM_OBJS) $(LLM_CALL_OBJ) $(HTTP_CLIENT_OBJ) $(SME_REUSE_OBJS) $(PQ_REUSE_OBJS) $(STORE_LIB) $(SQLITE_LIB) $(MBEDTLS_LIBS) $(LANG_OBJ)
-	$(CC) $(CFLAGS) $(INCLUDES) $(SQLITE_INC) -o $@ ../../../tests/ai-runtime/occ/tests/test_ac.c \
+../../../tests/ai-runtime/occ/test_ac: ../../../tests/ai-runtime/occ/test_ac.c $(CORE_OBJS) $(TOOLS_OBJS) $(LLM_OBJS) $(LLM_CALL_OBJ) $(HTTP_CLIENT_OBJ) $(SME_REUSE_OBJS) $(PQ_REUSE_OBJS) $(STORE_LIB) $(SQLITE_LIB) $(MBEDTLS_LIBS) $(LANG_OBJ)
+	$(CC) $(CFLAGS) $(INCLUDES) $(SQLITE_INC) -o $@ ../../../tests/ai-runtime/occ/test_ac.c \
 		$(CORE_OBJS) $(TOOLS_OBJS) $(LLM_OBJS) $(LLM_CALL_OBJ) \
 		$(HTTP_CLIENT_OBJ) $(SME_REUSE_OBJS) $(PQ_REUSE_OBJS) $(STORE_LIB) $(SQLITE_LIB) $(MBEDTLS_LIBS) \
 		$(LDLIBS) $(LANG_OBJ)
 
 # telemetry（T9d §9.6）：T8 writer 直链（as_parquet+as_snappy，零第三方）
-../../../tests/ai-runtime/occ/tests/test_telemetry: ../../../tests/ai-runtime/occ/tests/test_telemetry.c $(OBJ_DIR)/occ_core/occ_telemetry.o $(PQ_REUSE_OBJS)
-	$(CC) $(CFLAGS) $(INCLUDES) -o $@ ../../../tests/ai-runtime/occ/tests/test_telemetry.c \
+../../../tests/ai-runtime/occ/test_telemetry: ../../../tests/ai-runtime/occ/test_telemetry.c $(OBJ_DIR)/occ_core/occ_telemetry.o $(PQ_REUSE_OBJS)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ ../../../tests/ai-runtime/occ/test_telemetry.c \
 		$(OBJ_DIR)/occ_core/occ_telemetry.o $(PQ_REUSE_OBJS) $(LDLIBS)
 
 # B5-3 §7：~/.occ 新建路径权限（目录 0700 / 文件 0600）+ 存量 0755/0644
 # 不动（umask(002) 下直调生产 API；链集合同 test_ac）
-../../../tests/ai-runtime/occ/tests/test_perms: ../../../tests/ai-runtime/occ/tests/test_perms.c $(CORE_OBJS) $(TOOLS_OBJS) $(LLM_OBJS) $(LLM_CALL_OBJ) $(HTTP_CLIENT_OBJ) $(SME_REUSE_OBJS) $(PQ_REUSE_OBJS) $(STORE_LIB) $(SQLITE_LIB) $(MBEDTLS_LIBS) $(LANG_OBJ)
-	$(CC) $(CFLAGS) $(INCLUDES) $(SQLITE_INC) -o $@ ../../../tests/ai-runtime/occ/tests/test_perms.c \
+../../../tests/ai-runtime/occ/test_perms: ../../../tests/ai-runtime/occ/test_perms.c $(CORE_OBJS) $(TOOLS_OBJS) $(LLM_OBJS) $(LLM_CALL_OBJ) $(HTTP_CLIENT_OBJ) $(SME_REUSE_OBJS) $(PQ_REUSE_OBJS) $(STORE_LIB) $(SQLITE_LIB) $(MBEDTLS_LIBS) $(LANG_OBJ)
+	$(CC) $(CFLAGS) $(INCLUDES) $(SQLITE_INC) -o $@ ../../../tests/ai-runtime/occ/test_perms.c \
 		$(CORE_OBJS) $(TOOLS_OBJS) $(LLM_OBJS) $(LLM_CALL_OBJ) \
 		$(HTTP_CLIENT_OBJ) $(SME_REUSE_OBJS) $(PQ_REUSE_OBJS) $(STORE_LIB) $(SQLITE_LIB) $(MBEDTLS_LIBS) \
 		$(LDLIBS) $(LANG_OBJ)
@@ -681,24 +681,24 @@ $(OBJ_DIR)/occ_tui/%.o: $(TUI_DIR)/%.c
 # tools.o budget 段定价查询+orch.o 估算兜底引用）
 # T4 /zoom：fbtermrc 编辑器单测（纯函数）
 # O-23：CLI 退出码六案（fork+exec 真 ./occ；运行时未构建则诚实 skip）
-../../../tests/ai-runtime/occ/tests/test_cli_rc: ../../../tests/ai-runtime/occ/tests/test_cli_rc.c
-	$(CC) $(CFLAGS) $(INCLUDES) -o $@ ../../../tests/ai-runtime/occ/tests/test_cli_rc.c
+../../../tests/ai-runtime/occ/test_cli_rc: ../../../tests/ai-runtime/occ/test_cli_rc.c
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ ../../../tests/ai-runtime/occ/test_cli_rc.c
 
-../../../tests/ai-runtime/occ/tests/test_zoomrc: ../../../tests/ai-runtime/occ/tests/test_zoomrc.c $(OBJ_DIR)/occ_zoomrc.o $(LANG_OBJ)
-	$(CC) $(CFLAGS) $(INCLUDES) -o $@ ../../../tests/ai-runtime/occ/tests/test_zoomrc.c $(OBJ_DIR)/occ_zoomrc.o $(LANG_OBJ)
+../../../tests/ai-runtime/occ/test_zoomrc: ../../../tests/ai-runtime/occ/test_zoomrc.c $(OBJ_DIR)/occ_zoomrc.o $(LANG_OBJ)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ ../../../tests/ai-runtime/occ/test_zoomrc.c $(OBJ_DIR)/occ_zoomrc.o $(LANG_OBJ)
 
 # B7-4a：D/G 工具进度帧净化/截断/组帧/开关（header-only，零链接依赖）
-../../../tests/ai-runtime/occ/tests/test_events: ../../../tests/ai-runtime/occ/tests/test_events.c occ_events.h ../../../user/shared/include/desktop/occ_chat.h
-	$(CC) $(CFLAGS) $(INCLUDES) -o $@ ../../../tests/ai-runtime/occ/tests/test_events.c
+../../../tests/ai-runtime/occ/test_events: ../../../tests/ai-runtime/occ/test_events.c occ_events.h ../../../user/shared/include/desktop/occ_chat.h
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ ../../../tests/ai-runtime/occ/test_events.c
 
-../../../tests/ai-runtime/occ/tests/test_revert: ../../../tests/ai-runtime/occ/tests/test_revert.c $(OBJ_DIR)/occ_core/revert.o \
+../../../tests/ai-runtime/occ/test_revert: ../../../tests/ai-runtime/occ/test_revert.c $(OBJ_DIR)/occ_core/revert.o \
 		   $(TOOLS_OBJS) $(OBJ_DIR)/occ_core/session.o \
 		   $(OBJ_DIR)/occ_core/task.o $(OBJ_DIR)/occ_core/orch.o \
 		   $(OBJ_DIR)/occ_core/review.o \
 		   $(OBJ_DIR)/occ_llm/catalog.o \
 		   $(OBJ_DIR)/occ_core/tokens.o \
 		   $(STORE_LIB) $(SQLITE_LIB) $(LANG_OBJ)
-	$(CC) $(CFLAGS) $(INCLUDES) $(SQLITE_INC) -o $@ ../../../tests/ai-runtime/occ/tests/test_revert.c \
+	$(CC) $(CFLAGS) $(INCLUDES) $(SQLITE_INC) -o $@ ../../../tests/ai-runtime/occ/test_revert.c \
 		$(OBJ_DIR)/occ_core/occ_sme.o $(SME_REUSE_OBJS) \
 		$(OBJ_DIR)/occ_core/revert.o $(TOOLS_OBJS) \
 		$(OBJ_DIR)/occ_core/session.o $(OBJ_DIR)/occ_core/task.o \
@@ -709,36 +709,36 @@ $(OBJ_DIR)/occ_tui/%.o: $(TUI_DIR)/%.c
 
 # retry（T9b2）：重试分级矩阵 + 参数族（旋钮/env/缺省）+ 退避曲线
 # （retry.c 纯计算，无传输依赖）
-../../../tests/ai-runtime/occ/tests/test_retry: ../../../tests/ai-runtime/occ/tests/test_retry.c $(OBJ_DIR)/occ_llm/retry.o
-	$(CC) $(CFLAGS) $(INCLUDES) -o $@ ../../../tests/ai-runtime/occ/tests/test_retry.c \
+../../../tests/ai-runtime/occ/test_retry: ../../../tests/ai-runtime/occ/test_retry.c $(OBJ_DIR)/occ_llm/retry.o
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ ../../../tests/ai-runtime/occ/test_retry.c \
 		$(OBJ_DIR)/occ_llm/retry.o $(LDLIBS)
 
 # replay（OCC-DEBT）：回放规划器——纯规划 + mock db 夹具（链 session）
-../../../tests/ai-runtime/occ/tests/test_replay: ../../../tests/ai-runtime/occ/tests/test_replay.c $(OBJ_DIR)/occ_core/replay.o \
+../../../tests/ai-runtime/occ/test_replay: ../../../tests/ai-runtime/occ/test_replay.c $(OBJ_DIR)/occ_core/replay.o \
 		   $(OBJ_DIR)/occ_core/session.o $(OBJ_DIR)/occ_core/task.o \
 		   $(STORE_LIB) $(SQLITE_LIB) $(LANG_OBJ)
-	$(CC) $(CFLAGS) $(INCLUDES) $(SQLITE_INC) -o $@ ../../../tests/ai-runtime/occ/tests/test_replay.c \
+	$(CC) $(CFLAGS) $(INCLUDES) $(SQLITE_INC) -o $@ ../../../tests/ai-runtime/occ/test_replay.c \
 		$(OBJ_DIR)/occ_core/replay.o $(OBJ_DIR)/occ_core/session.o \
 		$(OBJ_DIR)/occ_core/task.o \
 		$(STORE_LIB) $(SQLITE_LIB) $(LDLIBS) $(LANG_OBJ)
 
 # tui_data（T9c3）：tools.json/trace/lease 读取器夹具对拍（aik_json only）
-../../../tests/ai-runtime/occ/tests/test_tui_data: ../../../tests/ai-runtime/occ/tests/test_tui_data.c $(OBJ_DIR)/occ_tui/tui_data.o \
+../../../tests/ai-runtime/occ/test_tui_data: ../../../tests/ai-runtime/occ/test_tui_data.c $(OBJ_DIR)/occ_tui/tui_data.o \
 		     $(STORE_LIB) $(LANG_OBJ)
-	$(CC) $(CFLAGS) $(INCLUDES) -o $@ ../../../tests/ai-runtime/occ/tests/test_tui_data.c \
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ ../../../tests/ai-runtime/occ/test_tui_data.c \
 		$(OBJ_DIR)/occ_tui/tui_data.o $(STORE_LIB) $(LANG_OBJ) $(LDLIBS)
 
 # B3（PL-3 §4.13）：用户设置持久化单测——只链 occ_settings.o（libc-only，
 # 不链 occ 二进制/DB/SME/ac；HOME 夹具隔离 + OCC_SETTINGS_PATH 覆盖）
-../../../tests/ai-runtime/occ/tests/test_settings: ../../../tests/ai-runtime/occ/tests/test_settings.c $(OBJ_DIR)/occ_core/occ_settings.o
-	$(CC) $(CFLAGS) $(INCLUDES) -o $@ ../../../tests/ai-runtime/occ/tests/test_settings.c \
+../../../tests/ai-runtime/occ/test_settings: ../../../tests/ai-runtime/occ/test_settings.c $(OBJ_DIR)/occ_core/occ_settings.o
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ ../../../tests/ai-runtime/occ/test_settings.c \
 		$(OBJ_DIR)/occ_core/occ_settings.o $(LDLIBS)
 
 $(STORE_LIB) $(SQLITE_LIB):
 	@echo "缺 $@：请先在 user/shared/storage 构建（本 Makefile 不重建兄弟目录）"; exit 1
 
 clean:
-	rm -rf $(OBJ_DIR) $(PURE_BINS) $(NET_BINS) $(CORE_BINS) $(BIN_OCC) ../../../tests/ai-runtime/occ/tests/*.d
+	rm -rf $(OBJ_DIR) $(PURE_BINS) $(NET_BINS) $(CORE_BINS) $(BIN_OCC) ../../../tests/ai-runtime/occ/*.d
 
 -include $(LLM_OBJS:.o=.d) $(LLM_CALL_OBJ:.o=.d) $(CORE_OBJS:.o=.d) \
 	$(TUI_OBJS:.o=.d) $(LANG_OBJ:.o=.d) $(POLICY_REUSE_OBJS:.o=.d)
