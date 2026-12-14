@@ -173,7 +173,7 @@ fi
 # 传给两阶段的 occ，不出现在 exec 命令行上（DRY 面与既有契约断言不变）；
 # 其它子进程继承无害——只有 occ 的登录门与视图读路径消费它。
 # 取值只认 0/1（预置 0=关；其余一律 1=缺省位置），不让任意路径经这里
-# 传给 occ。外部读法见 docs/architecture/console/console-stability.md。
+# 传给 occ。外部读法见 docs/design/architecture/console/console-stability.md。
 if [ "${AIK_CONSOLE_INPUT_TRACE:-}" = 0 ]; then
   AIK_CONSOLE_INPUT_TRACE=0			# 预置 0=关（运维开关）
 else

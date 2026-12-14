@@ -83,7 +83,7 @@ if HERE not in sys.path:
 import audit_capabilities as OLD      # noqa: E402  97 对象/36 缺口目录只此一份
 
 SCHEMA = "aik-occ-audit/1"
-BASELINE_REL = os.path.join("docs", "architecture", "ai-runtime", "occ-capability-baseline.json")
+BASELINE_REL = os.path.join("docs", "design", "architecture", "ai-runtime", "occ-capability-baseline.json")
 
 
 def docs_root(repo):
@@ -109,7 +109,7 @@ def tests_root(repo):
 
 
 def baseline_path(repo):
-    return os.path.join(docs_root(repo), "architecture", "ai-runtime",
+    return os.path.join(docs_root(repo), "design", "architecture", "ai-runtime",
                         "occ-capability-baseline.json")
 
 SB = "aik-sandbox.c"
@@ -3146,7 +3146,7 @@ def main(argv=None):
     ap.add_argument("--json", action="store_true", help="输出 JSON")
     ap.add_argument("--markdown", action="store_true", help="输出基线报告 Markdown")
     ap.add_argument("--write-baseline", action="store_true",
-                    help="把当前结果写成入库基线 docs/OCC-CAPABILITY-BASELINE.json")
+                    help="把当前结果写成入库基线 docs/design/architecture/ai-runtime/occ-capability-baseline.json")
     ap.add_argument("--reach-tsv", action="append", default=[], metavar="PATH",
                     help="实测证据 TSV（occ_reach_probe.sh 的输出），可重复给多个。与 "
                          "--write-baseline 连用把实测层写进基线；不给时沿用入库基线里已有的实测层")

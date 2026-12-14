@@ -2,9 +2,9 @@
 
 本目录收全部一方用户态件：AI 运行时（OCC 会话与任务核心、模型与工具层、执行器、
 沙箱）、文字控制台、桌面、输入法、系统服务、C 长期记忆服务和用户态共享面。
-逐目录放置内容的真值见[工程文件树手册 §2](../docs/standards/source-tree-handbook.md)；
+逐目录放置内容的真值见[工程文件树手册 §2](../../docs/tree/source-tree-handbook.md)；
 模块间依赖只许向下、公共头文件唯一面在 `user/shared/include/` 的约定见手册 §4a
-与 §5a；OCC 对外协议见 [OCC 协议 v0](../docs/architecture/ai-runtime/occ-protocol-v0.md)。
+与 §5a；OCC 对外协议见 [OCC 协议 v0](../../docs/design/architecture/ai-runtime/occ-protocol-v0.md)。
 
 | 子目录 | 内容 |
 | --- | --- |
@@ -16,4 +16,4 @@
 | `shared/` | 用户态共享面：`include/`（唯一公共头文件面）、`storage/`（JSON、SQLite、快照存储）、`audit/`、`lang/` |
 | `sme/` | C 长期记忆服务及 `client/`、`config/`、`engine/`、`retrieval/`、`service/`、`space/` |
 
-相关规范：[工程文件树手册](../docs/standards/source-tree-handbook.md) · [树宪章](../docs/standards/tree-charter.md) · [OCC 协议 v0](../docs/architecture/ai-runtime/occ-protocol-v0.md)
+相关规范：[工程文件树手册](../../docs/tree/source-tree-handbook.md) · [树宪章](../../docs/tree/tree-charter.md) · [OCC 协议 v0](../../docs/design/architecture/ai-runtime/occ-protocol-v0.md)

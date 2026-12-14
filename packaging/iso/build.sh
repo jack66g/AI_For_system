@@ -64,7 +64,7 @@ grep -Fq -- "$VERSION" "$rendered_cfg" || { echo "grub cfg not at $VERSION"; exi
 
 echo "== ENG-14 factory manifest audit =="
 # 出厂树每一件（清单内）必须等于仓内构建件（strip 后处理一致）；
-# 漂移/缺件即停。NO_RECIPE 件只记账不判红（见 docs/build/FACTORY-PROVENANCE.md）。
+# 漂移/缺件即停。NO_RECIPE 件只记账不判红（见 docs/design/build/FACTORY-PROVENANCE.md）。
 python3 "$REPO/packaging/factory/factory_manifest.py" --audit --repo "$REPO" \
     --root "$FROOT" || {
     echo "ENG-14: factory tree != repo build (see table above)"; exit 1; }
@@ -136,7 +136,7 @@ if [ "$EDITION" != legacy ]; then
     fi
 fi
 # ENG-14: aik-sandbox 现由 Makefile 产物 user/ai-runtime/aik-sandbox 供给；旧
-# 未跟踪锚路径退役（两处在当前源码上实测同一件，见 docs/build/FACTORY-PROVENANCE.md）。
+# 未跟踪锚路径退役（两处在当前源码上实测同一件，见 docs/design/build/FACTORY-PROVENANCE.md）。
 [ -f "$REPO/user/ai-runtime/aik-sandbox" ] || { echo "aik-sandbox build product missing"; exit 1; }
 tar -xOf "$TAR" ./etc/aikernel/ISO-SNAPSHOT-K17.txt | tail -2
 snapshot=$(tar -xOf "$TAR" ./etc/aikernel/ISO-SNAPSHOT-W82.txt)

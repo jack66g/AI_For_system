@@ -20,7 +20,7 @@
 
 - `third_party.lock.json`：第三方件的唯一真值，登记每个组件的来源、版本、SHA-256、
   许可、出厂树路径和仓内随车副本。
-- `docs/build/THIRD-PARTY-LOCKS.md`：清单字段、组件总表、已知缺口和 DEC-03 出库方案。
+- `docs/design/build/THIRD-PARTY-LOCKS.md`：清单字段、组件总表、已知缺口和 DEC-03 出库方案。
 - `third_party_lock.py`：校验与重生成工具。
 
 ```bash
@@ -43,11 +43,11 @@ python3 build/third_party_lock.py --selftest
 
 ### 2.2 一方件出厂清单
 
-- `docs/build/FACTORY-PROVENANCE.md`：一方件清单模型、比较口径、刷新/复现步骤和
+- `docs/design/build/FACTORY-PROVENANCE.md`：一方件清单模型、比较口径、刷新/复现步骤和
   `NO_RECIPE` 欠账。
 - 清单模块在 `packaging/factory/factory_manifest.py`；`packaging/factory/refresh.py`
   与 `packaging/iso/build.sh` 只读它，不再各自维护文件列表。
-- 当前清单 29 条：27 条由刷新脚本从仓装，2 条 `NO_RECIPE`（见 `docs/build/FACTORY-PROVENANCE.md` §6）。
+- 当前清单 29 条：27 条由刷新脚本从仓装，2 条 `NO_RECIPE`（见 `docs/design/build/FACTORY-PROVENANCE.md` §6）。
 
 ```bash
 # 只读核对：出厂树 vs 仓内件（默认 <出厂树> = $AIK_FACTORY_ROOT 或 ~/w7i-rootfs）

@@ -198,5 +198,5 @@ desktop 版在 VGA 登录门使用图形登录卡（`aik-greeter`，仍在同一
 - API token 0600；API 默认只绑回环；SSH 仅密钥。
 - 防火墙入站默认拒绝，仅回环、已建立连接、ICMP 与 SSH(22)；出站不限。
 
-更多架构与验收材料见仓库 `docs/architecture/`；首次启动的一屏速查在
+更多架构与验收材料见仓库 `docs/design/architecture/`；首次启动的一屏速查在
 `/etc/aikernel/first-boot-guide.txt`。

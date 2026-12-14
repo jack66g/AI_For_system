@@ -343,8 +343,8 @@ try:
     check("6f 判读结果过 JSON 往返不变", d == [], "; ".join(d[:3]))
 
     # ---- 7–9. 树内的入库基线 ----
-    bj = os.path.join(DOCS, "architecture", "ai-runtime", "occ-capability-baseline.json")
-    bm = os.path.join(DOCS, "architecture", "ai-runtime", "occ-capability-baseline.md")
+    bj = os.path.join(DOCS, "design", "architecture", "ai-runtime", "occ-capability-baseline.json")
+    bm = os.path.join(DOCS, "design", "architecture", "ai-runtime", "occ-capability-baseline.md")
     with open(bj, encoding="utf-8") as f:
         base = json.load(f)
     check("7a 基线里有实测层", isinstance(base.get("reach"), dict))

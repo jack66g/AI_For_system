@@ -28,7 +28,7 @@ import os
 import subprocess
 import sys
 
-DEFAULT_LIST = "../docs/architecture/engineering/frozen-large-files.tsv"
+DEFAULT_LIST = "../docs/tree/frozen-large-files.tsv"
 DEFAULT_THRESHOLD = 2000
 
 

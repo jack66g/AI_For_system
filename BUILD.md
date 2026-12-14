@@ -325,7 +325,7 @@ python3 tools/audit_occ_capabilities.py --check
 
 仓内注册表有 237 个工具、27 个通道和 20 个 desktop 工具。子智能体注册表
 `tools-sandbox.json` 有 7 个工具，factory 两份 seed 均为 248 行且字节一致。
-出厂 occ 使用自己的工具分发，验收依据为 [OCC 能力基线](../docs/architecture/ai-runtime/occ-capability-baseline.md)。
+出厂 occ 使用自己的工具分发，验收依据为 [OCC 能力基线](../docs/design/architecture/ai-runtime/occ-capability-baseline.md)。
 
 2026-10-23 alpha.12.0 验证结果：`tests/run_all.sh` **40/40**（C 37 目标：clarify 188、lease 89、lease_gate 98、w77 57、desktop 56、trace 75、model_lifecycle 33、onboarding_cloud 3 等），API mock **33/33**，clarify gate **9 场景 31/31**，API clarify e2e **21/21**，`audit_capabilities.py --check` PASS（156/9/173）。
 
@@ -352,7 +352,7 @@ B7-3（17.15.0）起，认证后的会话阶段（无 `AIK_CONSOLE_GATE_ONLY`）
 `ssh -t user@host ai` 进入 OCC TUI，普通 SSH 登录沿用该账号的 shell。
 SSH 会话启动写入 journal，标记为 `session-start channel=ssh`。
 程序化 `/ask` 继续使用回环监听、SSH 隧道和独立 API token。
-[远程入口说明](../docs/architecture/console/console-entry.md)
+[远程入口说明](../docs/design/architecture/console/console-entry.md)
 
 候选版的 `/root/README.md` 源自 `factory/root/README.md`。编辑首启指南模板后，
 执行 `python3 build/gen_first_boot_guide.py` 重生成 ASCII 卡片，再用同一命令加
@@ -388,7 +388,7 @@ sudo python3 build/distro_base.py rebuild "$cache_dir" "$base_dir"
 通过 `debootstrap` 从空树安装基座。L1 的离线回放安装了与身份锁逐项一致的 154 个包，
 `dpkg --audit` 无输出。包清单路径和 conffile 的对账结果见成分盘点。完整出厂树还需
 对账项目覆盖层、维护脚本产物和清理规则。双版打包与启动验收按相应制品记录。
-[出厂成分与重建缺口](../docs/build/factory-tree-components.md)
+[出厂成分与重建缺口](../docs/design/build/factory-tree-components.md)
 
 #### 可选出厂基座 profile
 
@@ -648,7 +648,7 @@ K17 仅记录本次版本的说明，重跑只保留同版本一条记录。升�
 
 - `packaging/factory/factory_manifest.py` 维护一方件出厂清单。17.13.2 刷新（历史）按清单装 29 项：
   `MATCH=16`、`SCRIPT=11`、`NO_RECIPE=2`。打包前 `--audit` 拒绝漂移和缺件，
-  `--check-installed` 报告非白名单的清单外一方件。[出厂对账说明](../docs/build/FACTORY-PROVENANCE.md)
+  `--check-installed` 报告非白名单的清单外一方件。[出厂对账说明](../docs/design/build/FACTORY-PROVENANCE.md)
 - `../tests/packaging/edition_acceptance.py` 验证真实首启、root 电池、管理员二次开机和存量机；
   `--edition console|desktop` 必填并断言 `/etc/aikernel/edition`，桌面版另需
   `--desktop-web-package`。桌面版还跑主机侧完整卸载/恢复章：native、X11、X11 运行时、
@@ -727,7 +727,7 @@ console 版不带该文件与任何 Web 桌面运行件。桌面版通过 W-7 �
 （只读面，模型配置在用户自己的 `model.toml`）；系统 `aik-desktop.service` 桌面版不 enable；
 原生桌面组件需手动打开。`xvfb_deb` 指 L1 已核验的 amd64 Ubuntu Xvfb 包。X11 加载库、
 应用列表动态加载的 GIO、键盘与字体数据自动对账，在镜像内的 `/etc/aikernel/X11-RUNTIME.json` 留痕。
-原生图形席位和可选 X11 组件见 [组件契约](../docs/architecture/desktop/component-contract.md)。
+原生图形席位和可选 X11 组件见 [组件契约](../docs/design/architecture/desktop/component-contract.md)。
 
 分别指定 `AIK_ISO_INPUT`、`AIK_BOOT_EVIDENCE` 和全新的 `AIK_BOOT_STATE`，
 在 L1 串行运行 `python3 ../tests/packaging/edition_acceptance.py --edition console`
@@ -739,4 +739,4 @@ console 版不带该文件与任何 Web 桌面运行件。桌面版通过 W-7 �
 最后从挂载盘重装并验 `default-mode.conf`=`desktop` 与用户状态不变。
 先在观察模块的构建目录生成 `test_occ_database`，作为装机后的隔离测试夹具。
 测试目录保留独立装机盘、串口和结果。工程规则见
-[工程文件树手册](../docs/standards/source-tree-handbook.md)。
+[工程文件树手册](../docs/tree/source-tree-handbook.md)。

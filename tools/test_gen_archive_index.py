@@ -24,8 +24,8 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 GEN = os.path.join(HERE, "gen_archive_index.py")
 
-W69 = "docs/archive/legacy-longterm/reports/W69_round2_section.md"
-SENS_PATH = "docs/archive/legacy-longterm/reports/W77C-DESIGN.md"
+W69 = "docs/archive/misc/archive/legacy-longterm/reports/W69_round2_section.md"
+SENS_PATH = "docs/archive/misc/archive/legacy-longterm/reports/W77C-DESIGN.md"
 
 
 def run_gen(root, extra):

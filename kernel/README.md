@@ -4,7 +4,7 @@
 OCC 框架与内核 Agent；对干净上游树（Linux 6.18.66）的全部改动以「overlay 逐文件」
 与「补丁系列」两种形态保存在 `overlays/` 与 `patches/`，由 `apply-overlays.sh` 按
 overlay 清单复制并校验、接入干净上游树；内核构建配置在 `configs/`。逐目录职责与
-文件归属的真值见[工程文件树手册 §2](../docs/standards/source-tree-handbook.md)；
+文件归属的真值见[工程文件树手册 §2](../../docs/tree/source-tree-handbook.md)；
 内核开发构建步骤见 [BUILD.md](../BUILD.md) 的内核一节。
 
 | 子目录 / 文件 | 内容 |
@@ -16,4 +16,4 @@ overlay 清单复制并校验、接入干净上游树；内核构建配置在 `c
 | `patches/` | 同一改动面的补丁系列形态（`0000`–`0011` 分域补丁、`0099-misc` 与 `SERIES.md`）；系列由 `framework/scripts/k10_patch_series.py` 再生成 |
 | `apply-overlays.sh` | 把 `overlays/` 逐文件复制进干净上游树并按清单校验的脚本 |
 
-相关规范：[树宪章](../docs/standards/tree-charter.md) · [工程文件树手册](../docs/standards/source-tree-handbook.md) · [BUILD.md](../BUILD.md)
+相关规范：[树宪章](../../docs/tree/tree-charter.md) · [工程文件树手册](../../docs/tree/source-tree-handbook.md) · [BUILD.md](../BUILD.md)

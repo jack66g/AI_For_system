@@ -5,7 +5,7 @@
 The guide is the one-screen ASCII card shown once by the factory fbterm
 wrapper after the first authenticated session.  Its tool list is the OCC
 runtime surface (26 tools), parsed from
-../docs/architecture/ai-runtime/occ-capability-baseline.md:
+../docs/design/architecture/ai-runtime/occ-capability-baseline.md:
 
   * section 1 states the count and the name list in prose;
   * section 6 has one table row per tool.
@@ -34,7 +34,7 @@ def docs_dir_for(repo):
 
 
 DOCS = docs_dir_for(REPO)
-DOC = os.path.join(DOCS, "architecture/ai-runtime/occ-capability-baseline.md")
+DOC = os.path.join(DOCS, "design/architecture/ai-runtime/occ-capability-baseline.md")
 OUT = os.path.join(REPO, "factory/etc/aikernel/first-boot-guide.txt")
 WIDTH = 80
 INNER = WIDTH - 2
@@ -101,7 +101,7 @@ def wrapped(names, width=WIDTH - 4, indent="  "):
 def build_guide(repo=REPO):
     docs = docs_dir_for(repo)
     text = read_baseline(os.path.join(
-        docs, "architecture/ai-runtime/occ-capability-baseline.md"))
+        docs, "design/architecture/ai-runtime/occ-capability-baseline.md"))
     names1 = section1_tools(text)
     names6 = section6_tools(text)
     if len(names6) != len(set(names6)):
