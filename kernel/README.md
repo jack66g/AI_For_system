@@ -13,7 +13,7 @@ overlay 清单复制并校验、接入干净上游树；内核构建配置在 `c
 | `linux-agent/` | 内核 Agent：`ai/` 与 Kconfig、Kbuild |
 | `configs/` | 内核构建配置：出厂配置 `aikernel_factory.config`、开发配置 `development.config` 与两份 K10.4 配置碎片（`k104_base.frag`、`k104_off.frag`） |
 | `overlays/` | 对上游树的完整改动面（与内核源码同相对路径的逐文件 overlay 与 `MANIFEST.sha256`）；应用与校验方法见 [overlays/README.md](overlays/README.md) |
-| `patches/` | 同一改动面的补丁系列形态（`0000`–`0011` 分域补丁与 `SERIES.md`）；系列由 `framework/scripts/k10_patch_series.py` 再生成 |
+| `patches/` | 同一改动面的补丁系列形态（`0000`–`0011` 分域补丁、`0099-misc` 与 `SERIES.md`）；系列由 `framework/scripts/k10_patch_series.py` 再生成 |
 | `apply-overlays.sh` | 把 `overlays/` 逐文件复制进干净上游树并按清单校验的脚本 |
 
 相关规范：[树宪章](../docs/standards/tree-charter.md) · [工程文件树手册](../docs/standards/source-tree-handbook.md) · [BUILD.md](../BUILD.md)

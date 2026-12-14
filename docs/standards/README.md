@@ -10,6 +10,7 @@
 | [zero-loss-rules.md](zero-loss-rules.md) | 零丢失规则 |
 | [source-tree-handbook.md](source-tree-handbook.md) | 工程文件树手册：文件归属真值表、变更路径工作顺序、双 ISO 规则与写代码规矩 |
 | [tree-charter.md](tree-charter.md) | 树宪章（TREE CHARTER） |
+| [engineering-rules.md](engineering-rules.md) | 工程化规矩：写树与改结构的总纲、正本落点索引与补位条款（条款正本在各份规范） |
 | [desktop-en-strings.md](desktop-en-strings.md) | 英文书写规范（strings-en.tsv 的写法约束） |
 | [evidence-retention.md](evidence-retention.md) | 证据目录保留策略（ENG-13） |
 
