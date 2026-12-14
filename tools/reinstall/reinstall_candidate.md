@@ -36,8 +36,8 @@
 
 - `vmrun.exe` 在 `C:\Program Files (x86)\VMware\VMware Workstation\`（真跑前检查）。
 - 终端建议用 UTF-8（Git Bash 默认即是）；脚本输出为 UTF-8。
-- 脚本在 `work/gui-refresh/` 下运行时通过 `sys.path` 找到同目录的 `vnc_ctl.py`
-  （VNC 连接封装，只 import，不改它）。
+- 脚本运行时通过 `sys.path` 找到同目录的 `vnc_ctl.py`（运行目录需同时放
+  脚本与此封装；VNC 连接封装，只 import，不改它）。
 
 ## check：只读预检
 
@@ -78,7 +78,7 @@ python reinstall_candidate.py install --vmx ... --iso ... --sha256sums ... --pub
 | 13 | `vmrun start nogui` 起机等首启，等 28 秒 | - |
 | 14 | VNC 截 09 → **人工确认点四**：提示「看图确认首启向导在等输入，回车继续」，回车后才键入口令 → getpass 输入管理口令（不回显、不进文件，打两遍）→ Tab → Enter → 等 10 秒 → 截 10 | 看 09 再回车；干跑自动继续并用占位口令 |
 
-截图目录：`work/gui-refresh/reinstall/<批次名>/`，01-installer、02-continue、
+截图目录：`<脚本所在目录>/reinstall/<批次名>/`，01-installer、02-continue、
 03-disk-selected、04-erase-confirmed、05-sshkey-prompt、06-summary、
 07-install-progress（重试时 07-install-progress-retry-N）、08-install-done、
 09-firstboot、10-after-setup。`<批次名>` 每次重装换新的，不覆盖 12-09 的九张旧图
