@@ -1,0 +1,96 @@
+临时目录: C:\Users\黄小乐\AppData\Local\Temp\l1-selftest-azx87sz6
+PASS  M1 merge 正常跑 exit=0  [rc=0]
+PASS  M1 plan 已输出
+PASS  M1 report 已输出
+PASS  M1 输出 LF/无BOM/换行收尾
+PASS  M1 plan 37 条判定行  [实际 37]
+PASS  M1 排序首行是字节最大的第一层条目 id=13  [首行 id=13]
+PASS  M1 裁决 id 精确: id=2 改 ask  [2	f-del.txt	f	35	ask	user-asset	自测证据；裁决2: 自测裁决: id 精确改 ask		]
+PASS  M1 裁决 note 进 evidence
+PASS  M1 裁决路径精确: id=13 evidence 补 note
+PASS  M1 裁决前缀: id=4 命中
+PASS  M1 裁决前缀: 深层 id=103 同样命中
+PASS  M1 报告注 lane 未到 L1-unknown
+PASS  M1 报告有未命中裁决警告
+PASS  M1 报告无覆盖缺失警告
+PASS  M1 masked 行 plan path=<masked>
+PASS  M2 重复 id → exit=1  [rc=1]
+PASS  M2 不输出 l1-plan.tsv
+PASS  M2 报告列出重复 id=2
+PASS  M3 缺覆盖仍 exit=0  [rc=0]
+PASS  M3 plan 仍输出
+PASS  M3 报告标注覆盖不完整不可执行
+PASS  M3 报告列出缺的 id=7
+PASS  M5a 6 列 keep 行宽容解析  [rc=0]
+PASS  M5a 6 列行并入计划 target 空
+PASS  M5b 6 列 delete 行为硬错误 exit=1  [rc=1]
+PASS  M5b 不输出计划
+PASS  A0 回车文件名可建=False
+PASS  A1 dry-run exit=1（有 refused/changed 预演）  [rc=1]
+PASS  A1 dry-run 树快照不变
+PASS  A1 dry-run 不写 k10-evidence
+PASS  A1 dry-run 输出含 dry-run 标记
+PASS  A2 apply exit=1（有 refused/changed）  [rc=1]
+PASS  A2 executed.tsv 已写
+PASS  A2 落盘文件 LF/无BOM
+PASS  A2 d-del 目录删除
+PASS  A2 d-del result=ok  [('delete', 'ok', 'deleted')]
+PASS  A2 f-moved 移到 dst-dir
+PASS  A2 d-moved 移到 dst-dir
+PASS  A2 d-moved 内文件随迁 50B
+PASS  A2 move id=3 result=ok
+PASS  A2 move id=4 result=ok
+PASS  A2 masked-real.txt 按 id 删除（plan 是 <masked>）  [('delete', 'ok', 'deleted')]
+PASS  A2 build-a.pid 删除
+PASS  A2 build-b.pid 跳过（读不出 pid）  [('delete', 'skip', 'pid 文件读不出 pid，保守跳过')]
+PASS  A2 硬保护原样: accept  [('delete', 'refused', '顶层属于硬保护集: accept')]
+PASS  A2 硬保护原样: .hidden  [('delete', 'refused', '顶层为隐藏目录: .hidden')]
+PASS  A2 硬保护原样: cred.pubkey  [('delete', 'refused', '文件名疑似凭据（含 pubkey）: cred.pubkey')]
+PASS  A2 硬保护原样: id_thing.txt  [('delete', 'refused', '文件名以 id_ 开头: id_thing.txt')]
+PASS  A2 硬保护原样: aik-gui/stage/probe/x  [('delete', 'refused', '位于保护子路径内: aik-gui/stage/probe')]
+PASS  A2 字节变更文件原样  [('delete', 'changed', '字节数不一致: 清单 100 实际 105')]
+PASS  A2 文件数变更目录原样  [('delete', 'changed', '文件数不一致: 清单 2 实际 3')]
+PASS  A2 嵌套传播: 含 CHANGED 子条的父目录跳过  [('delete', 'changed', '子树内含 CHANGED 条目: d-nested-del/inner.txt')]
+PASS  A2 move 目标已存在 → REFUSED 且源原样  [('move', 'refused', '目标已存在: dst-dir2/occupied.txt')]
+PASS  A2 move 目标落待删子树 → REFUSED 且源原样  [('move', 'refused', 'move 目标落在待删子树内: d-del')]
+PASS  A2 ask/keep 不动（裁决后 id=2 为 ask）  [('ask', 'skip', 'no-op')]
+PASS  A2 keep-masked（id=90）不动
+PASS  A2 items.tsv 已写
+PASS  A2 items.tsv 只记将删条目（9 个）  [items=['109', '108', '1', '102', '101', '91', '22', '110', '111'] del_planned=['1', '101', '102', '108', '109', '110', '111', '22', '91']]
+PASS  A2 items.tsv 的 id 与将删集合一致
+PASS  A2 rehash.tsv 与将删文件数一致（8）  [实际 8]
+PASS  A2 rehash 值是 64 位十六进制
+PASS  A2 第一层 ls 存档 3 份  [['ls-d1-1.txt', 'ls-d1-22.txt', 'ls-d1-91.txt']]
+PASS  A2 summary.txt 已写且含 df
+PASS  A2 输出无家目录绝对路径
+PASS  A2 回车路径行读入不崩、按 CHANGED 跳过  [('delete', 'changed', '文件不存在或不是常规文件（清单 kind=f）')]
+PASS  A8 重跑不崩（exit=1）  [rc=1]
+PASS  A8 重跑 items.tsv 不追加
+PASS  A8 重跑 executed.tsv 追加轮次
+PASS  A3 wt-clean exit=0  [rc=0]
+PASS  A3 wt-clean 删除执行=True  [存在性=False]
+PASS  A3 wt-keepref exit=0  [rc=0]
+PASS  A3 wt-keepref 删除执行=True  [存在性=False]
+PASS  A3 wt-dirty exit=2  [rc=2]
+PASS  A3 wt-dirty 删除执行=False  [存在性=True]
+PASS  A3 wt-dirty 停机原因提及 git
+PASS  A3 wt-noanc exit=2  [rc=2]
+PASS  A3 wt-noanc 删除执行=False  [存在性=True]
+PASS  A3 wt-noanc 停机原因提及 git
+PASS  A5 pgrep 缺失且未降级 → exit=2  [rc=2]
+PASS  A5 停机原因提及 pgrep
+PASS  A4a 相等命中
+PASS  A4a 子路径命中
+PASS  A4a 同前缀不同名不命中
+PASS  A4a (deleted) 后缀命中
+PASS  A4a 目录名前缀不误伤
+PASS  A4b junction 假 /proc 命中占用  [holders=[('123', 'cwd', '\\\\?\\C:\\Users\\黄小乐\\AppData\\Local\\Temp\\l1-selftest-azx87sz6\\holders\\home\\victim', 'C:\\Users\\黄小乐\\AppData\\Local\\Temp\\l1-selftest-azx87sz6\\holders\\home\\victim'), ('123', 'fd/3', '\\\\?\\C:\\Users\\黄小乐\\AppData\\Local\\Temp\\l1-selftest-azx87sz6\\holders\\home\\victim', 'C:\\Users\\黄小乐\\AppData\\Local\\Temp\\l1-selftest-azx87sz6\\holders\\home\\victim')]]
+NOTE  整跑占用停机依赖 /proc 与 findmnt，均只在构建机存在；本机已验证 Runner 层命中逻辑
+PASS  A6 pid 活 → skip 且文件原样  [pid 4242 仍存活，跳过]
+PASS  A6 pid 死 → 删除  [pid 999999 已不存在]
+PASS  A6 rc=0（仅 skip 无 refused/changed/failed）  [rc=0]
+PASS  A7 sanitize 转义 \r/\t/\n/\x01  ['a\\rb\\tc\\nd\\x01e']
+临时目录已删除: C:\Users\黄小乐\AppData\Local\Temp\l1-selftest-azx87sz6（存在=False）
+
+SUMMARY: pass=90 fail=0
+NOTE: 整跑占用停机依赖 /proc 与 findmnt，均只在构建机存在；本机已验证 Runner 层命中逻辑

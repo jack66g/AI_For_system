@@ -1,0 +1,39 @@
+diff --git a/user/desktop/native/Makefile b/user/desktop/native/Makefile
+index e4549f0..f9afec9 100644
+--- a/user/desktop/native/Makefile
++++ b/user/desktop/native/Makefile
+@@ -88,8 +88,9 @@ $(VOICE_TEST): ../../../tests/desktop/native/test_voice_process.c voice_process.
+ 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) ../../../tests/desktop/native/test_voice_process.c voice_process.c 		../../ai-runtime/observation/wire.c ../../shared/storage/store_json.c $(LDLIBS) -lm -o "$@"
+ 
+ .PHONY: test
+-test: $(BINARY) $(VOICE_TEST)
++test: $(BINARY) $(VOICE_TEST) $(BROKER_MODIFIERS_TEST)
+ 	"$(abspath $(VOICE_TEST))"
++	"$(BROKER_MODIFIERS_TEST)"
+ 	$(MAKE) -C ../../ai-runtime/observation BUILD_DIR="$(abspath $(BUILD_DIR))" all \
+ 		"$(abspath $(BUILD_DIR))/test_occ_database"
+ 	python3 ../../../tests/desktop/native/test_preview.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
+@@ -250,6 +251,23 @@ $(WALLPAPER_PICK_TEST): ../../../tests/desktop/native/test_wallpaper_pick.c wall
+ test-wallpaper-pick: $(WALLPAPER_PICK_TEST)
+ 	@set -eu; root=$$(mktemp -d); trap 'rm -rf "$$root"' EXIT; "$(WALLPAPER_PICK_TEST)" "$$root"
+ 
++# The broker's side of the seat click modifiers: the 12-byte stamp the proxy
++# puts ahead of a batch that presses or wheels, the handshake open_broker()
++# sends, the latch into click_ctrl/click_shift at the press, the masking of
++# unknown bits, and the old-proxy stream that must stay what it was. The test
++# includes the product source (open_broker is static) and drives
++# fb_seat_mouse() on a socketpair, so it touches no device.
++BROKER_MODIFIERS_TEST := $(BUILD_DIR)/test_broker_modifiers
++
++$(BROKER_MODIFIERS_TEST): ../../../tests/desktop/native/test_broker_modifiers.c fb_seat.c fb_seat.h seat_display_protocol.h surface.h
++	mkdir -p "$(BUILD_DIR)"
++	$(CC) $(CPPFLAGS) $(DISPLAY_CFLAGS) $(CFLAGS) $(LDFLAGS) \
++		../../../tests/desktop/native/test_broker_modifiers.c $(LDLIBS) -lm -o "$@"
++
++.PHONY: test-broker-modifiers
++test-broker-modifiers: $(BROKER_MODIFIERS_TEST)
++	"$(BROKER_MODIFIERS_TEST)"
++
+ FILES_UI_TEST := $(BUILD_DIR)/test_files_ui
+ # Where the tests of the Files window make the trees they change, never under
+ # a shared temporary one: the frameless test in a plain directory of its own

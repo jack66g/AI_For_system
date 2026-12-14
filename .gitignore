@@ -166,3 +166,9 @@ fix-w*/
 # Authenticated seat audio helper build output.
 /user/console/session/aik-seat-audio
 /user/console/session/aik-seat-display
+
+# ---------------------------------------------------------------------------
+# 十、本地打版输入与连接封装（磁盘留存，不入库）
+# ---------------------------------------------------------------------------
+/build/inputs/
+/tools/bin/

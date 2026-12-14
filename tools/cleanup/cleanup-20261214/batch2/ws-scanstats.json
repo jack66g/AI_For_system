@@ -1,0 +1,169 @@
+{
+ "files_total": 198973,
+ "rows": 5001,
+ "retained_hashed": 193983,
+ "reparse": 303,
+ "empty_dirs": 11,
+ "skipped_forbidden_files": [
+  "HANDOFF-2026-12-05.md",
+  "work/governance/temp-audit.md"
+ ],
+ "kept_dirs": [
+  "work/governance/engineering-rules",
+  "work/governance/round2-prep",
+  "work/governance/workspace-endstate",
+  "work/gui-refresh/accept/_verify/lead-dispatch",
+  "work/gui-refresh/accept/_verify/lead-gov-landing",
+  "work/gui-refresh/accept/archive-cleanup-20261214",
+  "work/gui-refresh/accept/bench-probe-fix2",
+  "work/gui-refresh/accept/cleanup-20261214",
+  "work/gui-refresh/accept/iso-run-20261214",
+  "work/gui-refresh/accept/promo-video-20261214",
+  "work/gui-refresh/accept/r2-batch-a-checktree",
+  "work/gui-refresh/accept/r2-batch-b-rules",
+  "work/gui-refresh/accept/r2-batch-c-readmes",
+  "work/gui-refresh/accept/r2-batch-c2-fixes",
+  "work/gui-refresh/accept/r2-batch-cef-review",
+  "work/gui-refresh/accept/r2-batch-d-checkcommits",
+  "work/gui-refresh/accept/r2-batch-e-r280",
+  "work/gui-refresh/accept/r2-batch-f-fix",
+  "work/gui-refresh/accept/r2-batch-f-flatten-exec",
+  "work/gui-refresh/accept/r2-batch-f-flatten-prep",
+  "work/gui-refresh/accept/r3-polish",
+  "work/gui-refresh/accept/r3-polish-review",
+  "work/gui-refresh/accept/tree-index-20261214"
+ ],
+ "walk_errors": [],
+ "by_judgment": {
+  "PENDING": {
+   "count": 2378,
+   "bytes": 3604694796
+  },
+  "a": {
+   "count": 1702,
+   "bytes": 54396372
+  },
+  "b": {
+   "count": 444,
+   "bytes": 11489593
+  },
+  "c": {
+   "count": 10,
+   "bytes": 634476
+  },
+  "e": {
+   "count": 11,
+   "bytes": 0
+  },
+  "d": {
+   "count": 456,
+   "bytes": 222189106
+  }
+ },
+ "by_zone": {
+  "archive": {
+   "count": 2429,
+   "bytes": 2979431069,
+   "deletable": 1053,
+   "deletable_bytes": 27961323,
+   "pending": 1376,
+   "deferred": 0
+  },
+  "attic": {
+   "count": 660,
+   "bytes": 145611488,
+   "deletable": 181,
+   "deletable_bytes": 2903434,
+   "pending": 479,
+   "deferred": 0
+  },
+  "artifacts/archive": {
+   "count": 2,
+   "bytes": 478560370,
+   "deletable": 0,
+   "deletable_bytes": 0,
+   "pending": 2,
+   "deferred": 0
+  },
+  "work/p3-tmp": {
+   "count": 30,
+   "bytes": 948003,
+   "deletable": 21,
+   "deletable_bytes": 697532,
+   "pending": 9,
+   "deferred": 0
+  },
+  "work/p4-scratch": {
+   "count": 67,
+   "bytes": 1306076,
+   "deletable": 46,
+   "deletable_bytes": 1207223,
+   "pending": 21,
+   "deferred": 0
+  },
+  "work/review-fuzz": {
+   "count": 6,
+   "bytes": 59736,
+   "deletable": 0,
+   "deletable_bytes": 0,
+   "pending": 6,
+   "deferred": 0
+  },
+  "~": {
+   "count": 3,
+   "bytes": 0,
+   "deletable": 3,
+   "deletable_bytes": 0,
+   "pending": 0,
+   "deferred": 0
+  },
+  "work/gui-refresh/accept": {
+   "count": 1465,
+   "bytes": 216715158,
+   "deletable": 1161,
+   "deletable_bytes": 186956417,
+   "pending": 304,
+   "deferred": 0
+  },
+  "work/governance": {
+   "count": 339,
+   "bytes": 70772443,
+   "deletable": 158,
+   "deletable_bytes": 68983618,
+   "pending": 181,
+   "deferred": 0
+  }
+ },
+ "reparse_sample": [
+  "work/governance/gov03-04-ship/phase-a/fixtures/replay/symlink-bad/orig/ref.md",
+  "work/governance/gov03-04-ship/phase-a/fixtures/replay/symlink-bad/tree/ref.md",
+  "work/governance/gov03-04-ship/phase-a/fixtures/replay/symlink-ok/orig/ref.md",
+  "work/governance/gov03-04-ship/phase-a/fixtures/replay/symlink-ok/tree/ref.md",
+  "work/gui-refresh/accept/archive-cleanup-20261214/verify/repo/factory/usr/local/bin/crond",
+  "work/gui-refresh/accept/archive-cleanup-20261214/verify/repo/factory/usr/local/bin/crontab",
+  "work/gui-refresh/accept/archive-cleanup-20261214/verify/repo/factory/usr/local/bin/fdisk",
+  "work/gui-refresh/accept/archive-cleanup-20261214/verify/repo/factory/usr/local/lib/aik-ime/libicudata.so.70",
+  "work/gui-refresh/accept/archive-cleanup-20261214/verify/repo/factory/usr/local/lib/aik-ime/libicui18n.so.70",
+  "work/gui-refresh/accept/archive-cleanup-20261214/verify/repo/factory/usr/local/lib/aik-ime/libicuuc.so.70",
+  "work/gui-refresh/accept/archive-cleanup-20261214/verify/repo/factory/usr/local/lib/aik-ime/libleveldb.so.1d",
+  "work/gui-refresh/accept/archive-cleanup-20261214/verify/repo/factory/usr/local/lib/aik-ime/libmarisa.so.0",
+  "work/gui-refresh/accept/archive-cleanup-20261214/verify/repo/factory/usr/local/lib/aik-ime/libopencc.so.1.1",
+  "work/gui-refresh/accept/archive-cleanup-20261214/verify/repo/factory/usr/local/lib/aik-ime/libsnappy.so.1",
+  "work/gui-refresh/accept/archive-cleanup-20261214/verify/repo/factory/usr/local/lib/aik-ime/libyaml-cpp.so.0.7",
+  "work/gui-refresh/accept/archive-cleanup-20261214/verify/repo/user/ai-runtime/tools-sandbox.json",
+  "work/gui-refresh/accept/archive-cleanup-20261214/verify/repo/user/ai-runtime/tools.json",
+  "work/gui-refresh/accept/archive-cleanup-20261214/verify/repo/user/ai-runtime/tools.openai.json",
+  "work/gui-refresh/accept/archive-cleanup-20261214/verify/repo/user/ai-runtime/tool_catalog.txt",
+  "work/gui-refresh/accept/gov07-01-review/lab/base-c860f59/factory/usr/local/bin/crond",
+  "work/gui-refresh/accept/gov07-01-review/lab/base-c860f59/factory/usr/local/bin/crontab",
+  "work/gui-refresh/accept/gov07-01-review/lab/base-c860f59/factory/usr/local/bin/fdisk",
+  "work/gui-refresh/accept/gov07-01-review/lab/base-c860f59/factory/usr/local/lib/aik-ime/libicudata.so.70",
+  "work/gui-refresh/accept/gov07-01-review/lab/base-c860f59/factory/usr/local/lib/aik-ime/libicui18n.so.70",
+  "work/gui-refresh/accept/gov07-01-review/lab/base-c860f59/factory/usr/local/lib/aik-ime/libicuuc.so.70",
+  "work/gui-refresh/accept/gov07-01-review/lab/base-c860f59/factory/usr/local/lib/aik-ime/libleveldb.so.1d",
+  "work/gui-refresh/accept/gov07-01-review/lab/base-c860f59/factory/usr/local/lib/aik-ime/libmarisa.so.0",
+  "work/gui-refresh/accept/gov07-01-review/lab/base-c860f59/factory/usr/local/lib/aik-ime/libopencc.so.1.1",
+  "work/gui-refresh/accept/gov07-01-review/lab/base-c860f59/factory/usr/local/lib/aik-ime/libsnappy.so.1",
+  "work/gui-refresh/accept/gov07-01-review/lab/base-c860f59/factory/usr/local/lib/aik-ime/libyaml-cpp.so.0.7"
+ ]
+}

@@ -1,0 +1,64 @@
+{
+ "mode": "APPLY",
+ "attempt": 2623,
+ "deleted": 2623,
+ "deleted_bytes": 288709547,
+ "dir_rows": 11,
+ "sweep_dirs": 674,
+ "failures": [],
+ "n_failures": 0,
+ "deferred": 0,
+ "deferred_sample": [],
+ "by_zone": {
+  "archive": {
+   "count": 1053,
+   "bytes": 27961323
+  },
+  "attic": {
+   "count": 181,
+   "bytes": 2903434
+  },
+  "temp-audit-copies": {
+   "count": 456,
+   "bytes": 222189106
+  },
+  "bak-pattern": {
+   "count": 863,
+   "bytes": 33750929
+  },
+  "work/p3-tmp": {
+   "count": 21,
+   "bytes": 697532
+  },
+  "work/p4-scratch": {
+   "count": 46,
+   "bytes": 1207223
+  },
+  "~": {
+   "count": 3,
+   "bytes": 0
+  }
+ },
+ "by_judgment": {
+  "a": {
+   "count": 1702,
+   "bytes": 54396372
+  },
+  "b": {
+   "count": 444,
+   "bytes": 11489593
+  },
+  "c": {
+   "count": 10,
+   "bytes": 634476
+  },
+  "e": {
+   "count": 11,
+   "bytes": 0
+  },
+  "d": {
+   "count": 456,
+   "bytes": 222189106
+  }
+ }
+}
