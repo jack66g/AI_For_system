@@ -653,8 +653,7 @@ K17 仅记录本次版本的说明，重跑只保留同版本一条记录。升�
   `--edition console|desktop` 必填并断言 `/etc/aikernel/edition`，桌面版另需
   `--desktop-web-package`。桌面版还跑主机侧完整卸载/恢复章：native、X11、X11 运行时、
   Web 四个组件逐个卸掉，验文字回退与用户状态哈希不变，再从挂载盘重装并验桌面件/默认模式回来。
-  台架结论随具体镜像登记；17.13.2 的两版通过记录见宿主工作区
-  `artifacts/17.13.2/ACCEPTANCE.md`（历史）。17.15.0 双 ISO 验收
+  台架结论随具体镜像登记；17.13.2 的两版通过记录（历史）原在宿主工作区制品目录，已不在救援根。17.15.0 双 ISO 验收
   （v5 最终件：console 67 checks / desktop 114 checks，各 `EDITION_BOOT_PASS`，桌面含
   完整卸载/文字回退/重装）与 17.14.0 单 ISO 验收（W17O_PASS /
   B5C_ROUND_PASS / EDITION_BOOT_PASS）见 `../docs/ledger/daily/2026/2026-12-01.md`。

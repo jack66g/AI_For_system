@@ -18,13 +18,13 @@ AIKernel 把 Linux 内核当作被管理对象：AI 通过统一能力总线、�
   17.15.0（v5 为最终件）是当前交付基线：控制台/桌面双 ISO 同源构建，桌面版的原生、X11、
   X11 运行时与 Web 桌面均为可卸载组件，卸后回文字控制台；桌面版 VGA 门阶段
   走图形登录卡（B7-2），认证后首启指南与 ≤0.6s 入场动画在会话阶段呈现（B7-3）。
-  17.14.0 是上一版控制台单 ISO（历史）。正式制品表随 B7-5 落盘宿主 `artifacts/17.15.0/`。
+  17.14.0 是上一版控制台单 ISO（历史）。正式制品表随 B7-5 落盘宿主 `release/2026-12-14/`。
 - **双 ISO**：同一源码提交构建纯控制台版和桌面版，两版共享同一内核、initrd、OCC 与出厂底座。
   **桌面版多出的是前端，不是第二个大脑**：预装回环 Web 桌面与可卸载的原生/X11/X11 运行时组件；
   B5 起默认桌面由席位进程接同一 OCC（B5 前的自有 AI 面为历史），现状见
   [工程文件树手册 §5](../docs/tree/source-tree-handbook.md)。17.13.2
-  交付件（历史）在宿主工作区的 `artifacts/17.13.2/`，与 `SHA256SUMS`、`ACCEPTANCE.md`、
-  `RELEASE-NOTES.md`、`edition-payload-comparison.json` 和 `evidence/` 同放。
+  交付件（历史）原与 `SHA256SUMS`、`ACCEPTANCE.md`、`RELEASE-NOTES.md`、
+  `edition-payload-comparison.json` 和 `evidence/` 同放的宿主制品目录已不在救援根。
 
 **更早交付（17.13.2，历史；上一交付为 17.14.0 控制台单 ISO）**
 
@@ -88,7 +88,7 @@ make test     # run_all + 六套记忆门禁 + 能力审计，统一汇总
 | [CHANGELOG](../docs/kernel/CHANGELOG.md) | 系统变更记录（自 kernel/framework/CHANGELOG.md 移入）。 |
 
 工作区顶层 `docs/`（与源码仓 `system/` 并列）保存技术契约和索引；执行任务书、每日推进、私有验收材料、
-制品与证据由宿主工作区维护。宿主工作区同时保留 `artifacts/<version>/` 与证据目录，
+制品与证据由宿主工作区维护。宿主工作区同时保留 `release/` 制品与 `acceptance/` 证据目录，
 仓内不复制这些大件与私有材料。
 
 ## 已知限制（如实记录）
