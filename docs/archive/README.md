@@ -15,19 +15,19 @@
 | [主开发历史原卷](../../ledger/history/development-log-through-2026-11-29.md) | 保留段号和行号，便于追溯已发出的引用。 |
 | [迁移路径及校验表](migration-map.tsv) | 整理时的旧路径、新路径、原件及写入哈希。新变更按日期台账记录。 |
 
-历史报告保留原题、内容和原路径写法。外置证据、已封存的工树档案和源文件继续在自己的保全目录，见[归档定位](archive-register.md)。
+历史报告保留原题、内容和原路径写法。归档件处置以[清理台账](../ledger/registers/archive-cleanup-2026-12.md)登记为准，不再要求保留归档副本；外置证据与已封存工树档案的定位见[归档定位](archive-register.md)。
 
 ## 刷新旧镜像
 
 从工作区根目录运行 docs/sync-docs.sh 可刷新旧镜像，带 --check 只核对。两种方式都核验 L1 的 SHA-256 清单。现行计划、每日台账和技术文档由各自作者入口维护。
 ## 2026-12-13 补记（归档索引单只追加；以上正文一字未改）
 
-本页自本日起由归档索引单（GOV-04 单 F）担任唯一写者（§20 总则 4）。归档只进不改：以上正文的每行历史口径保留原文，以下补记一律只追加，不改正文。
+本页自本日起由归档索引单（GOV-04 单 F）担任唯一写者（§20 总则 4）。2026-12-14 政策更新：归档不再冻结——没用的归档件直接删、删除记清理台账；仍在用的保留；以上正文的每行历史口径保留原文，不回改。
 
 ### 归档总索引
 
 - 归档总索引：[INDEX.md](INDEX.md)（生成器 `tools/gen_archive_index.py` 产出；列路径、字节、sha256、是什么、被谁取代、被谁引用；`--check` 对树重跑，与本文件逐字节相同才过）。
-- 页首自述补充：本目录与 `ledger/history/` 为冻结归档（归档只进不改）。档案里以「现行」自述的句子（如 legacy-longterm 的 README、ROADMAP、BUGS）按 R16-1 在总索引里写明为归档当时的说法，档案正文不改。
+- 页首自述补充（2026-12-14 更新）：本目录与 `ledger/history/` 不再按冻结归档管理——没用的归档件直接删、删除记清理台账，仍在用的保留。档案里以「现行」自述的句子（如 legacy-longterm 的 README、ROADMAP、BUGS）按 R16-1 在总索引里写明为归档当时的说法，档案正文不改。
 - 来源分层导航（各为一行，链到对应目录）：[legacy-longterm/](legacy-longterm/)（11-05 冻结镜像）· [refactor-chronicles/](refactor-chronicles/)（波次报告逐字合并本）· [kernel-interface-tables/](kernel-interface-tables/)（2026-08-13 内核接口冻结导表）· [../ledger/history/](../ledger/history/)（历史原卷，冻结件原位不动）· [misc/](misc/)（工作区 misc/ 顶层的散件，含 [handoff.md](misc/handoff.md)，随第二批进仓）· [plans/](plans/)（冻结交接单）· [ledger/registers/](ledger/registers/)（两份登记的归档落位，见下）· 其余按来源层（architecture/、design/ 等）。
 
 ### 原先各级索引未列的件（R16 §3 补注）
@@ -44,7 +44,7 @@
 - 档案导航：本页即档案导航正身——旧路线图、旧发布报告、冻结接口和原工作区目录（描述句并入本节，本页正文表保留各行原文）。
 - 文档迁移核验：[文档迁移核验](ledger/registers/documentation-migration.md) · 路径、原卷分日和本次验证（其记录的归档位现指 docs/archive/；登记表本身已随归档移入本目录 ledger/registers/）。
 
-仓内旧 docs/misc/README.md 的九行归档链接表（ARCHITECTURE→agent-architecture-entry.md、CAPABILITY-GAPS→w75-capability-gaps.md、OBSERVABILITY-MATRIX→w75-observability-matrix.md、W74-LEASE→w74-lease-design.md、W76-DESKTOP→w76-desktop-demo.md、W76-MATRIX-PATCH→w76-matrix-patch.md、W77-OFFLINE→w77-offline-design.md、AIKERNEL-DOCS-FREEZE→kernel-interface-freeze.md、CLEANUP-AUDIT→source-cleanup-audit.md）已由归档总索引逐件承载，此处不重列表格。
+仓内旧 docs/misc/README.md 的九行归档链接表（ARCHITECTURE→agent-architecture-entry.md、CAPABILITY-GAPS→w75-capability-gaps.md、OBSERVABILITY-MATRIX→w75-observability-matrix.md、W74-LEASE→w74-lease-design.md、W76-DESKTOP→w76-desktop-demo.md、W76-MATRIX-PATCH→w76-matrix-patch.md、W77-OFFLINE→w77-offline-design.md、AIKERNEL-DOCS-FREEZE→kernel-interface-freeze.md、CLEANUP-AUDIT→source-cleanup-audit.md）已由归档总索引逐件承载，此处不重列表格。其中 `agent-architecture-entry.md`、`w76-desktop-demo.md` 两件已删除，去处见清理台账 `docs/ledger/registers/archive-cleanup-2026-12.md`。
 
 ### docs/README.md 归档行改链接（单 A 补注稿 (c)；由本单成品承载）
 

@@ -18,12 +18,12 @@
 | 设计稿 | [designs](designs/desktop/files-tools/review-main.md) | 设计稿与调研，按专题分目录（designs/<专题>/） |
 | 决策记录 | [decisions](decisions/act-lease-rulings.md) | 一拍板一份：[act 租约写面](decisions/act-lease-rulings.md) · [AI 文件工具](decisions/files-tools-rulings.md) · [多语言追认](decisions/i18n-adopted-answers.md) · [DEC-10 组件卸载](decisions/DEC-10-component-uninstall.md) |
 | 规范与通则 | [standards](standards/documentation-standard.md) | [文档规范](standards/documentation-standard.md) · [工程化规矩](standards/engineering-rules.md) · [文档原则与完成判据](standards/doc-principles.md) · [零丢失规则](standards/zero-loss-rules.md) · [桌面英文文案规范](standards/desktop-en-strings.md)；树宪章与源码树手册拆分件随归位单落位本目录 |
-| 归档 | archive/（入口页随归档层第二批立） | 冻结与已替代材料；只进不改，带索引 |
+| 归档 | [archive](archive/README.md)（入口页带索引） | 历史与已替代材料；不再只进不改——没用的归档件直接删、删除记[清理台账](ledger/registers/archive-cleanup-2026-12.md)，仍在用的保留 |
 
 [文档规范](standards/documentation-standard.md) · [构建入口](../BUILD.md) · [安全模型](../SECURITY.md)
 
 新增记录按上海日期打开[当天的台账](ledger/README.md)。全量盘点、清理与验收的现行安排见[工程治理任务书](tasks/governance/task-book.md)（文档整理与维护计划未完成的部分已并入其 GOV-04，收口后归档）。文档写法见[文档规范](standards/documentation-standard.md)。工作区分层与四类入口见工作区根 README。
 
-工作区记录执行过程。源码仓记录可随仓发布的架构、构建和接口契约。原 L1 长期镜像的旧波次、旧路线图与冻结材料统一从[档案入口](archive/README.md)进入。
+工作区记录执行过程。源码仓记录可随仓发布的架构、构建和接口契约。原 L1 长期镜像的旧波次、旧路线图与冻结材料统一从[档案入口](archive/README.md)进入，归档件处置以[清理台账](ledger/registers/archive-cleanup-2026-12.md)登记为准。
 
-misc/ 已并入分类目录：交接页随归档层第二批进仓（延后清单有行，落点 docs/archive/misc/handoff.md）；协作与智能体通则的正本只在本地备份里，未进仓（K-7）；旧报告与冻结材料归 docs/archive/。
+misc/ 已并入分类目录：过渡层入口页 docs/misc/README.md 已按[清理台账](ledger/registers/archive-cleanup-2026-12.md)删除（2026-12-14）；交接页随归档层第二批进仓（延后清单有行，落点 docs/archive/misc/handoff.md）；协作与智能体通则的正本只在本地备份里，未进仓（K-7）；旧报告与冻结材料归 docs/archive/。

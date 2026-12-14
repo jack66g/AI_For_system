@@ -18,7 +18,7 @@
 
 | 路径 | 字节 | sha256 | 是什么 | 被谁取代 | 被谁引用 |
 | --- | --- | --- | --- | --- | --- |
-| docs/archive/README.md | 7195 | 76e3d4bb58f1dccdd853091d9bbbe1166f6e8d2ebda023c644c0612af70eb2cd | 归档入口页（本目录唯一写者=归档索引单，§20 总则 4）；2026-12-13 补记见文末追加节 | — | docs/README.md 归档行、台账首页等（改指归档位的落笔登记见交付目录 for-C-D-refs.tsv） |
+| docs/archive/README.md | 7598 | e2bb626e172f82e643148d7df734c317a508369c2a54b5681cf4c9935ca7a478 | 归档入口页（本目录唯一写者=归档索引单，§20 总则 4）；2026-12-13 补记见文末追加节 | — | docs/README.md 归档行、台账首页等（改指归档位的落笔登记见交付目录 for-C-D-refs.tsv） |
 | docs/archive/architecture/capability-matrix-w68-snapshot.md | 11017 | 37574e11c5f6065cd67b3e9cab9287fd6f5c10881aa218306741b9763add2d5e | —（总索引未登记说明；见归档入口页与本目录来源层说明） | — | — |
 | docs/archive/architecture/console-stability-process-notes.md | 9722 | f71ceb5181b1592d995a7cb833529c9fd72c49d6d5fd3af539a8392f30cc3f77 | —（总索引未登记说明；见归档入口页与本目录来源层说明） | — | — |
 | docs/archive/architecture/include-topology.md | 21990 | 2406f977dbd8707cf5f4152cf82be9da6697df5277f1eb9829152a651c2ccd81 | —（总索引未登记说明；见归档入口页与本目录来源层说明） | — | — |
