@@ -253,7 +253,7 @@ NOTE_OVERRIDE = {
     "tests/ai-runtime/suite/usage/scenarios.json": "R1：门禁工具 tools/audit_occ_capabilities.py:1094、:1706 按仓相对路径读本文件（读不到时 :1704-1709 吞异常、场景集为空，:1724 据此出报告）",
     "tests/harness/test_occ_database.c": "R4：名为 test_ 实为夹具（user/ai-runtime/observation/Makefile:12 变量名 fixture）；被观测域与桌面域两处共用；B8 迁入 tests/harness（moves-B8.tsv:4）",
     "tests/ai-runtime/suite/test_home.sh": "R4：名为 test_ 实为环境夹具（被 run_all.sh:22 与 suite/Makefile:349 source，不是测试）",
-    "tests/ai-runtime/suite/test_trace.c": "tools/check_tree.sh:47 的密钥扫描豁免按路径钉死本文件（其中的键是测试用假值，check_tree.sh:47 自述）；搬动须同一提交改路径，否则 secrets 门转红",
+    "tests/ai-runtime/suite/test_trace.c": "tools/check_tree.sh 的 SECRET_ALLOW 密钥扫描豁免按路径钉死本文件（其中的键是测试用假值，SECRET_ALLOW 条目自述）；搬动须同一提交改路径，否则 secrets 门转红",
     "tests/ai-runtime/executor/test_sandbox_stubs.c": "孤儿：随 B12 迁入 tests/ai-runtime/executor/（moves-B12.tsv:8）；除 MANIFEST.sha256 外无任何规则或脚本引用；与 tests/ai-runtime/suite/test_sandbox_stubs.c 同名",
 }
 NOTE_EXTRA = {
@@ -262,11 +262,11 @@ NOTE_EXTRA = {
     "tests/ai-runtime/suite/run_all.sh": ":7-8 仓根按 here/../../.. 计算（依赖目录深度 3）；:131 用 $agent/../../user/ai-runtime/context 绕回仓根；:103-107 注明退役 2 个测试（依赖已退役的 ai 二进制），:108 写明保留 test_api_clarify.py",
     "tests/ai-runtime/occ/test_orch.c": "R2：源码里写死相对路径 tests/orch_b2_report.txt（:899、:2507，按 cwd=occ 目录落盘），搬走后该目录不存在；occ/Makefile 有三个目标运行它（test；orch-conc-drill :230-231 带 --conc-drill；orch-drill :237-238 经 orch_drill.sh）",
     "tests/ai-runtime/occ/test_http_headers.c": "只构建不运行：occ/Makefile:168 列入 NET_BINS（规则 :506-507，all 连带构建），但 test 目标的运行清单 :205-218 不含它",
-    "tests/ai-runtime/occ/test_catalog.c": "R3：occ/Makefile 的 test 目标不带环境变量运行（:205-218）；tests/Makefile 的 catalog 目标带 OCC_SNAPSHOT 运行（:59-63）",
-    "tests/ai-runtime/suite/test_netlink_batch.c": "不在套件 Makefile 的 TESTS 里，套件侧只构建不运行（suite/Makefile:513-515；clean 在 :358 点名）；唯一运行入口是 tests/Makefile 的 ai-runtime 目标（:107 经 make -C 套件构建，:113 以绝对路径在 tests/ 目录运行）",
+    "tests/ai-runtime/occ/test_catalog.c": "R3：occ/Makefile 的 test 目标不带环境变量运行（:205-218）；tests/Makefile 的 catalog 目标带 OCC_SNAPSHOT 运行",
+    "tests/ai-runtime/suite/test_netlink_batch.c": "不在套件 Makefile 的 TESTS 里，套件侧只构建不运行（suite/Makefile:513-515；clean 在 :358 点名）；唯一运行入口是 tests/Makefile 的 ai-runtime 目标（经 make -C 套件构建，再以绝对路径在 tests/ 目录运行）",
     "user/desktop/web-demo/static/screenshot.py": "手工：:5 自述用法 python3 tests/screenshot.py [base] [outdir]（写的是旧路径）；需 playwright + chromium 与运行中的桌面 Web（:16-18，默认 http://127.0.0.1:8091）；随 Web 组件包进镜像（tests/packaging/test_desktop_extra_component.py:178 列在包内清单，build/desktop_component_pkg.py:38-46 不排除它）",
     "tests/harness/mock_ollama.py": "手工起服务：python3 mock_ollama.py [port]（:26 自述，默认 11434）；仓内除 tests/ai-runtime/sandbox/build_guest_initramfs.sh:11 的注释外无人调用",
-    "tests/ai-runtime/suite/test_netlink_audit.c": "不在套件 Makefile 的 TESTS 里；只由 tests/Makefile 的 ai-runtime 目标就地编译并运行（:108-114）",
+    "tests/ai-runtime/suite/test_netlink_audit.c": "不在套件 Makefile 的 TESTS 里；只由 tests/Makefile 的 ai-runtime 目标就地编译并运行",
     "tests/ai-runtime/suite/test_sysctl_tools.c": "R3：套件 make test 无条件运行（:348-350）；run_all.sh 只在 root 下运行（:87-99，非 root 记 SKIP）",
     "tests/ai-runtime/suite/test_api_clarify_e2e.py": "已退役：run_all.sh:103-104 注明依赖已退役的 ai 二进制；文件仍在库",
     "tests/ai-runtime/suite/test_clarify_gate.py": "已退役：run_all.sh:103-104 注明依赖已退役的 ai 二进制；文件仍在库",
@@ -289,7 +289,7 @@ NOTE_EXTRA = {
     "tests/ai-runtime/sandbox/qemu/w42-qemu-drill.sh": "手工：:5 自述用法；:12 调同目录 w42-build-initramfs.sh",
     "tests/ai-runtime/sandbox/qemu/w64-qemu-drill.sh": "手工：:9 自述用法",
     "tests/ai-runtime/sandbox/qemu/w64-guest-test.sh": "由客户机 /init 执行；w64-qemu-drill.sh:40 带入",
-    "tests/ai-runtime/sandbox/userns.sh": "手工：:9-10 自述 make -C user/ai-runtime/sandbox/tests 后 ./userns.sh",
+    "tests/ai-runtime/sandbox/userns.sh": "手工：:9-10 自述 make -C tests/ai-runtime/sandbox 后 ./userns.sh",
     "tests/input-method/aikime/140/p55it.sh": "140 真机手工脚本（:3-5 自述剧本）",
     "tests/input-method/aikime/140/p55fin.sh": "140 真机手工脚本（:2 自述收官轮）",
     "tests/services/aikctl/test_audit.sh": "手工：:14-16 在 aikctl 目录下 sudo sh 运行（需 root）",
@@ -298,7 +298,7 @@ NOTE_EXTRA = {
     "tests/services/aikctl/test_policy.sh": "手工：:6、:15 需 root",
     "tests/services/aikctl/test_quota.sh": "手工：:14；:52 有 SKIP 分支",
     "tests/services/aikctl/test_session.sh": "手工：:12",
-    "tests/services/aikctl/test_store_ensure_dir.sh": "手工：:21 自述 sh user/services/aikctl/tests/test_store_ensure_dir.sh",
+    "tests/services/aikctl/test_store_ensure_dir.sh": "手工：:21 自述 sh tests/services/aikctl/test_store_ensure_dir.sh",
     "tests/services/aikctl/test_user.sh": "手工：:6、:24 需 root",
     "tests/sme/service/bench_coldstart.py": "手工：:45-47 自述用法",
     "tests/sme/service/bench_phases.py": "手工：无入口（unsure，未读用法段）",
@@ -328,13 +328,13 @@ NEEDS = [  # 机器与环境要求（按路径前缀，均带 文件:行）
     ("tests/ai-runtime/sandbox/", "需: 沙箱台架通常需 root（tests/ai-runtime/sandbox/Makefile:6-7 自述 check 需 root、非 root 只跑 CLI 子集；行号取搬前原文）；QEMU 各脚本另需内核与 initramfs 台架；手工脚本是否需 root 以各自 note 为准"),
     ("tests/input-method/aikime/", "需: 真机台架与 RIME 数据（user/input-method/aikime/Makefile:28-29 的 AIK_IME_DATA）"),
     ("tests/packaging/", "需: Linux 构建机与合成 factory 目录（tests/README.md:15）；edition_acceptance.py 另需 QEMU 台架并独占（:16）"),
-    ("tests/desktop/web-demo/", "需: 隔离 HOME，不碰真实 ~/.occ（tests/Makefile:72-73 注释）"),
-    ("tests/console/", "需: Linux 构建机（tests/Makefile:15-26 的 console 目标）"),
+    ("tests/desktop/web-demo/", "需: 隔离 HOME，不碰真实 ~/.occ（tests/Makefile 的 web-demo 目标注释）"),
+    ("tests/console/", "需: Linux 构建机（tests/Makefile 的 console 目标）"),
 ]
 SUBJECT_EXACT = {  # 基础设施与构建入口的被测对象
     "tests/Makefile": "tests/ 下各域测试的聚合入口（转发各模块 make test，另就地编译 api-act、netlink 两件）",
     "tests/README.md": "测试总说明（跑法与机器要求，README.md:9-18 的表）",
-    "tests/catalog.tsv": "测试清单（域、路径、件数、kind）；tests/Makefile:12-13 的 inventory 目标打印它",
+    "tests/catalog.tsv": "测试清单（域、路径、件数、kind）；tests/Makefile 的 inventory 目标打印它",
     "tests/ai-runtime/suite/run_all.sh": "AI 运行时套件的非 root 单元测试与各产品件台架（文件头 :2-4 自述）",
     "tests/ai-runtime/suite/ci_matrix.sh": "旧 CI 矩阵：occ、aistreamd、aipd 的 test 加 run_all 与 fuzz（:36-42）",
     "tests/ai-runtime/suite/tls_certs_regen.sh": "test_tls_srv 编译时用的测试证书生成器（.gitignore:143-144 自述；生成物不入库）",
@@ -1692,7 +1692,7 @@ def main():
         note = [NOTE_OVERRIDE.get(F, ""), NOTE_EXTRA.get(F, "")]
         if F in DEBT_NOTE:
             note.append("硬编码地址基线 tools/check_tree_debt_baseline.txt:%d 按路径登记了本文件的命中数：搬动须在同一提交改键，"
-                        "否则 debt-baseline 门按「新文件新增债务」判红（check_tree.sh:222），而 --update-debt-baseline 只降不升、不会补新键（:235-246）" % DEBT_NOTE[F])
+                        "否则 debt-baseline 门按「新文件新增债务」判红（tools/check_tree.sh 的 chk_debt），而 --update-debt-baseline（write_baseline）只降不升、不会补新键" % DEBT_NOTE[F])
         if len({T for m2, T in entries}) > len({m2 for m2, T in entries}):
             note.append("同一 Makefile 有多个目标运行它: " + ", ".join(sorted(T for m2, T in entries if m2 == entries[0][0])))
         if not mkh and trefs.get(F) and all(rl == "c" for q, _, rl, _ in trefs.get(F, []) if q != F):
@@ -1877,13 +1877,13 @@ def build_runners(repo, paths, R, makefiles, cov, ra, pixel, kinds):
     if TOP_MF in makefiles and not makefiles[TOP_MF].err:
         gates = [t.split(":", 1)[1] + "/Makefile" for t in " ".join(makefiles[TOP_MF].vars.get("MEM_GATES", [])).split() if ":" in t]
     gate_members = [F for F in prog if any((g, "test") in R["entries"][F] for g in gates)]
-    out.append(["make test（仓根）", "Makefile:139-154",
-                "%d 件：run_all.sh 经手 %d 件；六套记忆门禁经 make -C … test 共 %d 件；另跑一次出厂能力审计（:151，不是测试）" % (
+    out.append(["make test（仓根）", "根 Makefile 的 test 目标",
+                "%d 件：run_all.sh 经手 %d 件；六套记忆门禁经 make -C … test 共 %d 件；另跑一次出厂能力审计（run 项 audit-occ-capabilities，不是测试）与提交检查器自测（run 项 tools-tests，属工具自测）" % (
                     len(ra | set(gate_members)), len(ra), len(gate_members)),
-                "run_all.sh 用相对仓根路径（:147）；记忆门禁目录写死在 MEM_GATES（:58-60），循环里 $(MAKE) -C（:148-150）",
-                "改 :147 的脚本路径；MEM_GATES 六个目录若保留 make test 转发则不用改，否则逐条改"])
-    out.append(["make check（仓根门禁，不是测试）", "Makefile:159-164", "0 件（树宪章 check_tree + 出厂能力审计）",
-                "check_tree 的 MUST_IGNORE/MUST_TRACK/SECRET_ALLOW/RUN_REPORTS 按路径写死（tools/check_tree.sh:39-49、:63-87）；"
+                "run_all.sh 用相对仓根路径（make test 清单首个 run 项）；记忆门禁目录写死在 MEM_GATES，循环里 $(MAKE) -C 逐套转发",
+                "改 run_all 那一 run 项的脚本路径；MEM_GATES 六个目录若保留 make test 转发则不用改，否则逐条改"])
+    out.append(["make check（仓根门禁，不是测试）", "Makefile 的 check 目标", "0 件（树宪章 check_tree + 出厂能力审计）",
+                "check_tree 的 MUST_IGNORE/MUST_TRACK/SECRET_ALLOW/RUN_REPORTS 按路径写死在 tools/check_tree.sh 的同名名单（另 NESTED_GITIGNORE_OK 白名单）；"
                 "tools/audit_occ_capabilities.py:1094 读 tests/ai-runtime/suite/usage/scenarios.json",
                 "每批搬迁同步改 check_tree.sh 的对应路径与 audit_occ_capabilities.py:1094"])
     for mp, mk in makefiles.items():
@@ -1923,7 +1923,7 @@ def build_runners(repo, paths, R, makefiles, cov, ra, pixel, kinds):
             if not st:
                 st.append("逐个点名（显式路径）")
             if mp == TESTS_MF:
-                after = "改 $(AI_SUITE)（:8）与各处 $(ROOT)/… 路径；api-act 目标把二进制写进 tests/（:133）要跟着改"
+                after = "改 $(AI_SUITE) 变量与各处 $(ROOT)/… 路径；api-act 目标（tests/Makefile）把二进制写进 tests/，要跟着改"
             elif mp == TOP_MF:
                 after = ("见第一行" if T == "test" else
                          "这是构建目标：经子 make 连带编出测试台架件，搬动时改下游 Makefile，本行不用改")
@@ -1937,7 +1937,7 @@ def build_runners(repo, paths, R, makefiles, cov, ra, pixel, kinds):
                 names(ra) + "（另含树宪章门 :50-51 与两次能力审计 :142-159，都不是测试）",
                 "脚本自算仓根（:7-8，依赖目录深度 3）；C 测试名硬编码在数组 :26-41、逐个 timeout 120 运行（:60-75）；"
                 "Python 测试取 basename 在套件目录运行（:110-126）；产品件用 $repo、$agent 绝对路径（:131-132、:179-299）；ai_inject 用绝对路径（:245）",
-                "本步不迁（GOV-07 搬动波无 B9 批）；若日后整目录搬迁，同为 3 层深则脚本自身不用改；要改的是调用它的 Makefile:147、tests/Makefile:8/107-114/131-134、catalog、.gitignore、check_tree 哨兵与文档"])
+                "本步不迁（GOV-07 搬动波无 B9 批）；若日后整目录搬迁，同为 3 层深则脚本自身不用改；要改的是调用它的根 Makefile 的 make test run 项、tests/Makefile 的 AI_SUITE 变量与 ai-runtime、api-act 目标、catalog、.gitignore、check_tree 哨兵与文档"])
     out += [
         ["bash tests/ai-runtime/suite/ci_matrix.sh（无人调用，按现状不可用）", "tests/ai-runtime/suite/ci_matrix.sh:8-10,32-43",
          "段：occ test+p-smoke、aistreamd test、aipd test、run_all、fuzz（:36-42）",
@@ -1960,7 +1960,7 @@ def build_runners(repo, paths, R, makefiles, cov, ra, pixel, kinds):
          "都没有被任何入口执行，归位前后不会出现在测试程序清单的运行记录里", "逐件定去留：补规则、登记退役或删除"],
         ["make -C user/input-method/aikime check", "user/input-method/aikime/Makefile:25-29", "mock_fbterm 台架 1 件（协议全链）",
          "就地构建 tests/mock_fbterm（:25-26），运行 tests/mock_fbterm ./aik-ime（:29）；需 AIK_IME_DATA", "改 :25-29 的路径"],
-        ["自测入口（内嵌在产品工具里，不是独立测试文件）", "tests/Makefile:85、:87；tests/catalog.tsv:20-21",
+        ["自测入口（内嵌在产品工具里，不是独立测试文件）", "tests/Makefile 的 packaging 目标（--selftest 两处）；tests/catalog.tsv:20-21",
          "packaging/factory/factory_manifest.py --selftest；build/factory_tree_inventory.py --selftest",
          "相对仓根路径；build/third_party_lock.py、gen_catalog_snapshot.py、build_repro_compare.py 也带 --selftest，但没接到 tests/Makefile 的任何目标（build/README.md:38 只写了 third_party_lock）",
          "是否拆成独立测试文件，待裁决"],

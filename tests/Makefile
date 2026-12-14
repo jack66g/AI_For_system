@@ -8,7 +8,7 @@ CC ?= cc
 AI_SUITE := $(ROOT)/tests/ai-runtime/suite
 STORAGE_LIB := $(ROOT)/user/shared/storage/libaikstore.a
 
-.PHONY: inventory automount console desktop web-demo x11 packaging ai-runtime api-act catalog catalog-check
+.PHONY: inventory automount console desktop web-demo x11 packaging ai-runtime api-act catalog catalog-check tools
 inventory:
 	@cat "$(ROOT)/tests/catalog.tsv"
 # B0: the thin wrapper gate over tests/catalog.tsv (per-row git ls-files
@@ -16,6 +16,17 @@ inventory:
 # wired into the gate script; the lead runs it once on the gate tree.
 catalog-check:
 	python3 "$(ROOT)/tools/test_catalog_map.py" --repo "$(ROOT)"
+
+# R2-85/R2-06: the commit-message gate's own self-test. tools/check_commits.py
+# reads every commit message, so its self-test gets a first-class entry point
+# here like the other suites, and the root Makefile runs the same command in
+# its make test list (item tools-tests). Listed per-file on purpose: unittest
+# discover does not suit this suite, which reads sys.argv[1] as the optional
+# path of the tool under test and gets the literal "discover" there instead.
+# The fixtures live in temp dirs the suite creates and removes; nothing is
+# written into the tree and no network is touched.
+tools:
+	python3 -I -B "$(ROOT)/tests/tools/test_check_commits.py"
 
 automount:
 # AM-1: 可移动介质自动挂载（先编出厂件——接线检查跑的就是它，对着旧的出厂件

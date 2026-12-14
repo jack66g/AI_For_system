@@ -141,6 +141,10 @@ world:
 #   world 产物核对单测（tests/tools/test_check_world_artifacts.sh）测的是 world 收尾
 #       调用的 tools/check_world_artifacts.sh 的判定合同：临时目录自管（设
 #       TMPDIR 沿用，未设在当前目录自建私有目录、结束即删），不碰真产物。
+#   tools-tests：tools/check_commits.py（每笔提交说明的门）的自测逐件显式列出，
+#       不走 unittest discover——该自测把 sys.argv[1] 当可选被测工具路径，而
+#       discover 模式下 argv[1] 是字面量 discover，导入即退 2（tests/tools/
+#       现仅此一件 test_*.py；tests/Makefile 的 tools 目标跑同一条命令）。
 # ===========================================================================
 test:
 	@set -u; pass=0; fail=0; failed=""; \
@@ -158,6 +162,7 @@ test:
 	run third-party-lock-selftest python3 build/third_party_lock.py --selftest; \
 	run build-repro-compare-selftest python3 build/build_repro_compare.py --selftest; \
 	run world-artifacts-check sh tests/tools/test_check_world_artifacts.sh; \
+	run tools-tests python3 -I -B tests/tools/test_check_commits.py; \
 	printf '\nSUMMARY: pass=%d fail=%d\n' "$$pass" "$$fail"; \
 	if [ "$$fail" -ne 0 ]; then printf 'FAILED:%s\n' "$$failed"; exit 1; fi; \
 	echo "ALL PASS"

@@ -9,6 +9,7 @@
 > **口径**：出厂运行时全 C；开发 / 测试 / 构建工具链允许 Python。
 > **初版**：2026-11-24（ENG-01 / ENG-02）；**2026-12-02 更新**：按 2026-12-02 最终文档树的 `git ls-files` 重测第 3 节（含 B7-2/B7-3 文档两件），并按 ENG-10 退役 `SOURCE-MANIFEST.json`。第 3、5 节的数字均为当日实测；改动树之后请连同实测数字一起更新。
 > **2026-12-13 更新**：§1.1 加「写代码的规矩」的指针；§2 改 `docs/`、`tests/`、`tools/` 三行（`tests/` 行为目标态）、表后补「伴随做法」；§3 数字按当日实测刷新（同日并入 1 件新测试，加上本宪章同一批新增的 2 份文档：合计为重测值加 3，`tests/` 加 1、`docs/` 加 2）；§6 增「明示豁免」登记。
+> **2026-12-14 更新**：§3 数字按当日实测全量重测（12-13/12-14 文档与测试树两轮收口入库后的树，合计 2,191 → 2,404）；§4 `ignore-selftest` 与 §6 哨兵计数按 `check_tree.sh` 实跑输出刷新（56/27 → 57/28）；§6 `SECRET_ALLOW`、`NESTED_GITIGNORE_OK` 计数随本笔门脚本改动同步（2 条、7 件）。
 
 ## 0. 一句话
 
@@ -92,41 +93,42 @@
 
 **伴随做法**（治理任务书 §7 GOV-01，2026-12-13 登记）：之后改构建、打包、源码目录或测试的任务，可以顺手减少重复入口、理顺依赖、改成更贴切的名称；整体搬迁与批量改名另行评估。
 
-## 3. 当前真实布局的目录职责表（2026-12-13 实测）
+## 3. 当前真实布局的目录职责表（2026-12-14 实测）
 
-合计 2,191 个被跟踪文件（`git ls-files`，2026-12-13 实测 2,188，加同日并入的 1 件新测试与本批新增的 2 份文档）。下表按顶层目录和 `user/` 分域统计；逐目录归属见 [工程文件树手册](source-tree-handbook.md)。
+合计 2,404 个被跟踪文件（`git ls-files`，2026-12-14 实测；上一版 2026-12-13 实测 2,191，其后文档与测试树两轮收口入库，本节按现行头加本笔的全量重测刷新）。下表按顶层目录和 `user/` 分域统计；逐目录归属见 [工程文件树手册](source-tree-handbook.md)。
 
 ### 3.1 根文件与顶层目录
 
 | 路径 | 文件数 | 职责 | 是否合规 |
 |---|---:|---|---|
-| `.gitignore` | 1 | 忽略规则，全仓唯一一份（嵌套件仅限上游 mbedtls 七件与 smehttp 一件） | 合规 |
+| `.gitignore` | 1 | 忽略规则，全仓唯一一份（嵌套件仅限上游 mbedtls 七件） | 合规 |
 | `.gitattributes` | 1 | 文本归一化（LF）与二进制标记 | 合规 |
 | `Makefile` | 1 | 顶层构建入口（world/check/test） | 合规 |
 | `README.md` `SECURITY.md` `BUILD.md` | 3 | 总览 / 安全说明 / 构建说明 | 合规（内含环境地址，记在债务基线，ENG-08） |
 | `LICENSE` | 1 | GPL-2.0 | 合规 |
 | `MANIFEST.sha256` | 1 | 顶层哈希清单：2026-12-01 B6/B1–B4/C1/B7-1 收口由 `git ls-files` 重新生成，2026-12-02 文档更新后 1,970 条逐件校验通过（B5 第一项新增 8 件；B5.2 新增 2 件；B5.3 新增 tests/ai-runtime/suite/test_netlink_audit.c、tests/api/test_act_closed.c、tests/packaging/test_factory_wants.sh、user/ai-runtime/occ/tests/test_perms.c 4 件；B7-1 新增 factory/usr/local/libexec/aikernel/desktop-extra-component、tests/packaging/test_desktop_extra_component.py、tests/desktop/web-demo/test_mode_file.py 3 件；B7-2/B7-3 新增 docs/architecture/console/console-entry.md、docs/architecture/console/install-boot-flow.md 2 件） | 合规（ENG-10 收口） |
-| `kernel/` | 511 | 框架 135、overlay 171、补丁 194、linux-agent 6、配置 4、接入脚本 1 | 合规；overlay 与补丁已按 vanilla 6.18.66 重生成（--check-only 门在位） |
-| `user/` | 752 | 运行时 253、桌面 157、服务 128、共享 112、SME 55、控制台 36、输入法 11 | 合规 |
+| `kernel/` | 511 | 框架 134、overlay 171、补丁 194、linux-agent 6、配置 4、README 与接入脚本 2 | 合规；overlay 与补丁已按 vanilla 6.18.66 重生成（--check-only 门在位） |
+| `user/` | 597 | 运行时 181、桌面 159、服务 79、共享 104、SME 34、控制台 36、输入法 3、README 1 | 合规 |
 | `factory/` | 128 | 出厂配置源：etc 57、usr 67、root 3、README 1 | 部分不合规：预编译件与字典 ENG-07；配置多份 ENG-04 |
-| `packaging/` | 26 | factory 刷新与清单、ISO 双版、initramfs、桌面组件配方 | 合规（ENG-03 收口） |
-| `build/` | 44 | 版本号、发布说明、第三方锁定、出厂溯源、现役工程工具 | 合规（历史世代已归档） |
-| `third_party/` | 421 | mbedtls、sqlite3、linenoise 上游原样源码与生成文件 | 合规 |
-| `tools/` | 16 | 树宪章门、能力审计、注册表生成器、可达性探针、mock 模型 | 合规 |
-| `tests/` | 238 | 跨模块回归、控制台/桌面/打包域入口、目录清单（含 2026-12-13 并入的 1 件新测试） | 合规 |
-| `docs/` | 47 | 架构、台账、计划、归档索引（含 2026-12-13 新增的大文件冻结名单与治理欠账清单 2 件） | 合规 |
+| `packaging/` | 27 | factory 刷新与清单、ISO 双版、initramfs、桌面组件配方 | 合规（ENG-03 收口） |
+| `build/` | 40 | 版本号、发布说明、第三方锁定、出厂溯源、现役工程工具 | 合规（历史世代已归档） |
+| `third_party/` | 422 | mbedtls、sqlite3、linenoise 上游原样源码与生成文件 | 合规 |
+| `tools/` | 30 | 树宪章门、能力审计、注册表生成器、可达性探针、mock 模型 | 合规 |
+| `tests/` | 405 | 跨模块回归、控制台/桌面/打包域入口、目录清单（2026-12-14 实测，测试树压平并档后的重测值） | 合规 |
+| `docs/` | 236 | 架构、台账、计划、归档索引（2026-12-14 实测） | 合规 |
 
-### 3.2 `user/` 分域（752 件）
+### 3.2 `user/` 分域（597 件）
 
 | 路径 | 文件数 | 职责 |
 |---|---:|---|
-| `ai-runtime/` | 253 | OCC、运行时、provider、上下文压缩、观察桥与旧 shell |
-| `desktop/` | 157 | 原生操作台、超级画布、Web demo 与桌面工具 |
-| `services/` | 128 | aistreamd、aipd、apic、TLS 网关与 aikctl |
-| `shared/` | 112 | 公共头文件与 JSON/SQLite/快照存储 |
-| `sme/` | 55 | C 长期记忆服务、客户端、配置、引擎、检索与空间 |
+| `ai-runtime/` | 181 | OCC、运行时、provider、上下文压缩、观察桥与旧 shell |
+| `desktop/` | 159 | 原生操作台、超级画布、Web demo 与桌面工具 |
+| `services/` | 79 | aistreamd、aipd、apic、TLS 网关与 aikctl |
+| `shared/` | 104 | 公共头文件与 JSON/SQLite/快照存储 |
+| `sme/` | 34 | C 长期记忆服务、客户端、配置、引擎、检索与空间 |
 | `console/` | 36 | VGA/串口启动、登录席位与 TUI 夹具 |
-| `input-method/` | 11 | aik-ime 输入法引擎与调用契约 |
+| `input-method/` | 3 | aik-ime 输入法引擎与调用契约 |
+| `README.md`（根） | 1 | user 域说明 |
 
 ## 4. 提交前检查清单
 
@@ -140,7 +142,7 @@
 | 4 | `secrets` | 五类密钥模式零命中；豁免精确到文件，能钉字面量的钉死哈希 | 立即出库并轮换 |
 | 5 | `run-reports` | 运行报告不得被跟踪 | `git rm --cached`，并在 `.gitignore` 第六节登记 |
 | 6 | `junk-names` | 被跟踪文件名里无 `.log` `.tmp` `.orig` `.rej` `.swp`、不以 `~` 结尾 | 删除 |
-| 7 | `ignore-selftest` | 忽略规则语义哨兵全过（56 条应忽略 / 27 条不得忽略）；嵌套 `.gitignore` 只许白名单内的 | 改仓根 `.gitignore`，按类别写 |
+| 7 | `ignore-selftest` | 忽略规则语义哨兵全过（57 条应忽略 / 28 条不得忽略）；嵌套 `.gitignore` 只许白名单内的 | 改仓根 `.gitignore`，按类别写 |
 | 8 | `untracked-products` | `git status` 可见的未跟踪文件里没有构建产物 | 是产物就补类别规则，不是就删 |
 | 9 | `no-tracked-ignored` | 没有被跟踪文件被 `.gitignore` 命中（本仓零特例） | 调规则顺序，或出库 |
 
@@ -171,7 +173,7 @@
 
 - **5.11** ~~`tests/ai-runtime/suite/tls_test_certs.h` 是入库的私钥夹具~~ **已收口（2026-12-05，`2a0fec5`）**：头文件出库，`test_tls_srv` 编译前由 `tls_certs_regen.sh` 生成到 `.tls-certs/`（gitignore），`check_tree.sh` 的 SECRET_ALLOW 与 MUST_TRACK 死项同步删除。
 - **5.12** 出厂镜像的 `/usr/local/bin/aikctl` 是 Python 脚本，依赖镜像内的 `/usr/bin/python3.10`——该二进制不属于任何 dpkg 包（孤儿件）。与「出厂运行时全 C」口径不符。
-- **5.13** `user/sme/service/.gitignore`（仅 `/aikd` 一条）待并回仓根；并入后从 `check_tree.sh` 的 `NESTED_GITIGNORE_OK` 删除。
+- **5.13** ~~`user/sme/service/.gitignore`（仅 `/aikd` 一条）待并回仓根；并入后从 `check_tree.sh` 的 `NESTED_GITIGNORE_OK` 删除。~~ **已收口（2026-12-14，`0ac6d11`）**：`/aikd` 一条已并回仓根 `.gitignore`（第 100 行），嵌套文件已删除，`git check-ignore` 唯一命中仓根 `.gitignore`；本笔把 `check_tree.sh` 的 `NESTED_GITIGNORE_OK` 收窄为 mbedtls 七件（第 6 节计数同步 8 件改 7 件）。
 
 ### 5.14 止血记录（ENG-01 本棒；历史路径按当时口径）
 
@@ -186,9 +188,9 @@
 |---|---|---|
 | `tools/check_tree_debt_baseline.txt` | 环境地址债务基线：路径、命中数合计、两类各多少处 | 只用 `bash tools/check_tree.sh --update-debt-baseline` 收紧；它只降不升，新债务写不进去 |
 | `ELF_ALLOW` | 现役入库 ELF 白名单（14 项） | 只减不增；迁出制品库后同步删除 |
-| `SECRET_ALLOW` | 密钥扫描豁免（3 条，精确到文件） | 新增必须写明理由；能钉字面量哈希的必须钉 |
-| `NESTED_GITIGNORE_OK` | 允许存在的嵌套 `.gitignore`（8 件） | 只减不增 |
-| `MUST_IGNORE` / `MUST_TRACK` | 忽略规则哨兵（56 / 27 条） | 新增一类产物时两边各加哨兵 |
+| `SECRET_ALLOW` | 密钥扫描豁免（2 条，精确到文件） | 新增必须写明理由；能钉字面量哈希的必须钉 |
+| `NESTED_GITIGNORE_OK` | 允许存在的嵌套 `.gitignore`（7 件，均为 mbedtls 上游原样） | 只减不增 |
+| `MUST_IGNORE` / `MUST_TRACK` | 忽略规则哨兵（57 / 28 条） | 新增一类产物时两边各加哨兵 |
 | `RUN_REPORTS` | 不得被跟踪的运行报告（2 件） | 判定为运行报告的才加；冻结基线不加 |
 
 ### 6.1 明示豁免（产品里带着测试代码的现存情形）

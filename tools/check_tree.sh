@@ -47,10 +47,9 @@ SECRET_ALLOW=(
     "tests/ai-runtime/suite/test_trace.c|sk|c4a3ff51a72f4cf5d50dc20f67558690a23b9ea7cf586cbb30bb43801b47427b|redaction unit test's fake key literal (source says 'my fake key'); only this exact literal"
     "third_party/mbedtls/library/pk_internal.h|privkey||upstream source: macro definitions of the PEM BEGIN marker strings, not keys"
 )
-# 允许存在的嵌套 .gitignore（mbedtls 七件为上游原样；smehttp 一件待并回仓根）。
+# 允许存在的嵌套 .gitignore（mbedtls 七件均为上游原样；smehttp 一件已并回仓根并出清单）。
 # 其余忽略规则一律写在仓根 .gitignore 一份里。
 NESTED_GITIGNORE_OK=(
-    user/sme/service/.gitignore
     third_party/mbedtls/.gitignore
     third_party/mbedtls/3rdparty/.gitignore
     third_party/mbedtls/3rdparty/everest/.gitignore
