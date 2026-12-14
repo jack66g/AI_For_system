@@ -48,7 +48,7 @@ export HOME="$ROOT/home"
 # mock 绑 127.0.0.2（retry_drill 惯例；失败注入绝不触发 direct 兜底）
 export OCC_MOCK_SLOW=0 OCC_MOCK_TOOL=0 OCC_MOCK_BIND=127.0.0.2
 
-python3 tests/mock_llm.py "$PORT" "$ROOT/reqs" &
+python3 mock_llm.py "$PORT" "$ROOT/reqs" &
 MOCK_PID=$!
 for _ in $(seq 1 50); do
     if (exec 3<>/dev/tcp/127.0.0.2/$PORT) 2>/dev/null; then

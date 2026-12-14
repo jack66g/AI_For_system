@@ -26,7 +26,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-python3 tests/mock_llm.py "$PORT" "$T" &
+python3 mock_llm.py "$PORT" "$T" &
 MOCK_PID=$!
 for _ in $(seq 1 50); do
     if (exec 3<>/dev/tcp/127.0.0.1/$PORT) 2>/dev/null; then

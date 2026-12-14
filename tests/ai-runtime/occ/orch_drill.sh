@@ -28,9 +28,9 @@ cd "$(dirname "$0")" || exit 1          # 测试树 occ 域目录（tests/ai-run
 
 OCCROOT=$PWD
 OCCBIN=$OCCROOT/../../../user/ai-runtime/occ/occ
-TESTORCH=$OCCROOT/tests/test_orch
+TESTORCH=$OCCROOT/test_orch
 [ -x "$OCCBIN" ] || { echo "FAIL occ 未构建（先 make）"; exit 1; }
-[ -x "$TESTORCH" ] || { echo "FAIL tests/test_orch 未构建（先 make）"; exit 1; }
+[ -x "$TESTORCH" ] || { echo "FAIL test_orch 未构建（先 make）"; exit 1; }
 
 T=$(mktemp -d /tmp/occ_e9_drill.XXXXXX)
 PORT=$(( 20000 + RANDOM % 20000 ))
@@ -57,7 +57,7 @@ cleanup() {
 trap cleanup EXIT
 
 # ---- 1) mock 三角色 LLM + ac REST（同端口） ----
-python3 tests/mock_llm.py "$PORT" "$T" "$DB" > "$T/mock.log" 2>&1 &
+python3 mock_llm.py "$PORT" "$T" "$DB" > "$T/mock.log" 2>&1 &
 MOCK_PID=$!
 for _ in $(seq 1 50); do
     if (exec 3<>/dev/tcp/127.0.0.1/$PORT) 2>/dev/null; then

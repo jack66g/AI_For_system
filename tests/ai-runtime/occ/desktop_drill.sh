@@ -37,8 +37,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-if [ ! -x "$OCC" ] || [ ! -x tests/test_desktop ]; then
-    echo "desktop_drill: 需要先 make（缺 $OCC 或 tests/test_desktop）"
+if [ ! -x "$OCC" ] || [ ! -x ./test_desktop ]; then
+    echo "desktop_drill: 需要先 make（缺 $OCC 或 ./test_desktop）"
     exit 1
 fi
 
@@ -72,7 +72,7 @@ mode = privileged
 mode = restricted
 EOF
 
-python3 tests/mock_desktop_llm.py "$PORT" "$T/req" "$T/ctrl" &
+python3 mock_desktop_llm.py "$PORT" "$T/req" "$T/ctrl" &
 MOCK_PID=$!
 READY=0
 for _ in $(seq 1 50); do
@@ -313,7 +313,7 @@ esac
 
 # ---- 4) pending 会话 → BUSY(4) + stderr 含 pending -----------------------------
 DB2="$HOME/.occ/sessions-pending.db"
-OUT2=$(tests/test_desktop --make-pending "$DB2")
+OUT2=$(./test_desktop --make-pending "$DB2")
 SID2=${OUT2%%$'\t'*}
 ID2=${OUT2#*$'\t'}
 set_ctrl '{"mode":"plain"}'

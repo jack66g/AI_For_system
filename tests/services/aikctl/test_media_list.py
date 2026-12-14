@@ -16,12 +16,12 @@ from types import SimpleNamespace
 
 sys.path.insert(0, os.path.abspath(
     os.path.join(os.path.dirname(__file__),
-                 '..', '..', '..', '..', 'user', 'services')))
+                 '..', '..', '..', 'user', 'services')))
 import importlib.util
 from importlib.machinery import SourceFileLoader
 
 _aikctl_path = os.path.abspath(os.path.join(
-    os.path.dirname(__file__), '..', '..', '..', '..',
+    os.path.dirname(__file__), '..', '..', '..',
     'user', 'services', 'aikctl', 'aikctl'))
 _loader = SourceFileLoader('aikctl', _aikctl_path)
 _spec = importlib.util.spec_from_loader('aikctl', _loader)

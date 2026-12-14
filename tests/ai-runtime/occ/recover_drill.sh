@@ -43,7 +43,7 @@ PYEOF
 }
 
 mock_start() { # $1=port $2=reqdir；MOCK_* 环境由调用方先 export
-    python3 tests/mock_llm.py "$1" "$2" &
+    python3 mock_llm.py "$1" "$2" &
     MOCK_PID=$!
     for _ in $(seq 1 50); do
         if (exec 3<>/dev/tcp/127.0.0.2/"$1") 2>/dev/null; then

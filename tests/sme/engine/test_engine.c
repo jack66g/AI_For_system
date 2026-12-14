@@ -1203,7 +1203,7 @@ static void run_api_case(void)
 	if (dump && *dump) {
 		dump_path = strdup(dump);
 	} else {
-		dump_path = strdup("tests/engine.actual.json");
+		dump_path = strdup("engine.actual.json");
 	}
 	if (!dump_path)
 		die("out of memory");

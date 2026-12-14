@@ -56,7 +56,7 @@ PYEOF
 PORT=$((41000 + RANDOM % 4000))
 export OCC_MOCK_SLOW=0 OCC_MOCK_TOOL=1 OCC_MOCK_BIND=127.0.0.2
 export OCC_LLM_RETRY_BASE_MS=100 OCC_LLM_RETRY_CAP_MS=300
-python3 tests/mock_llm.py "$PORT" "$ROOT/mock" &
+python3 mock_llm.py "$PORT" "$ROOT/mock" &
 MOCK_PID=$!
 for _ in $(seq 1 50); do
     if (exec 3<>/dev/tcp/127.0.0.2/"$PORT") 2>/dev/null; then
