@@ -4,8 +4,8 @@
 
 用途
   扫描一棵 docs/ 树的归档层（docs/archive/** 全部文件 + docs/ledger/history/** 全部文件），
-  生成六列总索引：路径、字节、sha256、是什么、被谁取代、被谁引用。归档只进不改：
-  本工具只读，除写出 INDEX.md 自身外不写任何文件。
+  生成六列总索引：路径、字节、sha256、是什么、被谁取代、被谁引用。归档清理按台账
+  执行（2026-12-14 政策）：本工具只读，除写出 INDEX.md 自身外不写任何文件。
 
 用法
   python3 tools/gen_archive_index.py --root <仓>/docs            # 重生成 docs/archive/INDEX.md
@@ -103,8 +103,6 @@ WHAT = {
     "docs/archive/archive-register.md":
         "归档定位表：根级 archive/ 批次包（work-frozen-20261130 等）、attic/ 总述、12-02 计划收口包、工作区盘点快照",
     "docs/archive/INDEX.md": "（本文件，不列行）",
-    "docs/archive/agent-architecture-entry.md":
-        "agent/ai 架构文档入口（已并入总介绍）：原五层速览 2026-10-31 并入系统总架构 §3.3，仅为兼容既有引用保留",
     "docs/archive/kernel-interface-freeze.md":
         "AIKernel_Docs 13 份内核接口导表的冻结口径说明（FREEZE）；导表原文由本归档层 kernel-interface-tables/ 承载",
     "docs/archive/source-cleanup-audit.md":
@@ -115,8 +113,6 @@ WHAT = {
         "W75 能力缺口清单（audit_capabilities.py 生成，2026-10-24）",
     "docs/archive/w75-observability-matrix.md":
         "W75 全知/全能对象矩阵（脚本生成；W76 补丁 9 行变更已并入本件）",
-    "docs/archive/w76-desktop-demo.md":
-        "W76 桌面能力面 v1（L1 Web demo + desktop 通道，2026-10-20）",
     "docs/archive/w76-matrix-patch.md":
         "W76→W75 矩阵补丁（供合并用，不直接改 W75 文件）",
     "docs/archive/w77-offline-design.md":
@@ -163,8 +159,6 @@ WHAT = {
         "12-02 计划收口归档批次说明（4 件原路径与说明、校验命令、逐件恢复方法）",
     "docs/archive/plans-closeout-2026-12-02/ledger-before-merge-2026-12-01.md":
         "12-01 工程日账合并前原件（485 行）",
-    "docs/archive/plans-closeout-2026-12-02/task-book-before-v1.51.md":
-        "主任务书 v1.50 原件（1,199 行，11-23 立册；升 v1.51 前备份）",
     "docs/archive/plans-closeout-2026-12-02/docs/plans/integrated-system/polish-2026-11-30.md":
         "控制台与内核 AI 管线打磨计划（临时，2026-11-30 立项；12-01 收口）",
     "docs/archive/plans-closeout-2026-12-02/docs/plans/integrated-system/source-tree-cleanup-draft.md":
@@ -182,13 +176,11 @@ WHAT = {
 }
 
 SUP = {
-    "docs/archive/agent-architecture-entry.md": "docs/architecture/system/system-architecture.md（2026-10-31 合并）",
     "docs/archive/kernel-interface-freeze.md": "无（口径说明本身；现行接口正典见其所载 tools.json 与系统架构文档）",
     "docs/archive/source-cleanup-audit.md": "无（R08 未查到同题文档）",
     "docs/archive/w74-lease-design.md": "租约与确认已在 CON-02 重做，现行以主任务书 CON-02 行与阶段验收册为准（R16b-1）",
     "docs/archive/w75-capability-gaps.md": "无（audit_capabilities.py 可重跑刷新）",
     "docs/archive/w75-observability-matrix.md": "无",
-    "docs/archive/w76-desktop-demo.md": "现行桌面组件契约在 component-contract.md（merge-map 154）",
     "docs/archive/w76-matrix-patch.md": "已并入 docs/archive/w75-observability-matrix.md（merge-map 148）",
     "docs/archive/w77-offline-design.md": "同波后续演进见 legacy-longterm/reports/W77*；现行模型调用契约在 occ-protocol-v0.md（merge-map 155）",
     "docs/archive/handoff-2026-11-29.md": "docs/misc/handoff.md（进仓后 docs/archive/misc/handoff.md；现行接手见主任务书状态行与根 README 任务表）（R16 §7）",
@@ -206,7 +198,6 @@ SUP = {
     "docs/archive/legacy-longterm/ROADMAP.md": "主任务书（当时取代 longterm/MASTER-PLAN 等，R16 §7）",
     "docs/archive/legacy-longterm/baseline-system-architecture.md": "现行 docs/architecture/system/system-architecture.md（当时 INDEX 以 W78 新增文档为正典出处，R16b）",
     "docs/archive/plans-closeout-2026-12-02/ledger-before-merge-2026-12-01.md": "docs/ledger/daily/2026/2026-12-01.md（R16 §7）",
-    "docs/archive/plans-closeout-2026-12-02/task-book-before-v1.51.md": "主任务书 v1.51（R16 §7）",
     "docs/archive/plans-closeout-2026-12-02/docs/plans/integrated-system/polish-2026-11-30.md": "主任务书与 12-01 合并台账（R16 §7）",
     "docs/archive/plans-closeout-2026-12-02/docs/plans/integrated-system/source-tree-cleanup-draft.md": "工程文件树手册 docs/architecture/engineering/source-tree-handbook.md（R16 §7）；其 §1/§3/§5 规则现出处=治理任务书 §4.7（R16-4）",
     "docs/archive/legacy-longterm/reports/W77.md": "后续演进（W77e、战略重塑；R16 §7）",
@@ -222,7 +213,6 @@ SUP = {
 REF = {
     "docs/archive/README.md": "docs/README.md 归档行、台账首页等（改指归档位的落笔登记见交付目录 for-C-D-refs.tsv）",
     "docs/archive/archive-register.md": "工作区根 README「档案定位」行、WORKSPACE-LAYOUT（仓外导航，改指归档位登记移交 GOV-06）；在用引用 4 处（R16 §4）",
-    "docs/archive/agent-architecture-entry.md": "audit_capabilities.py、ARCHITECTURE-MATRIX、CAPABILITY-GAPS 等既有引用（merge-map 147）",
     "docs/archive/kernel-interface-freeze.md": "13 份导表与档案入口页索引条目（merge-map 149）",
     "docs/archive/w74-lease-design.md": "act-lease-write-surface 三处按行号引用（搬动时改符号名加文件，R05-1；merge-map 151）",
     "docs/archive/w75-capability-gaps.md": "ops-baseline-eval 六处按行号引用（ops-baseline 归档时改指归档位；merge-map 152）",
@@ -282,8 +272,8 @@ HEADER = """# 归档总索引（工具生成）
 > 只记路径/字节/sha256。
 > 行尾：原卷带回车符的文件按 G3-D1/G2 例外登记（工作区正本字节不动，进仓按仓属性规范化为 LF，
 > 规范化前后行数相同），在「是什么」列以（原卷带回车符 N 个…）注明。
-> 归档只进不改：索引条目的档案正文一字未改；索引类四份（本层 README、archive-register、
-> legacy-longterm/INDEX、legacy-longterm/README）按 §15 第 6 条只追加。
+> 政策（2026-12-14）：归档不再冻结——没用的归档件直接删、删除记清理台账（
+> docs/ledger/registers/archive-cleanup-2026-12.md）；仍在用的保留；归档件正文不回改。
 
 | 路径 | 字节 | sha256 | 是什么 | 被谁取代 | 被谁引用 |
 | --- | --- | --- | --- | --- | --- |
@@ -375,7 +365,7 @@ def render(files):
 
 
 def main(argv):
-    ap = argparse.ArgumentParser(description="docs/archive/INDEX.md 生成器（只读扫描；归档只进不改）")
+    ap = argparse.ArgumentParser(description="docs/archive/INDEX.md 生成器（只读扫描）")
     ap.add_argument("--root", required=True, help="docs 目录路径（内含 archive/ 与 ledger/history/）")
     ap.add_argument("--check", action="store_true",
                     help="重生成并与 <root>/archive/INDEX.md 逐字节比较；相同退出 0，不同退出 1")

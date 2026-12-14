@@ -1,13 +1,13 @@
 # 文档档案
 
-这些档案记录当时的方案、证据或机器状态。阅读时先看原日期和版本。新任务从[主任务书](../../plans/integrated-system/task-book.md)进入。
+这些档案记录当时的方案、证据或机器状态。阅读时先看原日期和版本。新任务从[主任务书](../tasks/integrated-system/task-book.md)进入。
 
 | 档案 | 内容 |
 | --- | --- |
 | [旧长期镜像](legacy-longterm/) | 早期航线、缺陷、阶段报告、波次证据和旧架构快照。镜像刷新只写这个目录。 |
 | [冻结内核接口](kernel-interface-tables/) | 2026-08-13 导出表，十三份英文路径，内容按原字节留存。 |
 | [早期重构编年史](refactor-chronicles/) | W、T、K 各轨的合并记录。查阅原证据对应版本。 |
-| [11-29 交接原件](handoff-2026-11-29.md) | 逐字节保留。文中的相对路径以原 `docs/misc/` 位置为参照，后续执行读[现行交接](../handoff.md)。 |
+| [11-29 交接原件](handoff-2026-11-29.md) | 逐字节保留。文中的相对路径以原 `docs/misc/` 位置为参照；现行交接以[主任务书状态行](../tasks/integrated-system/task-book.md)与工作区根 README 任务表为准。 |
 | [前一版工作区索引](workspace-index-2026-11-29.md) | 迁移前目录与归档盘点。 |
 | [早期多用户触点图](multi-user-touchpoints-2026-11-22.md) | 首轮勘探。现行实现从[控制台架构](../../architecture/console/multi-user-console.md)读取。 |
 | [维护窗旧版](maintenance-window-2026-12-05-revisions.md) | 归档历史排程和旧装机方案。当前按[维护计划](../../plans/integrated-system/maintenance-2026-12-05.md)执行。 |
