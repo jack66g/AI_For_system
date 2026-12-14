@@ -32,9 +32,9 @@ LIB_SRCS := aikapi.c apiask.c apihttp.c apinl.c apiredact.c apiv2.c
 OBJS := $(LIB_SRCS:.c=.o)
 MAIN_OBJ := apimain.o
 TEST_SRCS := \
-	../../../tests/services/api/test_api_units.c \
-	../../../tests/services/api/test_occ_ask.c \
-	../../../tests/services/api/test_sense_redact.c
+	../../../../tests/services/api/test_api_units.c \
+	../../../../tests/services/api/test_occ_ask.c \
+	../../../../tests/services/api/test_sense_redact.c
 TESTS := $(TEST_SRCS:.c=)
 
 all: $(LIB) $(BINS)

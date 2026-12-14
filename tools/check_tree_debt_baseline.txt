@@ -3,19 +3,11 @@
 # Columns: path<TAB>total hits<TAB>home-path hits<TAB>lab-net hits
 # Scope: tracked text files (binaries skipped), counted per occurrence, index view.
 # Ratchet only: counts may go down, never up; new debt is never written here.
-# Total: 16 files, 42 hits (home-path 0, lab-net 42)
-docs/ledger/history/orch-e10-model-call-log.md	3	0	3
-docs/misc/archive/w75-observability-matrix.md	1	0	1
+# Total: 8 files, 20 hits (home-path 0, lab-net 20)
 factory/etc/aikernel/tools.json	3	0	3
 factory/usr/local/share/aikernel/tools.json	3	0	3
 factory/usr/local/share/aikernel/tools.openai.json	3	0	3
 kernel/framework/ARCHITECTURE.md	1	0	1
-tests/ai-runtime/sandbox/w42-sandbox-live-test.sh	3	0	3
-tests/ai-runtime/suite/test_desktop_tools.c	1	0	1
-tests/ai-runtime/suite/test_range.c	11	0	11
-tests/ai-runtime/suite/usage/README.md	1	0	1
-tests/ai-runtime/suite/usage/run_usage.py	1	0	1
-tests/ai-runtime/suite/usage/workday_session.py	1	0	1
 user/ai-runtime/executor/net_range.c	3	0	3
 user/ai-runtime/executor/tools.json	3	0	3
 user/ai-runtime/executor/tools.openai.json	3	0	3

@@ -71,7 +71,7 @@ test-x11: $(BINARY) x11
 	@set -eu; stage=$$(mktemp -d); trap 'rm -rf "$$stage"' EXIT; \
 		python3 ../../../build/desktop_component_pkg.py "$$stage/base.tar.gz" --build-dir "$(BUILD_DIR)" --occ "$(OCC)" --ime "$(IME)"; \
 		python3 ../../../build/desktop_component_pkg.py "$$stage/x11.tar.gz" --x11 --build-dir "$(BUILD_DIR)" --occ "$(OCC)"; \
-		python3 ../../../tests/desktop/native/test_x11.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
+		python3 ../../../../tests/desktop/native/test_x11.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
 			"$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)" "$(BUILD_DIR)/aik-x11-compat" "$(XVFB)" \
 			"$(OCC)" "$$stage/base.tar.gz" "$$stage/x11.tar.gz"
 
@@ -90,9 +90,9 @@ VOICE_TEST := $(BUILD_DIR)/test_voice_process
 # alike on both sides, the switch and its writing.
 DESKTOP_LANG_TEST := $(BUILD_DIR)/test_desktop_lang
 
-$(DESKTOP_LANG_TEST): ../../../tests/desktop/native/test_desktop_lang.c desktop_lang.c desktop_lang.h desktop_lang_tab.h ../../../user/shared/lang/ui_lang.c ../../../user/shared/include/ui_lang.h
+$(DESKTOP_LANG_TEST): ../../../../tests/desktop/native/test_desktop_lang.c desktop_lang.c desktop_lang.h desktop_lang_tab.h ../../../user/shared/lang/ui_lang.c ../../../user/shared/include/ui_lang.h
 	mkdir -p "$(BUILD_DIR)"
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) ../../../tests/desktop/native/test_desktop_lang.c desktop_lang.c ../../../user/shared/lang/ui_lang.c $(LDLIBS) -o "$@"
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) ../../../../tests/desktop/native/test_desktop_lang.c desktop_lang.c ../../../user/shared/lang/ui_lang.c $(LDLIBS) -o "$@"
 
 .PHONY: test-desktop-lang
 test-desktop-lang: $(DESKTOP_LANG_TEST)
@@ -106,10 +106,10 @@ test-desktop-lang: $(DESKTOP_LANG_TEST)
 # English option and the row's L key, marker-checked on the frame.
 SETTINGS_LANG_TEST := $(BUILD_DIR)/test_settings_lang
 
-$(SETTINGS_LANG_TEST): ../../../tests/desktop/native/test_settings_lang.c workspace.c workspace.h desktop_lang.c desktop_lang.h desktop_lang_tab.h ../../../user/shared/lang/ui_lang.c ../../../user/shared/include/ui_lang.h shell.c chat_process.c chat_process.h ime_process.c ime_process.h model_process.c model_process.h voice_process.c voice_process.h x11_process.c x11_process.h notice_drawer.c notice_drawer.h surface.c surface.h fb_seat.c fb_seat.h tty_raw.c tty_raw.h ../../ai-runtime/observation/wire.c ../../ai-runtime/observation/wire.h ../../shared/storage/store_json.c $(HEADERS) $(CANVAS) $(CANVAS_HEADERS) $(ARTWORK) $(ICON_ASSEMBLY) $(SQLITE)
+$(SETTINGS_LANG_TEST): ../../../../tests/desktop/native/test_settings_lang.c workspace.c workspace.h desktop_lang.c desktop_lang.h desktop_lang_tab.h ../../../user/shared/lang/ui_lang.c ../../../user/shared/include/ui_lang.h shell.c chat_process.c chat_process.h ime_process.c ime_process.h model_process.c model_process.h voice_process.c voice_process.h x11_process.c x11_process.h notice_drawer.c notice_drawer.h surface.c surface.h fb_seat.c fb_seat.h tty_raw.c tty_raw.h ../../ai-runtime/observation/wire.c ../../ai-runtime/observation/wire.h ../../shared/storage/store_json.c $(HEADERS) $(CANVAS) $(CANVAS_HEADERS) $(ARTWORK) $(ICON_ASSEMBLY) $(SQLITE)
 	mkdir -p "$(BUILD_DIR)"
 	$(CC) $(CPPFLAGS) $(DISPLAY_CFLAGS) $(CFLAGS) $(LDFLAGS) \
-		../../../tests/desktop/native/test_settings_lang.c desktop_lang.c \
+		../../../../tests/desktop/native/test_settings_lang.c desktop_lang.c \
 		../../../user/shared/lang/ui_lang.c chat_process.c ime_process.c \
 		model_process.c voice_process.c x11_process.c workspace.c notice_drawer.c \
 		surface.c fb_seat.c tty_raw.c $(CANVAS) wallpaper_assets.S $(ICON_ASSEMBLY) \
@@ -121,7 +121,7 @@ test-settings-lang: $(SETTINGS_LANG_TEST) $(BINARY)
 	$(MAKE) -C ../../ai-runtime/observation BUILD_DIR="$(abspath $(BUILD_DIR))" all \
 		"$(abspath $(BUILD_DIR))/test_occ_database"
 	"$(abspath $(SETTINGS_LANG_TEST))"
-	python3 ../../../tests/desktop/native/test_settings_lang.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
+	python3 ../../../../tests/desktop/native/test_settings_lang.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
 		"$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)" "$(OCC)"
 
 # Words a page keeps from before a language switch follow it: the Sound page's
@@ -136,10 +136,10 @@ test-settings-lang: $(SETTINGS_LANG_TEST) $(BINARY)
 # user conf and the canvas store are made under a private short directory.
 LANG_FOLLOW_TEST := $(BUILD_DIR)/test_lang_follow
 
-$(LANG_FOLLOW_TEST): ../../../tests/desktop/native/test_lang_follow.c workspace.c workspace.h desktop_lang.c desktop_lang.h desktop_lang_tab.h ../../../user/shared/lang/ui_lang.c ../../../user/shared/include/ui_lang.h shell.c chat_process.c chat_process.h ime_process.c ime_process.h model_process.c model_process.h voice_process.c voice_process.h x11_process.c x11_process.h notice_drawer.c notice_drawer.h surface.c surface.h fb_seat.c fb_seat.h tty_raw.c tty_raw.h ../../ai-runtime/observation/wire.c ../../ai-runtime/observation/wire.h ../../shared/storage/store_json.c $(HEADERS) $(CANVAS) $(CANVAS_HEADERS) $(ARTWORK) $(ICON_ASSEMBLY) $(SQLITE)
+$(LANG_FOLLOW_TEST): ../../../../tests/desktop/native/test_lang_follow.c workspace.c workspace.h desktop_lang.c desktop_lang.h desktop_lang_tab.h ../../../user/shared/lang/ui_lang.c ../../../user/shared/include/ui_lang.h shell.c chat_process.c chat_process.h ime_process.c ime_process.h model_process.c model_process.h voice_process.c voice_process.h x11_process.c x11_process.h notice_drawer.c notice_drawer.h surface.c surface.h fb_seat.c fb_seat.h tty_raw.c tty_raw.h ../../ai-runtime/observation/wire.c ../../ai-runtime/observation/wire.h ../../shared/storage/store_json.c $(HEADERS) $(CANVAS) $(CANVAS_HEADERS) $(ARTWORK) $(ICON_ASSEMBLY) $(SQLITE)
 	mkdir -p "$(BUILD_DIR)"
 	$(CC) $(CPPFLAGS) $(DISPLAY_CFLAGS) $(CFLAGS) $(LDFLAGS) \
-		../../../tests/desktop/native/test_lang_follow.c desktop_lang.c \
+		../../../../tests/desktop/native/test_lang_follow.c desktop_lang.c \
 		../../../user/shared/lang/ui_lang.c chat_process.c ime_process.c \
 		model_process.c voice_process.c x11_process.c workspace.c notice_drawer.c \
 		surface.c fb_seat.c tty_raw.c $(CANVAS) wallpaper_assets.S $(ICON_ASSEMBLY) \
@@ -159,9 +159,9 @@ test-lang-follow: $(LANG_FOLLOW_TEST)
 # the real face.
 LABEL_WRAP_TEST := $(BUILD_DIR)/test_label_wrap
 
-$(LABEL_WRAP_TEST): ../../../tests/desktop/native/test_label_wrap.c surface.c surface.h $(ICON_ASSEMBLY) desktop_lang.c desktop_lang.h desktop_lang_tab.h ../../../user/shared/lang/ui_lang.c ../../../user/shared/include/ui_lang.h
+$(LABEL_WRAP_TEST): ../../../../tests/desktop/native/test_label_wrap.c surface.c surface.h $(ICON_ASSEMBLY) desktop_lang.c desktop_lang.h desktop_lang_tab.h ../../../user/shared/lang/ui_lang.c ../../../user/shared/include/ui_lang.h
 	mkdir -p "$(BUILD_DIR)"
-	$(CC) $(CPPFLAGS) $(DISPLAY_CFLAGS) $(CFLAGS) $(LDFLAGS) ../../../tests/desktop/native/test_label_wrap.c \
+	$(CC) $(CPPFLAGS) $(DISPLAY_CFLAGS) $(CFLAGS) $(LDFLAGS) ../../../../tests/desktop/native/test_label_wrap.c \
 		surface.c $(ICON_ASSEMBLY) $(DISPLAY_LIBS) $(LDLIBS) -lm desktop_lang.c ../../../user/shared/lang/ui_lang.c -o "$@"
 
 .PHONY: test-label-wrap
@@ -180,15 +180,15 @@ test-label-wrap: $(LABEL_WRAP_TEST)
 # private short directory, never the real ~/.aikernel.
 LABEL_AUDIT_CUT_TEST := $(BUILD_DIR)/test_label_audit_cut
 
-$(LABEL_AUDIT_CUT_TEST): ../../../tests/desktop/native/test_label_audit_cut.c \
-		../../../tests/desktop/native/label_audit.c surface.c surface.h \
+$(LABEL_AUDIT_CUT_TEST): ../../../../tests/desktop/native/test_label_audit_cut.c \
+		../../../../tests/desktop/native/label_audit.c surface.c surface.h \
 		desktop_lang.c desktop_lang.h desktop_lang_tab.h \
 		../../../user/shared/lang/ui_lang.c ../../../user/shared/include/ui_lang.h \
 		$(ICON_ASSEMBLY)
 	mkdir -p "$(BUILD_DIR)"
 	$(CC) $(CPPFLAGS) $(DISPLAY_CFLAGS) $(CFLAGS) $(LDFLAGS) $(AUDIT_WRAPS) \
-		../../../tests/desktop/native/test_label_audit_cut.c \
-		../../../tests/desktop/native/label_audit.c surface.c $(ICON_ASSEMBLY) \
+		../../../../tests/desktop/native/test_label_audit_cut.c \
+		../../../../tests/desktop/native/label_audit.c surface.c $(ICON_ASSEMBLY) \
 		$(DISPLAY_LIBS) $(LDLIBS) -lm desktop_lang.c ../../../user/shared/lang/ui_lang.c -o "$@"
 
 .PHONY: test-label-audit-cut
@@ -213,7 +213,7 @@ audit: $(AUDIT_HOOK)
 	$(MAKE) -s --no-print-directory BINARY="$(AUDIT)" \
 		LDFLAGS="$(LDFLAGS) $(AUDIT_WRAPS)" LDLIBS="$(LDLIBS) $<" all
 
-$(AUDIT_HOOK): ../../../tests/desktop/native/label_audit.c surface.h desktop_lang.h
+$(AUDIT_HOOK): ../../../../tests/desktop/native/label_audit.c surface.h desktop_lang.h
 	mkdir -p "$(BUILD_DIR)"
 	$(CC) $(CPPFLAGS) $(DISPLAY_CFLAGS) $(CFLAGS) -c $< -o $@
 
@@ -231,7 +231,7 @@ test-en-layout: $(BINARY) audit
 	@set -eu; own=$$(mktemp -d /tmp/enlayout-XXXXXX); \
 		trap 'rm -rf "$$own"' EXIT; \
 		TMPDIR="$$own" AIK_IME_DATA="$(RIME_DATA)" \
-		python3 ../../../tests/desktop/native/test_en_layout.py "$(AUDIT)" \
+		python3 ../../../../tests/desktop/native/test_en_layout.py "$(AUDIT)" \
 			"$(BUILD_DIR)/aik-occ-watch" "$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)" \
 			"$(OCC)" "$(IME)"
 
@@ -242,18 +242,18 @@ test-en-layout: $(BINARY) audit
 # a proxy that never stamps (the clicks stay as they were).
 BROKER_MODIFIERS_TEST := $(BUILD_DIR)/test_broker_modifiers
 
-$(BROKER_MODIFIERS_TEST): ../../../tests/desktop/native/test_broker_modifiers.c fb_seat.c fb_seat.h seat_display_protocol.h surface.h
+$(BROKER_MODIFIERS_TEST): ../../../../tests/desktop/native/test_broker_modifiers.c fb_seat.c fb_seat.h seat_display_protocol.h surface.h
 	mkdir -p "$(BUILD_DIR)"
 	$(CC) $(CPPFLAGS) $(DISPLAY_CFLAGS) $(CFLAGS) $(LDFLAGS) \
-		../../../tests/desktop/native/test_broker_modifiers.c $(LDLIBS) -lm -o "$@"
+		../../../../tests/desktop/native/test_broker_modifiers.c $(LDLIBS) -lm -o "$@"
 
 .PHONY: test-broker-modifiers
 test-broker-modifiers: $(BROKER_MODIFIERS_TEST)
 	"$(abspath $(BROKER_MODIFIERS_TEST))"
 
-$(VOICE_TEST): ../../../tests/desktop/native/test_voice_process.c voice_process.c voice_process.h ../../ai-runtime/observation/wire.h ../../../user/shared/include/desktop/occ_chat.h ../../ai-runtime/observation/wire.c ../../shared/storage/store_json.c
+$(VOICE_TEST): ../../../../tests/desktop/native/test_voice_process.c voice_process.c voice_process.h ../../ai-runtime/observation/wire.h ../../../user/shared/include/desktop/occ_chat.h ../../ai-runtime/observation/wire.c ../../shared/storage/store_json.c
 	mkdir -p "$(BUILD_DIR)"
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) ../../../tests/desktop/native/test_voice_process.c voice_process.c 		../../ai-runtime/observation/wire.c ../../shared/storage/store_json.c $(LDLIBS) -lm -o "$@"
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) ../../../../tests/desktop/native/test_voice_process.c voice_process.c 		../../ai-runtime/observation/wire.c ../../shared/storage/store_json.c $(LDLIBS) -lm -o "$@"
 
 .PHONY: test
 test: $(BINARY) $(VOICE_TEST) $(DESKTOP_LANG_TEST) $(BROKER_MODIFIERS_TEST)
@@ -262,7 +262,7 @@ test: $(BINARY) $(VOICE_TEST) $(DESKTOP_LANG_TEST) $(BROKER_MODIFIERS_TEST)
 	"$(abspath $(BROKER_MODIFIERS_TEST))"
 	$(MAKE) -C ../../ai-runtime/observation BUILD_DIR="$(abspath $(BUILD_DIR))" all \
 		"$(abspath $(BUILD_DIR))/test_occ_database"
-	python3 ../../../tests/desktop/native/test_preview.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
+	python3 ../../../../tests/desktop/native/test_preview.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
 		"$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)"
 
 # Exercise the real optional writer with a local, disposable model fixture.
@@ -271,7 +271,7 @@ OCC ?= $(abspath ../../../user/ai-runtime/occ/occ)
 test-chat: $(BINARY)
 	$(MAKE) -C ../../ai-runtime/observation BUILD_DIR="$(abspath $(BUILD_DIR))" all \
 		"$(abspath $(BUILD_DIR))/test_occ_database"
-	python3 ../../../tests/desktop/native/test_chat.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
+	python3 ../../../../tests/desktop/native/test_chat.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
 		"$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)" "$(OCC)"
 
 # Same isolated OCC fixture, with the in-tree Rime helper on a separate channel.
@@ -282,7 +282,7 @@ test-ime: $(BINARY)
 	$(MAKE) -C ../../../user/input-method/aikime all
 	$(MAKE) -C ../../ai-runtime/observation BUILD_DIR="$(abspath $(BUILD_DIR))" all \
 		"$(abspath $(BUILD_DIR))/test_occ_database"
-	AIK_IME_DATA="$(RIME_DATA)" python3 ../../../tests/desktop/native/test_ime.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
+	AIK_IME_DATA="$(RIME_DATA)" python3 ../../../../tests/desktop/native/test_ime.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
 		"$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)" "$(OCC)" "$(IME)"
 
 # What the shell wires for the pointer: the I-beam over text fields, edit keys
@@ -294,9 +294,9 @@ test-wire: $(BINARY)
 	$(MAKE) -C ../../../user/input-method/aikime all
 	$(MAKE) -C ../../ai-runtime/observation BUILD_DIR="$(abspath $(BUILD_DIR))" all \
 		"$(abspath $(BUILD_DIR))/test_occ_database"
-	python3 ../../../tests/desktop/native/test_pointer.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
+	python3 ../../../../tests/desktop/native/test_pointer.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
 		"$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)" "$(OCC)"
-	AIK_IME_DATA="$(RIME_DATA)" python3 ../../../tests/desktop/native/test_dock_ime.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
+	AIK_IME_DATA="$(RIME_DATA)" python3 ../../../../tests/desktop/native/test_dock_ime.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
 		"$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)" "$(OCC)" "$(IME)"
 
 # Chinese over every text box: the search box, the keyboard test field and the
@@ -307,7 +307,7 @@ test-ime-fields: $(BINARY)
 	$(MAKE) -C ../../../user/input-method/aikime all
 	$(MAKE) -C ../../ai-runtime/observation BUILD_DIR="$(abspath $(BUILD_DIR))" all \
 		"$(abspath $(BUILD_DIR))/test_occ_database"
-	AIK_IME_DATA="$(RIME_DATA)" python3 ../../../tests/desktop/native/test_ime_fields.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
+	AIK_IME_DATA="$(RIME_DATA)" python3 ../../../../tests/desktop/native/test_ime_fields.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
 		"$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)" "$(OCC)" "$(IME)"
 
 # The same over the two text boxes of the Files window, which make a folder and
@@ -320,8 +320,8 @@ test-files-ime: $(BINARY)
 	$(MAKE) -C ../../ai-runtime/observation BUILD_DIR="$(abspath $(BUILD_DIR))" all \
 		"$(abspath $(BUILD_DIR))/test_occ_database"
 	@set -eu; log="$(abspath $(BUILD_DIR))/files-ime.log"; \
-		if AIK_IME_DATA="$(RIME_DATA)" sh ../../../tests/desktop/native/files_ui_sandbox.sh tmpfs "$(FILES_UI_SANDBOX)" \
-			python3 ../../../tests/desktop/native/test_files_ime.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
+		if AIK_IME_DATA="$(RIME_DATA)" sh ../../../../tests/desktop/native/files_ui_sandbox.sh tmpfs "$(FILES_UI_SANDBOX)" \
+			python3 ../../../../tests/desktop/native/test_files_ime.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
 			"$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)" "$(OCC)" "$(IME)" > "$$log" 2>&1; then rc=0; else rc=$$?; fi; \
 		cat "$$log"; exit "$$rc"
 
@@ -334,7 +334,7 @@ test-ime-recovery: $(BINARY)
 	$(MAKE) -C ../../../user/input-method/aikime all
 	$(MAKE) -C ../../ai-runtime/observation BUILD_DIR="$(abspath $(BUILD_DIR))" all \
 		"$(abspath $(BUILD_DIR))/test_occ_database"
-	AIK_IME_DATA="$(RIME_DATA)" python3 ../../../tests/desktop/native/test_ime_recovery.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
+	AIK_IME_DATA="$(RIME_DATA)" python3 ../../../../tests/desktop/native/test_ime_recovery.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
 		"$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)" "$(OCC)" "$(IME)"
 
 # Run the W-7 preview transaction and installed workspace in an isolated root.
@@ -346,29 +346,29 @@ test-component: $(BINARY)
 	@set -eu; stage=$$(mktemp -d); trap 'rm -rf "$$stage"' EXIT; \
 		python3 ../../../build/desktop_component_pkg.py "$$stage/desktop.tar.gz" \
 			--build-dir "$(BUILD_DIR)" --occ "$(OCC)" --ime "$(IME)"; \
-		AIK_IME_DATA="$(RIME_DATA)" python3 ../../../tests/desktop/native/test_component.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
+		AIK_IME_DATA="$(RIME_DATA)" python3 ../../../../tests/desktop/native/test_component.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
 			"$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)" "$(OCC)" "$$stage/desktop.tar.gz"
 
 .PHONY: test-model-setup
 test-model-setup: $(BINARY)
 	$(MAKE) -C ../../ai-runtime/observation BUILD_DIR="$(abspath $(BUILD_DIR))" all \
 		"$(abspath $(BUILD_DIR))/test_occ_database"
-	python3 ../../../tests/desktop/native/test_model_setup.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
+	python3 ../../../../tests/desktop/native/test_model_setup.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
 		"$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)" "$(OCC)"
 
 CANVAS_TEST := $(BUILD_DIR)/test_canvas_store
 FILE_BROWSER_TEST := $(BUILD_DIR)/test_file_browser
 
-$(FILE_BROWSER_TEST): ../../../tests/desktop/native/test_file_browser.c file_browser.c canvas_layout.c $(CANVAS_HEADERS) ../../shared/storage/store_json.c $(HEADERS) desktop_lang.c desktop_lang.h desktop_lang_tab.h ../../../user/shared/lang/ui_lang.c ../../../user/shared/include/ui_lang.h
+$(FILE_BROWSER_TEST): ../../../../tests/desktop/native/test_file_browser.c file_browser.c canvas_layout.c $(CANVAS_HEADERS) ../../shared/storage/store_json.c $(HEADERS) desktop_lang.c desktop_lang.h desktop_lang_tab.h ../../../user/shared/lang/ui_lang.c ../../../user/shared/include/ui_lang.h
 	mkdir -p "$(BUILD_DIR)"
-	$(CC) $(CPPFLAGS) -DAIK_FILE_BROWSER_TEST $(CFLAGS) $(LDFLAGS) ../../../tests/desktop/native/test_file_browser.c file_browser.c canvas_layout.c \
+	$(CC) $(CPPFLAGS) -DAIK_FILE_BROWSER_TEST $(CFLAGS) $(LDFLAGS) ../../../../tests/desktop/native/test_file_browser.c file_browser.c canvas_layout.c \
 		../../shared/storage/store_json.c $(LDLIBS) -lm desktop_lang.c ../../../user/shared/lang/ui_lang.c -o "$@"
 
 FILE_OPS_TEST := $(BUILD_DIR)/test_file_ops
 
-$(FILE_OPS_TEST): ../../../tests/desktop/native/test_file_ops.c file_browser.c canvas_layout.c $(CANVAS_HEADERS) ../../shared/storage/store_json.c $(HEADERS) desktop_lang.c desktop_lang.h desktop_lang_tab.h ../../../user/shared/lang/ui_lang.c ../../../user/shared/include/ui_lang.h
+$(FILE_OPS_TEST): ../../../../tests/desktop/native/test_file_ops.c file_browser.c canvas_layout.c $(CANVAS_HEADERS) ../../shared/storage/store_json.c $(HEADERS) desktop_lang.c desktop_lang.h desktop_lang_tab.h ../../../user/shared/lang/ui_lang.c ../../../user/shared/include/ui_lang.h
 	mkdir -p "$(BUILD_DIR)"
-	$(CC) $(CPPFLAGS) -DAIK_FILE_BROWSER_TEST $(CFLAGS) $(LDFLAGS) ../../../tests/desktop/native/test_file_ops.c file_browser.c canvas_layout.c \
+	$(CC) $(CPPFLAGS) -DAIK_FILE_BROWSER_TEST $(CFLAGS) $(LDFLAGS) ../../../../tests/desktop/native/test_file_ops.c file_browser.c canvas_layout.c \
 		../../shared/storage/store_json.c $(LDLIBS) -lm desktop_lang.c ../../../user/shared/lang/ui_lang.c -o "$@"
 
 # Real-filesystem exercise of the "Files" engine (places, navigation, search,
@@ -378,9 +378,9 @@ test-file-ops: $(FILE_OPS_TEST)
 	@set -eu; root=$$(mktemp -d); trap 'chmod -R u+rwX "$$root" 2>/dev/null || true; rm -rf "$$root"' EXIT; \
 		"$(FILE_OPS_TEST)" "$$root"
 
-$(CANVAS_TEST): ../../../tests/desktop/native/test_canvas_store.c canvas_layout.c canvas_store.c $(CANVAS_HEADERS) ../../../user/ai-runtime/occ/occ_tools/sha256.c ../../shared/storage/store_json.c $(HEADERS) $(SQLITE) desktop_lang.c desktop_lang.h desktop_lang_tab.h ../../../user/shared/lang/ui_lang.c ../../../user/shared/include/ui_lang.h
+$(CANVAS_TEST): ../../../../tests/desktop/native/test_canvas_store.c canvas_layout.c canvas_store.c $(CANVAS_HEADERS) ../../../user/ai-runtime/occ/occ_tools/sha256.c ../../shared/storage/store_json.c $(HEADERS) $(SQLITE) desktop_lang.c desktop_lang.h desktop_lang_tab.h ../../../user/shared/lang/ui_lang.c ../../../user/shared/include/ui_lang.h
 	mkdir -p "$(BUILD_DIR)"
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) ../../../tests/desktop/native/test_canvas_store.c canvas_layout.c canvas_store.c \
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) ../../../../tests/desktop/native/test_canvas_store.c canvas_layout.c canvas_store.c \
 		../../../user/ai-runtime/occ/occ_tools/sha256.c ../../shared/storage/store_json.c $(SQLITE) $(LDLIBS) -lpthread -ldl -lm desktop_lang.c ../../../user/shared/lang/ui_lang.c -o "$@"
 
 .PHONY: test-canvas
@@ -389,28 +389,28 @@ test-canvas: $(BINARY) $(CANVAS_TEST) $(FILE_BROWSER_TEST)
 		"$(abspath $(BUILD_DIR))/test_occ_database"
 	@set -eu; state=$$(mktemp -d); trap 'rm -rf "$$state"' EXIT; "$(CANVAS_TEST)" "$$state"
 	@set -eu; root=$$(mktemp -d); trap 'rm -rf "$$root"' EXIT; "$(FILE_BROWSER_TEST)" "$$root"
-	python3 ../../../tests/desktop/native/test_canvas.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
+	python3 ../../../../tests/desktop/native/test_canvas.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
 		"$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)"
 
 .PHONY: test-canvas-draft
 test-canvas-draft: $(BINARY)
 	$(MAKE) -C ../../ai-runtime/observation BUILD_DIR="$(abspath $(BUILD_DIR))" all \
 		"$(abspath $(BUILD_DIR))/test_occ_database"
-	python3 ../../../tests/desktop/native/test_canvas_draft.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
+	python3 ../../../../tests/desktop/native/test_canvas_draft.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
 		"$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)" "$(OCC)"
 
 .PHONY: test-apps
 test-apps: $(BINARY)
 	$(MAKE) -C ../../ai-runtime/observation BUILD_DIR="$(abspath $(BUILD_DIR))" all \
 		"$(abspath $(BUILD_DIR))/test_occ_database"
-	python3 ../../../tests/desktop/native/test_apps.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
+	python3 ../../../../tests/desktop/native/test_apps.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
 		"$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)"
 
 WALLPAPER_PICK_TEST := $(BUILD_DIR)/test_wallpaper_pick
 
-$(WALLPAPER_PICK_TEST): ../../../tests/desktop/native/test_wallpaper_pick.c wallpaper_pick.c wallpaper_pick_jpeg.c canvas_layout.c $(CANVAS_HEADERS) ../../shared/storage/store_json.c $(HEADERS) $(SQLITE) desktop_lang.c desktop_lang.h desktop_lang_tab.h ../../../user/shared/lang/ui_lang.c ../../../user/shared/include/ui_lang.h
+$(WALLPAPER_PICK_TEST): ../../../../tests/desktop/native/test_wallpaper_pick.c wallpaper_pick.c wallpaper_pick_jpeg.c canvas_layout.c $(CANVAS_HEADERS) ../../shared/storage/store_json.c $(HEADERS) $(SQLITE) desktop_lang.c desktop_lang.h desktop_lang_tab.h ../../../user/shared/lang/ui_lang.c ../../../user/shared/include/ui_lang.h
 	mkdir -p "$(BUILD_DIR)"
-	$(CC) $(CPPFLAGS) $(DISPLAY_CFLAGS) $(CFLAGS) $(LDFLAGS) ../../../tests/desktop/native/test_wallpaper_pick.c \
+	$(CC) $(CPPFLAGS) $(DISPLAY_CFLAGS) $(CFLAGS) $(LDFLAGS) ../../../../tests/desktop/native/test_wallpaper_pick.c \
 		wallpaper_pick.c wallpaper_pick_jpeg.c canvas_layout.c ../../shared/storage/store_json.c $(SQLITE) \
 		$(DISPLAY_LIBS) $(LDLIBS) -lpthread -ldl -lm desktop_lang.c ../../../user/shared/lang/ui_lang.c -o "$@"
 
@@ -425,9 +425,9 @@ test-wallpaper-pick: $(WALLPAPER_PICK_TEST)
 # again, must both show on the next draw.
 WALLPAPER_CACHE_TEST := $(BUILD_DIR)/test_wallpaper_cache
 
-$(WALLPAPER_CACHE_TEST): ../../../tests/desktop/native/test_wallpaper_cache.c wallpaper.c $(CANVAS_HEADERS) ../../shared/storage/store_json.c $(HEADERS)
+$(WALLPAPER_CACHE_TEST): ../../../../tests/desktop/native/test_wallpaper_cache.c wallpaper.c $(CANVAS_HEADERS) ../../shared/storage/store_json.c $(HEADERS)
 	mkdir -p "$(BUILD_DIR)"
-	$(CC) $(CPPFLAGS) $(DISPLAY_CFLAGS) $(CFLAGS) $(LDFLAGS) ../../../tests/desktop/native/test_wallpaper_cache.c \
+	$(CC) $(CPPFLAGS) $(DISPLAY_CFLAGS) $(CFLAGS) $(LDFLAGS) ../../../../tests/desktop/native/test_wallpaper_cache.c \
 		wallpaper.c ../../shared/storage/store_json.c $(DISPLAY_LIBS) $(LDLIBS) -lm -o "$@"
 
 .PHONY: test-wallpaper-cache
@@ -440,9 +440,9 @@ test-wallpaper-cache: $(WALLPAPER_CACHE_TEST)
 # keeps the terminal's ISIG. Run on a pty, never on a real tty.
 TTY_TEST := $(BUILD_DIR)/test_prepare_input
 
-$(TTY_TEST): ../../../tests/desktop/native/test_prepare_input.c tty_raw.c tty_raw.h
+$(TTY_TEST): ../../../../tests/desktop/native/test_prepare_input.c tty_raw.c tty_raw.h
 	mkdir -p "$(BUILD_DIR)"
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) ../../../tests/desktop/native/test_prepare_input.c \
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) ../../../../tests/desktop/native/test_prepare_input.c \
 		tty_raw.c -lutil -o "$@"
 
 .PHONY: test-prepare-input
@@ -457,9 +457,9 @@ FILES_UI_TEST := $(BUILD_DIR)/test_files_ui
 # own (it has no path guard, only what it sees of the frame).
 FILES_UI_SANDBOX := $(abspath $(BUILD_DIR))/files-ui-sandbox
 
-$(FILES_UI_TEST): ../../../tests/desktop/native/test_files_ui.c files_ui.c files_ui_text.c file_browser.c wallpaper_pick.c wallpaper_pick_jpeg.c canvas_layout.c $(CANVAS_HEADERS) ../../shared/storage/store_json.c $(HEADERS) $(SQLITE) desktop_lang.c desktop_lang.h desktop_lang_tab.h ../../../user/shared/lang/ui_lang.c ../../../user/shared/include/ui_lang.h
+$(FILES_UI_TEST): ../../../../tests/desktop/native/test_files_ui.c files_ui.c files_ui_text.c file_browser.c wallpaper_pick.c wallpaper_pick_jpeg.c canvas_layout.c $(CANVAS_HEADERS) ../../shared/storage/store_json.c $(HEADERS) $(SQLITE) desktop_lang.c desktop_lang.h desktop_lang_tab.h ../../../user/shared/lang/ui_lang.c ../../../user/shared/include/ui_lang.h
 	mkdir -p "$(BUILD_DIR)"
-	$(CC) $(CPPFLAGS) -DAIK_FILE_BROWSER_TEST $(DISPLAY_CFLAGS) $(CFLAGS) $(LDFLAGS) ../../../tests/desktop/native/test_files_ui.c \
+	$(CC) $(CPPFLAGS) -DAIK_FILE_BROWSER_TEST $(DISPLAY_CFLAGS) $(CFLAGS) $(LDFLAGS) ../../../../tests/desktop/native/test_files_ui.c \
 		files_ui.c files_ui_text.c file_browser.c wallpaper_pick.c wallpaper_pick_jpeg.c canvas_layout.c \
 		../../shared/storage/store_json.c $(SQLITE) $(DISPLAY_LIBS) $(LDLIBS) -lpthread -ldl -lm desktop_lang.c ../../../user/shared/lang/ui_lang.c -o "$@"
 
@@ -478,7 +478,7 @@ test-files-ui: $(BINARY) $(WALLPAPER_PICK_TEST) $(FILES_UI_TEST)
 		"$(abspath $(BUILD_DIR))/test_occ_database"
 	@set -eu; root=$$(mktemp -d); trap 'rm -rf "$$root"' EXIT; "$(WALLPAPER_PICK_TEST)" "$$root"
 	@set -eu; log="$(abspath $(BUILD_DIR))/files-ui-frameless.log"; \
-		if sh ../../../tests/desktop/native/files_ui_sandbox.sh dir "$(FILES_UI_SANDBOX)" "$(FILES_UI_TEST)" > "$$log" 2>&1; then rc=0; else rc=$$?; fi; \
+		if sh ../../../../tests/desktop/native/files_ui_sandbox.sh dir "$(FILES_UI_SANDBOX)" "$(FILES_UI_TEST)" > "$$log" 2>&1; then rc=0; else rc=$$?; fi; \
 		cat "$$log"; \
 		if [ "$$rc" -ne 0 ]; then echo "test-files-ui: the frameless test failed (rc=$$rc)"; exit "$$rc"; fi; \
 		skipped=$$(sed -n 's/^test_files_ui: [0-9]* checks, [0-9]* passed, [0-9]* failed, \([0-9]*\) skipped$$/\1/p' "$$log" | tail -n 1); \
@@ -487,16 +487,16 @@ test-files-ui: $(BINARY) $(WALLPAPER_PICK_TEST) $(FILES_UI_TEST)
 			exit 1; \
 		fi
 	@set -eu; log="$(abspath $(BUILD_DIR))/files-ui-frame.log"; \
-		if sh ../../../tests/desktop/native/files_ui_sandbox.sh tmpfs "$(FILES_UI_SANDBOX)" \
-			python3 ../../../tests/desktop/native/test_files_ui.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
+		if sh ../../../../tests/desktop/native/files_ui_sandbox.sh tmpfs "$(FILES_UI_SANDBOX)" \
+			python3 ../../../../tests/desktop/native/test_files_ui.py "$(BINARY)" "$(BUILD_DIR)/aik-occ-watch" \
 			"$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)" > "$$log" 2>&1; then rc=0; else rc=$$?; fi; \
 		cat "$$log"; exit "$$rc"
 
 FILES_TEXT_TEST := $(BUILD_DIR)/test_files_text
 
-$(FILES_TEXT_TEST): ../../../tests/desktop/native/test_files_text.c files_ui_text.c files_ui_text.h surface.c surface.h $(ICON_ASSEMBLY) desktop_lang.c desktop_lang.h desktop_lang_tab.h ../../../user/shared/lang/ui_lang.c ../../../user/shared/include/ui_lang.h
+$(FILES_TEXT_TEST): ../../../../tests/desktop/native/test_files_text.c files_ui_text.c files_ui_text.h surface.c surface.h $(ICON_ASSEMBLY) desktop_lang.c desktop_lang.h desktop_lang_tab.h ../../../user/shared/lang/ui_lang.c ../../../user/shared/include/ui_lang.h
 	mkdir -p "$(BUILD_DIR)"
-	$(CC) $(CPPFLAGS) $(DISPLAY_CFLAGS) $(CFLAGS) $(LDFLAGS) ../../../tests/desktop/native/test_files_text.c \
+	$(CC) $(CPPFLAGS) $(DISPLAY_CFLAGS) $(CFLAGS) $(LDFLAGS) ../../../../tests/desktop/native/test_files_text.c \
 		files_ui_text.c surface.c $(ICON_ASSEMBLY) $(DISPLAY_LIBS) $(LDLIBS) -lm desktop_lang.c ../../../user/shared/lang/ui_lang.c -o "$@"
 
 # The layout of the Files text boxes while the input method composes: the
@@ -515,9 +515,9 @@ test-files-text: $(FILES_TEXT_TEST)
 # pill's states on the frame, with the tips of the other icons, in both themes.
 DOCK_TIP_TEST := $(BUILD_DIR)/test_dock_tip
 
-$(DOCK_TIP_TEST): ../../../tests/desktop/native/test_dock_tip.c surface.c surface.h $(ICON_ASSEMBLY) desktop_lang.c desktop_lang.h desktop_lang_tab.h ../../../user/shared/lang/ui_lang.c ../../../user/shared/include/ui_lang.h
+$(DOCK_TIP_TEST): ../../../../tests/desktop/native/test_dock_tip.c surface.c surface.h $(ICON_ASSEMBLY) desktop_lang.c desktop_lang.h desktop_lang_tab.h ../../../user/shared/lang/ui_lang.c ../../../user/shared/include/ui_lang.h
 	mkdir -p "$(BUILD_DIR)"
-	$(CC) $(CPPFLAGS) $(DISPLAY_CFLAGS) $(CFLAGS) $(LDFLAGS) ../../../tests/desktop/native/test_dock_tip.c \
+	$(CC) $(CPPFLAGS) $(DISPLAY_CFLAGS) $(CFLAGS) $(LDFLAGS) ../../../../tests/desktop/native/test_dock_tip.c \
 		surface.c $(ICON_ASSEMBLY) $(DISPLAY_LIBS) $(LDLIBS) -lm desktop_lang.c ../../../user/shared/lang/ui_lang.c -o "$@"
 
 .PHONY: test-dock-tip
@@ -525,5 +525,5 @@ test-dock-tip: $(BINARY) $(DOCK_TIP_TEST)
 	$(MAKE) -C ../../ai-runtime/observation BUILD_DIR="$(abspath $(BUILD_DIR))" all \
 		"$(abspath $(BUILD_DIR))/test_occ_database"
 	"$(DOCK_TIP_TEST)" "$(FONT)" "$(FONT_FACE)"
-	AIK_IME_DATA="$(RIME_DATA)" python3 ../../../tests/desktop/native/test_dock_tip.py "$(BINARY)" \
+	AIK_IME_DATA="$(RIME_DATA)" python3 ../../../../tests/desktop/native/test_dock_tip.py "$(BINARY)" \
 		"$(BUILD_DIR)/aik-occ-watch" "$(BUILD_DIR)/test_occ_database" "$(FONT)" "$(FONT_FACE)" "$(OCC)" "$(IME)"

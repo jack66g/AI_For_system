@@ -991,6 +991,24 @@ def scan_registry(root, tools_dir=None):
     }
 
 
+def curl_risk_path(root):
+    """Resolve tests/ai-runtime/suite/exec_risk_cases.tsv.
+
+    The tests tree may live inside the repository (older layout) or beside it
+    at the workspace top level (current layout: ../tests).  Return the primary
+    in-repo path when neither exists so the error message keeps the old shape.
+    """
+    primary = os.path.join(root, "tests", "ai-runtime", "suite",
+                           "exec_risk_cases.tsv")
+    if os.path.isfile(primary):
+        return primary
+    sibling = os.path.join(os.path.abspath(os.path.join(root, "..")), "tests",
+                           "ai-runtime", "suite", "exec_risk_cases.tsv")
+    if os.path.isfile(sibling):
+        return sibling
+    return primary
+
+
 def scan_curl_risk(root):
     """Read tests/ai-runtime/suite/exec_risk_cases.tsv and count curl
     write/deny shapes.
@@ -998,8 +1016,7 @@ def scan_curl_risk(root):
     This is evidence that curl's effective risk is command-line dependent
     (exec_dyn_scan), not the top-level registry risk `R`.
     """
-    path = os.path.join(root, "tests", "ai-runtime", "suite",
-                        "exec_risk_cases.tsv")
+    path = curl_risk_path(root)
     if not os.path.isfile(path):
         # 用例文件读不到就报错，curl 风险证据拒绝出空数——
         # 不许把证据缺口悄悄记成「不在」（S2 裁决）。

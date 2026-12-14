@@ -1,6 +1,6 @@
 # AIKernel — AI 主体接管 Linux 的控制系统
 
-[项目文档](docs/README.md) · [文档规范](docs/standards/documentation-standard.md)
+[项目文档](../docs/README.md) · [文档规范](../docs/standards/documentation-standard.md)
 > 正式交付基线 **0.1.0-alpha.17.15.0 v5**（2026-12-01，B7 双 ISO 与桌面可卸）· 出厂内核 **Linux 6.18.66**（GPL-2.0）· 候选源码以仓库 HEAD 为准
 > 仓库用于审计与构建，保存源码、配方及少量历史同源锚；ISO、完整 rootfs、现场证据与私有凭据由宿主工作区管理。
 
@@ -8,7 +8,7 @@ AIKernel 把 Linux 内核当作被管理对象：AI 通过统一能力总线、�
 直接感知并改变内核与用户态状态。**AI 是系统的执政者，人是授权者；安全机制防的是
 "意图被篡改/注入/伪造"，不是给 AI 的能力设上限。**
 
-**先读这一份**：👉 [`docs/architecture/system/system-architecture.md`](docs/architecture/system/system-architecture.md)
+**先读这一份**：👉 [`docs/architecture/system/system-architecture.md`](../docs/architecture/system/system-architecture.md)
 —— 全系统总介绍（三层架构、注册表与出厂控制台工具面、授权及回滚边界）。
 
 ## 正式交付基线
@@ -22,7 +22,7 @@ AIKernel 把 Linux 内核当作被管理对象：AI 通过统一能力总线、�
 - **双 ISO**：同一源码提交构建纯控制台版和桌面版，两版共享同一内核、initrd、OCC 与出厂底座。
   **桌面版多出的是前端，不是第二个大脑**：预装回环 Web 桌面与可卸载的原生/X11/X11 运行时组件；
   B5 起默认桌面由席位进程接同一 OCC（B5 前的自有 AI 面为历史），现状见
-  [工程文件树手册 §5](docs/standards/source-tree-handbook.md)。17.13.2
+  [工程文件树手册 §5](../docs/standards/source-tree-handbook.md)。17.13.2
   交付件（历史）在宿主工作区的 `artifacts/17.13.2/`，与 `SHA256SUMS`、`ACCEPTANCE.md`、
   `RELEASE-NOTES.md`、`edition-payload-comparison.json` 和 `evidence/` 同放。
 
@@ -46,16 +46,16 @@ AIKernel 把 Linux 内核当作被管理对象：AI 通过统一能力总线、�
 候选版提供行式安装向导、无人值守安装、装机盘 GRUB Recovery 和 ISO Rescue。
 首启在 VGA tty1 或串口 ttyS0 设置 admin 密码。从图形登录卡按 `Ctrl+Alt+F2`，
 或从 fbterm/OCC 会话按 `Alt+F2`，可在 tty2 用该密码进入 bash。
-[装机与救援说明](docs/architecture/console/install-boot-flow.md)
+[装机与救援说明](../docs/architecture/console/install-boot-flow.md)
 
 为登录账号配置公钥后，`ssh user@host` 打开普通登录 shell，出厂 root 和首启 admin
 的 shell 为 bash。`ssh -t user@host ai` 使用该 SSH 身份进入 OCC TUI，管理员可从
 journal 查看 `channel=ssh` 的会话记录。程序化调用使用回环 `/ask`，远程通过 SSH
-隧道转发并携带 API Bearer token。[控制台与远程入口](docs/architecture/console/console-entry.md)
+隧道转发并携带 API Bearer token。[控制台与远程入口](../docs/architecture/console/console-entry.md)
 
 ## 最终目录树
 
-逐目录职责与文件归属见 [工程文件树手册](docs/standards/source-tree-handbook.md)；本文件只保留交付基线与入口。
+逐目录职责与文件归属见 [工程文件树手册](../docs/standards/source-tree-handbook.md)；本文件只保留交付基线与入口。
 
 `kernel/apply-overlays.sh` 从 [overlay 清单](kernel/overlays/MANIFEST.sha256) 逐项复制与校验，
 再把框架与内核 Agent 接入干净 Linux 6.18.66 树。顶层 `MANIFEST.sha256` 由 `git ls-files`
@@ -64,7 +64,7 @@ journal 查看 `channel=ssh` 的会话记录。程序化调用使用回环 `/ask
 
 ## 构建与校验
 
-在仓根执行用户态构建与校验：
+在源码仓根（`system/`）执行用户态构建与校验：
 
 ```bash
 make world    # 全部一方用户态件，依赖序串行，逐件产物核对
@@ -78,13 +78,13 @@ make test     # run_all + 六套记忆门禁 + 能力审计，统一汇总
 
 | 目录 | 内容 |
 |---|---|
-| [architecture](docs/architecture/README.md) | 系统架构、运行时、控制台、桌面协议、记忆、遥测、构建与出厂。 |
-| [ledger](docs/ledger/README.md) | 每日台账与历史验收依据。 |
-| [plans](docs/plans/README.md) | 控制台、GUI 桌面及带桌面的整机联调。 |
+| [architecture](../docs/architecture/README.md) | 系统架构、运行时、控制台、桌面协议、记忆、遥测、构建与出厂。 |
+| [ledger](../docs/ledger/README.md) | 每日台账与历史验收依据。 |
+| [plans](../docs/plans/README.md) | 控制台、GUI 桌面及带桌面的整机联调。 |
 | 归档 | 冻结与已替代材料（docs/archive/，随归档层第二批进仓；入口页立起后链接）。 |
-| [CHANGELOG](docs/CHANGELOG.md) | 系统变更记录（自 kernel/framework/CHANGELOG.md 移入）。 |
+| [CHANGELOG](../docs/CHANGELOG.md) | 系统变更记录（自 kernel/framework/CHANGELOG.md 移入）。 |
 
-仓内 `docs/` 保存随仓交付的技术契约和索引；执行任务书、每日推进、私有验收材料、
+工作区顶层 `docs/`（与源码仓 `system/` 并列）保存技术契约和索引；执行任务书、每日推进、私有验收材料、
 制品与证据由宿主工作区维护。宿主工作区同时保留 `artifacts/<version>/` 与证据目录，
 仓内不复制这些大件与私有材料。
 
@@ -95,7 +95,7 @@ make test     # run_all + 六套记忆门禁 + 能力审计，统一汇总
 - **contentcheck 的 LSM 断言测错对象**（B-106）：在 `chroot` 里读 `/sys`，读到的是 Live 环境。
 - **MCE 埋点在 noinstr 路径调 snprintf**（B-104）：objtool 报警，属既有债。
 - **W76 桌面是 Web Demo**：8091 是浏览器演示面；原生桌面组件与 VGA 图形登录卡已随 17.15.0 交付，但仍不是完整桌面环境，真实 GUI 控制面仍在 DSK 任务中。B5 起由登录席位以用户身份承载，AI 走同一 OCC（只读面），系统 unit 桌面版不 enable。
-- **出厂工具可达性**按 [OCC 能力基线](docs/architecture/ai-runtime/occ-capability-baseline.md) 核验。
+- **出厂工具可达性**按 [OCC 能力基线](../docs/architecture/ai-runtime/occ-capability-baseline.md) 核验。
   旧 B-036 百分比属于旧入口登记口径。
 - 尚无产物签名；CI 矩阵已立（G1：11 段 110s）；生产 VM 的 cloud key 需按 B-075 轮换。
 

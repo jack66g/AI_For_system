@@ -7,12 +7,12 @@
 
 ## 0. 一条命令（日常口径）
 
-仓根 `Makefile` 提供以下入口。
+源码仓根（`system/`）的 `Makefile` 提供以下入口。
 
 | 命令 | 做什么 | 前置 |
 |---|---|---|
 | `make world` | 构建全部一方用户态件（依赖序串行，任一步失败即停） | 见下方「前置条件」 |
-| `make test` | 聚合以下门禁并给统一汇总：`tests/ai-runtime/suite/run_all.sh` + 六套记忆门禁（engine / retrieval / smeconfig / space / smehttp / store）+ 出厂能力审计 `audit_occ_capabilities.py --check`；任一项红即退出非零并逐项列名 | 先跑过 `make world`（部分门要用仓内构建件） |
+| `make test` | 聚合以下门禁并给统一汇总：`../tests/ai-runtime/suite/run_all.sh` + 六套记忆门禁（engine / retrieval / smeconfig / space / smehttp / store）+ 出厂能力审计 `audit_occ_capabilities.py --check`；任一项红即退出非零并逐项列名 | 先跑过 `make world`（部分门要用仓内构建件） |
 | `make check` | 轻量门（不构建）：树宪章 `check_tree.sh` + 出厂能力审计 | 无 |
 | `make iso` | 打版出 ISO：先做 root / `build/VERSION` / 出厂树可写 前置检查，通过后依次跑 `packaging/factory/refresh.py`、`packaging/iso/build.sh` | **只在打版机以 root 跑**，且先跑过 `make world` |
 | `make clean` | 只清构建产物（复用各子目录 clean；不删仓内跟踪的同源锚二进制，不碰出厂树） | 无 |
@@ -115,7 +115,7 @@ sha256sum .config arch/x86/boot/bzImage drivers/watchdog/softdog.ko > kernel-SHA
 
 ## 3. 用户态控制台
 
-日常用顶层入口（仓根）：
+日常用顶层入口（源码仓根 `system/`）：
 
 ```bash
 make world     # 全部一方用户态件，见第 0 节
@@ -298,7 +298,7 @@ db="$HOME/.occ/sessions.db"
 
 ## 4. 测试与审计
 
-仓根的聚合门禁与快速校验如下。
+源码仓根（`system/`）的聚合门禁与快速校验如下。
 
 ```bash
 make test      # run_all + 六套记忆门禁 + 能力审计；SUMMARY: pass=N fail=M
@@ -308,8 +308,8 @@ make check     # 树宪章 + 出厂能力审计（不构建）
 单套手工口径（排查时用）：
 
 ```bash
-make -C tests/ai-runtime/suite -j1              # 构建测试 Makefile 中的默认目标
-bash tests/ai-runtime/suite/run_all.sh          # C、Python 与审计门，报告实际 SUMMARY
+make -C ../tests/ai-runtime/suite -j1              # 构建测试 Makefile 中的默认目标
+bash ../tests/ai-runtime/suite/run_all.sh          # C、Python 与审计门，报告实际 SUMMARY
 make -C user/sme/engine -j1 test        # 记忆层六套：engine / retrieval /
 make -C user/sme/retrieval -j1 test     #   smeconfig / space / smehttp / store
 make -C user/sme/config -j1 test     # 各自带库构建，可单独跑
@@ -317,21 +317,21 @@ make -C user/sme/space -j1 test
 make -C user/sme/service -j1 test
 make -C user/shared/storage -j1 test
 
-# 仓根单项入口
-python3 tests/ai-runtime/suite/test_api_clarify.py
+# 源码仓根单项入口（system/）
+python3 ../tests/ai-runtime/suite/test_api_clarify.py
 python3 tools/audit_capabilities.py --check
 python3 tools/audit_occ_capabilities.py --check
 ```
 
 仓内注册表有 237 个工具、27 个通道和 20 个 desktop 工具。子智能体注册表
 `tools-sandbox.json` 有 7 个工具，factory 两份 seed 均为 248 行且字节一致。
-出厂 occ 使用自己的工具分发，验收依据为 [OCC 能力基线](docs/architecture/ai-runtime/occ-capability-baseline.md)。
+出厂 occ 使用自己的工具分发，验收依据为 [OCC 能力基线](../docs/architecture/ai-runtime/occ-capability-baseline.md)。
 
 2026-10-23 alpha.12.0 验证结果：`tests/run_all.sh` **40/40**（C 37 目标：clarify 188、lease 89、lease_gate 98、w77 57、desktop 56、trace 75、model_lifecycle 33、onboarding_cloud 3 等），API mock **33/33**，clarify gate **9 场景 31/31**，API clarify e2e **21/21**，`audit_capabilities.py --check` PASS（156/9/173）。
 
-注意：W48 时代的历史 runner 已移入宿主档案，不在树内；当前全量构建/运行以 `tests/ai-runtime/suite/Makefile` + `tests/ai-runtime/suite/run_all.sh` 为准。`test_sysctl_tools` 需要 root，非 root 环境会跳过。
+注意：W48 时代的历史 runner 已移入宿主档案，不在树内；当前全量构建/运行以 `../tests/ai-runtime/suite/Makefile` + `../tests/ai-runtime/suite/run_all.sh` 为准。`test_sysctl_tools` 需要 root，非 root 环境会跳过。
 
-50 场景 / workday 运行器依赖生产 VM 的 cloud key 与模型，不在仓库内提供。场景文件在 `tests/ai-runtime/suite/usage/scenarios.json`；运行方法见该目录 `README.md`。
+50 场景 / workday 运行器依赖生产 VM 的 cloud key 与模型，不在仓库内提供。场景文件在 `../tests/ai-runtime/suite/usage/scenarios.json`；运行方法见该目录 `README.md`。
 
 ## 5. 出厂资产与 ISO
 
@@ -344,7 +344,7 @@ factory/usr/...      -> guest /usr/...
 
 `user/desktop/web-demo/` 是 Web 桌面 demo 源码；B7-1 起由 `build/desktop_component_pkg.py --web` 打成 `aik-desktop-web` 组件包，经 `aik-upgrade install userland --component` 安装到 `/opt/aikdesktop`，unit 在 `factory/etc/systemd/system/aik-desktop.service`（打包时不再从出厂种子复制）。B5 起由 `aik-console` 认证后以席位用户拉起（AI 走同一 OCC），桌面版不再 enable 系统 unit；`/etc/aikernel/console.d/default-mode.conf` 首行 `desktop` 才启动席位，`console` 或缺文件时回文字控制台。
 
-B7-2（17.15.0）起桌面版 VGA 席位先走图形登录卡。出厂底座 `/usr/local/bin/fbterm` 是两版共有的包装器：只有 `AIK_CONSOLE_GATE_ONLY=1` 且 `/usr/local/libexec/aikernel/aik-greeter` 可执行时才转到 greeter，其余调用中 console 版直接 `exec /usr/bin/fbterm`；认证后的会话阶段自 B7-3 起先播入场动画/首启指南，见下一条。greeter 只画卡并把键序送进现有 `occ --console-gate-only` 的 80x24 PTY；门文件、per-seat `.last`、`/run/aik-console-gate.vga` marker 仍由 occ 独占读写，greeter 不写任何门状态。greeter 随 `aik-desktop-web` 组件包安装（`--web` 默认源 `user/console/greeter/aik-greeter`，也可用 `--greeter` 覆盖）；console 版不带 greeter，卸载 Web 组件后包装器自动回文字门。主机侧键序/门解析/成功判定/冷却重提用 `python3 tests/console/test_aik_greeter.py` 验证。
+B7-2（17.15.0）起桌面版 VGA 席位先走图形登录卡。出厂底座 `/usr/local/bin/fbterm` 是两版共有的包装器：只有 `AIK_CONSOLE_GATE_ONLY=1` 且 `/usr/local/libexec/aikernel/aik-greeter` 可执行时才转到 greeter，其余调用中 console 版直接 `exec /usr/bin/fbterm`；认证后的会话阶段自 B7-3 起先播入场动画/首启指南，见下一条。greeter 只画卡并把键序送进现有 `occ --console-gate-only` 的 80x24 PTY；门文件、per-seat `.last`、`/run/aik-console-gate.vga` marker 仍由 occ 独占读写，greeter 不写任何门状态。greeter 随 `aik-desktop-web` 组件包安装（`--web` 默认源 `user/console/greeter/aik-greeter`，也可用 `--greeter` 覆盖）；console 版不带 greeter，卸载 Web 组件后包装器自动回文字门。主机侧键序/门解析/成功判定/冷却重提用 `python3 ../tests/console/test_aik_greeter.py` 验证。
 
 B7-3（17.15.0）起，认证后的会话阶段（无 `AIK_CONSOLE_GATE_ONLY`）先播 ≤0.6s ASCII 动画，首次会话再打印 `/etc/aikernel/first-boot-guide.txt` 一屏（任意键跳过，最多 1.2s），清屏后 `exec /usr/bin/fbterm`；门分支与串口席位不变。
 
@@ -352,11 +352,11 @@ B7-3（17.15.0）起，认证后的会话阶段（无 `AIK_CONSOLE_GATE_ONLY`）
 `ssh -t user@host ai` 进入 OCC TUI，普通 SSH 登录沿用该账号的 shell。
 SSH 会话启动写入 journal，标记为 `session-start channel=ssh`。
 程序化 `/ask` 继续使用回环监听、SSH 隧道和独立 API token。
-[远程入口说明](docs/architecture/console/console-entry.md)
+[远程入口说明](../docs/architecture/console/console-entry.md)
 
 候选版的 `/root/README.md` 源自 `factory/root/README.md`。编辑首启指南模板后，
 执行 `python3 build/gen_first_boot_guide.py` 重生成 ASCII 卡片，再用同一命令加
-`--check` 检查生成结果。`python3 tests/packaging/test_first_boot_guide.py` 检查
+`--check` 检查生成结果。`python3 ../tests/packaging/test_first_boot_guide.py` 检查
 80×24 一屏约束及 26 件运行时工具。17.15.0 v5 使用发布时随镜像打包的文档。
 
 现役 ISO 打包和 GRUB 配置在 `packaging/iso/`，安装器与 initramfs 构建在
@@ -373,7 +373,7 @@ SSH 会话启动写入 journal，标记为 `session-start channel=ssh`。
 和 `snapshot.ubuntu.com` 固定时点 `20260915T120000Z`、`20261103T160000Z`
 的 `jammy-updates`。
 
-从仓根执行以下命令。`cache_dir` 指向仓外包缓存，`base_dir` 指向尚未存在的
+从源码仓根（`system/`）执行以下命令。`cache_dir` 指向仓外包缓存，`base_dir` 指向尚未存在的
 仓外输出路径。`fetch` 需要联网，`verify` 可离线校验本地缓存。
 脚本使用 Python 3.10，下载依赖 `urllib`，包验证使用 `dpkg-deb`。重建另需
 `dpkg-query`、`dpkg`、`apt-ftparchive`、`debootstrap` 和 Linux `unshare`。
@@ -388,7 +388,7 @@ sudo python3 build/distro_base.py rebuild "$cache_dir" "$base_dir"
 通过 `debootstrap` 从空树安装基座。L1 的离线回放安装了与身份锁逐项一致的 154 个包，
 `dpkg --audit` 无输出。包清单路径和 conffile 的对账结果见成分盘点。完整出厂树还需
 对账项目覆盖层、维护脚本产物和清理规则。双版打包与启动验收按相应制品记录。
-[出厂成分与重建缺口](docs/build/factory-tree-components.md)
+[出厂成分与重建缺口](../docs/build/factory-tree-components.md)
 
 #### 可选出厂基座 profile
 
@@ -498,7 +498,7 @@ sudo chroot "$factory_base_dir" ldconfig
 
 使用上述运行时配方、Noto、Ollama 和一方件入口在同一棵基座合装后，第三方锁检查
 1203 个文件和 135 条链接，结果为 CLEAN。
-[合装记录](docs/ledger/daily/2026/2026-12-05.md#plan-2-e-1--eng-05-输入法资产与第三方运行件合装)
+[合装记录](../docs/ledger/daily/2026/2026-12-05.md#plan-2-e-1--eng-05-输入法资产与第三方运行件合装)
 
 #### 默认等宽中文字体装配
 
@@ -564,7 +564,7 @@ ISO 构建在复制出厂树前和归档后检查模型内容，允许空目录�
 
 正式 v5 桌面版已在装机后导入测试模型，并在无网卡客机上通过 TUI 和桌面聊天接口的回复验收。
 本次微型测试模型的注意力头维度为 8，测试盘以 systemd 覆盖设置
-`OLLAMA_KV_CACHE_TYPE=f16`。验收细节见[工程日账](docs/ledger/daily/2026/2026-12-04.md#plan-2-e-1--eng-05-装机后离线本地推理)。
+`OLLAMA_KV_CACHE_TYPE=f16`。验收细节见[工程日账](../docs/ledger/daily/2026/2026-12-04.md#plan-2-e-1--eng-05-装机后离线本地推理)。
 
 #### 双版 ISO 暂存根卫生
 
@@ -576,7 +576,7 @@ ISO 构建在复制出厂树前和归档后检查模型内容，允许空目录�
 自定义源在预检时报告冲突并保留。打版过程继续使用已验证的锁定包档，装机后可刷新索引。
 暂存副本的 `/etc/resolv.conf` 指向 systemd-resolved 的运行时 stub，DNS 由装机后的网络配置提供。
 控制台候选以 DHCP 交互安装，桌面候选以静态地址、网关和 DNS 交互安装，两版首启后均通过
-resolved 和 libc 两条解析验证。实测记录见[工程日账](docs/ledger/daily/2026/2026-12-04.md#plan-2-e-1--eng-05-双版暂存根裁剪与装机-dns)。
+resolved 和 libc 两条解析验证。实测记录见[工程日账](../docs/ledger/daily/2026/2026-12-04.md#plan-2-e-1--eng-05-双版暂存根裁剪与装机-dns)。
 
 #### 出厂服务文件和启用链接回放
 
@@ -648,8 +648,8 @@ K17 仅记录本次版本的说明，重跑只保留同版本一条记录。升�
 
 - `packaging/factory/factory_manifest.py` 维护一方件出厂清单。17.13.2 刷新（历史）按清单装 29 项：
   `MATCH=16`、`SCRIPT=11`、`NO_RECIPE=2`。打包前 `--audit` 拒绝漂移和缺件，
-  `--check-installed` 报告非白名单的清单外一方件。[出厂对账说明](docs/build/FACTORY-PROVENANCE.md)
-- `tests/packaging/edition_acceptance.py` 验证真实首启、root 电池、管理员二次开机和存量机；
+  `--check-installed` 报告非白名单的清单外一方件。[出厂对账说明](../docs/build/FACTORY-PROVENANCE.md)
+- `../tests/packaging/edition_acceptance.py` 验证真实首启、root 电池、管理员二次开机和存量机；
   `--edition console|desktop` 必填并断言 `/etc/aikernel/edition`，桌面版另需
   `--desktop-web-package`。桌面版还跑主机侧完整卸载/恢复章：native、X11、X11 运行时、
   Web 四个组件逐个卸掉，验文字回退与用户状态哈希不变，再从挂载盘重装并验桌面件/默认模式回来。
@@ -657,7 +657,7 @@ K17 仅记录本次版本的说明，重跑只保留同版本一条记录。升�
   `artifacts/17.13.2/ACCEPTANCE.md`（历史）。17.15.0 双 ISO 验收
   （v5 最终件：console 67 checks / desktop 114 checks，各 `EDITION_BOOT_PASS`，桌面含
   完整卸载/文字回退/重装）与 17.14.0 单 ISO 验收（W17O_PASS /
-  B5C_ROUND_PASS / EDITION_BOOT_PASS）见 `docs/ledger/daily/2026/2026-12-01.md`。
+  B5C_ROUND_PASS / EDITION_BOOT_PASS）见 `../docs/ledger/daily/2026/2026-12-01.md`。
 - 用户态组件升级走 `aik-upgrade install userland --component <组件> <tar.gz> <sha256>`
   （`factory/usr/local/sbin/aik-upgrade`）。升级器校验 SHA-256、备份现值并支持回滚。
 
@@ -670,11 +670,10 @@ make source-package                                       # 包落在系统临�
 make source-package AIK_SOURCE_PKG_OUT=/absolute/out/dir  # 或指定输出目录（目录可现建）
 ```
 
-从 git 对象库（HEAD）出 `aik-source-<短提交号>.tar`：定义只有一条——全部被
-跟踪文件，去掉顶层 `tests/`（第 7 步搬完之前，各模块目录下的测试仍在包里）；
-`docs/` 在包里。不读工作区未跟踪件：树上没有工作区改动时包内容才可复现；
-目标不构建任何件、不写仓内任何路径。核排除面：`git archive --format=tar 
-HEAD ':(exclude)tests'` 与目标同规则，包内无顶层 `tests/` 段。
+从 git 对象库（HEAD）出 `aik-source-<短提交号>.tar`：包含本源码仓（`system/`）
+全部被跟踪文件；`docs/` 与 `tests/` 已拆到工作区顶层，不在包内。不读工作区
+未跟踪件：树上没有工作区改动时包内容才可复现；目标不构建任何件、不写仓内
+任何路径。包内容即 HEAD 树全部被跟踪文件。
 
 ## 6. 发布校验清单
 
@@ -728,10 +727,10 @@ console 版不带该文件与任何 Web 桌面运行件。桌面版通过 W-7 �
 （只读面，模型配置在用户自己的 `model.toml`）；系统 `aik-desktop.service` 桌面版不 enable；
 原生桌面组件需手动打开。`xvfb_deb` 指 L1 已核验的 amd64 Ubuntu Xvfb 包。X11 加载库、
 应用列表动态加载的 GIO、键盘与字体数据自动对账，在镜像内的 `/etc/aikernel/X11-RUNTIME.json` 留痕。
-原生图形席位和可选 X11 组件见 [组件契约](docs/architecture/desktop/component-contract.md)。
+原生图形席位和可选 X11 组件见 [组件契约](../docs/architecture/desktop/component-contract.md)。
 
 分别指定 `AIK_ISO_INPUT`、`AIK_BOOT_EVIDENCE` 和全新的 `AIK_BOOT_STATE`，
-在 L1 串行运行 `python3 tests/packaging/edition_acceptance.py --edition console`
+在 L1 串行运行 `python3 ../tests/packaging/edition_acceptance.py --edition console`
 或 `--edition desktop`。桌面版追加
 `--desktop-fixture-build "$desktop_build_dir" --desktop-package "$desktop_package" --desktop-web-package "$web_package"`，
 可选 `--desktop-x11-package "$x11_package"`。桌面版在 admin/legacy 章之后跑完整卸载/恢复章：
@@ -740,4 +739,4 @@ console 版不带该文件与任何 Web 桌面运行件。桌面版通过 W-7 �
 最后从挂载盘重装并验 `default-mode.conf`=`desktop` 与用户状态不变。
 先在观察模块的构建目录生成 `test_occ_database`，作为装机后的隔离测试夹具。
 测试目录保留独立装机盘、串口和结果。工程规则见
-[工程文件树手册](docs/standards/source-tree-handbook.md)。
+[工程文件树手册](../docs/standards/source-tree-handbook.md)。

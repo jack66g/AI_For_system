@@ -28,7 +28,7 @@ import os
 import subprocess
 import sys
 
-DEFAULT_LIST = "docs/architecture/engineering/frozen-large-files.tsv"
+DEFAULT_LIST = "../docs/architecture/engineering/frozen-large-files.tsv"
 DEFAULT_THRESHOLD = 2000
 
 
@@ -137,7 +137,7 @@ def main(argv=None):
     ap.add_argument("--threshold", type=int, default=DEFAULT_THRESHOLD,
                     help="line threshold (default: %d)" % DEFAULT_THRESHOLD)
     ap.add_argument("--list", dest="list_path", default=DEFAULT_LIST,
-                    help="frozen list, relative to the repo root (default: %s)"
+                    help="frozen list, relative to the repo root or sibling docs (default: %s)"
                          % DEFAULT_LIST)
     ap.add_argument("--baseline",
                     help="old frozen list; the current list must not add rows "

@@ -17,7 +17,7 @@ CC      ?= cc
 CFLAGS  := -Wall -Wextra -Werror -std=c11 -O2 -g -MMD -MP -D_DEFAULT_SOURCE
 OCC_DIR := ../../../user/ai-runtime/occ
 SHARED_DIR := ../../../user/shared
-TEST_DIR := ../../../tests/console/tui
+TEST_DIR := ../../../../tests/console/tui
 INCLUDES := -I. -I$(OCC_DIR) -I$(SHARED_DIR)/include
 
 # c3：+theme（数据文件）+usage（token 公式）+keymap（键位表）+overlay

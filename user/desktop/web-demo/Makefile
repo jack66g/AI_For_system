@@ -29,9 +29,9 @@ BINS := desktopd
 
 SRCS := $(wildcard dt*.c)
 OBJS := $(SRCS:.c=.o)
-TEST_SRCS := ../../../tests/desktop/web-demo/test_dtchat.c \
-	  ../../../tests/desktop/web-demo/test_dtjson.c \
-	  ../../../tests/desktop/web-demo/test_dtstate.c
+TEST_SRCS := ../../../../tests/desktop/web-demo/test_dtchat.c \
+	  ../../../../tests/desktop/web-demo/test_dtjson.c \
+	  ../../../../tests/desktop/web-demo/test_dtstate.c
 TESTS := $(TEST_SRCS:.c=)
 
 all: $(LIB) $(BINS)

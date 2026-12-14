@@ -74,30 +74,30 @@ $(REUSE_DIR)/ai_netlink_client.o: ../../../user/ai-runtime/runtime/netlink/ai_ne
 	$(CC) $(CFLAGS) $(INCLUDES) -c -o $@ $<
 
 # conf 解析（坏值/未知键/重复键拒绝）
-../../../tests/services/aipd/test_conf: ../../../tests/services/aipd/test_conf.c $(OBJ_DIR)/aip_conf.o
+../../../../tests/services/aipd/test_conf: ../../../../tests/services/aipd/test_conf.c $(OBJ_DIR)/aip_conf.o
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $^
 
 # 锁互斥/原子写/stats 渲染
-../../../tests/services/aipd/test_util: ../../../tests/services/aipd/test_util.c $(OBJ_DIR)/aip_util.o $(OBJ_DIR)/aip_conf.o
+../../../../tests/services/aipd/test_util: ../../../../tests/services/aipd/test_util.c $(OBJ_DIR)/aip_util.o $(OBJ_DIR)/aip_conf.o
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $^
 
 # mock 解析/stale/map35 attr 打包自证
-../../../tests/services/aipd/test_feat: ../../../tests/services/aipd/test_feat.c $(OBJ_DIR)/aip_feat.o \
+../../../../tests/services/aipd/test_feat: ../../../../tests/services/aipd/test_feat.c $(OBJ_DIR)/aip_feat.o \
 		 $(OBJ_DIR)/aip_util.o $(OBJ_DIR)/aip_conf.o
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $^
 
 # aip_decide 边界（每规则命中/不命中/阈值/多命中首出/可信门）
-../../../tests/services/aipd/test_model: ../../../tests/services/aipd/test_model.c $(OBJ_DIR)/aip_model.o \
+../../../../tests/services/aipd/test_model: ../../../../tests/services/aipd/test_model.c $(OBJ_DIR)/aip_model.o \
 		  $(OBJ_DIR)/aip_table.o $(OBJ_DIR)/aip_table_data.o
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $^
 
 # 表校验通过+篡改拒载（SHA-256 漂移）
-../../../tests/services/aipd/test_table: ../../../tests/services/aipd/test_table.c $(OBJ_DIR)/aip_table.o \
+../../../../tests/services/aipd/test_table: ../../../../tests/services/aipd/test_table.c $(OBJ_DIR)/aip_table.o \
 		  $(OBJ_DIR)/aip_table_data.o
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $^
 
 # 影子 parquet 33 列落盘+行计数（footer 读回 as_pq_file_stats）+旋转
-../../../tests/services/aipd/test_shadow: ../../../tests/services/aipd/test_shadow.c $(OBJ_DIR)/aip_shadow.o \
+../../../../tests/services/aipd/test_shadow: ../../../../tests/services/aipd/test_shadow.c $(OBJ_DIR)/aip_shadow.o \
 		   $(OBJ_DIR)/aip_table.o $(OBJ_DIR)/aip_table_data.o \
 		   $(OBJ_DIR)/aip_util.o \
 		   $(OBJ_DIR)/aip_conf.o \
@@ -106,24 +106,24 @@ $(REUSE_DIR)/ai_netlink_client.o: ../../../user/ai-runtime/runtime/netlink/ai_ne
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $^
 
 # 对照 mismatch 滚动窗（双流合同：mock 对照行解析+窗滚动+pct）
-../../../tests/services/aipd/test_cmp: ../../../tests/services/aipd/test_cmp.c $(OBJ_DIR)/aip_shadow.o \
+../../../../tests/services/aipd/test_cmp: ../../../../tests/services/aipd/test_cmp.c $(OBJ_DIR)/aip_shadow.o \
 		$(OBJ_DIR)/aip_table.o $(OBJ_DIR)/aip_table_data.o \
 		$(OBJ_DIR)/aip_util.o \
 		$(REUSE_DIR)/as_snappy.o
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $^
 
 # bench 子命令烟测（解析 AIPD_BENCH 行；p99 合理性）
-../../../tests/services/aipd/test_bench: ../../../tests/services/aipd/test_bench.c $(BIN)
-	$(CC) $(CFLAGS) $(INCLUDES) -o $@ ../../../tests/services/aipd/test_bench.c
+../../../../tests/services/aipd/test_bench: ../../../../tests/services/aipd/test_bench.c $(BIN)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ ../../../../tests/services/aipd/test_bench.c
 
 # M2 表文件 B：AIPTBL 加载器（合法/篡改/截断/坏 magic 拒）
-../../../tests/services/aipd/test_tablefile: ../../../tests/services/aipd/test_tablefile.c $(OBJ_DIR)/aip_table_file.o \
+../../../../tests/services/aipd/test_tablefile: ../../../../tests/services/aipd/test_tablefile.c $(OBJ_DIR)/aip_table_file.o \
 		      $(OBJ_DIR)/aip_table.o $(OBJ_DIR)/aip_table_data.o
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $^
 
 # M2 金丝雀：状态机+§3 映射纯函数（io 桩注入；netlink 客户端对象
 # =生产 vtable 符号解析——桩不触达）
-../../../tests/services/aipd/test_canary: ../../../tests/services/aipd/test_canary.c $(OBJ_DIR)/aip_canary.o \
+../../../../tests/services/aipd/test_canary: ../../../../tests/services/aipd/test_canary.c $(OBJ_DIR)/aip_canary.o \
 		   $(OBJ_DIR)/aip_model.o $(OBJ_DIR)/aip_table_data.o \
 		   $(OBJ_DIR)/aip_util.o $(OBJ_DIR)/aip_conf.o \
 		   $(REUSE_DIR)/ai_netlink_client.o
@@ -131,21 +131,21 @@ $(REUSE_DIR)/ai_netlink_client.o: ../../../user/ai-runtime/runtime/netlink/ai_ne
 
 # daemon 冒烟（AIPD_ONCE=1 单轮：锁/stats 终笔/影子 parquet 落盘；
 # 链 aip_util/aip_conf=守护级锁互斥用本测先持 lease）
-../../../tests/services/aipd/test_daemon: ../../../tests/services/aipd/test_daemon.c $(BIN) $(OBJ_DIR)/aip_util.o \
+../../../../tests/services/aipd/test_daemon: ../../../../tests/services/aipd/test_daemon.c $(BIN) $(OBJ_DIR)/aip_util.o \
 		   $(OBJ_DIR)/aip_conf.o $(OBJ_DIR)/aip_table.o \
 		   $(OBJ_DIR)/aip_table_data.o \
 		   $(REUSE_DIR)/as_snappy.o $(REUSE_DIR)/as_parquet.o \
 		   $(REUSE_DIR)/as_value.o
-	$(CC) $(CFLAGS) $(INCLUDES) -o $@ ../../../tests/services/aipd/test_daemon.c \
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ ../../../../tests/services/aipd/test_daemon.c \
 	      $(OBJ_DIR)/aip_util.o $(OBJ_DIR)/aip_conf.o \
 	      $(OBJ_DIR)/aip_table.o $(OBJ_DIR)/aip_table_data.o \
 	      $(REUSE_DIR)/as_snappy.o \
 	      $(REUSE_DIR)/as_parquet.o $(REUSE_DIR)/as_value.o
 
-test: $(BIN) $(TESTS:%=../../../tests/services/aipd/%)
+test: $(BIN) $(TESTS:%=../../../../tests/services/aipd/%)
 	@set -e; fail=0; \
 	for t in $(TESTS); do \
-		if timeout 300 ./../../../tests/services/aipd/$$t > /tmp/aip-$$t.log 2>&1; then \
+		if timeout 300 ./../../../../tests/services/aipd/$$t > /tmp/aip-$$t.log 2>&1; then \
 			echo "PASS $$t"; \
 		else \
 			echo "FAIL $$t (see /tmp/aip-$$t.log)"; fail=1; \
@@ -154,6 +154,6 @@ test: $(BIN) $(TESTS:%=../../../tests/services/aipd/%)
 	exit $$fail
 
 clean:
-	rm -rf $(OBJ_DIR) $(BIN) $(TESTS:%=../../../tests/services/aipd/%)
+	rm -rf $(OBJ_DIR) $(BIN) $(TESTS:%=../../../../tests/services/aipd/%)
 
 -include $(OWN_OBJS:.o=.d) $(REUSE_OBJS:.o=.d)

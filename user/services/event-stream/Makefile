@@ -5,7 +5,7 @@
 # 独立目标（不挂 agent/ai 根 Makefile 的 all——K3b 并行构建互斥考量，
 # 见 K3C-REPORT.md「构建集成」）：在 agent/ai 下 `make aistreamd`。
 #
-#   make              # 构建 aistreamd + 注入器（../../../tests/services/event-stream/ai_inject）
+#   make              # 构建 aistreamd + 注入器（../../../../tests/services/event-stream/ai_inject）
 #   make test         # 构建并运行单测（14 项：K3c 6 + K3d-2 test_hotplug
 #                      #          + I-10 test_outcome + T8 test_parquet
 #                      #          + SENSE 脱敏 test_sense_redact
@@ -54,7 +54,7 @@ PQDUMP := aik-pqdump		# P-27 C 版 parquet IO（读 + P-27e 写；
 
 .PHONY: all test clean asan-leak
 
-all: $(BIN) ../../../tests/services/event-stream/$(INJECT) ../../../tests/services/event-stream/$(PQ_DUMP) $(PQDUMP)
+all: $(BIN) ../../../../tests/services/event-stream/$(INJECT) ../../../../tests/services/event-stream/$(PQ_DUMP) $(PQDUMP)
 
 # P-27e：--write 模式链写入器（as_parquet+as_value——pq_dump 驱动同款
 # 零 aistreamd 依赖组合；读面不因加写面变——仅二进制体积）
@@ -91,12 +91,12 @@ $(REUSE_DIR)/ai_netlink_client.o: ../../ai-runtime/runtime/netlink/ai_netlink_cl
 	@mkdir -p $(REUSE_DIR)
 	$(CC) $(CFLAGS) $(INCLUDES) -c -o $@ $<
 
-../../../tests/services/event-stream/$(INJECT): ../../../tests/services/event-stream/ai_inject.c
+../../../../tests/services/event-stream/$(INJECT): ../../../../tests/services/event-stream/ai_inject.c
 	$(CC) $(CFLAGS) -o $@ $<
 
 # T8 差分向量驱动：只链 writer 库（as_snappy + as_parquet + as_value
 # ——L1 棒① v3 尾列/curated 镜像在 writer 内，仍零 aistreamd 依赖）
-../../../tests/services/event-stream/$(PQ_DUMP): ../../../tests/services/event-stream/pq_dump.c $(OBJ_DIR)/as_snappy.o \
+../../../../tests/services/event-stream/$(PQ_DUMP): ../../../../tests/services/event-stream/pq_dump.c $(OBJ_DIR)/as_snappy.o \
 		  $(OBJ_DIR)/as_parquet.o $(OBJ_DIR)/as_value.o
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $^
 
@@ -107,23 +107,23 @@ TESTS := test_quota test_ring test_conf test_event test_sme test_shutdown \
 	 test_decisions test_update_index_leak test_pq_atomic test_value
 TEST_LIBS := $(filter-out $(OBJ_DIR)/aistreamd.o,$(OWN_OBJS)) $(REUSE_OBJS)
 
-test: $(BIN) ../../../tests/services/event-stream/$(INJECT) ../../../tests/services/event-stream/$(PQ_DUMP) $(PQDUMP) $(TESTS:%=../../../tests/services/event-stream/%)
+test: $(BIN) ../../../../tests/services/event-stream/$(INJECT) ../../../../tests/services/event-stream/$(PQ_DUMP) $(PQDUMP) $(TESTS:%=../../../../tests/services/event-stream/%)
 	@set -e; fail=0; \
 	for t in $(TESTS); do \
-		if timeout 300 ./../../../tests/services/event-stream/$$t > /tmp/as-$$t.log 2>&1; then \
+		if timeout 300 ./../../../../tests/services/event-stream/$$t > /tmp/as-$$t.log 2>&1; then \
 			echo "PASS $$t"; \
 		else \
 			echo "FAIL $$t (see /tmp/as-$$t.log)"; fail=1; \
 		fi \
 	done; \
-	if timeout 300 python3 ../../../tests/services/event-stream/test_pqdump.py \
+	if timeout 300 python3 ../../../../tests/services/event-stream/test_pqdump.py \
 			> /tmp/as-test_pqdump.log 2>&1; then \
 		echo "PASS test_pqdump"; \
 	else \
 		echo "FAIL test_pqdump (see /tmp/as-test_pqdump.log)"; \
 		fail=1; \
 	fi; \
-	if timeout 300 python3 ../../../tests/services/event-stream/test_pqwrite.py \
+	if timeout 300 python3 ../../../../tests/services/event-stream/test_pqwrite.py \
 			> /tmp/as-test_pqwrite.log 2>&1; then \
 		echo "PASS test_pqwrite"; \
 	else \
@@ -132,24 +132,24 @@ test: $(BIN) ../../../tests/services/event-stream/$(INJECT) ../../../tests/servi
 	fi; \
 	exit $$fail
 
-../../../tests/services/event-stream/test_%: ../../../tests/services/event-stream/test_%.c $(TEST_LIBS)
+../../../../tests/services/event-stream/test_%: ../../../../tests/services/event-stream/test_%.c $(TEST_LIBS)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(TEST_LIBS)
 
 # LT-BUG-008 泄漏钻证：ASan/LSan 构建（零 leak 报告）；需 gcc libasan
 ASAN_CFLAGS := -Wall -Wextra -Werror -std=c11 -O1 -g -fsanitize=address \
 	       -fno-omit-frame-pointer
 
-asan-leak: ../../../tests/services/event-stream/test_update_index_leak_asan
-	ASAN_OPTIONS=detect_leaks=1 ./../../../tests/services/event-stream/test_update_index_leak_asan
+asan-leak: ../../../../tests/services/event-stream/test_update_index_leak_asan
+	ASAN_OPTIONS=detect_leaks=1 ./../../../../tests/services/event-stream/test_update_index_leak_asan
 
 # L1 棒①：as_parquet.c 引 as_value（v3 尾列/curated 镜像）——同编入
-../../../tests/services/event-stream/test_update_index_leak_asan: ../../../tests/services/event-stream/test_update_index_leak.c \
+../../../../tests/services/event-stream/test_update_index_leak_asan: ../../../../tests/services/event-stream/test_update_index_leak.c \
 				   as_parquet.c as_snappy.c as_value.c
-	$(CC) $(ASAN_CFLAGS) $(INCLUDES) -o $@ ../../../tests/services/event-stream/test_update_index_leak.c \
+	$(CC) $(ASAN_CFLAGS) $(INCLUDES) -o $@ ../../../../tests/services/event-stream/test_update_index_leak.c \
 		as_parquet.c as_snappy.c as_value.c
 
 clean:
-	rm -rf $(OBJ_DIR) $(BIN) ../../../tests/services/event-stream/$(INJECT) ../../../tests/services/event-stream/$(PQ_DUMP) \
-		../../../tests/services/event-stream/test_update_index_leak_asan $(TESTS:%=../../../tests/services/event-stream/%)
+	rm -rf $(OBJ_DIR) $(BIN) ../../../../tests/services/event-stream/$(INJECT) ../../../../tests/services/event-stream/$(PQ_DUMP) \
+		../../../../tests/services/event-stream/test_update_index_leak_asan $(TESTS:%=../../../../tests/services/event-stream/%)
 
 -include $(OWN_OBJS:.o=.d) $(REUSE_OBJS:.o=.d)

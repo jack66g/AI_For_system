@@ -12,7 +12,8 @@ catalog.tsv 每一数据行的 tracked_items 必须等于
 用法
 ----
   python3 tools/test_catalog_map.py                    # 内嵌自测（临时目录造夹具仓）
-  python3 tools/test_catalog_map.py --repo DIR         # 对仓跑薄门（缺省读 DIR/tests/catalog.tsv）
+  python3 tools/test_catalog_map.py --repo DIR         # 对仓跑薄门（缺省读 DIR/tests/catalog.tsv，缺失则读兄弟 ../tests/catalog.tsv）
+  python3 tools/test_catalog_map.py --repo DIR --tests-root DIR2  # 显式指定 tests 树根
   python3 tools/test_catalog_map.py --fixture-red      # 只跑故意少 1 的红样例（预期退出 1）
 
 退出码：0 全对；1 有差值（或红样例如期被抓）；2 输入错误。
@@ -50,6 +51,29 @@ def count_tracked(repo, rel):
     return len([line for line in text.splitlines() if line.strip()])
 
 
+def count_filesystem(root, rel):
+    """Count regular files under root/rel (file rows count 1); tests/ out of git."""
+    full = os.path.join(root, rel.replace("/", os.sep)) if rel else root
+    if os.path.isfile(full):
+        return 1
+    if os.path.isdir(full):
+        total = 0
+        for _folder, _dirs, names in os.walk(full):
+            total += len(names)
+        return total
+    return 0
+
+
+def default_tests_root(repo, catalog_path):
+    parent = os.path.dirname(os.path.abspath(catalog_path))
+    if os.path.basename(parent) == "tests":
+        return parent
+    sibling = os.path.abspath(os.path.join(repo, "..", "tests"))
+    if os.path.isdir(sibling):
+        return sibling
+    return os.path.join(repo, "tests")
+
+
 def load_rows(catalog_path):
     """读 catalog.tsv，返回数据行 [(domain, path, tracked_items, kind)]。
 
@@ -78,12 +102,17 @@ def load_rows(catalog_path):
     return rows
 
 
-def check_catalog(repo, catalog_path):
+def check_catalog(repo, catalog_path, tests_root=None):
     """逐行复数；返回 (exit_code, deltas)。deltas: [(path, claimed, actual)]。"""
     rows = load_rows(catalog_path)
+    if tests_root is None:
+        tests_root = default_tests_root(repo, catalog_path)
     deltas = []
     for domain, path, tracked, kind in rows:
-        actual = count_tracked(repo, path)
+        if path == "tests" or path.startswith("tests/"):
+            actual = count_filesystem(tests_root, path[len("tests"):].lstrip("/"))
+        else:
+            actual = count_tracked(repo, path)
         if actual != tracked:
             deltas.append((path, tracked, actual))
     if deltas:
@@ -187,6 +216,7 @@ def selftest():
 def main(argv):
     repo = None
     catalog = None
+    tests_root = None
     mode_red = False
     it = iter(argv)
     for arg in it:
@@ -194,6 +224,8 @@ def main(argv):
             repo = next(it, None)
         elif arg == "--catalog":
             catalog = next(it, None)
+        elif arg == "--tests-root":
+            tests_root = next(it, None)
         elif arg == "--fixture-red":
             mode_red = True
         elif arg in ("-h", "--help"):
@@ -210,10 +242,14 @@ def main(argv):
             return 2
         if catalog is None:
             catalog = os.path.join(repo, CATALOG_REL)
+            if not os.path.isfile(catalog):
+                alt = os.path.abspath(os.path.join(repo, "..", "tests", "catalog.tsv"))
+                if os.path.isfile(alt):
+                    catalog = alt
         if not os.path.isfile(catalog):
             sys.stderr.write("catalog not found: %s\n" % catalog)
             return 2
-        code, _ = check_catalog(repo, catalog)
+        code, _ = check_catalog(repo, catalog, tests_root)
         return code
     return selftest()
 

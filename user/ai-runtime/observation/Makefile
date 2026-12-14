@@ -34,14 +34,14 @@ $(bridge): bridge.c $(wire) wire.h ../../../user/shared/include/desktop/componen
 	mkdir -p "$(BUILD_DIR)"
 	$(CC) $(CPPFLAGS) $(core_flags) $(CFLAGS) $(LDFLAGS) bridge.c $(wire) $(core) $(sqlite) $(LDLIBS) -lm -lpthread -o "$@"
 
-$(fixture): ../../../tests/harness/test_occ_database.c $(json) $(json_header) $(core) $(core_headers) $(sqlite)
+$(fixture): ../../../../tests/harness/test_occ_database.c $(json) $(json_header) $(core) $(core_headers) $(sqlite)
 	mkdir -p "$(BUILD_DIR)"
-	$(CC) $(CPPFLAGS) $(core_flags) $(CFLAGS) $(LDFLAGS) ../../../tests/harness/test_occ_database.c $(json) $(core) $(sqlite) $(LDLIBS) -lm -lpthread -o "$@"
+	$(CC) $(CPPFLAGS) $(core_flags) $(CFLAGS) $(LDFLAGS) ../../../../tests/harness/test_occ_database.c $(json) $(core) $(sqlite) $(LDLIBS) -lm -lpthread -o "$@"
 
 test: $(preview) $(bridge) $(fixture)
-	python3 ../../../tests/ai-runtime/observation/test_watch.py "$(preview)"
-	python3 ../../../tests/ai-runtime/observation/test_bridge.py "$(bridge)" "$(preview)" "$(fixture)"
+	python3 ../../../../tests/ai-runtime/observation/test_watch.py "$(preview)"
+	python3 ../../../../tests/ai-runtime/observation/test_bridge.py "$(bridge)" "$(preview)" "$(fixture)"
 
 # Explicit L1 check using uniquely named runtime-only user units.
 test-systemd: $(preview) $(bridge) $(fixture)
-	python3 ../../../tests/ai-runtime/observation/test_systemd.py "$(bridge)" "$(preview)" "$(fixture)"
+	python3 ../../../../tests/ai-runtime/observation/test_systemd.py "$(bridge)" "$(preview)" "$(fixture)"

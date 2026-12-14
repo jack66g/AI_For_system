@@ -85,6 +85,33 @@ import audit_capabilities as OLD      # noqa: E402  97 对象/36 缺口目录只
 SCHEMA = "aik-occ-audit/1"
 BASELINE_REL = os.path.join("docs", "architecture", "ai-runtime", "occ-capability-baseline.json")
 
+
+def docs_root(repo):
+    """docs tree root: in-repo when present, otherwise the sibling ../docs."""
+    local = os.path.join(repo, "docs")
+    if os.path.isdir(local):
+        return local
+    sibling = os.path.abspath(os.path.join(repo, "..", "docs"))
+    if os.path.isdir(sibling):
+        return sibling
+    return local
+
+
+def tests_root(repo):
+    """tests tree root: in-repo when present, otherwise the sibling ../tests."""
+    local = os.path.join(repo, "tests")
+    if os.path.isdir(local):
+        return local
+    sibling = os.path.abspath(os.path.join(repo, "..", "tests"))
+    if os.path.isdir(sibling):
+        return sibling
+    return local
+
+
+def baseline_path(repo):
+    return os.path.join(docs_root(repo), "architecture", "ai-runtime",
+                        "occ-capability-baseline.json")
+
 SB = "aik-sandbox.c"
 TC = "tools.c"
 EV_PIDNS = SB + ":2832-2835,2301-2304（CLONE_NEWPID + 新挂 procfs：只见沙箱自身进程）"
@@ -1747,7 +1774,8 @@ def build_report(repo, admin_sandbox, reach=None):
     facts = source_facts(repo)
     scen = set()
     try:
-        with open(os.path.join(repo, P_SCEN), "r", encoding="utf-8") as f:
+        with open(os.path.join(tests_root(repo), "ai-runtime", "suite",
+                               "usage", "scenarios.json"), "r", encoding="utf-8") as f:
             scen = {s["id"] for s in json.load(f)["scenarios"]}
     except (OSError, ValueError, KeyError, TypeError):
         pass
@@ -3129,7 +3157,7 @@ def main(argv=None):
     if not os.path.isfile(os.path.join(repo, P_TOOLS)):
         sys.stderr.write("audit_occ_capabilities: %s 下找不到 %s\n" % (repo, P_TOOLS))
         return 2
-    bpath = os.path.join(repo, BASELINE_REL)
+    bpath = baseline_path(repo)
     base = None
     if os.path.isfile(bpath):
         try:

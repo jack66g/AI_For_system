@@ -2,7 +2,7 @@
 #
 # 在仓根执行（细节与前置条件见 BUILD.md 第 0 节）：
 #   make world   构建全部一方用户态件（依赖序串行；任一步失败即停）
-#   make test    聚合测试：tests/run_all.sh + 六套记忆门禁 + 出厂能力审计
+#   make test    聚合测试：../tests/ai-runtime/suite/run_all.sh + 六套记忆门禁 + 出厂能力审计
 #                + world 产物核对下限的单元测试，给统一汇总；任一项红即退出
 #                非零并逐项列出失败名
 #   make check   轻量门（不构建）：树宪章 check_tree + 出厂能力审计
@@ -11,7 +11,7 @@
 #   make clean   只清构建产物（复用各子目录 clean；不删仓内跟踪的同源锚二进制，
 #                不碰出厂树）
 #
-# 纪律（docs/standards/tree-charter.md）：
+# 纪律（../docs/standards/tree-charter.md）：
 #   - 本文件不写死任何构建机绝对路径：一律 $(CURDIR) / $(HOME) / 可覆盖变量。
 #   - 新增的 CC 与 CXX 两行导出只展开 $(CURDIR)，不引入任何构建机绝对路径。
 #   - 组件清单与依赖顺序单点在本文件；子 Makefile 的规则语义零修改。
@@ -27,6 +27,7 @@ export CXX := c++ -ffile-prefix-map=$(CURDIR)=.
 AI_RUNTIME := user/ai-runtime
 INPUT_METHOD := user/input-method
 SERVICES := user/services
+TESTS_DIR ?= $(abspath ../tests)
 
 # ---- make iso 的输入（全部可用环境变量/命令行覆盖）----------------------
 VERSION_FILE   ?= build/VERSION
@@ -138,13 +139,13 @@ world:
 #   注：run_all 自 7126c14 起内含同一个 audit_occ_capabilities --check 门；
 #       顶层按其任务书列为独立项再跑一次（1 秒静态检查），便于单看该项判定。
 #   不重复的：六套记忆门禁各跑一次（engine 只链接 store 等库，不重跑其测试）。
-#   world 产物核对单测（tests/tools/test_check_world_artifacts.sh）测的是 world 收尾
+#   world 产物核对单测（../tests/tools/test_check_world_artifacts.sh）测的是 world 收尾
 #       调用的 tools/check_world_artifacts.sh 的判定合同：临时目录自管（设
 #       TMPDIR 沿用，未设在当前目录自建私有目录、结束即删），不碰真产物。
 #   tools-tests：tools/check_commits.py（每笔提交说明的门）的自测逐件显式列出，
 #       不走 unittest discover——该自测把 sys.argv[1] 当可选被测工具路径，而
-#       discover 模式下 argv[1] 是字面量 discover，导入即退 2（tests/tools/
-#       现仅此一件 test_*.py；tests/Makefile 的 tools 目标跑同一条命令）。
+#       discover 模式下 argv[1] 是字面量 discover，导入即退 2（../tests/tools/
+#       现仅此一件 test_*.py；../tests/Makefile 的 tools 目标跑同一条命令）。
 # ===========================================================================
 test:
 	@set -u; pass=0; fail=0; failed=""; \
@@ -154,15 +155,15 @@ test:
 		if "$$@"; then printf 'PASS  %s\n' "$$n"; pass=$$((pass+1)); \
 		else printf 'FAIL  %s\n' "$$n"; fail=$$((fail+1)); failed="$$failed $$n"; fi; \
 	}; \
-	run run_all bash tests/ai-runtime/suite/run_all.sh; \
+	run run_all bash $(TESTS_DIR)/ai-runtime/suite/run_all.sh; \
 	for d in $(MEM_GATES); do \
 		run "mem-$${d%%:*}" $(MAKE) -C "$${d#*:}" -j1 test; \
 	done; \
 	run audit-occ-capabilities python3 tools/audit_occ_capabilities.py --check; \
 	run third-party-lock-selftest python3 build/third_party_lock.py --selftest; \
 	run build-repro-compare-selftest python3 build/build_repro_compare.py --selftest; \
-	run world-artifacts-check sh tests/tools/test_check_world_artifacts.sh; \
-	run tools-tests python3 -I -B tests/tools/test_check_commits.py; \
+	run world-artifacts-check sh $(TESTS_DIR)/tools/test_check_world_artifacts.sh; \
+	run tools-tests python3 -I -B $(TESTS_DIR)/tools/test_check_commits.py; \
 	printf '\nSUMMARY: pass=%d fail=%d\n' "$$pass" "$$fail"; \
 	if [ "$$fail" -ne 0 ]; then printf 'FAILED:%s\n' "$$failed"; exit 1; fi; \
 	echo "ALL PASS"
@@ -224,8 +225,8 @@ iso-precheck:
 
 # ============================================================================
 # make source-package —— 源码包（从对象库出，不读工作区未跟踪件）
-#   定义只有一条：全部被跟踪文件，去掉 tests/；docs 在包里。对没有工作区
-#   改动的树，包内容只取决于 HEAD，逐字节可复现。
+#   定义只有一条：本源码仓（system/）全部被跟踪文件；docs/ 与 tests/ 已拆到
+#   工作区顶层，不在包里。对没有工作区改动的树，包内容只取决于 HEAD，逐字节可复现。
 #   输出目录用 AIK_SOURCE_PKG_OUT 覆盖；不给则落到构建目录之外的系统临时
 #   目录（mktemp -d 现造）。不写死任何家目录路径，不构建任何件。
 # ============================================================================
@@ -237,8 +238,8 @@ source-package:
 	mkdir -p "$$out"; \
 	head=$$(git --no-optional-locks rev-parse --short HEAD); \
 	tar_name="$$out/aik-source-$$head.tar"; \
-	git --no-optional-locks archive --format=tar --output="$$tar_name" HEAD ':(exclude)tests'; \
-	echo "source-package: $$tar_name (every tracked file minus tests/; docs included)"
+	git --no-optional-locks archive --format=tar --output="$$tar_name" HEAD; \
+	echo "source-package: $$tar_name (every tracked file in the source repository; docs/ and tests/ live outside the repo)"
 
 # ===========================================================================
 # make clean —— 只清构建产物

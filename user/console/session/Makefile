@@ -3,7 +3,7 @@ CC ?= cc
 CFLAGS ?= -O2
 CFLAGS += -std=c11 -Wall -Wextra -Werror
 
-TEST := ../../../tests/console/test_aik_seat_display
+TEST := ../../../../tests/console/test_aik_seat_display
 
 .PHONY: all clean test
 all: aik-seat-audio aik-seat-display

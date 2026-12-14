@@ -25,7 +25,7 @@ BINS := autocondensed autocondense-mcp autocondense-hook
 
 SRCS := $(wildcard ac*.c)
 OBJS := $(SRCS:.c=.o)
-TEST_SOURCE := ../../../tests/ai-runtime/context
+TEST_SOURCE := ../../../../tests/ai-runtime/context
 TEST_SRCS := $(wildcard $(TEST_SOURCE)/test_ac*.c)
 TESTS := $(addprefix obj/,$(notdir $(TEST_SRCS:.c=)))
 
