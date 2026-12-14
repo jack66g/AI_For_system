@@ -17,7 +17,7 @@
 | 构建与打包 | [构建入口](../BUILD.md) | 构建与打包正文归 docs/build/（归位单落位：出厂来源、第三方锁、可复现构建、出厂树盘点） |
 | 设计稿 | [designs](designs/desktop/files-tools/review-main.md) | 设计稿与调研，按专题分目录（designs/<专题>/） |
 | 决策记录 | [decisions](decisions/act-lease-rulings.md) | 一拍板一份：[act 租约写面](decisions/act-lease-rulings.md) · [AI 文件工具](decisions/files-tools-rulings.md) · [多语言追认](decisions/i18n-adopted-answers.md) · [DEC-10 组件卸载](decisions/DEC-10-component-uninstall.md) |
-| 规范与通则 | [standards](standards/documentation-standard.md) | [文档规范](standards/documentation-standard.md) · [文档原则与完成判据](standards/doc-principles.md) · [零丢失规则](standards/zero-loss-rules.md) · [桌面英文文案规范](standards/desktop-en-strings.md)；树宪章与源码树手册拆分件随归位单落位本目录 |
+| 规范与通则 | [standards](standards/documentation-standard.md) | [文档规范](standards/documentation-standard.md) · [工程化规矩](standards/engineering-rules.md) · [文档原则与完成判据](standards/doc-principles.md) · [零丢失规则](standards/zero-loss-rules.md) · [桌面英文文案规范](standards/desktop-en-strings.md)；树宪章与源码树手册拆分件随归位单落位本目录 |
 | 归档 | archive/（入口页随归档层第二批立） | 冻结与已替代材料；只进不改，带索引 |
 
 [文档规范](standards/documentation-standard.md) · [构建入口](../BUILD.md) · [安全模型](../SECURITY.md)

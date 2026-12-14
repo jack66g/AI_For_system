@@ -1,6 +1,7 @@
 # AIKernel 工程文件树手册
 
 适用范围为仓内源码、测试、出厂配方与制品。需求、验收和待办查主任务书。每天的工作记录按上海日期进入 `docs/ledger/daily/YYYY/YYYY-MM-DD.md`。
+改树、搬动、提交与评审的规矩索引见 [工程化规矩](engineering-rules.md)（本目录）。
 
 ## 1. 系统边界
 

@@ -3,6 +3,7 @@
 # AIKernel 树宪章（TREE CHARTER）
 
 > **地位**：本文件规定「什么可以进这棵树」。它不是教程，是准入法。
+> **条目总纲**：改树、搬动、提交与评审的规矩索引见 [工程化规矩](engineering-rules.md)（本目录）。
 > **配套门禁**：`tools/check_tree.sh`——第 4 节的每个检查项与它一一对应，任一项 FAIL 即退出码非 0；
 > 已挂进 `tests/ai-runtime/suite/run_all.sh`，门名 `tree-charter`。
 > **口径**：出厂运行时全 C；开发 / 测试 / 构建工具链允许 Python。
