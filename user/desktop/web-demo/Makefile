@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0
 #
-# agent/ai/desktop/Makefile - T6b/T6c desktop/server.py C 化
+# user/desktop/web-demo/Makefile - T6b/T6c desktop/server.py C 化
 #
 # 依赖 store 的 JSON DOM(aik_json*/aik_json_dtoa)与 libm/libpthread。
 # B5/W2 起桌面聊天走 `occ --desktop-chat` 子进程（席位用户身份），
@@ -8,9 +8,9 @@
 # third_party/mbedtls 已从本组件移除（不再出网，也不再需要 TLS 底座）。
 # 源文件通配 dt*.c 入库;测试三件在 tests/desktop/web-demo/tests，显式清单出二进制。
 #
-#   make -C agent/ai/desktop -j1 all
-#   make -C agent/ai/desktop -j1 test
-#   make -C agent/ai/desktop -j1 tests/test_dtchat
+#   make -C user/desktop/web-demo -j1 all
+#   make -C user/desktop/web-demo -j1 test
+#   make -C user/desktop/web-demo -j1 tests/test_dtchat
 
 .NOTPARALLEL:
 

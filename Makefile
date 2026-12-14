@@ -85,7 +85,7 @@ help:
 # make world —— 全部一方用户态件，依赖序串行
 #   1) mbedTLS 静态库（user/ai-runtime/Makefile 的 mbedtls 目标，存在即短路）
 #   2) 记忆层静态库：store → space → retrieval → smeconfig → engine
-#   3) agent/ai 主件：aik-sandbox、aik-compat、aik-gcm
+#   3) user/ai-runtime 主件：aik-sandbox、aik-compat、aik-gcm
 #      （aikernel-shell/ai 自 B2 起退役：不进 world/出厂，显式目标保留供开发）
 #   4) aistreamd（同目录出 aik-pqdump）
 #   5) occ（含 occ_tui 对象）
@@ -101,7 +101,7 @@ world:
 	$(MAKE) -C user/sme/retrieval -j1 all
 	$(MAKE) -C user/sme/config -j1 all
 	$(MAKE) -C user/sme/engine -j1 all
-	@echo "== [world] 3/7 agent/ai 主件（aik-sandbox / aik-compat / aik-gcm）=="
+	@echo "== [world] 3/7 user/ai-runtime 主件（aik-sandbox / aik-compat / aik-gcm）=="
 	$(MAKE) -C $(AI_RUNTIME) -j1 aik-sandbox aik-compat aik-gcm
 	@echo "== [world] 4/7 aistreamd（含 ai_inject / pq_dump 测试驱动与 aik-pqdump）=="
 	$(MAKE) -C $(SERVICES)/event-stream -j1 all
@@ -166,7 +166,7 @@ test:
 # make check —— 轻量门，不构建
 # ===========================================================================
 check:
-	@echo "== [check] 树宪章（user/ai-runtime/executor/check_tree.sh）=="
+	@echo "== [check] 树宪章（tools/check_tree.sh）=="
 	bash tools/check_tree.sh
 	@echo "== [check] 出厂能力审计（audit_occ_capabilities --check）=="
 	python3 tools/audit_occ_capabilities.py --check
@@ -252,7 +252,7 @@ clean:
 	$(MAKE) -C $(SERVICES)/tls-gateway clean; \
 	$(MAKE) -C $(INPUT_METHOD)/aikime clean; \
 	$(MAKE) -C user/ai-runtime/context clean; \
-	echo "-- clean $(AGENT_AI)（ai / aikernel-shell / aik-sandbox / aik-compat / aik-gcm）"; \
+	echo "-- clean $(AI_RUNTIME)（aikernel-shell / ai / aik-sandbox / aik-compat / aik-gcm）"; \
 	$(MAKE) -C $(AI_RUNTIME) clean; \
 	echo "-- clean $(AI_RUNTIME)/occ 构建目录（保留入库同源锚 occ 二进制）"; \
 	$(MAKE) -C $(AI_RUNTIME)/occ clean BIN_OCC=; \
