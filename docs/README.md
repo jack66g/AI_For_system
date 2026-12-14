@@ -4,9 +4,9 @@
 > 适用：进入 docs/ 找任何文档时
 > 权威来源：本页只做导航，不抄状态数字；各正本见所引文档
 > 最后复核：2026-12-13
-> 接续文档：各分类入口；工作区根 README（任务表）与源码仓根 README（交付基线）
+> 接续文档：各分类入口；主任务书（任务表与状态行）与源码仓根 README（交付基线）
 
-现行执行从[主任务书](tasks/integrated-system/task-book.md)（状态见其任务状态表）和[每日台账](ledger/README.md)开始；接手先读工作区根 README 的任务表与主任务书的状态行。历史报告按各自的日期、版本和机器查阅。
+现行执行从[主任务书](tasks/integrated-system/task-book.md)（状态见其任务状态表）和[每日台账](ledger/README.md)开始；接手先读主任务书的任务表与状态行。历史报告按各自的日期、版本和机器查阅。
 
 | 分类 | 入口 | 内容 |
 | --- | --- | --- |
@@ -22,7 +22,7 @@
 
 [文档规范](standards/documentation-standard.md) · [构建入口](../BUILD.md) · [安全模型](../SECURITY.md)
 
-新增记录按上海日期打开[当天的台账](ledger/README.md)。全量盘点、清理与验收的现行安排见[工程治理任务书](tasks/governance/task-book.md)（文档整理与维护计划未完成的部分已并入其 GOV-04，收口后归档）。文档写法见[文档规范](standards/documentation-standard.md)。工作区分层与四类入口见工作区根 README。
+新增记录按上海日期打开[当天的台账](ledger/README.md)。全量盘点、清理与验收的现行安排见[工程治理任务书](tasks/governance/task-book.md)（文档整理与维护计划未完成的部分已并入其 GOV-04，收口后归档）。文档写法见[文档规范](standards/documentation-standard.md)。工作区分层与 L1 构建边界见[工程治理任务书](tasks/governance/task-book.md) §4.7。
 
 工作区记录执行过程。源码仓记录可随仓发布的架构、构建和接口契约。原 L1 长期镜像的旧波次、旧路线图与冻结材料统一从[档案入口](archive/README.md)进入，归档件处置以[清理台账](ledger/registers/archive-cleanup-2026-12.md)登记为准。
 

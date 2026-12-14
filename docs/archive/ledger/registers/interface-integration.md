@@ -8,7 +8,7 @@
 
 > **2026-11-25 核对**：任务归属以任务书 AIF-05、AIF-08 和 DEC-15 为准。
 > 下表保留 11-05 调查和当时裁决，末尾记录主仓 `6175dbb` 的四条勘误。
-> **2026-11-30 路径注记**：下表与勘误中的模块路径是 11-05/11-25 当时口径。源码归位后，`agent/ai/smehttp/` 在 `user/sme/`，`agent/ai/aistreamd/` 在 `user/services/event-stream/`，`agent/ai/core/ai_core.c` 在 `kernel/linux-agent/ai/core/ai_core.c`。现行路径以[工程文件树手册](../../../AIKernel/docs/architecture/engineering/source-tree-handbook.md)（源仓正本）为准，本册不改写历史条目。
+> **2026-11-30 路径注记**：下表与勘误中的模块路径是 11-05/11-25 当时口径。源码归位后，`agent/ai/smehttp/` 在 `user/sme/`，`agent/ai/aistreamd/` 在 `user/services/event-stream/`，`agent/ai/core/ai_core.c` 在 `kernel/linux-agent/ai/core/ai_core.c`。现行路径以[工程文件树手册](../../../standards/source-tree-handbook.md)（源仓正本）为准，本册不改写历史条目。
 
 ## 风险分级定义（C1–C7）
 

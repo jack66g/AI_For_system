@@ -174,7 +174,7 @@ docs/
 ```
 Windows 工作区根（**保持现址**：`C:\Users\<用户名>\Desktop\AIKernel_rescue`，不迁、不改名；下面几行是工作区内部的目标）
 ├── README.md、AGENTS.md     引导文档
-├── AIKernel/                产品源码仓的克隆，工作树集中放一处
+├── work/wt-gui-refresh/     产品源码仓的工作树，集中放一处
 ├── engineering/             工程脚本与验收记录（本地，不进 git；文档不在这里，在仓库的 `docs/`）
 ├── artifacts/               ISO、包、校验和，按版本
 ├── evidence/                截图、日志、录像，按步骤与日期
@@ -188,6 +188,8 @@ L1：~/aik/
 ├── artifacts/               构建出的 ISO 与包
 └── evidence/                门禁日志与证据，回收前暂存
 ```
+
+宿主不构建、构建只在 L1。
 
 同步规则：
 

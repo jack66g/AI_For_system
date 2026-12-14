@@ -78,7 +78,7 @@
 
 ## 5. 素材和阶段截图
 
-- [原创素材清单、生成提示词和校验值](../../../AIKernel/user/desktop/native/assets/refresh-2026-12/README.md)包含山湖壁纸、六个应用图标和七个单色状态/动作图标。旧助手和指针资源按原生显隐、热点和对比度规则复用。原创素材在两个屏幕比例、浅深背景和 16/20/24 px 图标显示上检查后进入原生构建。
+- [原创素材清单、生成提示词和校验值](../../../user/desktop/native/assets/refresh-2026-12/README.md)包含山湖壁纸、六个应用图标和七个单色状态/动作图标。旧助手和指针资源按原生显隐、热点和对比度规则复用。原创素材在两个屏幕比例、浅深背景和 16/20/24 px 图标显示上检查后进入原生构建。
 - 本次准备留证见[素材预览截图](../../../artifacts/desktop-refresh-2026-12/preparation/01-assets.png)、[设计计划截图](../../../artifacts/desktop-refresh-2026-12/preparation/02-plan.png)和[逐项验收截图](../../../artifacts/desktop-refresh-2026-12/preparation/03-evidence-plan.png)。
 
 ## 6. 历史实现及证据

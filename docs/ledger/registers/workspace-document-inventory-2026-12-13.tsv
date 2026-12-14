@@ -1,75 +1,75 @@
 workspace_path	current_location	object_type	bytes	sha256
 .zcode/plans/plan-sess_22dc2cc1-3d0c-4a43-8031-b9b1627e53b6.md	tool-owned	file	8294	535aacc64f9677efe26ec357c4935983d06574f803638aeee8f707115069839a
-AIKernel/.m2a_tmp/AIPD-M2-DESIGN.md	source-mirror-local-material	file	12883	7287253ac24d33443481268e1d791860d374f33bbb92339f969dc2e739f3b609
-AIKernel/.w1_patches/W1-CHANGES.md	source-mirror-local-material	file	11071	60513b9499115500181cf9916a8045b67c9f030a9e82c592080ca84dbb66881b
-AIKernel/.w3/W3-CHANGES.md	source-mirror-local-material	file	14266	c8449f5d0bb27805f9b31d58205b490e79433dca35c84d9db80436b183c032c1
+AIKernel/.m2a_tmp/AIPD-M2-DESIGN.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	12883	7287253ac24d33443481268e1d791860d374f33bbb92339f969dc2e739f3b609
+AIKernel/.w1_patches/W1-CHANGES.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	11071	60513b9499115500181cf9916a8045b67c9f030a9e82c592080ca84dbb66881b
+AIKernel/.w3/W3-CHANGES.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	14266	c8449f5d0bb27805f9b31d58205b490e79433dca35c84d9db80436b183c032c1
 AIKernel/agent/ai/CHANGELOG-W48B.md	retired: L1 ~/archive/repo-retired-2026-11-30/CHANGELOG-W48B.md	file	6918	1620993f09d3bd317f4200ee27e581fd7f0469dfc5d2dd311e404f6a105dafcf
 AIKernel/agent/ai/README-dead-code-w48.md	retired: L1 ~/archive/repo-retired-2026-11-30/README-dead-code-w48.md	file	863	91e8e576f83250feb704956a6d9382d8dda9ac8ecb8b7cf9213d050abdb140db
-AIKernel/BUILD.md	source-mirror	file	48277	e4f428e2bffc99dc9816ef472db116f3c6613d6edadd55dbab61ea720dc83f20
-AIKernel/build/FACTORY-PROVENANCE.md	source-mirror	file	17105	62708e203d310076a2f9036de39a54c252bc903cb9fc1f4594865eaef911c0eb
-AIKernel/build/README.md	source-mirror	file	6212	e8e543072a10003c164551591ccc03fea271ae7a7c38c4e07e027c2027ee137d
-AIKernel/build/THIRD-PARTY-LOCKS.md	source-mirror	file	19398	e10773c4940df97ae2c87f18da7eada90da07537f317df4baee6adf7170edc38
-AIKernel/docs/architecture/ai-runtime/capability-matrix.md	source-mirror	file	13780	6c42379863eca687eb0c2ce6974b4adf8ae02724bf306bdde8f9ce822e4c6ae9
-AIKernel/docs/architecture/ai-runtime/occ-capability-baseline.md	source-mirror	file	128698	c0c11fc2679b06bcbcff22c3289cbe68655db7155562cdb54ead7e7de1c66bc7
-AIKernel/docs/architecture/ai-runtime/occ-protocol-v0.md	source-mirror	file	50840	e66055edca6ba19443438a7e548cc3ad5cf7c74acd91ced9f7ceb49819c95073
-AIKernel/docs/architecture/console/console-stability.md	source-mirror	file	19190	978e7fa24c9ba59ff88ff7f17f580ccdee7eaf25fed2c0e939be9092aeda2250
-AIKernel/docs/architecture/desktop/canvas-protocol-v0.md	source-mirror	file	32265	277542e5ab205823b185a1a975ba79899eee4d130d42dcd2d88934c4b1f873bd
-AIKernel/docs/architecture/desktop/component-contract.md	source-mirror	file	29456	db9f600bb8d1de153754f8120ca7389ffcab0b72f2f90e21ff395ac49f7c479b
-AIKernel/docs/architecture/engineering/build-reproducibility.md	source-mirror	file	18282	82cb6ecf25dcfb548806e3d67b590e29c76e2a52dbec0796a5e221d40843d2c7
-AIKernel/docs/architecture/engineering/source-tree-handbook.md	source-mirror	file	11146	eccd82487e1945d8bd417a8f3f06332cb70b3b4c3e9354843902c81b63526909
-AIKernel/docs/architecture/engineering/tree-charter.md	source-mirror	file	16247	dae67ed0aedd410a3edd27772dc6cb6c61cde6d4ae68ba87a20f522e77ccf921
-AIKernel/docs/architecture/factory/factory-tree-components.md	source-mirror	file	38674	901ecb62a55d3cdef28e1f07dbce10a4914309cadff1292907bd411ae230bee2
-AIKernel/docs/architecture/memory/upstream-baseline.md	source-mirror	file	19911	41afd6d9ddd4e152c75179d8de3c9a78c9b795829acdfdb839875ba5c609eafd
-AIKernel/docs/architecture/README.md	source-mirror	file	1545	8026c2abf1fe040e388dcb6eeeb9a1529134d783fff5b29fe83b5f28fbf333d5
-AIKernel/docs/architecture/system/system-architecture.md	source-mirror	file	14267	286762e80d7f6e6a5bbaaf9272c752f4e719c2628780320581eb0475e9301bd7
-AIKernel/docs/architecture/telemetry/trace-schema.md	source-mirror	file	9444	34bbef9396ea4e40c6697c62ef28a678012aba31a4b366ea12d6cf6bbcb0e419
-AIKernel/docs/documentation-standard.md	source-mirror	file	3641	f762ca82cc3b10a7c78f066255f2e11229b477402e823e62d747088b4d794042
-AIKernel/docs/ledger/daily/2026/2026-11-29.md	source-mirror	file	479	45073d94e8bd38de4b4c7eeb068a1921f1d6b528f05b3918022761ab4fd5ed0c
-AIKernel/docs/ledger/history/memory-factory-validation.md	source-mirror	file	19014	104d0c0de07a9cf3120b969884580f514cd08dcd9a394f0f728d4481595d9c3e
-AIKernel/docs/ledger/history/orch-e10-model-call-log.md	source-mirror	file	14176	166e3e9cb0bc955713c54d17b52c65f54d07b995fe0a4862466446e27d0aafdf
-AIKernel/docs/ledger/README.md	source-mirror	file	966	c3bbcade1d5e0ceac7cd3cac3da0b547250b8653afd9e50440fd885fc68672fa
-AIKernel/docs/misc/archive/agent-architecture-entry.md	source-mirror	file	877	63c1114575c1d97e86084baed28c291d204c5e0060894bca3cf21a011c199b6c
-AIKernel/docs/misc/archive/kernel-interface-freeze.md	source-mirror	file	1957	8a9379bb890d76422ad57662491be7c397facc2f1dca2ea079cffe3a4da62b26
-AIKernel/docs/misc/archive/source-cleanup-audit.md	source-mirror	file	5948	8b4bdb393fc44c8bc82be33aed05084d581695da088368c50b8f3b5d322a302a
-AIKernel/docs/misc/archive/w74-lease-design.md	source-mirror	file	16316	f4c790866d752f1a863f37d5b5a7b7ea35a84f419ceffce1272f537b903be4b6
-AIKernel/docs/misc/archive/w75-capability-gaps.md	source-mirror	file	17589	fc1208ddc8f175e974f22e053b7594f8029760f592a8fe8ebf2b2f89f0ca0605
-AIKernel/docs/misc/archive/w75-observability-matrix.md	source-mirror	file	26846	aec28c5cb2f7a77a0ad59c5464f8a08ceb4f175da139f30863cea760890bf796
-AIKernel/docs/misc/archive/w76-desktop-demo.md	source-mirror	file	11400	f6fc31257637ae7d4d12761a9212f22e1e4fdc7ddd633b93c82c01b7c9123112
-AIKernel/docs/misc/archive/w76-matrix-patch.md	source-mirror	file	5659	e69d441eb97e5d1c99fbbb86a795e4d17e9ceda592d9c7ce28219d2b4820df37
-AIKernel/docs/misc/archive/w77-offline-design.md	source-mirror	file	11330	6e725db92390e45ad44114a16fc0c3302a5f112cd71115f255c01833342f4e9c
-AIKernel/docs/misc/README.md	source-mirror	file	831	2f35e63c3c5b419e7808eb0911f05525e4a5a17468a6756cc70e4b57bddaf7f5
-AIKernel/docs/plans/console/README.md	source-mirror	file	612	d9da2883f3d65d3949014acca1604aaf8af6e11c15217abb51138df71f844e4a
-AIKernel/docs/plans/gui/README.md	source-mirror	file	2535	4267b55b3a6895ad03f4a592410d590f6962f2f0612840c4b99477f4bed64f8c
-AIKernel/docs/plans/integrated-system/README.md	source-mirror	file	846	c0f7cbb8905d69a1363e10838e17de7e585fb03b797437908a95c8daca5e20d5
-AIKernel/docs/plans/README.md	source-mirror	file	376	10dfe13ba638b8a06ed2a7d7609eb0700b570d8012b80a20c539240ebdeb477c
-AIKernel/docs/README.md	source-mirror	file	678	b7ca749071ae1aa6a3ce1ab2680802c312e679b8d7c261e0ecd802a62e3af835
-AIKernel/factory/README.md	source-mirror	file	9754	cfd2b177fc0c0728f41a9abfa8b8446b976fb08b87d08516cdcab3f72bc90029
-AIKernel/kernel/framework/ARCHITECTURE.md	source-mirror	file	81926	fd6b70802fbbae96c42abf371195c1ea46e41f8f9850f6caaa4941aedb4ebfb1
-AIKernel/kernel/framework/CHANGELOG.md	source-mirror	file	21578	2cd4aa0f8d186d182d11a62e2fb8acd82865e3886673986c9af67378857e1284
-AIKernel/kernel/overlays/README.md	source-mirror	file	9530	a789b7fd33012065a38e4bc3069bbdadeef2178909ac5e9182a916115af7aa67
-AIKernel/kernel/patches/SERIES.md	source-mirror	file	726	3f72b8b7636ab6729037d817e2b37eef7cde8bb7cad8f5b803869c26b13f0630
-AIKernel/README.md	source-mirror	file	8125	757c4f263bd88670dd9a7dc43fa5b327a2d08c572487b2cbf54b95f7744db4d1
-AIKernel/SECURITY.md	source-mirror	file	3870	b8e470d5950aaaa8cc786d79f0a4a8119b85f787c6ca4cb6283851171056b424
+AIKernel/BUILD.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	48277	e4f428e2bffc99dc9816ef472db116f3c6613d6edadd55dbab61ea720dc83f20
+AIKernel/build/FACTORY-PROVENANCE.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	17105	62708e203d310076a2f9036de39a54c252bc903cb9fc1f4594865eaef911c0eb
+AIKernel/build/README.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	6212	e8e543072a10003c164551591ccc03fea271ae7a7c38c4e07e027c2027ee137d
+AIKernel/build/THIRD-PARTY-LOCKS.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	19398	e10773c4940df97ae2c87f18da7eada90da07537f317df4baee6adf7170edc38
+AIKernel/docs/architecture/ai-runtime/capability-matrix.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	13780	6c42379863eca687eb0c2ce6974b4adf8ae02724bf306bdde8f9ce822e4c6ae9
+AIKernel/docs/architecture/ai-runtime/occ-capability-baseline.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	128698	c0c11fc2679b06bcbcff22c3289cbe68655db7155562cdb54ead7e7de1c66bc7
+AIKernel/docs/architecture/ai-runtime/occ-protocol-v0.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	50840	e66055edca6ba19443438a7e548cc3ad5cf7c74acd91ced9f7ceb49819c95073
+AIKernel/docs/architecture/console/console-stability.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	19190	978e7fa24c9ba59ff88ff7f17f580ccdee7eaf25fed2c0e939be9092aeda2250
+AIKernel/docs/architecture/desktop/canvas-protocol-v0.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	32265	277542e5ab205823b185a1a975ba79899eee4d130d42dcd2d88934c4b1f873bd
+AIKernel/docs/architecture/desktop/component-contract.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	29456	db9f600bb8d1de153754f8120ca7389ffcab0b72f2f90e21ff395ac49f7c479b
+AIKernel/docs/architecture/engineering/build-reproducibility.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	18282	82cb6ecf25dcfb548806e3d67b590e29c76e2a52dbec0796a5e221d40843d2c7
+AIKernel/docs/architecture/engineering/source-tree-handbook.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	11146	eccd82487e1945d8bd417a8f3f06332cb70b3b4c3e9354843902c81b63526909
+AIKernel/docs/architecture/engineering/tree-charter.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	16247	dae67ed0aedd410a3edd27772dc6cb6c61cde6d4ae68ba87a20f522e77ccf921
+AIKernel/docs/architecture/factory/factory-tree-components.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	38674	901ecb62a55d3cdef28e1f07dbce10a4914309cadff1292907bd411ae230bee2
+AIKernel/docs/architecture/memory/upstream-baseline.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	19911	41afd6d9ddd4e152c75179d8de3c9a78c9b795829acdfdb839875ba5c609eafd
+AIKernel/docs/architecture/README.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	1545	8026c2abf1fe040e388dcb6eeeb9a1529134d783fff5b29fe83b5f28fbf333d5
+AIKernel/docs/architecture/system/system-architecture.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	14267	286762e80d7f6e6a5bbaaf9272c752f4e719c2628780320581eb0475e9301bd7
+AIKernel/docs/architecture/telemetry/trace-schema.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	9444	34bbef9396ea4e40c6697c62ef28a678012aba31a4b366ea12d6cf6bbcb0e419
+AIKernel/docs/documentation-standard.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	3641	f762ca82cc3b10a7c78f066255f2e11229b477402e823e62d747088b4d794042
+AIKernel/docs/ledger/daily/2026/2026-11-29.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	479	45073d94e8bd38de4b4c7eeb068a1921f1d6b528f05b3918022761ab4fd5ed0c
+AIKernel/docs/ledger/history/memory-factory-validation.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	19014	104d0c0de07a9cf3120b969884580f514cd08dcd9a394f0f728d4481595d9c3e
+AIKernel/docs/ledger/history/orch-e10-model-call-log.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	14176	166e3e9cb0bc955713c54d17b52c65f54d07b995fe0a4862466446e27d0aafdf
+AIKernel/docs/ledger/README.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	966	c3bbcade1d5e0ceac7cd3cac3da0b547250b8653afd9e50440fd885fc68672fa
+AIKernel/docs/misc/archive/agent-architecture-entry.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	877	63c1114575c1d97e86084baed28c291d204c5e0060894bca3cf21a011c199b6c
+AIKernel/docs/misc/archive/kernel-interface-freeze.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	1957	8a9379bb890d76422ad57662491be7c397facc2f1dca2ea079cffe3a4da62b26
+AIKernel/docs/misc/archive/source-cleanup-audit.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	5948	8b4bdb393fc44c8bc82be33aed05084d581695da088368c50b8f3b5d322a302a
+AIKernel/docs/misc/archive/w74-lease-design.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	16316	f4c790866d752f1a863f37d5b5a7b7ea35a84f419ceffce1272f537b903be4b6
+AIKernel/docs/misc/archive/w75-capability-gaps.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	17589	fc1208ddc8f175e974f22e053b7594f8029760f592a8fe8ebf2b2f89f0ca0605
+AIKernel/docs/misc/archive/w75-observability-matrix.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	26846	aec28c5cb2f7a77a0ad59c5464f8a08ceb4f175da139f30863cea760890bf796
+AIKernel/docs/misc/archive/w76-desktop-demo.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	11400	f6fc31257637ae7d4d12761a9212f22e1e4fdc7ddd633b93c82c01b7c9123112
+AIKernel/docs/misc/archive/w76-matrix-patch.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	5659	e69d441eb97e5d1c99fbbb86a795e4d17e9ceda592d9c7ce28219d2b4820df37
+AIKernel/docs/misc/archive/w77-offline-design.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	11330	6e725db92390e45ad44114a16fc0c3302a5f112cd71115f255c01833342f4e9c
+AIKernel/docs/misc/README.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	831	2f35e63c3c5b419e7808eb0911f05525e4a5a17468a6756cc70e4b57bddaf7f5
+AIKernel/docs/plans/console/README.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	612	d9da2883f3d65d3949014acca1604aaf8af6e11c15217abb51138df71f844e4a
+AIKernel/docs/plans/gui/README.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	2535	4267b55b3a6895ad03f4a592410d590f6962f2f0612840c4b99477f4bed64f8c
+AIKernel/docs/plans/integrated-system/README.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	846	c0f7cbb8905d69a1363e10838e17de7e585fb03b797437908a95c8daca5e20d5
+AIKernel/docs/plans/README.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	376	10dfe13ba638b8a06ed2a7d7609eb0700b570d8012b80a20c539240ebdeb477c
+AIKernel/docs/README.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	678	b7ca749071ae1aa6a3ce1ab2680802c312e679b8d7c261e0ecd802a62e3af835
+AIKernel/factory/README.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	9754	cfd2b177fc0c0728f41a9abfa8b8446b976fb08b87d08516cdcab3f72bc90029
+AIKernel/kernel/framework/ARCHITECTURE.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	81926	fd6b70802fbbae96c42abf371195c1ea46e41f8f9850f6caaa4941aedb4ebfb1
+AIKernel/kernel/framework/CHANGELOG.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	21578	2cd4aa0f8d186d182d11a62e2fb8acd82865e3886673986c9af67378857e1284
+AIKernel/kernel/overlays/README.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	9530	a789b7fd33012065a38e4bc3069bbdadeef2178909ac5e9182a916115af7aa67
+AIKernel/kernel/patches/SERIES.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	726	3f72b8b7636ab6729037d817e2b37eef7cde8bb7cad8f5b803869c26b13f0630
+AIKernel/README.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	8125	757c4f263bd88670dd9a7dc43fa5b327a2d08c572487b2cbf54b95f7744db4d1
+AIKernel/SECURITY.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	3870	b8e470d5950aaaa8cc786d79f0a4a8119b85f787c6ca4cb6283851171056b424
 AIKernel/SYSTEM-ARCHITECTURE.md	retired: repo history (removed 2026-11-30; see f6d2c65)	file	135	d681dded6304782136df62985638b446996574b4acce98af97609be74dd07c5d
-AIKernel/tests/ai-runtime/suite/usage/README.md	source-mirror	file	7362	eccaf22023163f10e9a3f2e6cf416c5f3947e55888831ffb64791a5f6dcf3ba6
-AIKernel/tests/README.md	source-mirror	file	1790	6be7bae8bd60f132bec06821809826ef52b2bbe9b5a1d90735d21d82f7466a72
-AIKernel/third_party/mbedtls/.github/ISSUE_TEMPLATE/bug_report.md	source-mirror	file	520	5daeb932b0b9c08e20f6713e7947047e549b191ecc29c4e3a2301a715ebf77e7
-AIKernel/third_party/mbedtls/.github/ISSUE_TEMPLATE/feature_request.md	source-mirror	file	206	02e9342dc3f0135d72147399b2b13b252c6707cc80c247a85e19567d4f4a9b9a
-AIKernel/third_party/mbedtls/.github/pull_request_template.md	source-mirror	file	1003	f05edf486ea0009c13db22631787e426c2ba7e204de1bd843ade626a6f7b54ec
-AIKernel/third_party/mbedtls/3rdparty/everest/README.md	source-mirror	file	1098	96a16739f1453480c84b1c787f0d48ea15c1d307af0a2e9baea4d98b0f1d83f2
-AIKernel/third_party/mbedtls/3rdparty/p256-m/p256-m/README.md	source-mirror	file	24023	ad5c8b957fd06e7969fa4a0f8831de6c29cc8c94efa73dc536922d636a9f862e
-AIKernel/third_party/mbedtls/3rdparty/p256-m/README.md	source-mirror	file	1002	9708f7be7a7775254eacf8d7b3b2961e0905d203bda67c8be95e61c471664e39
-AIKernel/third_party/mbedtls/BRANCHES.md	source-mirror	file	6006	841cb9c09d5932376069ecbc54aa12fd25c57494f96bbf82ee51b0c295e798e7
-AIKernel/third_party/mbedtls/BUGS.md	source-mirror	file	926	44d2e655fe6701ca9cab33d54d88a3af296ba01faf7f75ed99c36b0bc6c8a493
-AIKernel/third_party/mbedtls/configs/ext/README.md	source-mirror	file	1013	e9bf42c321be20ce740ce2693dbe1df3df17ff02e8f886c3af5cd022c5b31fac
-AIKernel/third_party/mbedtls/CONTRIBUTING.md	source-mirror	file	9628	43488e489eb3f0ab9bffc0a81b06eae786abf04ac2a89ecaec229c46c6787852
-AIKernel/third_party/mbedtls/README.md	source-mirror	file	21653	d24d0455f86cafb08d49f30327086ea20a1d02e09fd05e7b0d78ce84ae749fa7
-AIKernel/third_party/mbedtls/SECURITY.md	source-mirror	file	6297	f101fd93647d1d39077b9d6bd4d3b4c2a08ecc14400b7a28bb0f3c415db18a91
-AIKernel/third_party/mbedtls/SUPPORT.md	source-mirror	file	680	ac7f002b509f6f3f9d168d3f01c3193c2525ec1fc9f0df1b5c1933524fc61052
-AIKernel/third_party/sqlite3/PROVENANCE.md	source-mirror	file	939	4f45680e9fb877948df9d352722f2d922e10ffa5f7bc775adcc2c5cb87ce952d
-AIKernel/user/ai-runtime/cloud/tls_gateway/README.md	source-mirror	file	1468	6311e4d797ce4a0a5b4ba6e73d1f13bbe18a3f46e3077ce90423b351be2b03b9
-AIKernel/user/desktop/native/wallpapers/ASSETS.md	source-mirror	file	1885	e56227d84fa24026dec8a8580d4665f12cb92068940a3ad2f6016081b708a76f
-AIKernel/user/desktop/web-demo/README.md	source-mirror	file	10204	33cd1e4912572b995a4d09e1feda0b5f0d76c7d72365d375e978ddcb650e9fdf
+AIKernel/tests/ai-runtime/suite/usage/README.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	7362	eccaf22023163f10e9a3f2e6cf416c5f3947e55888831ffb64791a5f6dcf3ba6
+AIKernel/tests/README.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	1790	6be7bae8bd60f132bec06821809826ef52b2bbe9b5a1d90735d21d82f7466a72
+AIKernel/third_party/mbedtls/.github/ISSUE_TEMPLATE/bug_report.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	520	5daeb932b0b9c08e20f6713e7947047e549b191ecc29c4e3a2301a715ebf77e7
+AIKernel/third_party/mbedtls/.github/ISSUE_TEMPLATE/feature_request.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	206	02e9342dc3f0135d72147399b2b13b252c6707cc80c247a85e19567d4f4a9b9a
+AIKernel/third_party/mbedtls/.github/pull_request_template.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	1003	f05edf486ea0009c13db22631787e426c2ba7e204de1bd843ade626a6f7b54ec
+AIKernel/third_party/mbedtls/3rdparty/everest/README.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	1098	96a16739f1453480c84b1c787f0d48ea15c1d307af0a2e9baea4d98b0f1d83f2
+AIKernel/third_party/mbedtls/3rdparty/p256-m/p256-m/README.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	24023	ad5c8b957fd06e7969fa4a0f8831de6c29cc8c94efa73dc536922d636a9f862e
+AIKernel/third_party/mbedtls/3rdparty/p256-m/README.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	1002	9708f7be7a7775254eacf8d7b3b2961e0905d203bda67c8be95e61c471664e39
+AIKernel/third_party/mbedtls/BRANCHES.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	6006	841cb9c09d5932376069ecbc54aa12fd25c57494f96bbf82ee51b0c295e798e7
+AIKernel/third_party/mbedtls/BUGS.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	926	44d2e655fe6701ca9cab33d54d88a3af296ba01faf7f75ed99c36b0bc6c8a493
+AIKernel/third_party/mbedtls/configs/ext/README.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	1013	e9bf42c321be20ce740ce2693dbe1df3df17ff02e8f886c3af5cd022c5b31fac
+AIKernel/third_party/mbedtls/CONTRIBUTING.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	9628	43488e489eb3f0ab9bffc0a81b06eae786abf04ac2a89ecaec229c46c6787852
+AIKernel/third_party/mbedtls/README.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	21653	d24d0455f86cafb08d49f30327086ea20a1d02e09fd05e7b0d78ce84ae749fa7
+AIKernel/third_party/mbedtls/SECURITY.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	6297	f101fd93647d1d39077b9d6bd4d3b4c2a08ecc14400b7a28bb0f3c415db18a91
+AIKernel/third_party/mbedtls/SUPPORT.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	680	ac7f002b509f6f3f9d168d3f01c3193c2525ec1fc9f0df1b5c1933524fc61052
+AIKernel/third_party/sqlite3/PROVENANCE.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	939	4f45680e9fb877948df9d352722f2d922e10ffa5f7bc775adcc2c5cb87ce952d
+AIKernel/user/ai-runtime/cloud/tls_gateway/README.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	1468	6311e4d797ce4a0a5b4ba6e73d1f13bbe18a3f46e3077ce90423b351be2b03b9
+AIKernel/user/desktop/native/wallpapers/ASSETS.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	1885	e56227d84fa24026dec8a8580d4665f12cb92068940a3ad2f6016081b708a76f
+AIKernel/user/desktop/web-demo/README.md	retired: AIKernel checkout removed (workspace path no longer exists)	file	10204	33cd1e4912572b995a4d09e1feda0b5f0d76c7d72365d375e978ddcb650e9fdf
 archive/2026-11-30-root-workstations/README.md	archive-material	file	2775	aa8aff65e84dd2a47848577f952d9430ba237999ce39325b5ae1797529607708
 archive/staging-20261111/README.md	archive-material	file	1361	fb81e462357dc7b20196f4199fc30aaa5fb639e6004e896ac9458963e1dbecac
 archive/staging-20261111/w81e2/W81-RANGE.md	archive-material	file	18968	10d2b31f5daf52e7698d176040015ddaf93aac1601e81b9279941135c4f3e4f8
