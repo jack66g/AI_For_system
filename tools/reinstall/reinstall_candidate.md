@@ -7,8 +7,9 @@
 `AIKernel-gui-candidate-01`，且 vmx 文件名 / 目录名 / displayName / 解析后的完整路径
 （小写比对）任何一处含 `baseline` 或基线机名都会被拒——这些检查在任何会改变虚拟机
 状态的动作之前执行。所有路径都是显式必填参数，没有任何缺省值。12-09 的三个原脚本
-（`reinstall_vm_part1.py`、`reinstall_vm_part2.py`、`start_candidate.py`）保持原样，
-本脚本不依赖它们的缺省，也与 `vmctl.py`/`vmwin.py` 的缺省机器无关。
+（`reinstall_vm_part1.py`、`reinstall_vm_part2.py`、`start_candidate.py`）已不在
+工作区，本脚本不依赖它们的缺省（本目录的 VNC 封装 `vnc_ctl.py` 是 2026-12-15 的
+重建版，也非 12-14 之前的原件）。
 
 ## dry-run：缺省行为，什么都不执行
 
@@ -36,8 +37,10 @@
 
 - `vmrun.exe` 在 `C:\Program Files (x86)\VMware\VMware Workstation\`（真跑前检查）。
 - 终端建议用 UTF-8（Git Bash 默认即是）；脚本输出为 UTF-8。
-- 脚本运行时通过 `sys.path` 找到同目录的 `vnc_ctl.py`（运行目录需同时放
-  脚本与此封装；VNC 连接封装，只 import，不改它）。
+- 脚本运行时通过 `sys.path` 找到同目录的 `vnc_ctl.py`（VNC 连接封装，只
+  import，不改它）。它现在与脚本同目录、受版本管理（不再放在仓外）；自测
+  是 `python -I -B -X utf8 tools/reinstall/test_vnc_ctl.py`（假 RFB 服务端
+  上逐项对照，不连虚拟机）。
 
 ## check：只读预检
 
@@ -127,9 +130,9 @@ use:  AIK_VM=<displayName> AIK_VM_SSH=root@<地址>
 多余文件只提示不算败。没给 `--expect` 就打印一行「not verified against an expected
 list」。地址只打印到终端，不写进任何文件。
 
-SSH 私钥路径取家目录 `.ssh/aikernel_ed25519`（与 `vmctl.py` 同一把，路径可公开、
-内容不读）。`--known-hosts` 建议给 `accept/bin/cand_known_hosts.<批次名>`（新文件；
-若重跑，已接受过的密钥保留，不覆盖）。拒绝过一次主机密钥就删掉该新文件重跑。
+SSH 私钥路径取家目录 `.ssh/aikernel_ed25519`（路径可公开、内容不读）。`--known-hosts`
+建议给按批次命名的新文件（如 `cand_known_hosts.<批次名>`；若重跑，已接受过的密钥
+保留，不覆盖）。拒绝过一次主机密钥就删掉该新文件重跑。
 干跑模式（缺省，不带 `--execute`）下 start 记录 list / ssh 调用模板（地址脱敏）与
 轮询说明，不执行、不轮询。
 
@@ -155,7 +158,9 @@ SSH 私钥路径取家目录 `.ssh/aikernel_ed25519`（与 `vmctl.py` 同一把�
 - `python -m py_compile reinstall_candidate.py` 通过。
 - `--help`（顶层与 check/install/start 三层）通过；install/start 的帮助写明「dry run
   unless --execute is given」。
-- 守卫测试 `accept/_verify/lead-reinstall/test_reinstall_candidate_guard.py`：
+- 守卫测试现已不在工作区（原路径 `accept/_verify/lead-reinstall/test_reinstall_candidate_guard.py`；
+  2026-12-14 清理轮的核查即记录其时已不在树内，出处 `docs/ledger/cleanup/cleanup-20261214/lanes/round3-work/NOTES.md`；
+  `tools/reinstall/` 下现无等价的守卫自测），当时的读数存档：
   临时目录假 vmx，SUMMARY: pass=20 fail=0。被干跑钉住的调用序列：候选机假 vmx 干跑
   install（带 --snapshot-before）恰为 [stop hard → snapshot → start nogui → stop hard →
   start nogui]，每条 vmrun 行的 vmx 实参就是 --vmx，vmx 字节不变、无备份文件产生；
@@ -167,13 +172,16 @@ SSH 私钥路径取家目录 `.ssh/aikernel_ed25519`（与 `vmctl.py` 同一把�
   同值写入触发校验并恢复快照；连续两次改写后与最初原件只差 1 行）、`vmrun list` 的
   规范化完整路径匹配（大小写/分隔符不敏感、同名不同目录不混淆）、无效 UTF-8 拒写、
   正向守卫（非候选机名拒绝）、--expect 比对逻辑等格。
+- `vnc_ctl.py` 自测 `tools/reinstall/test_vnc_ctl.py`（命令见「前提」）：线程里的
+  假 RFB 服务端逐项字节级对照——握手、格式协商、截图 PNG 逐像素、VNC 认证、
+  DES 已知答案、键序、鼠标、无人监听端口、接口覆盖、断线重连与公开异常——`SUMMARY: pass=21 fail=0`。
 - 全程未运行 vmrun、未连接任何虚拟机（基线机、候选机都不连）。
 
 ## 重装之后的两件事
 
-- guest 内的注入工具（`vmctl.py` 用的 `/root/inguest`）随盘被擦掉了；日常用
-  `vmctl.py`/`vmwin.py` 操作候选机之前要先重新部署，否则 `input_devices` 报找不到
-  键鼠设备。
-- 重装后候选机的 SSH 主机密钥变了：`accept/bin/cand` 的旧 known_hosts 行要按交接
-  流程处理（删候选机旧行，该文件内容不要整读）；本脚本的 start 子命令已经用新文件
-  避开这个问题。
+- guest 内的注入工具（`/root/inguest`）随盘被擦掉了；旧的宿主侧操作工具
+  `vmctl.py`/`vmwin.py` 也已不在、没有可重新部署的副本——不存在「先重新部署
+  再操作候选机」这一步。
+- 现在的做法：命令行走 SSH 直连候选机（私钥用家目录 `.ssh/aikernel_ed25519`；
+  候选机重装后主机密钥已变，本脚本的 start 子命令会用新的按批次命名的
+  known_hosts 文件），画面与键盘注入用同目录的 `vnc_ctl.py`。
