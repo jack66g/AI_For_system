@@ -38,12 +38,22 @@
   　　之后的读才发现断线 → 捕获重连但按键不重发。
   18 用例 D：首个请求也只回小区域、永不整屏 → timeout=1 s 内抛
      VNCTimeoutError，不挂死。
-  19 连接已 close() 之后调用任一公开方法 → 抛公开 VNCProtocolError（不是
-     套接字为空导致的属性错误，也不是私有异常）。
+  19 连接已 close() 之后：输入方法（key/type_text/move/click）→ 抛公开
+     VNCProtocolError（不是套接字为空导致的属性错误，也不是私有异常）；
+     v5 起 frame()/capture_png() 的契约就是新开连接，close 后调用会重连
+     成功并返回整帧（本格同时断言）。
   20 握手刚完成、客户端发 SetPixelFormat 的瞬间连接被重置 → 构造器抛公开
      VNCProtocolError（脚本化假套接字精确注入，不依赖真 RST 的时序）。
   21 用例 E：断线后重连，重连那次握手被服务端切断 → 公开方法抛公开异常，
      恰好只尝试一次重连。
+  22 打字（真机实测规则）：大写字母=显式 Shift 按下→字母→抬起→Shift 抬起
+     （`Az09+/=Qq` 逐键核对）；`+` 一律发小键盘加号 keysym 0xFFAB、不带
+     Shift（普通 0x2B 紧跟 Shift 序列后会落成等号，实测）；需要 Shift 的
+     符号（~!@#$%^&*()_`{}|:"<>?）→ 在第一个键事件之前抛 ValueError
+     （绝不部分输入）；108 字符混合长串逐键正确、Shift 按下/抬起配对。
+  23 取帧走新连接：服务端提供 hide_until_fresh 钩子——某块变化只在「新连接
+     的首次整屏」出现、增量请求一律不回（缺陷 B 的形态）→ capture_png 必须
+     反映它，且恰好多接受一条连接。
   （v3 的「多话服务端」用例已删：真机探针证明服务端是一问一答的，之前看到
   的不请自发小更新流是 v2 客户端请求风暴自己造成的——见 lane NOTES。）
 
@@ -219,12 +229,16 @@ class FakeRFBServer(threading.Thread):
         self.error = None
         self._conn = None
         self._conn_lock = threading.Lock()
+        self._update_index = 0  # scripted list advances across connections
         # vmware-mode screen state: the content revision (pixel lift) and the
         # regions changed since the last update that was sent.
         self._lift = 0
         self._dirty = []
         self._full_sent = False  # per connection
         self.connections_accepted = 0
+        # A change that only the first whole-screen request of a NEW connection
+        # ever carries (the measured unreliability of the increment path).
+        self._fresh = None  # (x, y, w, h, lift) or None
         # fault injection for the public-error cases (see case21): how many
         # upcoming connections to reset before the banner is sent
         self.reset_before_banner = reset_before_banner
@@ -249,6 +263,27 @@ class FakeRFBServer(threading.Thread):
         next request, as the change region)."""
         self._lift = lift
         self._dirty.append((x, y, w, h))
+
+    def hide_until_fresh(self, x, y, w, h, lift=1):
+        """A change that only the first whole-screen request of a NEW
+        connection ever carries; incremental requests never show it (the
+        measured unreliability of the increment path, defect B)."""
+        self._fresh = (x, y, w, h, lift)
+
+    def _render(self, rx, ry, rw, rh):
+        """Raw pixels of a region: the fresh-only region renders with its own
+        lift, everything else with the global content revision."""
+        data = bytearray()
+        for yy in range(ry, ry + rh):
+            for xx in range(rx, rx + rw):
+                lift = self._lift
+                if self._fresh is not None:
+                    fx, fy, fw, fh, fresh_lift = self._fresh
+                    if fx <= xx < fx + fw and fy <= yy < fy + fh:
+                        lift = fresh_lift
+                r, g, b = pixel(xx, yy, lift)
+                data += struct.pack("<I", (r << 16) | (g << 8) | b)
+        return bytes(data)
 
     def drop_connection(self, reset=False):
         """Simulate a display-mode switch: the server drops the connection.
@@ -326,7 +361,6 @@ class FakeRFBServer(threading.Thread):
         self.events.append(("clientinit", recv_exact(conn, 1)[0]))
         conn.sendall(struct.pack(">HH", self.width, self.height) + self.init_format
                      + struct.pack(">I", len(SERVER_NAME)) + SERVER_NAME)
-        update_index = 0
         while True:
             message = read_client_message(conn)
             if message is None:
@@ -343,8 +377,8 @@ class FakeRFBServer(threading.Thread):
                 if self.vmware:
                     self._answer_vmware(conn, incremental=message[1])
                 elif self.updates:
-                    index = min(update_index, len(self.updates) - 1)
-                    update_index += 1
+                    index = min(self._update_index, len(self.updates) - 1)
+                    self._update_index += 1
                     conn.sendall(self.updates[index])
 
     def _answer_vmware(self, conn, incremental):
@@ -353,14 +387,14 @@ class FakeRFBServer(threading.Thread):
             if not self._full_sent and not incremental and not self.never_full:
                 # whole screen, once per connection, non-incremental only
                 conn.sendall(fb_update((0, 0, self.width, self.height,
-                                        raw_region(0, 0, self.width, self.height,
-                                                   self._lift))))
+                                        self._render(0, 0, self.width,
+                                                     self.height))))
                 self._full_sent = True
                 self._dirty = []
                 return
             if not self._dirty:
                 return  # nothing changed since the last update: no answer
-            rects = [(x, y, w, h, raw_region(x, y, w, h, self._lift))
+            rects = [(x, y, w, h, self._render(x, y, w, h))
                      for x, y, w, h in self._dirty]
             conn.sendall(fb_update(*rects))
             self._dirty = []
@@ -454,16 +488,19 @@ def check(index, name, function):
         sys.stdout.write("PASS case%d %s\n" % (index, name))
 
 
-def assert_pixel_format_logged(lane):
-    """The one SetPixelFormat the client must have sent, field by field."""
+def assert_pixel_format_logged(lane, count=1):
+    """Every SetPixelFormat the client sent (one per non-target-format
+    connection), field by field."""
     pix = lane.server.of_kind("pixelformat")
-    assert len(pix) == 1, "exactly one SetPixelFormat expected"
-    (bpp, depth, big_endian, true_colour, rmax, gmax, bmax,
-     rshift, gshift, bshift) = struct.unpack(">3xBBBBHHHBBB3x", pix[0][1])
-    assert (bpp, depth, big_endian, true_colour) == (32, 24, 0, 1), \
-        "pixel format must be 32bpp/24/LE/true-colour"
-    assert (rmax, gmax, bmax) == (255, 255, 255), "channel maxima 255"
-    assert (rshift, gshift, bshift) == (16, 8, 0), "channel shifts 16/8/0"
+    assert len(pix) == count, \
+        "exactly %d SetPixelFormat expected, got %d" % (count, len(pix))
+    for _event, payload in pix:
+        (bpp, depth, big_endian, true_colour, rmax, gmax, bmax,
+         rshift, gshift, bshift) = struct.unpack(">3xBBBBHHHBBB3x", payload)
+        assert (bpp, depth, big_endian, true_colour) == (32, 24, 0, 1), \
+            "pixel format must be 32bpp/24/LE/true-colour"
+        assert (rmax, gmax, bmax) == (255, 255, 255), "channel maxima 255"
+        assert (rshift, gshift, bshift) == (16, 8, 0), "channel shifts 16/8/0"
 
 
 def assert_no_encodings_logged(lane):
@@ -472,6 +509,30 @@ def assert_no_encodings_logged(lane):
     update requests once it had seen any SetEncodings message."""
     assert lane.server.of_kind("encodings") == [], \
         "the client must never send SetEncodings"
+
+
+def _expected_key_events(text):
+    """The exact KeyEvent log of typing `text` under the v5 rules: uppercase
+    letters wrapped in an explicit Shift hold, "+" as the keypad-plus keysym
+    0xFFAB without Shift, everything else as its code-point keysym."""
+    events = []
+    for character in text:
+        if character == "\n":
+            keysym, with_shift = 0xFF0D, False
+        elif character == "\t":
+            keysym, with_shift = 0xFF09, False
+        elif character == "+":
+            keysym, with_shift = 0xFFAB, False
+        else:
+            keysym = ord(character)
+            with_shift = "A" <= character <= "Z"
+        if with_shift:
+            events.append(("key", True, 0xFFE1))
+        events.append(("key", True, keysym))
+        events.append(("key", False, keysym))
+        if with_shift:
+            events.append(("key", False, 0xFFE1))
+    return events
 
 
 def assert_png_pixels(path, width=WIDTH, height=HEIGHT, lift=0):
@@ -494,7 +555,10 @@ def case1_capture_png():
     """No-auth handshake, empty update first, two raw rects, byte-checked PNG.
 
     The server declares a big-endian 32bpp format, so the client must switch
-    it with SetPixelFormat and then decode the little-endian wire bytes."""
+    it with SetPixelFormat and then decode the little-endian wire bytes.
+    v5: capture_png takes a FRESH connection, so the case sees two full
+    handshakes (constructor + frame) and still exactly two whole-screen
+    requests on the frame's connection."""
     with Case(updates=[EMPTY_UPDATE,
                        BELL_MESSAGE + CUT_MESSAGE + COLOUR_MAP_MESSAGE
                        + FRAME_A]) as lane:
@@ -508,13 +572,15 @@ def case1_capture_png():
             client.close()
         lane.settle()
         # Event assertions only after settle(): no race with the server thread.
-        assert lane.server.of_kind("version") == [("version", b"RFB 003.008\n")], \
-            "client must answer RFB 003.008"
-        assert lane.server.of_kind("security") == [("security", 1)], \
-            "client must pick security type 1"
-        assert lane.server.of_kind("clientinit") == [("clientinit", 1)], \
-            "client must send ClientInit shared=1"
-        assert_pixel_format_logged(lane)
+        # Two connections (constructor + the frame's fresh connection), so the
+        # handshake events appear twice.
+        assert lane.server.of_kind("version") == [("version", b"RFB 003.008\n")] * 2, \
+            "client must answer RFB 003.008 on every connection"
+        assert lane.server.of_kind("security") == [("security", 1)] * 2, \
+            "client must pick security type 1 on every connection"
+        assert lane.server.of_kind("clientinit") == [("clientinit", 1)] * 2, \
+            "client must send ClientInit shared=1 on every connection"
+        assert_pixel_format_logged(lane, count=2)
         assert_no_encodings_logged(lane)
         requests = lane.server.of_kind("fbreq")
         assert requests and all(r == ("fbreq", 0, 0, 0, WIDTH, HEIGHT)
@@ -536,7 +602,9 @@ def case2_auth_ok():
             client.close()
         lane.settle()
         responses = lane.server.of_kind("authresp")
-        assert len(responses) == 1 and len(responses[0][1]) == 16, \
+        # v5: two connections (constructor + the frame's fresh connection),
+        # each answered the challenge with 16 bytes
+        assert len(responses) == 2 and all(len(r[1]) == 16 for r in responses), \
             "the client must answer the 16-byte challenge with 16 bytes"
 
 
@@ -699,8 +767,11 @@ def case12_protocol_versions_and_interface():
             finally:
                 client.close()
             lane.settle()
-            assert lane.server.of_kind("version") == [("version", version)], \
-                "client must answer the server's exact version"
+            # v5: two connections (constructor + the frame's fresh connection)
+            versions = lane.server.of_kind("version")
+            assert len(versions) == 2 and all(v == ("version", version)
+                                              for v in versions), \
+                "client must answer the server's exact version on every connection"
 
     with open(REINSTALL, encoding="utf-8") as handle:
         source = handle.read()
@@ -768,8 +839,9 @@ def case13_pixelformat_skipped_when_target():
 
 def case14_pixelformat_switches_non32bpp():
     """A server reporting a non-32bpp initial format is not refused: the
-    client requests the 32bpp target layout with exactly one SetPixelFormat
-    and then decodes the raw frame."""
+    client requests the 32bpp target layout with one SetPixelFormat per
+    connection and then decodes the raw frame. v5: two connections
+    (constructor + the frame's fresh connection), so two SetPixelFormats."""
     with Case(init_format=INIT_FORMAT_BPP16, updates=[FRAME_A]) as lane:
         client = VNC_CTL_MOD.VNC("127.0.0.1", lane.server.port, timeout=5)
         try:
@@ -779,15 +851,16 @@ def case14_pixelformat_switches_non32bpp():
         finally:
             client.close()
         lane.settle()
-        assert_pixel_format_logged(lane)
+        assert_pixel_format_logged(lane, count=2)
         assert_no_encodings_logged(lane)
 
 
 def case15_vmware_update_policy():
     """VMware shape, case A: the first frame is pixel-correct; after the
-    server changes one region the next capture_png reflects exactly that
-    change within 1 s; a further frame with no change also returns within
-    1 s (an unanswered request is a normal no-change answer)."""
+    server changes one region the next capture_png reflects the change
+    within 1 s (v5: every frame takes a fresh connection and its whole
+    screen, so the refreshed frame shows the current content everywhere);
+    a further frame with no change also returns within 1 s."""
     size = 32
     with Case(init_format=INIT_FORMAT_TARGET, width=size, height=size,
               vmware=True) as lane:
@@ -801,18 +874,10 @@ def case15_vmware_update_policy():
             started = time.monotonic()
             got = client.capture_png(path)
             elapsed = time.monotonic() - started
-            assert elapsed < 1.0, "the changed region must arrive within 1 s (%.2f s)" % elapsed
-            with open(path, "rb") as handle:
-                ihdr, raw = parse_png(handle.read())
-            assert ihdr == (size, size, 8, 2, 0, 0, 0)
-            stride = 1 + size * 3
-            for y in range(size):
-                for x in range(size):
-                    base = y * stride + 1 + x * 3
-                    inside = 8 <= x < 24 and 8 <= y < 24
-                    expected = pixel(x, y, 1 if inside else 0)
-                    assert (raw[base], raw[base + 1], raw[base + 2]) == expected, \
-                        "pixel (%d,%d) after the change differs" % (x, y)
+            assert elapsed < 1.0, "the change must arrive within 1 s (%.2f s)" % elapsed
+            # the fresh connection's whole screen shows the current content
+            # (revision 1) everywhere
+            assert_png_pixels(path, size, size, lift=1)
             started = time.monotonic()
             client.frame()
             elapsed = time.monotonic() - started
@@ -850,8 +915,9 @@ def case16_vmware_reconnect_on_drop():
         finally:
             client.close()
         lane.settle()
-        assert lane.server.connections_accepted == 2, \
-            "exactly one reconnect: %d" % lane.server.connections_accepted
+        # v5: constructor + the frame's own fresh connection + the reconnect
+        assert lane.server.connections_accepted == 3, \
+            "constructor, frame connection and the reconnect: %d" % lane.server.connections_accepted
         assert len(lane.server.of_kind("fbreq")) == 2, \
             "one whole-screen request per connection: %d" % len(lane.server.of_kind("fbreq"))
 
@@ -878,8 +944,9 @@ def case17_key_resend_semantics():
         lane.settle()
         assert len(lane.server.of_kind("key")) == 4, \
             "delivered pair plus exactly one resent pair: %d" % len(lane.server.of_kind("key"))
-        assert lane.server.connections_accepted == 2, \
-            "exactly one reconnect: %d" % lane.server.connections_accepted
+        # v5: constructor + the frame's fresh connection + the key's reconnect
+        assert lane.server.connections_accepted == 3, \
+            "constructor, frame connection and the key's reconnect: %d" % lane.server.connections_accepted
     # part 2: a successful send is never resent when a later read finds the drop
     with Case(init_format=INIT_FORMAT_TARGET, width=size, height=size,
               vmware=True) as lane:
@@ -899,8 +966,9 @@ def case17_key_resend_semantics():
         lane.settle()
         assert len(lane.server.of_kind("key")) == 2, \
             "the successful key was never resent: %d" % len(lane.server.of_kind("key"))
-        assert lane.server.connections_accepted == 2, \
-            "the capture reconnected once: %d" % lane.server.connections_accepted
+        # v5: constructor + the frame's fresh connection + the capture's reconnect
+        assert lane.server.connections_accepted == 3, \
+            "constructor, frame connection and the capture's reconnect: %d" % lane.server.connections_accepted
 
 
 def case18_never_full_timeout():
@@ -926,9 +994,11 @@ def case18_never_full_timeout():
 
 
 def case19_closed_connection_is_public():
-    """Every public method on a closed connection raises the public
+    """The input methods on a closed connection raise the public
     VNCProtocolError: never an attribute error on the missing socket, never a
-    private exception."""
+    private exception. v5: frame()/capture_png() take a fresh connection by
+    contract, so after close() they reconnect and succeed instead of raising
+    — asserted afterwards."""
     size = 32
     with Case(init_format=INIT_FORMAT_TARGET, width=size, height=size,
               vmware=True) as lane:
@@ -936,8 +1006,6 @@ def case19_closed_connection_is_public():
         client.capture_png(lane.shot_path("closed.png"))
         client.close()
         calls = [
-            ("frame", client.frame),
-            ("capture_png", lambda: client.capture_png(lane.shot_path("x.png"))),
             ("key", lambda: client.key(0xFF0D, delay=0)),
             ("type_text", lambda: client.type_text("y", delay=0)),
             ("move", lambda: client.move(1, 1)),
@@ -952,6 +1020,11 @@ def case19_closed_connection_is_public():
                         name, type(error).__name__, error)
             else:
                 raise AssertionError("%s on a closed connection must raise" % name)
+        # frame()/capture_png() are fresh-connection operations: they come
+        # back with a whole screen instead of refusing the closed connection
+        got = client.frame()
+        assert got[1:] == (size, size), "frame() reconnects after close()"
+        assert client.capture_png(lane.shot_path("reopened.png")) == (size, size)
         client.close()  # still idempotent
 
 
@@ -1034,8 +1107,99 @@ def case21_reconnect_handshake_cut_is_public():
         finally:
             client.close()
         lane.settle()
-        assert lane.server.connections_accepted == 2, \
-            "exactly one reconnect attempt: %d" % lane.server.connections_accepted
+        # v5: constructor + the first frame's fresh connection + the cut reconnect
+        assert lane.server.connections_accepted == 3, \
+            "constructor, frame connection and the cut reconnect: %d" % lane.server.connections_accepted
+
+
+def case22_typing_shift_semantics():
+    """Typing under the measured console rules: uppercase letters carry an
+    explicit Shift hold, the plus sign is the keypad-plus keysym 0xFFAB with
+    no Shift around it, a Shift symbol raises ValueError before a single key
+    event, and a 108-character mixed string is typed key-exact."""
+    # part 1: exact sequence for the measured troublemaker string
+    with Case(init_format=INIT_FORMAT_TARGET, vmware=True) as lane:
+        client = VNC_CTL_MOD.VNC("127.0.0.1", lane.server.port, timeout=5)
+        try:
+            client.type_text("Az09+/=Qq", delay=0)
+        finally:
+            client.close()
+        lane.settle()
+        assert lane.server.of_kind("key") == _expected_key_events("Az09+/=Qq"), \
+            "key sequence wrong: %r" % (lane.server.of_kind("key"),)
+    # part 2: a Shift symbol raises before any key event exists
+    with Case(init_format=INIT_FORMAT_TARGET, vmware=True) as lane:
+        client = VNC_CTL_MOD.VNC("127.0.0.1", lane.server.port, timeout=5)
+        try:
+            try:
+                client.type_text("a~b", delay=0)
+            except ValueError as error:
+                assert "Shift" in str(error), "the error must name the Shift problem"
+            else:
+                raise AssertionError("a Shift symbol must raise ValueError")
+            assert lane.server.of_kind("key") == [], \
+                "the refused text must not send a single key event"
+        finally:
+            client.close()
+    # part 3: a long mixed string, key-exact, Shift never stuck down
+    long_text = "Az09+/=-." * 12  # 108 characters, mixed case/digits/symbols
+    with Case(init_format=INIT_FORMAT_TARGET, vmware=True) as lane:
+        client = VNC_CTL_MOD.VNC("127.0.0.1", lane.server.port, timeout=5)
+        try:
+            client.type_text(long_text, delay=0)
+        finally:
+            client.close()
+        lane.settle()
+        events = lane.server.of_kind("key")
+        assert events == _expected_key_events(long_text), \
+            "long-string key sequence wrong (%d events)" % len(events)
+        down_shifts = sum(1 for _kind, down, ks in events
+                          if down and ks == 0xFFE1)
+        up_shifts = sum(1 for _kind, down, ks in events
+                        if not down and ks == 0xFFE1)
+        assert down_shifts == up_shifts and down_shifts > 0, \
+            "every Shift hold must be released (%d down, %d up)" % (down_shifts, up_shifts)
+        assert any(down for _kind, down, ks in events if ks == 0xFFAB), \
+            "the plus sign goes out as keypad-plus presses"
+        assert not any(ks == 0x2B for _kind, _down, ks in events), \
+            "the plain plus keysym 0x2B must never be sent"
+
+
+def case23_frame_needs_fresh_connection():
+    """A change the server only shows in a NEW connection's first whole
+    screen (the measured unreliability of the increment path): capture_png
+    must reflect it, and the server must have accepted exactly one more
+    connection for that frame."""
+    size = 32
+    with Case(init_format=INIT_FORMAT_TARGET, width=size, height=size,
+              vmware=True) as lane:
+        client = VNC_CTL_MOD.VNC("127.0.0.1", lane.server.port, timeout=5)
+        try:
+            assert client.capture_png(lane.shot_path("h1.png")) == (size, size)
+            assert_png_pixels(lane.shot_path("h1.png"), size, size)
+            mid = lane.server.connections_accepted
+            lane.server.hide_until_fresh(8, 8, 16, 16, lift=1)
+            got = client.capture_png(lane.shot_path("h2.png"))
+            assert got == (size, size), "capture_png returns (width, height)"
+            assert lane.server.connections_accepted - mid == 1, \
+                "the frame took exactly one fresh connection: +%d" % (
+                    lane.server.connections_accepted - mid)
+            # the fresh connection's whole screen carries the fresh-only region
+            with open(lane.shot_path("h2.png"), "rb") as handle:
+                ihdr, raw = parse_png(handle.read())
+            assert ihdr == (size, size, 8, 2, 0, 0, 0)
+            stride = 1 + size * 3
+            for y in range(size):
+                for x in range(size):
+                    base = y * stride + 1 + x * 3
+                    inside = 8 <= x < 24 and 8 <= y < 24
+                    expected = pixel(x, y, 1 if inside else 0)
+                    assert (raw[base], raw[base + 1], raw[base + 2]) == expected, \
+                        "pixel (%d,%d) of the fresh whole screen differs" % (x, y)
+        finally:
+            client.close()
+        lane.settle()
+        assert_no_encodings_logged(lane)
 
 
 CASES = [
@@ -1059,6 +1223,8 @@ CASES = [
     (19, "连接已关闭 → 各公开方法抛公开 VNCProtocolError", case19_closed_connection_is_public),
     (20, "握手刚完、发 SetPixelFormat 时断线 → 构造器抛公开异常", case20_break_after_handshake_is_public),
     (21, "重连时握手被切 → 公开方法抛公开异常、恰一次重连", case21_reconnect_handshake_cut_is_public),
+    (22, "打字：大写显式 Shift、+ 走小键盘加号、Shift 符号拒绝且零按键、长串逐键", case22_typing_shift_semantics),
+    (23, "取帧走新连接：只在整屏出现的变化必须被截图反映、恰多一条连接", case23_frame_needs_fresh_connection),
 ]
 
 

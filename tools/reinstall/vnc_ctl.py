@@ -20,30 +20,37 @@
         test_vnc_ctl.py 的标准已知答案测试钉住（密钥 133457799BBCDFF1、
         明文 0123456789ABCDEF、密文 85E813540F0AB405）。
 
-像素与编码与更新策略
+像素、编码与更新策略
     握手时从 ServerInit 记下服务端的像素格式；与目标格式（bpp 32、小端、
     true colour、max 255/255/255、shift 16/8/0）不符时才发 SetPixelFormat
     请求切换到目标格式。**从不发送 SetEncodings**：RFB 里 raw 无需声明即可
     用、其他编码须由客户端声明后服务端才可发；而真机探针（主会话实测）表明
     候选机的内置 VNC 服务一旦收到 SetEncodings，对后续整屏更新请求就不再
     回应（连 raw 也不回），所以一条编码都不声明是合规且最稳的做法。
-    更新策略（同一次探针钉死的真机行为）：**整屏只在一条连接的首次请求时
-    发送**（须是非增量）；之后的任何请求——增量与非增量一视同仁——只得到
-    自上次发送以来的变化区域；画面没变时非增量请求可能完全得不到回应；
-    不发请求就绝无数据；虚拟机启动中的显示模式切换会让服务端直接断开连接
-    （新连接的首次请求又能拿到整屏）。因此 frame() 分两态：未同步（连接
-    首次）发一个非增量整屏请求、读到盖满整屏为止；已同步后每次发一个增量
-    请求，把收到的变化区域并入持久帧缓冲，出现安静期或空闲上限即返回
-    （画面没变、服务端不回应属正常）。公开方法遇连接级失败（对端关闭、
-    管道断开、被重置）自动重连一次并重做一次该操作；输入事件只在发送动作
-    本身失败时才随重连重发。SetColourMapEntries / Bell / ServerCutText 跳过。
-    PNG 为 8 位 RGB、无隔行、每行 filter 0、zlib 压缩。
+    更新策略（真机实测钉死）：**整屏只在一条连接的首次请求时发送**，之后
+    的请求只得到部分变化区域——安装器同屏的增量拼接截图实测漏掉整块画面
+    与报错文字，而新开连接的首次整屏请求 1 秒内就能反映按键后的新输出——
+    所以 **frame() 每次都关闭旧连接、新开一条连接**，用新连接的首个非增量
+    整屏请求取整帧，增量路径不再使用；画面没变时非增量请求可能完全得不到
+    回应，此时按读超时的节奏补发请求，总体时限=构造 timeout，超时抛
+    VNCTimeoutError。显示模式切换会让服务端直接断开连接，公开方法遇连接级
+    失败（对端关闭、管道断开、被重置）自动重连一次并重做一次该操作；输入
+    事件只在发送动作本身失败时才随重连重发。
+    打字（type_text）的真机事实：大写字母不带 Shift 会到达成小写，必须显式
+    「Shift 按下 → 字母按下 → 抬起 → Shift 抬起」才逐字正确（每个键按住约
+    0.02 秒）；需要 Shift 的符号（~!@#$%^&*()_`{}|:"<>?）即使显式按住 Shift
+    也错位无规律，**不可靠，type_text 直接拒绝**；加号只有发小键盘加号键
+    （0xFFAB）才稳定——普通 0x2B 紧跟 Shift 序列后会落成等号；小写、数字与
+    + / = - . 等无需 Shift 的字符实测逐字正确。
+    SetColourMapEntries / Bell / ServerCutText 跳过。PNG 为 8 位 RGB、无
+    隔行、每行 filter 0、zlib 压缩。
 
 限制
     只解码 raw（raw 无需编码声明）；不处理画面尺寸变化（握手后尺寸固定，
     服务端中途改尺寸属未定义行为）；不处理伪编码与剪贴板回写；type_text
-    只接受可打印 ASCII、Latin-1 的 0xA0-0xFF 段与 \n、\t。异常层次见
-    VNCError 及其四个子类，消息里不含任何地址。
+    只接受可打印 ASCII、Latin-1 的 0xA0-0xFF 段与 \n、\t，其中大写字母
+    显式按 Shift、需要 Shift 的符号直接 ValueError（绝不部分输入）。
+    异常层次见 VNCError 及其四个子类，消息里不含任何地址。
 """
 import socket
 import struct
@@ -283,18 +290,28 @@ _MSG_SET_COLOUR_MAP_ENTRIES = 1
 _MSG_BELL = 2
 _MSG_SERVER_CUT_TEXT = 6
 
-# One blocking read inside the unsynced frame() waits at most this many
-# seconds before a further request may be sent to a quiet server; the overall
-# frame() deadline (the `timeout` given to the constructor) caps everything
-# regardless.
+# One blocking read inside frame() waits at most this many seconds before a
+# further request may be sent to a quiet server; the overall frame() deadline
+# (the `timeout` given to the constructor) caps everything regardless.
 _FRAME_READ_SLICE = 2.0
 
-# A synced frame() (incremental refresh) stops as soon as at least one update
-# has been followed by this many seconds of silence ...
-_QUIET_PERIOD = 0.15
-# ... or, when the server sends nothing at all (nothing changed on screen,
-# which is normal), after this idle cap; both keep every call bounded.
-_IDLE_CAP = 0.5
+# Each typed key is held down for this long before its release goes out; a
+# shorter hold was measured to drop keys on the built-in VNC console.
+_KEY_HOLD = 0.02
+
+# The left Shift keysym: uppercase letters are typed as an explicit Shift
+# hold around the letter (see type_text for the measured behaviour).
+_KEY_SHIFT = 0xFFE1
+
+# The plus sign is only stable as the keypad-plus key: the plain 0x2B keysym
+# was measured to land as "=" when typed right after a Shift sequence.
+_KEY_KP_ADD = 0xFFAB
+
+# These printable symbols need Shift on a US keyboard AND were measured to
+# arrive corrupted through the built-in VNC console even with Shift held
+# (no usable mapping at all), so type_text refuses them instead of typing
+# garbage. The plus sign is not in this set: it goes out as _KEY_KP_ADD.
+_SHIFT_SYMBOLS = frozenset('~!@#$%^&*()_`{}|:"<>?')
 
 # The pixel layout this client may request (only when the server's own
 # ServerInit format is not already it): 32bpp little-endian true colour,
@@ -310,22 +327,43 @@ _SEC_NONE = 1
 _SEC_VNC_AUTH = 2
 
 
-def _keysym_of(character):
-    """The X keysym of one character for type_text.
+def _typing_plan(text):
+    """Validate a whole text and map it to (keysym, with_shift) pairs.
 
-    \n becomes Enter and \t becomes Tab; printable ASCII and the Latin-1
-    range 0xA0-0xFF map to their code point (servers handle uppercase and
-    symbols themselves, the client does not fake Shift); everything else,
-    including every other control character, is refused."""
-    if character == "\n":
-        return KEY_ENTER
-    if character == "\t":
-        return KEY_TAB
-    code = ord(character)
-    if 0x20 <= code <= 0x7E or 0xA0 <= code <= 0xFF:
-        return code
-    raise ValueError("type_text: no keysym for character %r "
-                     "(printable ASCII, \\n and \\t only)" % character)
+    Raises ValueError before a single key event exists: every character must
+    be \n, \t, printable ASCII that needs no Shift, or Latin-1 A0-FF.
+    Measured on the real built-in VNC console: uppercase letters only arrive
+    correctly with an explicit Shift hold, the Shift symbols arrive corrupted
+    even with Shift held (so they are refused instead of mistyped), and the
+    plus sign is only stable as the keypad-plus keysym 0xFFAB."""
+    plan = []
+    for character in text:
+        if character == "\n":
+            plan.append((KEY_ENTER, False))
+        elif character == "\t":
+            plan.append((KEY_TAB, False))
+        elif character == "+":
+            plan.append((_KEY_KP_ADD, False))
+        else:
+            code = ord(character)
+            if 0x20 <= code <= 0x7E:
+                if "A" <= character <= "Z":
+                    plan.append((code, True))
+                elif character in _SHIFT_SYMBOLS:
+                    raise ValueError(
+                        "type_text: %r needs Shift and was measured to arrive "
+                        "corrupted through the built-in VNC console even with "
+                        "Shift held; typeable characters are lowercase letters, "
+                        "digits, uppercase letters (shifted explicitly) and "
+                        "+ / = - . (the plus as the keypad-plus key)" % character)
+                else:
+                    plan.append((code, False))
+            elif 0xA0 <= code <= 0xFF:
+                plan.append((code, False))
+            else:
+                raise ValueError("type_text: no keysym for character %r "
+                                 "(printable ASCII, \\n and \\t only)" % character)
+    return plan
 
 
 def _png_bytes(width, height, rgb):
@@ -360,18 +398,20 @@ class VNC:
     Update behaviour (pinned by probes on the real service): the WHOLE screen
     is only sent for the first request of a connection (which must be
     non-incremental); every later request — incremental or not — is answered
-    with just the regions changed since the last update; with nothing changed
-    a request may go completely unanswered; without a request nothing is ever
-    sent; a display-mode switch makes the server drop the connection. So
-    frame() runs in two states: unsynced it requests the whole screen once
-    and reads until every pixel is covered, then marks the connection synced;
-    synced it polls one incremental request and merges whatever arrives into
-    the persistent buffer, returning after a quiet period or an idle cap.
-    Public methods reconnect once on a transport-level failure and redo the
-    operation once; input events are only resent when the send itself failed
-    (a send that succeeded is never repeated just because a later read found
-    the connection gone). All reads are buffered and length-exact under the
-    socket timeout; no method prints or logs."""
+    with just part of the regions changed since the last update (incremental
+    screenshots missed whole blocks of the installer display), with nothing
+    changed a request may go completely unanswered; without a request nothing
+    is ever sent; a display-mode switch makes the server drop the connection.
+    So frame() always opens a FRESH connection and takes the whole screen
+    with its first-request query; the incremental path is never used. Typing
+    (measured): uppercase letters need an explicit Shift hold, the Shift
+    symbols arrive corrupted even with Shift held and are refused, and the
+    plus sign goes out as the keypad-plus keysym. Public methods reconnect
+    once on a transport-level failure and redo the operation once; input
+    events are only resent when the send itself failed (a send that succeeded
+    is never repeated just because a later read found the connection gone).
+    All reads are buffered and length-exact under the socket timeout; no
+    method prints or logs."""
 
     def __init__(self, host, port, timeout=15, password=None):
         """Connect to host:port and complete the RFB handshake.
@@ -391,7 +431,6 @@ class VNC:
         self._last_frame = None
         self._buffer = None      # persistent framebuffer pixels (BGRX wire order)
         self._recvbuf = bytearray()  # bytes read but not yet parsed into messages
-        self._synced = False     # whole screen seen on this connection?
         self._sock = None
         self._connect()
 
@@ -426,15 +465,14 @@ class VNC:
         except BaseException:
             self.close()
             raise
-        self._synced = False
         self._buffer = None
         self._recvbuf = bytearray()
         self._last_frame = None
 
     def _reconnect(self):
-        """Drop the dead connection and build a new one from scratch; the
-        screen content is unknown after a display-mode switch, so the fresh
-        connection starts unsynced with an empty buffer."""
+        """Drop the current connection and build a new one from scratch; the
+        screen content is unknown after a display-mode switch, so a fresh
+        connection always starts with an empty buffer."""
         self.close()
         self._connect()
 
@@ -617,15 +655,11 @@ class VNC:
     # -- framebuffer -------------------------------------------------------
 
     def _request_full_update(self):
-        """One non-incremental update request covering the whole screen."""
-        self._send(struct.pack(">BBHHHH", 3, 0, 0, 0,
-                               self._width, self._height))
+        """One non-incremental update request covering the whole screen.
 
-    def _request_partial_update(self):
-        """One incremental update request (what a synced client polls with);
-        the server then answers with just the regions changed since the last
-        update — possibly nothing at all."""
-        self._send(struct.pack(">BBHHHH", 3, 1, 0, 0,
+        Always the FIRST request of a connection: only then does the real
+        built-in VNC console answer with the whole screen."""
+        self._send(struct.pack(">BBHHHH", 3, 0, 0, 0,
                                self._width, self._height))
 
     def _fill_buffer(self, timeout):
@@ -765,25 +799,24 @@ class VNC:
     def frame(self):
         """Fetch the whole screen as (rgb_bytes, width, height).
 
-        First call on a connection (unsynced): one non-incremental full-screen
-        request, then read until rectangles received after it cover every
-        pixel (queued rectangles merge into the buffer without counting; a
-        quiet server may be poked once per read slice; the overall limit is
-        the constructor `timeout`). Synced calls: one incremental request and
-        whatever changed regions arrive are merged into the persistent
-        buffer, which is returned after a quiet period or an idle cap — a
-        screen with no changes may legitimately produce no answer at all."""
-        return self._with_reconnect(self._frame_once)
-
-    def _frame_once(self):
-        if self._synced:
-            self._refresh_incremental()
-        else:
-            self._sync_full_screen()
-        return self._current_rgb()
+        EVERY call opens a fresh connection first (the old one is closed):
+        on the real built-in VNC console only the first request of a
+        connection returns the whole screen, and screenshots assembled from
+        later incremental answers were measured to miss whole blocks of the
+        display — so the incremental path is never used. The fresh
+        connection's one non-incremental full-screen request is read until
+        rectangles received after it cover every pixel (queued rectangles
+        merge into the buffer without counting; a quiet server may be poked
+        once per read slice; the overall limit is the constructor
+        `timeout`)."""
+        def once():
+            self._reconnect()          # fresh connection: whole screen again
+            self._sync_full_screen()   # one non-incremental full-screen query
+            return self._current_rgb()
+        return self._with_reconnect(once)
 
     def _sync_full_screen(self):
-        """The unsynced state: request and read the whole screen once."""
+        """Request and read the whole screen on a freshly opened connection."""
         deadline = time.monotonic() + self._timeout
         total = self._width * self._height
         if self._buffer is None:
@@ -809,50 +842,6 @@ class VNC:
             if kind[0] == "skip":
                 continue  # Bell / cut text / colour map: keep reading
             covered_count += self._absorb(kind[1], covered)
-        self._synced = True
-
-    def _refresh_incremental(self):
-        """The synced state: one incremental request, merge every update that
-        arrives, and stop at the first quiet period (after at least one
-        update) or the idle cap (server answered nothing — normal when the
-        screen has not changed). The overall constructor timeout still caps
-        the wait; with updates absorbed the current buffer is returned even
-        then, without them it is a VNCTimeoutError."""
-        deadline = time.monotonic() + self._timeout
-        idle_deadline = time.monotonic() + _IDLE_CAP
-        self._request_partial_update()
-        got_update = False
-        quiet_since = None
-        while True:
-            now = time.monotonic()
-            if got_update and quiet_since is not None \
-                    and now - quiet_since >= _QUIET_PERIOD:
-                return
-            if not got_update and now >= idle_deadline:
-                return  # nothing at all within the idle cap: nothing changed
-            if now >= deadline:
-                if got_update:
-                    return
-                raise VNCTimeoutError("no update arrived within the timeout")
-            if got_update:
-                slice_ = min(_QUIET_PERIOD, deadline - now)
-            else:
-                slice_ = min(idle_deadline - now, deadline - now)
-            try:
-                kind = self._next_message(max(slice_, 0.01))
-            except VNCTimeoutError:
-                if got_update:
-                    return  # quiet period after at least one update
-                if time.monotonic() >= idle_deadline:
-                    return  # idle cap: the server sent nothing, that is fine
-                continue
-            quiet_since = time.monotonic()
-            if kind[0] == "skip":
-                continue  # Bell / cut text / colour map: still traffic
-            if self._buffer is None:
-                self._buffer = bytearray(self._width * self._height * 4)
-            self._absorb(kind[1], None)
-            got_update = True
 
     def _current_rgb(self):
         """The persistent buffer reordered from BGRX wire bytes to RGB."""
@@ -874,10 +863,9 @@ class VNC:
         return self._with_reconnect(once)
 
     def wait_change(self, timeout, poll=0.2):
-        """Poll with one incremental request per round until the picture
-        differs from the previous one or the deadline passes; True when
-        something changed, else False. A reconnect in a poll is fine: the
-        fresh connection simply resyncs and polling continues."""
+        """Poll full frames (each from its own fresh connection) until the
+        picture differs from the previous one or the deadline passes; True
+        when something changed, else False."""
         deadline = time.monotonic() + timeout
         reference = self._last_frame
         if reference is None:
@@ -907,16 +895,50 @@ class VNC:
     def type_text(self, text, delay=0.04):
         """Type a string key by key (press+release per character).
 
-        \n is Enter, \t is Tab, printable ASCII and Latin-1 A0-FF go out as
-        their code-point keysyms; anything else raises ValueError. A failure
-        in the middle retypes the whole text on the fresh connection."""
+        The WHOLE text is validated before the first key event exists, so an
+        unsupported character can never leave a partial input behind.
+        Measured on the real built-in VNC console: uppercase A-Z only arrives
+        correctly as an explicit Shift hold (Shift down, letter down, letter
+        up, Shift up), the Shift symbols ~!@#$%^&*()_`{}|:"<>? arrive
+        corrupted even with Shift held and are refused, the plus sign goes
+        out as the keypad-plus keysym (the plain 0x2B keysym lands as "="
+        right after a Shift sequence), \n is Enter and \t is Tab, and other
+        printable ASCII plus Latin-1 A0-FF go out as their code points.
+        Shift is released on every path (try/finally here, and the retry
+        after a reconnect lifts Shift first), so it can never stay pressed.
+        A failure in the middle retypes the whole text on the fresh
+        connection."""
+        plan = _typing_plan(text)  # ValueError before any key event exists
+        shift_up = struct.pack(">BB2xI", 4, 0, _KEY_SHIFT)
+        state = {"retry": False}
+
         def once():
-            for character in text:
-                keysym = _keysym_of(character)
-                self._send(struct.pack(">BB2xI", 4, 1, keysym))
-                self._send(struct.pack(">BB2xI", 4, 0, keysym))
-                if delay:
-                    time.sleep(delay)
+            retry = state["retry"]
+            state["retry"] = True
+            if retry:
+                # A previous attempt died mid-text: lift Shift on the fresh
+                # connection first so no modifier can stay stuck on the guest.
+                self._send(shift_up)
+            shift_down = False
+            try:
+                for keysym, with_shift in plan:
+                    if with_shift:
+                        self._send(struct.pack(">BB2xI", 4, 1, _KEY_SHIFT))
+                        shift_down = True
+                    self._send(struct.pack(">BB2xI", 4, 1, keysym))
+                    time.sleep(_KEY_HOLD)
+                    self._send(struct.pack(">BB2xI", 4, 0, keysym))
+                    if with_shift:
+                        self._send(shift_up)
+                        shift_down = False
+                    if delay:
+                        time.sleep(delay)
+            finally:
+                if shift_down:
+                    try:
+                        self._send(shift_up)
+                    except (_ConnectionBroken, _ServerClosed):
+                        pass  # dying connection; the retry lifts Shift first
         self._with_reconnect(once)
 
     def _pointer(self, x, y, mask):
