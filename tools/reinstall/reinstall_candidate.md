@@ -115,7 +115,7 @@ python reinstall_candidate.py install --vmx ... --iso ... --sha256sums ... --pub
 - **确认点二答了「其它」**（退出码 6）：机器停在安装器、vmx 是改过的——按上一条恢复。
 - **vmrun 某一步失败**：脚本当场退出（退出码 5），不会带着失败的电源状态继续盲打。
 
-## start：起机拿地址、核三件
+## start：起机拿地址、核验文件（对象跟随 `--expect`）
 
 ```
 python reinstall_candidate.py start --vmx <候选机vmx> --batch <批次名> --known-hosts <system/tools/bin/ 下按批次命名的新known_hosts文件> [--address <地址>] [--expect <期望清单>] [--execute]
@@ -127,16 +127,26 @@ python reinstall_candidate.py start --vmx <候选机vmx> --batch <批次名> --k
 密钥时人工核对指纹后回答 yes，密钥写进 `--known-hosts` 指的**新**文件（放
 `system/tools/bin/`）；旧
 `cand_known_hosts` 永不读写 → 轮询 SSH（60 次 x 3 秒）跑 `hostname; uptime -p;
-sha256sum` 三件（occ、aik-seat-display、aik-desktop-graphics）→ 打印结果与复用行：
+sha256sum`，核验对象由 `--expect` 决定（见下；不给时是桌面版三件：occ、
+aik-seat-display、aik-desktop-graphics）→ 打印结果与复用行：
 
 ```
 use:  AIK_VM=<displayName> AIK_VM_SSH=root@<地址>
 ```
 
-`--expect <文件>`：每行「sha256 两个空格 机器上的路径」（`#` 注释与空行忽略）。三件
-里任何一件缺失或摘要不符：列出哪一件不符、退出码 1；全对打印 passed；机器报告的
+`--expect <文件>`：每行「sha256 两个空格 机器上的路径」（`#` 注释与空行忽略）。给了它，
+远端 `sha256sum` 的对象就取清单里列出的路径、按清单顺序；不给时固定核验桌面版三件。
+清单里任何一件缺失或摘要不符：列出哪一件不符、退出码 1；全对打印 passed；机器报告的
 多余文件只提示不算败。没给 `--expect` 就打印一行「not verified against an expected
-list」。地址只打印到终端，不写进任何文件。
+list」。地址只打印到终端，不写进任何文件。失败时两类原因分开说：SSH 始终没连上
+（退 255）报「ssh did not come up」；SSH 已连上但核验命令退其它非 0 报
+「verification failed:」加核验命令 stderr 的最后一行——console 版没有桌面版第三件
+（aik-desktop-graphics），给一份只含两件的清单即可正常核验：
+
+```
+<64位十六进制摘要>  /usr/local/bin/occ
+<64位十六进制摘要>  /usr/local/libexec/aikernel/aik-seat-display
+```
 
 SSH 私钥路径取家目录 `.ssh/aikernel_ed25519`（路径可公开、内容不读）。`--known-hosts`
 建议给按批次命名的新文件（如 `system/tools/bin/cand_known_hosts.<批次名>`；若重跑，已接受过的密钥

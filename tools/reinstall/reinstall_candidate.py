@@ -88,6 +88,15 @@ DRY_PASSWORD_PLACEHOLDER = "dry-run-placeholder"  # shape placeholder, not a cre
 SHOT_SETTLE = 1.5  # seconds to let the console repaint before each key screenshot
 GB = 1024 ** 3
 
+# start hashes these three desktop-build files on the machine unless --expect lists
+# the files to verify (a console build has no desktop files; give --expect a list
+# of what that build actually has)
+DEFAULT_VERIFY_PATHS = [
+    "/usr/local/bin/occ",
+    "/usr/local/libexec/aikernel/aik-seat-display",
+    "/usr/local/libexec/aikernel/desktop/aik-desktop-graphics",
+]
+
 
 def die(message, code=1):
     print("ERROR:", message, file=sys.stderr)
@@ -672,6 +681,15 @@ def expect_mismatches(expects, got):
     return mismatches
 
 
+def verify_paths(expect_path):
+    """The remote paths 'start' hashes over ssh: the expected list's paths in file
+    order when --expect is given (a console build lists its two files there), the
+    desktop build's three files otherwise."""
+    if expect_path:
+        return list(load_expect(expect_path))
+    return list(DEFAULT_VERIFY_PATHS)
+
+
 def preflight(a):
     """The read-only check, re-run at the start of every stage. The guard runs first.
     Also reports the free space of the vmx drive (S4): with --execute a run that takes
@@ -1186,12 +1204,11 @@ def cmd_start(a):
     runner.ssh(ssh_base + ["-o", "StrictHostKeyChecking=accept-new", target, "true"],
                capture=False, purpose="first-connect: ")
 
+    verify = verify_paths(a.expect)
     command = ssh_base + ["-o", "BatchMode=yes", target,
                           "hostname; uptime -p; cat /proc/cmdline | cut -c1-80; "
-                          "sha256sum /usr/local/bin/occ "
-                          "/usr/local/libexec/aikernel/aik-seat-display "
-                          "/usr/local/libexec/aikernel/desktop/aik-desktop-graphics"]
-    step("poll ssh and verify the three files (60 x 3 s)")
+                          "sha256sum " + " ".join(verify)]
+    step("poll ssh and verify %d file(s) (60 x 3 s)" % len(verify))
     if runner.dry:
         runner.ssh(command, purpose="poll: ")
         runner.record("[dry] poll loop: 60 x 3 s of the same ssh call as above")
@@ -1210,6 +1227,15 @@ def cmd_start(a):
             break
         time.sleep(3)
     if result is None or result.returncode != 0:
+        if result is not None and result.returncode != 255:
+            stderr_lines = (result.stderr or "").strip().splitlines()
+            tail = stderr_lines[-1].strip()[:200] if stderr_lines else ""
+            print("verification failed:", tail)
+            print("the ssh connection is up (exit %d); the remote verification command "
+                  "itself failed" % result.returncode)
+            print("if this build has no %s, point --expect at a list of the files it "
+                  "actually has" % DEFAULT_VERIFY_PATHS[2])
+            return 1
         print("ssh did not come up:", (result.stderr if result else "").strip()[:200])
         print("if the host key was refused at the first connection, delete %s and rerun" % known_hosts)
         return 1
