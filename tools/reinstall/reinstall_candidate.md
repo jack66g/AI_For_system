@@ -86,7 +86,7 @@ python reinstall_candidate.py install --vmx ... --iso ... --sha256sums ... --pub
 | 11 | 确认完成后截 08；`vmrun list` 在运行才 `vmrun stop hard` | - |
 | 12 | 改回 vmx：`sata0:1.startConnected=FALSE`、`bios.bootOrder=hdd,cdrom`（`fileName` 保持指 ISO——装完还要用这张盘挂载验收；同样按字节改、与本次写前快照核差异行数） | - |
 | 13 | `vmrun start nogui` 起机等首启，等 28 秒 | - |
-| 14 | VNC 截 09 → **人工确认点四**：提示「看图确认首启向导在等输入，回车继续」，回车后才键入口令 → getpass 输入管理口令（不回显、不进文件，打两遍）→ Tab → Enter → 等 10 秒 → 截 10 | 看 09 再回车；干跑自动继续并用占位口令 |
+| 14 | VNC 截 09 → **人工确认点四**：提示「看图确认首启向导在等输入，回车继续」，回车后才键入口令 → getpass 输入管理口令（不回显、不进文件，打两遍：口令 → 回车 → 口令 → 回车；首启设置的两个输入栏只认回车切换与提交）→ 等 10 秒 → 截 10 | 看 09 再回车；干跑自动继续并用占位口令 |
 
 截图目录：`<脚本所在目录>/reinstall/<批次名>/`，01-installer、02-continue、
 03-disk-selected、04-erase-confirmed、05-sshkey-prompt、06-summary、

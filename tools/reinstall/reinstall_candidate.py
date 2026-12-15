@@ -85,6 +85,7 @@ FORBIDDEN_KNOWN_HOSTS = os.path.normcase(os.path.realpath(
 # scripts take their fixture inputs (os.environ.get with no secret in any file).
 FIXTURE_PASSWORD_ENV = "AIK_FIXTURE_PASSWORD"
 DRY_PASSWORD_PLACEHOLDER = "dry-run-placeholder"  # shape placeholder, not a credential
+SHOT_SETTLE = 1.5  # seconds to let the console repaint before each key screenshot
 GB = 1024 ** 3
 
 
@@ -801,24 +802,30 @@ def installer_walk(v, shots, pubkey_text, runner):
     step("installer walk: the key order follows the 12-09 flow, screenshot after each step")
     v.key(0xFF0D)                    # welcome screen: continue
     runner.nap(1)
+    runner.nap(SHOT_SETTLE)          # let the console repaint before the screenshot
     shot(v, shots, "02-continue.png")
     v.key(0xFF0D)                    # disk selection
     runner.nap(1)
+    runner.nap(SHOT_SETTLE)
     shot(v, shots, "03-disk-selected.png")
     v.type_text("yes\n")             # ALL DATA WILL BE ERASED: confirm
     runner.nap(1)
+    runner.nap(SHOT_SETTLE)
     shot(v, shots, "04-erase-confirmed.png")
     # Five ENTERs, one per screen: Hostname, Timezone, Keyboard, Locale, Network.
     for screen in ("Hostname", "Timezone", "Keyboard", "Locale", "Network"):
         v.key(0xFF0D)                # ENTER through the screen named above
         runner.nap(1)
     runner.nap(1.5)
+    runner.nap(SHOT_SETTLE)
     shot(v, shots, "05-sshkey-prompt.png")
     v.type_text(pubkey_text + "\n", delay=0.03)   # SSH public key line
     runner.nap(1)
+    runner.nap(SHOT_SETTLE)
     shot(v, shots, "06-summary.png")
     v.type_text("y\n")               # Proceed? [y/N]
     runner.nap(45)
+    runner.nap(SHOT_SETTLE)
     shot(v, shots, "07-install-progress.png")
 
 
@@ -1070,9 +1077,10 @@ def cmd_setup(a):
                   "the value is not printed, logged or written anywhere"
                   % (FIXTURE_PASSWORD_ENV, len(password)))
         v.type_text(password)
-        v.key(0xFF09)                    # Tab
-        v.type_text(password)
-        v.key(0xFF0D)                    # Enter
+        v.key(0xFF0D)                    # Enter: the setup gate only switches to the
+        runner.nap(1)                    # confirm field on RETURN (GATE_MODE_SETUP
+        v.type_text(password)            # never acts on Tab), then give it a moment
+        v.key(0xFF0D)                    # Enter: compare and submit
         runner.nap(10)
         shot10 = shot(v, shots, "10-after-setup.png")
     finally:
