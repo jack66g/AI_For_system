@@ -12,7 +12,7 @@
 #                不碰出厂树）
 #
 # 纪律（../docs/tree/tree-charter.md）：
-#   - 本文件不写死任何构建机绝对路径：一律 $(CURDIR) / $(HOME) / 可覆盖变量。
+#   - 本文件不写死任何构建机绝对路径：一律 $(CURDIR) / $(AIK_BUILD_HOME) / 可覆盖变量。
 #   - 新增的 CC 与 CXX 两行导出只展开 $(CURDIR)，不引入任何构建机绝对路径。
 #   - 组件清单与依赖顺序单点在本文件；子 Makefile 的规则语义零修改。
 #   - 构建全部串行（-j1）：smehttp 家族与仓内静态库不容并发写。
@@ -28,15 +28,17 @@ AI_RUNTIME := user/ai-runtime
 INPUT_METHOD := user/input-method
 SERVICES := user/services
 TESTS_DIR ?= $(abspath ../tests)
+AIK_BUILD_HOME ?= $(HOME)
+export AIK_BUILD_HOME
 
 # ---- make iso 的输入（全部可用环境变量/命令行覆盖）----------------------
 VERSION_FILE   ?= build/VERSION
-FACTORY_ROOT   ?= $(HOME)/w7i-rootfs
+FACTORY_ROOT   ?= $(AIK_BUILD_HOME)/w7i-rootfs
 REFRESH_SCRIPT ?= packaging/factory/refresh.py
 ISO_SCRIPT     ?= packaging/iso/build.sh
 
 # ---- aik-ime 的条件依赖：librime 静态库在位才建（不在位明示 SKIP）------
-AIK_IME_RIME_LIB ?= $(HOME)/p55-poc/librime/build/lib/librime.a
+AIK_IME_RIME_LIB ?= $(AIK_BUILD_HOME)/p55-poc/librime/build/lib/librime.a
 
 # ---- world 产物清单（收尾逐件核对用：在位、可执行、非空、头可辨认）------
 # B2：$(AI_RUNTIME)/aikernel-shell 与 $(AI_RUNTIME)/ai 已退役，不进 world/出厂；

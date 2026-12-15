@@ -3,8 +3,8 @@
 """k10_patch_series.py — K10.3 补丁系列生成器（KERNEL-K10A-DESIGN 续）。
 
 用法: k10_patch_series.py [--base DIR] [--check-only]
-  --base   对照基线（默认 $AIK_BASE_TREE 或 ~/linux-6.18.66-vanilla；
-           必须是 vanilla 上游树，不能用含 AI 的构建树）
+  --base   对照基线（默认 $AIK_BASE_TREE 或 $AIK_BUILD_HOME/linux-6.18.66-vanilla，
+           AIK_BUILD_HOME 默认 $HOME；必须是 vanilla 上游树，不能用含 AI 的构建树）
   产物: 仓库根 kernel/patches/<系列>/NNNN-<名>.patch + 每系列 cover-letter +
         SERIES.md 总目 + integrity 报告（overlay↔树逐字节一致核对）。
   --check-only: 只跑 integrity（不写 patches/，门禁用）。
@@ -16,7 +16,8 @@ import sys
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../.."))
 OV = REPO + "/kernel/overlays"
-TREE = os.environ.get("AIK_KERNEL_BUILD") or os.path.expanduser("~/linux-k2")
+BUILD_HOME = os.environ.get("AIK_BUILD_HOME") or os.path.expanduser("~")
+TREE = os.environ.get("AIK_KERNEL_BUILD") or os.path.join(BUILD_HOME, "linux-k2")
 OUT = REPO + "/kernel/patches"
 
 SERIES = [
@@ -50,7 +51,7 @@ def series_of(rel):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--base", default=os.environ.get("AIK_BASE_TREE") or
-                    os.path.expanduser("~/linux-6.18.66-vanilla"))
+                    os.path.join(BUILD_HOME, "linux-6.18.66-vanilla"))
     ap.add_argument("--check-only", action="store_true")
     args = ap.parse_args()
     base = args.base

@@ -50,7 +50,7 @@ python3 build/third_party_lock.py --selftest
 - 当前清单 29 条：27 条由刷新脚本从仓装，2 条 `NO_RECIPE`（见 `docs/design/build/FACTORY-PROVENANCE.md` §6）。
 
 ```bash
-# 只读核对：出厂树 vs 仓内件（默认 <出厂树> = $AIK_FACTORY_ROOT 或 ~/w7i-rootfs）
+# 只读核对：出厂树 vs 仓内件（默认 <出厂树> = $AIK_FACTORY_ROOT 或 $AIK_BUILD_HOME/w7i-rootfs；AIK_BUILD_HOME 默认 $HOME，旧布局兼容）
 python3 packaging/factory/factory_manifest.py --audit --root <出厂树> --repo <仓根>
 
 # 刷新（打版机 root；先按清单 recipe 构建完仓内件）
@@ -70,7 +70,7 @@ python3 packaging/factory/factory_manifest.py --check-installed --root <出厂�
 | `desktop_component_pkg.py` | 生成确定性的 W-7 桌面组件包（原生或 X11） | `python3 build/desktop_component_pkg.py <包.tar.gz> --build-dir <构建目录>`；X11 加 `--x11` | 仅输出包 |
 | `gen_catalog_snapshot.py` | 把下载的 models.dev 目录裁成 OCC 模型快照（`occ-catalog-snapshot/2`） | `python3 -I build/gen_catalog_snapshot.py <api.json> --fetched-utc <UTC>`；核漂移加 `--check`，改脚本先跑 `--selftest` | 仅 `--output` 指定的快照（默认仓内 `user/ai-runtime/occ/models.dev.snapshot.json`，经临时件原子替换） |
 | `sbom_check.sh` | 供给链三件：overlay↔树、退役清单 SKIP、双构建确定性 | `bash build/sbom_check.sh <仓根>` | 构建 `aik-compat`/`aik-gcm` 的忽略产物 |
-| `p55_factory_stage.sh` | 手工重放 P-55 factory 面装配（aik-ime、运行库、rime 数据、fbtermrc） | `REPO=<检出> bash build/p55_factory_stage.sh` | 写 `factory/` 下被跟踪资产 |
+| `p55_factory_stage.sh` | 手工重放 P-55 factory 面装配（aik-ime、运行库、rime 数据、fbtermrc） | `REPO=<检出> POC=<p55-poc> bash build/p55_factory_stage.sh`（缺省 `$AIK_BUILD_HOME/aikernel-repo-alpha11` 与 `$AIK_BUILD_HOME/p55-poc`） | 写 `factory/` 下被跟踪资产 |
 
 补充说明：
 
@@ -97,6 +97,8 @@ python3 packaging/factory/factory_manifest.py --check-installed --root <出厂�
   `aik-compat`、`aik-gcm`，产物是被忽略的构建件。
 - `p55_factory_stage.sh` 是操作员脚本，不在 `make world` 链里；它写入
   `factory/` 下被跟踪的资产，运行后先看 `git status` 再决定是否提交。
+  路径缺省随 `AIK_BUILD_HOME`（默认 `$HOME`，旧布局兼容；L1 新根 `~/aikernel-build`
+  可设 `AIK_BUILD_HOME="$HOME/aikernel-build"`，`REPO`、`POC` 仍可显式覆盖）。
 
 ## 4. 与 BUILD.md / packaging/ 的分工
 

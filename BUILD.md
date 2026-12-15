@@ -52,7 +52,7 @@ user/input-method/aikime/aik-ime（条件件，见下）
   修复后已从无预建 mbedTLS 的检出完成 17 件用户态构建（B2 退役前口径；
   现行为 15 件，`aikernel-shell` 与 `ai` 已退出构建面）。
 - **静态库链**：记忆层五库由 `make world` 按 `store → space → retrieval → smeconfig → engine` 串行产出；**不要**在别处并发构建它们（并发写会产出坏库）。
-- **aik-ime（条件件）**：需要勘探基座的 librime 静态库，默认路径 `$(HOME)/p55-poc/librime/build/lib/librime.a`，可用 `make world AIK_IME_RIME_LIB=<路径>` 覆盖。**不在位时 `make world` 打印 `SKIP aik-ime` 并继续**（不静默、不算失败）；在位则必须建出来，否则判 MISS。
+- **aik-ime（条件件）**：需要勘探基座的 librime 静态库，默认路径 `$(AIK_BUILD_HOME)/p55-poc/librime/build/lib/librime.a`（`AIK_BUILD_HOME` 默认 `$(HOME)`，旧布局兼容；L1 新构建根为 `~/aikernel-build`），可用 `make world AIK_IME_RIME_LIB=<路径>` 覆盖。**不在位时 `make world` 打印 `SKIP aik-ime` 并继续**（不静默、不算失败）；在位则必须建出来，否则判 MISS。
 - **make iso 额外**：root 权限、有效的 `build/VERSION` 和可写的出厂树。顶层的
   `FACTORY_ROOT` 只决定预检目录，刷新脚本与 ISO 脚本另有实际输入路径。内核、initrd、
   GRUB 配置和待装构建件还须通过各自脚本的核验。
@@ -78,9 +78,12 @@ Linux 内核 6.18.66 从 <https://cdn.kernel.org/pub/linux/kernel/v6.x/> 获取�
 ## 2. 内核
 
 ```bash
+SRC=/path/to/system                  # 源码仓根
+# 构建根：L1 新布局为 ~/aikernel-build；旧布局可用 AIK_BUILD_HOME="$HOME" 兼容
+cd "${AIK_BUILD_HOME:-$HOME}"
 tar -xf linux-6.18.66.tar.xz
-bash kernel/apply-overlays.sh "$PWD/linux-6.18.66"
-cp kernel/configs/development.config linux-6.18.66/.config
+bash "$SRC/kernel/apply-overlays.sh" "$PWD/linux-6.18.66"
+cp "$SRC/kernel/configs/development.config" linux-6.18.66/.config
 
 cd linux-6.18.66
 make -j3
@@ -101,7 +104,7 @@ make -j3
 sha256sum .config arch/x86/boot/bzImage drivers/watchdog/softdog.ko > kernel-SHA256SUMS
 ```
 
-两版打包都传入同一个 `AIK_KERNEL_BUILD` 和 `AIK_KERNEL_SHA256SUMS`。打包检查配置、镜像、软看门狗摘要和内核发行号，并核对光盘归档里的软看门狗与本次构建件相同。桌面版可通过 `AIK_DESKTOP_VOICE_PACKAGE` 传入与本次 OCC 匹配的语音组件。
+两版打包都传入同一个 `AIK_KERNEL_BUILD` 和 `AIK_KERNEL_SHA256SUMS`。打包检查配置、镜像、软看门狗摘要和内核发行号，并核对光盘归档里的软看门狗与本次构建件相同。默认路径随 `AIK_BUILD_HOME`（默认 `$HOME`；L1 新构建根 `~/aikernel-build`，旧布局设 `AIK_BUILD_HOME=$HOME` 兼容）派生：出厂树 `$AIK_BUILD_HOME/w7i-rootfs`、librime `$AIK_BUILD_HOME/p55-poc`，6.18.66 树建议置于 `$AIK_BUILD_HOME/linux-6.18.66` 并显式传入 `AIK_KERNEL_BUILD`。桌面版可通过 `AIK_DESKTOP_VOICE_PACKAGE` 传入与本次 OCC 匹配的语音组件。
 
 历史参照保留在原发布线记录中。alpha.12.0 的 #59 发布构建时间为
 `Tue Oct 20 20:46:18 CST 2026`，该历史产物的 MD5 为
@@ -182,7 +185,7 @@ aik-desktop-graphics --fb /dev/fb0 /dev/tty1 /dev/input/eventN FONT FACE_INDEX S
 
 要在聊天区用拼音，先运行 `make -C user/input-method/aikime`，再在会话库路径后接
 `--ime /absolute/aik-ime`，指向本次编出的帮助进程。与文字控制台共用 librime 和词典，
-默认从 `/usr/share/rime-data` 读取，L1 可通过 `AIK_IME_DATA` 指向现有的共享数据目录。
+默认从 `/usr/share/rime-data` 读取，L1 可通过 `AIK_IME_DATA` 指向现有的共享数据目录（测试 Makefile 的 `RIME_DATA` 默认 `$(AIK_BUILD_HOME)/p55-poc/rime-data`，旧布局兼容）。
 桌面用户词典默认在 `$XDG_DATA_HOME/aikernel/desktop-ime`，未设置时在
 `~/.local/share/aikernel/desktop-ime`。测试可用 `AIK_DESKTOP_IME_USERDIR` 指向独立 0700 目录。
 Ctrl+Space 或点击输入区下方的语言按钮切换。候选出现时可按数字、空格、Enter 或点击选字，
@@ -711,10 +714,17 @@ python3 build/desktop_component_pkg.py "$web_package" --web \
     --source-dir user/desktop/web-demo \
     --unit factory/etc/systemd/system/aik-desktop.service \
     --occ user/ai-runtime/occ/occ
-sudo env AIK_BUILD_HOME="$HOME" AIK_KERNEL_BUILD="$HOME/linux-6.18.66" \
+# 新构建根示例（~/aikernel-build）；旧布局可改为 AIK_BUILD_HOME="$HOME" 与 "$HOME/linux-6.18.66"
+sudo env AIK_BUILD_HOME="$HOME/aikernel-build" \
+    AIK_KERNEL_BUILD="$HOME/aikernel-build/linux-6.18.66" \
     bash packaging/iso/build-editions.sh \
     "$image_output_dir" "$desktop_package" "$x11_package" "$xvfb_deb"
 ```
+
+新构建根 `~/aikernel-build/` 收纳 `freeze-build`、`linux-6.18.66`、`linux-k2`、
+`w7i-rootfs`、`p55-poc`、`b7-1-build`、`rig`、`aikernel-repo-alpha11`；不设
+`AIK_BUILD_HOME` 时保持旧布局默认（`$HOME` 下的同名目录），需显式传入
+`AIK_BUILD_HOME=~/aikernel-build` 启用新根。
 
 `desktop_build_dir` 为仓外绝对路径，`desktop_package`、`x11_package`、`web_package` 为组件包路径，
 `image_output_dir` 为已存在的输出目录。脚本将刷新隔离的出厂副本，

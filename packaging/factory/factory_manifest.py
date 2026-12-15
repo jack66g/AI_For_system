@@ -27,8 +27,9 @@ Modes (read-only unless --write is given):
         and MISSING are all reported correctly.
 
 No machine-specific absolute path is hard-coded here: the factory root is
-$AIK_FACTORY_ROOT or ~/w7i-rootfs; the repo root defaults to this script's
-parent directory.
+$AIK_FACTORY_ROOT or $AIK_BUILD_HOME/w7i-rootfs (AIK_BUILD_HOME defaults to
+$HOME, so the old ~/w7i-rootfs layout stays compatible); the repo root
+defaults to this script's parent directory.
 """
 import argparse
 import contextlib
@@ -43,8 +44,9 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_REPO = os.path.abspath(os.path.join(HERE, '../..'))
+BUILD_HOME = os.environ.get("AIK_BUILD_HOME") or os.path.expanduser("~")
 DEFAULT_ROOT = (os.environ.get("AIK_FACTORY_ROOT")
-                or os.path.expanduser("~/w7i-rootfs"))
+                or os.path.join(BUILD_HOME, "w7i-rootfs"))
 
 MANAGED_DIRS = ("usr/local/bin", "usr/local/sbin", "usr/local/lib")
 WATCH_DIRS = ("usr/bin",)
@@ -1266,7 +1268,7 @@ def main(argv=None):
                    help="fake-tree MATCH/DRIFT/MISSING selftest")
     ap.add_argument("--root", default=None,
                     help="factory root (default: $AIK_FACTORY_ROOT or "
-                         "~/w7i-rootfs)")
+                         "$AIK_BUILD_HOME/w7i-rootfs, AIK_BUILD_HOME=~)")
     ap.add_argument("--repo", default=None, help="repo root")
     ap.add_argument("--out", default=None,
                     help="output file (--audit table or --write manifest)")

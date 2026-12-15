@@ -20,12 +20,26 @@ import subprocess
 import sys
 import time
 
-sys.path.insert(0, "/home/jack66g/k2/k3")
+HOME = os.path.expanduser("~")
+BUILD_HOME = os.environ.get("AIK_BUILD_HOME") or HOME
+RIG = os.environ.get("AIK_BENCH_RIG") or next(
+    (p for p in (os.path.join(BUILD_HOME, "rig"),
+                 os.path.join(HOME, "aikernel-build", "rig"),
+                 os.path.join(HOME, "k2", "k3")) if os.path.isdir(p)),
+    os.path.join(HOME, "aikernel-build", "rig"))
+sys.path.insert(0, RIG)
 from k3_run import Serial, wait_after, cleanup_qemu  # noqa: E402
 
-REPO = "/home/jack66g/aikernel-repo-alpha11"
-TREE = "/home/jack66g/linux-k2"
-WRK = "/home/jack66g/k2/k3"
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_REPO_IN_TREE = os.path.abspath(os.path.join(_HERE, "../../../.."))
+REPO = (os.environ.get("AIK_REPO")
+        or (_REPO_IN_TREE
+            if os.path.isdir(os.path.join(_REPO_IN_TREE, "kernel", "overlays"))
+            else os.path.join(BUILD_HOME, "aikernel-repo-alpha11")))
+TREE = (os.environ.get("AIK_BENCH_TREE")
+        or os.environ.get("AIK_KERNEL_BUILD")
+        or os.path.join(BUILD_HOME, "linux-k2"))
+WRK = RIG
 EVD = os.path.expanduser("~/k11-evidence")
 OVL = WRK + "/k11-overlay.qcow2"
 SOCK = WRK + "/k11.sock"

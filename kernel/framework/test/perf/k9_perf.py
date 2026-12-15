@@ -16,11 +16,17 @@ import subprocess
 import sys
 import time
 
-sys.path.insert(0, "/home/jack66g/k2/k3")
+HOME = os.path.expanduser("~")
+BUILD_HOME = os.environ.get("AIK_BUILD_HOME") or HOME
+RIG = os.environ.get("AIK_BENCH_RIG") or next(
+    (p for p in (os.path.join(BUILD_HOME, "rig"),
+                 os.path.join(HOME, "aikernel-build", "rig"),
+                 os.path.join(HOME, "k2", "k3")) if os.path.isdir(p)),
+    os.path.join(HOME, "aikernel-build", "rig"))
+sys.path.insert(0, RIG)
 from k3_run import Serial, wait_after, cleanup_qemu  # noqa: E402
 
 WRK = os.path.dirname(os.path.abspath(__file__))
-RIG = "/home/jack66g/k2/k3"
 EVD = os.path.join(os.path.expanduser("~/k9-evidence"))
 DISK = os.path.expanduser("~/k17q/disk.qcow2")
 SOCK = os.path.join(RIG, "k9-serial.sock")
@@ -107,8 +113,12 @@ def run(ser, tag, cmd, sec):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--bz", default=os.environ.get(
-        "K9_BZ", "/home/jack66g/linux-k2/arch/x86/boot/bzImage"))
+    k9_bz = (os.environ.get("K9_BZ")
+             or os.path.join(os.environ.get("AIK_KERNEL_BUILD")
+                             or os.environ.get("AIK_BENCH_TREE")
+                             or os.path.join(BUILD_HOME, "linux-k2"),
+                             "arch/x86/boot/bzImage"))
+    ap.add_argument("--bz", default=k9_bz)
     ap.add_argument("--budgets", default=os.path.join(WRK, "budgets.json"))
     ap.add_argument("--record-baseline", action="store_true")
     args = ap.parse_args()

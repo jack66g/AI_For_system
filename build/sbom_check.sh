@@ -1,9 +1,11 @@
 #!/bin/bash
 # sbom_check.sh — G1 供给链三件：overlay↔树完整性 / SOURCE-MANIFEST 哈希
 # 核对（已退役则 SKIP）/ SOURCE_DATE_EPOCH 双构建确定性抽检（aik-compat+aik-gcm）。
-# 用法: build/sbom_check.sh [repo_root]（缺省 ~/aikernel-repo-alpha11）
+# 用法: build/sbom_check.sh [repo_root]
+# （缺省 $AIK_BUILD_HOME/aikernel-repo-alpha11；AIK_BUILD_HOME 默认 $HOME）
 set -u
-ROOT=${1:-$HOME/aikernel-repo-alpha11}
+BUILD_HOME=${AIK_BUILD_HOME:-$HOME}
+ROOT=${1:-$BUILD_HOME/aikernel-repo-alpha11}
 cd "$ROOT" || exit 1
 fail=0
 

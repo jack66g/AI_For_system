@@ -276,7 +276,8 @@ test-chat: $(BINARY)
 
 # Same isolated OCC fixture, with the in-tree Rime helper on a separate channel.
 IME ?= $(abspath ../../../user/input-method/aikime/aik-ime)
-RIME_DATA ?= $(HOME)/p55-poc/rime-data
+AIK_BUILD_HOME ?= $(HOME)
+RIME_DATA ?= $(AIK_BUILD_HOME)/p55-poc/rime-data
 .PHONY: test-ime
 test-ime: $(BINARY)
 	$(MAKE) -C ../../../user/input-method/aikime all

@@ -10,10 +10,12 @@
 #                                           L1 预编 build/*.bin——nihao→
 #                                           你好 字序已验）
 #   factory/root/.fbtermrc                 input-method=aik-ime（Ctrl+Space）
-# 用法：REPO=<工树或主仓路径> bash p55_factory_stage.sh
+# 用法：REPO=<工树或主仓路径> POC=<p55-poc 路径> bash p55_factory_stage.sh
+# 缺省按 AIK_BUILD_HOME（默认 $HOME）取 aikernel-repo-alpha11 / p55-poc。
 set -e
-REPO="${REPO:-/home/jack66g/aikernel-repo-alpha11}"
-POC=/home/jack66g/p55-poc
+BUILD_HOME=${AIK_BUILD_HOME:-$HOME}
+REPO="${REPO:-$BUILD_HOME/aikernel-repo-alpha11}"
+POC="${POC:-$BUILD_HOME/p55-poc}"
 SYSL=/lib/x86_64-linux-gnu
 F="$REPO/factory"
 
