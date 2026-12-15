@@ -15,7 +15,8 @@ import sys
 BASE = os.path.dirname(os.path.abspath(__file__))
 TOP = os.path.dirname(BASE)
 os.chdir(TOP)
-SHARED = r'C:\Users\黄小乐\Desktop\AIKernel_rescue\work\wt-gui-refresh'
+SHARED = os.path.join(os.path.expanduser('~'), 'Desktop', 'AIKernel_rescue',
+                      'work', 'wt-gui-refresh')
 HEAD = '41475813923f2d15b41e960052e6790f8e6a53e2'
 ARCH = 'docs/architecture/README.md'
 SET1 = os.path.join('sets', 'archive-cleanup')

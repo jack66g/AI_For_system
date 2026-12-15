@@ -36,6 +36,17 @@ _OUTPUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "selftest-out
 _out_fh = None
 
 
+def _mask(s):
+    """打印掩码: 家目录前缀替换为 ~，输出不落家目录绝对路径（只影响打印，不改测试逻辑）。
+    repr() 文本里反斜杠被转义成 \\\\，故原样与转义两种形态都替换。"""
+    home = os.path.expanduser("~")
+    out = str(s).replace(home, "~")
+    esc = home.replace("\\", "\\\\")
+    if esc != home:
+        out = out.replace(esc, "~")
+    return out
+
+
 class _Tee(object):
     """stdout 代理: 同步写终端与 LF 落盘的输出文件（保证交付物 LF 无 CRLF）。"""
 
@@ -590,7 +601,7 @@ def sc_holders_junction(root):
                             os.path.join(fake_proc, "123", "fd", "3"), victim],
                            capture_output=True, encoding="utf-8", errors="replace")
     except Exception as exc:
-        note("junction 创建失败: %r" % exc)
+        note("junction 创建失败: %s" % _mask(repr(exc)))
     if not made:
         note("本机建不了 junction，占用检查的物理路径未验证（逻辑已在 A4a 注入验证）")
         return
@@ -615,7 +626,8 @@ def sc_holders_junction(root):
     r.build_trie()
     r.prepare_items()
     holders, mounts = r.check_holders([os.path.join(sub, "home", "victim")])
-    check("A4b junction 假 /proc 命中占用", len(holders) >= 1, "holders=%r" % (holders[:2],))
+    check("A4b junction 假 /proc 命中占用", len(holders) >= 1,
+          "holders=%s" % _mask(repr(holders[:2])))
     note("整跑占用停机依赖 /proc 与 findmnt，均只在构建机存在；本机已验证 Runner 层命中逻辑")
 
 
@@ -669,7 +681,7 @@ def main():
     _out_fh = io.open(_OUTPUT, "w", encoding="utf-8", newline="\n")
     sys.stdout = _Tee(sys.__stdout__, _out_fh)
     root = tempfile.mkdtemp(prefix="l1-selftest-")
-    print("临时目录: %s" % root)
+    print("临时目录: %s" % _mask(root))
     fx = {"home": None, "cr_ok": False}
     try:
         # merge 场景
@@ -733,14 +745,14 @@ def main():
         sc_sanitize()
     finally:
         force_rmtree(root)
-        print("临时目录已删除: %s（存在=%s）" % (root, os.path.exists(root)))
+        print("临时目录已删除: %s（存在=%s）" % (_mask(root), os.path.exists(root)))
     print("")
     print("SUMMARY: pass=%d fail=%d" % (len(PASS), len(FAIL)))
     for m in NOTE:
         print("NOTE: %s" % m)
     _out_fh.close()
     sys.stdout = sys.__stdout__
-    print("自测输出已落盘: %s" % _OUTPUT)
+    print("自测输出已落盘: %s" % _mask(_OUTPUT))
     return 0 if not FAIL else 1
 
 

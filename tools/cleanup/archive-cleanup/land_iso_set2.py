@@ -10,8 +10,11 @@ import subprocess
 import sys
 
 REPO, SETDIR = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
-SCAN = r'C:\Users\黄小乐\Desktop\AIKernel_rescue\work\gui-refresh\accept\_verify\lead-rulings-1213\scratch\blindspot_scan.py'
-CHECK = r'C:\Users\黄小乐\Desktop\AIKernel_rescue\work\governance\fullcheck-20261213\fc02-tool\check_commits.py'
+_RESCUE = os.path.join(os.path.expanduser('~'), 'Desktop', 'AIKernel_rescue')
+SCAN = os.path.join(_RESCUE, 'work', 'gui-refresh', 'accept', '_verify',
+                    'lead-rulings-1213', 'scratch', 'blindspot_scan.py')
+CHECK = os.path.join(_RESCUE, 'work', 'governance', 'fullcheck-20261213',
+                     'fc02-tool', 'check_commits.py')
 
 
 def read_lines(p):

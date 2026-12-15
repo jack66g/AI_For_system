@@ -1,4 +1,4 @@
-临时目录: C:\Users\黄小乐\AppData\Local\Temp\l1-selftest-azx87sz6
+临时目录: ~\AppData\Local\Temp\l1-selftest-eavbz88q
 PASS  M1 merge 正常跑 exit=0  [rc=0]
 PASS  M1 plan 已输出
 PASS  M1 report 已输出
@@ -84,13 +84,13 @@ PASS  A4a 子路径命中
 PASS  A4a 同前缀不同名不命中
 PASS  A4a (deleted) 后缀命中
 PASS  A4a 目录名前缀不误伤
-PASS  A4b junction 假 /proc 命中占用  [holders=[('123', 'cwd', '\\\\?\\C:\\Users\\黄小乐\\AppData\\Local\\Temp\\l1-selftest-azx87sz6\\holders\\home\\victim', 'C:\\Users\\黄小乐\\AppData\\Local\\Temp\\l1-selftest-azx87sz6\\holders\\home\\victim'), ('123', 'fd/3', '\\\\?\\C:\\Users\\黄小乐\\AppData\\Local\\Temp\\l1-selftest-azx87sz6\\holders\\home\\victim', 'C:\\Users\\黄小乐\\AppData\\Local\\Temp\\l1-selftest-azx87sz6\\holders\\home\\victim')]]
+PASS  A4b junction 假 /proc 命中占用  [holders=[('123', 'cwd', '\\\\?\\~\\AppData\\Local\\Temp\\l1-selftest-eavbz88q\\holders\\home\\victim', '~\\AppData\\Local\\Temp\\l1-selftest-eavbz88q\\holders\\home\\victim'), ('123', 'fd/3', '\\\\?\\~\\AppData\\Local\\Temp\\l1-selftest-eavbz88q\\holders\\home\\victim', '~\\AppData\\Local\\Temp\\l1-selftest-eavbz88q\\holders\\home\\victim')]]
 NOTE  整跑占用停机依赖 /proc 与 findmnt，均只在构建机存在；本机已验证 Runner 层命中逻辑
 PASS  A6 pid 活 → skip 且文件原样  [pid 4242 仍存活，跳过]
 PASS  A6 pid 死 → 删除  [pid 999999 已不存在]
 PASS  A6 rc=0（仅 skip 无 refused/changed/failed）  [rc=0]
 PASS  A7 sanitize 转义 \r/\t/\n/\x01  ['a\\rb\\tc\\nd\\x01e']
-临时目录已删除: C:\Users\黄小乐\AppData\Local\Temp\l1-selftest-azx87sz6（存在=False）
+临时目录已删除: ~\AppData\Local\Temp\l1-selftest-eavbz88q（存在=False）
 
 SUMMARY: pass=90 fail=0
 NOTE: 整跑占用停机依赖 /proc 与 findmnt，均只在构建机存在；本机已验证 Runner 层命中逻辑
