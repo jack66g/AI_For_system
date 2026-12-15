@@ -721,8 +721,10 @@ sudo env AIK_BUILD_HOME="$HOME/aikernel-build" \
     "$image_output_dir" "$desktop_package" "$x11_package" "$xvfb_deb"
 ```
 
-新构建根 `~/aikernel-build/` 收纳 `freeze-build`、`linux-6.18.66`、`linux-k2`、
-`w7i-rootfs`、`p55-poc`、`b7-1-build`、`rig`、`aikernel-repo-alpha11`；不设
+新构建根 `~/aikernel-build/` 收纳 `system/`（源码干净检出）、`tests/`（与 `system/` 并列的
+顶层测试树副本，使 `../../../../tests`、`../system` 相对路径成立）、`freeze-build/`
+（打版工作件根：native、whisper.cpp、x11dev、组件包、脚本、日志）以及 `linux-6.18.66`、
+`linux-k2`、`w7i-rootfs`、`p55-poc`、`b7-1-build`、`rig`、`aikernel-repo-alpha11` 等；不设
 `AIK_BUILD_HOME` 时保持旧布局默认（`$HOME` 下的同名目录），需显式传入
 `AIK_BUILD_HOME=~/aikernel-build` 启用新根。
 
