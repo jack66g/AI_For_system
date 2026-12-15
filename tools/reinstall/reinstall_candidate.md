@@ -47,7 +47,9 @@
   小写字母、数字和 `+ / = - .` 这类不需要 Shift 的字符（`+` 由封装自动改发
   小键盘加号键），大写字母可以（封装显式按 Shift）但首启口令不要用；
   `type_text` 对需要 Shift 的符号（如 `@ _ " <` 等）直接报错，不会打出
-  半截内容。
+  半截内容。安装各阶段的待打串（`yes`、公钥、`y`、口令）在发第一个键之前
+  按同一规则整体预检，不可打即退出 1——公钥报段名与字符，口令只报位置；
+  公钥须全程可打：大写、`+`、`/`、`=` 可，其它 Shift 字符不可。
 
 ## check：只读预检
 
@@ -81,7 +83,7 @@ python reinstall_candidate.py install --vmx ... --iso ... --sha256sums ... --pub
 | 6 | **按字节**改 vmx 三键：`sata0:1.fileName` = ISO 的 Windows 路径（反斜杠转义照现值写法，单/双自适应）、`sata0:1.startConnected=TRUE`、`bios.bootOrder=cdrom,hdd`。每次写之前 vmx 自己对当前文件做一份快照（`<vmx名>.pre-write-<时间戳>`，撞名加序号），写回后与这份快照逐行比较，**差异必须恰好等于本次改动的键数**，不等就把快照拷回去并停止（退出码 5）。第一次写的快照就是**装机前的原件**，结束提示会写明它的路径 | 改动前后值都打印在终端 |
 | 7 | `vmrun start nogui` 起机（无界面，不抢前台），等 22 秒 | - |
 | 8 | 按 vmx 里 `RemoteDisplay.vnc.port` 连 VNC（只连 127.0.0.1），截 01 | **人工确认点二（第一回车前）**：「看图 01：安装器的第一个画面在等输入吗？回车继续（Ctrl+C 退出）」——机器若没从光驱启动，后面的 yes 会打到别处；干跑自动确认并记录 |
-| 9 | 盲打安装键序：ENTER（欢迎屏 continue）→ ENTER（选盘）→ `yes`（整盘擦除确认）→ **ENTER×5**（Hostname、Timezone、Keyboard、Locale、Network，逐屏回车）→ 公钥文本 → `y`（Proceed? [y/N]）→ 等 45 秒 → 截 07 | **每一步之后截图一张**（02–06、07），终端提示「look at it to confirm this step」。判据是人看截图 |
+| 9 | 盲打安装键序：ENTER（欢迎屏 continue）→ ENTER（选盘）→ `yes`（整盘擦除确认）→ **ENTER×N**（N＝公钥行之前的屏幕数，`--walk-enters` 指定，见下）→ 公钥（须全程可打，见「前提」打字限制；不可打在发键前退出）→ `y`（Proceed? [y/N]）→ 等 45 秒 → 截 07 | **每一步之后截图一张**（02–06、07），终端提示「look at it to confirm this step」。判据是人看截图 |
 | 10 | **人工确认点三**：看 07 后回答 `y`=已完成继续；`r`=再打一次 y、等 45 秒、重截 07-retry-N 再问（12-09 那次人工重试就是这么做的）；**其它=退出（退出码 6）**，机器与 vmx 保持原样 | 看 07（与 retry 图）决定 |
 | 11 | 确认完成后截 08；`vmrun list` 在运行才 `vmrun stop hard` | - |
 | 12 | 改回 vmx：`sata0:1.startConnected=FALSE`、`bios.bootOrder=hdd,cdrom`（`fileName` 保持指 ISO——装完还要用这张盘挂载验收；同样按字节改、与本次写前快照核差异行数） | - |
@@ -93,6 +95,41 @@ python reinstall_candidate.py install --vmx ... --iso ... --sha256sums ... --pub
 07-install-progress（重试时 07-install-progress-retry-N）、08-install-done、
 09-firstboot、10-after-setup。`<批次名>` 每次重装换新的，不覆盖 12-09 的九张旧图
 （它们在 `reinstall/` 根下）；该目录由脚本自建、已被 `.gitignore` 忽略。
+
+### ENTER 数（--walk-enters）与两版安装器的屏幕清单
+
+`yes` 之后、公钥行之前，**两版安装器同为六屏**（Hostname / Timezone / Keyboard /
+Locale / Network mode / SSH public key），公钥行之前是 **5 个回车**。2026-12-15
+真机逐步核实（console A 轮、desktop 一次一键一帧观察）与 ISO 实物一致（两版 ISO 的
+initramfs sha256 相同，ISO 内安装器脚本与仓内本版及 `febd220` 三方一致，Timezone 屏
+在 `aik-install-tui.sh` :112 无条件存在）。首试 desktop 批次官方 04/05/06 图是错帧
+（逐像素相同且与真实屏幕不符，成因未明），据此下的「desktop 无 Timezone 屏、公钥被
+跳过」判断已更正——装出的系统流程走完，后续阶段不受影响。
+
+规矩：`install-walk` 前先看 **04 图**——必须是**新连接取到的稳定帧**（官方截图在
+按键后可能滞后，见下）——数一遍它之后到公钥行之间有几屏，把 N 用 `--walk-enters N`
+（整数 1–8，**缺省 5**）显式给脚本作覆盖项；walk 开头会打印「ENTERs before the
+public key line: N」并把 N 记进 state.json 的 `walk_enters`。超出 1–8 直接拒绝
+（退出 2），一个键都不发。
+
+### 官方截图可能滞后：判读以新连接整屏稳定帧为准
+
+真机实测（2026-12-15，desktop 批次首试）出现过三类错帧：01 为整屏条纹（安装器画面
+尚未就绪）、04/05/06 逐像素相同且与真实屏幕不符、开机时输出与内核日志并发叠字。取帧
+路径本身无缺陷（每张截图都是全新连接 + 非增量整屏请求，另有自测钉住），滞后发生在
+VMware 一侧（nogui 下画面刷新可能滞后），仓内修不了根因。对策：`shot()` 在本阶段发过
+键后，把新帧与上一张官方图**逐像素比较**，相同就等 2 秒重取（至多 3 次）；仍相同则照
+常保存并打印「frame unchanged since the previous shot -- possibly stale; judge the
+step with a fresh settled capture」——此时判读该步以另开新连接取得的稳定帧为准。
+
+### 截图口径：每张都是全新连接的整屏帧
+
+`vnc_ctl` 的取帧实现是：每次 `capture_png`（即每张截图）都**关闭旧连接、开一条全新
+连接**，新连接的第一个帧请求是非增量的（`incremental=0`）、覆盖整屏，读到覆盖全部
+像素才算成功（`vnc_ctl.py` 的 `frame()`/`_sync_full_screen()`/`_request_full_update()`，
+与台架工具 `r8m_shot.py` 同一机制）。因此两张截图逐行相同就说明两次之间画面真的
+没有变化，而不是取帧滞后；开机初（显示模式切换前后）的 01 图可能是安装器画面尚未
+就绪时的帧，画面可疑就另开连接重取一张对照。
 
 ### 失败时怎么恢复
 

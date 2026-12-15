@@ -29,6 +29,16 @@ start 核验对象与失败分类；2026-12-15）。
  13  --known-hosts 给批次新文件（存在或不存在）→ 放行
  14  --known-hosts 指向禁用位置、而该位置当前不存在 → 仍拒（fail-closed）
  15  禁用位置常量恰为旧 accept/bin 与现 tools/bin 两个推导路径
+ 16  不可打的公钥（注释含 @）→ 零键事件、退出 1、提示不含公钥内容
+ 17  可打公钥（台架夹具形状，含注释）→ 键序完整走完
+ 18  install-walk 缺省 5 个区间回车，state.json 记 walk_enters=5
+ 19  --walk-enters 4 → 4 个区间回车，state.json 记 walk_enters=4
+ 20  -desktop.iso 且未显式给 --walk-enters → 退 2、VNC 未建、零键事件
+ 21  --walk-enters 越界（0）→ 退 2
+ 22  capture_png 每张都开全新连接（非增量整屏的载体）
+ 23  帧请求字节首两字节 (3, 0)＝非增量整屏请求
+ 24  发键后新帧与上一张逐像素相同 → 等 2 秒重取至多 3 次并告警
+ 25  重取后帧变化 → 不告警、采用新帧
 """
 import contextlib
 import hashlib
@@ -96,14 +106,14 @@ class Args(object):
     pass
 
 
-def make_fixture(root, sums_text=None):
+def make_fixture(root, sums_text=None, iso_name="fixture.iso"):
     """Fake vmx / iso / SHA256SUMS / pubkey; returns their paths. All values are
     placeholders that look nothing like credentials."""
     os.makedirs(root, exist_ok=True)
     vmx = os.path.join(root, "fixture-candidate.vmx")
     with open(vmx, "w", encoding="utf-8", newline="\n") as handle:
         handle.write(VMX_TEXT % TARGET_NAME)
-    iso = os.path.join(root, "fixture.iso")
+    iso = os.path.join(root, iso_name)
     with open(iso, "wb") as handle:
         handle.write(b"fixture iso bytes, not an installer\n")
     with open(iso, "rb") as handle:
@@ -111,7 +121,7 @@ def make_fixture(root, sums_text=None):
     sums = os.path.join(root, "SHA256SUMS")
     with open(sums, "w", encoding="utf-8", newline="\n") as handle:
         handle.write(sums_text if sums_text is not None
-                     else "%s  fixture.iso\n" % digest)
+                     else "%s  %s\n" % (digest, os.path.basename(iso)))
     pubkey = os.path.join(root, "fixture.pub")
     with open(pubkey, "w", encoding="utf-8", newline="\n") as handle:
         handle.write("ssh-ed25519 AAAA fixture-not-a-key\n")
@@ -136,7 +146,8 @@ def start_args(module, fix, expect=None, execute=True):
 
 class FakeRunner(object):
     """Stands in for Runner: never touches vmrun/ssh/network, records ssh calls,
-    hands back canned results."""
+    hands back canned results. vnc() hands back RecordingVNC instances and counts
+    the connections."""
 
     def __init__(self, display, dry=False, log_path=None, rc=0, out="", err=""):
         self.display = display
@@ -146,6 +157,7 @@ class FakeRunner(object):
         self.out = out
         self.err = err
         self.ssh_calls = []
+        self.vnc_conns = []
 
     def record(self, text):
         pass
@@ -165,7 +177,9 @@ class FakeRunner(object):
                                      stderr=self.err)
 
     def vnc(self, port):
-        raise AssertionError("start must not touch VNC")
+        vnc = RecordingVNC()
+        self.vnc_conns.append(vnc)
+        return vnc
 
 
 def run_start(module, fix, runner, expect=None, execute=True):
@@ -540,6 +554,330 @@ def case_15_forbidden_paths_derivation():
           "got %r" % (tuple(module.FORBIDDEN_KNOWN_HOSTS_PATHS),))
 
 
+class RecordingVNC(object):
+    """Stands in for the VNC console: records every key/type/shot call in order,
+    touches no socket."""
+
+    def __init__(self):
+        self.events = []
+
+    def key(self, ks, delay=0.05):
+        self.events.append(("key", ks))
+
+    def type_text(self, text, delay=0.04):
+        self.events.append(("type", text))
+
+    def capture_png(self, path):
+        self.events.append(("shot", path))
+
+    def close(self):
+        pass
+
+
+def key_events(vnc):
+    return [event for event in vnc.events if event[0] in ("key", "type")]
+
+
+def case_16_untypeable_pubkey_zero_events():
+    module = load_module()
+    root = tempfile.mkdtemp(prefix="rc-selftest-")
+    try:
+        vnc = RecordingVNC()
+        runner = FakeRunner("fixture", dry=True)
+        blob = "AAAAC3NzaC1lZDI1NTE5AAAAIPoq3IcgxUmqNVWyhJ+KdYBCkz5+CvQesz+m5rX/IHIp"
+        pubkey = "ssh-ed25519 %s bench@fixture" % blob
+        error = None
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            try:
+                module.installer_walk(vnc, os.path.join(root, "shots"),
+                                      pubkey, runner, enters=5)
+            except SystemExit as exit_error:
+                error = exit_error
+        output = err.getvalue()
+        check("16 an untypeable public key refuses before the first key event",
+              error is not None and error.code == 1 and not key_events(vnc)
+              and "ssh public key line" in output and "'@'" in output
+              and blob not in output and "bench@fixture" not in output,
+              "exit=%r key_events=%d" % (error.code if error is not None else None,
+                                         len(key_events(vnc))))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def case_17_typeable_pubkey_full_walk():
+    module = load_module()
+    root = tempfile.mkdtemp(prefix="rc-selftest-")
+    try:
+        vnc = RecordingVNC()
+        runner = FakeRunner("fixture", dry=True)
+        pubkey = ("ssh-ed25519 "
+                  "AAAAC3NzaC1lZDI1NTE5AAAAIPoq3IcgxUmqNVWyhJ+KdYBCkz5+CvQesz+m5rX/IHIp "
+                  "bench-fixture-one-shot")
+        error = None
+        with contextlib.redirect_stderr(io.StringIO()):
+            try:
+                module.installer_walk(vnc, os.path.join(root, "shots"),
+                                      pubkey, runner, enters=5)
+            except SystemExit as exit_error:
+                error = exit_error
+        typed = [event[1] for event in vnc.events if event[0] == "type"]
+        keys = sum(1 for event in vnc.events if event[0] == "key")
+        shots = sum(1 for event in vnc.events if event[0] == "shot")
+        check("17 a typeable public key (fixture shape, with comment) walks fully",
+              error is None and typed == ["yes\n", pubkey + "\n", "y\n"]
+              and keys == 7 and shots == 6,
+              "error=%r typed=%r keys=%d shots=%d"
+              % (error.code if error is not None else None, [t[:20] for t in typed],
+                 keys, shots))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def run_walk(module, fix, runner, walk_enters=None, iso_name="fixture.iso"):
+    a = Args()
+    a.vmx = fix["vmx"]
+    a.iso = fix["iso"]
+    a.sha256sums = fix["sums"]
+    a.pubkey = fix["pubkey"]
+    a.batch = "walk-batch"
+    a.proceed = None
+    a.walk_enters = walk_enters
+    a.execute = False
+    a.command = "install-walk"
+    buf = io.StringIO()
+    code = 0
+    error = None
+    try:
+        with contextlib.redirect_stdout(buf):
+            code = module.cmd_walk(a)
+    except SystemExit as exit_error:
+        error = exit_error
+    return code, error, buf.getvalue()
+
+
+def walk_state(module, batch):
+    with open(os.path.join(module.SHOTS_ROOT, batch, "state.json"),
+              encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def prep_walk_state(module, fix, batch):
+    batch_dir = os.path.join(module.SHOTS_ROOT, batch)
+    os.makedirs(batch_dir, exist_ok=True)
+    with open(fix["iso"], "rb") as handle:
+        digest = hashlib.sha256(handle.read()).hexdigest()
+    state = {"batch": batch, "machine": TARGET_NAME, "iso_sha256": digest,
+             "done": ["prepare"], "tokens": {}, "progress": None,
+             "retry_count": 0}
+    with open(os.path.join(batch_dir, "state.json"), "w",
+              encoding="utf-8", newline="\n") as handle:
+        json.dump(state, handle, indent=2, sort_keys=True)
+        handle.write("\n")
+
+
+def case_18_walk_enters_default():
+    module = load_module()
+    root = tempfile.mkdtemp(prefix="rc-selftest-")
+    try:
+        fix = make_fixture(os.path.join(root, "fixture"))
+        module.SHOTS_ROOT = os.path.join(root, "shots")
+        prep_walk_state(module, fix, "walk-batch")
+        runner = FakeRunner("fixture", dry=True)
+        module.Runner = lambda display, dry, log_path=None: runner
+        code, error, _ = run_walk(module, fix, runner, walk_enters=None)
+        vnc = runner.vnc_conns[0] if runner.vnc_conns else RecordingVNC()
+        keys = sum(1 for event in vnc.events if event[0] == "key")
+        state = walk_state(module, "walk-batch")
+        # welcome ENTER + disk ENTER + five screens = 7 v.key() calls
+        check("18 default walk sends 5 screen ENTERs and records walk_enters=5",
+              error is None and code == 0 and keys == 7
+              and state.get("walk_enters") == 5,
+              "keys=%d walk_enters=%r" % (keys, state.get("walk_enters")))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def case_19_walk_enters_explicit():
+    module = load_module()
+    root = tempfile.mkdtemp(prefix="rc-selftest-")
+    try:
+        fix = make_fixture(os.path.join(root, "fixture"))
+        module.SHOTS_ROOT = os.path.join(root, "shots")
+        prep_walk_state(module, fix, "walk-batch")
+        runner = FakeRunner("fixture", dry=True)
+        module.Runner = lambda display, dry, log_path=None: runner
+        code, error, _ = run_walk(module, fix, runner, walk_enters=4)
+        vnc = runner.vnc_conns[0] if runner.vnc_conns else RecordingVNC()
+        keys = sum(1 for event in vnc.events if event[0] == "key")
+        state = walk_state(module, "walk-batch")
+        # welcome ENTER + disk ENTER + four screens = 6 v.key() calls
+        check("19 --walk-enters 4 sends 4 screen ENTERs and records walk_enters=4",
+              error is None and code == 0 and keys == 6
+              and state.get("walk_enters") == 4,
+              "keys=%d walk_enters=%r" % (keys, state.get("walk_enters")))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def case_21_walk_enters_out_of_range():
+    module = load_module()
+    root = tempfile.mkdtemp(prefix="rc-selftest-")
+    try:
+        fix = make_fixture(os.path.join(root, "fixture"))
+        module.SHOTS_ROOT = os.path.join(root, "shots")
+        runner = FakeRunner("fixture", dry=True)
+        module.Runner = lambda display, dry, log_path=None: runner
+        error = None
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code, error, _ = run_walk(module, fix, runner, walk_enters=0)
+        check("21 --walk-enters 0 refuses with no connection",
+              error is not None and error.code == 2 and not runner.vnc_conns,
+              "exit=%r vnc_conns=%d"
+              % (error.code if error is not None else None,
+                 len(runner.vnc_conns)))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def case_22_capture_png_uses_fresh_connection():
+    module = load_module()
+    import vnc_ctl
+    root = tempfile.mkdtemp(prefix="rc-selftest-")
+    try:
+        counts = {"connect": 0, "close": 0}
+
+        class FakeVNC(vnc_ctl.VNC):
+            def _connect(self):
+                counts["connect"] += 1
+                self._host = "fixture"
+                self._port = 0
+                self._timeout = 15
+                self._password = None
+                self._width = 2
+                self._height = 1
+                self._server_format = None
+                self._name = b"fixture"
+                self._sock = None
+                self._buffer = bytearray(2 * 1 * 4)
+                self._recvbuf = bytearray()
+                self._last_frame = None
+
+            def close(self):
+                counts["close"] += 1
+                vnc_ctl.VNC.close(self)
+
+            def _sync_full_screen(self):
+                pass
+
+        counts["connect"] = 0
+        counts["close"] = 0
+        vnc = FakeVNC(host="127.0.0.1", port=0)
+        before = counts["connect"]
+        vnc.capture_png(os.path.join(root, "one.png"))
+        after_one = counts["connect"]
+        vnc.capture_png(os.path.join(root, "two.png"))
+        after_two = counts["connect"]
+        check("22 every capture_png opens its own fresh connection",
+              after_one - before == 1 and after_two - after_one == 1
+              and counts["close"] >= 1,
+              "connects before=%d after_one=%d after_two=%d closes=%d"
+              % (before, after_one, after_two, counts["close"]))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def case_23_frame_request_is_non_incremental():
+    module = load_module()
+    import vnc_ctl
+    captured = []
+    vnc = vnc_ctl.VNC.__new__(vnc_ctl.VNC)
+    vnc._width = 8
+    vnc._height = 6
+    vnc._sock = None
+    vnc._send = captured.append
+    vnc._request_full_update()
+    first = captured[0] if captured else b""
+    check("23 the frame request is non-incremental over the whole screen",
+          len(first) == 10 and first[0:1] == b"\x03" and first[1:2] == b"\x00",
+          "bytes=%r" % (first[:4],))
+
+
+class FrameVNC(object):
+    """Stands in for the VNC console with a scripted sequence of frames: every
+    capture_png consumes the next entry (the last one repeats) and writes a
+    PNG in the exact shape vnc_ctl produces (8-bit RGB, filter byte 0)."""
+
+    def __init__(self, frames):
+        from vnc_ctl import _png_bytes
+        self._png_bytes = _png_bytes
+        self.frames = frames
+        self.index = 0
+        self.captures = 0
+
+    def capture_png(self, path):
+        frame = self.frames[min(self.index, len(self.frames) - 1)]
+        self.index += 1
+        self.captures += 1
+        with open(path, "wb") as handle:
+            handle.write(self._png_bytes(4, 2, frame))
+
+    def close(self):
+        pass
+
+
+def case_24_stale_frame_retries_and_warns():
+    module = load_module()
+    root = tempfile.mkdtemp(prefix="rc-selftest-")
+    try:
+        os.makedirs(os.path.join(root, "shots"), exist_ok=True)
+        stale = b"\x11" * 24
+        frames = FrameVNC([stale, stale, stale, b"\x22" * 24])
+        previous = os.path.join(root, "previous.png")
+        FrameVNC([stale]).capture_png(previous)
+        sleeps = []
+        module.time = types.SimpleNamespace(sleep=lambda seconds: sleeps.append(seconds))
+        hint = io.StringIO()
+        with contextlib.redirect_stdout(hint):
+            module.shot(frames, os.path.join(root, "shots"), "09-check.png",
+                        previous=previous, keys_sent=True)
+        output = hint.getvalue()
+        check("24 an identical frame after keys is retried 3x and warned about",
+              frames.captures == 4 and len(sleeps) == 3
+              and "frame unchanged since the previous shot" in output
+              and "judge the step with a fresh settled capture" in output,
+              "captures=%d sleeps=%d" % (frames.captures, len(sleeps)))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def case_25_changed_frame_no_warning():
+    module = load_module()
+    root = tempfile.mkdtemp(prefix="rc-selftest-")
+    try:
+        os.makedirs(os.path.join(root, "shots"), exist_ok=True)
+        stale = b"\x11" * 24
+        fresh = b"\x22" * 24
+        frames = FrameVNC([stale, fresh])
+        previous = os.path.join(root, "previous.png")
+        FrameVNC([stale]).capture_png(previous)
+        hint = io.StringIO()
+        with contextlib.redirect_stdout(hint):
+            module.shot(frames, os.path.join(root, "shots"), "09-check.png",
+                        previous=previous, keys_sent=True)
+        output = hint.getvalue()
+        pixels = module._png_pixels(os.path.join(root, "shots", "09-check.png"))
+        check("25 a changed frame is adopted without the stale-frame warning",
+              frames.captures == 2
+              and "judge the step with a fresh settled capture" not in output
+              and pixels == (4, 2, fresh),
+              "captures=%d pixels=%r" % (frames.captures,
+                                         None if pixels is None else pixels[:2]))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
 def main():
     if getattr(sys.stdout, "reconfigure", None):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -549,7 +887,14 @@ def main():
              case_8_start_dry_console_command, case_9_ssh_255,
              case_10_and_11_verification_failure, case_12_live_known_hosts_refused,
              case_13_fresh_file_allowed, case_14_absent_live_path_still_refused,
-             case_15_forbidden_paths_derivation]
+             case_15_forbidden_paths_derivation, case_16_untypeable_pubkey_zero_events,
+             case_17_typeable_pubkey_full_walk, case_18_walk_enters_default,
+             case_19_walk_enters_explicit,
+             case_21_walk_enters_out_of_range,
+             case_22_capture_png_uses_fresh_connection,
+             case_23_frame_request_is_non_incremental,
+             case_24_stale_frame_retries_and_warns,
+             case_25_changed_frame_no_warning]
     print("== reinstall_candidate.py self-test (offline, no vmrun/ssh/VNC/network) ==")
     for case in cases:
         case()

@@ -55,6 +55,7 @@ import socket
 import subprocess
 import sys
 import time
+import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
@@ -827,50 +828,159 @@ def cmd_check(a):
     return 0
 
 
-def shot(v, shots, name):
+def _png_pixels(path):
+    """(width, height, rgb_bytes) of the PNGs this tool writes through vnc_ctl
+    (8-bit RGB, every scanline prefixed with filter byte 0). None when the file
+    cannot be parsed as that format."""
+    try:
+        with open(path, "rb") as handle:
+            data = handle.read()
+        if data[:8] != b"\x89PNG\r\n\x1a\n":
+            return None
+        pos = 8
+        width = height = None
+        idat = bytearray()
+        while pos + 12 <= len(data):
+            length = int.from_bytes(data[pos:pos + 4], "big")
+            kind = data[pos + 4:pos + 8]
+            body = data[pos + 8:pos + 8 + length]
+            if kind == b"IHDR":
+                width = int.from_bytes(body[0:4], "big")
+                height = int.from_bytes(body[4:8], "big")
+            elif kind == b"IDAT":
+                idat += body
+            pos += 12 + length
+            if kind == b"IEND":
+                break
+        if width is None or height is None:
+            return None
+        raw = zlib.decompress(bytes(idat))
+        stride = width * 3
+        pixels = bytearray()
+        for row in range(height):
+            start = 1 + row * (stride + 1)
+            if raw[start - 1] != 0 or start + stride > len(raw):
+                return None
+            pixels += raw[start:start + stride]
+        return (width, height, bytes(pixels))
+    except (OSError, ValueError, zlib.error):
+        return None
+
+
+def _png_pixels_equal(path_a, path_b):
+    """True when both files parse as this tool's PNG shape and their pixels are
+    identical; anything unparseable counts as different (fail-visible, not
+    fail-closed -- a stale frame must never be silently accepted)."""
+    a = _png_pixels(path_a)
+    b = _png_pixels(path_b)
+    if a is None or b is None:
+        return False
+    return a == b
+
+
+def shot(v, shots, name, previous=None, keys_sent=False):
+    """Take a screenshot at path.
+
+    When `previous` is the previous shot of this stage and a key was sent in
+    between, the fresh frame is compared pixel-for-pixel with that file: the
+    real console is known to serve stale frames through the official capture
+    path (2026-12-15, B-round observation), so an identical frame is re-taken
+    after a 2 s pause, at most three times; if it still matches, the file is
+    kept as-is and a hint asks the operator to judge the step with a fresh
+    settled capture."""
     path = os.path.join(shots, name)
     v.capture_png(path)
+    if previous is not None and keys_sent and os.path.isfile(previous):
+        for _ in range(3):
+            if not _png_pixels_equal(previous, path):
+                break
+            hint("frame unchanged since the previous shot -- possibly stale; "
+                 "re-capturing in 2 s")
+            time.sleep(2)
+            v.capture_png(path)
+        else:
+            hint("frame unchanged since the previous shot -- possibly stale; judge "
+                 "the step with a fresh settled capture")
     hint("screenshot saved: %s -- look at it to confirm this step" % path)
     return path
 
 
-def installer_walk(v, shots, pubkey_text, runner):
+def typing_precheck(texts):
+    """Before any key event is sent, make sure every string this stage will type
+    maps to keysyms cleanly -- the same plan vnc_ctl's type_text builds, so a
+    half-typed key sequence cannot happen: the first untypeable character refuses
+    the stage with exit 1 before the first key. The segment is named and its
+    offending character is shown; a secret string (the admin password) is
+    described by position only, never by its characters."""
+    from vnc_ctl import _typing_plan
+    for label, text, secret in texts:
+        try:
+            _typing_plan(text)
+        except ValueError as error:
+            if secret:
+                position = len(text)
+                for index, character in enumerate(text):
+                    try:
+                        _typing_plan(character)
+                    except ValueError:
+                        position = index + 1
+                        break
+                die("%s cannot be typed reliably: the first untypeable character is "
+                    "at position %d; its characters are not shown, and nothing was "
+                    "sent" % (label, position), 1)
+            die("%s cannot be typed reliably (%s); nothing was sent"
+                % (label, error), 1)
+
+
+def installer_walk(v, shots, pubkey_text, runner, enters):
     """The blind key sequence of the installer, one screenshot after each step
     (02-06), then the "y" that submits, 45 s of install and the progress screenshot
     07. Screenshot 01 belongs to install-prepare; the judgement on 07 is made when
-    install-finish or install-retry-y is let through with its token. Key order follows
-    the 12-09 part1 flow and is unchanged: ENTER through the welcome screen, ENTER on
-    the disk selection, "yes" for the ALL-DATA-WILL-BE-ERASED confirmation, five
-    ENTERs through Hostname / Timezone / Keyboard / Locale / Network, then the public
-    key line and "y" for Proceed? [y/N]."""
+    install-finish or install-retry-y is let through with its token. Key order:
+    ENTER through the welcome screen, ENTER on the disk selection, "yes" for the
+    ALL-DATA-WILL-BE-ERASED confirmation, then `enters` ENTERs through the screens
+    between the erase confirmation and the public key line (17.15.0 verified on
+    the real machine on 2026-12-15 that both editions run the same six screens
+    there: Hostname / Timezone / Keyboard / Locale / Network mode, N=5), then the
+    public key line and "y" for Proceed? [y/N]. Every shot after a key is
+    checked against the previous one for staleness (see shot())."""
     step("installer walk: the key order follows the 12-09 flow, screenshot after each step")
+    typing_precheck([("erase confirm", "yes\n", False),
+                     ("ssh public key line", pubkey_text + "\n", False),
+                     ("proceed", "y\n", False)])
+    hint("ENTERs before the public key line: %d -- count the prompts between the "
+         "erase confirmation (04) and the public key line on the real screen "
+         "before trusting N" % enters)
+    previous = os.path.join(shots, "01-installer.png")
     v.key(0xFF0D)                    # welcome screen: continue
     runner.nap(1)
     runner.nap(SHOT_SETTLE)          # let the console repaint before the screenshot
-    shot(v, shots, "02-continue.png")
+    previous = shot(v, shots, "02-continue.png", previous=previous, keys_sent=True)
     v.key(0xFF0D)                    # disk selection
     runner.nap(1)
     runner.nap(SHOT_SETTLE)
-    shot(v, shots, "03-disk-selected.png")
+    previous = shot(v, shots, "03-disk-selected.png", previous=previous, keys_sent=True)
     v.type_text("yes\n")             # ALL DATA WILL BE ERASED: confirm
     runner.nap(1)
     runner.nap(SHOT_SETTLE)
-    shot(v, shots, "04-erase-confirmed.png")
-    # Five ENTERs, one per screen: Hostname, Timezone, Keyboard, Locale, Network.
-    for screen in ("Hostname", "Timezone", "Keyboard", "Locale", "Network"):
-        v.key(0xFF0D)                # ENTER through the screen named above
+    previous = shot(v, shots, "04-erase-confirmed.png", previous=previous, keys_sent=True)
+    # One ENTER per screen between the erase confirmation and the public key
+    # line: 17.15.0 runs the same six screens on both editions (verified on the
+    # real machine on 2026-12-15), so the default N is 5.
+    for _ in range(enters):
+        v.key(0xFF0D)                # ENTER through the screen on the console now
         runner.nap(1)
     runner.nap(1.5)
     runner.nap(SHOT_SETTLE)
-    shot(v, shots, "05-sshkey-prompt.png")
+    previous = shot(v, shots, "05-sshkey-prompt.png", previous=previous, keys_sent=True)
     v.type_text(pubkey_text + "\n", delay=0.03)   # SSH public key line
     runner.nap(1)
     runner.nap(SHOT_SETTLE)
-    shot(v, shots, "06-summary.png")
+    previous = shot(v, shots, "06-summary.png", previous=previous, keys_sent=True)
     v.type_text("y\n")               # Proceed? [y/N]
     runner.nap(45)
     runner.nap(SHOT_SETTLE)
-    shot(v, shots, "07-install-progress.png")
+    shot(v, shots, "07-install-progress.png", previous=previous, keys_sent=True)
 
 
 def stage_common(a):
@@ -971,6 +1081,12 @@ def cmd_prepare(a):
 
 def cmd_walk(a):
     runner, display, iso_digest, shots = stage_common(a)
+    enters = a.walk_enters
+    if enters is None:
+        enters = 5
+    if not 1 <= enters <= 8:
+        die("--walk-enters must be an integer from 1 to 8 (got %d); no key was "
+            "sent" % enters, 2)
     check_stage_state(load_state(a.batch), a.batch, display, iso_digest, needs=["prepare"])
     check_proceed(runner, os.path.join(shots, "01-installer.png"), a.proceed)
 
@@ -985,13 +1101,14 @@ def cmd_walk(a):
         die("RemoteDisplay.vnc.port missing before the installer walk; refusing to blind-type")
     v = runner.vnc(int(port))
     try:
-        installer_walk(v, shots, pubkey_text, runner)
+        installer_walk(v, shots, pubkey_text, runner, enters)
     finally:
         v.close()
 
     shot07 = os.path.join(shots, "07-install-progress.png")
     state = load_state(a.batch)
     state["done"].append("walk")
+    state["walk_enters"] = enters
     if not runner.dry:
         state["tokens"]["07"] = token_of(shot07)
         state["progress"] = {"shot": "07-install-progress.png", "token": token_of(shot07)}
@@ -1021,12 +1138,14 @@ def cmd_retry_y(a):
     port = vmx_value(read_vmx_text(a.vmx), "RemoteDisplay.vnc.port")
     if not port or not port.isdigit():
         die("RemoteDisplay.vnc.port missing before the retry; refusing to blind-type")
+    typing_precheck([("proceed retry", "y\n", False)])
     v = runner.vnc(int(port))
     try:
         step("typing y once more (the 12-09 retry), then waiting 45 s")
         v.type_text("y\n")
         runner.nap(45)
-        shot_new = shot(v, shots, name)
+        shot_new = shot(v, shots, name, previous=os.path.join(shots, current),
+                    keys_sent=True)
     finally:
         v.close()
 
@@ -1120,13 +1239,15 @@ def cmd_setup(a):
             print("password source: environment variable %s; shape: %d characters; "
                   "the value is not printed, logged or written anywhere"
                   % (FIXTURE_PASSWORD_ENV, len(password)))
+        typing_precheck([("first-boot admin password", password, True)])
         v.type_text(password)
         v.key(0xFF0D)                    # Enter: the setup gate only switches to the
         runner.nap(1)                    # confirm field on RETURN (GATE_MODE_SETUP
         v.type_text(password)            # never acts on Tab), then give it a moment
         v.key(0xFF0D)                    # Enter: compare and submit
         runner.nap(10)
-        shot10 = shot(v, shots, "10-after-setup.png")
+        shot10 = shot(v, shots, "10-after-setup.png",
+                      previous=os.path.join(shots, "09-firstboot.png"), keys_sent=True)
     finally:
         v.close()
 
@@ -1345,6 +1466,11 @@ def build_parser():
     walk.add_argument("--proceed", default=None, metavar="TOKEN",
                       help="first 16 hex chars of sha256 of 01-installer.png (the previous "
                            "stage's key screenshot); missing or wrong exits 4, nothing is done")
+    walk.add_argument("--walk-enters", type=int, default=None, metavar="N",
+                      help="number of ENTERs between the erase confirmation and the "
+                           "public key line (1-8; default 5 = the six screens verified "
+                           "on the real machine on 2026-12-15 for both editions). "
+                           "Outside 1-8 exits 2, nothing is done")
 
     retry = sub.add_parser("install-retry-y", parents=[common],
                            help="the 12-09 retry as its own stage: --proceed <token of 07>, "
