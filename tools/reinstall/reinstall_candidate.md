@@ -36,6 +36,9 @@
 ## 前提
 
 - `vmrun.exe` 在 `C:\Program Files (x86)\VMware\VMware Workstation\`（真跑前检查）。
+- `--iso` 建议给绝对路径：脚本写进 vmx 的 ISO 路径会经 `os.path.abspath` 按**当前
+  工作目录**规整为绝对路径（vmx 里的相对路径会被 VMware 按 vmx 所在目录解析、找错
+  介质），但直接给绝对路径最稳妥。
 - 终端建议用 UTF-8（Git Bash 默认即是）；脚本输出为 UTF-8。
 - 脚本运行时通过 `sys.path` 找到同目录的 `vnc_ctl.py`（VNC 连接封装，只
   import，不改它）。它现在与脚本同目录、受版本管理（不再放在仓外）；自测
@@ -85,7 +88,7 @@ python reinstall_candidate.py install --vmx ... --iso ... --sha256sums ... --pub
 03-disk-selected、04-erase-confirmed、05-sshkey-prompt、06-summary、
 07-install-progress（重试时 07-install-progress-retry-N）、08-install-done、
 09-firstboot、10-after-setup。`<批次名>` 每次重装换新的，不覆盖 12-09 的九张旧图
-（它们在 `reinstall/` 根下）。
+（它们在 `reinstall/` 根下）；该目录由脚本自建、已被 `.gitignore` 忽略。
 
 ### 失败时怎么恢复
 
@@ -111,13 +114,14 @@ python reinstall_candidate.py install --vmx ... --iso ... --sha256sums ... --pub
 ## start：起机拿地址、核三件
 
 ```
-python reinstall_candidate.py start --vmx <候选机vmx> --batch <批次名> --known-hosts <新的known_hosts文件> [--address <地址>] [--expect <期望清单>] [--execute]
+python reinstall_candidate.py start --vmx <候选机vmx> --batch <批次名> --known-hosts <system/tools/bin/ 下按批次命名的新known_hosts文件> [--address <地址>] [--expect <期望清单>] [--execute]
 ```
 
 步骤：守卫 → `vmrun list`，不在跑就 `vmrun start nogui` → 从 vmx 读
 `ethernet0.address`（不写死 MAC）→ 轮询 `C:\ProgramData\VMware\vmnetdhcp.leases`
 （60 次 x 2 秒；`--address` 给了就跳过）→ **第一次 SSH 连接是可见的**：ssh 询问主机
-密钥时人工核对指纹后回答 yes，密钥写进 `--known-hosts` 指的**新**文件；旧
+密钥时人工核对指纹后回答 yes，密钥写进 `--known-hosts` 指的**新**文件（放
+`system/tools/bin/`）；旧
 `cand_known_hosts` 永不读写 → 轮询 SSH（60 次 x 3 秒）跑 `hostname; uptime -p;
 sha256sum` 三件（occ、aik-seat-display、aik-desktop-graphics）→ 打印结果与复用行：
 
@@ -131,7 +135,7 @@ use:  AIK_VM=<displayName> AIK_VM_SSH=root@<地址>
 list」。地址只打印到终端，不写进任何文件。
 
 SSH 私钥路径取家目录 `.ssh/aikernel_ed25519`（路径可公开、内容不读）。`--known-hosts`
-建议给按批次命名的新文件（如 `cand_known_hosts.<批次名>`；若重跑，已接受过的密钥
+建议给按批次命名的新文件（如 `system/tools/bin/cand_known_hosts.<批次名>`；若重跑，已接受过的密钥
 保留，不覆盖）。拒绝过一次主机密钥就删掉该新文件重跑。
 干跑模式（缺省，不带 `--execute`）下 start 记录 list / ssh 调用模板（地址脱敏）与
 轮询说明，不执行、不轮询。
@@ -184,4 +188,4 @@ SSH 私钥路径取家目录 `.ssh/aikernel_ed25519`（路径可公开、内容�
   再操作候选机」这一步。
 - 现在的做法：命令行走 SSH 直连候选机（私钥用家目录 `.ssh/aikernel_ed25519`；
   候选机重装后主机密钥已变，本脚本的 start 子命令会用新的按批次命名的
-  known_hosts 文件），画面与键盘注入用同目录的 `vnc_ctl.py`。
+  known_hosts 文件（放 `system/tools/bin/`），画面与键盘注入用同目录的 `vnc_ctl.py`。

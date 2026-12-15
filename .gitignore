@@ -172,3 +172,5 @@ fix-w*/
 # ---------------------------------------------------------------------------
 /build/inputs/
 /tools/bin/
+# 重装候选机的批次产物（截图、state.json、dry-run.txt）：脚本自建、磁盘留存不入库
+/tools/reinstall/reinstall/

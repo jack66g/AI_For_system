@@ -832,6 +832,10 @@ def stage_common(a):
     guard_baseline(a.vmx)
     iso_digest = sha256_of(a.iso)
     shots = os.path.join(SHOTS_ROOT, a.batch)
+    # the batch directory is created here, before any write into it: in a real run the
+    # first screenshot is taken long before state.json (which makes its own parent), and
+    # open_dry_log -- the dry branch's creator -- never runs on --execute
+    os.makedirs(shots, exist_ok=True)
     print("\n== %s ==" % a.command)
     print("target machine:", display)
     print("vmx:", os.path.abspath(a.vmx))
@@ -870,8 +874,13 @@ def cmd_prepare(a):
 
     step("edit the vmx: cdrom to the ISO, cdrom connected, boot cdrom first")
     esc = iso_escape_style(read_vmx_text(a.vmx))
+    # an ISO path given relative to the working directory would be written as-is, and
+    # VMware resolves relative vmx paths against the vmx's own folder -- no medium there,
+    # the machine would boot from disk; write the absolute path (the very file the
+    # preflight hashed) and keep the file's backslash escape style, which abspath leaves
+    # untouched
     set_vmx_keys(a.vmx, {
-        "sata0:1.fileName": a.iso.replace("\\", esc),
+        "sata0:1.fileName": os.path.abspath(a.iso).replace("\\", esc),
         "sata0:1.startConnected": "TRUE",
         "bios.bootOrder": "cdrom,hdd",
     }, runner=runner)
