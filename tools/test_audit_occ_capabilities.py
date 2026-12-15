@@ -143,12 +143,15 @@ try:
         "cat /sys/kernel/ai/model_out",
     }
     candidates = [e for e in real if e["cmd"] not in historical_only]
-    listing = subprocess.check_output(["bash", probe, "--list"], text=True).splitlines()
+    bash_bin = shutil.which("bash") or "bash"
+    listing = subprocess.check_output(
+        [bash_bin, probe, "--list"], text=True, encoding="utf-8").splitlines()
     check("1e 可执行清单只排除历史六条，顺序保持",
           len(real) - len(candidates) == 6
           and listing == [e["label"] + "\t" + e["cmd"] for e in candidates])
     only = subprocess.check_output(
-        ["bash", probe, "--only", "cat,curl,aikctl", "--list"], text=True).splitlines()
+        [bash_bin, probe, "--only", "cat,curl,aikctl", "--list"],
+        text=True, encoding="utf-8").splitlines()
     check("1f --only 只在可执行集合内选择首 token",
           only == [entry for entry in listing
                    if entry.split("\t", 1)[1].split()[0] in {"cat", "curl", "aikctl"}])

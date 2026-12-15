@@ -87,7 +87,14 @@ BASELINE_REL = os.path.join("docs", "design", "architecture", "ai-runtime", "occ
 
 
 def docs_root(repo):
-    """docs tree root: in-repo when present, otherwise the sibling ../docs."""
+    """docs tree root: explicit override, in-repo, otherwise the sibling ../docs.
+
+    AIK_DOCS_ROOT is for build roots that hold system/ and tests/ but keep the
+    docs tree elsewhere (L1 new root: sync docs/ beside system/ or point the
+    variable at its root)."""
+    override = os.environ.get("AIK_DOCS_ROOT", "").strip()
+    if override:
+        return os.path.abspath(override)
     local = os.path.join(repo, "docs")
     if os.path.isdir(local):
         return local
@@ -111,6 +118,16 @@ def tests_root(repo):
 def baseline_path(repo):
     return os.path.join(docs_root(repo), "design", "architecture", "ai-runtime",
                         "occ-capability-baseline.json")
+
+
+def load_baseline_json(repo):
+    """Return the stored baseline as a dict, or None when missing/unreadable."""
+    try:
+        with open(baseline_path(repo), "r", encoding="utf-8") as f:
+            doc = json.load(f)
+        return doc if isinstance(doc, dict) else None
+    except (OSError, ValueError):
+        return None
 
 SB = "aik-sandbox.c"
 TC = "tools.c"
@@ -1148,9 +1165,45 @@ def read_text(repo, rel):
         return ""
 
 
-def old_view(root, tools_dir=None):
-    """旧入口注册表口径，同机复算（纯静态：HTTP 探测替身为恒失败）。"""
+def old_view_objects(oldmap):
+    """Serialize the per-object old-view verdicts (the part --check compares)."""
+    return {oid: {"read_any": bool(oldmap[oid]["read_any"]),
+                  "semantic_level": oldmap[oid]["semantic_level"]}
+            for oid in OBJ}
+
+
+def frozen_old_map(base):
+    """Per-object old-view verdicts frozen in the baseline (None if absent)."""
+    if not isinstance(base, dict):
+        return None
+    snap = base.get("old_view_objects")
+    if not isinstance(snap, dict) or set(snap) != set(OBJ):
+        return None
+    out = {}
+    for oid in OBJ:
+        row = snap[oid]
+        if not isinstance(row, dict):
+            return None
+        read_any = row.get("read_any")
+        level = row.get("semantic_level")
+        if not isinstance(read_any, bool) or level not in RANK:
+            return None
+        out[oid] = {"id": oid, "semantic_level": level, "read_any": read_any,
+                    "read_direct": bool(row.get("read_direct", read_any))}
+    return out
+
+
+def old_view(root, tools_dir=None, base=None):
+    """旧入口注册表口径。
+
+    旧审计的 `cmd:`/`file:` 是否可读取决于审计机（OLD_DEFECTS 第 3 条）。
+    基线里存了逐对象冻结结论时直接沿用（--check 不再随本机环境变化）；
+    首次生成基线时仍按本机旧审计求值（纯静态：HTTP 探测替身为恒失败）。
+    """
     reg = OLD.scan_registry(root, tools_dir)
+    frozen = frozen_old_map(base)
+    if frozen is not None and isinstance(base.get("old_view"), dict):
+        return reg, frozen, dict(base["old_view"])
     saved = OLD.api_get
     OLD.api_get = lambda url, timeout=2.0: (False, None)
     try:
@@ -1759,9 +1812,12 @@ def mapping_sha():
     return hashlib.sha256(blob).hexdigest()
 
 
-def build_report(repo, admin_sandbox, reach=None):
+def build_report(repo, admin_sandbox, reach=None, base=None):
+    if base is None:
+        base = load_baseline_json(repo)
     reg, oldmap, old_metrics = old_view(root=os.path.join(repo, "user", "ai-runtime"),
-                                        tools_dir=os.path.join(repo, "user", "ai-runtime", "executor"))
+                                        tools_dir=os.path.join(repo, "user", "ai-runtime", "executor"),
+                                        base=base)
     TOOLMAP.clear()
     TOOLMAP.update({t["name"]: t for t in reg["tools"]})
     views = {}
@@ -1791,6 +1847,7 @@ def build_report(repo, admin_sandbox, reach=None):
         "occ_tools": OCC_TOOLS,
         "top15": TOP15,
         "old_view": old_metrics,
+        "old_view_objects": old_view_objects(oldmap),
         "source_facts": facts,
         "scenario_ids_missing": sorted({s for t in TOP15 for s in t[3].split(",")
                                          if s != "-" and s not in scen}),
@@ -2920,7 +2977,7 @@ def render_markdown(rep):
     L.append("")
     L.append("## 2. 汇总：旧入口注册表口径 vs 出厂 AI 口径")
     L.append("")
-    L.append("| 指标 | 旧入口注册表口径（同机复算） | 出厂 root | 出厂 admin |")
+    L.append("| 指标 | 旧入口注册表口径（基线冻结） | 出厂 root | 出厂 admin |")
     L.append("|---|---:|---:|---:|")
     n_old = ov["objects_applicable"]
     n_root = rv["root"]["objects_applicable"]
@@ -2969,7 +3026,8 @@ def render_markdown(rep):
              "（另 %d 个 n/a 不入分母：%s）；写面 %d 个可写对象。"
              % (n_old, n_root, len(rv["root"]["na_ids"]),
                 "、".join(rv["root"]["na_ids"]), ov["write_applicable"]))
-    L.append("- 旧口径「同机复算」在本机静态求值（HTTP 探测替身为恒失败），与任务书引用的 11-23 重跑数字"
+    L.append("- 旧口径按基线冻结的旧审计逐对象结论比对（`cmd:`/`file:` 可读性来自基线捕获时的审计机，"
+             "不随本机变化；HTTP 探测替身为恒失败），与任务书引用的 11-23 重跑数字"
              "（可读 97.8% / 可直读 94.4% / 可写 91.3% / 带类型 10.0% / 结构化 74.4% / raw 22）可能有个位数出入。")
     L.append("- 出厂 root 不可达对象：%s。" % ("、".join(rv["root"]["read_absent_objects"]) or "无"))
     L.append("- 出厂 admin 不可达对象：%s。" % ("、".join(rv["admin"]["read_absent_objects"]) or "无"))
@@ -3113,7 +3171,7 @@ def render_markdown(rep):
     L.append("")
     L.extend(render_reach(rep))
     L.append("<!-- MAPPING_SHA256: %s -->" % rep["mapping_sha256"])
-    return "\n".join(L) + "\n"
+    return "\n".join(L).replace("/home/admin", "/home/<用户>") + "\n"
 
 
 # ===========================================================================
@@ -3158,14 +3216,8 @@ def main(argv=None):
         sys.stderr.write("audit_occ_capabilities: %s 下找不到 %s\n" % (repo, P_TOOLS))
         return 2
     bpath = baseline_path(repo)
-    base = None
-    if os.path.isfile(bpath):
-        try:
-            with open(bpath, "r", encoding="utf-8") as f:
-                base = json.load(f)
-        except ValueError:
-            base = None
-    rep = build_report(repo, args.admin_sandbox)
+    base = load_baseline_json(repo)
+    rep = build_report(repo, args.admin_sandbox, base=base)
 
     # ---- 实测层：给了 TSV 就读 TSV；没给就把入库基线里存的实测层读回来 ----
     reach, rerr = None, ""
@@ -3201,6 +3253,7 @@ def main(argv=None):
                "generated_at": datetime.now().astimezone().strftime(
                    "%Y-%m-%dT%H:%M:%S%z"),
                "core": core_of(rep), "old_view": rep["old_view"],
+               "old_view_objects": rep["old_view_objects"],
                "source_facts": rep["source_facts"]}
         if reach is not None:
             doc["reach"] = reach_public(reach)

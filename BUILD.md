@@ -326,6 +326,8 @@ python3 tools/audit_capabilities.py --check
 python3 tools/audit_occ_capabilities.py --check
 ```
 
+`audit_occ_capabilities.py --check` 的入库基线从 `docs/design/architecture/ai-runtime/occ-capability-baseline.json` 读取（仓库内 `docs/` 优先，否则兄弟 `../docs`）。只有 `system/`、`tests/` 的 L1 新构建根（`$AIK_BUILD_HOME=~/aikernel-build`）需把工作区 `docs/` 同步到 `$AIK_BUILD_HOME/docs/`（与 `tests/` 并列）；docs 树在别处时用环境变量 `AIK_DOCS_ROOT=<docs 树根>` 显式指向。
+
 仓内注册表有 237 个工具、27 个通道和 20 个 desktop 工具。子智能体注册表
 `tools-sandbox.json` 有 7 个工具，factory 两份 seed 均为 248 行且字节一致。
 出厂 occ 使用自己的工具分发，验收依据为 [OCC 能力基线](../docs/design/architecture/ai-runtime/occ-capability-baseline.md)。
