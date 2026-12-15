@@ -20,9 +20,10 @@ the operator, not something the mechanism can enforce.
   install-finish   --proceed <token of 07>: stop, restore the vmx boot keys, headless
                    boot, wait 28 s, screenshot 09.
   install-setup    --proceed <token of 09>: type the first-boot admin password twice
-                   (Tab, Enter between), wait 10 s, screenshot 10.
+                   (password, Enter, password, Enter), wait 10 s, screenshot 10.
   start            headless power-on, address from the VMware DHCP lease, sha256 of
-                   the three installed files (optionally against an expected list).
+                   the files to verify -- the expected list's paths in file order
+                   when --expect is given, the desktop three otherwise.
 
 Before any power-on (install-prepare, install-finish, start) three things are checked:
 the running list must hold no machine whose vmx path or file name carries the baseline
@@ -76,10 +77,16 @@ SHOTS_ROOT = os.path.join(HERE, "reinstall")
 # Documentation address (RFC 5737), used only when a dry run has no address to log.
 DRY_ADDRESS = "203.0.113.1"
 
-# S3: the live known-hosts file of the accept channel must never be given as the
-# fresh --known-hosts of a reinstall; only the path is compared, never read.
-FORBIDDEN_KNOWN_HOSTS = os.path.normcase(os.path.realpath(
-    os.path.join(HERE, "accept", "bin", "cand_known_hosts")))
+REPO_ROOT = os.path.dirname(os.path.dirname(HERE))
+# S3: the live known-hosts file of an in-use channel must never be given as the
+# fresh --known-hosts of a reinstall; only the paths are compared, the files are
+# never read. The live file now lives at tools/bin under the repo root, and the
+# old location beside this script is still refused; both are refused whether or
+# not they exist right now (fail-closed: an absent live file must not switch the
+# guard off).
+FORBIDDEN_KNOWN_HOSTS_PATHS = tuple(
+    os.path.normcase(os.path.realpath(os.path.join(base, "bin", "cand_known_hosts")))
+    for base in (os.path.join(HERE, "accept"), os.path.join(REPO_ROOT, "tools")))
 
 # The first-boot admin password comes from the environment, the way the acceptance
 # scripts take their fixture inputs (os.environ.get with no secret in any file).
@@ -287,6 +294,25 @@ def ensure_only_target_running(runner, vmx):
             "nothing more was done" % port, 3)
     print("M3 checks passed: no baseline machine in the running list, VNC port %s free "
           "on 127.0.0.1" % port)
+
+
+def refuse_live_known_hosts(known_hosts):
+    """S3: refuse a --known-hosts that resolves to the live file of an in-use channel
+    (tools/bin/cand_known_hosts under the repo root, or the old accept/bin location
+    beside this script). Path-only comparison, the file is never read; the live
+    locations are refused whether or not they exist right now, and an existing file
+    that shares identity with one of them is refused as well."""
+    candidate = os.path.normcase(os.path.realpath(known_hosts))
+    for path in FORBIDDEN_KNOWN_HOSTS_PATHS:
+        if candidate == path:
+            die("--known-hosts must not be the live known-hosts file of an in-use "
+                "channel (tools/bin/cand_known_hosts, or the old "
+                "accept/bin/cand_known_hosts); give this reinstall its own fresh "
+                "batch-named file", 1)
+        if os.path.isfile(known_hosts) and os.path.isfile(path) \
+                and os.path.samefile(known_hosts, path):
+            die("--known-hosts must not be the live known-hosts file of an in-use "
+                "channel; give this reinstall its own fresh batch-named file", 1)
 
 
 class DryVNC:
@@ -1084,7 +1110,7 @@ def cmd_setup(a):
         die("RemoteDisplay.vnc.port missing before the first-boot setup; refusing to blind-type")
     v = runner.vnc(int(port))
     try:
-        step("first-boot wizard: type the admin password twice, Tab, Enter, wait 10 s")
+        step("first-boot wizard: type the admin password twice, Enter after each, wait 10 s")
         if runner.dry:
             runner.record("[dry] typing a shape placeholder instead of the fixture password "
                           "(value never logged)")
@@ -1156,11 +1182,9 @@ def cmd_start(a):
     parent = os.path.dirname(os.path.abspath(known_hosts))
     if not os.path.isdir(parent):
         die("folder of --known-hosts does not exist: %s" % parent)
-    # S3: a reinstall gets its own fresh known-hosts file; the live file of the accept
-    # channel is refused here (only the path is compared, the file is never read).
-    if os.path.normcase(os.path.realpath(known_hosts)) == FORBIDDEN_KNOWN_HOSTS:
-        die("--known-hosts must not be the live known-hosts file of the accept channel "
-            "(accept/bin/cand_known_hosts); give this reinstall its own fresh file", 1)
+    # S3: a reinstall gets its own fresh known-hosts file; the live file of an in-use
+    # channel is refused here (only the paths are compared, the files are never read).
+    refuse_live_known_hosts(known_hosts)
     print("batch:", a.batch)
     if os.path.exists(known_hosts):
         print("known-hosts file already exists; ssh keeps appending to it, it is never overwritten")
@@ -1344,7 +1368,7 @@ def build_parser():
 
     setup = sub.add_parser("install-setup", parents=[common],
                            help="stage 4: --proceed <token of 09>, type the first-boot admin "
-                                "password twice (Tab, Enter between), 10 s, screenshot 10; "
+                                "password twice (Enter after each), 10 s, screenshot 10; "
                                 "dry run unless --execute")
     setup.add_argument("--batch", required=True,
                        help="batch name; must be the batch install-prepare wrote")
@@ -1358,7 +1382,8 @@ def build_parser():
     start.add_argument("--batch", required=True, help="batch name, echoed in the messages")
     start.add_argument("--known-hosts", required=True,
                        help="NEW known-hosts file for this reinstall (the old one is never "
-                            "touched; accept/bin/cand_known_hosts is refused)")
+                            "touched; a live cand_known_hosts (tools/bin/ under the repo "
+                            "root, or the old accept/bin/) is refused)")
     start.add_argument("--address", default=None,
                        help="skip the DHCP lease lookup and use this address")
     start.add_argument("--expect", default=None, metavar="FILE",

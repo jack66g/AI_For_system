@@ -25,6 +25,10 @@ start 核验对象与失败分类；2026-12-15）。
  10  ssh 恒退 1 → 分类为「verification failed:」+ stderr 最后一行，不出
      ssh did not come up，退 1
  11  verification failed 的 stderr 最后一行截到 200 字符
+ 12  --known-hosts 指向在用 known_hosts 文件 → 拒（退出 1）
+ 13  --known-hosts 给批次新文件（存在或不存在）→ 放行
+ 14  --known-hosts 指向禁用位置、而该位置当前不存在 → 仍拒（fail-closed）
+ 15  禁用位置常量恰为旧 accept/bin 与现 tools/bin 两个推导路径
 """
 import contextlib
 import hashlib
@@ -449,6 +453,93 @@ def case_10_and_11_verification_failure():
         shutil.rmtree(root, ignore_errors=True)
 
 
+def case_12_live_known_hosts_refused():
+    module = load_module()
+    root = tempfile.mkdtemp(prefix="rc-selftest-")
+    try:
+        fix = make_fixture(os.path.join(root, "fixture"))
+        live = os.path.join(root, "tools", "bin", "cand_known_hosts")
+        os.makedirs(os.path.dirname(live))
+        with open(live, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write("fixture known-hosts lines, never read by the script\n")
+        module.FORBIDDEN_KNOWN_HOSTS_PATHS = (
+            os.path.normcase(os.path.realpath(live)),)
+        error = None
+        with contextlib.redirect_stderr(io.StringIO()):
+            try:
+                module.refuse_live_known_hosts(live)
+            except SystemExit as exit_error:
+                error = exit_error
+        check("12 a live known-hosts file is refused",
+              error is not None and error.code == 1,
+              "exit=%r" % (error.code if error is not None else None))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def case_13_fresh_file_allowed():
+    module = load_module()
+    root = tempfile.mkdtemp(prefix="rc-selftest-")
+    try:
+        fix = make_fixture(os.path.join(root, "fixture"))
+        ghost = os.path.join(root, "tools", "bin", "cand_known_hosts")
+        module.FORBIDDEN_KNOWN_HOSTS_PATHS = (
+            os.path.normcase(os.path.realpath(ghost)),)
+        error = None
+        try:
+            module.refuse_live_known_hosts(fix["pubkey"])
+        except SystemExit as exit_error:
+            error = exit_error
+        fresh = os.path.join(root, "tools", "bin", "cand_known_hosts.fixture-batch")
+        error_fresh = None
+        try:
+            module.refuse_live_known_hosts(fresh)
+        except SystemExit as exit_error:
+            error_fresh = exit_error
+        check("13 a fresh batch file (existing or not) is allowed",
+              error is None and error_fresh is None,
+              "existing-file exit=%r fresh-file exit=%r"
+              % (error.code if error is not None else None,
+                 error_fresh.code if error_fresh is not None else None))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def case_14_absent_live_path_still_refused():
+    module = load_module()
+    root = tempfile.mkdtemp(prefix="rc-selftest-")
+    try:
+        fix = make_fixture(os.path.join(root, "fixture"))
+        absent_live = os.path.join(root, "tools", "bin", "cand_known_hosts")
+        module.FORBIDDEN_KNOWN_HOSTS_PATHS = (
+            os.path.normcase(os.path.realpath(absent_live)),)
+        check("14 the live fixture location does not exist here",
+              not os.path.isfile(absent_live))
+        error = None
+        with contextlib.redirect_stderr(io.StringIO()):
+            try:
+                module.refuse_live_known_hosts(absent_live)
+            except SystemExit as exit_error:
+                error = exit_error
+        check("14b an absent live path is still refused (fail-closed)",
+              error is not None and error.code == 1,
+              "exit=%r" % (error.code if error is not None else None))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def case_15_forbidden_paths_derivation():
+    module = load_module()
+    first = os.path.normcase(os.path.realpath(
+        os.path.join(module.HERE, "accept", "bin", "cand_known_hosts")))
+    second = os.path.normcase(os.path.realpath(
+        os.path.join(module.REPO_ROOT, "tools", "bin", "cand_known_hosts")))
+    check("15 the forbidden paths are the old accept/bin and the live tools/bin",
+          module.REPO_ROOT == os.path.dirname(os.path.dirname(module.HERE))
+          and tuple(module.FORBIDDEN_KNOWN_HOSTS_PATHS) == (first, second),
+          "got %r" % (tuple(module.FORBIDDEN_KNOWN_HOSTS_PATHS),))
+
+
 def main():
     if getattr(sys.stdout, "reconfigure", None):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -456,7 +547,9 @@ def main():
              case_4_setup_key_sequence, case_5_verify_paths_default,
              case_6_verify_paths_expect, case_7_start_dry_default_command,
              case_8_start_dry_console_command, case_9_ssh_255,
-             case_10_and_11_verification_failure]
+             case_10_and_11_verification_failure, case_12_live_known_hosts_refused,
+             case_13_fresh_file_allowed, case_14_absent_live_path_still_refused,
+             case_15_forbidden_paths_derivation]
     print("== reinstall_candidate.py self-test (offline, no vmrun/ssh/VNC/network) ==")
     for case in cases:
         case()
