@@ -105,9 +105,12 @@ def docs_root(repo):
 
 
 def tests_root(repo):
-    """tests tree root: in-repo when present, otherwise the sibling ../tests."""
+    """tests tree root: in-repo when it carries the scenario library, otherwise
+    the sibling ../tests (build checkouts may leave generated binaries under
+    system/tests without the source suites)."""
     local = os.path.join(repo, "tests")
-    if os.path.isdir(local):
+    if os.path.isfile(os.path.join(local, "ai-runtime", "suite", "usage",
+                                   "scenarios.json")):
         return local
     sibling = os.path.abspath(os.path.join(repo, "..", "tests"))
     if os.path.isdir(sibling):
